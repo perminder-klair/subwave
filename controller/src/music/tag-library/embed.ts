@@ -102,8 +102,8 @@ export async function phaseEmbed(
   }
   const unique = [...new Set(needsEmbed)];
   if (unique.length === 0) {
-    console.log('[tag] phase-1 nothing to embed');
-    return [];
+    logEvent('info', 'Similarity vectors skipped — all tracks already have current vectors');
+    return;
   }
   return embedIds(unique, batchSize, textMode);
 }

@@ -110,6 +110,7 @@ router.post('/tag-library', requireAdmin, (req, res) => {
   const reseed = req.body?.reseed === true;
   const reEnrich = req.body?.reEnrich === true;
   const reAnalyze = req.body?.reAnalyze === true;
+  const reLanguage = req.body?.reLanguage === true;
   const upgrade = req.body?.upgrade === true;
   const upgradeBlind = req.body?.upgradeBlind === true;
   // "Re-embed, then continue tagging". Only acted on when reseed is the sole re-*
@@ -123,12 +124,14 @@ router.post('/tag-library', requireAdmin, (req, res) => {
     reseed,
     reEnrich,
     reAnalyze,
+    reLanguage,
     upgrade,
     upgradeBlind,
     thenTag,
     reconcile: stepBool(req.body?.reconcile),
     enrich: stepBool(req.body?.enrich),
     tagMoods: stepBool(req.body?.tagMoods),
+    tagLanguages: stepBool(req.body?.tagLanguages),
     analyze: stepBool(req.body?.analyze),
     vocal: stepBool(req.body?.vocal),
     // Discogs tags for the whole library, not only this run's new tracks.

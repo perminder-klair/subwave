@@ -48,7 +48,7 @@ import { adoptAndPrune } from './id-rotation.js';
 import { reportProgress, reportCatalogueReady, formatPhaseBreakdown, sortedPhaseTimings } from './tagger-progress.js';
 import { planRun } from './rescan-scope.js';
 import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
-import { embeddingPreflight, indexTextMode, phaseEmbed } from './tag-library/embed.js';
+import { phaseEmbed } from './tag-library/embed.js';
 import { logEvent } from './tag-library/log.js';
 import { phaseEnrich } from './tag-library/enrich.js';
 import {
@@ -61,6 +61,7 @@ import {
 import { llmTagInBatches, resolveTagConsumers } from './tag-library/tag.js';
 import { rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
 import { audioEnergyOptions, runAudioEnergyPass } from './propagated-energy.js';
+import { phaseLanguage } from './tag-library/language.js';
 
 
 // Close (TRUNCATE-checkpoints the WAL) on every exit path; this CLI bails via
@@ -107,29 +108,46 @@ async function main() {
     return;
   }
 
-  // Preflight before opening the DB or walking Navidrome (#174, #319), the same
-  // one a standalone Analyse run makes before its re-embed (tag-library/embed.ts).
-  const preflight = await embeddingPreflight();
-  if (!preflight.ok) {
-    logEvent('error', preflight.message);
-    process.exit(1);
+  // Language tagging is a first-class phase, not a side effect of mood
+  // embeddings. A library can therefore run the language pass while its
+  // embedding provider is disabled, offline, or being replaced.
+  let embeddingReady = false;
+  let embeddingDim = embeddings.resolveEmbeddingDim();
+  if (!embeddings.isAvailable()) {
+    logEvent('warning', 'Embeddings unavailable — continuing with language/enrichment phases only');
+  } else {
+    // Preflight before opening the DB or walking Navidrome (#174, #319). The
+    // probe reports the dimension measured from a real vector, which beats the
+    // name→dim guess, so an arbitrarily-named embedding model works.
+    const probe = await embeddings.ensureReady();
+    if (probe.code !== 'ok') {
+      logEvent('warning', `Embedding preflight failed (${probe.code}): ${probe.message}; continuing with language phases only`);
+    } else {
+      embeddingReady = true;
+      embeddingDim = probe.dim ?? embeddingDim;
+    }
   }
-  const embeddingDim = preflight.dim;
 
   // reseed lets open() recover from a model/dim swap instead of throwing the
   // dim-mismatch before the --reseed logic below runs (#307). Same-dim: no-op.
-  await db.open({ embeddingDim, reseed: flags.reseed });
+  await db.open({ embeddingDim, reseed: embeddingReady && flags.reseed });
 
-  // Task-prefix mode this run embeds documents in (tag-library/embed.ts, the one
-  // rule both CLIs use).
-  const textMode = indexTextMode(flags.reseed);
+  // Task-prefix mode this run embeds documents in. A reseed re-embeds
+  // everything so it adopts the active model's preferred mode; otherwise stay
+  // consistent with the stored vectors, since query embeds must match the
+  // documents (a legacy meta row with no mode = embedded bare).
+  const textMode = !embeddingReady
+    ? 'plain'
+    : flags.reseed
+      ? embeddings.preferredTextMode()
+      : embeddings.resolveIndexTextMode(db.getEmbeddingMeta()?.textMode, db.vectorCount());
   // Embed-text shape the index carries (#1246), same "describe what's stored"
   // rule as textMode: stays at the older format until a reseed rebuilds it.
-  const textFormat = embeddings.resolveIndexTextFormat(
-    db.getEmbeddingMeta()?.textFormat, db.vectorCount(), flags.reseed,
-  );
-  db.setEmbeddingMeta(embeddings.activeModelLabel(), embeddingDim, textMode, textFormat);
-  if (textMode === 'plain' && embeddings.preferredTextMode() === 'prefixed') {
+  const textFormat = embeddingReady
+    ? embeddings.resolveIndexTextFormat(db.getEmbeddingMeta()?.textFormat, db.vectorCount(), flags.reseed)
+    : 1;
+  if (embeddingReady) db.setEmbeddingMeta(embeddings.activeModelLabel(), embeddingDim, textMode, textFormat);
+  if (embeddingReady && textMode === 'plain' && embeddings.preferredTextMode() === 'prefixed') {
     logEvent(
       'info',
       `${embeddings.activeModelLabel()} retrieves better with task prefixes — run ` +
@@ -200,7 +218,7 @@ async function main() {
 
   logEvent('info', `Starting up — ${db.allTaggedIds().length.toLocaleString('en-GB')} tracks already tagged`);
   logEvent('info', `Tagging model — ${activeModelLabel()}`);
-  logEvent('info', `Embedding model — ${embeddings.activeModelLabel()} (dim=${embeddingDim})`);
+  if (embeddingReady) logEvent('info', `Embedding model — ${embeddings.activeModelLabel()} (dim=${embeddingDim})`);
   console.log(
     `[tag] batch=${tagBatchSize} maxRounds=${maxRounds} knnK=${knnK} ` +
       `moodVote=${moodVoteThreshold} confidence=${confidenceThreshold} ` +
@@ -220,7 +238,7 @@ async function main() {
   // Only a re-scan re-embed needs this snapshot; a normal --reseed rebuilds as
   // part of its forward pass.
   let reembedIds: string[] = [];
-  if (flags.reseed) {
+  if (flags.reseed && embeddingReady) {
     // A same-dim reseed still has the old vectors here, so this captures the
     // already-embedded population. A dim-change reseed already had
     // track_vectors dropped inside open(), so it comes back empty.
@@ -231,6 +249,8 @@ async function main() {
     // that now needs a vector — otherwise the pass rebuilds 0 on exactly the
     // model swap it advertises.
     if (flags.rescan && reembedIds.length === 0) reembedIds = db.unembeddedIds();
+  } else if (flags.reseed) {
+    console.log('[tag] --reseed: embeddings unavailable, leaving existing vectors untouched');
   }
 
   const promptHash = tagPromptStamp();
@@ -238,7 +258,7 @@ async function main() {
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner
   // prints once.
-  const tagConsumers = await resolveTagConsumers();
+  const tagConsumers = embeddingReady ? await resolveTagConsumers() : [];
   const byLeg: Record<string, number> = {};
   const mergeByLeg = (m: Record<string, number>) => {
     for (const [k, v] of Object.entries(m)) byLeg[k] = (byLeg[k] || 0) + v;
@@ -285,11 +305,17 @@ async function main() {
     ...untaggedAll.filter(id => !noLlm.has(id)),
     ...untaggedAll.filter(id => noLlm.has(id)),
   ];
+  const allLanguagePending = db.languagePendingIds(flags.reLanguage);
   const targetUntagged = flags.rescan
     ? []
     : flags.limit === Infinity
       ? allUntagged
-      : allUntagged.slice(0, flags.limit);
+        : allUntagged.slice(0, flags.limit);
+  const targetLanguage = flags.rescan && !flags.reLanguage
+    ? []
+    : flags.limit === Infinity
+      ? allLanguagePending
+      : allLanguagePending.slice(0, flags.limit);
   if (flags.rescan) {
     console.log(
       `[tag] re-scan mode: redoing selected passes for already-done tracks ` +
@@ -334,9 +360,19 @@ async function main() {
       discogsBackfill: flags.discogsBackfill, rescan: flags.rescan,
     });
   } else if (flags.skipEnrich) {
-    console.log('[tag] --skip-enrich: not fetching Last.fm tags or lyrics');
+    logEvent('info', 'Metadata enrichment skipped — not fetching Last.fm tags or lyrics');
   }
   lap('enrich');
+
+  // Independent language pass. It has its own scope and completion marker, so
+  // enabling it on an already mood-tagged library does not spend embeddings or
+  // re-run mood decisions.
+  if (plan.language) {
+    await phaseLanguage(targetLanguage, flags.reLanguage);
+  } else if (flags.skipLanguages) {
+    logEvent('info', 'Language tagging skipped — language detection was disabled for this run');
+  }
+  lap('language');
 
   // Phases 1-4 (embed → seed → propagate → active-learn), the "Tag moods" step.
   // A re-scan suppresses them and runs the scoped re-embed / re-decide passes
@@ -347,7 +383,7 @@ async function main() {
   // The rows phases 3-4 propagated in this run, for the re-vote after the
   // trailing re-embed below.
   const propagatedThisRun = new Set<string>();
-  if (plan.forwardTag) {
+  if (plan.forwardTag && embeddingReady) {
     await phaseEmbed(targetUntagged, tagBatchSize, textMode);
     lap('embed');
 
@@ -533,13 +569,15 @@ async function main() {
     } catch (err: any) {
       console.log(`[tag] audio energy pass failed: ${err?.message || err}`);
     }
+  } else if (plan.forwardTag && !embeddingReady) {
+    logEvent('warning', 'Mood tagging skipped — embeddings are unavailable');
   } else if (flags.skipTag) {
-    console.log('[tag] --skip-tag: skipping embed + mood tagging (phases 1-4)');
+    logEvent('info', 'Mood tagging skipped — embeddings and mood tagging were disabled for this run');
   }
 
   // Re-scan RE-EMBED: rebuild vectors under the new embedding model, from the
   // scope resolved above, so the KNN graph the existing tags anchor is restored.
-  if (plan.reEmbed) {
+  if (plan.reEmbed && embeddingReady) {
     console.log(`[tag] re-embed: rebuilding ${reembedIds.length} vectors from scratch`);
     await phaseEmbed(reembedIds, tagBatchSize, textMode);
     lap('embed');
@@ -549,7 +587,7 @@ async function main() {
   // (never manual). Scoped to the tagged set, never the untagged remainder.
   // --upgrade-blind swaps the scope for the rows tagged without measurements
   // that have been measured since (#2281); it never adds the stale ones.
-  if (plan.reDecide) {
+  if (plan.reDecide && embeddingReady) {
     const reDecideLimit = flags.limit === Infinity ? undefined : flags.limit;
     const redo = flags.upgradeBlind
       ? db.blindTaggedIds(reDecideLimit)
@@ -589,6 +627,8 @@ async function main() {
     } catch (err: any) {
       logEvent('warning', `Acoustic analysis phase failed (non-fatal): ${err?.message || err}`);
     }
+  } else if (flags.skipAnalyze) {
+    logEvent('info', 'Acoustic analysis skipped — disabled for this run');
   }
   lap('analyze');
 
