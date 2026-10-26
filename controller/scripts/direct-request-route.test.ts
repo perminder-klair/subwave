@@ -926,6 +926,13 @@ test('review: a valid but unavailable language cannot silently fall back to anot
   assert.equal(queue.upcoming.length, 0);
 });
 
+test('review: an unknown literal language cannot silently fall back to another language', async () => {
+  modelError = true;
+  const result = await submit('Bohemian Rhapsody by Queen in Klingonish');
+  assert.equal(result.outcome, 'no-match');
+  assert.equal(queue.upcoming.length, 0);
+});
+
 
 test('review: shortcut intro failures also have their own diagnostic', async () => {
   queue.current = { track: exact } as never;
