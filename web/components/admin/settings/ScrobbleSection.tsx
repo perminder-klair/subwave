@@ -243,7 +243,8 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
               >
                 last.fm/api/account/create
               </a>
-              . Falls back to <code>LASTFM_API_KEY</code> in <code>.env</code> when blank.
+              . Falls back to <code>LASTFM_API_KEY</code> in <code>.env</code> when blank. The key also supports
+              soundtrack corroboration and library enrichment; scrobbling can stay off.
             </div>
           </div>
 
