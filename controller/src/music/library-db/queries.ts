@@ -46,24 +46,6 @@ const MOOD_POOL_COLUMNS = `t.id, t.title, t.artist, t.album, t.album_id, t.artis
   t.year, t.genres, t.genre, t.moods, t.energy, t.duration_sec, t.explicit_status,
   t.language_primary, t.languages`;
 
-// Language tagging is optional on older library databases. Keep this read
-// seam defensive so a request resolver deployed before the language migration
-// continues to behave exactly as before instead of failing the whole request.
-export function songsByLanguage(language: string): TrackRecord[] {
-  if (!language.trim()) return [];
-  try {
-    const d = requireDb();
-    const rows = d.prepare(`SELECT ${wideTrackColumns(d)}
-      FROM tracks
-      WHERE language_primary = ?
-         OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(languages) THEN languages ELSE '[]' END) WHERE value = ?)
-      ORDER BY rowid`).all(language, language) as TrackRow[];
-    return rows.map(rowToTrack);
-  } catch {
-    return [];
-  }
-}
-
 export interface LanguageTagProjection {
   language: string | null;
   languages: string[];
@@ -113,6 +95,21 @@ export function songsByEnergy(energy: EnergyValue): EnergyPoolRecord[] {
   return rows.map(rowToEnergyPool);
 }
 
+export function songsByLanguage(language: string): TrackRecord[] {
+  return songsByLanguages([language]);
+}
+
+export function songsByLanguages(languages: readonly string[]): TrackRecord[] {
+  const wanted = [...new Set(languages.map(language => language.trim()).filter(Boolean))];
+  if (!wanted.length) return [];
+  const placeholders = wanted.map(() => '?').join(', ');
+  const d = requireDb();
+  const rows = d.prepare(`SELECT ${wideTrackColumns(d)} FROM tracks t
+    WHERE t.language_primary IN (${placeholders})
+       OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.languages) THEN t.languages ELSE '[]' END) WHERE value IN (${placeholders}))
+    ORDER BY t.rowid`).all(...wanted, ...wanted) as TrackRow[];
+  return rows.map(rowToTrack);
+}
 export function allTaggedIds(): string[] {
   return (
     requireDb()
