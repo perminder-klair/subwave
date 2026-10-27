@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, requestTextSimilarity, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -1036,26 +1036,32 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       fuzzySearch: async (term, options = {}) => {
         await library.load();
         throwIfRequestResolutionAborted(options.signal);
-        // Keep the database walk local and bounded. The near-title lookup
-        // scores only the titles its prefilter cannot rule out, a slice at a
-        // time with the event loop between slices, and candidate
-        // ranking remains in request-match; this only avoids handing the
-        // resolver the entire library and excludes blocked rows at the source.
-        return (await nearTitleMatchesInSlices(term, library.trackTitles(), { signal: options.signal }))
+        // Album-context recovery scores the local catalogue on title, album,
+        // and artist, then lets the resolver verify the requested identity.
+        return library.candidateFilterTracks()
+          .filter(row => row.title)
+          .map(row => ({
+            row,
+            score: Math.max(
+              requestTextSimilarity(term, row.title),
+              requestTextSimilarity(term, row.album),
+              requestTextSimilarity(term, row.artist),
+            ),
+          }))
+          .filter(candidate => candidate.score >= 0.60)
+          .sort((a, b) => b.score - a.score || a.row.id.localeCompare(b.row.id))
           .slice(0, 250)
           .filter(({ row }) => !library.isBlockedId(row.id))
           .slice(0, 100)
-          .map(({ row }) => {
-            const track = library.get(row.id);
-            return {
-              id: row.id,
-              title: row.title ?? undefined,
-              artist: row.artist ?? undefined,
-              genres: track?.genres ?? [],
-              genre: track?.genre ?? undefined,
-              moods: track?.moods ?? [],
-            };
-          });
+          .map(({ row }) => ({
+            id: row.id,
+            title: row.title ?? undefined,
+            artist: row.artist ?? undefined,
+            album: row.album ?? undefined,
+            genres: row.genres,
+            genre: row.genre ?? undefined,
+            moods: row.moods,
+          }));
       },
     },
     soundtrackCandidates: async context => {
@@ -1064,12 +1070,11 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       const local = library.candidateFilterTracks()
         .filter(row => row.title && !library.isBlockedId(row.id))
         .map(row => {
-          const metadata = library.get(row.id);
           return {
             id: row.id,
             title: row.title,
             artist: row.artist,
-            album: metadata?.album,
+            album: row.album,
             genres: row.genres,
             genre: row.genre,
             year: row.year,
