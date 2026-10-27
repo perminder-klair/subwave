@@ -54,6 +54,7 @@
     "ask-sdk-model": "^1.86.0",
     "helmet": "^8.3.0",
     "iso-639-3": "^3.0.1",
+    "language-subtag-registry": "^0.4.2",
     "liqe": "^3.8.7",
     "mmdb-lib": "^3.0.3",
     "multer": "^2.4.0",
