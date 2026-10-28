@@ -14,6 +14,8 @@ import {
   canonicalLanguage,
   resolveRequestGenre as resolveRequestGenreAlias,
   resolveRequestMood,
+  resolveRequestEnergy,
+  type RequestEnergy,
   looksLikeLyricRequest,
   isLyricOrFilmDescription,
   LYRIC_CUE,
@@ -34,6 +36,7 @@ export interface RequestMatch {
   genre?: string | null;
   language?: string | null;
   mood?: string | null;
+  energy?: RequestEnergy | null;
   sort?: string | null;
   scope?: string;
   search_terms?: string[];
@@ -94,6 +97,7 @@ export interface RequestSong {
   genre?: string;
   genres?: Array<string | { name: string }>;
   language?: string;
+  energy?: RequestEnergy | null;
   languages?: string[];
   bpm?: number | null;
   musicalKey?: string | null;
@@ -174,7 +178,7 @@ function titleSearchVariants(value: string): string[] {
 export interface RequestSelection {
   track: RequestSong | null;
   source: string;
-  outcome: 'matched' | 'substituted' | 'cooldown' | 'already-queued' | 'no-match' | 'unsupported';
+  outcome: 'matched' | 'partial' | 'substituted' | 'cooldown' | 'already-queued' | 'no-match' | 'unsupported';
   errors: string[];
   unmetPreferences?: string[];
   unsupported?: string[];
@@ -240,7 +244,7 @@ export function directRequestUnsupported(text: string, match: RequestMatch = {})
     const prefixWords = requestName(prefix).split(' ').filter(Boolean);
     const lastWord = prefixWords[prefixWords.length - 1] || '';
     const genericFrame = /(?:anything|something|music|songs?|tracks?|a\s+song|a\s+track)\s*$/iu.test(prefix);
-    const recognisedAttribute = !!(resolveRequestMood(lastWord)
+    const recognisedAttribute = !!(resolveRequestMood(lastWord) || resolveRequestEnergy(lastWord)
       || resolveRequestGenreAlias(lastWord)
       || requestLanguageCode(lastWord));
     if (genericFrame || recognisedAttribute) reasons.add('exclusions');
@@ -971,7 +975,7 @@ const ATTRIBUTE_CONNECTORS = new Set([
 ].map(requestName));
 
 function knownAttributeToken(token: string): boolean {
-  return !!(resolveRequestMood(token)
+  return !!(resolveRequestMood(token) || resolveRequestEnergy(token)
     || resolveRequestGenreAlias(token) || requestLanguageCode(token));
 }
 
@@ -1025,11 +1029,11 @@ export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): b
     && literal.kind === 'track'
     && Boolean(literal.title?.trim())
     && !literal.artist && !literal.album
-    && !literal.genre && !literal.language && !literal.mood
+    && !literal.genre && !literal.language && !literal.mood && !literal.energy
     && /^(?:please\s+)?(?:play|queue|request|put\s+on)\b/iu.test(text)
     && !hasUnspacedNativeScript(text)
     && !LYRIC_CUE.test(text)
-    && !/\b(?:album|artist|genre|language|mood)\b/iu.test(text)
+    && !/\b(?:album|artist|genre|language|mood|energy)\b/iu.test(text)
     && !asksForKindOfMusic(text);
 }
 
@@ -1041,7 +1045,7 @@ export function modelFreeRequest(text: string): RequestMatch {
     const album = unquote(albumPhrase[1]);
     return {
       kind: 'track', title: null, album, artist: null, genre: null, language: null,
-      mood: null, sort: null, scope: 'album', search_terms: album ? [album] : [],
+      mood: null, energy: null, sort: null, scope: 'album', search_terms: album ? [album] : [],
       intent: album ? `Wants a track from the album ${album}.` : 'Wants a track from an album.', ack: '',
     };
   }
@@ -1061,7 +1065,7 @@ export function modelFreeRequest(text: string): RequestMatch {
     && !/["'“‘]/u.test(cleaned)) {
     return {
       kind: 'track', title: null, album: null, artist: null, genre: null,
-      language: null, mood: null, sort: null, scope: 'song',
+      language: null, mood: null, energy: null, sort: null, scope: 'song',
       search_terms: [], intent: 'Wants more like the current track.', ack: '', bareName: wholeWording,
     };
   }
@@ -1073,7 +1077,7 @@ export function modelFreeRequest(text: string): RequestMatch {
     const seed = modelFreeRequest(`play ${namedSimilarity[1]}`);
     return {
       kind: 'track', title: null, album: null, artist: null, genre: null,
-      language: null, mood: null, sort: null, scope: 'song',
+      language: null, mood: null, energy: null, sort: null, scope: 'song',
       search_terms: [],
       similarTo: {
         title: seed.title || null,
@@ -1090,6 +1094,7 @@ export function modelFreeRequest(text: string): RequestMatch {
   const languagePhrase = attributeBody.match(/(?:^|\s+)(?:in|en|de|में|ਵਿੱਚ)\s+([\p{L}][\p{L} -]*?)[.!?]*$/iu);
   const attributeCore = languagePhrase ? attributeBody.slice(0, languagePhrase.index).trim() : attributeBody;
   const inferredMood = !lyricLike ? resolveRequestMood(attributeCore) : null;
+  const inferredEnergy = !lyricLike ? resolveRequestEnergy(attributeCore) : null;
   const inferredGenre = !lyricLike ? resolveRequestGenreAlias(attributeCore) : null;
   // A recognised genre name is not automatically a language. If the same
   // value is also an unambiguous language name ("Punjabi music"), preserve
@@ -1106,9 +1111,9 @@ export function modelFreeRequest(text: string): RequestMatch {
     : !lyricLike && genreLanguage
       ? genreLanguage
     : null;
-  if ((inferredMood || inferredGenre || inferredLanguage)
+  if ((inferredMood || inferredEnergy || inferredGenre || inferredLanguage)
     && isAttributeOnlyRequest(attributeBody, languagePhrase, [
-      inferredMood, inferredGenre, inferredLanguage,
+      inferredMood, inferredEnergy, inferredGenre, inferredLanguage,
     ])
     && !/\s+(?:by|from)\s+/iu.test(cleaned)
     && !/[\u0000,]|\s[-–—]\s/u.test(cleaned)
@@ -1119,6 +1124,7 @@ export function modelFreeRequest(text: string): RequestMatch {
       && !/\b(?:genre|style)\b/iu.test(cleaned);
     const conditions = [
       inferredMood ? `Wants ${inferredMood} music.` : '',
+      inferredEnergy ? `Wants ${inferredEnergy}-energy music.` : '',
       inferredGenre ? `Wants ${inferredGenre} music.` : '',
       languageRequested ? `Wants ${inferredLanguage}-language music.` : '',
     ].filter(Boolean);
@@ -1126,7 +1132,7 @@ export function modelFreeRequest(text: string): RequestMatch {
       kind: 'track', title: null, album: null, artist: null,
       genre: inferredGenre,
       language: languageRequested ? inferredLanguage : null,
-      mood: inferredMood, sort: null, scope: 'song', search_terms: [],
+      mood: inferredMood, energy: inferredEnergy, sort: null, scope: 'song', search_terms: [],
       unsupported: [], intent: conditions.join(' '), ack: '', bareName: wholeWording,
     };
   }
@@ -1160,10 +1166,13 @@ export function modelFreeRequest(text: string): RequestMatch {
   const knownMood = describedArtist
     && !/^(?:anything|something)\s+(?:but|except|other than)\b/iu.test(describedArtist[0])
     && !!resolveRequestMood(describedArtist[1]);
+  const knownEnergy = describedArtist
+    && !/^(?:anything|something)\s+(?:but|except|other than)\b/iu.test(describedArtist[0])
+    && !!resolveRequestEnergy(describedArtist[1]);
   const genericPair = by && /^(?:(?:the|a|some|my)\s+)?(?:song|track|tune|music)$/iu.test(unquote(by[1]));
-  if (artistOnly || knownMood || genericPair) return { kind: 'track', artist: unquote(artistOnly?.[1] || describedArtist?.[2] || by![2]), title: null,
+  if (artistOnly || knownMood || knownEnergy || genericPair) return { kind: 'track', artist: unquote(artistOnly?.[1] || describedArtist?.[2] || by![2]), title: null,
     unverifiedConditions, language: language?.[1] || null, mood: knownMood ? resolveRequestMood(describedArtist?.[1]) : null,
-    album: null, search_terms: [], scope: 'song', ack: '' };
+    energy: resolveRequestEnergy(describedArtist?.[1]), album: null, search_terms: [], scope: 'song', ack: '' };
   // `from` is ambiguous in a title-only request. Keep the complete wording as
   // the first identity hypothesis and retain the split form as verified
   // soundtrack/album context. The resolver only accepts the split form when
@@ -1208,7 +1217,7 @@ export function modelFreeRequest(text: string): RequestMatch {
       : trimLiteralRequestTail(unquote(separated?.[2] || query));
   const artist = by?.[2] ? trimLiteralRequestTail(by[2]) : separated?.[1] ? trimLiteralRequestTail(separated[1]) : null;
   return { kind: 'track', title, album: null, unverifiedConditions, artist: artist ? unquote(artist) : null, reversible: !!separated,
-    search_terms: [title], genre: null, language: language?.[1] || null, mood: null, sort: null,
+    search_terms: [title], genre: null, language: language?.[1] || null, mood: null, energy: null, sort: null,
     scope: 'song', intent: 'library search without model interpretation', ack: '' };
 }
 
@@ -1225,7 +1234,7 @@ export function classifyListenerRequest(text: string, literal = modelFreeRequest
     || /\b(?:lyrics?|words|line)\s+(?:are|goes?|containing|that has)\b/iu.test(normalized)) {
     return 'lyrics-or-description';
   }
-  if (literal.album || literal.genre || literal.language || literal.mood || literal.scope === 'album') {
+  if (literal.album || literal.genre || literal.language || literal.mood || literal.energy || literal.scope === 'album') {
     return 'attributes';
   }
   const generic = /^(?:please\s+)?(?:play|queue|put on|request)\s+(?:me\s+)?(?:anything|something|music|a song|a track)|^(?:anything|something|surprise me|more like this)$/iu;
@@ -1383,7 +1392,7 @@ export function repairRequestMatch(match: RequestMatch, text: string): RequestMa
   // A valid empty plan read nothing, so it takes no attribute from the parse:
   // "play Love Song" read as nothing is no request for romantic music.
   const emptyPlan = !classifyUnsupportedLabels(match.unsupported).conditions.length
-    && ![match.title, match.album, match.artist, match.genre, match.language, match.mood, ...(match.search_terms || [])].some(Boolean);
+    && ![match.title, match.album, match.artist, match.genre, match.language, match.mood, match.energy, ...(match.search_terms || [])].some(Boolean);
   // The deterministic parser owns relationship semantics. An interpreter may
   // omit soundtrack context or turn it into an artist, but it cannot rewrite
   // that relationship.
@@ -1405,7 +1414,7 @@ export function repairRequestMatch(match: RequestMatch, text: string): RequestMa
   // Preserve every deterministic constraint the model omitted. This is
   // especially important for combined requests such as "energetic rock in
   // Punjabi": the model may identify the intent but return only one field.
-  for (const key of ['mood', 'genre', 'language'] as const) {
+  for (const key of ['mood', 'energy', 'genre', 'language'] as const) {
     if (!emptyPlan && !match[key] && literal[key]) match = { ...match, [key]: literal[key] };
   }
   // A song quoted right after the request's framing is explicit even if the
@@ -1498,13 +1507,15 @@ export function pinExplicitRequestMatch(match: RequestMatch, text: string): Requ
  */
 export function normalizeRequestMatch(match: RequestMatch, options: { moods?: readonly string[] } = {}): RequestMatch {
   const mood = match.mood ? resolveRequestMood(match.mood, options.moods || []) || match.mood : null;
+  // Invalid model values must not leak into the energy-pool lookup.
+  const energy = match.energy ? resolveRequestEnergy(match.energy) : null;
   // A language named in any recognised form reads as its display name. An
   // unknown one stays as written, so it remains a condition for the catalogue
   // to meet rather than one dropped for being unrecognised.
   const language = match.language && resolveLanguageCode(match.language)
     ? (languageDisplayName(match.language) || match.language)
     : match.language || null;
-  return { ...match, mood, language };
+  return { ...match, mood, energy, language };
 }
 
 // The listener's words as an exact title, then an exact artist: no fuzzy
@@ -1532,6 +1543,7 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   queuedIds: Set<string>;
   currentId?: string | null;
   moodSongs(mood: string): Promise<RequestSong[]>;
+  energySongs?(energy: RequestEnergy): Promise<RequestSong[]>;
   languageSongs?(language: string): Promise<RequestSong[]>;
   fallbackSongs(): Promise<RequestSong[]>;
   similarSongs?(): Promise<RequestSong[]>;
@@ -1594,18 +1606,22 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   // the listener's words never asked for. The search terms those words hold
   // may still name the song, so each is tried as a title before any pool.
   const namedTerms = deps.text !== undefined && !title && match.title === null && !match.album && match.scope !== 'album'
-    && [match.mood, match.genre, match.language].some(Boolean) && !required.length
+    && [match.mood, match.energy, match.genre, match.language].some(Boolean) && !required.length
     && !explicitRequestAttribute(deps.text, match, match.mood)
     ? nameSearchTerms(match).filter(term => inRequest(deps.text!, term)) : [];
   // Once a named song missed, a pool draw only stands in for it.
   let standingIn = false;
   const moodPool = match.mood ? await safe('mood tracks', () => deps.moodSongs(match.mood!), []) : [];
+  const energyPool = match.energy && deps.energySongs
+    ? await safe('energy tracks', () => deps.energySongs!(match.energy!), [])
+    : [];
   const languagePool = match.language && deps.languageSongs
     ? await safe('language tracks', () => deps.languageSongs!(canonicalLanguage(match.language!) || match.language!), [])
     : [];
   const moodIds = new Set(moodPool.map(song => song.id));
   const moodMatches = (song: RequestSong) => !match.mood || moodIds.has(song.id)
     || Boolean(song.moods?.some(m => requestName(m) === requestName(match.mood)));
+  const energyMatches = (song: RequestSong) => !match.energy || requestName(song.energy) === requestName(match.energy);
   let resolvedArtistName = match.artist;
   // The complete "X from Y" wording is a title in its own right ("Postcards
   // from Italy"), so only the split "X" reading has to prove Y in the
@@ -1636,6 +1652,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   const genreMatches = (song: RequestSong) => !match.genre
     || tags(song).some(g => requestGenreMatches(genre || match.genre!, g))
     || (overlappingLanguageGenre && languageMatches(song));
+  const unmetPreferences = (song: RequestSong): string[] => [
+    !moodMatches(song) && 'mood',
+    !genreMatches(song) && 'genre',
+    !languageMatches(song) && 'language',
+    !energyMatches(song) && 'energy',
+  ].filter((value): value is string => !!value);
   const constraints = (song: RequestSong, source: string) =>
     (!requiredGenre || (genre && source === `genre:${genre}`) || genreMatches(song))
     && (!requiredLanguage || (source === 'language-library' && languagePool.length > 0) || languageMatches(song));
@@ -1655,10 +1677,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const moodScore = overlap((similaritySeed.moods || []).map(requestName), (song.moods || []).map(requestName));
     const languageScore = similaritySeed.language && song.language
       ? Number(requestLanguageTagMatches(similaritySeed.language, song.language)) : 0;
+    const energyScore = similaritySeed.energy && song.energy
+      ? Number(requestName(similaritySeed.energy) === requestName(song.energy)) : 0;
     const tempoScore = bpmCompat(similaritySeed.bpm ?? null, song.bpm ?? null);
     const keyScore = keyCompat(similaritySeed.musicalKey ?? null, song.musicalKey ?? null);
     return 0.55 * audio + 0.14 * genreScore + 0.10 * moodScore + 0.08 * languageScore
-      + 0.05 * tempoScore + 0.03 * keyScore;
+      + 0.05 * energyScore + 0.05 * tempoScore + 0.03 * keyScore;
   };
   const choose = (songs: RequestSong[]) => {
     if (match.similarTo && similaritySeed) {
@@ -1667,7 +1691,8 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     }
     const score = (song: RequestSong) => Number(!!match.mood && moodMatches(song))
       + Number(!!match.genre && !requiredGenre && genreMatches(song))
-      + Number(!!match.language && !requiredLanguage && languageMatches(song));
+      + Number(!!match.language && !requiredLanguage && languageMatches(song))
+      + Number(!!match.energy && energyMatches(song));
     const best = songs.reduce((best, song) => Math.max(best, score(song)), 0);
     const pool = songs.filter(song => score(song) === best);
     if (deps.choose) return deps.choose(pool);
@@ -1756,9 +1781,12 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     const track = choose(pool.filter(eligible));
     const named = exact && !standingIn;
     if (track) {
-      const unmetPreferences = [!moodMatches(track) && 'mood', !genreMatches(track) && 'genre', !languageMatches(track) && 'language']
-        .filter((value): value is string => !!value);
-      return { track, source, outcome: named ? 'matched' : 'substituted', errors, unmetPreferences };
+      const unmet = unmetPreferences(track);
+      const hasIdentity = Boolean(title || resolvedArtistName || match.album);
+      const outcome = !named ? 'substituted'
+        : unmet.length ? (hasIdentity ? 'partial' : 'substituted')
+          : 'matched';
+      return { track, source, outcome, errors, unmetPreferences: unmet };
     }
     // Preserve the requested identity for an honest refusal, never replace an
     // exact recording merely because it is queued or on cooldown.
@@ -1785,13 +1813,13 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
         errors,
       };
     }
+    const unmet = unmetPreferences(track);
     return {
       track,
       source,
-      outcome: 'matched',
+      outcome: unmet.length ? 'partial' : 'matched',
       errors,
-      unmetPreferences: [!moodMatches(track) && 'mood', !genreMatches(track) && 'genre', !languageMatches(track) && 'language']
-        .filter((value): value is string => !!value),
+      unmetPreferences: unmet,
     };
   };
   const refusal = (): RequestSelection | null => held ? {
@@ -2163,6 +2191,10 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     }
     if (match.mood) {
       const result = select(moodPool, `library-mood:${match.mood}`);
+      if (result) return result;
+    }
+    if (match.energy) {
+      const result = select(energyPool, `library-energy:${match.energy}`);
       if (result) return result;
     }
     // A genre/language may be absent from Navidrome's genre index even though

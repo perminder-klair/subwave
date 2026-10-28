@@ -648,7 +648,7 @@ test('a named song in an unavailable language does not queue the wrong language'
 test('unmet mood stays diagnostic when the requested artist is matched', async () => {
   modelOutput = { artist: 'Queen', mood: 'calm', search_terms: ['Queen'] };
   const result = await submit('Play something calm by Queen');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.equal(result.track.artist, 'Queen');
   assert.doesNotMatch(result.ack, /alternative|verify the requested mood/);
   assert.equal(queue.upcoming.length, 1);
@@ -665,7 +665,7 @@ test('an artist mood description is not restored as a literal song title', async
 test('failed interpretation can preserve an artist and treat mood as a preference', async () => {
   modelError = true;
   const result = await submit('Play something calm by Queen');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.equal(result.track.artist, 'Queen');
 });
 
@@ -807,7 +807,7 @@ for (const metadata of [{ genre: undefined }, { language: undefined }, { genre: 
     catalogueSongs = [{ ...exact, ...metadata }, filler];
     modelOutput = { artist: 'Queen', search_terms: ['Bohemian Rhapsody', 'Queen'], genre: 'rock', mood: 'celebratory', language: 'English' };
     const result = await submit();
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, exact.id);
     assert.doesNotMatch(result.ack, /alternative|verify the requested mood/);
     assert.ok(requestLog.snapshot(1)[0].unmetPreferences.includes('mood'));
@@ -817,7 +817,7 @@ for (const metadata of [{ genre: undefined }, { language: undefined }, { genre: 
 test('review: condition words inside a named title do not make a guessed genre explicit', async () => {
   catalogueSongs = [{ ...exact, title: 'Jazz Song', genre: undefined }];
   modelOutput = { artist: 'Queen', title: 'Jazz Song', genre: 'Jazz' };
-  assert.equal((await submit('Queen, Jazz Song')).outcome, 'matched');
+  assert.equal((await submit('Queen, Jazz Song')).outcome, 'partial');
 });
 
 test('review: explicit language still constrains fallback after interpreter failure', async () => {
@@ -1026,7 +1026,7 @@ for (const text of issuePhrasings) {
     artistSongs = [killerQueen];
     genreSongs = [filler];
     const result = await submit(text);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, exact.id);
   });
 
@@ -1047,7 +1047,7 @@ test('#1961: a reply that names no artist still keeps a song the listener named'
   modelOutput = { ...issueReply, artist: null, search_terms: ['Bohemian Rhapsody'] };
   genreSongs = [filler];
   const result = await submit('play Bohemian Rhapsody');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.equal(queue.upcoming[0].track.id, exact.id);
 });
 
@@ -1058,7 +1058,7 @@ for (const text of ['Queen, Bohemian Rhapsody', 'Bohemian Rhapsody by Queen', 'Q
     modelOutput = { ...issueReply, artist: null };
     genreSongs = [filler];
     const result = await submit(text);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, exact.id);
   });
 
@@ -1079,7 +1079,7 @@ for (const text of ['Play Bohemian Rhapsody by Queen, it is my birthday', 'Bohem
     modelOutput = issueReply;
     artistSongs = [killerQueen];
     const result = await submit(text);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, exact.id);
   });
 
@@ -1108,7 +1108,7 @@ test('a model that respells a name with "The" cannot turn a word in it into a ha
   catalogueSongs = [filler, heyYou];
   modelOutput = { kind: 'track', title: 'Hey You', artist: 'The Rock Steady Crew', genre: 'rock', search_terms: ['Hey You'] };
   const result = await submit('Hey You by Rock Steady Crew');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.equal(queue.upcoming[0].track.id, heyYou.id);
 });
 
@@ -1179,7 +1179,7 @@ for (const [open, close] of [['"', '"'], ['“', '”'], ["'", "'"], ['‘', '�
     artistSongs = [wrong];
     modelOutput = { title: null, artist: 'Queen', genre: 'rock', mood: 'celebratory', search_terms: [wrong.title] };
     const result = await submit(`Play ${open}Bohemian Rhapsody${close}`);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, exact.id);
   });
 }
@@ -1219,7 +1219,7 @@ test('a quoted title followed by a dedication still outranks an unrelated search
   artistSongs = [killerQueen];
   modelOutput = { title: null, artist: 'Queen', genre: 'rock', mood: 'celebratory', search_terms: ['Killer Queen'] };
   const result = await submit('Play "Bohemian Rhapsody" for my mum');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'partial');
   assert.equal(queue.upcoming[0].track.id, exact.id);
 });
 
@@ -1502,7 +1502,7 @@ for (const word of titleWords) {
     genreSongs = [filler];
     modelOutput = { kind: 'track', title: word, artist: null, search_terms: [word], scope: 'song' };
     const result = await submit(`play ${word}`);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'partial');
     assert.equal(queue.upcoming[0].track.id, track.id);
     assert.equal(bodies.length, 1);
   });
@@ -1568,7 +1568,7 @@ test('a bare attribute word can be an artist, read or not', async () => {
     modelError = down;
     modelOutput = { kind: 'track', title: null, artist: 'Love', search_terms: [], scope: 'song' };
     const result = await submit('play Love');
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, down ? 'matched' : 'partial');
     assert.equal(queue.upcoming[0].track.id, band.id);
   }
 });
@@ -1644,7 +1644,7 @@ for (const [title, artist] of [['Love Song', 'Sara Bareilles'], ['Work Song', 'H
       modelOutput = { kind: 'track', title, artist: null, search_terms: [title], scope: 'song' };
       if (condition !== 'interpreter up') await fallbackWithNoModel(condition);
       const result = await submit(`play ${title}`);
-      assert.equal(result.outcome, 'matched');
+      assert.equal(result.outcome, condition === 'interpreter up' ? 'partial' : 'matched');
       assert.equal(queue.upcoming[0].track.id, track.id);
     });
   }
@@ -1670,7 +1670,7 @@ test('a track named with the opening frame is found, and the frame alone finds n
 
 for (const failure of ['the agent answered nothing', 'the agent failed']) {
   for (const [text, reading, outcome] of [
-    ['play funk', { genre: 'Funk' }, 'matched'],
+    ['play funk', { genre: 'Funk' }, 'substituted'],
     ['रॉक', { genre: 'Rock' }, 'matched'],
     ['play mellow', { mood: 'calm' }, 'substituted'],
     ['play happy', { mood: 'celebratory' }, 'substituted'],
@@ -1702,7 +1702,7 @@ test('Direct reads one word too, and the agent stays out of it', async () => {
   genreSongs = [filler];
   modelOutput = { kind: 'track', title: null, genre: 'Funk', search_terms: [], scope: 'song' };
   const result = await submit('play funk');
-  assert.equal(result.outcome, 'matched');
+  assert.equal(result.outcome, 'substituted');
   assert.equal(requestLog.snapshot(1)[0].pickSource, 'genre:Funk');
   assert.equal(bodies.length, 1);
 });
@@ -1714,7 +1714,7 @@ for (const text of ['R&B', 'play R&B', 'R&B please']) {
     genreSongs = [filler];
     modelError = true;
     const result = await submit(text);
-    assert.equal(result.outcome, 'matched');
+    assert.equal(result.outcome, 'substituted');
     assert.equal(requestLog.snapshot(1)[0].pickSource, 'genre:R&B');
   });
 }
@@ -1971,7 +1971,7 @@ test('one word gets the whole interpreter budget too', async t => {
   const settled = resolveListenerRequest(entry);
   await advanceUntilSettled(t, entry, 40_000);
   await settled;
-  assert.equal(entry.outcome, 'matched');
+  assert.equal(entry.outcome, 'substituted');
   assert.notEqual(entry.interpretationFallback, true);
 });
 

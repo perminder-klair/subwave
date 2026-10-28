@@ -78,13 +78,96 @@ export function searchCacheSize(): number {
 async function memo(
   key: string,
   ttl: number,
-  fn: () => Promise<SearchResponse>,
+  fn: (signal: AbortSignal) => Promise<SearchResponse>,
+  signal?: AbortSignal,
 ): Promise<SearchResponse> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttl) return hit.val;
-  const val = await fn();
-  cache.set(key, { val, at: Date.now() });
-  return val;
+  let shared = inFlight.get(key);
+  if (!shared) {
+    const controller = new AbortController();
+    // Publish the promise before starting the provider call. A synchronous
+    // fetch seam otherwise leaves a same-tick gap where another caller can
+    // start a duplicate request.
+    const request = Promise.resolve().then(() => fn(controller.signal)).then(val => {
+      // Empty provider responses are often transient. Do not let one empty
+      // response suppress fresh evidence for the entire cache lifetime.
+      if (val.answer.trim() || val.results.length > 0) cache.set(key, { val, at: Date.now() });
+      return val;
+    });
+    shared = { promise: request, controller, consumers: 0, settled: false };
+    inFlight.set(key, shared);
+    const clear = () => {
+      shared!.settled = true;
+      if (inFlight.get(key) === shared) inFlight.delete(key);
+    };
+    request.then(clear, clear);
+  }
+  shared.consumers++;
+  const reason = signal?.reason;
+  return awaitWithAbort(shared.promise, signal, () => {
+    shared!.consumers--;
+    if (!shared!.settled && shared!.consumers === 0) shared!.controller.abort(reason);
+  });
+}
+
+type InFlightSearch = {
+  promise: Promise<SearchResponse>;
+  controller: AbortController;
+  consumers: number;
+  settled: boolean;
+};
+const inFlight = new Map<string, InFlightSearch>();
+
+function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, onDone: () => void): Promise<T> {
+  if (!signal) return promise.finally(onDone);
+  if (signal.aborted) {
+    onDone();
+    return Promise.reject(signal.reason || new DOMException('The operation was aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let finished = false;
+    const abort = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      onDone();
+      reject(signal.reason || new DOMException('The operation was aborted', 'AbortError'));
+    };
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(value => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      onDone();
+      resolve(value);
+    }, error => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      onDone();
+      reject(error);
+    });
+  });
+}
+
+function normalizedSearchQuery(query: string): string {
+  return query.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+}
+
+/** Cache identity follows provider configuration, recency, objective and query. */
+export function searchCacheKey(query: string, opts?: { recency?: 'day' | 'week' | 'month'; objective?: string }): string {
+  const search = settings.get().search;
+  const provider = search?.provider || 'duckduckgo';
+  return JSON.stringify({
+    provider,
+    baseUrl: provider === 'searxng' ? String(search?.baseUrl || '').trim().replace(/\/+$/, '') : '',
+    engines: provider === 'searxng' ? String(search?.searxngEngines || '').trim() : '',
+    recency: opts?.recency || '',
+    objective: searchObjective(opts?.objective) || '',
+    query: normalizedSearchQuery(query),
+  });
 }
 
 // The one key slot every keyed backend reads: the saved settings.search.apiKey,
@@ -725,10 +808,9 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
 
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
-// 30-min memo. Cache key includes the provider, recency and objective so two
-// callsites with different backends or hints don't share results. The
-// objective (search-objective.ts) reaches Keenable only; every other backend
-// is called exactly as without one.
+// 30-min memo. Cache identity includes provider configuration, recency and
+// objective. The objective reaches Keenable only; other backends receive the
+// same query they did before.
 export async function searchWeb(
   query: string,
   opts?: { recency?: 'day' | 'week' | 'month'; signal?: AbortSignal; objective?: string },
@@ -736,20 +818,19 @@ export async function searchWeb(
   const provider = settings.get().search?.provider || 'duckduckgo';
   const recency = opts?.recency;
   const objective = searchObjective(opts?.objective);
-  // JSON, not a ':' join: an objective is free text and may hold the separator.
-  const key = JSON.stringify([provider, recency || '', objective || '', query.toLowerCase()]);
+  const key = searchCacheKey(query, { recency, objective: objective || undefined });
   try {
-    return await memo(key, CACHE_TTL_MS, () => {
-      if (provider === 'searxng') return searxngSearch(query, recency, opts?.signal);
-      if (provider === 'tavily') return tavilySearch(query, opts?.signal);
-      if (provider === 'brave') return braveSearch(query, recency, opts?.signal);
-      if (provider === 'keenable') return keenableSearch(query, recency, opts?.signal, objective);
+    return await memo(key, CACHE_TTL_MS, sharedSignal => {
+      if (provider === 'searxng') return searxngSearch(query, recency, sharedSignal);
+      if (provider === 'tavily') return tavilySearch(query, sharedSignal);
+      if (provider === 'brave') return braveSearch(query, recency, sharedSignal);
+      if (provider === 'keenable') return keenableSearch(query, recency, sharedSignal, objective);
       if (provider === 'parallel') return parallelSearch(query, recency);
-      if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
-      if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);
-      if (provider === 'specstream') return specstreamSearch(query, opts?.signal);
-      return duckduckgoSearch(query, opts?.signal);
-    });
+      if (provider === 'firecrawl') return firecrawlSearch(query, recency, sharedSignal);
+      if (provider === 'outcrawl') return outcrawlSearch(query, sharedSignal);
+      if (provider === 'specstream') return specstreamSearch(query, sharedSignal);
+      return duckduckgoSearch(query, sharedSignal);
+    }, opts?.signal);
   } catch (error) {
     if (opts?.signal?.aborted) throw error;
     throw typedProviderError(provider, error);
