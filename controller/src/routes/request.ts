@@ -29,7 +29,7 @@ import {
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
 import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestedRecording, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
-import { canonicalLanguage } from '../music/request-normalize.js';
+import { canonicalLanguage, type RequestEnergy } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
 import { ARTIST_VARIETY_WINDOW, drawRankedRequestCandidate, drawRequestCandidate } from '../broadcast/dj-agent/artist-guard.js';
@@ -76,6 +76,7 @@ export interface ListenerRequestEntry {
   classification?: string;
   intent?: string | null;
   mood?: string | null;
+  energy?: RequestEnergy | null;
   scope?: string | null;
   sort?: string | null;
   artist?: string | null;
@@ -392,6 +393,7 @@ function recordOutcome(entry) {
       pickSource: entry.pickSource || null,
       intent: entry.intent ?? null,
       mood: entry.mood ?? null,
+      energy: entry.energy ?? null,
       scope: entry.scope ?? null,
       sort: entry.sort ?? null,
       artist: entry.artist ?? null,
@@ -938,6 +940,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   }
   queue.log('intent', `"${text}" → ${matched.intent || '(no intent)'}`, {
     mood: matched.mood,
+    energy: matched.energy,
     scope: matched.scope,
     sort: matched.sort,
     artist: matched.artist,
@@ -964,6 +967,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   const recordReading = () => {
     entry.intent = matched.intent || null;
     entry.mood = matched.mood || null;
+    entry.energy = matched.energy || null;
     entry.scope = matched.scope || null;
     entry.sort = matched.sort || null;
     entry.artist = matched.artist || null;
