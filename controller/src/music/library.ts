@@ -388,6 +388,25 @@ export function sectionCount(t: { structure?: any[] | null } | null | undefined)
 // spread, serialised and handed on, and a copy is not vouched for, so it falls
 // back to the lookup.
 const mirrorRows = new WeakSet<object>();
+type SlimTrackInput = Pick<TrackRecord,
+  'id' | 'title' | 'artist' | 'album' | 'albumId' | 'artistId' | 'year' |
+  'originalYear' | 'isCompilation' | 'yearUntrusted' | 'genres' | 'genre' |
+  'moods' | 'energy' | 'durationSec'> & {
+  language: TrackRecord['language'] | string | null;
+  languages?: string[];
+  audioMoods?: string[];
+  bpm?: number | null;
+  musicalKey?: string | null;
+  introMs?: number | null;
+  loudnessLufs?: number | null;
+  structure?: TrackRecord['structure'];
+  vocalRanges?: TrackRecord['vocalRanges'];
+  vocalRangesInvalid?: boolean;
+  tailVocalRanges?: TrackRecord['tailVocalRanges'];
+  tailVocalRangesInvalid?: boolean;
+  explicitStatus?: TrackRecord['explicitStatus'];
+  pace?: TrackRecord['pace'];
+};
 
 function fromMirror<T extends object>(row: T): T {
   mirrorRows.add(row);
@@ -399,7 +418,8 @@ export function isMirrorRow(row: unknown): boolean {
   return typeof row === 'object' && row !== null && mirrorRows.has(row);
 }
 
-function slimTrack(r: db.EnergyPoolRecord) {
+function slimTrack(r: SlimTrackInput) {
+  const languageTag = typeof r.language === 'object' && r.language ? r.language : null;
   return fromMirror({
     id: r.id,
     title: r.title,
@@ -419,8 +439,8 @@ function slimTrack(r: db.EnergyPoolRecord) {
     yearUntrusted: r.yearUntrusted,
     genres: r.genres,
     genre: r.genre,
-    language: r.language,
-    languages: r.languages,
+    language: typeof r.language === 'string' ? r.language : r.language?.primaryLanguage ?? null,
+    languages: Array.isArray(r.languages) ? r.languages : languageTag?.languages ?? [],
     moods: r.moods,
     // Sound-derived moods (music/audio-moods.ts), [] until scored. Kept
     // separate from the editorial `moods`.
@@ -473,11 +493,7 @@ export function songsByEnergy(energy: string | null | undefined): LibraryTrack[]
 
 export function songsByLanguage(language: string | null | undefined): LibraryTrack[] {
   if (!language || !loaded) return [];
-  return blocklist.rejectBlocked(db.songsByLanguage(language).map(t => ({
-    ...slimTrack(t),
-    language: t.language?.primaryLanguage ?? null,
-    languages: t.language?.languages ?? [],
-  })));
+  return blocklist.rejectBlocked(db.songsByLanguage(language).map(slimTrack));
 }
 
 // KNN over the text embedding space. `seed` is normally a track id, but the
