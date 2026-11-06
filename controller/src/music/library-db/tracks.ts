@@ -1127,6 +1127,7 @@ export function markDiscogsDue(ids: readonly string[]): void {
   d.transaction(() => {
     for (const id of ids) mark.run(id);
   })();
+}
 
 // Language is a separate artifact from mood tagging. Automatic passes may
 // fill an unknown result, but they can never overwrite an operator's manual
