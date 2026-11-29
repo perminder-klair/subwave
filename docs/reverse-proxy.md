@@ -78,6 +78,28 @@ it for every client.** Leaving it costs listeners with an out-of-date password
 that dialog until the player's check clears it. Stripping it locks every client
 in the first list out, with no error that says why.
 
+### Safari behind a TLS proxy and large cookies
+
+Two Icecast-KH behaviours affect `/stream*` when another proxy sits in front of
+SUB/WAVE:
+
+- **WebKit 302 redirects to `http://`.** Icecast-KH answers Safari with a `302`
+  carrying `Location: http://<host>/stream.mp3?...&_ic2=...`. Behind a
+  TLS-terminating proxy, Safari refuses to downgrade from `https://` to
+  `http://` and stalls on "Acquiring". The bundled `docker/Caddyfile` and
+  `docker/aio/Caddyfile` rewrite `Location: http://` to `https://` whenever the
+  outer proxy forwards `X-Forwarded-Proto: https` (leaving plain-HTTP LAN
+  installs unchanged). Make sure your outer TLS proxy sends
+  `X-Forwarded-Proto: https` when fronting the bundled edge or AIO image.
+- **TCP resets on >4 KB request headers.** Icecast-KH drops connections whose
+  HTTP request headers exceed roughly 4 KB. Browsers attach every cookie set on
+  the parent hostname across all ports, which easily crosses that limit on a
+  homelab host sharing other web apps. Icecast does not read cookies (listener
+  auth uses `?auth=` or HTTP Basic), so both bundled Caddyfiles strip `Cookie`
+  before proxying to Icecast (`header_up -Cookie`). On a BYO nginx proxy, add
+  `proxy_set_header Cookie "";` and `proxy_redirect http:// https://;` to both
+  `/stream` locations if you see Safari stalls or `502` resets on stream opens.
+
 ### Optional: a listener-country header
 
 Admin → Stats rolls listener sessions up by country, and the value it reads
