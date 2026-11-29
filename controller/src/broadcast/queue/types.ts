@@ -195,6 +195,14 @@ export interface QueueItem {
   transitionSfx?: string;
   startedAt?: string;
   endedAt?: string;
+  // Total ms this track spent frozen in completed idle pauses (#2403). Kept
+  // beside `startedAt` rather than mutating it so show-change detection,
+  // jingle-seam lookups, and play history keep the original air start time.
+  pausedMs?: number;
+  // ISO timestamp when an active idle pause froze this track (#2403). Cleared
+  // on resume and persisted in queue.json so a controller restart mid-pause
+  // keeps the pause origin.
+  pausedAt?: string | null;
   source?: string;
   // Effective cue points stamped at drain time. The pair-drain deadline math
   // uses cueOutSec - cueInSec: both are absolute file offsets, while startedAt

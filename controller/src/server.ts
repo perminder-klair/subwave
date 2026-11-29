@@ -387,6 +387,10 @@ app.listen(config.server.port, async (err?: Error) => {
       drop: (stale, { skip }) => queue.dropProgrammeFromEarlierShow(stale, skip ? skipTrack : null),
       log: line => queue.log('scheduler', line),
     });
+  }, {
+    onPause: () => queue.noteIdlePauseStart(),
+    onPauseEnd: (pausedMs) => queue.noteIdlePauseEnd(pausedMs),
+    onLiveBoot: () => queue.clearStaleIdlePause(),
   });
   startAudienceMonitor().catch(err => console.error('[audience] init failed:', err.message));
   // Up front so the sync readers see data from the first pick.
