@@ -262,14 +262,25 @@ async function steerAwayCandidates<T>(
   if (!seedId) return found;
   const { tools, seen: fresh } = buildPickerTools(scope);
   // Read as the Shortlist reads its sources: only `execute` is called here.
-  const t = tools as Record<string, { execute?: (args: { songId: string }, options: unknown) => Promise<unknown> } | undefined>;
+  const t = tools as Record<string, { execute?: (args: Record<string, unknown>, options: unknown) => Promise<unknown> } | undefined>;
+  const execOpts = () => ({
+    toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
+  });
   try {
-    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, {
-      toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
-    });
+    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
   } catch { /* no extra candidates */ }
+  // Under a strict playlist lock, library-wide similarity neighbours may all
+  // intersect away or share the run's genre; also sample the locked playlist
+  // itself via showPlaylistTracks so off-genre in-set tracks can break the run
+  // without ever leaving playlistLock (#2426).
+  if (scope.playlistLock && t.showPlaylistTracks) {
+    try {
+      await t.showPlaylistTracks.execute?.({}, execOpts());
+    } catch { /* no extra candidates */ }
+  }
   for (const [id, song] of fresh) {
     if (id === seedId) continue;
+    if (scope.playlistLock && !scope.playlistLock.has(id)) continue;
     found.set(id, song);
     if (!seen.has(id)) seen.set(id, song);
   }

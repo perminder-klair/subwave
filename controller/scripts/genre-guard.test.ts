@@ -318,12 +318,13 @@ test('the steer call runs only when every candidate is in the run', async () => 
   }
 });
 
-test('the guard is for whole-library programming: a genre list or an owned direction exempts the pick', () => {
+test('the guard exempts genre-listed shows, episodes, and journeys, but stays active under a strict playlist lock', () => {
   assert.equal(genreGuardApplies({}, null), true, 'no show, or a show with no genre list');
   assert.equal(genreGuardApplies({}, []), true);
   assert.equal(genreGuardApplies({}, ['Reggae']), false, 'the show chose its genres, soft or strict');
   assert.equal(genreGuardApplies({ episodeSource: { kind: 'artist' } }, null), false, 'a prepared episode');
-  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, null), false, 'a strict playlist');
+  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, null), true, 'a strict playlist still breaks genre runs (#2426)');
+  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, ['Reggae']), false, 'a strict playlist with explicit show genres stays exempt');
   assert.equal(genreGuardApplies({ audioWaypoint: [0.1, 0.2] }, null), false, 'a sonic journey');
   assert.equal(genreGuardApplies({ audioWaypoint: [] }, null), true, 'an empty waypoint is no journey');
 });
