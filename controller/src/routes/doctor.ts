@@ -33,7 +33,7 @@ router.get('/doctor/stream', requireAdmin, async (_req, res) => {
       sections.push(sec);
       send('section', sec);
     }
-    send('done', doctor.finalizeReport(sections));
+    send('done', await doctor.finalizeReport(sections));
   } catch (err: any) {
     send('error', { error: err?.message || 'doctor failed' });
   } finally {
@@ -82,6 +82,39 @@ router.post('/doctor/review', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'missing report' });
     }
     res.json(await doctor.reviewReport(report));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Dismiss a single Doctor warning by (section, label) (#2406). Persists across
+// restarts and updates the cached report/summary immediately.
+router.post('/doctor/dismiss', requireAdmin, async (req, res) => {
+  try {
+    const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+    if (!section || !label) {
+      return res.status(400).json({ error: 'section and label are required' });
+    }
+    res.json(await doctor.dismissWarning(section, label));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Restore a single dismissed warning when (section, label) are provided, or
+// restore all dismissed warnings when called with an empty body (#2406).
+router.post('/doctor/restore', requireAdmin, async (req, res) => {
+  try {
+    const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+    if ((section && !label) || (!section && label)) {
+      return res.status(400).json({ error: 'provide both section and label, or neither to restore all' });
+    }
+    const updated = section && label
+      ? await doctor.restoreWarning(section, label)
+      : await doctor.restoreAllWarnings();
+    res.json(updated);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

@@ -99,3 +99,17 @@ test('the library section files under the crate by its #692 name', () => {
   assert.equal(partOfSection('Music library'), 'crate');
   assert.ok(EXPECTED_SECTIONS.includes('Music library'));
 });
+
+test('dismissed warnings do not turn a rig part amber or circle it (#2406)', () => {
+  const r = allOk();
+  r.sections[r.sections.findIndex(x => x.name === 'Music library')] = {
+    name: 'Music library',
+    findings: [
+      { label: 'connection', status: 'ok' },
+      { label: 'embedding model', status: 'warn', dismissed: true },
+    ],
+  };
+  const states = rigStates(r, false);
+  assert.equal(states.crate, 'ok');
+  assert.equal(fixFirstPart(r, null, states), null);
+});

@@ -66,7 +66,7 @@ export function rigStates(report: DoctorReport | null, running: boolean): Record
     }
     const statuses = report.sections
       .filter(s => partOfSection(s.name) === part.id)
-      .flatMap(s => s.findings.map(f => f.status));
+      .flatMap(s => s.findings.filter(f => !f.dismissed).map(f => f.status));
     out[part.id] = worstStatus(statuses);
   }
   return out;

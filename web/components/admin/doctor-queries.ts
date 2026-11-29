@@ -18,6 +18,7 @@ export interface DoctorFinding {
   detail?: string;
   hint?: string;
   fix?: DoctorFixAction;
+  dismissed?: boolean;
 }
 
 export interface DoctorSection {
@@ -129,6 +130,44 @@ export function useDoctorFixMutation(adminFetch: AdminFetch) {
     },
     onDone: async (_data, _vars, client) => {
       await client.invalidateQueries({ queryKey: doctorKeys.last(), exact: true, refetchType: 'none' });
+    },
+    toastOnError: false,
+  });
+}
+
+export function useDoctorDismissMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<DoctorLast, { section: string; label: string }>({
+    adminFetch,
+    request: (payload, fetcher) => adminJson<DoctorLast>(fetcher, '/doctor/dismiss', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onDone: (next, _vars, client) => {
+      client.setQueryData<DoctorLast>(doctorKeys.last(), {
+        report: next.report ?? null,
+        review: next.review ?? null,
+      });
+      void client.invalidateQueries({ queryKey: doctorKeys.summary(), exact: true });
+    },
+    toastOnError: false,
+  });
+}
+
+export function useDoctorRestoreMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<DoctorLast, { section?: string; label?: string }>({
+    adminFetch,
+    request: (payload, fetcher) => adminJson<DoctorLast>(fetcher, '/doctor/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onDone: (next, _vars, client) => {
+      client.setQueryData<DoctorLast>(doctorKeys.last(), {
+        report: next.report ?? null,
+        review: next.review ?? null,
+      });
+      void client.invalidateQueries({ queryKey: doctorKeys.summary(), exact: true });
     },
     toastOnError: false,
   });

@@ -11,7 +11,15 @@
 import * as settings from './settings.js';
 import type { DoctorReport, DoctorSection, Finding, StationSettings } from './doctor/types.js';
 import { safe } from './doctor/util.js';
-import { rememberReport } from './doctor/cache.js';
+import { rememberReport, syncDismissalsInCache, tallyActiveCounts } from './doctor/cache.js';
+import {
+  applyDismissals,
+  applyDismissalsToSection,
+  dismissWarning as persistDismissWarning,
+  getDismissedSet,
+  restoreAllWarnings as persistRestoreAllWarnings,
+  restoreWarning as persistRestoreWarning,
+} from './doctor/dismissed.js';
 import { checkBroadcast, checkLlm, checkNavidrome, checkTts } from './doctor/checks-services.js';
 import { checkCapabilities, checkResources, checkTuning } from './doctor/checks-station.js';
 import { checkContent, checkSetup, checkStorage } from './doctor/checks-content.js';
@@ -19,7 +27,8 @@ import { checkContent, checkSetup, checkStorage } from './doctor/checks-content.
 // Re-exported so `import * as doctor from './doctor.js'` reaches everything.
 export * from './doctor/types.js';
 export * from './doctor/cache.js';
-export { clearNavidromeCache, navidromeConnectivity } from './doctor/checks-services.js';
+export { listDismissed, warningKey } from './doctor/dismissed.js';
+export { clearNavidromeCache, navidromeConnectivity, ollamaModelLoadedOnGpu } from './doctor/checks-services.js';
 export { reviewReport } from './doctor/review.js';
 
 // The section roster, in display order. Each check degrades to a 'skip'/'fail'
@@ -46,21 +55,22 @@ function loadSettingsSafe(): StationSettings | null {
 // partial results instead of blocking on the whole assessment.
 export async function* runDoctorSections(): AsyncGenerator<DoctorSection> {
   const s = loadSettingsSafe();
+  const dismissed = await getDismissedSet();
   for (const c of SECTION_CHECKS) {
-    yield { name: c.name, findings: await safe(() => c.run(s)) };
+    yield applyDismissalsToSection({ name: c.name, findings: await safe(() => c.run(s)) }, dismissed);
   }
 }
 
 export function tallyCounts(sections: DoctorSection[]): DoctorReport['counts'] {
-  const counts = { ok: 0, warn: 0, fail: 0, skip: 0 };
-  for (const sec of sections) for (const f of sec.findings) counts[f.status]++;
-  return counts;
+  return tallyActiveCounts(sections);
 }
 
 // The single place a report is minted, so batch, stream and the nightly cron all
 // cache the station's last-known health consistently.
-export function finalizeReport(sections: DoctorSection[]): DoctorReport {
-  const report: DoctorReport = { t: new Date().toISOString(), sections, counts: tallyCounts(sections) };
+export async function finalizeReport(sections: DoctorSection[]): Promise<DoctorReport> {
+  const dismissed = await getDismissedSet();
+  const projected = applyDismissals(sections, dismissed);
+  const report: DoctorReport = { t: new Date().toISOString(), sections: projected, counts: tallyCounts(projected) };
   rememberReport(report);
   return report;
 }
@@ -69,6 +79,21 @@ export async function runDoctor(): Promise<DoctorReport> {
   const sections: DoctorSection[] = [];
   for await (const sec of runDoctorSections()) sections.push(sec);
   return finalizeReport(sections);
+}
+
+export async function dismissWarning(section: string, label: string) {
+  await persistDismissWarning(section, label);
+  return syncDismissalsInCache(true);
+}
+
+export async function restoreWarning(section: string, label: string) {
+  await persistRestoreWarning(section, label);
+  return syncDismissalsInCache(true);
+}
+
+export async function restoreAllWarnings() {
+  await persistRestoreAllWarnings();
+  return syncDismissalsInCache(true);
 }
 
 

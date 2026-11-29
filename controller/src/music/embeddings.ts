@@ -88,17 +88,20 @@ export interface EmbeddingPerfAdvisory {
   local: boolean;
   // Large + slow on CPU relative to the light default (nomic-embed-text).
   heavy: boolean;
+  // Effective Ollama server URL when provider === 'ollama', else ''.
+  ollamaUrl?: string;
 }
 
 // Drives the doctor's "embedding model" advisory; `local` gates the warning.
 // Pure + name-based: never probes, never throws.
 export function embeddingPerfAdvisory(): EmbeddingPerfAdvisory {
-  const { provider, model } = embeddingProviderInfo();
+  const { provider, model, ollamaUrl } = embeddingProviderInfo();
   return {
     model,
     provider,
     local: isLocalEmbeddingProvider(provider),
     heavy: isHeavyEmbeddingModel(model),
+    ...(ollamaUrl ? { ollamaUrl } : {}),
   };
 }
 
