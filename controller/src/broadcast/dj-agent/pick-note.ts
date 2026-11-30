@@ -16,7 +16,7 @@ import { logEvent } from '../../observability/events.js';
 import { onAirPersona } from '../session.js';
 import { pickNoteLanguage, type PickNoteLanguage } from './pick-reason-language.js';
 import { misnamedPickNote, type ClaimTrack } from '../../util/request-claim.js';
-import { scriptLeakVerdict } from '../../util/script-leak-policy.js';
+import { foldLabels, scriptLeakVerdict } from '../../util/script-leak-policy.js';
 
 type Named = { title?: string | null; artist?: string | null } | null | undefined;
 
@@ -67,12 +67,13 @@ export function groundPickNote(queue: any, note: string | null | undefined, { tr
   show?: any;
   route: 'pick' | 'shortlist' | 'pool';
 }): string {
-  const text = typeof note === 'string' ? note : '';
-  if (!text.trim()) return text;
+  const written = typeof note === 'string' ? note : '';
+  if (!written.trim()) return written;
   const pool = [...candidates];
-  const cleaned = pickNoteWithoutScriptLeak(queue, text, { track, candidates: pool, pickAnchor, show, route });
-  if (!cleaned) return '';
-  if (cleaned !== text) return groundPickNote(queue, cleaned, { track, candidates: pool, pickAnchor, show, route });
+  // Stray runs come out first (a pure verdict, so cleaning the cleaned note
+  // again changes nothing), and the claims are judged on what is left.
+  const text = pickNoteWithoutScriptLeak(queue, written, { track, candidates: pool, pickAnchor, show, route });
+  if (!text) return '';
   const others = pool.filter((c) => c && c.id !== track.id);
   const claims = misnamedPickNote(text, {
     track,
@@ -120,7 +121,7 @@ export function pickNoteWithoutScriptLeak(queue: any, note: string | null | unde
   ];
   const verdict = scriptLeakVerdict(text, { languages, names, surface: 'note' });
   if (verdict.action === 'fold') {
-    const folded = verdict.folds.map((f) => `${f.from}→${f.to}`);
+    const folded = foldLabels(verdict.folds);
     queue?.log?.(route === 'shortlist' ? 'shortlist' : 'picker', `${route} note had look-alike letters in a ${languages.primary} note over "${track?.title}" by ${track?.artist} — mended (${folded.map((f) => `"${f}"`).join(', ')})`);
     logEvent('pick.scriptLeak', { agent: route, to: track?.id ?? null, language: languages.primary, folded, outcome: 'folded' });
     return verdict.text;
@@ -133,7 +134,7 @@ export function pickNoteWithoutScriptLeak(queue: any, note: string | null | unde
   logEvent('pick.scriptLeak', {
     agent: route, to: track?.id ?? null, language: languages.primary, runs: verdict.leak.runs, scripts: verdict.leak.scripts,
     outcome: verdict.action === 'strip' ? 'note-stripped' : 'note-plain',
-    ...(verdict.folds.length ? { folded: verdict.folds.map((f) => `${f.from}→${f.to}`) } : {}),
+    ...(verdict.folds.length ? { folded: foldLabels(verdict.folds) } : {}),
   });
   return verdict.action === 'strip' ? verdict.text : '';
 }

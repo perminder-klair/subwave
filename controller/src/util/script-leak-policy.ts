@@ -256,6 +256,11 @@ export interface ScriptFold {
   to: string;
 }
 
+/** Each fold as `from→to`, the one form the logs and events carry. */
+export function foldLabels(folds: readonly ScriptFold[]): string[] {
+  return folds.map((f) => `${f.from}→${f.to}`);
+}
+
 // Homoglyphs. A model writing one script now and then types a letter of
 // another that looks the same, inside a word of its own: a Greek note read
 // "арμονικά" with a Cyrillic а and р, an English line "Hellо" with a Cyrillic
