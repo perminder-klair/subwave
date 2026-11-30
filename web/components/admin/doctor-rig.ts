@@ -49,6 +49,17 @@ export function worstStatus(statuses: DoctorStatus[]): DoctorStatus {
   return worst;
 }
 
+/** A part's active findings by status, for its key line ("2 warn"). A
+ *  dismissed warning counts nowhere, as in the controller's active counts. */
+export function partCounts(report: DoctorReport | null, id: RigPartId): Record<DoctorStatus, number> {
+  const c: Record<DoctorStatus, number> = { ok: 0, warn: 0, fail: 0, skip: 0 };
+  for (const s of report?.sections ?? []) {
+    if (partOfSection(s.name) !== id) continue;
+    for (const f of s.findings) if (!f.dismissed) c[f.status]++;
+  }
+  return c;
+}
+
 export function rigStates(report: DoctorReport | null, running: boolean): Record<RigPartId, RigState> {
   const out = {} as Record<RigPartId, RigState>;
   const arrived = new Set(report?.sections.map(s => s.name) ?? []);
@@ -66,7 +77,7 @@ export function rigStates(report: DoctorReport | null, running: boolean): Record
     }
     const statuses = report.sections
       .filter(s => partOfSection(s.name) === part.id)
-      .flatMap(s => s.findings.map(f => f.status));
+      .flatMap(s => s.findings.filter(f => !f.dismissed).map(f => f.status));
     out[part.id] = worstStatus(statuses);
   }
   return out;

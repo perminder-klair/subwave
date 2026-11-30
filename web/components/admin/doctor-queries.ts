@@ -18,6 +18,7 @@ export interface DoctorFinding {
   detail?: string;
   hint?: string;
   fix?: DoctorFixAction;
+  dismissed?: boolean;
 }
 
 export interface DoctorSection {
@@ -130,6 +131,50 @@ export function useDoctorFixMutation(adminFetch: AdminFetch) {
     onDone: async (_data, _vars, client) => {
       await client.invalidateQueries({ queryKey: doctorKeys.last(), exact: true, refetchType: 'none' });
     },
+    toastOnError: false,
+  });
+}
+
+export interface DoctorDismissal {
+  section: string;
+  label: string;
+  /** The finding's detail exactly as reported: a dismissal names one warning. */
+  detail?: string;
+}
+
+// Dismiss and restore both answer with the re-projected last run; adopt it as
+// the cached `last` and refetch the header badge's summary.
+function adoptDismissalResult(next: DoctorLast, client: QueryClient): void {
+  client.setQueryData<DoctorLast>(doctorKeys.last(), {
+    report: next.report ?? null,
+    review: next.review ?? null,
+  });
+  void client.invalidateQueries({ queryKey: doctorKeys.summary(), exact: true });
+}
+
+export function useDoctorDismissMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<DoctorLast, DoctorDismissal>({
+    adminFetch,
+    request: (payload, fetcher) => adminJson<DoctorLast>(fetcher, '/doctor/dismiss', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onDone: (next, _vars, client) => adoptDismissalResult(next, client),
+    toastOnError: false,
+  });
+}
+
+/** Restores one dismissal, or every one when called with an empty object. */
+export function useDoctorRestoreMutation(adminFetch: AdminFetch) {
+  return useAdminMutation<DoctorLast, DoctorDismissal | Record<string, never>>({
+    adminFetch,
+    request: (payload, fetcher) => adminJson<DoctorLast>(fetcher, '/doctor/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onDone: (next, _vars, client) => adoptDismissalResult(next, client),
     toastOnError: false,
   });
 }

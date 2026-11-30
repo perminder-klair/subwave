@@ -7,6 +7,7 @@ import {
   EXPECTED_SECTIONS,
   RIG_PARTS,
   fixFirstPart,
+  partCounts,
   partOfSection,
   rigStates,
   sectionAnchor,
@@ -98,4 +99,34 @@ test('section anchors are stable slugs', () => {
 test('the library section files under the crate by its #692 name', () => {
   assert.equal(partOfSection('Music library'), 'crate');
   assert.ok(EXPECTED_SECTIONS.includes('Music library'));
+});
+
+test('dismissed warnings do not turn a rig part amber or circle it (#2406)', () => {
+  const r = allOk();
+  r.sections[r.sections.findIndex(x => x.name === 'Music library')] = {
+    name: 'Music library',
+    findings: [
+      { label: 'connection', status: 'ok' },
+      { label: 'embedding model', status: 'warn', dismissed: true },
+    ],
+  };
+  const states = rigStates(r, false);
+  assert.equal(states.crate, 'ok');
+  assert.equal(fixFirstPart(r, null, states), null);
+});
+
+test('a part counts only its active warnings when one of two is dismissed (#2406)', () => {
+  const r = allOk();
+  r.sections[r.sections.findIndex(x => x.name === 'Content')] = {
+    name: 'Content',
+    findings: [
+      { label: 'show lists', status: 'warn', detail: '"Morning": no listed jingle exists', dismissed: true },
+      { label: 'show lists', status: 'warn', detail: '"Late Night": no listed jingle exists' },
+    ],
+  };
+  const states = rigStates(r, false);
+  assert.equal(states.crate, 'warn');
+  // Music library's one ok plus the active warning; the dismissed one is nowhere.
+  assert.deepEqual(partCounts(r, 'crate'), { ok: 1, warn: 1, fail: 0, skip: 0 });
+  assert.equal(fixFirstPart(r, null, states), 'crate');
 });
