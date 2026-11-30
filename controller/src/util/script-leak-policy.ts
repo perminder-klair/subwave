@@ -339,6 +339,14 @@ function homoglyphFold(line: string, run: string, start: number, end: number): s
 //   (c) otherwise a mixed word: a leak on speech (one regeneration, then the
 //       drop), and left as written in a note, where taking it out would cut a
 //       real word in half.
+// Two glued shapes are grammar, not a slip, and are kept exactly as written
+// (no fold, no split, no leak) before any of that:
+//   - a Hebrew or Arabic prefix glued to a Latin word. Both languages write
+//     their one-letter particles (Hebrew ב ה ו כ ל מ ש, Arabic و ف ب ك ل and
+//     the article ال) onto the next word, a Latin name included: «בSpotify»,
+//     «לRadiohead», «بالjazz»;
+//   - a short Cyrillic case ending on a Latin word, «Radioheadа» (a Russian
+//     genitive). Folding it into Latin wrote "Radioheada", a word nobody says.
 // A token a supplied name carries whole is never touched. Scripts written
 // without spaces between words, or whose grammar glues particles onto a Latin
 // name (Chinese, Japanese, Korean, Thai, Lao, Khmer, Burmese, Tibetan), mix
@@ -346,6 +354,20 @@ function homoglyphFold(line: string, run: string, start: number, end: number): s
 // nor is a Latin-only speaker, whose only script is Latin.
 const UNSPACED_SCRIPTS: readonly ScriptName[] = ['Han', 'Hiragana', 'Katakana', 'Bopomofo', 'Hangul', 'Thai', 'Lao', 'Khmer', 'Myanmar', 'Tibetan'];
 const TOKEN = /[\p{L}\p{M}]+/gu;
+// A particle prefix and the Latin word it is glued to. Up to three particle
+// letters stack (Hebrew וכש, Arabic وبال); the Arabic tatweel (ـ) may join them.
+const LATIN_WORD = String.raw`\p{Script=Latin}[\p{Script=Latin}\p{M}]*`;
+const GLUED_PREFIX: Partial<Record<ScriptName, RegExp>> = {
+  Hebrew: new RegExp(`^[בהוכלמש]{1,3}${LATIN_WORD}$`, 'u'),
+  Arabic: new RegExp(`^(?:[وفبكل]{0,2}ال|[وفبكل]{1,2})\u0640?${LATIN_WORD}$`, 'u'),
+};
+// A Latin word of at least two letters with a Cyrillic ending of one to three.
+const CYRILLIC_ENDING = new RegExp(`^\\p{Script=Latin}[\\p{Script=Latin}\\p{M}]+[\\p{Script=Cyrillic}\\p{M}]{1,3}$`, 'u');
+
+function gluedGrammar(token: string, other: ScriptName): boolean {
+  if (GLUED_PREFIX[other]?.test(token)) return true;
+  return other === 'Cyrillic' && CYRILLIC_ENDING.test(token);
+}
 
 function letterScript(ch: string): ScriptName | null {
   for (const [name, re] of SCRIPT_RE) if (re.test(ch)) return name;
@@ -370,6 +392,7 @@ function mixedTokens(line: string, allowed: Set<ScriptName>, supplied: readonly 
     if (!own.includes(other)) return token;
     const f = fold(token);
     if (supplied.some((n) => n.includes(f))) return token;
+    if (gluedGrammar(token, other)) return token;
     const count = (s: ScriptName) => scripts.filter((x) => x === s).length;
     const latin = count('Latin');
     const native = count(other);

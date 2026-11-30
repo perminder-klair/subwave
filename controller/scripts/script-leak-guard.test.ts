@@ -227,6 +227,32 @@ test('a word gluing the speaker\'s script to Latin is mended, or judged when it 
   assert.deepEqual(scriptLeakVerdict('Moby, Kruder & Dorfmeister, 124 BPM in 8A.', { ...lang('English'), surface: 'speech' }), { action: 'keep' });
 });
 
+test('a Hebrew or Arabic particle glued to a Latin name is grammar: kept as written, never split or dropped', () => {
+  const hebrew = lang('Hebrew');
+  for (const text of ['השיר הזה עלה היום בSpotify ונשמע מעולה.', 'עכשיו שיר חדש לRadiohead, תהנו.', 'וכשRadiohead עולים לבמה, כולם שרים.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...hebrew, surface: 'speech', retry: true }), { action: 'keep' }, text);
+    // With the name supplied it is still not split into "ל Radiohead".
+    assert.deepEqual(scriptLeakVerdict(text, { ...hebrew, names: ['Radiohead', 'Spotify'], surface: 'speech' }), { action: 'keep' }, text);
+  }
+  const arabic = lang('Arabic');
+  for (const text of ['نستمع الآن إلى أغنية جديدة لRadiohead الليلة.', 'سهرة مع موسيقى بالjazz الهادئة.', 'هذه الأغنية على بالـSpotify اليوم.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...arabic, surface: 'speech', retry: true }), { action: 'keep' }, text);
+  }
+  // Only particles: a Hebrew word glued to Latin is still a mixed word.
+  assert.equal(scriptLeakVerdict('שלוםhello לכולם הערב.', { ...hebrew, surface: 'speech' }).action, 'drop');
+});
+
+test('a Russian case ending on a Latin name stays Cyrillic, and is no leak', () => {
+  const russian = lang('Russian');
+  for (const text of ['Это новый трек от Radioheadа, слушаем.', 'Мы слушаем Mobyом весь вечер.', 'Ставим трек Portisheadу на ночь.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...russian, surface: 'speech', retry: true }), { action: 'keep' }, text);
+    assert.deepEqual(scriptLeakVerdict(text, { ...russian, names: ['Radiohead'], surface: 'speech' }), { action: 'keep' }, text);
+  }
+  // A look-alike inside the Latin word still folds; a long tail is no ending.
+  assert.equal(verdictText(scriptLeakVerdict('Это настоящий Pоp, слушаем.', { ...russian, surface: 'speech' })), 'Это настоящий Pop, слушаем.');
+  assert.equal(scriptLeakVerdict('Это Radioheadовский звук.', { ...russian, surface: 'speech' }).action, 'drop');
+});
+
 test('punctuation a stripped run leaves behind is made ASCII, unless the speaker writes it', () => {
   // Seen on air: a note left with fullwidth commas once its Han words were out.
   const note = scriptLeakVerdict('125bpm/8A 124bpm/10B，驱动driving night instrumental，unaired-ish fresh，新鲜.', { ...greekOpts, surface: 'note' });
