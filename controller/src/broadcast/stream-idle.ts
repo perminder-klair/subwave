@@ -214,7 +214,13 @@ export function createStreamIdleMonitor(overrides: Partial<{
         );
       } else if (action === 'reassert') {
         await deps.idleOn();
-        if (restampOnReassert) stampPause();
+        // A restarted mixer boots live and may have started another track, so
+        // the re-stamped pause freezes it too: mark it paused (#2403). A stamp
+        // already on the track is kept.
+        if (restampOnReassert) {
+          stampPause();
+          deps.onPause();
+        }
         restampOnReassert = false;
       }
     } catch {

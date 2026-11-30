@@ -4002,7 +4002,10 @@ class Queue {
     // Roll previous current into history
     if (this.current) {
       const endedAt = new Date().toISOString();
-      this.history.unshift({ ...this.current, endedAt });
+      // The idle-pause bookkeeping (#2403) only shifts the live clock; a
+      // history row keeps the raw air time and nothing else.
+      const { pausedMs: _pausedMs, pausedAt: _pausedAt, ...played } = this.current;
+      this.history.unshift({ ...played, endedAt });
       this.history = this.history.slice(0, 50);
       // Append to the rolling 24h sidecar used by the picker's recents window.
       // history is in-memory only and capped at 50 (~3h of plays) — too short

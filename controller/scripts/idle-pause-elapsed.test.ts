@@ -191,3 +191,95 @@ test('stream idle monitor fires onPause, onPauseEnd with monotonic ms, and onLiv
   assert.equal(monitor.isIdle(), false);
   assert.deepEqual(pauseEnds, [thirteenHoursMs]);
 });
+
+test('a mixer restart mid-pause marks the re-asserted pause on the track the restarted mixer froze', async () => {
+  let mono = 10_000;
+  let mounts = 'mount-1';
+  let count: number | null = 0;
+  let pauses = 0;
+  const pauseEnds: number[] = [];
+
+  const monitor = createStreamIdleMonitor({
+    clock: () => mono,
+    idleStatus: async () => true, // boot adopts a running pause
+    idleOn: async () => {},
+    idleOff: async () => {},
+    refresh: async () => {},
+    mountStart: () => mounts,
+    gatedListenerCount: () => count,
+    streamSettings: () => ({ idleWhenEmpty: true, idleAfterMinutes: 1 }),
+    setStreamIdle: () => {},
+    warmHeavy: async () => {},
+    log: () => {},
+    onPause: () => { pauses += 1; },
+    onPauseEnd: (ms) => { pauseEnds.push(ms); },
+  });
+
+  await monitor.initialize();
+  assert.equal(pauses, 1);
+
+  // A still-empty room re-asserts without a restart: no new pause is marked.
+  await monitor.tick();
+  assert.equal(pauses, 1);
+
+  // The mixer restarts (new mounts) and boots live; the next tick re-asserts
+  // the pause, which freezes whatever track it started.
+  mounts = 'mount-2';
+  mono += 60_000;
+  await monitor.tick();
+  assert.equal(monitor.isIdle(), true);
+  assert.equal(pauses, 2);
+
+  // The resume settles the re-stamped window.
+  mono += 2 * 60 * 60_000;
+  count = 1;
+  await monitor.tick();
+  assert.deepEqual(pauseEnds, [2 * 60 * 60_000]);
+});
+
+test('a re-asserted pause stamps the new track, which then reads frozen until resume', () => {
+  const realNow = Date.now;
+  let now = Date.parse('2026-11-28T22:00:00.000Z');
+  Date.now = () => now;
+  try {
+    // The restarted mixer started a fresh track: no stamp from the old pause.
+    queue.current = {
+      track: { id: 'after-restart', title: 'After Restart', artist: 'DJ', duration: 600 },
+      startedAt: new Date(now).toISOString(),
+      source: 'auto',
+    };
+    now += 30_000;
+    queue.noteIdlePauseStart(now); // the re-assert's onPause
+    now += 60 * 60_000;
+    assert.equal(now - Date.parse(queue.snapshot().current!.startedAt!), 30_000);
+    assert.equal(Math.round(queue.remainingSecOnAir()!), 600 - 30);
+  } finally {
+    Date.now = realNow;
+    queue.current = null;
+  }
+});
+
+test('history rows keep the raw air time and drop the idle-pause fields', () => {
+  const start = '2026-11-28T20:00:00.000Z';
+  queue.current = {
+    track: { id: 'paused-then-played', title: 'Paused', artist: 'DJ', duration: 1800 },
+    startedAt: start,
+    pausedMs: 3_600_000,
+    pausedAt: '2026-11-28T21:30:00.000Z',
+    source: 'ai',
+  };
+  queue.upcoming = [];
+  queue.history = [];
+  try {
+    queue.onTrackStarted({ title: 'Next Up', artist: 'Someone', album: 'LP', subsonic_id: 'next-up' });
+    const row = queue.history[0];
+    assert.equal(row.track.id, 'paused-then-played');
+    assert.equal(row.startedAt, start);
+    assert.ok(row.endedAt);
+    assert.equal('pausedMs' in row, false);
+    assert.equal('pausedAt' in row, false);
+  } finally {
+    queue.current = null;
+    queue.history = [];
+  }
+});
