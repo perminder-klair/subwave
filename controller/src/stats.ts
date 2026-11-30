@@ -76,15 +76,15 @@ export function summarizeShortlistPicks(calls: any[]) {
 // estimate, not a bill). Local Ollama is free; anything unmatched is reported
 // `priced: false` so the UI can flag the total as partial rather than imply $0.
 const PRICING = [
-  { provider: 'anthropic', match: 'opus',        in: 15,    out: 75 },
-  { provider: 'anthropic', match: 'sonnet',      in: 3,     out: 15 },
-  { provider: 'anthropic', match: 'haiku',       in: 1,     out: 5 },
-  { provider: 'openai',    match: 'gpt-4o-mini', in: 0.15,  out: 0.6 },
-  { provider: 'openai',    match: 'gpt-4o',      in: 2.5,   out: 10 },
-  { provider: 'openai',    match: 'o3',          in: 2,     out: 8 },
-  { provider: 'openai',    match: 'o1',          in: 15,    out: 60 },
-  { provider: 'google',    match: 'flash',       in: 0.075, out: 0.3 },
-  { provider: 'google',    match: 'pro',         in: 1.25,  out: 5 },
+  { provider: 'anthropic', match: 'opus',        input: 15,    output: 75 },
+  { provider: 'anthropic', match: 'sonnet',      input: 3,     output: 15 },
+  { provider: 'anthropic', match: 'haiku',       input: 1,     output: 5 },
+  { provider: 'openai',    match: 'gpt-4o-mini', input: 0.15,  output: 0.6 },
+  { provider: 'openai',    match: 'gpt-4o',      input: 2.5,   output: 10 },
+  { provider: 'openai',    match: 'o3',          input: 2,     output: 8 },
+  { provider: 'openai',    match: 'o1',          input: 15,    output: 60 },
+  { provider: 'google',    match: 'flash',       input: 0.075, output: 0.3 },
+  { provider: 'google',    match: 'pro',         input: 1.25,  output: 5 },
 ];
 
 // A gateway serves someone else's model, so it is priced as the family its
@@ -103,16 +103,20 @@ function gatewayFamily(model: string): string | null {
   return null;
 }
 
+function tablePrice(provider: string, model: string) {
+  const family = GATEWAYS.has(provider) ? gatewayFamily(model) : provider;
+  return (family && PRICING.find(p => p.provider === family && model.includes(p.match))) || null;
+}
+
 // modelLabel is "<provider>:<model>[:…]" as built by llm/provider.js.
 export function estimateCost(modelLabel, usage) {
   const label = (modelLabel || '').toLowerCase();
   const [provider, ...rest] = label.split(':');
   const model = rest.join(':');
   if (provider === 'ollama') return { usd: 0, priced: true };
-  const family = GATEWAYS.has(provider) ? gatewayFamily(model) : provider;
-  const row = family && PRICING.find(p => p.provider === family && model.includes(p.match));
-  if (!row) return { usd: 0, priced: false };
-  const usd = (usage.input / 1e6) * row.in + (usage.output / 1e6) * row.out;
+  const price = tablePrice(provider, model);
+  if (!price) return { usd: 0, priced: false };
+  const usd = (usage.input / 1e6) * price.input + (usage.output / 1e6) * price.output;
   return { usd, priced: true };
 }
 
