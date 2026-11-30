@@ -434,7 +434,7 @@ test('Shortlist shares its resolution, context and Leanings-blind corrections', 
   assert.ok(start >= 0 && end > start, 'the shared context slice must exist');
   assert.match(agentSource.slice(start, end), /queue\.recentTransitionChoices\(\)/,
     'Shortlist and its Leanings review receive the recent transition ledger');
-  assert.match(agentSource, /pickSystem\(showAt, playlistResolved, true, \{ host: null, guest: null, promptValue: null \}\)/,
+  assert.match(agentSource, /pickSystem\(showAt, playlistResolved, true, \{ host: null, guest: null, promptValue: null \}, null, noteLanguage\)/,
     'Shortlist corrective choices remain Leanings-blind');
   assert.doesNotMatch(debugSource, /JSON\.parse\(call\.response/,
     'Debug never revives a model self-report from the raw response');

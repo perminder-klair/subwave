@@ -81,6 +81,16 @@ export function plainPickNote(track: { title?: unknown; artist?: unknown } | nul
   return credited ? `${credited} offers a strong musical fit with the current flow.` : 'Selected for its strong musical fit with the current flow.';
 }
 
+// The note a pick is recorded with when it has none of its own: an empty
+// Agentic reason, or a pool pick whose note was dropped or whose call failed.
+// English keeps its `Selected "<title>".` as it always was; any other language
+// gets the credit alone (plainPickNote), never English copy.
+export function selectedPickNote(track: { title?: unknown; artist?: unknown } | null | undefined, language: PickNoteLanguage | undefined): string {
+  const english = `Selected "${track?.title}".`;
+  if (isEnglishNote(language)) return english;
+  return plainPickNote(track, language) || english;
+}
+
 const ENGLISH_END = /[.!?]$/;
 const ANY_END = /[.!?。！？…؟।]$/u;
 // Han, kana and Hangul: dense scripts, which also take no Latin full stop.

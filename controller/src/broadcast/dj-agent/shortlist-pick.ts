@@ -295,7 +295,7 @@ export async function djPick({
   // the chosen id is known so Debug pairs the raw model response with the
   // controller-resolved track and safe Booth reason.
   const selection: z.infer<ReturnType<typeof shortlistPickSchema>> = await djObject({
-    system: pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null }),
+    system: pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null }, null, noteLanguage),
     // The operator's steer, judged at the pick's look-ahead instant like the
     // show it follows, and kept out of the system prompt like the agent does.
     prompt: shortlistPickPrompt(candidates, context, { showOnAir: !!settings.resolveActiveShow(showAt ?? undefined) }) + steerClause(settings.activeSteer((showAt ?? new Date()).getTime())?.prompt),

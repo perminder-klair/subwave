@@ -63,7 +63,7 @@ import type { Persona } from './queue/types.js';
 import { recordShortlistPick } from '../stats.js';
 import { predecessorContext, predecessorPrompt } from './dj-agent/pick-context.js';
 import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, stationClaimNames } from './dj-agent/pick-note.js';
-import type { PickNoteLanguage } from './dj-agent/pick-reason-language.js';
+import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Re-exported so every existing `from './dj-agent.js'` import keeps working —
 // including scripts/llm-bench, which sits outside tsconfig's include and so
@@ -145,8 +145,8 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
       // Corrective re-picks are always Leanings-blind. A previous review can
       // count only when its exact replacement survives these guards.
       system: shortlistRepick
-        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null })
-        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }),
+        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null }, null, noteLanguage)
+        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }, null, noteLanguage),
       // Both routes see the recent transition ledger (present only while
       // effects are active), so a corrective re-pick chooses a fresh transition
       // for its new track instead of settling into one effect.
@@ -711,6 +711,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       messages: withSteer(messages, settings.activeSteer((showAt ?? new Date()).getTime())?.prompt),
       scope,
       showAt,
+      noteLanguage,
       telemetry: { agentPickResolution },
     });
     steps = run.steps;
@@ -1276,12 +1277,19 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   }
   if (queued === -1) return false;
   shortlistOffers.chosen(song.id);
+  // Stamped only when the Leanings review decided the pick, so the session
+  // window can withhold the note however it is worded: the English sentence
+  // says "reflecting …'s taste for", but another language's note carries the
+  // preference in brackets, which no English scrub can see
+  // (session.ts windowMessages, pick-reason-language.ts).
+  const usedMusicalLeanings = (useShortlist ? shortlistPickResolution : agentPickResolution)?.usedMusicalLeanings === true;
   session.appendTurn({
     role: 'dj', kind: 'pick',
-    text: object.reason || `Selected "${song.title}".`,
+    text: object.reason || selectedPickNote(song, noteLanguage),
     meta: {
       trackId: song.id, title: song.title, artist: song.artist,
       steps, toolCalls, say: say || null,
+      ...(usedMusicalLeanings ? { usedMusicalLeanings: true } : {}),
     },
   });
   return true;
@@ -1447,7 +1455,7 @@ async function enqueueSelected(
   // signal.
   const sessionText = (result.reason && result.reason !== 'fallback (LLM pick failed)')
     ? result.reason
-    : `Selected "${result.song.title}".`;
+    : selectedPickNote(result.song, onAirPickNoteLanguage());
   session.appendTurn({
     role: 'dj', kind: 'pick',
     text: sessionText,

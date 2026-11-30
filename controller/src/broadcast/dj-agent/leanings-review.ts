@@ -222,8 +222,13 @@ export function agenticReasonMentionsLeanings(reason: unknown): boolean {
   return LEANINGS_REFERENCE.test(String(reason ?? ''));
 }
 
-export function leaningsBlindPickReason(reason: unknown, song: { artist?: unknown; title?: unknown }, language: PickNoteLanguage = null): string {
-  return agenticReasonMentionsLeanings(reason) ? usableAgenticReason('', song, language) : String(reason ?? '');
+// `usedMusicalLeanings` is the session turn's own record that the Leanings
+// review decided the pick (meta.usedMusicalLeanings). The English pattern finds
+// the controller's English sentence, but a non-English Leanings note carries
+// the preference as `(basis)` after the credit, so the record is what withholds
+// it from model history in every language.
+export function leaningsBlindPickReason(reason: unknown, song: { artist?: unknown; title?: unknown }, language: PickNoteLanguage = null, usedMusicalLeanings = false): string {
+  return usedMusicalLeanings || agenticReasonMentionsLeanings(reason) ? usableAgenticReason('', song, language) : String(reason ?? '');
 }
 
 export function verifiedAgenticReason(reason: unknown, usedMusicalLeanings: boolean, song: { artist?: unknown; title?: unknown }, language: PickNoteLanguage = null): string {

@@ -32,6 +32,7 @@ const { clearPickerSourceCache } = await import('../src/llm/tools.js');
 const { slim } = await import('../src/llm/internal/tools/picker/slim.js');
 const { getTimeContext, getClockContext, getDateContext } = await import('../src/context.js');
 const { pickSystem, agenticLeaningsReviewSystem } = await import('../src/broadcast/dj-agent/schemas.js');
+const { selectedPickNote } = await import('../src/broadcast/dj-agent/pick-reason-language.js');
 const {
   agenticDiscoverySelectionReason, agenticLeaningsSelectionReason, agenticSelectionReason,
   plainAgenticSelectionReason, verifiedAgenticReason,
@@ -168,6 +169,56 @@ test('a Leanings replacement is worded without the English sentence', () => {
     '“The sea” — Morcheeba (trip-hop)');
   // It still names the track, so the final grounding keeps it.
   assert.equal(verifiedAgenticReason(agenticSelectionReason(SEA, out, 'Greek'), true, SEA, 'Greek'), out);
+});
+
+test('a pick with no note of its own is recorded as the credit, and English keeps its line', () => {
+  assert.equal(selectedPickNote(SEA, null), 'Selected "The sea".');
+  assert.equal(selectedPickNote(SEA, 'Greek'), NEUTRAL_SEA);
+  assert.equal(selectedPickNote(KYRIAKI, 'Greek'), '“Συννεφιασμένη Κυριακή” — Βασίλης Τσιτσάνης');
+});
+
+test('the route\'s own note language decides the pick prompt, not a second read of the persona', () => {
+  const greek = persona('Greek');
+  // Passed by the route: it wins over the persona the prompt is voiced by.
+  assert.doesNotMatch(pickSystem(null, true, false, NO_LEANINGS, greek, null), /NOTE LANGUAGE/);
+  assert.match(pickSystem(null, true, true, NO_LEANINGS, persona('English'), 'Greek'), /write "musicalReason" in Greek\./);
+  // Omitted (benches, tests, the replay): the persona's own language, as before.
+  assert.match(pickSystem(null, true, false, NO_LEANINGS, greek), /write the "reason" field in Greek\./);
+});
+
+// The session window hands the next pick its earlier notes, and withholds any
+// preference a Leanings review chose on (leaningsBlindPickReason). The English
+// sentence says "reflecting …'s taste for", which the English pattern sees; the
+// Greek note carries the preference as "(basis)", which only the turn's own
+// meta.usedMusicalLeanings record can withhold.
+test('session window, Greek host: a Leanings note never hands the preference back to the model', async () => {
+  const p = persona('Greek', 'p_window_greek');
+  await settings.update({ personas: [p], activePersonaId: p.id } as never);
+  session.start(context() as any);
+  const leanings = agenticLeaningsSelectionReason({
+    replacement: SEA, djName: 'Niki', basis: 'smoky late-night trip-hop', language: 'Greek',
+    musicalReason: 'Ο αργός ρυθμός του κρατά τη ροή ήρεμη και ζεστή',
+  });
+  assert.match(leanings, /\(smoky late-night trip-hop\)$/, 'the Booth line keeps the preference');
+  const plainNote = '“Συννεφιασμένη Κυριακή” — Βασίλης Τσιτσάνης: Η μελαγχολία της μένει μετά το τέλος.';
+  session.appendTurn({ role: 'event', kind: 'pick', text: 'Pick what comes next.' });
+  session.appendTurn({
+    role: 'dj', kind: 'pick', text: leanings,
+    meta: { trackId: 'sea', title: SEA.title, artist: SEA.artist, usedMusicalLeanings: true },
+  });
+  session.appendTurn({
+    role: 'dj', kind: 'pick', text: plainNote,
+    meta: { trackId: 'kyriaki', title: KYRIAKI.title, artist: KYRIAKI.artist },
+  });
+  const window = session.windowMessages().map((m: any) => m.content).join('\n');
+  assert.doesNotMatch(window, /trip-hop/, 'the preference stays out of model history');
+  assert.match(window, /\(pick note to self — not aired\) “The sea” — Morcheeba\n/, 'withheld as the neutral credit, in no language');
+  assert.doesNotMatch(window, /αργός ρυθμός/, 'the review\'s clause goes with it, as the English sentence does');
+  assert.ok(window.includes(plainNote), 'a note the review did not decide is kept as written');
+  assert.doesNotMatch(window, ENGLISH_COPY);
+  // On disk the operator's line is untouched.
+  const turns = session.getSession()?.messages.filter((m: any) => m.role === 'dj' && m.kind === 'pick');
+  assert.equal(turns?.[0]?.text, leanings);
 });
 
 // --- the routes, end to end -----------------------------------------------------

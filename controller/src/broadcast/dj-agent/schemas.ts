@@ -327,6 +327,11 @@ export function pickSystem(
   // persona recorded with a frozen session so a replay is not re-voiced by
   // whoever happens to be on air now.
   personaOverride: ReturnType<typeof session.onAirPersona> = null,
+  // The note language the pick route already read once (pick-note.ts
+  // onAirPickNoteLanguage), so this prompt and the Booth line it produces
+  // cannot disagree. Omitted (benches, tests, the replay), it follows the
+  // persona this prompt is voiced by.
+  noteLanguage?: PickNoteLanguage,
 ) {
   const persona = personaOverride ?? session.onAirPersona();
   // In DJ mode, lean on the live session history: a working DJ runs threads
@@ -399,7 +404,7 @@ ${dj.PICKER_CRITERIA}${nativeShortlist ? '' : `\n\n${instruction('picker', 'simi
 
 ${instruction('picker', nativeShortlist ? 'shortlist-listener-text' : 'listener-requests', { listenerText: LISTENER_TEXT_CLAUSE })}${dj.REQUESTER_NAME_CLAUSE}
 
-${findingCandidates}${dj.effectsGuidance()}${editorialLeaningsPrompt}${pickNoteLanguageClause(pickNoteLanguage(persona), nativeShortlist ? '"musicalReason"' : 'the "reason" field')}`;
+${findingCandidates}${dj.effectsGuidance()}${editorialLeaningsPrompt}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}`;
 }
 
 // Exported for scripts/llm-bench, like requestSchema above.
