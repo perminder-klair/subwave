@@ -12,6 +12,7 @@ import { soundKnnWidth } from '../../util/similar-tracks.js';
 import { genreSuggest } from '../../music/genre-suggest.js';
 import { parseList, parseIntSafe } from './params.js';
 import { compileSearch } from '../../music/search-query.js';
+import { LIKED_SORTS } from '../../schemas/library-download.js';
 
 export const router = express.Router();
 
@@ -98,10 +99,12 @@ router.get('/library/history', requireAdmin, async (req, res) => {
 // The Liked view's parameters, read from its query string. One reading for
 // the list and for the Library download of every liked track
 // (routes/library/download.ts), so the two can never disagree on a row or
-// its place. An unknown sort reads as the default, most recent first.
-export type LikedSort = 'recent' | 'count' | 'artist';
+// its place. The sorts are the download schema's LIKED_SORTS; an unknown sort
+// reads as the default, most recent first.
+export type LikedSort = typeof LIKED_SORTS[number];
+const isLikedSort = (v: unknown): v is LikedSort => (LIKED_SORTS as readonly unknown[]).includes(v);
 export function likedViewFromQuery(q: Record<string, unknown>): { sort: LikedSort; q: string } {
-  const sort: LikedSort = q.sort === 'count' || q.sort === 'artist' ? q.sort : 'recent';
+  const sort: LikedSort = isLikedSort(q.sort) ? q.sort : 'recent';
   return { sort, q: (typeof q.q === 'string' ? q.q : '').trim().toLowerCase() };
 }
 

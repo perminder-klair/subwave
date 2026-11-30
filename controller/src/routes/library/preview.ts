@@ -23,6 +23,7 @@ import { requireAdmin } from '../../middleware/auth.js';
 import * as subsonic from '../../music/subsonic.js';
 import { recordHttpAttempt } from '../../music/subsonic-log.js';
 import { signedLinkValid, signedQuery } from '../../util/signed-link.js';
+import { SUBSONIC_TRACK_ID_RE } from '../../schemas/library-download.js';
 
 export const router = express.Router();
 
@@ -31,8 +32,8 @@ export const PREVIEW_TTL_SEC = 6 * 3600;
 // as the listener keeps it.
 const UPSTREAM_HEADERS_TIMEOUT_MS = 15_000;
 // Subsonic ids are short alphanumerics; anything else would make the proxy an
-// SSRF surface (the same rule as /cover/:id).
-export const ID_RE = /^[\w-]{1,64}$/;
+// SSRF surface. One pattern, shared with the Library download's body schema.
+const ID_RE = SUBSONIC_TRACK_ID_RE;
 
 // The signing rule is util/signed-link.ts, shared with the Library download.
 export function previewPath(id: string, nowMs = Date.now()): string {

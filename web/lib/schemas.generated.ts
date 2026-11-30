@@ -549,8 +549,12 @@ export const LIBRARY_DOWNLOAD_IDS_MAX = 10_000;
  *  number, read from the schema mirror. */
 export const LIBRARY_DOWNLOAD_LIST_MAX = 2_000;
 
-// Subsonic ids are short alphanumerics (the /cover/:id and preview rule).
-const trackId = z.string().regex(/^[\w-]{1,64}$/, 'bad track id');
+/** A Subsonic track id: short alphanumerics. Anything else would make a proxy
+ *  route an SSRF surface, so the download body and the preview route
+ *  (routes/library/preview.ts) both check ids with this one pattern. */
+export const SUBSONIC_TRACK_ID_RE = /^[\w-]{1,64}$/;
+
+const trackId = z.string().regex(SUBSONIC_TRACK_ID_RE, 'bad track id');
 const param = (max: number) => z.string().max(max).optional();
 
 export const libraryDownloadFilterSchema = z.object({
