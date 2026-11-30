@@ -122,6 +122,8 @@ import { STEER_ONCE_KEY } from './queue/types.js';
 import {
   BACKFILL_DEDUP_MAX_GAP_MS,
   EMPTY_DJ_QUEUE_CLEAR_THRESHOLD,
+  effectiveStartedAtIso,
+  effectiveStartedAtMs,
   handoffAnchorReachesBoundary,
   boundaryCarriesTrackVoice,
   exchangeSegment,
@@ -1800,16 +1802,59 @@ class Queue {
   remainingSecOnAir(): number | null {
     const cur = this.current;
     if (!cur?.startedAt) return null;
-    const startedMs = Date.parse(cur.startedAt);
+    const nowMs = Date.now();
+    const startedMs = effectiveStartedAtMs(cur, nowMs);
     let durSec = Number(cur.track?.duration) || 0;
     if (!durSec && cur.track?.id) durSec = Number(library.get(cur.track.id)?.durationSec) || 0;
     return remainingSec(
-      Date.now(),
-      Number.isFinite(startedMs) ? startedMs : null,
+      nowMs,
+      startedMs,
       durSec > 0 ? durSec : null,
       cur.cueOutSec ?? null,
       cur.cueInSec ?? null,
     );
+  }
+
+  // Record that the stream idle monitor froze the on-air track (#2403). If a
+  // pause origin is already stamped (recovered from queue.json across a
+  // restart mid-pause), keep it so downtime stays excluded from elapsed time.
+  noteIdlePauseStart(nowMs = Date.now()) {
+    if (!this.current || this.current.pausedAt) return;
+    this.current.pausedAt = new Date(nowMs).toISOString();
+    this.persist();
+  }
+
+  // Fold a completed idle pause into `current.pausedMs` so elapsed time and
+  // remaining-time forecasts exclude the frozen interval (#2403). Uses the
+  // larger of the monitor's monotonic duration and the wall-clock span since
+  // `pausedAt` so a controller restart mid-pause still accounts for downtime.
+  noteIdlePauseEnd(monotonicPausedMs = 0, nowMs = Date.now()) {
+    if (!this.current) return;
+    const mono = typeof monotonicPausedMs === 'number' && Number.isFinite(monotonicPausedMs) && monotonicPausedMs > 0
+      ? Math.round(monotonicPausedMs)
+      : 0;
+    let wall = 0;
+    const hadPausedAt = Boolean(this.current.pausedAt);
+    if (this.current.pausedAt) {
+      const pausedAtMs = Date.parse(this.current.pausedAt);
+      if (Number.isFinite(pausedAtMs) && pausedAtMs < nowMs) {
+        wall = Math.round(nowMs - pausedAtMs);
+      }
+      delete this.current.pausedAt;
+    }
+    const delta = Math.max(mono, wall);
+    if (delta > 0) {
+      this.current.pausedMs = (this.current.pausedMs || 0) + delta;
+    }
+    if (delta > 0 || hadPausedAt) this.persist();
+  }
+
+  // Drop a stale pause stamp recovered from queue.json when boot confirms the
+  // mixer is already live (e.g. mixer restarted while the controller was down).
+  clearStaleIdlePause() {
+    if (!this.current?.pausedAt) return;
+    delete this.current.pausedAt;
+    this.persist();
   }
 
   // Seconds until ITEM airs: the on-air clock extended past every sent-but-
@@ -3957,7 +4002,10 @@ class Queue {
     // Roll previous current into history
     if (this.current) {
       const endedAt = new Date().toISOString();
-      this.history.unshift({ ...this.current, endedAt });
+      // The idle-pause bookkeeping (#2403) only shifts the live clock; a
+      // history row keeps the raw air time and nothing else.
+      const { pausedMs: _pausedMs, pausedAt: _pausedAt, ...played } = this.current;
+      this.history.unshift({ ...played, endedAt });
       this.history = this.history.slice(0, 50);
       // Append to the rolling 24h sidecar used by the picker's recents window.
       // history is in-memory only and capped at 50 (~3h of plays) — too short
@@ -5529,7 +5577,14 @@ class Queue {
     const timing = this.upcomingTiming();
     return {
       current: this.current
-        ? { ...mapItem(this.current), duration: seconds(this.playableSecOf(this.current)) }
+        ? {
+            ...mapItem(this.current),
+            // Shift the published on-air start by accumulated/active idle-pause
+            // time (#2403) so listener clocks and progress bars count audible
+            // playback only, while history retains the original air timestamp.
+            startedAt: effectiveStartedAtIso(this.current, nowMs) ?? this.current.startedAt,
+            duration: seconds(this.playableSecOf(this.current)),
+          }
         : null,
       upcoming: this.upcoming.map((item, n) => ({
         ...mapItem(item),
