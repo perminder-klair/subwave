@@ -2313,9 +2313,17 @@ radio = smooth_add(
 # Icecast's 10 s source-timeout disconnects /stream.flac in a ~51 s loop
 # (returning 404 to listeners trying to wake the station). Low-level dither
 # encodes at ~144 kbps (~18 KB/s loopback-only while idle, ~3 Ogg pages/s or
-# ~350 ms/page), keeping /stream.flac connected and cycling the FLAC burst
-# buffer during idle (paralleling #2138 for Opus CBR), while staying inaudible
-# and free of blank.skip's #660 CPU spin.
+# ~350 ms/page), keeping /stream.flac connected while staying inaudible and
+# free of blank.skip's #660 CPU spin. Every other mount is CBR and codes it at
+# its usual size.
+#
+# Known limit, unlike #2138's Opus fix: FLAC's <burst-size> is sized for
+# ~900 kbps of music (22 s x 900 x 125 = 2,475,000 B), and at ~142 kbps that
+# many bytes holds ~139 s of idle dither. A client tuning /stream.flac after
+# an idle longer than that hears ~139 s of near-silence before the programme
+# its connection woke (the web player never tunes FLAC, so idleSkip cannot
+# shed it). Dither loud enough to close the gap would be audible: each 6 dB
+# adds only ~88 kbps.
 idle_silence = amplify(id="idle_silence", override=null, 0.00005, noise())
 radio = switch(
   id="idle_gate",
