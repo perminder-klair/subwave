@@ -12,6 +12,39 @@
   independent. Operators who already reconfigured profiles under #1777 must
   mark those profiles before upgrading. See [upgrade and recovery steps](docs/multi-station.md#upgrading-existing-profiles).
 
+## [1.35.0](https://github.com/perminder-klair/subwave/compare/v1.34.0...v1.35.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** subwave source add / list / remove for music-source plugins ([#2419](https://github.com/perminder-klair/subwave/issues/2419)) ([8277ee7](https://github.com/perminder-klair/subwave/commit/8277ee70d80d5af9909a0c544bb9bdf92a1223dd))
+* **doctor:** allow dismissing warnings and detect Ollama GPU VRAM ([#2430](https://github.com/perminder-klair/subwave/issues/2430)) ([e79246b](https://github.com/perminder-klair/subwave/commit/e79246bc222df5289d57233a2a8f3d73eb683f5b))
+* **library:** Blocked tab shows the tracks each entry blocks, a colour per entry kind ([05aad6d](https://github.com/perminder-klair/subwave/commit/05aad6de3926bf7cadeff0a3e3bf3d597ac84917))
+* **library:** Blocked tab shows the tracks each entry blocks, a colour per entry kind ([94b80cd](https://github.com/perminder-klair/subwave/commit/94b80cd5a32e5a405b3d01d218d1b23c4c50433d))
+* **library:** clear all likes and show the file path in the track editor ([#2411](https://github.com/perminder-klair/subwave/issues/2411)) ([dacd586](https://github.com/perminder-klair/subwave/commit/dacd586aa44169f67c2fd9156bbc2cf4232725f5))
+* **library:** play a track from the admin, with a progress bar to seek ([#2381](https://github.com/perminder-klair/subwave/issues/2381)) ([1ddb0dd](https://github.com/perminder-klair/subwave/commit/1ddb0ddea3a539fed5ea18ea213f21043cc3dfd1))
+* music sources beyond Navidrome through the SUB/WAVE music router ([#692](https://github.com/perminder-klair/subwave/issues/692)) ([#1827](https://github.com/perminder-klair/subwave/issues/1827)) ([3be0363](https://github.com/perminder-klair/subwave/commit/3be0363b338a172fb4e3967e4b713bcbcca00ffb))
+* **music-source:** one Music source page — source picker, guided switch, router diagnostics ([#1839](https://github.com/perminder-klair/subwave/issues/1839)) ([ee877cb](https://github.com/perminder-klair/subwave/commit/ee877cb82b6fc129f40ce2dd70879db9b57e834d))
+* **player:** a skip cheat code for the station's admin ([#2392](https://github.com/perminder-klair/subwave/issues/2392)) ([5fc1f67](https://github.com/perminder-klair/subwave/commit/5fc1f67e74de50efa2c364c269809f398b3f00d9))
+* **router:** publish the plugin contract and conformance kit as @subwave/source-sdk ([#2417](https://github.com/perminder-klair/subwave/issues/2417)) ([08213c1](https://github.com/perminder-klair/subwave/commit/08213c158a3f5d3a5f39b83d9ea83b1b62f92138)), closes [#2415](https://github.com/perminder-klair/subwave/issues/2415)
+* **web:** a /plugins directory for community music-source plugins ([#2418](https://github.com/perminder-klair/subwave/issues/2418)) ([8bd0961](https://github.com/perminder-klair/subwave/commit/8bd09611a87d2ec623081add610c08a9eb34a06b))
+* **web:** unfocus mode for the Drift skin ([#2431](https://github.com/perminder-klair/subwave/issues/2431)) ([d03728c](https://github.com/perminder-klair/subwave/commit/d03728c5e6f381e7665d371f336ba7a78cc383c6))
+
+
+### Bug Fixes
+
+* **caddy:** rewrite Icecast Location over HTTPS and strip stream Cookie ([#2429](https://github.com/perminder-klair/subwave/issues/2429)) ([d6ec9db](https://github.com/perminder-klair/subwave/commit/d6ec9db7d0f463dc46622aa1f0dc55aed03c8be2)), closes [#2405](https://github.com/perminder-klair/subwave/issues/2405)
+* **controller:** exclude idle-pause time from on-air elapsed clock ([#2427](https://github.com/perminder-klair/subwave/issues/2427)) ([6837ec6](https://github.com/perminder-klair/subwave/commit/6837ec6dc4b2cd0482fbbd19e52793f8793de35e))
+* **music-source:** make routing Navidrome through the router a safe, findable step ([#2421](https://github.com/perminder-klair/subwave/issues/2421)) ([14c640f](https://github.com/perminder-klair/subwave/commit/14c640f457143d816e5d7af4c2256a0ec628b7fc))
+* **music-source:** serve only rows a walk after the switch saw ([#2424](https://github.com/perminder-klair/subwave/issues/2424)) ([14c2962](https://github.com/perminder-klair/subwave/commit/14c296279ff1f9cef80b054e7c99d05e20a73caf)), closes [#2423](https://github.com/perminder-klair/subwave/issues/2423)
+* **picker:** keep genre-run guard active under strict playlist lock ([#2428](https://github.com/perminder-klair/subwave/issues/2428)) ([2e5e67a](https://github.com/perminder-klair/subwave/commit/2e5e67a8662f25f3a5bbf0475d45f5ceec759ca1))
+* **picker:** write pick notes in the on-air persona's language ([#2425](https://github.com/perminder-klair/subwave/issues/2425)) ([04482b0](https://github.com/perminder-klair/subwave/commit/04482b0c88639f7e6209e9f096fc693f0c089fdd))
+
+
+### Documentation
+
+* multiple sources video on news + manual, new README showreel ([#2422](https://github.com/perminder-klair/subwave/issues/2422)) ([8f6d51b](https://github.com/perminder-klair/subwave/commit/8f6d51b8c7e8451a31d96b06fb356846b724e302))
+
 ## [1.34.0](https://github.com/perminder-klair/subwave/compare/v1.33.0...v1.34.0) (2026-11-22)
 
 
