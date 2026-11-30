@@ -2301,16 +2301,26 @@ radio = smooth_add(
 # see the JINGLES and SAFETY blocks above (#1300 bug 7).
 
 # IDLE GATE — silence the programme while nobody is listening. The controller
-# flips idle_mode over telnet (idle_on/idle_off): the switch selects blank() and
-# the chain above stops being pulled, frozen mid-track. Mounts STAY UP serving
-# silence (contrast stream_off, which tears them down), so playback resumes
-# where it froze. A plain blank() is safe; the #660 CPU spin was specific to
-# blank.skip. Not persisted — a mixer restart comes back live and the controller
-# re-asserts idle if the room is still empty.
+# flips idle_mode over telnet (idle_on/idle_off): the switch selects
+# idle_silence and the chain above stops being pulled, frozen mid-track. Mounts
+# STAY UP serving near-silence (contrast stream_off, which tears them down), so
+# playback resumes where it froze. Not persisted — a mixer restart comes back
+# live and the controller re-asserts idle if the room is still empty.
+#
+# ~-86 dB (1-2 LSB at 16-bit) instead of blank(): %ogg(%flac) collapses pure
+# digital zeros to SUBFRAME_CONSTANT frames (measured 1.6 kbps, 0 mid-stream
+# Ogg pages in 5 s), so libogg buffers ~47 s before flushing a page and
+# Icecast's 10 s source-timeout disconnects /stream.flac in a ~51 s loop
+# (returning 404 to listeners trying to wake the station). Low-level dither
+# encodes at ~144 kbps (~18 KB/s loopback-only while idle, ~3 Ogg pages/s or
+# ~350 ms/page), keeping /stream.flac connected and cycling the FLAC burst
+# buffer during idle (paralleling #2138 for Opus CBR), while staying inaudible
+# and free of blank.skip's #660 CPU spin.
+idle_silence = amplify(id="idle_silence", override=null, 0.00005, noise())
 radio = switch(
   id="idle_gate",
   track_sensitive=false,
-  [({idle_mode()}, blank(id="idle_silence")), ({true}, radio)]
+  [({idle_mode()}, idle_silence), ({true}, radio)]
 )
 
 # blank.skip was REMOVED here (#660): with no music in the chain it busy-loops
