@@ -72,6 +72,10 @@ export interface ProviderCapabilities {
   // would otherwise look up OPENAI_API_KEY. A key read here is captured at
   // construction, so it has to key the client cache (registry.pinnedApiKey).
   apiKeyEnv?: string;
+  // Env var the vendor SDK reads as a base-URL override (the registry passes it
+  // no baseURL), so a call logged under this provider may have gone to the
+  // operator's own proxy rather than the vendor.
+  baseUrlEnv?: string;
   // How legs.probeLegReachable checks this provider's host is up, for a
   // provider that runs on the operator's own box:
   //   'ollama-version' — GET <ollama base>/api/version
@@ -172,6 +176,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     reasoningLevel: REASONING_RULES.openaiModels,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
     embeddingEndpoint: 'vendor',
+    baseUrlEnv: 'OPENAI_BASE_URL',
   },
   // openai-compatible and locca serve the same local GGUF model class as ollama:
   // under native Output.object they emit a schema-valid object without exploring,
@@ -213,6 +218,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
       return reasoning && !forceNoThink ? onLevel(effort, 'medium') : 'none';
     },
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    baseUrlEnv: 'ANTHROPIC_BASE_URL',
   },
   google: {
     objectStrategy: 'native',
