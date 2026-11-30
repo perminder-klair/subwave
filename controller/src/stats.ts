@@ -10,7 +10,7 @@
 
 import { LLM_PROVIDER_CATALOG } from './schemas/providers.js';
 import { lookupPrice, pricingIndex, scheduleStalePriceRefresh, type ModelPrice, type PriceIndex } from './llm-pricing.js';
-import { capabilitiesFor } from './llm/internal/provider/capabilities.js';
+import { sentAwayFromVendor } from './llm/internal/provider/capabilities.js';
 
 const MAX_TTS_CALLS = 120;
 export const ttsCalls: any[] = [];
@@ -132,8 +132,7 @@ const CLOUD = new Set(LLM_PROVIDER_CATALOG.filter(p => p.kind === 'cloud').map(p
 
 function isCloud(modelLabel): boolean {
   const provider = (modelLabel || '').toLowerCase().split(':')[0];
-  const { baseUrlEnv } = capabilitiesFor(provider);
-  return CLOUD.has(provider) && !(baseUrlEnv && process.env[baseUrlEnv]);
+  return CLOUD.has(provider) && !sentAwayFromVendor(provider);
 }
 
 function tablePrice(provider: string, model: string): ModelPrice | null {
