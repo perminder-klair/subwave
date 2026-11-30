@@ -7,7 +7,7 @@ import { listen } from './test-utils/http.js';
 for (const k of ['OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL']) delete process.env[k];
 
 const {
-  MAX_BYTES, REFRESH_MS, _setPricingClockForTests, loadLlmPricing, lookupPrice, parseCatalogue, pricingIndex, refreshPricing,
+  MAX_BYTES, REFRESH_MS, _setPricingClockForTests, cacheSource, loadLlmPricing, lookupPrice, parseCatalogue, pricingIndex, refreshPricing,
 } = await import('../src/llm-pricing.js');
 const { estimateCost, summarizeLlm } = await import('../src/stats.js');
 
@@ -21,9 +21,10 @@ function haikuUsd() {
   return e.priced ? Math.round(e.usd * 1e6) / 1e6 : null;
 }
 
-function writeCache(haikuInput: number, mtimeSec: number) {
+function writeCache(haikuInput: number, mtimeSec: number, url: string) {
   writeFileSync(cacheFile, JSON.stringify({
-    anthropic: { models: { 'claude-haiku-5-5': { cost: { input: haikuInput, output: 1 } } } },
+    source: cacheSource(url),
+    catalogue: { anthropic: { models: { 'claude-haiku-5-5': { cost: { input: haikuInput, output: 1 } } } } },
   }));
   utimesSync(cacheFile, mtimeSec, mtimeSec);
 }
@@ -93,8 +94,9 @@ test('a fetched catalogue prices calls and is cached as the parsed subset', asyn
   assert.equal(await refreshPricing(`${server.url}/api.json`, cacheFile), true);
   assert.equal(haikuUsd(), 0.15);
   const cached = JSON.parse(readFileSync(cacheFile, 'utf8'));
-  assert.deepEqual(cached.anthropic.models['claude-haiku-5-5'], { cost: { input: 0.1, output: 0.5 } });
-  assert.deepEqual(parseCatalogue(cached), parseCatalogue(JSON.parse(fixture)));
+  assert.equal(cached.source, cacheSource(`${server.url}/api.json`));
+  assert.deepEqual(cached.catalogue.anthropic.models['claude-haiku-5-5'], { cost: { input: 0.1, output: 0.5 } });
+  assert.deepEqual(parseCatalogue(cached.catalogue), parseCatalogue(JSON.parse(fixture)));
 });
 
 test('offline with prices loaded, they are kept', async (t) => {
@@ -147,7 +149,7 @@ test('a response that is not a whole 200 catalogue keeps the loaded prices and t
 });
 
 test('the cache is loaded at boot unless it is unreadable or over the size cap', async () => {
-  writeCache(0.2, Date.now() / 1000);
+  writeCache(0.2, Date.now() / 1000, OFFLINE);
   await loadLlmPricing({ url: OFFLINE, cacheFile });
   assert.equal(haikuUsd(), 0.3);
 
@@ -155,9 +157,36 @@ test('the cache is loaded at boot unless it is unreadable or over the size cap',
   await loadLlmPricing({ url: OFFLINE, cacheFile });
   assert.equal(haikuUsd(), 1.5);
 
-  writeFileSync(cacheFile, JSON.stringify({ anthropic: { models: { 'claude-haiku-5-5': { cost: { input: 9, output: 9 } } } } }) + ' '.repeat(MAX_BYTES));
+  writeFileSync(cacheFile, JSON.stringify({
+    source: cacheSource(OFFLINE),
+    catalogue: { anthropic: { models: { 'claude-haiku-5-5': { cost: { input: 9, output: 9 } } } } },
+  }) + ' '.repeat(MAX_BYTES));
   await loadLlmPricing({ url: OFFLINE, cacheFile });
   assert.equal(haikuUsd(), 1.5);
+});
+
+test('a cache from another LLM_PRICING_URL, or from before the cache named its source, is not loaded', async () => {
+  writeCache(0.2, Date.now() / 1000, 'https://mirror.example/api.json');
+  await loadLlmPricing({ url: OFFLINE, cacheFile });
+  assert.equal(pricingIndex(), null);
+  assert.equal(haikuUsd(), 1.5);
+
+  writeFileSync(cacheFile, JSON.stringify({ anthropic: { models: { 'claude-haiku-5-5': { cost: { input: 0.2, output: 1 } } } } }));
+  await loadLlmPricing({ url: OFFLINE, cacheFile });
+  assert.equal(pricingIndex(), null);
+});
+
+test('a fresh cache from another URL is replaced by the first cloud call', async (t) => {
+  const server = await catalogueServer(t);
+  const url = `${server.url}/api.json`;
+  writeCache(0.2, Date.now() / 1000, 'https://mirror.example/api.json');
+  await loadLlmPricing({ url, cacheFile });
+  summaryUsd('anthropic:claude-haiku-5-5');
+  await until(() => server.hits() === 1);
+  await until(() => haikuUsd() === 0.15);
+  const cached = readFileSync(cacheFile, 'utf8');
+  assert.equal(JSON.parse(cached).source, cacheSource(url));
+  assert.doesNotMatch(cached, /127\.0\.0\.1|mirror/);
 });
 
 test('local, self-hosted and unknown providers never fetch, even without a cache', async (t) => {
@@ -257,21 +286,21 @@ test('a cloud call without a cache fetches once in the background, however often
   await until(() => summaryUsd('anthropic:claude-haiku-5-5') === 0.15);
   await settle();
   assert.equal(server.hits(), 1);
-  assert.equal(JSON.parse(readFileSync(cacheFile, 'utf8')).anthropic.models['claude-haiku-5-5'].cost.input, 0.1);
+  assert.equal(JSON.parse(readFileSync(cacheFile, 'utf8')).catalogue.anthropic.models['claude-haiku-5-5'].cost.input, 0.1);
 });
 
 test('a cloud call with a day-old cache fetches once; a fresher cache never does', async (t) => {
   const server = await catalogueServer(t);
   const url = `${server.url}/api.json`;
 
-  writeCache(0.2, Date.now() / 1000 - 3600);
+  writeCache(0.2, Date.now() / 1000 - 3600, url);
   await loadLlmPricing({ url, cacheFile });
   summaryUsd('anthropic:claude-haiku-5-5');
   await settle();
   assert.equal(server.hits(), 0);
   assert.equal(summaryUsd('anthropic:claude-haiku-5-5'), 0.3);
 
-  writeCache(0.2, DAY_OLD);
+  writeCache(0.2, DAY_OLD, url);
   await loadLlmPricing({ url, cacheFile });
   assert.equal(summaryUsd('gateway:anthropic/claude-haiku-5-5', 'anthropic:claude-haiku-5-5'), 0.6);
   await until(() => summaryUsd('anthropic:claude-haiku-5-5') === 0.15);
@@ -281,7 +310,7 @@ test('a cloud call with a day-old cache fetches once; a fresher cache never does
 
 test('`off` loads no cache and never fetches', async (t) => {
   const server = await catalogueServer(t);
-  writeCache(0.2, DAY_OLD);
+  writeCache(0.2, DAY_OLD, `${server.url}/api.json`);
   await loadLlmPricing({ url: null, cacheFile });
   assert.equal(summaryUsd('anthropic:claude-haiku-5-5'), 1.5);
   await settle();
@@ -291,8 +320,9 @@ test('`off` loads no cache and never fetches', async (t) => {
 test("a failed fetch keeps the cached prices, logs the URL's origin once, and waits a day", async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const server = await catalogueServer(t, (res) => { res.statusCode = 503; res.end(); });
-  writeCache(0.2, DAY_OLD);
-  await loadLlmPricing({ url: `${server.url}/mirror/api.json?sig=s3cret`, cacheFile });
+  const mirror = `${server.url}/mirror/api.json?sig=s3cret`;
+  writeCache(0.2, DAY_OLD, mirror);
+  await loadLlmPricing({ url: mirror, cacheFile });
   summaryUsd('anthropic:claude-haiku-5-5');
   await until(() => warn.mock.callCount() > 0);
   summaryUsd('anthropic:claude-haiku-5-5');

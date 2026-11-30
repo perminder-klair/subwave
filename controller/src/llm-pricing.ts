@@ -1,9 +1,11 @@
 // LLM list prices from models.dev's public catalogue, for the Stats page's cost
 // estimate (stats.ts estimateCost). The catalogue is ~7 MB and covers every
 // provider it knows; only each model's input and output USD per 1M tokens is
-// kept, in memory and in state/llm-pricing.json. That file is written in the
-// catalogue's own shape, so one parser reads both, and its mtime is when the
-// prices were fetched.
+// kept, in memory and in state/llm-pricing.json. That file holds the subset in
+// the catalogue's own shape, so one parser reads both, beside a SHA-256 of the
+// URL it came from: a cache from another LLM_PRICING_URL is never loaded, and a
+// mirror URL's signed query never lands on disk. Its mtime is when the prices
+// were fetched.
 //
 // Context-tier prices are ignored: a recorded call's usage sums every step of
 // an agent run, so it cannot tell whether one request crossed a tier.
@@ -16,6 +18,7 @@
 // signed query) and keeps them. With nothing loaded, estimateCost uses its
 // built-in table. LLM_PRICING_URL points at a mirror, or `off` uses only that table.
 
+import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { writeFileAtomic } from './util/atomic-file.js';
 import { fetchWithTimeout } from './util/fetch-timeout.js';
@@ -107,6 +110,11 @@ function toCatalogue(prices: PriceIndex) {
   ]));
 }
 
+/** What the cache records of the URL its prices came from. */
+export function cacheSource(url: string): string {
+  return createHash('sha256').update(url).digest('hex');
+}
+
 class LoggableRejection extends Error {}
 
 async function readCapped(res: Response): Promise<string> {
@@ -152,13 +160,15 @@ function failureSummary(err: unknown): string {
   return typeof code === 'string' ? `network error ${code}` : 'network error';
 }
 
-async function readCache(cacheFile: string): Promise<{ prices: PriceIndex; fetchedAt: number } | null> {
+async function readCache(url: string, cacheFile: string): Promise<{ prices: PriceIndex; fetchedAt: number } | null> {
   try {
     const file = await open(cacheFile, 'r');
     try {
       const { size, mtimeMs } = await file.stat();
       if (size > MAX_BYTES) return null;
-      const prices = parseCatalogue(JSON.parse(await file.readFile('utf8')));
+      const raw = JSON.parse(await file.readFile('utf8')) as { source?: unknown; catalogue?: unknown } | null;
+      if (raw?.source !== cacheSource(url)) return null;
+      const prices = parseCatalogue(raw.catalogue);
       return prices.size ? { prices, fetchedAt: mtimeMs } : null;
     } finally {
       await file.close();
@@ -170,7 +180,7 @@ async function readCache(cacheFile: string): Promise<{ prices: PriceIndex; fetch
 
 /** Loads the cached prices, or with `url` null (`off`) none. Never fetches. */
 export async function loadLlmPricing({ url, cacheFile }: { url: string | null; cacheFile: string }): Promise<void> {
-  const cached = url ? await readCache(cacheFile) : null;
+  const cached = url ? await readCache(url, cacheFile) : null;
   index = cached?.prices ?? null;
   lastFetchAt = cached ? Math.min(cached.fetchedAt, now()) : -Infinity;
   source = url ? { url, cacheFile } : null;
@@ -186,7 +196,7 @@ export async function refreshPricing(url: string, cacheFile: string): Promise<bo
     return false;
   }
   index = parsed;
-  await writeFileAtomic(cacheFile, JSON.stringify(toCatalogue(parsed))).catch((err: Error) => {
+  await writeFileAtomic(cacheFile, JSON.stringify({ source: cacheSource(url), catalogue: toCatalogue(parsed) })).catch((err: Error) => {
     console.warn(`[llm-pricing] caching prices failed: ${err.message}`);
   });
   return true;
