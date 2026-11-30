@@ -72,6 +72,9 @@ export interface ProviderCapabilities {
   // would otherwise look up OPENAI_API_KEY. A key read here is captured at
   // construction, so it has to key the client cache (registry.pinnedApiKey).
   apiKeyEnv?: string;
+  // Env var the vendor SDK reads as a base-URL override (the registry passes it
+  // no baseURL).
+  baseUrlEnv?: { name: string; vendorHost: string };
   // How legs.probeLegReachable checks this provider's host is up, for a
   // provider that runs on the operator's own box:
   //   'ollama-version' — GET <ollama base>/api/version
@@ -172,6 +175,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     reasoningLevel: REASONING_RULES.openaiModels,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
     embeddingEndpoint: 'vendor',
+    baseUrlEnv: { name: 'OPENAI_BASE_URL', vendorHost: 'api.openai.com' },
   },
   // openai-compatible and locca serve the same local GGUF model class as ollama:
   // under native Output.object they emit a schema-valid object without exploring,
@@ -213,6 +217,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
       return reasoning && !forceNoThink ? onLevel(effort, 'medium') : 'none';
     },
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    baseUrlEnv: { name: 'ANTHROPIC_BASE_URL', vendorHost: 'api.anthropic.com' },
   },
   google: {
     objectStrategy: 'native',
@@ -277,6 +282,18 @@ const DEFAULT_CAPS: ProviderCapabilities = {
 
 export function capabilitiesFor(provider: string | undefined): ProviderCapabilities {
   return (provider && CAPS[provider]) || DEFAULT_CAPS;
+}
+
+export function sentAwayFromVendor(provider: string | undefined): boolean {
+  const override = capabilitiesFor(provider).baseUrlEnv;
+  const value = override && process.env[override.name]?.trim();
+  if (!override || !value) return false;
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host !== override.vendorHost && !host.endsWith(`.${override.vendorHost}`);
+  } catch {
+    return true;
+  }
 }
 
 // A hosted OpenAI-compatible endpoint gets a plain body (#1693): strict APIs

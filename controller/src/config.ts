@@ -297,6 +297,12 @@ export const config = {
     // In-memory TTL before a browse refetches; POST /community/refresh busts it.
     ttlMs: envInt('COMMUNITY_CATALOG_TTL_MS', 30 * 60 * 1000),
   },
+  llmPricing: {
+    url: envStr('LLM_PRICING_URL', '').toLowerCase() === 'off'
+      ? null
+      : envUrl('LLM_PRICING_URL', 'https://models.dev/api.json'),
+    cacheFile: `${STATE_DIR}/llm-pricing.json`,
+  },
   server: {
     port: envInt('PORT', 7701, { min: 1, max: 65_535 }),
   },

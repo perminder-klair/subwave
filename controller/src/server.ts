@@ -300,6 +300,12 @@ app.listen(config.server.port, async (err?: Error) => {
     console.error('[kokoro] shared server probe start failed:', err.message);
   }
 
+  void import('./llm-pricing.js')
+    .then(({ loadLlmPricing }) => loadLlmPricing(config.llmPricing))
+    .catch((err: unknown) => {
+      console.error('[llm-pricing] loading cached prices failed:', err instanceof Error ? err.message : err);
+    });
+
   // Resume today's LLM token tally from the durable event log. Must run ONCE and
   // before any new model call records, or it double-counts.
   try {
