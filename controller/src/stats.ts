@@ -10,7 +10,7 @@
 
 import { LLM_PROVIDER_CATALOG } from './schemas/providers.js';
 import { lookupPrice, pricingIndex, scheduleStalePriceRefresh, type ModelPrice, type PriceIndex } from './llm-pricing.js';
-import { sentAwayFromVendor } from './llm/internal/provider/capabilities.js';
+import { sentAwayFromVendor } from './llm/provider.js';
 
 const MAX_TTS_CALLS = 120;
 export const ttsCalls: any[] = [];
