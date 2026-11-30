@@ -229,6 +229,7 @@ export const LLM_PROVIDER_CATALOG = [
     "envVar": "AI_GATEWAY_API_KEY",
     "keyPlaceholder": "gateway API key",
     "exampleModel": "anthropic/claude-sonnet-4-5",
-    "cliLabel": "Vercel AI Gateway — multi-vendor"
+    "cliLabel": "Vercel AI Gateway — multi-vendor",
+    "modelsDevId": "vercel"
   }
 ] as const;

@@ -8,7 +8,7 @@
 // helpers below roll those rings (plus the DJ-log ring) into the shape the
 // /stats route returns.
 
-import { LLM_PROVIDER_CATALOG } from './schemas/providers.js';
+import { LLM_PROVIDER_CATALOG, llmProviderEntry } from './schemas/providers.js';
 import { lookupPrice, pricingIndex, scheduleStalePriceRefresh, type ModelPrice, type PriceIndex } from './llm-pricing.js';
 import { sentAwayFromVendor } from './llm/provider.js';
 
@@ -89,8 +89,6 @@ const PRICING = [
   { provider: 'google',    match: 'pro',         input: 1.25,  output: 5 },
 ];
 
-const MODELS_DEV_PROVIDER: Record<string, string> = { gateway: 'vercel' };
-
 // A gateway serves someone else's model, so it is priced as the family its
 // model id names. Only the model part is read: "openai-compatible" itself
 // names no family. Every catalogue gateway counts, so a new one is priced
@@ -116,7 +114,7 @@ function withoutRoute(id: string): string {
 }
 
 function cataloguePrice(index: PriceIndex, provider: string, model: string): ModelPrice | null {
-  const own = MODELS_DEV_PROVIDER[provider] ?? provider;
+  const own = llmProviderEntry(provider)?.modelsDevId ?? provider;
   if (!GATEWAYS.has(provider)) return lookupPrice(index, own, model);
   const slash = model.indexOf('/');
   const bare = model.slice(slash + 1);
