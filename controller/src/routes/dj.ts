@@ -740,6 +740,11 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
     if (outcome.reason === 'stand-in') {
       return res.status(502).json({ error: 'the DJ wrote a stand-in, not a line, so nothing aired' });
     }
+    // The instruction's own names are the line's (the writer was handed them),
+    // so this is a word from another writing system the model slipped in.
+    if (outcome.reason === 'script-leak') {
+      return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
+    }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
   } catch (err) {

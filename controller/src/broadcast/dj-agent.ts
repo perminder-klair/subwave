@@ -2132,7 +2132,7 @@ async function runRequestViaAgent(queue: any, { requester, text }: { requester: 
       // Voice the intro as whoever wrote it (see the pool-pick push above).
       introPersona: currentSpeech.persona,
       introHostSpeech: currentSpeech.hostSpeech,
-      onStandInDropped: () => { introDropped = true; },
+      onIntroDropped: () => { introDropped = true; },
     });
     // Never-play blocklist refused the pick — throw so the route's stateless
     // fallback cascade runs; its own resolution is blocklist-filtered, so the

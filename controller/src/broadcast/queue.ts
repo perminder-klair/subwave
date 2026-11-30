@@ -60,7 +60,8 @@ import { djCallsAllowed, presentListeners } from './listeners.js';
 import { trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
-import { scriptLeakVerdict } from '../util/script-leak-policy.js';
+import { foldLabels, scriptLeakVerdict } from '../util/script-leak-policy.js';
+import { writerSources } from '../util/script-leak-sources.js';
 import {
   currentTalkAir,
   inTalkAirScope,
@@ -337,12 +338,17 @@ export interface ExchangeOutcome {
   reason?: 'boundary-taken';
 }
 
+/** Why model-written speech was dropped before TTS: 'stand-in' = the line was a
+ *  stand-in (stand-in-policy); 'script-leak' = it carried a word from a
+ *  writing system its speaker's languages do not use (script-leak-policy). */
+export type SpeechDrop = 'stand-in' | 'script-leak';
+
 export interface AnnounceOutcome {
   accepted: boolean;
   deferred: boolean;
-  /** Why it was not accepted, when the caller acts on the cause: 'stand-in' =
-   *  the line was a stand-in (stand-in-policy), dropped before TTS. */
-  reason?: 'stand-in';
+  /** Why it was not accepted, when the caller acts on the cause: see
+   *  SpeechDrop. */
+  reason?: SpeechDrop;
   /** Resolves true after ordinary post-air bookkeeping runs, false if the held
    *  segment is displaced or cannot be handed over. */
   completed: Promise<boolean>;
@@ -434,9 +440,17 @@ const startNowKeeps = (i: QueueItem) => i.sent || !startNowDrops(i);
 // transitions far more often — a working DJ talks across most of them.
 
 // The names a pushed intro was written around: its track's credits, the
-// requester it greets and the track it back-announces (speakable's `names`).
-function introNames(track: any, requestedBy: unknown, linkPrev: any): unknown[] {
-  return [track?.title, track?.artist, track?.album, track?.albumArtist, requestedBy, linkPrev?.title, linkPrev?.artist];
+// requester it greets, the track it back-announces and whatever its writer was
+// handed for it (speakable's `names`).
+function introNames(script: unknown, track: any, requestedBy: unknown, linkPrev: any): unknown[] {
+  return [track?.title, track?.artist, track?.album, track?.albumArtist, requestedBy, linkPrev?.title, linkPrev?.artist, ...writerSources(script)];
+}
+
+interface SpeakableOpts {
+  verbatim?: boolean;
+  persona?: Persona | null;
+  names?: readonly unknown[];
+  scriptChecked?: boolean;
 }
 
 class Queue {
@@ -540,7 +554,11 @@ class Queue {
     const written = item.introLabelChecked
       ? item.introScript
       : stripSpeakerLabel(item.introScript, speaker?.name ? [speaker.name] : []);
-    const spoken = this.speakable(written, item.introKind || 'dj-speak', { persona: speaker, names: introNames(item.track, item.requestedBy, item.linkPrev) });
+    const spoken = this.speakable(written, item.introKind || 'dj-speak', {
+      persona: speaker,
+      names: introNames(item.introScript, item.track, item.requestedBy, item.linkPrev),
+      scriptChecked: item.introScriptChecked === true,
+    });
     if (!spoken) {
       item.introScript = null;
       item.introPersona = null;
@@ -549,6 +567,7 @@ class Queue {
       item.introScript = spoken;
     }
     item.introLabelChecked = true;
+    if (item.introScript) item.introScriptChecked = true;
   }
 
   // Drop only uncommitted ordinary host speech. The music item remains in the
@@ -1007,10 +1026,11 @@ class Queue {
   // the on-air track's remaining play and goes badly wrong when the pick misses
   // that seam and auto.m3u fills the slot.
   //
-  // `onStandInDropped` fires when the intro is a stand-in and the track will
-  // play without it. The gate lives here, so this is how a caller that records
+  // `onIntroDropped` fires when the intro is dropped before TTS (a stand-in, or
+  // a word from another writing system: the reason says which) and the track
+  // will play without it. The gate lives here, so this is how a caller that records
   // its own copy of the line learns it was never said.
-  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onStandInDropped }: {
+  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onIntroDropped }: {
     track: Track;
     requestedBy?: string | null;
     operator?: boolean;
@@ -1028,7 +1048,7 @@ class Queue {
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
     linkClockAt?: Date | number | null;
     selectionShowAt?: Date | number | null;
-    onStandInDropped?: () => void;
+    onIntroDropped?: (reason: SpeechDrop) => void;
   }) {
     // The blocklist is absolute — even explicit manual queueing is refused
     // until the entry is unblocked — so it sits above `allowDuplicate`. Every
@@ -1083,9 +1103,9 @@ class Queue {
       const written = introLabelChecked
         ? introScript
         : stripSpeakerLabel(introScript, speaker?.name ? [speaker.name] : []);
-      const spoken = this.speakable(written, introKind, { persona: speaker, names: introNames(track, requestedBy, linkPrev) });
+      const { text: spoken, dropped } = this.speakableLine(written, introKind, { persona: speaker, names: introNames(introScript, track, requestedBy, linkPrev) });
       if (!spoken) {
-        if (written.trim()) onStandInDropped?.();
+        if (dropped) onIntroDropped?.(dropped);
         introScript = null;
         introPersona = null;
         introHostSpeech = null;
@@ -1094,7 +1114,7 @@ class Queue {
       }
     }
     const item = {
-      track, requestedBy, operator, intent, introScript, introLabelChecked: true, introKind, introPersona, introHostSpeech,
+      track, requestedBy, operator, intent, introScript, introLabelChecked: true, ...(introScript ? { introScriptChecked: true } : {}), introKind, introPersona, introHostSpeech,
       // Links are editorially scoped to the session that wrote them. Preserve
       // the key alongside the persona: persona alone cannot distinguish two
       // adjacent shows hosted by the same DJ.
@@ -2641,18 +2661,32 @@ class Queue {
   // not use (util/script-leak-policy.ts) is dropped the same way, judged on the
   // display form against the speaker's languages (`persona`, else the on-air
   // one, the same resolution announce() makes) and the names the line may
-  // carry (spokenNames, plus the caller's `names`). The free-text writers have
+  // carry (spokenNames, plus the caller's `names`; announce(),
+  // announceAtNextTrack() and push() add whatever the line's writer was handed,
+  // util/script-leak-sources.ts, so a name the writer accepted from its prompt
+  // is accepted here too). The free-text writers have
   // already had their one retry (llm djText `speaker`); what reaches here
   // still leaking goes.
-  speakable(text: string, kind: string, { verbatim = false, persona = null, names = [] }: { verbatim?: boolean; persona?: Persona | null; names?: readonly unknown[] } = {}): string {
+  //
+  // `scriptChecked` skips that second judgement for a line this gate already
+  // passed (a queued intro push() judged with its writer's names, which a later
+  // render no longer has); the stand-in test still runs.
+  speakable(text: string, kind: string, opts: SpeakableOpts = {}): string {
+    return this.speakableLine(text, kind, opts).text;
+  }
+
+  // speakable(), with why a non-empty line was dropped (null when it was not).
+  speakableLine(text: string, kind: string, { verbatim = false, persona = null, names = [], scriptChecked = false }: SpeakableOpts = {}): { text: string; dropped: SpeechDrop | null } {
     const token = verbatim ? null : standInToken(text);
     if (!token) {
       const shown = normalizeForDisplay(text);
-      return verbatim ? shown : this.withoutScriptLeak(shown, kind, { persona, names });
+      if (verbatim || scriptChecked) return { text: shown, dropped: null };
+      const kept = this.withoutScriptLeak(shown, kind, { persona, names });
+      return { text: kept, dropped: !kept && shown.trim() ? 'script-leak' : null };
     }
     this.log('scheduler', `${kind}: dropped a stand-in line ("${token}") instead of airing it`);
     logEvent('speech.standInDropped', { kind, token });
-    return '';
+    return { text: '', dropped: 'stand-in' };
   }
 
   // The names a spoken line may legitimately write in another script: the
@@ -2679,7 +2713,7 @@ class Queue {
     const languages = settings.personaLanguages(persona ?? settings.getEffectivePersona());
     const verdict = scriptLeakVerdict(text, { languages, names: this.spokenNames(names), surface: 'speech' });
     if (verdict.action === 'fold') {
-      const folded = verdict.folds.map((f) => `${f.from}→${f.to}`);
+      const folded = foldLabels(verdict.folds);
       this.log('scheduler', `${kind}: mended look-alike letters in a ${languages.primary} line (${folded.map((f) => `"${f}"`).join(', ')})`);
       logEvent('speech.scriptLeak', { kind, stage: 'gate', outcome: 'folded', language: languages.primary, folded });
       return verdict.text;
@@ -2725,8 +2759,8 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [] }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[] } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -2740,11 +2774,11 @@ class Queue {
     const speaker = persona ?? settings.getEffectivePersona();
     const written = speaker?.name ? stripSpeakerLabel(text || '', [speaker.name]) : (text || '');
     const verbatim = meta?.verbatim === true;
-    const safeText = this.speakable(written, kind, { verbatim, persona: speaker });
+    const { text: safeText, dropped } = this.speakableLine(written, kind, { verbatim, persona: speaker, names: [...names, ...writerSources(text)] });
     if (!safeText) {
       return {
         accepted: false, deferred: false, completed: Promise.resolve(false),
-        ...(!verbatim && written.trim() ? { reason: 'stand-in' as const } : {}),
+        ...(dropped ? { reason: dropped } : {}),
       };
     }
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
@@ -3089,7 +3123,7 @@ class Queue {
   // here. All bookkeeping (djLog → recap/opener anti-repeat, session turn,
   // webhook) happens at AIR time, so the DJ's memory reflects what reached the
   // stream, not what was merely scheduled.
-  async announceAtNextTrack(text, kind = 'announcement', { persona = null, meta = {}, daypart = null, hostSpeech = null, noClockClaim = false }: { persona?: Persona | null; meta?: TurnMeta; daypart?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean } = {}) {
+  async announceAtNextTrack(text, kind = 'announcement', { persona = null, meta = {}, daypart = null, hostSpeech = null, noClockClaim = false, names = [] }: { persona?: Persona | null; meta?: TurnMeta; daypart?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[] } = {}) {
     // Scheduled segments reach _speak through here too, so they need the same
     // guard as announce(): a label the model prefixed would otherwise be read
     // aloud. Same speaker resolution, for the same reason.
@@ -3097,7 +3131,7 @@ class Queue {
     const safeText = this.speakable(
       scheduledSpeaker?.name ? stripSpeakerLabel(text || '', [scheduledSpeaker.name]) : (text || ''),
       kind,
-      { verbatim: meta?.verbatim === true, persona: scheduledSpeaker },
+      { verbatim: meta?.verbatim === true, persona: scheduledSpeaker, names: [...names, ...writerSources(text)] },
     );
     if (!safeText) return false;
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return false;
