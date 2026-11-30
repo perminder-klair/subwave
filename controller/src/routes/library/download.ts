@@ -31,9 +31,10 @@
 // any link is minted, since a browser navigating to a bare 404 shows nothing.
 // A failure after a track's first byte cannot be finished into a valid
 // archive, so the connection is dropped and the browser shows the download as
-// failed. When the
-// browser goes away, the current upstream request is aborted and no further
-// track is fetched.
+// failed. A music server that stops sending mid-track for
+// `upstreamStallMs` (60 s) is such a failure too, rather than a zip that hangs
+// open forever. When the browser goes away, the current upstream request is
+// aborted and no further track is fetched.
 //
 // Neither endpoint scrobbles, so nothing moves the play counts the smart
 // playlists read. The blocklist governs airplay, not the operator's own
@@ -67,6 +68,13 @@ export const DOWNLOAD_SELECTIONS_MAX = 16;
 // Navidrome's answer must start within this; the body then streams for as long
 // as the browser keeps reading.
 const UPSTREAM_HEADERS_TIMEOUT_MS = 15_000;
+// Once a zip entry's body is flowing, the music server may go this long
+// without a byte before the entry is given up (a stalled NFS mount, a hung
+// transcoder). Only time spent waiting on the server counts: while the browser
+// is slow to read, the next chunk is not being asked for.
+let upstreamStallMs = 60_000;
+/** Test hook: set the mid-track stall limit. */
+export function _setUpstreamStallMs(ms: number): void { upstreamStallMs = ms; }
 const TOKEN_RE = /^[\w-]{16,64}$/;
 
 // `hints`: names for ids the mirror does not hold (a liked id a re-import
@@ -242,6 +250,40 @@ async function openWithDeadline(id: string, outer: AbortController, range?: stri
 
 const bodyOf = (r: Response) => Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
 
+// Yields `src`'s chunks, but gives up when the next one takes longer than `ms`
+// to arrive: `onStall` aborts the upstream request, and the iteration throws,
+// so the caller treats a stall like any other mid-track failure. The clock runs
+// only while a chunk is being waited for, never while the consumer is busy.
+export async function* stallGuarded(
+  src: AsyncIterable<Uint8Array>, ms: number, onStall: () => void,
+): AsyncGenerator<Uint8Array> {
+  const it = src[Symbol.asyncIterator]();
+  let finished = false;
+  try {
+    for (;;) {
+      let timer: NodeJS.Timeout | undefined;
+      const stalled = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onStall();
+          reject(new Error(`the music server sent nothing for ${Math.round(ms / 1000)} s`));
+        }, ms);
+      });
+      let next: IteratorResult<Uint8Array>;
+      try {
+        next = await Promise.race([it.next(), stalled]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (next.done) { finished = true; return; }
+      yield next.value;
+    }
+  } finally {
+    // Not awaited: after a stall the source's own next() may still be pending,
+    // and a return() queued behind it would hold this generator open with it.
+    if (!finished) void it.return?.()?.catch(() => {});
+  }
+}
+
 // Resolves once `chunk` is handed to the socket, waiting for drain; rejects
 // when the browser has gone.
 function sinkFor(res: express.Response) {
@@ -322,7 +364,7 @@ router.get('/library/download/:token', async (req, res) => {
       const meta = db.downloadRowsByIds(chunk);
       for (const id of chunk) {
         if (client.signal.aborted) return;
-        const { opened, release } = await openWithDeadline(id, client);
+        const { opened, upstream, release } = await openWithDeadline(id, client);
         if (client.signal.aborted) {
           if (opened.ok) await opened.r.body?.cancel().catch(() => {});
           return;
@@ -338,7 +380,9 @@ router.get('/library/download/:token', async (req, res) => {
         const len = Number(r.headers.get('content-length'));
         const lastModified = Date.parse(r.headers.get('last-modified') || '');
         try {
-          await zip.add(name, r.body ? bodyOf(r) : [], {
+          // A stall mid-track is a mid-entry failure: the header is out, so the
+          // connection drops (the catch below), as for any other broken body.
+          await zip.add(name, r.body ? stallGuarded(bodyOf(r), upstreamStallMs, () => upstream.abort()) : [], {
             size: Number.isFinite(len) && len >= 0 && r.headers.has('content-length') ? len : null,
             mtime: Number.isFinite(lastModified) ? new Date(lastModified) : new Date(),
           });
