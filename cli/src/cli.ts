@@ -16,7 +16,7 @@ Usage:
   subwave init             scaffold a fresh install at ~/subwave (no-clone path)
   subwave init --yes       non-interactive scaffold + start with defaults
   subwave setup            (re-)run the install wizard
-  subwave status           quick stack + now-playing snapshot
+  subwave status           quick stack + now-playing snapshot (--json for scripts)
   subwave doctor           full diagnostic sweep
   subwave start [dev|prod] docker compose up -d (dev also starts web \`npm run dev\`)
   subwave stop             docker compose down (also kills web dev in dev mode)
@@ -29,6 +29,7 @@ Usage:
   subwave source remove <name>  remove an installed plugin
   subwave listen [dev|prod] open the web player in a browser
   subwave admin [dev|prod] open the admin console in a browser
+  subwave tunnel           go public through a Cloudflare Tunnel (status | start | stop)
   subwave self-update      replace the installed binary with the latest release
   subwave uninstall        tear down the stack + remove the install (keeps state/)
 
@@ -49,6 +50,13 @@ uninstall flags:
   --images                 also remove the pulled ghcr images
   --binary                 also remove the subwave binary
   --yes, -y                skip the confirmation prompt
+
+tunnel flags:
+  --quick                  start: a temporary trycloudflare.com address, no account
+  --token <token>          start: your own tunnel's token (or set SUBWAVE_TUNNEL_TOKEN)
+  --url <https://host>     start: the public address that tunnel serves
+  --forget                 stop: also remove the saved token from .env
+  --json                   status: print one JSON object
 
 source flags:
   --ref <tag>              add: the git tag or branch to fetch
@@ -123,6 +131,14 @@ async function main(): Promise<void> {
       images: rest.includes('--images'),
       binary: rest.includes('--binary'),
     });
+    return;
+  }
+
+  if (cmd === 'status' && rest.includes('--json')) {
+    // Above the resolved-home gate: "nothing installed" is an answer here, not
+    // an error, so a desktop integration can offer the install.
+    const { runStatusJson } = await import('./commands/status.ts');
+    await runStatusJson();
     return;
   }
 
@@ -236,6 +252,34 @@ async function main(): Promise<void> {
         });
       } else {
         process.stderr.write('Usage: subwave source list | add <folder|git URL|archive URL> | remove <name>\n');
+        process.exit(2);
+      }
+      return;
+    }
+    case 'tunnel': {
+      const t = await import('./commands/tunnel.ts');
+      const [sub, ...args] = rest;
+      const flag = (name: string): string | undefined => {
+        const i = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+        if (i < 0) return undefined;
+        const a = args[i] as string;
+        return a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[i + 1];
+      };
+      if (sub === undefined) {
+        await t.runTunnelCommand();
+      } else if (sub === 'status') {
+        await t.runTunnelStatus({ json: args.includes('--json') });
+      } else if (sub === 'start') {
+        const started = await t.runTunnelStart({
+          quick: args.includes('--quick'),
+          token: flag('token'),
+          url: flag('url'),
+        });
+        if (!started) process.exit(1);
+      } else if (sub === 'stop') {
+        await t.runTunnelStop({ forget: args.includes('--forget') });
+      } else {
+        process.stderr.write(t.TUNNEL_USAGE);
         process.exit(2);
       }
       return;

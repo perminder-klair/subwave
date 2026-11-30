@@ -9,6 +9,7 @@ import { resolveSubwaveHome, isCloneMode, HOME_CONFIG_PATH } from '../home.ts';
 import { configPath } from '../config.ts';
 import { detectCompose, getComposeFiles, isProdEnv, type ComposeFile } from '../compose.ts';
 import { composeDownFull } from '../docker.ts';
+import { removeTunnelContainer } from '../tunnel.ts';
 import { banner, header, ok, warn, err, info, muted, p, pc, exitIfCancelled } from '../ui.ts';
 
 export interface UninstallOptions {
@@ -86,6 +87,10 @@ export async function runUninstallCommand(opts: UninstallOptions = {}): Promise<
   }
 
   header('Uninstalling');
+
+  // Outside the compose project, so `down` leaves it: without this an
+  // uninstalled station would keep a public address pointing at nothing.
+  if (removeTunnelContainer()) ok('tunnel stopped');
 
   if (target) {
     muted(`docker compose -f ${target.file} down${opts.purge ? ' -v' : ''}${opts.images ? ' --rmi all' : ''}`);
