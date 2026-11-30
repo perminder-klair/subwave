@@ -62,7 +62,8 @@ import { shortlistSourceHint } from '../music/shortlist-presentation.js';
 import type { Persona } from './queue/types.js';
 import { recordShortlistPick } from '../stats.js';
 import { predecessorContext, predecessorPrompt } from './dj-agent/pick-context.js';
-import { groundPickNote, pickNoteReferences, stationClaimNames } from './dj-agent/pick-note.js';
+import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, stationClaimNames } from './dj-agent/pick-note.js';
+import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Re-exported so every existing `from './dj-agent.js'` import keeps working —
 // including scripts/llm-bench, which sits outside tsconfig's include and so
@@ -108,14 +109,14 @@ export function resolveRepickId<T extends { id?: unknown }>(
 // the pick-anchor artist guard (#1124) reuses this same constrained re-pick
 // but for a valid pick it wants to swap off the anchor artist, so the bad-id
 // wording would be false and confuse the model.
-async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlistResolved = true, reason = null, telemetryKind = 'djAgentRepick', selectionContext = {}, shortlistResolution = null, health, log }: { log: (kind: string, line: string) => void; health?: { modelFailed: boolean }; seen: Map<string, any>; badId: string | null; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; playlistResolved?: boolean; reason?: string | null; telemetryKind?: 'djAgentRepick' | 'djShortlistRepick'; selectionContext?: ShortlistSelectionContext; shortlistResolution?: ShortlistPickResolution | null }) {
+async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlistResolved = true, reason = null, telemetryKind = 'djAgentRepick', selectionContext = {}, shortlistResolution = null, health, log, noteLanguage = null }: { log: (kind: string, line: string) => void; health?: { modelFailed: boolean }; seen: Map<string, any>; badId: string | null; predecessor?: ReturnType<typeof predecessorContext>; showAt?: Date | null; playlistResolved?: boolean; reason?: string | null; telemetryKind?: 'djAgentRepick' | 'djShortlistRepick'; selectionContext?: ShortlistSelectionContext; shortlistResolution?: ShortlistPickResolution | null; noteLanguage?: PickNoteLanguage }) {
   const ids = [...seen.keys()];
   if (ids.length === 0) return null;
   const shortlistRepick = telemetryKind === 'djShortlistRepick';
   // The corrective call's eligible subset retains shortlist fit order. Never
   // reopen discovery or return the rejected artist/album when the model fails.
   const fallback = (error: string) => shortlistRepick
-    ? guardedShortlistFallback(seen.values(), { health, log, stage: 'repick', error }) : null;
+    ? guardedShortlistFallback(seen.values(), { health, log, stage: 'repick', error, noteLanguage }) : null;
   const schema = shortlistRepick
     ? shortlistPickSchema(ids)
     : modelTolerant(pickSchemaBase().omit({ usedMusicalLeanings: true, leaningsTieBreak: true }).extend({
@@ -144,8 +145,8 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
       // Corrective re-picks are always Leanings-blind. A previous review can
       // count only when its exact replacement survives these guards.
       system: shortlistRepick
-        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null })
-        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }),
+        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null }, null, noteLanguage)
+        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }, null, noteLanguage),
       // Both routes see the recent transition ledger (present only while
       // effects are active), so a corrective re-pick chooses a fresh transition
       // for its new track instead of settling into one effect.
@@ -169,7 +170,7 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
     if (!shortlistRepick) return outcome;
 
     const track = seen.get(outcome.id);
-    const selectionReason = shortlistClauseSelectionReason(track, outcome.musicalReason);
+    const selectionReason = shortlistClauseSelectionReason(track, outcome.musicalReason, noteLanguage);
     return { ...outcome, selectionReason, reason: selectionReason };
   } catch (err: any) {
     return fallback(String(err?.message || err));
@@ -247,13 +248,15 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
   return seen;
 }
 
-// The genre guard's one extra discovery call (#1897): a sound-alike lookup
-// seeded from the pick anchor (the mood and lyric index when there is no audio
-// index), through the picker's own tools and scope, so recency, show locks,
-// the blocklist and the track-length floor all apply. No model call. The tool
-// keeps at most eight tracks (`collect()`'s cap) BEFORE the guard drops the
-// run's genre, so when most neighbours share the genre the re-pick sees only
-// a few. New tracks join `seen` so later note grounding can resolve them.
+// The genre guard's extra discovery (#1897): a sound-alike lookup seeded from
+// the pick anchor (the mood and lyric index when there is no audio index), and
+// under a strict playlist lock a sample of the locked playlist as well (#2426),
+// both through the picker's own tools and scope, so recency, show locks
+// (the playlist lock included), the blocklist and the track-length floor all
+// apply. No model call. Each tool keeps at most its `collect()` cap (eight
+// neighbours, twelve playlist tracks) BEFORE the guard drops the run's genre,
+// so when most of them share the genre the re-pick sees only a few. New
+// tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
   scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>,
 ): Promise<Map<string, T>> {
@@ -262,14 +265,26 @@ async function steerAwayCandidates<T>(
   if (!seedId) return found;
   const { tools, seen: fresh } = buildPickerTools(scope);
   // Read as the Shortlist reads its sources: only `execute` is called here.
-  const t = tools as Record<string, { execute?: (args: { songId: string }, options: unknown) => Promise<unknown> } | undefined>;
+  const t = tools as Record<string, { execute?: (args: Record<string, unknown>, options: unknown) => Promise<unknown> } | undefined>;
+  const execOpts = () => ({
+    toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
+  });
   try {
-    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, {
-      toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
-    });
+    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
   } catch { /* no extra candidates */ }
+  // Under a strict playlist lock the sound-alike neighbours may all fall
+  // outside the playlist or share the run's genre, so also sample the locked
+  // playlist itself: an off-genre track in it can then break the run (#2426).
+  if (scope.playlistLock && t.showPlaylistTracks) {
+    try {
+      await t.showPlaylistTracks.execute?.({}, execOpts());
+    } catch { /* no extra candidates */ }
+  }
   for (const [id, song] of fresh) {
     if (id === seedId) continue;
+    // A second check only: `collect()` already intersects every tool result
+    // with the lock, and is what keeps an outside neighbour out.
+    if (scope.playlistLock && !scope.playlistLock.has(id)) continue;
     found.set(id, song);
     if (!seen.has(id)) seen.set(id, song);
   }
@@ -455,9 +470,9 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
 
 // All controller choices use their already-guarded, fit-ordered subset. Every
 // stage has the same breaker attribution, neutral reason and Events/Booth log.
-function guardedShortlistFallback(candidates: Iterable<any>, { health, log, stage, error }: {
+function guardedShortlistFallback(candidates: Iterable<any>, { health, log, stage, error, noteLanguage = null }: {
   health?: { modelFailed: boolean }; log: (kind: string, line: string) => void;
-  stage: 'pick' | 'repick' | 'guard'; error: string;
+  stage: 'pick' | 'repick' | 'guard'; error: string; noteLanguage?: PickNoteLanguage;
 }) {
   const tracks = [...candidates];
   const track = tracks[0];
@@ -465,7 +480,7 @@ function guardedShortlistFallback(candidates: Iterable<any>, { health, log, stag
   if (health) health.modelFailed = true;
   log('shortlist', `Track Shortlist ${stage} fallback: ${error} — taking the best-fitting eligible shortlist track without another model call`);
   logEvent('shortlist.modelFallback', { stage, error, candidates: tracks.length, id: track.id });
-  const selectionReason = shortlistClauseSelectionReason(track, '');
+  const selectionReason = shortlistClauseSelectionReason(track, '', noteLanguage);
   return { id: String(track.id), musicalReason: '', transition: null, selectionReason, reason: selectionReason };
 }
 
@@ -585,6 +600,10 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // prepared copy, not the raw one this function was handed.
   if (pickContext) ctx = pickContext;
   const useShortlist = settings.get().llm?.trackSelection === 'shortlist';
+  // The language every note of this pick is written and worded in: the on-air
+  // persona's, read once so the prompt and the Booth line cannot disagree
+  // (pick-reason-language.ts; null is English, as before).
+  const noteLanguage = onAirPickNoteLanguage();
   const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor) : null;
   const selectionContext = selectionContextForPick(queue, ctx, {
     scope, wantLink, audioWaypoint, pickAnchor, predecessor, rankTarget, explore, useShortlist,
@@ -666,6 +685,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
         sourceRuns: shortlist.sourceRuns,
         context: selectionContext,
         shortlistResolution: shortlistPickResolution,
+        noteLanguage,
       });
     } catch (err: any) {
       // djObject has already spent both of its attempts on this model. The
@@ -674,7 +694,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       // move without paying the pool's two more attempts on the model that
       // just failed. The failure still reaches the breaker (health).
       selection = guardedShortlistFallback(shortlist.candidates, {
-        health, log: (kind, line) => queue.log(kind, line), stage: 'pick', error: String(err?.message || err),
+        health, log: (kind, line) => queue.log(kind, line), stage: 'pick', error: String(err?.message || err), noteLanguage,
       })!;
     }
     object = { ...selection, reason: selection.selectionReason };
@@ -705,6 +725,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       messages: withSteer(messages, settings.activeSteer((showAt ?? new Date()).getTime())?.prompt),
       scope,
       showAt,
+      noteLanguage,
       telemetry: { agentPickResolution },
     });
     steps = run.steps;
@@ -738,7 +759,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       // A Shortlist reason names the track it was built for, which djPick
       // could not resolve from the unrepaired id.
       if (useShortlist) {
-        const selectionReason = shortlistClauseSelectionReason(song, object.musicalReason);
+        const selectionReason = shortlistClauseSelectionReason(song, object.musicalReason, noteLanguage);
         object = { ...object, selectionReason, reason: selectionReason };
       }
     }
@@ -752,6 +773,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       selectionContext,
       shortlistResolution: shortlistPickResolution,
       health,
+      noteLanguage,
     });
     if (repicked) {
       logEvent('pick.repicked', { agent: 'pick', from: object?.id ?? null, to: repicked.id, candidates: extras.seen.size });
@@ -805,11 +827,11 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     // Read the model's own note before the verified identity is prefixed to
     // it (#1978): a note describing another candidate becomes plain copy.
     const note = groundPickNote(queue, object.reason, { track: song, candidates: extras.seen.values(), pickAnchor, show: activeShow, route: 'pick' });
-    object = { ...object, reason: agenticDiscoverySelectionReason(song, note, pickNoteReferences(queue, pickAnchor, activeShow)) };
+    object = { ...object, reason: agenticDiscoverySelectionReason(song, note, pickNoteReferences(queue, pickAnchor, activeShow), noteLanguage) };
     // A note that names nothing on the queued track becomes plain copy too.
     // Keep what the model wrote, so a formatting miss in the identity check
     // can be told from a note about another track.
-    if (note?.trim() && object.reason === plainAgenticSelectionReason(song)) {
+    if (note?.trim() && object.reason === plainAgenticSelectionReason(song, noteLanguage)) {
       logEvent('pick.notePlain', { agent: 'pick', to: song.id ?? null, note: note.slice(0, 400) });
     }
   }
@@ -836,6 +858,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     djName: session.onAirPersona()?.name ?? null,
     context: selectionContext,
     resolution: pickResolution,
+    noteLanguage,
     route: useShortlist
       ? {
         kind: 'djShortlistLeaningsReview',
@@ -855,7 +878,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
         failureEvent: 'pick.leaningsReviewFailed',
         failureFields: { agent: 'pick' },
         replacementReason: (replacement, leaningsReason) =>
-          verifiedAgenticReason(agenticSelectionReason(replacement, leaningsReason), true, replacement),
+          verifiedAgenticReason(agenticSelectionReason(replacement, leaningsReason, noteLanguage), true, replacement, noteLanguage),
       },
     review: (request) => djObject(request),
     reviewTimeoutMs: agentDeadline(),
@@ -906,7 +929,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   const guardRepick = (alt: Map<string, any>, reason: string) => {
     if (health.modelFailed) {
       return Promise.resolve(guardedShortlistFallback(alt.values(), {
-        health, log: (kind, line) => queue.log(kind, line), stage: 'guard', error: reason,
+        health, log: (kind, line) => queue.log(kind, line), stage: 'guard', error: reason, noteLanguage,
       }));
     }
     return repickFromSeen({
@@ -918,6 +941,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       selectionContext,
       shortlistResolution: shortlistPickResolution,
       health,
+      noteLanguage,
     });
   };
   // Read once: the album guard below steps around the same neighbours, and two
@@ -1085,8 +1109,8 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     // the queue-collision re-composition below reads the same clause.
     object.musicalReason = groundPickNote(queue, object.musicalReason, { track: song, candidates: extras.seen.values(), pickAnchor, show: activeShow, route: 'shortlist' });
     object.reason = replacementSurvivedGuards
-      ? shortlistReasonForLeanings(object.reason, true, song)
-      : shortlistClauseSelectionReason(song, object.musicalReason);
+      ? shortlistReasonForLeanings(object.reason, true, song, noteLanguage)
+      : shortlistClauseSelectionReason(song, object.musicalReason, noteLanguage);
     if (shortlistPickResolution) {
       shortlistPickResolution.final = agenticTrackRef(song);
       shortlistPickResolution.reason = object.reason ?? null;
@@ -1109,7 +1133,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     // (#1978); the first answer's was grounded above and already carries the
     // verified identity, so this pass leaves it as it is.
     object.reason = groundPickNote(queue, object.reason, { track: song, candidates: extras.seen.values(), pickAnchor, show: activeShow, route: 'pick' });
-    object.reason = verifiedAgenticReason(agenticSelectionReason(song, object.reason), leaningsReplacementSurvivedGuards, song);
+    object.reason = verifiedAgenticReason(agenticSelectionReason(song, object.reason, noteLanguage), leaningsReplacementSurvivedGuards, song, noteLanguage);
     agentPickResolution.final = agenticTrackRef(song);
     agentPickResolution.reason = object.reason ?? null;
   }
@@ -1194,7 +1218,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       ? 'queue-collision'
       : shortlistPickResolution.leaningsReview?.rejectionReason ?? null;
     if (!shortlistPickResolution.usedMusicalLeanings && queued === -1) {
-      object.reason = shortlistClauseSelectionReason(song, object.musicalReason);
+      object.reason = shortlistClauseSelectionReason(song, object.musicalReason, noteLanguage);
       shortlistPickResolution.reason = object.reason;
     }
     const selectionRecord = {
@@ -1240,7 +1264,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     // airs or enters the session, and Debug should not retain preference copy
     // beside a false verified flag.
     if (!agentPickResolution.usedMusicalLeanings) {
-      object.reason = verifiedAgenticReason(agenticSelectionReason(song, object.reason), false, song);
+      object.reason = verifiedAgenticReason(agenticSelectionReason(song, object.reason, noteLanguage), false, song, noteLanguage);
       agentPickResolution.reason = object.reason;
     }
     logEvent('pick.leaningsReview', {
@@ -1267,12 +1291,19 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   }
   if (queued === -1) return false;
   shortlistOffers.chosen(song.id);
+  // Stamped only when the Leanings review decided the pick, so the session
+  // window can withhold the note however it is worded: the English sentence
+  // says "reflecting …'s taste for", but another language's note carries the
+  // preference in brackets, which no English scrub can see
+  // (session.ts windowMessages, pick-reason-language.ts).
+  const usedMusicalLeanings = (useShortlist ? shortlistPickResolution : agentPickResolution)?.usedMusicalLeanings === true;
   session.appendTurn({
     role: 'dj', kind: 'pick',
-    text: object.reason || `Selected "${song.title}".`,
+    text: object.reason || selectedPickNote(song, noteLanguage),
     meta: {
       trackId: song.id, title: song.title, artist: song.artist,
       steps, toolCalls, say: say || null,
+      ...(usedMusicalLeanings ? { usedMusicalLeanings: true } : {}),
     },
   });
   return true;
@@ -1438,7 +1469,7 @@ async function enqueueSelected(
   // signal.
   const sessionText = (result.reason && result.reason !== 'fallback (LLM pick failed)')
     ? result.reason
-    : `Selected "${result.song.title}".`;
+    : selectedPickNote(result.song, onAirPickNoteLanguage());
   session.appendTurn({
     role: 'dj', kind: 'pick',
     text: sessionText,

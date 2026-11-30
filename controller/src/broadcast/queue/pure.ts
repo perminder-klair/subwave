@@ -672,3 +672,43 @@ export function requestWaitClause(input: {
     ? ` We're playing ${label} right through first, so yours is about ${wait} away.`
     : ` There's a fair bit queued ahead of it — about ${wait} away.`;
 }
+
+// Effective start time of an on-air track after excluding idle-pause time
+// (#2403). `startedAt` itself stays the original air timestamp (needed by
+// show-change detection, seam checks, and history), while elapsed clocks and
+// remaining-time forecasts read this shifted anchor so a 13-hour overnight
+// pause does not show up as 796:18 elapsed on a 27-minute track.
+export function effectiveStartedAtMs(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt'> | null | undefined,
+  nowMs = Date.now(),
+): number | null {
+  if (!item?.startedAt) return null;
+  const startedMs = Date.parse(item.startedAt);
+  if (!Number.isFinite(startedMs)) return null;
+  const completedMs = typeof item.pausedMs === 'number' && Number.isFinite(item.pausedMs) && item.pausedMs > 0
+    ? item.pausedMs
+    : 0;
+  let activeMs = 0;
+  if (item.pausedAt) {
+    const pausedAtMs = Date.parse(item.pausedAt);
+    if (Number.isFinite(pausedAtMs) && pausedAtMs < nowMs) {
+      activeMs = nowMs - pausedAtMs;
+    }
+  }
+  const totalPausedMs = completedMs + activeMs;
+  if (totalPausedMs <= 0) return startedMs;
+  // Never shift past `nowMs`: clients treat a future startedAt as clock skew.
+  return Math.min(nowMs, startedMs + totalPausedMs);
+}
+
+// ISO projection of effectiveStartedAtMs for GET /state's `current.startedAt`.
+// Unpaused tracks return `item.startedAt` unchanged.
+export function effectiveStartedAtIso(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt'> | null | undefined,
+  nowMs = Date.now(),
+): string | undefined {
+  if (!item?.startedAt) return item?.startedAt;
+  if (!(item.pausedMs && item.pausedMs > 0) && !item.pausedAt) return item.startedAt;
+  const ms = effectiveStartedAtMs(item, nowMs);
+  return ms == null ? item.startedAt : new Date(ms).toISOString();
+}

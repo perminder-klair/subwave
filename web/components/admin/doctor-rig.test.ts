@@ -7,6 +7,7 @@ import {
   EXPECTED_SECTIONS,
   RIG_PARTS,
   fixFirstPart,
+  partCounts,
   partOfSection,
   rigStates,
   sectionAnchor,
@@ -51,7 +52,7 @@ test('no report: every part is idle', () => {
 test('a live run: arrived parts get verdicts, the next one is on the meter', () => {
   // LLM and Navidrome are back; Broadcast is next, so the mix is measuring.
   // The brain still waits on Tuning, which comes later.
-  const s = rigStates(rep(sec('LLM', 'ok'), sec('Navidrome & library', 'warn')), true);
+  const s = rigStates(rep(sec('LLM', 'ok'), sec('Music library', 'warn')), true);
   assert.equal(s.mix, 'measuring');
   assert.equal(s.brain, 'pending');
   assert.equal(s.crate, 'pending');
@@ -91,6 +92,41 @@ test('nothing is circled while a run is still coming in, or when all is clean', 
 });
 
 test('section anchors are stable slugs', () => {
-  assert.equal(sectionAnchor('Navidrome & library'), 'doctor-navidrome-library');
+  assert.equal(sectionAnchor('Music library'), 'doctor-music-library');
   assert.equal(sectionAnchor('Voice (TTS)'), 'doctor-voice-tts');
+});
+
+test('the library section files under the crate by its #692 name', () => {
+  assert.equal(partOfSection('Music library'), 'crate');
+  assert.ok(EXPECTED_SECTIONS.includes('Music library'));
+});
+
+test('dismissed warnings do not turn a rig part amber or circle it (#2406)', () => {
+  const r = allOk();
+  r.sections[r.sections.findIndex(x => x.name === 'Music library')] = {
+    name: 'Music library',
+    findings: [
+      { label: 'connection', status: 'ok' },
+      { label: 'embedding model', status: 'warn', dismissed: true },
+    ],
+  };
+  const states = rigStates(r, false);
+  assert.equal(states.crate, 'ok');
+  assert.equal(fixFirstPart(r, null, states), null);
+});
+
+test('a part counts only its active warnings when one of two is dismissed (#2406)', () => {
+  const r = allOk();
+  r.sections[r.sections.findIndex(x => x.name === 'Content')] = {
+    name: 'Content',
+    findings: [
+      { label: 'show lists', status: 'warn', detail: '"Morning": no listed jingle exists', dismissed: true },
+      { label: 'show lists', status: 'warn', detail: '"Late Night": no listed jingle exists' },
+    ],
+  };
+  const states = rigStates(r, false);
+  assert.equal(states.crate, 'warn');
+  // Music library's one ok plus the active warning; the dismissed one is nowhere.
+  assert.deepEqual(partCounts(r, 'crate'), { ok: 1, warn: 1, fail: 0, skip: 0 });
+  assert.equal(fixFirstPart(r, null, states), 'crate');
 });

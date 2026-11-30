@@ -33,7 +33,22 @@
 		header @stream_token -WWW-Authenticate
 		header @stream_element -WWW-Authenticate
 
+		# Icecast-KH answers WebKit/Safari with a 302 Location pointing to
+		# http://<host>/stream.mp3?...&_ic2=... . Behind a TLS-terminating
+		# proxy, Safari refuses the http:// downgrade from an HTTPS page and
+		# stalls on "Acquiring". Rewrite Location to https:// only when the
+		# request arrived over HTTPS (X-Forwarded-Proto: https), leaving
+		# plain-HTTP LAN installs untouched. Defer with `>` so it runs on
+		# Icecast's response header (#2405). In lockstep with docker/Caddyfile.
+		@stream_https header X-Forwarded-Proto https
+		header @stream_https >Location ^http:// https://
+
 		reverse_proxy 127.0.0.1:7702 {
+			# Icecast-KH resets TCP connections when incoming request headers
+			# exceed ~4 KB (browsers send every cookie for the hostname across
+			# all ports). Icecast never reads Cookie — listener auth uses ?auth=
+			# or HTTP Basic — so drop it upstream (#2405).
+			header_up -Cookie
 			flush_interval -1
 			transport http {
 				read_buffer 16KB

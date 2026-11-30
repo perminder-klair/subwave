@@ -10,7 +10,7 @@ import {
   RIG_PARTS,
   firstSectionOf,
   fixFirstPart,
-  partOfSection,
+  partCounts,
   rigStates,
   sectionAnchor,
   type RigPartId,
@@ -101,14 +101,7 @@ export default function DoctorRig({ report, review, running, className }: Doctor
   const complete = !!report && !running && report.sections.length > 0;
   const allClean = complete && !circled && RIG_PARTS.every(p => states[p.id] === 'ok' || states[p.id] === 'skip');
 
-  const counts = (id: RigPartId) => {
-    const c: Record<DoctorStatus, number> = { ok: 0, warn: 0, fail: 0, skip: 0 };
-    for (const s of report?.sections ?? []) {
-      if (partOfSection(s.name) !== id) continue;
-      for (const f of s.findings) c[f.status]++;
-    }
-    return c;
-  };
+  const counts = (id: RigPartId) => partCounts(report, id);
 
   const jump = (id: RigPartId) => {
     const name = firstSectionOf(report, id);
