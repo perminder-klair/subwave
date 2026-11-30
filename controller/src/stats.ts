@@ -109,20 +109,30 @@ function gatewayFamily(model: string): string | null {
 // (anthropic/claude-sonnet-4.5) or bare (Requesty's claude-sonnet-4-5), and
 // may list a routing suffix (Requesty's @eu) at its own price. An id the
 // gateway lacks is priced at its maker's, without the suffix.
+//
+// A self-hosted server (openai-compatible) has no catalogue entry of its own,
+// and its maker is only ever the family gatewayFamily names, as in the
+// built-in table: an id's org prefix (moonshotai/kimi-k2) can name a
+// models.dev provider whose list price a model run on the operator's own box
+// does not cost.
 function withoutRoute(id: string): string {
   return id.replace(/@[^/@]*$/, '');
 }
 
 function cataloguePrice(index: PriceIndex, provider: string, model: string): ModelPrice | null {
-  const own = llmProviderEntry(provider)?.modelsDevId ?? provider;
+  const entry = llmProviderEntry(provider);
+  const own = entry?.modelsDevId ?? provider;
   if (!GATEWAYS.has(provider)) return lookupPrice(index, own, model);
+  const cloud = entry?.kind === 'cloud';
   const slash = model.indexOf('/');
   const bare = model.slice(slash + 1);
-  for (const id of [model, bare, withoutRoute(model), withoutRoute(bare)]) {
-    const price = lookupPrice(index, own, id);
-    if (price) return price;
+  if (cloud) {
+    for (const id of [model, bare, withoutRoute(model), withoutRoute(bare)]) {
+      const price = lookupPrice(index, own, id);
+      if (price) return price;
+    }
   }
-  const vendor = slash < 0 ? gatewayFamily(model) : model.slice(0, slash);
+  const vendor = slash < 0 || !cloud ? gatewayFamily(model) : model.slice(0, slash);
   return vendor ? lookupPrice(index, vendor, withoutRoute(bare)) : null;
 }
 

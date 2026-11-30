@@ -52,6 +52,14 @@ test("a gateway the catalogue lacks the model for is priced at its maker's catal
   assert.equal(usd('openai-compatible:claude-haiku-5-5'), 0.15);
 });
 
+test("a self-hosted server is priced only as the family its id names, never by the id's org", () => {
+  const maker = parseCatalogue({ moonshotai: { models: { 'kimi-k2': { cost: { input: 0.6, output: 2.5 } } } } });
+  assert.equal(usd('openrouter:moonshotai/kimi-k2', maker), 0.85);
+  assert.equal(usd('openai-compatible:moonshotai/kimi-k2', maker), null);
+  assert.equal(usd('openai-compatible:anthropic/claude-haiku-5-5'), 0.15);
+  assert.equal(usd('openai-compatible:openai/gpt-oss-20b'), null);
+});
+
 test('a model the catalogue lacks falls back to the built-in table', () => {
   assert.equal(usd('openai:gpt-4o-mini'), 0.21);
   assert.equal(usd('openrouter:google/gemini-2.5-flash'), 0.105);
