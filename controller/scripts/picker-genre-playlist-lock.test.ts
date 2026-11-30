@@ -38,6 +38,9 @@ const plSoul = track('pl-soul', 'Soul');
 // Close to anchor in audio-vector space, but NOT in the locked playlist.
 const outsideSoul = track('outside-soul', 'Soul');
 const playlistEntries = [anchor, plReggae, plSoul];
+// In the locked playlist but absent from the audio index, so no sound-alike
+// lookup can return it: only the playlist sample can.
+const plFunkUnvectored = track('pl-funk-unvectored', 'Funk');
 
 before(async () => {
   const cfg = structuredClone(settings.getDefaults());
@@ -55,7 +58,7 @@ before(async () => {
   cfg.llm.fallback.enabled = false;
   store.setCache(cfg);
   await library.load();
-  for (const song of [...playlistEntries, outsideSoul]) library.set(song.id, song);
+  for (const song of [...playlistEntries, outsideSoul, plFunkUnvectored]) library.set(song.id, song);
   // Put outsideSoul closest to anchor in audio-vector space so any unfiltered
   // steer call would surface it ahead of in-playlist tracks.
   const unit = (hot: number, near = -1) =>
@@ -116,11 +119,11 @@ function makeContext() {
   return ctx;
 }
 
-function subsonicPlaylistMock(playlistId: string): Response {
+function subsonicPlaylistMock(playlistId: string, entries: readonly object[] = playlistEntries): Response {
   return Response.json({
     'subsonic-response': {
       status: 'ok',
-      playlist: { id: playlistId, name: 'Favourites', entry: playlistEntries },
+      playlist: { id: playlistId, name: 'Favourites', entry: entries },
     },
   });
 }
@@ -239,6 +242,67 @@ test('strict playlist steer-away stays strictly inside playlistLock and never le
   // Must offer plSoul from inside the locked playlist, never outsideSoul.
   assert.deepEqual(offeredIds, [[plSoul.id]]);
   assert.equal(queue.upcoming.at(-1)?.track.id, plSoul.id);
+});
+
+test('strict playlist steer-away samples the playlist when no sound-alike can break the run', async () => {
+  // The playlist's only off-genre track has no audio vector, and the one
+  // vectored Soul neighbour (plSoul) is outside this playlist, so the
+  // sound-alike lookup brings only Reggae or out-of-lock tracks.
+  const playlistId = 'pl-sample';
+  const entries = [anchor, plReggae, plFunkUnvectored];
+  setupShow({ playlistId });
+  const ctx = makeContext();
+  const offeredIds: string[][] = [];
+
+  pickerAgent.run = async () => ({
+    object: { id: plReggae.id, reason: 'Synthetic choice', say: null, transition: null },
+    steps: 1,
+    toolCalls: [],
+    extras: { seen: new Map([[plReggae.id, slim(plReggae)]]) },
+  });
+
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'navidrome-pl.invalid') {
+      if (url.pathname.includes('getPlaylists')) {
+        return Response.json({ 'subsonic-response': { status: 'ok', playlists: { playlist: [{ id: playlistId, name: 'Favourites' }] } } });
+      }
+      if (url.pathname.includes('getPlaylist')) return subsonicPlaylistMock(playlistId, entries);
+      return new Response('', { status: 404 });
+    }
+    if (url.hostname !== 'genre-pl-model.invalid') return new Response('', { status: 404 });
+    const body = JSON.parse(String(init?.body));
+    const prompt = body.messages.find((m: { role: string }) => m.role === 'user').content;
+    const payload = JSON.parse(prompt.split('\n\n')[0]);
+    offeredIds.push(payload.candidates.map((s: { id: string }) => s.id));
+    return Response.json({
+      id: 'completion',
+      object: 'chat.completion',
+      created: 0,
+      model: 'genre-pl-test',
+      choices: [{
+        index: 0,
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{
+            id: 'emit',
+            type: 'function',
+            function: {
+              name: body.tools[0].function.name,
+              arguments: JSON.stringify({ id: plFunkUnvectored.id, reason: 'Funk from the playlist', transition: null }),
+            },
+          }],
+        },
+      }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+    });
+  };
+
+  await runTrackEvent(queue, ctx, { wantLink: false });
+  assert.deepEqual(offeredIds, [[plFunkUnvectored.id]]);
+  assert.equal(queue.upcoming.at(-1)?.track.id, plFunkUnvectored.id);
 });
 
 test('strict playlist with explicit show genres keeps the genre guard exempt', async () => {

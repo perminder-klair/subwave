@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { genreGuardApplies, runGenreGuard, withGenreRepick, type GenreGuardDeps } from '../src/broadcast/dj-agent/genre-guard.js';
 import { genreKeysWithFamilies } from '../src/broadcast/dj-agent/genre-families.js';
+import { ownsGenreDirection, ownsPickDirection } from '../src/music/discovery-policy.js';
 
 // Labels arrive already consolidated by the operator's scene aliases.
 const keys = (labels: readonly string[]) => genreKeysWithFamilies(labels);
@@ -323,8 +324,12 @@ test('the guard exempts genre-listed shows, episodes, and journeys, but stays ac
   assert.equal(genreGuardApplies({}, []), true);
   assert.equal(genreGuardApplies({}, ['Reggae']), false, 'the show chose its genres, soft or strict');
   assert.equal(genreGuardApplies({ episodeSource: { kind: 'artist' } }, null), false, 'a prepared episode');
-  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, null), true, 'a strict playlist still breaks genre runs (#2426)');
-  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, ['Reggae']), false, 'a strict playlist with explicit show genres stays exempt');
+  // A live PickerScope carries the lock beside the fields the rule reads.
+  const locked = { playlistLock: new Set(['a']), episodeSource: null, audioWaypoint: null };
+  assert.equal(genreGuardApplies(locked, null), true, 'a strict playlist still breaks genre runs (#2426)');
+  assert.equal(genreGuardApplies(locked, ['Reggae']), false, 'a strict playlist with explicit show genres stays exempt');
+  assert.equal(ownsGenreDirection(locked), false, 'the lock limits which tracks play, not their genre');
+  assert.equal(ownsPickDirection(locked), true, 'the Shortlist planner and the named run still read the lock as direction');
   assert.equal(genreGuardApplies({ audioWaypoint: [0.1, 0.2] }, null), false, 'a sonic journey');
   assert.equal(genreGuardApplies({ audioWaypoint: [] }, null), true, 'an empty waypoint is no journey');
 });

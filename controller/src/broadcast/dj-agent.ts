@@ -247,13 +247,15 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
   return seen;
 }
 
-// The genre guard's one extra discovery call (#1897): a sound-alike lookup
-// seeded from the pick anchor (the mood and lyric index when there is no audio
-// index), through the picker's own tools and scope, so recency, show locks,
-// the blocklist and the track-length floor all apply. No model call. The tool
-// keeps at most eight tracks (`collect()`'s cap) BEFORE the guard drops the
-// run's genre, so when most neighbours share the genre the re-pick sees only
-// a few. New tracks join `seen` so later note grounding can resolve them.
+// The genre guard's extra discovery (#1897): a sound-alike lookup seeded from
+// the pick anchor (the mood and lyric index when there is no audio index), and
+// under a strict playlist lock a sample of the locked playlist as well (#2426),
+// both through the picker's own tools and scope, so recency, show locks
+// (the playlist lock included), the blocklist and the track-length floor all
+// apply. No model call. Each tool keeps at most its `collect()` cap (eight
+// neighbours, twelve playlist tracks) BEFORE the guard drops the run's genre,
+// so when most of them share the genre the re-pick sees only a few. New
+// tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
   scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>,
 ): Promise<Map<string, T>> {
@@ -269,10 +271,9 @@ async function steerAwayCandidates<T>(
   try {
     await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
   } catch { /* no extra candidates */ }
-  // Under a strict playlist lock, library-wide similarity neighbours may all
-  // intersect away or share the run's genre; also sample the locked playlist
-  // itself via showPlaylistTracks so off-genre in-set tracks can break the run
-  // without ever leaving playlistLock (#2426).
+  // Under a strict playlist lock the sound-alike neighbours may all fall
+  // outside the playlist or share the run's genre, so also sample the locked
+  // playlist itself: an off-genre track in it can then break the run (#2426).
   if (scope.playlistLock && t.showPlaylistTracks) {
     try {
       await t.showPlaylistTracks.execute?.({}, execOpts());
@@ -280,6 +281,8 @@ async function steerAwayCandidates<T>(
   }
   for (const [id, song] of fresh) {
     if (id === seedId) continue;
+    // A second check only: `collect()` already intersects every tool result
+    // with the lock, and is what keeps an outside neighbour out.
     if (scope.playlistLock && !scope.playlistLock.has(id)) continue;
     found.set(id, song);
     if (!seen.has(id)) seen.set(id, song);
