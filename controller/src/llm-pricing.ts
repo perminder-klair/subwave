@@ -42,6 +42,12 @@ let index: PriceIndex | null = null;
 let source: { url: string; cacheFile: string } | null = null;
 let lastFetchAt = -Infinity;
 let refreshing = false;
+let now = () => Date.now();
+
+/** Test hook: read the refresh clock from `clock` (null restores Date.now). */
+export function _setPricingClockForTests(clock: (() => number) | null): void {
+  now = clock ?? (() => Date.now());
+}
 
 export function pricingIndex(): PriceIndex | null {
   return index;
@@ -166,7 +172,7 @@ async function readCache(cacheFile: string): Promise<{ prices: PriceIndex; fetch
 export async function loadLlmPricing({ url, cacheFile }: { url: string | null; cacheFile: string }): Promise<void> {
   const cached = url ? await readCache(cacheFile) : null;
   index = cached?.prices ?? null;
-  lastFetchAt = cached ? Math.min(cached.fetchedAt, Date.now()) : -Infinity;
+  lastFetchAt = cached ? Math.min(cached.fetchedAt, now()) : -Infinity;
   source = url ? { url, cacheFile } : null;
 }
 
@@ -187,9 +193,9 @@ export async function refreshPricing(url: string, cacheFile: string): Promise<bo
 }
 
 export function scheduleStalePriceRefresh(): void {
-  const now = Date.now();
-  if (!source || refreshing || now - lastFetchAt < REFRESH_MS) return;
-  lastFetchAt = now;
+  const at = now();
+  if (!source || refreshing || at - lastFetchAt < REFRESH_MS) return;
+  lastFetchAt = at;
   refreshing = true;
   const { url, cacheFile } = source;
   setImmediate(() => {

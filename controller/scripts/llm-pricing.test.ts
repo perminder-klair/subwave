@@ -7,7 +7,7 @@ import { listen } from './test-utils/http.js';
 for (const k of ['OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL']) delete process.env[k];
 
 const {
-  MAX_BYTES, REFRESH_MS, loadLlmPricing, lookupPrice, parseCatalogue, pricingIndex, refreshPricing,
+  MAX_BYTES, REFRESH_MS, _setPricingClockForTests, loadLlmPricing, lookupPrice, parseCatalogue, pricingIndex, refreshPricing,
 } = await import('../src/llm-pricing.js');
 const { estimateCost, summarizeLlm } = await import('../src/stats.js');
 
@@ -232,8 +232,10 @@ test('a pending refresh is the only one, even once the clock passes a day', asyn
   summaryUsd('anthropic:claude-haiku-5-5');
   await until(() => server.hits() === 1);
 
+  // Only the refresh gate's clock moves: the HTTP client keeps reading the real one.
   const later = Date.now() + 2 * REFRESH_MS;
-  t.mock.method(Date, 'now', () => later);
+  _setPricingClockForTests(() => later);
+  t.after(() => _setPricingClockForTests(null));
   summaryUsd('anthropic:claude-haiku-5-5');
   await settle();
   assert.equal(server.hits(), 1);
