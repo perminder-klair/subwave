@@ -289,7 +289,8 @@ export function sentAwayFromVendor(provider: string | undefined): boolean {
   const value = override && process.env[override.name]?.trim();
   if (!override || !value) return false;
   try {
-    return new URL(value).hostname.toLowerCase() !== override.vendorHost;
+    const host = new URL(value).hostname.toLowerCase();
+    return host !== override.vendorHost && !host.endsWith(`.${override.vendorHost}`);
   } catch {
     return true;
   }

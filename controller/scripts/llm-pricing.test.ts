@@ -191,22 +191,25 @@ test('an openai or anthropic call sent to a base-URL override never fetches', as
   assert.equal(server.hits(), 1);
 });
 
-test("a base-URL override that names the vendor's own host still counts as cloud", async (t) => {
-  const server = await catalogueServer(t);
-  rmSync(cacheFile, { force: true });
-  await loadLlmPricing({ url: `${server.url}/api.json`, cacheFile });
-  t.after(() => {
-    delete process.env.OPENAI_BASE_URL;
-    delete process.env.ANTHROPIC_BASE_URL;
+for (const [name, value, model] of [
+  ['OPENAI_BASE_URL', 'https://api.openai.com/v1', 'openai:gpt-4o-mini'],
+  ['OPENAI_BASE_URL', 'https://eu.api.openai.com/v1', 'openai:gpt-4o-mini'],
+  ['ANTHROPIC_BASE_URL', 'https://api.anthropic.com', 'anthropic:claude-haiku-5-5'],
+  ['ANTHROPIC_BASE_URL', 'https://API.anthropic.com/v1/', 'anthropic:claude-haiku-5-5'],
+]) {
+  test(`${name}=${value} still counts as cloud`, async (t) => {
+    const server = await catalogueServer(t);
+    rmSync(cacheFile, { force: true });
+    await loadLlmPricing({ url: `${server.url}/api.json`, cacheFile });
+    t.after(() => { delete process.env[name]; });
+    process.env[name] = value;
+    summaryUsd(model);
+    await until(() => server.hits() === 1);
+    await until(() => pricingIndex() !== null);
+    await settle();
+    assert.equal(server.hits(), 1);
   });
-  process.env.OPENAI_BASE_URL = 'https://api.openai.com/v1';
-  process.env.ANTHROPIC_BASE_URL = 'https://API.anthropic.com/';
-  summaryUsd('anthropic:claude-haiku-5-5');
-  await until(() => server.hits() === 1);
-  await until(() => pricingIndex() !== null);
-  await settle();
-  assert.equal(server.hits(), 1);
-});
+}
 
 test('the summary returns before the refresh touches the network', async (t) => {
   const server = await catalogueServer(t);
