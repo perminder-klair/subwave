@@ -87,8 +87,16 @@ router.post('/doctor/review', requireAdmin, async (req, res) => {
   }
 });
 
-// Dismiss a single Doctor warning by (section, label) (#2406). Persists across
-// restarts and updates the cached report/summary immediately.
+// The detail is matched exactly as the finding carried it (never trimmed), so
+// it names the one warning the operator saw; absent means a finding with none.
+function dismissalDetail(body: unknown): string {
+  const detail = (body as { detail?: unknown } | undefined)?.detail;
+  return typeof detail === 'string' ? detail : '';
+}
+
+// Dismiss a single Doctor warning by (section, label, detail) (#2406). Persists
+// across restarts and updates the cached report/summary immediately. A new or
+// changed warning under the same label is a different warning and shows again.
 router.post('/doctor/dismiss', requireAdmin, async (req, res) => {
   try {
     const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
@@ -96,14 +104,15 @@ router.post('/doctor/dismiss', requireAdmin, async (req, res) => {
     if (!section || !label) {
       return res.status(400).json({ error: 'section and label are required' });
     }
-    res.json(await doctor.dismissWarning(section, label));
+    res.json(await doctor.dismissWarning(section, label, dismissalDetail(req.body)));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Restore a single dismissed warning when (section, label) are provided, or
-// restore all dismissed warnings when called with an empty body (#2406).
+// Restore a single dismissed warning when (section, label[, detail]) are
+// provided, or restore all dismissed warnings when called with an empty body
+// (#2406).
 router.post('/doctor/restore', requireAdmin, async (req, res) => {
   try {
     const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
@@ -112,7 +121,7 @@ router.post('/doctor/restore', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'provide both section and label, or neither to restore all' });
     }
     const updated = section && label
-      ? await doctor.restoreWarning(section, label)
+      ? await doctor.restoreWarning(section, label, dismissalDetail(req.body))
       : await doctor.restoreAllWarnings();
     res.json(updated);
   } catch (err: any) {

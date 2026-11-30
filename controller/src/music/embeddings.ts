@@ -92,8 +92,11 @@ export interface EmbeddingPerfAdvisory {
   ollamaUrl?: string;
 }
 
-// Drives the doctor's "embedding model" advisory; `local` gates the warning.
-// Pure + name-based: never probes, never throws.
+// The name-based half of the doctor's "embedding model" advisory: `local` and
+// `heavy` decide whether to warn at all. This function stays pure (never
+// probes, never throws); the doctor check itself then asks Ollama's /api/ps,
+// at `ollamaUrl`, whether the model sits in GPU VRAM (doctor/checks-services.ts
+// `ollamaModelPlacement`, #2406).
 export function embeddingPerfAdvisory(): EmbeddingPerfAdvisory {
   const { provider, model, ollamaUrl } = embeddingProviderInfo();
   return {

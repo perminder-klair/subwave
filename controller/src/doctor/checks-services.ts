@@ -303,20 +303,28 @@ export async function checkNavidrome(): Promise<Finding[]> {
 
   // Embedding model perf advisory — a heavy LOCAL embedding model (bge-m3,
   // *-large) is the quiet cause of slow re-embeds + Ollama RAM thrash on a
-  // CPU/NAS box. When Ollama currently has the model loaded in GPU VRAM
-  // (/api/ps reports size_vram > 0), skip the CPU/NAS warning (#2406).
+  // CPU/NAS box. The model name decides whether to ask; Ollama's /api/ps
+  // decides where it runs (#2406). Wholly in GPU VRAM clears the warning; a
+  // partial offload still runs its CPU layers on the host, so it stays a
+  // warning that says how much of the model the GPU holds.
   try {
     const adv = embeddings.embeddingPerfAdvisory();
-    const gpuLoaded = adv.heavy && adv.local && adv.provider === 'ollama' && adv.ollamaUrl
-      ? await ollamaModelLoadedOnGpu(adv.model, adv.ollamaUrl)
-      : false;
-    const flag = adv.heavy && adv.local && !gpuLoaded;
+    const placement: OllamaModelPlacement = adv.heavy && adv.local && adv.provider === 'ollama' && adv.ollamaUrl
+      ? await ollamaModelPlacement(adv.model, adv.ollamaUrl)
+      : { where: 'unknown' };
+    const onGpu = placement.where === 'gpu';
+    const flag = adv.heavy && adv.local && !onGpu;
+    const where = onGpu
+      ? ' · GPU (VRAM)'
+      : placement.where === 'partial'
+        ? ` · heavy for a local host · partly on GPU (${placement.vramPercent}% in VRAM)`
+        : flag ? ' · heavy for a local host' : '';
     out.push({
       label: 'embedding model',
       status: flag ? 'warn' : 'ok',
-      detail: `${adv.provider}:${adv.model}${gpuLoaded ? ' · GPU (VRAM)' : flag ? ' · heavy for a local host' : ''}`,
+      detail: `${adv.provider}:${adv.model}${where}`,
       hint: flag
-        ? 'This is a large local embedding model — roughly 3–4× the size and 2–3× slower per track than the default nomic-embed-text, with bigger vectors (slower KNN, more RAM). On a CPU / NAS host it dominates re-embed time and can thrash Ollama when RAM is tight (it reloads the model between calls). Unless you have a GPU or specifically need its multilingual / long-context quality, switch Settings → Library tagger → Embedding server → Model to nomic-embed-text, then re-embed (Library → Maintenance → Re-embed all tracks).'
+        ? `This is a large local embedding model — roughly 3–4× the size and 2–3× slower per track than the default nomic-embed-text, with bigger vectors (slower KNN, more RAM). On a CPU / NAS host it dominates re-embed time and can thrash Ollama when RAM is tight (it reloads the model between calls).${placement.where === 'partial' ? ' Ollama has only part of it in GPU VRAM, so the rest runs on the CPU; free VRAM or use a smaller model to fit it whole.' : ''} Unless you have a GPU or specifically need its multilingual / long-context quality, switch Settings → Library tagger → Embedding server → Model to nomic-embed-text, then re-embed (Library → Maintenance → Re-embed all tracks).`
         : undefined,
     });
   } catch { /* embedding cfg unavailable — skip silently */ }
@@ -324,36 +332,52 @@ export async function checkNavidrome(): Promise<Finding[]> {
   return out;
 }
 
-// Best-effort Ollama /api/ps check: returns true when `model` is currently
-// loaded with GPU VRAM allocated (`size_vram > 0`). Fails closed (false) on
-// network error, timeout, or when Ollama has unloaded the model after idle
-// keep_alive — operators on a GPU host can also dismiss the warning (#2406).
-export async function ollamaModelLoadedOnGpu(
+// Where Ollama has `model` loaded right now, from its /api/ps runner list:
+//   gpu      — wholly in VRAM (size_vram >= size)
+//   partial  — split, some layers on the CPU (0 < size_vram < size)
+//   unknown  — not loaded (idle keep_alive unloads it), CPU only, an entry
+//              without a usable size, or any error/timeout.
+// Best-effort and fails closed: anything short of a whole-GPU answer leaves the
+// heavy-model warning up, and an operator on a GPU host can dismiss it (#2406).
+export type OllamaModelPlacement =
+  | { where: 'gpu' }
+  | { where: 'partial'; vramPercent: number }
+  | { where: 'unknown' };
+
+export async function ollamaModelPlacement(
   model: string,
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<boolean> {
+): Promise<OllamaModelPlacement> {
+  const unknown: OllamaModelPlacement = { where: 'unknown' };
   const target = (model || '').trim().toLowerCase();
   const base = (baseUrl || '').trim().replace(/\/+$/, '');
-  if (!target || !base) return false;
+  if (!target || !base) return unknown;
   try {
     const res = await fetchImpl(`${base}/api/ps`, { signal: AbortSignal.timeout(2000) });
-    if (!res.ok) return false;
+    if (!res.ok) return unknown;
     const body = (await res.json()) as {
-      models?: Array<{ name?: string; model?: string; size_vram?: number }>;
+      models?: Array<{ name?: string; model?: string; size?: number; size_vram?: number }>;
     };
     const list = Array.isArray(body?.models) ? body.models : [];
     const targetBare = target.split(':')[0];
-    return list.some((entry) => {
-      const vram = Number(entry?.size_vram);
-      if (!Number.isFinite(vram) || vram <= 0) return false;
-      const names = [entry?.name, entry?.model]
-        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-        .map((v) => v.trim().toLowerCase());
-      return names.some((n) => n === target || n.split(':')[0] === targetBare);
-    });
+    const namesOf = (e: (typeof list)[number]) => [e?.name, e?.model]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim().toLowerCase());
+    // An exact tag wins over another tag of the same model; a bare configured
+    // name (`bge-m3`) matches Ollama's implied `:latest`.
+    const entry = list.find((e) => namesOf(e).includes(target))
+      ?? list.find((e) => namesOf(e).some((n) => n.split(':')[0] === targetBare));
+    if (!entry) return unknown;
+    const vram = Number(entry.size_vram);
+    const size = Number(entry.size);
+    if (!Number.isFinite(vram) || vram <= 0) return unknown;
+    if (!Number.isFinite(size) || size <= 0) return unknown;
+    if (vram >= size) return { where: 'gpu' };
+    // Floor so a nearly-whole offload never reads as 100%.
+    return { where: 'partial', vramPercent: Math.floor((vram / size) * 100) };
   } catch {
-    return false;
+    return unknown;
   }
 }
 

@@ -4,6 +4,13 @@
 // Doc's verdict once a review has run). Best-effort disk mirror under STATE_DIR;
 // never throws into a check path.
 //
+// Operator dismissals (dismissed.ts, #2406) are projected onto the report on
+// every read, never trusted from the stored copy: `lastRun`/`lastSummary`
+// re-stamp each finding's `dismissed` flag from the current dismissal set and
+// recount, and the counts here are ACTIVE counts (a dismissed warning counts
+// nowhere). A dismiss or restore also drops the cached review, which was
+// written against the previous active set.
+//
 // Part of the doctor/ split - see ../doctor.ts for the section runner.
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -13,10 +20,8 @@ import type { DoctorReport, DoctorReview, DoctorSection } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Last-run cache — the panel hydrates from this on mount and the admin header
-// badges station health from it, so a report survives navigation and a restart
-// without forcing an immediate re-run. Deterministic data only (counts + DJ
-// Doc's verdict when a review has run). Best-effort disk mirror under STATE_DIR;
-// never throws into a check path.
+// badges station health from it (see the file header, including how operator
+// dismissals are projected onto it).
 // ---------------------------------------------------------------------------
 
 const CACHE_FILE = `${STATE_DIR}/doctor-last.json`;

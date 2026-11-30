@@ -53,6 +53,12 @@ const HQ_ISSUES_NEW = 'https://github.com/perminder-klair/subwave/issues/new';
 // silently truncates — stay well under and fall back to the clipboard.
 const HQ_URL_LIMIT = 7000;
 
+// One dismissal names one exact warning (section, label and detail), matching
+// the controller's key, so two warnings sharing a label are told apart.
+function dismissalKey(section: string, label: string, detail?: string): string {
+  return JSON.stringify([section, label, detail ?? '']);
+}
+
 function tallyCounts(sections: DoctorSection[]): DoctorReport['counts'] {
   const c = { ok: 0, warn: 0, fail: 0, skip: 0 };
   for (const s of sections) {
@@ -247,11 +253,10 @@ export default function DoctorPanel() {
     }
   };
 
-  const dismissFinding = async (section: string, label: string) => {
-    const key = `${section}::${label}`;
-    setBusyDismiss(key);
+  const dismissFinding = async (section: string, label: string, detail?: string) => {
+    setBusyDismiss(dismissalKey(section, label, detail));
     try {
-      await dismissMutation.mutateAsync({ section, label });
+      await dismissMutation.mutateAsync({ section, label, detail });
       notify.ok(`dismissed warning: ${label}`);
     } catch (e) {
       notify.err(`dismiss failed: ${errorMessage(e)}`);
@@ -260,11 +265,10 @@ export default function DoctorPanel() {
     }
   };
 
-  const restoreFinding = async (section?: string, label?: string) => {
-    const key = section && label ? `${section}::${label}` : '__all__';
-    setBusyDismiss(key);
+  const restoreFinding = async (section?: string, label?: string, detail?: string) => {
+    setBusyDismiss(section && label ? dismissalKey(section, label, detail) : '__all__');
     try {
-      await restoreMutation.mutateAsync(section && label ? { section, label } : {});
+      await restoreMutation.mutateAsync(section && label ? { section, label, detail } : {});
       notify.ok(label ? `restored warning: ${label}` : 'restored all dismissed warnings');
     } catch (e) {
       notify.err(`restore failed: ${errorMessage(e)}`);
@@ -558,7 +562,7 @@ export default function DoctorPanel() {
                   </TaskTrigger>
                   <TaskContent>
                     {visibleFindings.map((f, i) => {
-                      const dismissKey = `${sec.name}::${f.label}`;
+                      const dismissKey = dismissalKey(sec.name, f.label, f.detail);
                       return (
                         <TaskItem
                           key={`${sec.name}-${f.label}-${i}`}
@@ -579,7 +583,7 @@ export default function DoctorPanel() {
                               {f.status === 'warn' && !running && (
                                 <Btn
                                   sm
-                                  onClick={() => dismissFinding(sec.name, f.label)}
+                                  onClick={() => dismissFinding(sec.name, f.label, f.detail)}
                                   disabled={busyDismiss === dismissKey}
                                   title="Hide this warning from the active report and health badge"
                                 >
@@ -615,11 +619,11 @@ export default function DoctorPanel() {
                 </div>
                 {showDismissed && (
                   <ul className="mt-2.5 flex flex-col gap-2">
-                    {dismissedFindings.map(({ section, finding }) => {
-                      const key = `${section}::${finding.label}`;
+                    {dismissedFindings.map(({ section, finding }, i) => {
+                      const key = dismissalKey(section, finding.label, finding.detail);
                       return (
                         <li
-                          key={key}
+                          key={`${key}-${i}`}
                           className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted"
                         >
                           <span className="text-[10px] font-bold tracking-[0.14em] uppercase">{section}</span>
@@ -630,7 +634,7 @@ export default function DoctorPanel() {
                           <span className="ml-auto">
                             <Btn
                               sm
-                              onClick={() => restoreFinding(section, finding.label)}
+                              onClick={() => restoreFinding(section, finding.label, finding.detail)}
                               disabled={busyDismiss === key}
                             >
                               {busyDismiss === key ? '…' : 'Restore'}
