@@ -36,9 +36,22 @@ export function browseFilterParams(f: BrowseFilterState): Record<string, string>
   return p;
 }
 
-// Narrowed: the list's request filters on something; the sort alone does not.
+// A year box's text as the controller reads it (routes/library/params.ts
+// `parseIntSafe`): parseInt, base 10, so `1990s` is 1990 and `abc` is no year.
+function yearFilters(v: string): boolean {
+  return v !== '' && Number.isFinite(parseInt(v, 10));
+}
+
+// Narrowed: the list's request filters on something the controller applies
+// (music/download-policy.ts `browseListNarrowed`, judged on the parsed filter);
+// the sort alone does not, and neither does a year box it cannot read as a year,
+// or the header would offer a download the controller refuses.
 export function browseNarrowed(f: BrowseFilterState): boolean {
-  return Object.keys(browseFilterParams(f)).some(k => k !== 'sort');
+  return Object.entries(browseFilterParams(f)).some(([k, v]) => {
+    if (k === 'sort') return false;
+    if (k === 'yearFrom' || k === 'yearTo') return yearFilters(v);
+    return true;
+  });
 }
 
 // A whole list, where its header offers it.

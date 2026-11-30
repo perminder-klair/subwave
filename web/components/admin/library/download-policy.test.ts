@@ -53,6 +53,11 @@ test('a Browse list is narrowed by any search or filter, never by its sort alone
   assert.equal(browseNarrowed(NONE), false);
   assert.equal(browseNarrowed({ ...NONE, sort: 'year' }), false);
   assert.equal(browseNarrowed({ ...NONE, q: '   ' }), false);
+  // A year box the controller cannot read as a year (parseInt) narrows nothing
+  // there, so it narrows nothing here: no button the controller would refuse.
+  assert.equal(browseNarrowed({ ...NONE, yearFrom: 'abc' }), false);
+  assert.equal(browseNarrowed({ ...NONE, yearTo: '-' }), false);
+  assert.equal(browseNarrowed({ ...NONE, yearFrom: '1990s' }), true, 'parseInt reads 1990s as 1990, as the controller does');
   for (const f of [{ moods: ['calm'] }, { energy: 'low' }, { vocal: 'vocal' }, { genre: 'Jazz' },
     { yearFrom: '1990' }, { yearTo: '1999' }, { q: 'artist:Ane' }] as Partial<BrowseFilterState>[]) {
     assert.equal(browseNarrowed({ ...NONE, ...f }), true, JSON.stringify(f));
