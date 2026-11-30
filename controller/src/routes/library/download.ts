@@ -329,20 +329,24 @@ router.get('/library/download/:token', async (req, res) => {
       return;
     }
     const r = opened.r;
+    // The name before any header goes out: a mirror that cannot be read falls
+    // back to the selection's hints, then to the id, never to a half-sent answer.
+    let row: db.DownloadRow | undefined;
+    try { row = db.downloadRowsByIds([id]).get(id); } catch { row = undefined; }
+    const name = trackFileName({ id, ...(row ?? sel.hints.get(id)) }, {
+      contentType: r.headers.get('content-type'), disposition: r.headers.get('content-disposition'),
+    });
     res.status(r.status);
     for (const h of PASS_HEADERS) {
       const v = r.headers.get(h);
       if (v) res.setHeader(h, v);
     }
-    const name = trackFileName({ id, ...(db.downloadRowsByIds([id]).get(id) ?? sel.hints.get(id)) }, {
-      contentType: r.headers.get('content-type'), disposition: r.headers.get('content-disposition'),
-    });
     res.setHeader('Content-Disposition', attachmentDisposition(name));
     // The link is a private capability: never cache it in a shared cache.
     res.setHeader('Cache-Control', 'private, max-age=0, no-store');
     if (!r.body) { release(); return res.end(); }
     const body = bodyOf(r);
-    body.on('error', () => res.destroy());
+    body.on('error', () => { release(); res.destroy(); });
     body.on('end', release);
     body.pipe(res);
     return;
