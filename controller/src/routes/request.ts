@@ -332,7 +332,7 @@ async function resolveRequest(entry) {
       // otherwise re-resolve the speaker off the wall clock.
       introPersona: generatedIntro.introPersona,
       introHostSpeech: generatedIntro.introHostSpeech,
-      onStandInDropped: () => { introDropped = true; },
+      onIntroDropped: () => { introDropped = true; },
     });
     entry.pick = pick;
     if (pos === -2) {
@@ -605,7 +605,7 @@ async function resolveRequest(entry) {
     introKind: 'dj-speak',
     introPersona: generatedIntro.introPersona,
     introHostSpeech: generatedIntro.introHostSpeech,
-    onStandInDropped: () => { introDropped = true; },
+    onIntroDropped: () => { introDropped = true; },
   });
   entry.pick = pick;
   if (pos === -2) {

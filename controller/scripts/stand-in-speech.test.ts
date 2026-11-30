@@ -352,7 +352,7 @@ for (const [shape, line] of Object.entries(DISGUISED)) {
     let reported = 0;
     await queue.push({
       track: { id: 'told', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'told')!.introScript, null);
     assert.equal(reported, 1, 'a caller recording its own copy must hear of it');
@@ -374,7 +374,7 @@ for (const [shape, line] of Object.entries(REAL_SPEECH)) {
     let reported = 0;
     await queue.push({
       track: { id: 'kept', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'kept')!.introScript, normalizeForDisplay(line));
     assert.equal(reported, 0);
