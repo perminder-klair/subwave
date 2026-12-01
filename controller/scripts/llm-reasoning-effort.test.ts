@@ -42,7 +42,7 @@ const { primaryLeg, fallbackLeg } = await import('../src/llm/internal/provider/l
 const { planLlmSwap } = await import('../src/settings/llm-swap.js');
 const { llmCallOptions, reasoningFor, anthropicThinkingBudget } = await import('../src/llm/internal/provider/capabilities.js');
 const {
-  REASONING_EFFORTS, reasoningEffortOffered, manualThinkingClaudeModel, manualThinkingDefaultBudget,
+  REASONING_EFFORTS, reasoningEffortOffered, geminiModelId, manualThinkingClaudeModel, manualThinkingDefaultBudget,
   MANUAL_THINKING_DEFAULT_BUDGET,
 } = await import('../src/schemas/reasoning.js');
 const { openaiCompatibleGateway } = await import('../src/schemas/providers.js');
@@ -64,25 +64,31 @@ const rowCfg = (r: any[], extra: Record<string, unknown> = {}) => ({
 const lowersDefaultBudget = (r: any[]) =>
   r[0] === 'anthropic' && manualThinkingClaudeModel(r[2]) && r[3] === 1 && r[4] === 0;
 const DEFAULT_BUDGET_OUT = { reasoning: undefined, providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } } } };
+const hostedGeminiOff = (r: any[]) =>
+  r[0] === 'openai-compatible' && r[1] === 'hosted' && geminiModelId(r[2]) && r[3] === 0;
 
-test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357 carve-out', () => {
+test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357 and hosted-Gemini carve-outs', () => {
   assert.ok(BASELINE.rows.length > 1000, 'the fixture covers the grid');
   assert.equal(MANUAL_THINKING_DEFAULT_BUDGET, 1024);
   let carved = 0;
+  let geminiOffCarved = 0;
   for (const r of BASELINE.rows) {
     const carve = lowersDefaultBudget(r);
+    const geminiOff = hostedGeminiOff(r);
     if (carve) {
       carved++;
       // What Default used to send there: the SDK's medium, 30% of the model max.
       assert.equal(ser(BASELINE.outputs[r[5]]), ser({ reasoning: 'medium' }), `${r.slice(0, 5).join(' | ')} was medium`);
     }
-    const want = ser(carve ? DEFAULT_BUDGET_OUT : BASELINE.outputs[r[5]]);
+    if (geminiOff) geminiOffCarved++;
+    const want = ser(carve ? DEFAULT_BUDGET_OUT : geminiOff ? { reasoning: 'none' } : BASELINE.outputs[r[5]]);
     for (const extra of [{}, { reasoningEffort: 'default' }, { reasoningEffort: 'ultra' }, { reasoningEffort: 3 }]) {
       const got = ser(llmCallOptions(rowCfg(r, extra), { forceNoThink: r[4] === 1 }));
       assert.equal(got, want, `${r.slice(0, 5).join(' | ')} with ${JSON.stringify(extra)}`);
     }
   }
   assert.ok(carved > 0, 'the grid has manual-thinking Claude rows');
+  assert.ok(geminiOffCarved > 0, 'the grid has hosted Gemini reasoning-off rows');
 });
 
 test('#2357: Default lowers only native manual-thinking Claude; adaptive ids, proxies, gateways and forced calls are unchanged', () => {
@@ -132,10 +138,14 @@ test('the picker predicate: offered and hidden legs', () => {
     { provider: 'openrouter', model: 'qwen/qwen3-235b' }, { provider: 'gateway', model: 'openai/gpt-5' },
     { provider: 'requesty', model: 'anthropic/claude-sonnet-4-5' },
     { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'claude-sonnet-4-5' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'gemini-2.5-flash' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'google/gemini-4-hydrogen' },
   ];
   const no = [
     { provider: 'ollama', model: 'gpt-oss:20b' }, { provider: 'locca', model: 'qwen3' },
     { provider: 'openai-compatible', compatibleMode: 'local', model: 'claude-sonnet-4-5' },
+    { provider: 'openai-compatible', compatibleMode: 'local', model: 'gemini-2.5-flash' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'gemma-3-27b-it' },
     { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'Qwen/Qwen3.6-35B-A3B-FP8' },
     { provider: 'openai-compatible', compatibleMode: 'auto', model: 'claude-sonnet-4-5' },
     { provider: 'google', model: 'gemma-3-27b-it' }, { provider: 'gateway', model: 'google/gemma-3-27b' },
@@ -267,6 +277,13 @@ test('rule 3: each offered provider sends the level in its own field', async () 
   w = await wireBody(on({ provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'claude-sonnet-4-5' }));
   assert.equal(w.body.reasoning_effort, 'low', 'hosted Claude proxy');
   assert.equal(w.body.thinking, undefined, 'never a budget through a proxy');
+
+  w = await wireBody(on({ provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemini-4-hydrogen' }));
+  assert.equal(w.body.reasoning_effort, 'low', 'hosted Gemini proxy');
+  w = await wireBody({ apiKey: 'k', reasoning: false, provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemini-4-hydrogen' });
+  assert.equal(w.body.reasoning_effort, 'none', 'hosted Gemini proxy reasoning off');
+  w = await wireBody({ apiKey: 'k', reasoning: false, provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemma-3-27b-it' });
+  assert.equal(w.body.reasoning_effort, undefined, 'hosted Gemma proxy omits reasoning_effort');
 });
 
 test('rule 4 on the wire: manual Claude budgets, and forced calls switch thinking off', async () => {

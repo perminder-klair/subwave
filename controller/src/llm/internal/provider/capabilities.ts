@@ -6,7 +6,7 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReasoningRule, type OpenAICompatibleGateway } from '../../../schemas/providers.js';
 import {
-  MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
+  MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
   openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
@@ -298,20 +298,24 @@ export function sentAwayFromVendor(provider: string | undefined): boolean {
 
 // A hosted OpenAI-compatible endpoint gets a plain body (#1693): strict APIs
 // such as Mistral reject fields they do not know, so no reasoning level is
-// sent, leaving the service's default. The one exception is a Claude model
-// behind a proxy (CLIProxyAPI, LiteLLM): those translate `reasoning_effort`
-// into Claude's thinking setting, and left unset the model thinks before every
-// answer — measured on a Track Shortlist call, 1,700–2,000 hidden output tokens
-// and ~9s against ~135 tokens and ~1.5s with reasoning off. A proxied Claude
-// model is therefore driven exactly like the native anthropic provider,
-// including the 'minimal' floor for generations whose thinking cannot be
-// disabled (which 400 on 'none' through the proxy too).
+// sent, leaving the service's default. The exceptions are Claude and Gemini
+// models behind a proxy (CLIProxyAPI, LiteLLM): those translate
+// `reasoning_effort` into the vendor's thinking setting, and left unset the
+// model thinks before every answer — measured on a Track Shortlist call,
+// 1,700–2,000 hidden output tokens and ~9s against ~135 tokens and ~1.5s with
+// reasoning off. A proxied Claude or Gemini model is therefore driven like
+// its native provider (using `reasoning_effort`), including the 'minimal' floor
+// for Claude generations whose thinking cannot be disabled.
 const HOSTED_COMPAT_CAPS: ProviderCapabilities = {
   ...DEFAULT_CAPS,
-  // A Claude id (claudeModelId: only ever served by Anthropic or a proxy in
-  // front of it, which is what makes a level safe) takes the operator's level
+  // Claude and Gemini ids (only ever served by their vendors or a proxy in
+  // front of them, which is what makes a level safe) take the operator's level
   // as reasoning_effort; a proxy can't take a thinking budget.
-  reasoningLevel: (a) => (claudeModelId(a.modelId) ? CAPS.anthropic.reasoningLevel(a) : undefined),
+  reasoningLevel: (a) => {
+    if (claudeModelId(a.modelId)) return CAPS.anthropic.reasoningLevel(a);
+    if (geminiModelId(a.modelId)) return CAPS.google.reasoningLevel(a);
+    return undefined;
+  },
 };
 
 // Hosted OpenAI-compatible APIs can provide native structured output and do not

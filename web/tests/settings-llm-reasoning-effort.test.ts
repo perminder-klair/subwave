@@ -20,9 +20,12 @@ test('the picker shows where a leg can express a level, and nowhere else', () =>
     leg('google', 'gemini-2.5-flash'), leg('deepseek', 'deepseek-v4-flash'), leg('openrouter', 'qwen/qwen3-235b'),
     leg('gateway', 'openai/gpt-5'), leg('requesty', 'anthropic/claude-sonnet-4-5'),
     leg('openai-compatible', 'claude-sonnet-4-5', 'hosted'),
+    leg('openai-compatible', 'gemini-4-hydrogen', 'hosted'),
   ];
   const hidden = [
     leg('ollama', 'gpt-oss:20b'), leg('locca', 'qwen3'), leg('openai-compatible', 'claude-sonnet-4-5', 'local'),
+    leg('openai-compatible', 'gemini-4-hydrogen', 'local'),
+    leg('openai-compatible', 'gemma-3-27b-it', 'hosted'),
     leg('openai-compatible', 'Qwen/Qwen3.6-35B-A3B-FP8', 'hosted'), leg('google', 'gemma-3-27b-it'),
     leg('gateway', 'google/gemma-3-27b'), leg('openai', 'gpt-4o'),
   ];
@@ -46,6 +49,7 @@ test('the hints: manual Claude budgets, Request parameters where the picker is h
   assert.equal(reasoningEffortHiddenHint(leg('openai', 'gpt-4o')), '');
 
   assert.match(hostedReasoningHint('claude-sonnet-4-5', false), /honours this switch/);
+  assert.match(hostedReasoningHint('gemini-4-hydrogen', false), /Gemini.*honours this switch/);
   assert.match(hostedReasoningHint('Qwen/Qwen3.6-35B-A3B-FP8', true), /ignored for this backup/);
 });
 
