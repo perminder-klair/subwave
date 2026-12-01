@@ -257,9 +257,12 @@ def t(a, b) =
       # track in the mix however deep the cutoff dives.
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_src))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_src),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      sweep_in = source.tracks(a_src)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else a_src end
   a_src =
     if blend_on then
@@ -323,10 +326,12 @@ def t(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=0.30, feedback=wash_fb, a_src)   # radio.liq's default tap
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      wash_in = source.tracks(a_src)
+      washed = source({audio = track.audio.comb(delay=0.30, feedback=wash_fb, wash_in.audio)})   # radio.liq's default tap
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else a_src end
   # DISSOLVE — keep in lockstep with radio.liq's dissolve block: 4 parallel
   # combs at mutually prime delays, shared swell/hold/release feedback, ONE
@@ -380,16 +385,20 @@ def t(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = add(normalize=false,
-        [comb(delay=0.089, feedback=diss_fb, a_src),
-         comb(delay=0.113, feedback=diss_fb, a_src),
-         comb(delay=0.151, feedback=diss_fb, a_src),
-         comb(delay=0.181, feedback=diss_fb, a_src),
-         amplify(override=null, -4., a_src)])
-      washed = amplify(override=null, 0.7, washed)
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      a_audio = source.tracks(a_src).audio
+      taps = track.audio.add(normalize=false,
+        [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.113, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.151, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.181, feedback=diss_fb, a_audio),
+         track.audio.amplify(override=null, -4., a_audio)])
+      taps = track.audio.amplify(override=null, 0.7, taps)
+      washed = source({audio = taps})
       washed = filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet,
                  filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet, washed))
-      add(normalize=false, [a_src, amplify(override=null, diss_gain, washed)])
+      wash = track.audio.amplify(override=null, diss_gain, source.tracks(washed).audio)
+      add(normalize=false, [a_src, source({audio = wash})])
     else a_src end
   # CHOP — keep in lockstep with radio.liq's chop block: compressed clock
   # dd=min(d,10) shared with the incoming fade, accelerating gate (beat →
@@ -503,14 +512,17 @@ def t(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_src)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      loop_in = source.tracks(a_src)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else a_src end
   b_fade = if chop_on then chop_dd else d end
   b_src = fade.in(duration=b_fade, b.source)

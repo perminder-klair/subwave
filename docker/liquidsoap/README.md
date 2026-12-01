@@ -43,6 +43,18 @@ Two things travel with the base-image swap, both under the encoders:
   error on a stem-blend clip seam (#1933). `scripts/stem-seam-test.sh` sweeps
   the predecessor across a frame and measures 0.3 ms at every phase on 2.4.6.
 
+**Per-operator cost** ([savonet/liquidsoap#5733](https://github.com/savonet/liquidsoap/issues/5733)).
+Each source walks its whole subgraph for `remaining` once per frame, uncached,
+and a source-level `amplify`/`comb`/`add` (the stdlib `fade.scale` and
+`smooth_add` included) is a muxer over the effect and its input, so each
+nested one doubles the walk below it. `radio.liq` therefore builds its
+transition gestures and its three ducks on tracks (`track.audio.*`, one muxer
+per chain for the metadata). On the live 2.4.6 mixer (mp3 only, 2 CPUs) that
+took a plain seam from 7.7% to 6.3% of a core and an all-dissolve mixer from
+23.9% to 8.1%, every render bit-identical. `smooth_add_track` copies the
+2.4.6 stdlib `smooth_add`: recheck it against the stdlib on every upgrade
+(the 2.5 stdlib's form passes 2.4.6's `--check` but airs no voice there).
+
 Moving to a new release: run `scripts/fx-render-test.sh` and
 `scripts/stem-seam-test.sh` with `LIQ_IMAGE` set to it, check `radio.liq` with
 `liquidsoap --check`, then follow the validation below.
