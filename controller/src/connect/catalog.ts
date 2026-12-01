@@ -551,7 +551,11 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'The most recently added tracks, expanded from the newest albums and ' +
           'flattened into queue-ready /dj/search-shaped objects.',
         auth: 'admin',
-        queryParams: [{ name: 'limit', description: 'How many tracks (1–50, default 20)', example: 20 }],
+        queryParams: [
+          { name: 'limit', description: 'How many tracks (1–50, default 20)', example: 20 },
+          { name: 'albums', description: 'Page by whole albums instead (1–50): adds `albums` (one header per album) and `nextOffset` to the answer, and ignores `limit`', example: 20 },
+          { name: 'offset', description: 'With `albums`: how many of the newest albums to skip (the previous answer\'s `nextOffset`)', example: 0 },
+        ],
         responseExample: {
           results: [{ id: 'd4e5f6', title: 'Tape Loop', artist: 'Morcheeba', album: 'Big Calm', year: 1998 }],
         },

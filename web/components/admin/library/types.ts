@@ -77,6 +77,19 @@ export interface BrowseResponse {
 
 export interface UntaggedResponse { rows: Track[]; nextCursor: string | null }
 
+// GET /dj/recent?albums=N&offset=M (controller music/recent-albums.ts): whole
+// albums, newest first. Each header owns `trackCount` rows from `firstTrackId`.
+export interface RecentAlbumHead {
+  id: string;
+  name: string | null;
+  artist: string | null;
+  year: number | null;
+  addedAt: string | null;
+  trackCount: number;
+  firstTrackId: string;
+}
+export interface RecentPage { rows: Track[]; albums: RecentAlbumHead[]; nextOffset: number | null }
+
 // Never-play blocklist (GET /library/blocklist). name/artist/album are display
 // snapshots taken at block time, so rendering needs no Navidrome re-lookup.
 export type BlockType = 'track' | 'album' | 'artist';

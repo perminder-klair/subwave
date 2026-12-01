@@ -42,6 +42,7 @@ import {
 import { isSafeZipEntry, readZipEntryCapped } from '../util/zip-entry.js';
 import { coerceConfigValues, readConfigValues, type SkillConfigField } from '../skills/config-fields.js';
 import { mapPool } from '../util/async-pool.js';
+import { recentAlbumsQuery, recentAlbumsPage } from '../music/recent-albums.js';
 import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
@@ -967,8 +968,28 @@ router.get('/dj/playlists', requireAdmin, async (_req, res) => {
 });
 
 // Recently added tracks. Navidrome sorts only albums by recency, so expand the
-// newest albums into songs and flatten.
+// newest albums into songs and flatten. With `albums=N&offset=M` it answers a
+// page of whole albums with a header per album (music/recent-albums.ts, the
+// admin Tracks list); without, the first `limit` songs, as before.
 router.get('/dj/recent', requireAdmin, async (req, res) => {
+  const paged = recentAlbumsQuery(req.query as Record<string, unknown>);
+  if (paged) {
+    try {
+      await library.load();
+      const page = await recentAlbumsPage(paged, {
+        listAlbums: (size, offset) => subsonic.getRecentlyAddedAlbums({ size, offset }),
+        albumSongs: id => subsonic.getAlbum(id),
+        // The same bounded fan-out as below (#786).
+        mapAlbums: (albums, fn) => mapPool(albums, 5, fn),
+        toRow: toAdminRow,
+      });
+      res.json({ results: page.rows, albums: page.albums, nextOffset: page.nextOffset });
+    } catch (err) {
+      queue.log('error', `/dj/recent failed: ${err.message}`);
+      res.status(500).json({ error: err.message });
+    }
+    return;
+  }
   const limit = Math.min(Math.max(parseInt(String(req.query?.limit || ''), 10) || 20, 1), 50);
   try {
     await library.load();
