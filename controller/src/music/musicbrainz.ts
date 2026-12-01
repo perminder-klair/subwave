@@ -31,7 +31,7 @@ const MIN_SCORE = 90;    // Lucene match score floor for search candidates
 const MIN_YEAR = 1900;   // sanity window for a "real" recording year
 
 export function requestGapMs(root: string): number {
-  const host = new URL(root).hostname;
+  const host = new URL(root).hostname.replace(/\.$/, '');
   return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org') ? METABRAINZ_GAP_MS : 0;
 }
 

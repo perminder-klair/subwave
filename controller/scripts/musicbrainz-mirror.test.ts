@@ -51,6 +51,7 @@ test('a mirror is asked one request at a time', async () => {
 test('only MetaBrainz hosts keep the gap', () => {
   assert.equal(requestGapMs('https://musicbrainz.org'), 1100);
   assert.equal(requestGapMs('https://beta.musicbrainz.org'), 1100);
+  assert.equal(requestGapMs('https://musicbrainz.org.'), 1100);
   assert.equal(requestGapMs('http://mb.example.lan:5000'), 0);
   assert.equal(requestGapMs('https://notmusicbrainz.org'), 0);
 });
