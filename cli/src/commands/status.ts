@@ -2,7 +2,7 @@
 
 import { detectCompose } from '../compose.ts';
 import { makeClient, type NowPlayingPayload, type StatePayload } from '../api.ts';
-import { formatRelative, truncate } from '../util.ts';
+import { formatRelative, haveEnvFile, truncate } from '../util.ts';
 import { ok, warn, err, info, muted, header, pc, accent, pauseForEnter } from '../ui.ts';
 import { whoHolds7700, readWebDevPid, isWebDevCommand } from '../web-dev.ts';
 import { apiBaseFor, inferEnvFromFilesystem, streamUrlFor, webBaseFor, type ComposeEnv } from '../compose.ts';
@@ -149,13 +149,15 @@ async function collectStatus(): Promise<StatusJson> {
     tunnel: null,
   };
 
+  // Installed means a home with a .env, the same test every other command
+  // gates on. `uninstall` keeps state/, so a home alone is not enough.
   const resolved = resolveSubwaveHome();
-  if (!resolved) {
+  out.home = resolved?.home ?? null;
+  if (!resolved || !haveEnvFile()) {
     out.docker = dockerState();
     return out;
   }
   out.installed = true;
-  out.home = resolved.home;
 
   const compose = detectCompose();
   out.env = compose.env;

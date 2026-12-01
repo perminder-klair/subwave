@@ -7,11 +7,11 @@
 // Nothing here prints. The pure helpers at the top take no docker at all.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { configPath } from './config.ts';
 import { webBaseFor } from './compose.ts';
-import { getRootEnv, readEnvValue, writeEnvFile } from './util.ts';
+import { getRootEnv, readEnvValue, removeEnvKeys, writeEnvFile } from './util.ts';
 
 export const TUNNEL_CONTAINER = 'sub-wave-tunnel';
 export const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
@@ -49,20 +49,44 @@ export function normalizePublicUrl(value: string): string | null {
 }
 
 // Operators paste what the dashboard shows, which is usually the whole
-// `cloudflared service install eyJ…` line. Takes the last word and checks it
-// looks like a connector token. Returns the token, or null.
+// `cloudflared service install eyJ…` line. Takes the last word and checks it is
+// a connector token: base64 JSON naming the account (`a`), tunnel (`t`) and
+// secret (`s`). Returns the token, or null.
 export function extractTunnelToken(value: string): string | null {
   const last = value.trim().split(/\s+/).pop() ?? '';
-  return /^[A-Za-z0-9+/_=-]{40,}$/.test(last) ? last : null;
+  if (!/^[A-Za-z0-9+/_=-]{40,}$/.test(last)) return null;
+  try {
+    const json = JSON.parse(Buffer.from(last.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) as
+      Record<string, unknown>;
+    const field = (k: string) => typeof json[k] === 'string' && (json[k] as string).length > 0;
+    return field('a') && field('t') && field('s') ? last : null;
+  } catch {
+    return null;
+  }
 }
 
+// The address cloudflared prints in its "Your quick Tunnel has been created!"
+// box. Only text after that banner counts: an unreachable Cloudflare puts
+// https://api.trycloudflare.com in the error, which is not a station.
 export function findQuickTunnelUrl(logs: string): string | null {
-  const m = logs.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-  return m ? m[0] : null;
+  const at = logs.search(/quick Tunnel has been created/i);
+  if (at < 0) return null;
+  for (const m of logs.slice(at).matchAll(/https:\/\/([a-z0-9-]+)\.trycloudflare\.com/g)) {
+    if (m[1] !== 'api') return m[0];
+  }
+  return null;
 }
 
 export function tunnelConnected(logs: string): boolean {
   return /Registered tunnel connection/i.test(logs);
+}
+
+// Cloudflare refusing the token. cloudflared does not exit on this: it backs
+// off and retries forever, so the container looks healthy and only the log
+// says the tunnel will never come up. Three refusals (about 7 s of backoff),
+// not one, so a tunnel created a moment ago gets time to propagate.
+export function tunnelRejected(logs: string): boolean {
+  return (logs.match(/Register tunnel error from server side|Unauthorized: Invalid tunnel secret/gi) ?? []).length >= 3;
 }
 
 // `docker run` argv. The named token travels as an environment variable the
@@ -109,9 +133,11 @@ export function saveTunnel(token: string, url: string): void {
   writeEnvFile(getRootEnv(), { [ENV_TUNNEL_TOKEN]: token, [ENV_TUNNEL_URL]: url });
 }
 
-export function forgetTunnel(): void {
-  if (!readSavedTunnel()) return;
-  writeEnvFile(getRootEnv(), { [ENV_TUNNEL_TOKEN]: '', [ENV_TUNNEL_URL]: '' });
+// Returns whether a saved tunnel was there to forget.
+export function forgetTunnel(): boolean {
+  const had = readSavedTunnel() !== null;
+  try { removeEnvKeys(getRootEnv(), [ENV_TUNNEL_TOKEN, ENV_TUNNEL_URL]); } catch { /* no home */ }
+  return had;
 }
 
 // ---- quick-tunnel URL cache -----------------------------------------------
@@ -143,6 +169,9 @@ function writeCachedUrl(containerId: string, url: string): void {
 interface Inspected {
   id: string;
   running: boolean;
+  // A container docker keeps restarting still reports Running, so a
+  // crash loop shows up only here.
+  crashing: boolean;
   mode: TunnelMode | null;
   labelUrl: string | null;
 }
@@ -156,7 +185,8 @@ function inspectTunnel(): Inspected | null {
   try {
     const c = JSON.parse(r.stdout) as {
       Id?: string;
-      State?: { Running?: boolean };
+      State?: { Running?: boolean; Restarting?: boolean };
+      RestartCount?: number;
       Config?: { Labels?: Record<string, string> };
     };
     const labels = c.Config?.Labels ?? {};
@@ -164,6 +194,7 @@ function inspectTunnel(): Inspected | null {
     return {
       id: c.Id ?? '',
       running: c.State?.Running === true,
+      crashing: c.State?.Restarting === true || (c.RestartCount ?? 0) > 0,
       mode: mode === 'quick' || mode === 'named' ? mode : null,
       labelUrl: normalizePublicUrl(labels[LABEL_URL] ?? ''),
     };
@@ -199,6 +230,28 @@ export function removeTunnelContainer(): boolean {
   return true;
 }
 
+// `subwave stop` / `start`: a tunnel left up in front of a stopped stack only
+// serves 502s. A quick tunnel's address dies with it, so it is removed; a named
+// one is stopped and comes back with the stack. Returns what happened.
+export function pauseTunnel(): 'removed' | 'stopped' | null {
+  const c = inspectTunnel();
+  if (!c) return null;
+  if (c.mode !== 'named') {
+    removeTunnelContainer();
+    return 'removed';
+  }
+  if (!c.running) return null;
+  spawnSync('docker', ['stop', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+  return 'stopped';
+}
+
+export function resumeTunnel(): string | null {
+  const c = inspectTunnel();
+  if (!c || c.mode !== 'named' || c.running) return null;
+  const r = spawnSync('docker', ['start', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+  return r.status === 0 ? (c.labelUrl ?? '') : null;
+}
+
 // Starts the container and returns once docker has accepted it. `error` is
 // docker's own message when it refused.
 export function startTunnelContainer(
@@ -215,22 +268,24 @@ export function startTunnelContainer(
 }
 
 // Polls the container's log until `done` finds what it wants, the container
-// dies, or the deadline passes.
+// dies or starts crash-looping, or the deadline passes. The container is
+// checked before the log, so a dead tunnel's last words never count as success.
 export async function waitForTunnel<T>(
   done: (logs: string) => T | null,
   timeoutMs: number,
 ): Promise<{ value: T | null; died: boolean }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const c = inspectTunnel();
+    if (!c || !c.running || c.crashing) return { value: null, died: true };
     const value = done(tunnelLogs());
     if (value !== null) return { value, died: false };
-    const c = inspectTunnel();
-    if (!c || !c.running) return { value: null, died: true };
     await new Promise((res) => setTimeout(res, 1000));
   }
   return { value: null, died: false };
 }
 
-export function envFileExists(): boolean {
-  try { return existsSync(getRootEnv()); } catch { return false; }
+// The last few log lines, for an error message before the container goes.
+export function tunnelLogTail(lines = 5): string[] {
+  return tunnelLogs().split('\n').map((l) => l.trim()).filter(Boolean).slice(-lines);
 }

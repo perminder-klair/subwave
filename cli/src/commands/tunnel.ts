@@ -22,9 +22,12 @@ import {
   saveTunnel,
   startTunnelContainer,
   tunnelConnected,
+  tunnelLogTail,
+  tunnelRejected,
   tunnelUpstream,
   waitForTunnel,
   ENV_TUNNEL_TOKEN,
+  TUNNEL_CONTAINER,
   type TunnelStatus,
 } from '../tunnel.ts';
 
@@ -71,8 +74,8 @@ export async function runTunnelStop(opts: { forget?: boolean } = {}): Promise<vo
   if (removeTunnelContainer()) ok('tunnel stopped — the station is private again.');
   else info('no tunnel was running.');
   if (opts.forget) {
-    forgetTunnel();
-    muted(`saved tunnel removed from .env (${ENV_TUNNEL_TOKEN}).`);
+    if (forgetTunnel()) muted(`saved tunnel removed from .env (${ENV_TUNNEL_TOKEN}).`);
+    else muted('no saved tunnel to forget.');
   }
   await pauseForEnter();
 }
@@ -165,7 +168,7 @@ async function startQuick(): Promise<boolean> {
   const { value: url, died } = await waitForTunnel(findQuickTunnelUrl, 45_000);
   if (!url) {
     err(died ? 'cloudflared exited before it got an address.' : 'no address after 45 s.');
-    muted('`docker logs sub-wave-tunnel` has the reason; `subwave tunnel stop` clears it.');
+    muted(`\`docker logs ${TUNNEL_CONTAINER}\` has the reason; \`subwave tunnel stop\` clears it.`);
     return false;
   }
   readTunnelStatus(); // remembers the address for later status calls
@@ -183,24 +186,31 @@ async function startNamed(token: string, url: string): Promise<boolean> {
     err(`docker refused: ${started.error}`);
     return false;
   }
-  // Saved before the wait: the container already holds the token and comes back
-  // after a reboot, so the .env should say the same thing.
-  saveTunnel(token, url);
   muted('waiting for the tunnel to connect…');
-  const { value: connected, died } = await waitForTunnel((l) => (tunnelConnected(l) ? true : null), 30_000);
-  if (died) {
-    err('cloudflared exited — the token was probably rejected.');
-    muted('`docker logs sub-wave-tunnel` has the reason.');
+  const { value: outcome, died } = await waitForTunnel<'connected' | 'rejected'>(
+    (l) => (tunnelConnected(l) ? 'connected' : tunnelRejected(l) ? 'rejected' : null),
+    45_000,
+  );
+  if (outcome !== 'connected') {
+    // A tunnel that never connected would retry forever under `unless-stopped`
+    // (a bad token never exits cloudflared), so it goes, and the token is only
+    // saved once Cloudflare has taken it.
+    const tail = tunnelLogTail();
+    removeTunnelContainer();
+    err(
+      outcome === 'rejected' ? 'Cloudflare rejected the tunnel token. Nothing was saved.'
+      : died ? 'cloudflared exited before it connected. Nothing was saved.'
+      : 'no connection after 45 s. Nothing was saved; check the network and try again.',
+    );
+    for (const line of tail) muted(`  ${line}`);
     return false;
   }
-  if (!connected) {
-    warn('the tunnel has not reported a connection yet; it keeps trying in the background.');
-  } else {
-    ok(`on the internet at ${pc.bold(url)}`);
-  }
+  saveTunnel(token, url);
+  ok(`on the internet at ${pc.bold(url)}`);
   muted(`The tunnel's public hostname must point at ${tunnelUpstream()} in the Cloudflare dashboard.`);
   muted('It restarts with docker, so the station is public again after a reboot.');
   printExposure();
+  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
   info(`To appear in the station directory, submit ${url} at ${DIRECTORY_URL}`);
   return true;
 }
@@ -208,6 +218,10 @@ async function startNamed(token: string, url: string): Promise<boolean> {
 function printExposure(): void {
   warn('Everything on the station is now public, including /admin behind your admin password.');
   muted('`subwave tunnel stop` makes it private again.');
+  // Through the tunnel every listener reaches the controller from one Docker
+  // address, so per-IP request limits and the password throttle are shared.
+  muted(`Set ${pc.bold('TRUST_CF_CONNECTING_IP=1')} in .env and \`subwave restart\`, so per-listener limits see real listener IPs.`);
+  muted('Leave it unset if the station port is also open to a network you don\'t trust (docs/deployment.md).');
 }
 
 // Bare `subwave tunnel`, and the menu entry: show what is up, then offer the

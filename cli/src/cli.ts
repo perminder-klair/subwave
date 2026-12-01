@@ -3,9 +3,8 @@
 // triggers util.ts's lazy resolver, and commands that work without an install
 // must short-circuit above the resolved-home gate.
 
-import { existsSync } from 'node:fs';
 import { consumeHomeFlag, resolveSubwaveHome } from './home.ts';
-import { getRootEnv, getLegacyControllerEnv } from './util.ts';
+import { haveEnvFile, takeFlag } from './util.ts';
 import { runSetupCommand } from './commands/setup.ts';
 
 const HELP = `
@@ -89,12 +88,7 @@ async function main(): Promise<void> {
   }
   if (cmd === 'init') {
     const { runInitCommand } = await import('./commands/init.ts');
-    const flag = (name: string): string | undefined => {
-      const i = rest.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-      if (i < 0) return undefined;
-      const a = rest[i] as string;
-      return a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[i + 1];
-    };
+    const flag = (name: string) => takeFlag(rest, name);
     const mode = flag('mode');
     if (mode && mode !== 'prod' && mode !== 'prod-byo') {
       process.stderr.write(`Unknown --mode: ${mode}. Expected 'prod' or 'prod-byo'.\n`);
@@ -112,13 +106,7 @@ async function main(): Promise<void> {
   }
   if (cmd === 'self-update') {
     const { runSelfUpdateCommand } = await import('./commands/self-update.ts');
-    const versionFlagIdx = rest.findIndex((a) => a === '--version' || a.startsWith('--version='));
-    let version: string | undefined;
-    if (versionFlagIdx >= 0) {
-      const a = rest[versionFlagIdx] as string;
-      version = a.startsWith('--version=') ? a.slice('--version='.length) : rest[versionFlagIdx + 1];
-    }
-    await runSelfUpdateCommand({ version });
+    await runSelfUpdateCommand({ version: takeFlag(rest, 'version') });
     return;
   }
   if (cmd === 'uninstall') {
@@ -155,8 +143,7 @@ async function main(): Promise<void> {
   }
 
   // The legacy controller/.env counts too. `init` is exempt: it writes .env.
-  const haveEnv = existsSync(getRootEnv()) || existsSync(getLegacyControllerEnv());
-  if (!haveEnv && cmd !== 'init') {
+  if (!haveEnvFile() && cmd !== 'init') {
     process.stderr.write(
       `No .env found at ${resolved.home}.\n\n` +
       'Run `subwave init` to scaffold the install (compose files + admin creds + .env),\n' +
@@ -226,17 +213,8 @@ async function main(): Promise<void> {
     case 'source': {
       const { runSourceList, runSourceAdd, runSourceRemove } = await import('./commands/source.ts');
       const [sub, ...args] = rest;
-      const flag = (name: string): string | undefined => {
-        const i = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-        if (i < 0) return undefined;
-        const a = args[i] as string;
-        if (a.includes('=')) return a.slice(a.indexOf('=') + 1);
-        const v = args[i + 1];
-        args.splice(i + 1, 1);
-        return v;
-      };
-      const ref = flag('ref');
-      const path = flag('path');
+      const ref = takeFlag(args, 'ref');
+      const path = takeFlag(args, 'path');
       const yes = args.includes('--yes') || args.includes('-y');
       const positional = args.filter((a) => !a.startsWith('-'));
       if (sub === 'list' || sub === undefined) {
@@ -259,12 +237,7 @@ async function main(): Promise<void> {
     case 'tunnel': {
       const t = await import('./commands/tunnel.ts');
       const [sub, ...args] = rest;
-      const flag = (name: string): string | undefined => {
-        const i = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
-        if (i < 0) return undefined;
-        const a = args[i] as string;
-        return a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[i + 1];
-      };
+      const flag = (name: string) => takeFlag(args, name);
       if (sub === undefined) {
         await t.runTunnelCommand();
       } else if (sub === 'status') {
