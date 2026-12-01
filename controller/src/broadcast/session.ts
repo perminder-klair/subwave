@@ -15,6 +15,7 @@ import { snapshotBoothCarry, type BoothCarry } from './booth-carry.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs, showKeyAt, showRunContinues, showTakeoverStartedAt } from './show-boundary.js';
 import type { Persona } from './queue/types.js';
 import { leaningsBlindPickReason } from './dj-agent/leanings-review.js';
+import { promptMemoryText } from './prompt-memory.js';
 import { pickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Type-only import, erased at runtime, so no cycle with context.ts.
@@ -943,7 +944,12 @@ export function windowMessages() {
     // from model history, including sessions written before this guard existed.
     const promptText = m.role === 'dj' && m.kind === 'pick'
       ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage, m.meta?.usedMusicalLeanings === true)
-      : m.text;
+      // Aired lines replay as the model's OWN turns: a date only the hourly
+      // check is handed goes (prompt-memory.ts promptMemoryText).
+      : m.role === 'segment' ? promptMemoryText(m.text) : m.text;
+    // A line whose every sentence stated the date strips to nothing: no turn,
+    // rather than an empty assistant message a provider may reject.
+    if (!promptText.trim()) continue;
     const text = m.meta?.promptSuffix ? `${promptText}${m.meta.promptSuffix}` : promptText;
     const content = (m.role === 'dj' && m.kind === 'pick')
       ? `(pick note to self — not aired) ${text}`

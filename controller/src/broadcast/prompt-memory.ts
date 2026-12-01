@@ -1,4 +1,5 @@
 import { VOICE_KINDS, DEDUPE_KINDS } from './queue/kinds.js';
+import { stripDateSentences } from './date-phrases.js';
 
 // Pure selection policy for the speech memory injected into DJ prompts. The
 // booth log is station-wide; editorial continuity belongs to the current
@@ -46,7 +47,7 @@ export function promptMemoryEntries(
     // recover() validates the array but not each turn, and getDjRecap() runs
     // synchronously inside request/DJ routes: a hand-edited state file must
     // not turn into a 500.
-    const text = typeof turn.text === 'string' ? turn.text.trim() : '';
+    const text = typeof turn.text === 'string' ? promptMemoryText(turn.text.trim()) : '';
     if (!text) continue;
     const speakerId = turn.meta?.personaId;
     const foreign = Boolean(speakerId) && speakerId !== personaId;
@@ -88,4 +89,14 @@ export function promptRecapEntries(
     if (picked.length >= limit) break;
   }
   return picked;
+}
+
+// An aired line as prompt memory may replay it: every sentence that states a
+// calendar date gone (date-phrases.ts), because only the hourly check is
+// handed the date (date-policy.ts) and a model copies a date it is shown word
+// for word. The one strip both prompt readers apply: promptMemoryEntries()
+// above (so the recap and the openers lists) and session.windowMessages().
+// '' when nothing is left; the caller drops the line.
+export function promptMemoryText(text: string): string {
+  return stripDateSentences(text);
 }

@@ -411,7 +411,9 @@ test('a final-track handoff grounds both rendered prompts at the stored boundary
   await djAgent.runPersonaHandoff(queue, incoming, deps);
 
   for (const half of [seen.signoff, seen.greeting]) {
-    assert.match(half.prompt, /Day: Friday, 18 September \(autumn\)/);
+    // The weekday only: the full date is the hourly check's (date-policy.ts).
+    assert.match(half.prompt, /Day: Friday \(autumn\)/);
+    assert.doesNotMatch(half.prompt, /18 September/);
     assert.match(half.prompt, /Local time: 15:00/);
     assert.match(half.prompt, /Period: afternoon/);
     assert.doesNotMatch(half.prompt, /Local time: 15:03/);
@@ -433,8 +435,8 @@ test('boundary prompt clocks stay on the stored side of calendar and daypart tra
     {
       boundaryAt: Date.parse('2026-09-18T22:59:00.000Z'), // Friday 23:59 BST
       contextAt: Date.parse('2026-09-18T23:02:00.000Z'),  // Saturday 00:02 BST
-      expected: [/^Day: Friday, 18 September \(autumn\)$/m, /^Local time: 23:59/m, /^Period: late-evening$/m],
-      rejected: [/^Day: Saturday, 19 September/m, /^Local time: 00:02/m],
+      expected: [/^Day: Friday \(autumn\)$/m, /^Local time: 23:59/m, /^Period: late-evening$/m],
+      rejected: [/^Day: Saturday/m, /^Local time: 00:02/m],
     },
     {
       boundaryAt: Date.parse('2026-09-18T12:59:00.000Z'), // 13:59 BST, midday
@@ -535,7 +537,7 @@ test('the station clock switch still withholds boundary numerals after normaliza
   for (const half of [seen.signoff, seen.greeting]) {
     assert.doesNotMatch(half.prompt, /^Local time:/m);
     assert.match(half.prompt, /^Vibe: after dark/m);
-    assert.match(half.prompt, /^Day: Friday, 18 September \(autumn\)$/m);
+    assert.match(half.prompt, /^Day: Friday \(autumn\)$/m);
     assert.match(half.prompt, /^Period: afternoon$/m);
   }
 });
