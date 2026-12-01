@@ -11,18 +11,31 @@
 // answers found / not-found / error (music/original-year-policy.ts): only a
 // real answer is stamped on the track, so a timeout or an HTTP error is retried
 // later instead of becoming a permanent miss.
+//
+// MUSICBRAINZ_URL points at a MusicBrainz mirror. The 1 req/s limit is
+// MetaBrainz's policy for its own servers, so only a musicbrainz.org host keeps
+// the gap.
 
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
+import { envUrl } from '../util/env.js';
 import { retryWaitMs, yearErrorReason, type OriginalYearOutcome } from './original-year-policy.js';
 
-const MB_API = 'https://musicbrainz.org/ws/2';
+const MB_ROOT = envUrl('MUSICBRAINZ_URL', 'https://musicbrainz.org').replace(/\/+$/, '');
+const MB_API = `${MB_ROOT}/ws/2`;
 // MB asks for app + contact in the UA; version stays coarse so it can't drift
 // from package.json.
 const USER_AGENT = 'subwave/1.0 ( https://github.com/perminder-klair/subwave )';
 const TIMEOUT_MS = 8000;
-const MIN_GAP_MS = 1100; // 1 req/s with a safety margin
+const METABRAINZ_GAP_MS = 1100; // 1 req/s with a safety margin
 const MIN_SCORE = 90;    // Lucene match score floor for search candidates
 const MIN_YEAR = 1900;   // sanity window for a "real" recording year
+
+export function requestGapMs(root: string): number {
+  const host = new URL(root).hostname;
+  return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org') ? METABRAINZ_GAP_MS : 0;
+}
+
+export const MIN_GAP_MS = requestGapMs(MB_ROOT);
 
 // Serialise every MB request on one promise chain, spacing request STARTS by
 // MIN_GAP_MS, so a concurrent enrichment pool still emits <=1 req/s.
