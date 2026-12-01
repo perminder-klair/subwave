@@ -13,6 +13,8 @@ import { personaLanguages, resolveMaxOutputTokens } from '../../../settings.js';
 import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/script-leak-policy.js';
 import { rememberWriterSources } from '../../../util/script-leak-sources.js';
 import { logEvent } from '../../../observability/events.js';
+import { judgeHostNames } from '../../../broadcast/host-name-guard.js';
+import type { WrongHost } from '../../../util/host-name-policy.js';
 
 // Hard output-token cap. A reasoning model with no cap can generate until it
 // fills the whole context window — one runaway <think> ramble then ties up the
@@ -36,6 +38,15 @@ const MAX_TOKENS_TEXT = 4000;
 // against (util/script-leak-sources.ts), never the retry's note, so the gate
 // exempts the same names and only a line still leaking goes. Without
 // `speaker` the call is unchanged.
+//
+// The same one regeneration also answers a line that names another station
+// presenter who is not on the air (util/host-name-policy.ts, asked through
+// broadcast/host-name-guard.ts): after an operator moved a live show to
+// another host, every ident by the new host named the previous one as the
+// voice on air. Both checks share the single retry, so a line is never
+// generated more than twice. `handover` is the next-show nod the writer's
+// prompt carried (undefined: the live one), so a presenter the prompt offered
+// is never judged off the air.
 export async function djText(args: any): Promise<string> {
   const out = await djTextOnce(args);
   if (args?.speaker === undefined) return out;
@@ -45,27 +56,41 @@ export async function djText(args: any): Promise<string> {
     return line;
   };
   const languages = personaLanguages(args.speaker);
+  const kind = args.kind || 'sdk.djText';
   const verdict = scriptLeakVerdict(out, { languages, names: sources, surface: 'speech', retry: true });
+  let text = out;
+  let note = '';
   // Look-alike letters, or a space missing before a name, are mended in
   // place: the line is right once they are, so it costs no second call.
   if (verdict.action === 'fold') {
-    logEvent('speech.scriptLeak', { kind: args.kind || 'sdk.djText', stage: 'writer', outcome: 'folded', language: languages.primary, folded: foldLabels(verdict.folds) });
-    return answer(verdict.text);
+    logEvent('speech.scriptLeak', { kind, stage: 'writer', outcome: 'folded', language: languages.primary, folded: foldLabels(verdict.folds) });
+    text = verdict.text;
+  } else if (verdict.action === 'regenerate') {
+    const { leak } = verdict;
+    logEvent('speech.scriptLeak', { kind, stage: 'retry', language: languages.primary, runs: leak.runs, scripts: leak.scripts });
+    note += scriptLeakRetryNote(languages.primary, leak);
   }
-  if (verdict.action !== 'regenerate') return answer(out);
-  const { leak } = verdict;
-  const kind = args.kind || 'sdk.djText';
-  logEvent('speech.scriptLeak', { kind, stage: 'retry', language: languages.primary, runs: leak.runs, scripts: leak.scripts });
+  const host = judgeHostNames(text, { speaker: args.speaker, kind, retry: true, handover: args.handover });
+  if (host.action === 'regenerate') {
+    logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
+    note += wrongHostRetryNote(args.speaker, host.named);
+  }
+  if (!note) return answer(text);
   try {
     return answer(await djTextOnce({
       ...args,
-      prompt: `${args.prompt}${scriptLeakRetryNote(languages.primary, leak)}`,
+      prompt: `${args.prompt}${note}`,
       seed: typeof args.seed === 'number' ? (args.seed + 1) % 2147483647 : args.seed,
     }));
   } catch {
     // The first answer goes on to the gate, which drops it.
     return answer(out);
   }
+}
+
+function wrongHostRetryNote(speaker: { name?: unknown } | null | undefined, named: readonly WrongHost[]): string {
+  const self = typeof speaker?.name === 'string' && speaker.name.trim() ? speaker.name.trim() : 'the presenter on the air';
+  return `\n\nPRESENTER: a draft of this line named ${named.map(n => `"${n.said}"`).join(', ')}, another presenter of this station who is not on the air now. You are ${self}. Write the line again as yourself: never introduce yourself, or the station, with another presenter's name.`;
 }
 
 function scriptLeakRetryNote(language: string, leak: ScriptLeak): string {

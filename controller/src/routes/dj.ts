@@ -746,6 +746,10 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
     if (outcome.reason === 'script-leak') {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
+    // A presenter of this station who is not on the air, named in the line.
+    if (outcome.reason === 'wrong-host') {
+      return res.status(502).json({ error: 'the DJ\'s line named another presenter who is not on the air, so nothing aired' });
+    }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
   } catch (err) {

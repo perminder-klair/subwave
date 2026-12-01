@@ -474,6 +474,19 @@ export function showHandoverContext(
   };
 }
 
+// The next-show nod a prompt built for the moment `now` carries: the
+// final-quarter-hour handover above, unless the operator keeps the presenter
+// change itself as the only acknowledgement (djBehaviour.previewNextShow).
+// getFullContext stamps it as `showHandover`, the only place a prompt learns
+// who presents next, and the off-air-presenter guard asks the same function
+// for the same moment (broadcast/host-name-guard.ts), so a presenter the
+// prompt offered for a line is never judged off the air for it.
+export function previewedShowHandover(now = new Date()) {
+  return getSettings()?.djBehaviour?.previewNextShow !== false
+    ? showHandoverContext(now)
+    : null;
+}
+
 // Combined snapshot — what's the vibe right now? Pass `at` to resolve the
 // clock-derived parts (time, festival, date, clock, active show, and therefore
 // dominantMood) for a future moment instead — the queue watcher uses this to
@@ -544,9 +557,7 @@ export async function getFullContext(at?: Date, { ignoreTakeover = false }: { ig
     // This is preview copy, not the handoff lifecycle. Keep it out of every
     // script prompt when the operator wants the presenter change itself to be
     // the only acknowledgement of what follows.
-    showHandover: getSettings()?.djBehaviour?.previewNextShow !== false
-      ? showHandoverContext(now)
-      : null,
+    showHandover: previewedShowHandover(now),
     listeners,
     episodeEditorial: '',
   };
