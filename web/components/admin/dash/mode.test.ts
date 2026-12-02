@@ -36,7 +36,7 @@ test('outside Auto it says when the station goes back by itself', () => {
   const manual = (autoReturn: { minutes: number; at?: string }) =>
     modeNote({ mode: 'manual', runsAs: 'manual', assistAvailable: false, autoReturn }, now);
   // A DJ track queued: the rule, not a countdown.
-  assert.match(manual({ minutes: 10 }), /nothing of yours queued for 10 min, it goes back to Auto/);
+  assert.match(manual({ minutes: 10 }), /nothing of yours queued or playing for 10 min, it goes back to Auto/);
   // The clock runs: counted from the station's deadline, rounded up.
   assert.match(manual({ minutes: 10, at: '2026-12-02T21:05:30Z' }), /Back to Auto in 6 min: queue a track to stay/);
   assert.match(manual({ minutes: 10, at: '2026-12-02T20:59:00Z' }), /Going back to Auto now/);

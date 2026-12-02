@@ -191,7 +191,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
       </Card>
 
       <Advanced note="back to Auto, the pause-and-talk threshold, prompt memory, banter ducking and what's coming">
-        <Card title="Back to Auto" sub={`after ${form.autoReturn.minutes} min with nothing of yours queued`}>
+        <Card title="Back to Auto" sub={`after ${form.autoReturn.minutes} min with nothing of yours queued or playing`}>
           <div className="field" data-invalid={autoReturnAria.invalid || undefined}>
             <Label {...autoReturnAria.labelProps}>Minutes before the station goes back to Auto</Label>
             <Input
@@ -202,8 +202,9 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
               className="max-w-[200px]"
             />
             <div className="field-hint">
-              In Manual (and Assist, which runs as Manual for now), the clock runs while none of your
-              tracks is queued and starts again with every on-air press. When it runs out the station
+              In Manual (and Assist, which runs as Manual for now), the clock starts when your last
+              track ends and the fallback playlist takes over: a track of yours queued or still playing
+              holds it, however long. Every on-air press starts it again. When it runs out the station
               switches itself back to Auto and the DJ picks again. It can't be turned off.{' '}
               {AUTO_RETURN_MINUTES_BOUNDS.min}&ndash;{AUTO_RETURN_MINUTES_BOUNDS.max}.
             </div>

@@ -16,7 +16,7 @@ export function modeOptions(view: StationModePublic | null | undefined): { id: s
 /** What the mode does on air, in one line. Assist says it runs as Manual.
  *  Outside Auto it also says when the station goes back to Auto by itself
  *  (S19): counted down from the station's own deadline while its clock runs,
- *  else the rule. The Dash keeps no timer; it rereads /state. */
+ *  else the rule (a DJ track queued or still playing holds the clock). The Dash keeps no timer; it rereads /state. */
 export function modeNote(view: StationModePublic | null | undefined, now = Date.now()): string {
   if (!view) return 'mode unknown';
   if (view.runsAs === 'auto') return 'the DJ picks, links and talks on its schedule';
@@ -35,7 +35,7 @@ function autoReturnNote(view: StationModePublic, now: number): string {
       ? ' Going back to Auto now.'
       : ` Back to Auto in ${left} min: queue a track to stay.`;
   }
-  return ` With nothing of yours queued for ${ar.minutes} min, it goes back to Auto.`;
+  return ` With nothing of yours queued or playing for ${ar.minutes} min, it goes back to Auto.`;
 }
 
 /** Who changed it, without the time (the Dash formats that in the station zone). */

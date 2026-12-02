@@ -5,10 +5,13 @@
 //
 // The rules, decided 2026-12-02:
 //   * The clock runs only while the mode runs as Manual (Manual, or Assist
-//     until it exists) AND no DJ track is queued. A DJ with tracks queued is
-//     driving, however long ago their last press. "Queued" is `upcoming`, so
-//     the clock starts the moment the DJ's last track starts airing: the
-//     fallback playlist is on air or next.
+//     until it exists), no DJ track is queued AND no DJ track is on air. A DJ
+//     with tracks queued is driving, however long ago their last press, and a
+//     DJ's track still playing holds the desk however long it is (a 12-minute
+//     mix under a 10-minute setting plays out first). So the clock starts when
+//     the DJ's last track ENDS: the moment the fallback playlist takes over,
+//     seen by the queue's watcher as the track on air changing (decided
+//     2026-12-02).
 //   * A DJ track is one an operator put there (`operator`, a studio push or a
 //     queue block) or a steer opened (`steer`). A listener request is not: a
 //     request line that keeps filling would otherwise hold a desk nobody is at
@@ -17,8 +20,8 @@
 //     the routes); reads never do, so an app that only polls never holds the
 //     desk. A lost connection does nothing by itself: the station cannot tell
 //     a closed app from a DJ who is listening.
-//   * The deadline is the later of "the queue last held no DJ track" and "the
-//     last operator on-air write", plus the configured minutes. It is read off
+//   * The deadline is the later of "the DJ's last track ended" and "the last
+//     operator on-air write", plus the configured minutes. It is read off
 //     the stored minutes every time, so a changed setting moves a running
 //     deadline (and one already past fires at the next tick).
 //   * When it is due, the mode becomes `auto` through station-mode.ts
@@ -36,8 +39,9 @@ import { DEFAULTS } from '../settings/defaults.js';
 import { normalizeAutoReturnMinutes } from '../settings/normalize.js';
 
 export interface AutoReturnClock {
-  /** When the queue last went from holding a DJ track to holding none, while
-   *  the clock could run; null while it holds one or the clock is stopped. */
+  /** When the station last went from holding a DJ track (queued or on air)
+   *  to holding none, while the clock could run; null while it holds one or
+   *  the clock is stopped. */
   emptySince: number | null;
   /** The last operator on-air write, whatever the mode. */
   lastPress: number | null;
@@ -55,9 +59,13 @@ export function isDjTrack(item: { operator?: boolean | null; steer?: unknown }):
   return item.operator === true || !!item.steer;
 }
 
-/** May the clock run at all: the mode runs as Manual and no DJ track waits. */
-export function clockRuns(runsAs: 'auto' | 'manual', upcoming: readonly { operator?: boolean | null; steer?: unknown }[]): boolean {
-  return runsAs === 'manual' && !upcoming.some(isDjTrack);
+type Held = { operator?: boolean | null; steer?: unknown };
+
+/** May the clock run at all: the mode runs as Manual, no DJ track waits, and
+ *  none is on air. `onAir` is the queue's current item, null before the first
+ *  play; a fallback (coast) play is never the DJ's. */
+export function clockRuns(runsAs: 'auto' | 'manual', upcoming: readonly Held[], onAir: Held | null | undefined): boolean {
+  return runsAs === 'manual' && !upcoming.some(isDjTrack) && !(onAir && isDjTrack(onAir));
 }
 
 /** The clock after looking at the station: starts when it may run and has no
@@ -87,7 +95,7 @@ export function due(clock: AutoReturnClock, runs: boolean, minutes: number, now:
 
 /** What the mode object on GET /state and GET /dj/mode carries: the minutes
  *  always (a console states the rule before a switch), the deadline as an ISO
- *  instant only while the clock runs. Station time, never shifted by the
+ *  instant only while the clock really runs. Station time, never shifted by the
  *  listener buffer: this is an operator surface. */
 export function autoReturnView(at: number | null, minutes: number): { minutes: number; at?: string } {
   return at == null ? { minutes } : { minutes, at: new Date(at).toISOString() };

@@ -4430,7 +4430,7 @@ class Queue {
   // lands (stationHoldsPicks) and reports the handover from its own tail.
   onStationModeChanged(next: StationModeView, prev: StationModeView) {
     this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
-      + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued for ${prev.autoReturn.minutes} min)` : '')
+      + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued or on air for ${prev.autoReturn.minutes} min)` : '')
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
       + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
     if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
@@ -4447,7 +4447,7 @@ class Queue {
   // acts on; looking never resets a running clock.
   autoReturnNow(now = Date.now()): { runs: boolean; minutes: number; at: number | null } {
     // aiOnAir(), never stationModeView(): every mode view calls back in here.
-    const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming);
+    const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming, this.current);
     this._autoReturn = autoReturn.observe(this._autoReturn, runs, now);
     const minutes = autoReturn.autoReturnMinutes();
     return { runs, minutes, at: autoReturn.deadline(this._autoReturn, runs, minutes) };

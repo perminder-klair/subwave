@@ -2,8 +2,10 @@
 // What regresses here does so on air, silently:
 //
 //  - The clock runs only while the mode runs as Manual AND no DJ track is
-//    queued. A DJ with a track queued is driving however long ago they last
-//    pressed; a listener request alone does not hold the desk.
+//    queued or on air. A DJ with a track queued is driving however long ago
+//    they last pressed, and a DJ's track still playing holds the desk however
+//    long it is: the clock starts when it ENDS and the fallback takes over. A
+//    listener request alone, queued or on air, does not hold the desk.
 //  - When it runs out the mode goes back to Auto through setStationMode,
 //    persisted, with reason auto-return and no surface.
 //  - Any operator on-air write resets it, refused or not; a read never does.
@@ -66,6 +68,7 @@ beforeEach(async () => {
   rmSync(mode.STATION_MODE_FILE, { force: true });
   mode._reloadStationModeForTests();
   queue.upcoming = [];
+  queue.current = null;
   q._autoReturn = policy.STOPPED_CLOCK;
   await settings.update({ autoReturn: { minutes: 10 } } as never);
 });
@@ -77,12 +80,17 @@ const MIN = 60_000;
 
 // ── the policy, pure ────────────────────────────────────────────────────────
 
-test('the clock runs only in Manual with no DJ track queued', () => {
-  assert.equal(policy.clockRuns('manual', []), true);
-  assert.equal(policy.clockRuns('auto', []), false);
-  assert.equal(policy.clockRuns('manual', [djItem('a')]), false);
-  assert.equal(policy.clockRuns('manual', [{ track: track('s'), steer: 'night drive' }] as any), false, 'a steer is the DJ driving');
-  assert.equal(policy.clockRuns('manual', [requestItem('r')] as any), true, 'a listener request does not hold the desk');
+test('the clock runs only in Manual with no DJ track queued or on air', () => {
+  assert.equal(policy.clockRuns('manual', [], null), true);
+  assert.equal(policy.clockRuns('auto', [], null), false);
+  assert.equal(policy.clockRuns('manual', [djItem('a')], null), false);
+  assert.equal(policy.clockRuns('manual', [{ track: track('s'), steer: 'night drive' }] as any, null), false, 'a steer is the DJ driving');
+  assert.equal(policy.clockRuns('manual', [requestItem('r')] as any, null), true, 'a listener request does not hold the desk');
+  // On air: the DJ's own track holds it; a request or a fallback play does not.
+  assert.equal(policy.clockRuns('manual', [], djItem('on')), false);
+  assert.equal(policy.clockRuns('manual', [], { track: track('s'), steer: 'night drive' } as any), false);
+  assert.equal(policy.clockRuns('manual', [], requestItem('r') as any), true);
+  assert.equal(policy.clockRuns('manual', [], { track: track('f'), source: 'auto' } as any), true);
 });
 
 test('the deadline is the later of emptied and last press, plus the minutes', () => {
@@ -162,7 +170,36 @@ test('a DJ track queued stops the clock; a request alone does not', async () => 
   queue.upcoming = [requestItem('r')] as any;
   const t0 = Date.now();
   const at = Date.parse(queue.autoReturnView(t0).at!);
-  assert.equal(at, t0 + 10 * MIN, 'starts when the last DJ track leaves the queue');
+  assert.equal(at, t0 + 10 * MIN, 'starts once no DJ track is queued or on air');
+});
+
+test('a DJ track longer than the setting plays out first; the clock starts when it ends', async () => {
+  await mode.setStationMode('manual', { reason: 'operator' });
+  // A 12-minute mix on air under a 10-minute setting, nothing queued behind it.
+  queue.current = { ...djItem('mix'), track: { ...track('mix'), duration: 12 * 60 } } as any;
+  const t0 = Date.now();
+  assert.equal(queue.autoReturnView(t0).at, undefined, 'no deadline while the DJ\'s track plays');
+  queue.maybeAutoReturn(t0 + 11 * MIN);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(mode.stationModeView().mode, 'manual', 'eleven minutes in, still the DJ\'s');
+  assert.deepEqual((publicQueueState(queue.snapshot() as any) as any).mode.autoReturn, { minutes: 10 }, '/state carries no deadline');
+
+  // The mix ends and the fallback takes over: the clock starts from that moment.
+  queue.current = { track: track('fallback'), source: 'auto', requestedBy: null } as any;
+  const ended = t0 + 12 * MIN;
+  assert.equal(Date.parse(queue.autoReturnView(ended).at!), ended + 10 * MIN);
+  queue.maybeAutoReturn(ended + 10 * MIN - 1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(mode.stationModeView().mode, 'manual', 'not before ten minutes of fallback');
+  queue.maybeAutoReturn(ended + 10 * MIN);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(mode.stationModeView().reason, 'auto-return');
+});
+
+test('a listener request on air does not hold the desk', async () => {
+  await mode.setStationMode('manual', { reason: 'operator' });
+  queue.current = requestItem('r') as any;
+  assert.ok(queue.autoReturnView().at, 'the clock runs under a request');
 });
 
 test('when it runs out, the station goes back to Auto, persisted, reason auto-return', async () => {

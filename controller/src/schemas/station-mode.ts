@@ -37,7 +37,8 @@ export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 /** Auto-return (S19, broadcast/auto-return-policy.ts). `minutes` is always
  *  there, so a console can state the rule before a switch out of Auto. `at` is
  *  the ISO instant the station goes back to Auto, present only while the clock
- *  runs: the mode runs as Manual and no DJ track is queued. A console counts
+ *  runs: the mode runs as Manual and no DJ track is queued or on air, so from
+ *  the moment the DJ's last track ends. A console counts
  *  down from it and keeps no timer of its own. Station time, not shifted by the
  *  listener buffer. */
 export const stationModeAutoReturnSchema = z.object({
