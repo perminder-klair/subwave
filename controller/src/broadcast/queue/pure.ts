@@ -673,6 +673,69 @@ export function requestWaitClause(input: {
     : ` There's a fair bit queued ahead of it — about ${wait} away.`;
 }
 
+// The running-order clock's seam rule: how the start of INCOMING relates to
+// the end of the playable span before it (`outgoingEndSec`, seconds from now).
+// A track's start is the moment its fade in begins, which is what the watcher
+// later stamps as its startedAt (now-playing.json comes from `music_meta`, the
+// pre-cross capture, so it flips as `cross` starts pulling the track in).
+//
+// What the mixer does at each seam:
+//   * an ordinary seam, a show-change cut (#1574) and a pair blend overlap by
+//     the OUTGOING track's own cross stamp, which governs its exit (radio.liq
+//     CROSS STAMPS), else the station crossfade. A show cut is a plain fade on
+//     that same stamp; the cut itself is already in the outgoing's cue out;
+//   * a bed or a pause-and-talk silence REPLACES the seam: it is fed over the
+//     outgoing's exit and the incoming fades in over its tail, and its stored
+//     delay (bedDelaySec, pauseDelaySec) is already net of both overlaps, so
+//     the incoming starts at the outgoing's end plus that delay and nothing
+//     more is taken off;
+//   * a stem-blend clip carries the INCOMING track's own title and id
+//     (subsonic.getClipUri), so the incoming is stamped as started when the
+//     clip fades in: an ordinary overlap on the outgoing's stamp (the clip's
+//     lead). The clip's own length is the incoming's, and `stemClipExtraSec`
+//     adds it to that track's span.
+// Not counted, because the queue cannot see them: a jingle the mixer's rotate
+// or an operator press puts between two songs (a jingle seam is a `sequence`,
+// with no overlap), and a mixer whose crossfade differs from the saved one
+// until /restart-mixer.
+export function seamStartSec(
+  outgoingEndSec: number,
+  outgoing: Pick<QueueItem, 'track'> | null | undefined,
+  incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'>,
+  stationCrossSec: number,
+): number {
+  const hidden = (Number(incoming.bedDelaySec) || 0) + (Number(incoming.pauseDelaySec) || 0);
+  if (incoming.bedded || incoming.pauseDelaySec != null) return outgoingEndSec + hidden;
+  return outgoingEndSec - exitOverlapSec(outgoing, stationCrossSec) + hidden;
+}
+
+// How long OUTGOING's exit overlaps whatever follows it: its own stamp when it
+// carries one, else the station crossfade. Unknown outgoing (an untracked
+// auto.m3u play) carries no stamp, so the mixer uses its crossfade there too.
+export function exitOverlapSec(
+  outgoing: Pick<QueueItem, 'track'> | null | undefined,
+  stationCrossSec: number,
+): number {
+  const own = outgoing?.track?.crossSec;
+  if (typeof own === 'number' && Number.isFinite(own) && own >= 0) return own;
+  return Number.isFinite(stationCrossSec) && stationCrossSec > 0 ? stationCrossSec : 0;
+}
+
+// Seconds a stem-blend clip adds to the span of the track it leads into. The
+// clip fades in over the outgoing's last `lead` seconds (when the incoming is
+// stamped as started) and the incoming's own file fades in over the clip's last
+// `lead`, so the file starts `clipSec - lead` after that stamp. The incoming's
+// cue in already skips what the clip played. 0 without a measured clip length.
+export function stemClipExtraSec(
+  outgoing: Pick<QueueItem, 'track' | 'stemBlend'> | null | undefined,
+  incoming: Pick<QueueItem, 'stemSeam'>,
+): number {
+  const clipSec = Number((outgoing?.stemBlend as { clipSec?: unknown } | null | undefined)?.clipSec);
+  if (!incoming.stemSeam || !Number.isFinite(clipSec) || clipSec <= 0) return 0;
+  const lead = Number(outgoing?.track?.crossSec);
+  return Math.max(0, clipSec - (Number.isFinite(lead) && lead > 0 ? lead : 0));
+}
+
 // Effective start time of an on-air track after excluding idle-pause time
 // (#2403). `startedAt` itself stays the original air timestamp (needed by
 // show-change detection, seam checks, and history), while elapsed clocks and

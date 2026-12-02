@@ -6810,6 +6810,11 @@ export const seamMarkersSchema = z.object({
 export const seamReadSchema = z.object({
   /** When the controller answered. */
   asOf: z.number(),
+  /** What `upcoming[].airsAt` (and /state's) means: 'fade-start' is the
+   *  instant the item's fade in begins, the same instant later stamped as its
+   *  startedAt, with each seam's overlap already taken off. Absent on a
+   *  station from before that, whose airsAt is the previous item's end. */
+  airsAtIs: z.literal('fade-start').optional(),
   /** The saved station crossfade, for a seam with no crossSec of its own. The
    *  mixer reads it at startup, so a change since needs /restart-mixer. */
   crossfadeSec: z.number().optional(),
@@ -6820,7 +6825,7 @@ export const seamReadSchema = z.object({
     startedAt: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
-    /** The forecast start, the same clock as /state's airsAt. */
+    /** The forecast fade-start (see airsAtIs), the same clock as /state's. */
     airsAt: z.number().optional(),
   })),
   /** The latest start stamp of each marker, on the mixer's clock. A marker
