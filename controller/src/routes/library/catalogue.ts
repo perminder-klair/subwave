@@ -82,6 +82,7 @@ function songRow(song: BlockSong) {
       vocalRangesInvalid: false,
       tailVocalRanges: null,
       tailVocalRangesInvalid: false,
+      explicitStatus: db.normaliseExplicitStatus((song as { explicitStatus?: unknown }).explicitStatus),
     }),
     albumId: str(song.albumId),
     artistId: str(song.artistId),
