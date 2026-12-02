@@ -830,6 +830,20 @@ router.post('/dj/auto-link', requireAdmin, (req, res) => {
   res.json({ autoLink: queue.autoLink });
 });
 
+// The admin seam read (getsubwave/desktop#20): what the controller armed for
+// each seam, the markers' start stamps, and the labels and drop reasons in the
+// controller's own words (shape: schemas/transitions.ts seamReadSchema). Its
+// own route rather than admin-only fields on GET /state, which is a public
+// allowlist: none of this may join it. Answered from memory, so a console may
+// read it once a second near a seam.
+router.get('/dj/seam', requireAdmin, (_req, res) => {
+  try {
+    res.json(queue.seamRead());
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
 // Force-end the current track. Admin-only: there is no listener-facing skip.
 // Commits the queued pick first (#1300) so the skip airs what the admin queue
 // shows as next rather than an auto.m3u fill; the response says which happened.
