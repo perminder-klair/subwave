@@ -8,6 +8,7 @@ import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { spokenContext } from '../../../settings.js';
+import { dateDetailFor, type DateDetail } from '../../../broadcast/date-policy.js';
 
 // Narrative angles per call type. One is picked at random and injected into the
 // user prompt as "Tone for this segment:" so consecutive generations don't fall
@@ -141,11 +142,23 @@ export function steerLine(context: any): string {
   return steerClause(activeSteer(Number.isFinite(at) ? at : Date.now())?.prompt).trim();
 }
 
+// The context block's day line: the weekday and the season, plus the day and
+// month for a prompt given the full date (broadcast/date-policy.ts).
+export function englishDateLine(date: any, detail: DateDetail): string {
+  return detail === 'full'
+    ? `Day: ${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel} (${date.season})`
+    : `Day: ${date.dayLabel} (${date.season})`;
+}
+
 export function buildContextLines(
   context: any,
-  { recentTracks, contextFields, steer = false }: {
+  { recentTracks, contextFields, steer = false, date = dateDetailFor(null) }: {
     recentTracks?: any[];
     contextFields?: string | readonly string[] | null;
+    // How much of the date the prompt sees (broadcast/date-policy.ts): the
+    // weekday unless the caller's writer is given the full date. Ask the
+    // policy; never pass 'full' by hand.
+    date?: DateDetail;
     // The operator's steer, opted into by the links and segments a steer leans
     // (a song intro, a segment, banter, a programme feature) and by nothing
     // else. Never a prompt built around a listener's own words, whose output
@@ -165,7 +178,7 @@ export function buildContextLines(
   const steerText = steer ? steerLine(context) : '';
   if (steerText) lines.push(steerText);
   if (on('date') && context?.date) {
-    lines.push(`Day: ${context.date.dayLabel}, ${context.date.dayOfMonth} ${context.date.monthLabel} (${context.date.season})`);
+    lines.push(englishDateLine(context.date, date));
   }
   if (on('clock') && context?.clock) {
     const tags: string[] = [];

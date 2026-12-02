@@ -35,6 +35,7 @@ import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
+import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -415,9 +416,13 @@ export const directorAgent = defineAgent({
 
 // The situation handed to the agent as its single user turn: what is on air plus
 // queue.getDjRecap(), never the track-pick session history.
-export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[] } = {}) {
+// `date` is the situation's date detail (broadcast/date-policy.ts): a prompt
+// written for one skill asks skillDateDetail(cap); the director, offering
+// many, gets the weekday, and a date-subject skill's tool data carries the
+// date instead (segment-tools.ts withSkillDate).
+export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, date }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; date?: DateDetail } = {}) {
   const lines = ['The current moment:'];
-  const ctxLines = buildContextLines(ctx, { contextFields, steer: true });
+  const ctxLines = buildContextLines(ctx, { contextFields, steer: true, date });
   if (ctxLines.length) lines.push(...ctxLines);
   const cur = queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
@@ -445,7 +450,7 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
 
 function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { forced?: boolean; brief?: string | null } = {}) {
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity });
+  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
   if (brief) situation += `\n\n${brief}`;
@@ -558,7 +563,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData,
   }
   lastUnavailable.delete(cap.kind);
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity });
+  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   onBrief(situation);
   const out = await deadlinedSegmentObject({
     system: simpleSystem(speaker, cap, freq, sfxCatalog),
@@ -915,7 +920,7 @@ export async function runCapability(
   // Empty catalogue when SFX are disabled — the agent is never offered effects.
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity })
+  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) })
     + (brief ? `\n\n${brief}` : '');
   const sources = runSources(situation);
 

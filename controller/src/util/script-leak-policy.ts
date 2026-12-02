@@ -170,6 +170,12 @@ for (const entry of LANGUAGES) {
   for (const code of entry.codes) BY_CODE.set(code, entry.scripts);
 }
 
+/** The languages the table knows (names and ISO codes), for modules that need
+ *  the same list (broadcast/date-phrases.ts builds its month names from it). */
+export function knownLanguages(): ReadonlyArray<{ readonly names: readonly string[]; readonly codes: readonly string[] }> {
+  return LANGUAGES;
+}
+
 const CODE = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$/;
 const WORD = /[\p{L}\p{M}'ʻ]+/gu;
 

@@ -53,6 +53,7 @@ export function recentKindFrames(
   const out: string[] = [];
   for (const entry of entries) {
     if (entry?.kind !== kind) continue;
+    if (entry.standIn) continue;  // no words aired to open with (prompt-memory.ts)
     const frame = openerFrame(entry.line ?? entry.message, words);
     const key = frameKey(frame);
     if (!key || seen.has(key)) continue;

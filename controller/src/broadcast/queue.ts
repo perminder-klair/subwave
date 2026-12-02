@@ -960,6 +960,7 @@ class Queue {
     const out: string[] = [];
     for (const entry of prior ? session.priorPromptMemory() : session.promptMemory()) {
       if (!VOICE_KINDS.has(entry.kind)) continue;
+      if (entry.standIn) continue;  // no words aired to open with (prompt-memory.ts)
       const msg = (entry.message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim();
       if (!msg) continue;
       const opener = msg.split(/\s+/).slice(0, 5).join(' ');

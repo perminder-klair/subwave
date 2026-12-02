@@ -30,8 +30,8 @@ const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { decoratePrompt } = await import('../src/llm/internal/prompts/context.js');
 const { generateStationId, generateHourlyTime, STATION_ID_OPENERS_NOTE } = await import('../src/llm/internal/prompts/scripts.js');
-const { setKindOpenersSource, kindOpenersFor, openerFrame } = await import('../src/broadcast/kind-openers.js');
-const { VERBATIM_META } = await import('../src/broadcast/prompt-memory.js');
+const { setKindOpenersSource, kindOpenersFor, openerFrame, recentKindFrames } = await import('../src/broadcast/kind-openers.js');
+const { VERBATIM_META, HOURLY_CHECK_STRIPPED } = await import('../src/broadcast/prompt-memory.js');
 
 const template = settings.get().personas[0];
 const HOST = { ...template, id: 'p_host', name: 'Iris Vale', language: 'Greek' };
@@ -118,6 +118,14 @@ test('a leading delivery cue is not part of the frame, so a cued ident repeating
   ident('Harbour Light Radio, η νύχτα συνεχίζεται.');
   ident('[warmly] Harbour Light Radio, ως το πρωί.');
   assert.deepEqual(queue.getRecentKindOpeners('station-id'), ['Harbour Light Radio,']);
+});
+
+test('a withheld hourly check\'s stand-in line is not a frame', () => {
+  const t = new Date().toISOString();
+  assert.deepEqual(recentKindFrames([
+    { t, kind: 'hourly-check', message: HOURLY_CHECK_STRIPPED, standIn: true },
+    { t, kind: 'hourly-check', message: 'Μεσάνυχτα ακριβώς, καλή νύχτα.' },
+  ], 'hourly-check'), ['Μεσάνυχτα ακριβώς, καλή']);
 });
 
 test('the ident prompt names the recent frames in their own section, with the station-name note', async () => {

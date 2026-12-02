@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
 import { spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
+import { skillWantsFullDate } from '../../../broadcast/date-policy.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
 // `{ error }` degradation. The forced segment path needs it because the AGENT
@@ -58,6 +59,7 @@ export function buildSegmentTools(
         // grounding check exists for. A throwing observer must not turn a
         // usable tool result into a tool error.
         data = repairLegacySkillData(cap, data, input || {});
+        data = withSkillDate(cap, ctx, data);
         try { onResult?.(cap.kind, data); } catch { /* observation is never fatal */ }
         return data;
       },
@@ -65,6 +67,21 @@ export function buildSegmentTools(
   }
 
   return tools;
+}
+
+// The date for a skill whose subject it is (broadcast/date-policy.ts). The
+// director's situation names only the weekday, since it offers every eligible
+// skill at once and anything it writes would otherwise be handed the date; so
+// the date rides on the date-subject skill's own result, and reaches the
+// model only when that skill's tool is called ("on this day" items carry a
+// year, never today's day and month). A result that is not a plain object, an
+// error, or one that already says `today` is left as it is.
+export function withSkillDate(cap: any, ctx: any, data: any): any {
+  if (!skillWantsFullDate(cap)) return data;
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || 'today' in data) return data;
+  const date = ctx?.date;
+  if (!date?.dayLabel || !date?.monthLabel || !date?.dayOfMonth) return data;
+  return { ...data, today: `${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel}` };
 }
 
 // Direct-call variant for the non-agentic segment path (pool mode, where the
