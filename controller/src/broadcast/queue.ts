@@ -80,6 +80,7 @@ import {
   releaseDelayMs,
   resolveTalkPlacement,
   silenceDurationMs,
+  unarmedBreakAtBoundary,
   wantsPauseTalk,
 } from './pause-talk.js';
 import {
@@ -237,6 +238,9 @@ interface PendingVoice {
   t: number;
   /** A show opted this long skill segment into a real silent break. */
   pauseTalk?: boolean;
+  /** Track boundaries this wanted break has held through with no silence armed
+   *  (unarmedBreakAtBoundary). */
+  pauseUnarmedBoundaries?: number;
   /** Set only once the drain has handed its silence item to Liquidsoap. Its
    *  presence means COMMITTED: the mixer holds a real gap that only this clip
    *  can fill, so no other path may air, drop or replace the segment. */
@@ -3484,6 +3488,25 @@ class Queue {
     if (stationIdDaypartDrifted(p.daypart, liveDaypart)) {
       this.dropPendingVoice(`daypart changed from "${p.daypart}" to "${liveDaypart}" before air`);
       return;
+    }
+    // A wanted break with no silence armed (#2440). Breaks are armed only when
+    // the next track is pushed (maybePushPauseTalk), so a segment held after
+    // that track was already sent reaches its start unarmed; airing it here
+    // would put the whole segment ducked over the song's head. Keep the slot
+    // for the next push to arm, and nudge the drain in case a pick is waiting.
+    // Bounded (pause-talk.ts): past it the break is given up out loud and the
+    // clip falls through to ordinary boundary delivery below.
+    if (p.pauseTalk && !p.pauseId) {
+      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries) === 'hold') {
+        p.pauseUnarmedBoundaries = (p.pauseUnarmedBoundaries ?? 0) + 1;
+        this.log('scheduler',
+          `Holding ${p.kind} — its pause-and-talk break has no silence ahead of this track yet; the next pushed track can arm it`);
+        void this.drainToLiquidsoap();
+        return;
+      }
+      p.pauseTalk = false;
+      this.log('scheduler',
+        `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
     }
     // This boundary already speaks. The track's own line is tied to THIS song
     // and can't be moved; the ident is generic, so it keeps its slot and takes
