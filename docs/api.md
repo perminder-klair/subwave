@@ -85,7 +85,9 @@ each one:
   `401` with no Basic challenge when wrong). Once three or fewer tries are left,
   that `401` carries `X-Admin-Attempts-Remaining` (`3` down to `0`, where `0` is
   the try that locked), so the form can warn before the lock. Earlier wrong
-  tries carry no count, and no other route sends it. See
+  tries carry no count. Every route behind the same sign-in gate
+  (`requireAdminUi`) sends it the same way, which is `GET /admin-auth` and the
+  console's `GET /geocode`; no ordinary admin route does. See
   [the login recovery notes](updating.md#the-admin-console-wont-accept-your-login).
 
 A station-gated read takes the password in any of three carriers, tried in that
