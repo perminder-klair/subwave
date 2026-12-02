@@ -5027,7 +5027,7 @@ class Queue {
       ? { endSec: this.remainingSecOnAir(), prev: this.current }
       : { endSec: 0, prev: null, idle: true };
     const { nextStartSec } = this.runningOrder(items, start);
-    return nextStartSec == null ? null : Math.max(0, nextStartSec);
+    return nextStartSec;
   }
 
   // A steer's opening tracks that have not aired, for the dashboard.
@@ -5153,6 +5153,12 @@ class Queue {
   // delay taken off). Its span is its playable length, plus a stem clip it
   // comes in through, less the head that clip already plays while its own cue
   // in is unstamped (queue/pure.ts stemClipExtraSec, pendingStemCueInSec).
+  //
+  // An UNSENT item never starts before now: the mixer does not have it, so
+  // once the track ahead is inside its own exit overlap the seam is already
+  // late and the item starts when it gets there. Its row, and the rows behind
+  // it, are held at 0 rather than published in the past. A SENT item's start
+  // may read a little below 0 for the moment before the watcher stamps it.
   private runningOrder(
     items: readonly QueueItem[],
     start: { endSec: number | null; prev: QueueItem | null; idle?: boolean },
@@ -5160,12 +5166,13 @@ class Queue {
     const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
     let { endSec, prev } = start;
     let idle = !!start.idle;
-    const plainStartSec = (end: number) => (idle ? end : seamStartSec(end, prev, {}, stationCrossSec));
+    const plainStartSec = (end: number) => (idle ? end : Math.max(0, seamStartSec(end, prev, {}, stationCrossSec)));
     const rows = items.map((item) => {
       const durationSec = this.playableSecOf(item);
       let airsInSec: number | null = null;
       if (endSec != null) {
         airsInSec = idle ? endSec + this.ownHiddenDelaySec(item) : seamStartSec(endSec, prev, item, stationCrossSec);
+        if (!item.sent) airsInSec = Math.max(0, airsInSec);
         const startBehind = item.sent ? airsInSec : plainStartSec(endSec);
         endSec = durationSec == null
           ? null
@@ -5750,6 +5757,10 @@ class Queue {
           ? undefined
           : new Date(nowMs + timing[n].airsInSec * 1000).toISOString(),
       })),
+      // What `airsAt` means, for a client that would otherwise take the fade
+      // off itself (schemas/transitions.ts seamReadSchema says the same on
+      // GET /dj/seam). Absent on a station whose airsAt is the previous end.
+      airsAtIs: 'fade-start' as const,
       history: this.history.map(mapItem),
       // One operator-facing answer for the imminent FINALISED seam. Effect
       // flags live on opposite sides of the pair and remain proposals until

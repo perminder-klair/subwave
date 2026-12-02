@@ -120,6 +120,28 @@ test('the public /state projection passes the timing through', async () => {
   const pub = publicQueueState(queue.snapshot()) as { upcoming: Array<{ duration?: number; airsAt?: string }> };
   assert.equal(pub.upcoming[0].duration, 180);
   assert.ok(pub.upcoming[0].airsAt);
+  // A client that reads only /state can tell the fade-start from the old
+  // previous-end meaning without asking the admin seam read.
+  assert.equal((pub as { airsAtIs?: string }).airsAtIs, 'fade-start');
+});
+
+// The on-air track is inside its own exit overlap and the next item has not
+// reached the mixer: it cannot have started, so nothing is forecast in the
+// past, and the row behind it is measured from now, not from the missed seam.
+test('an unsent item inside the on-air overlap is never forecast in the past', async () => {
+  onAir(200, 195);
+  await push('late', 180);
+  await push('behind', 120);
+
+  assert.equal(queue.airForecastSec(queue.upcoming[0]), 0);
+  assert.equal(queue.airForecastSec(queue.upcoming[1]), 180 - CROSS);
+  const [late] = upcomingRows();
+  assert.ok(airsInSec(late.airsAt)! > -1, `published ${late.airsAt}`);
+
+  // Sent, it is on the mixer's timeline: its start is the seam's, already past.
+  queue.upcoming[0].sent = true;
+  const sentStart = queue.airForecastSec(queue.upcoming[0])!;
+  assert.ok(Math.abs(sentStart - (5 - CROSS)) < 1, `sent start ${sentStart}`);
 });
 
 // Three tracks queued behind one on air: row n starts at the sum of the

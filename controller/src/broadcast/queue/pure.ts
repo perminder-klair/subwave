@@ -701,7 +701,11 @@ export function requestWaitClause(input: {
 // or an operator press puts between two songs (a jingle seam is a `sequence`,
 // with no overlap), and a mixer whose crossfade differs from the saved one
 // until /restart-mixer (a pause armed before a crossfade change is judged on
-// the new figure too).
+// the new figure too). And one the queue cannot see YET: an unsent outgoing
+// track carries no cross stamp until its own drain writes one, so the seam
+// behind it is judged on the station crossfade. Every stamp is capped at that
+// figure (music/mix.ts), so a row behind an unsent track reads early by what
+// its stamp turns out to fall short, never late.
 export function seamStartSec(
   outgoingEndSec: number,
   outgoing: Pick<QueueItem, 'track'> | null | undefined,
