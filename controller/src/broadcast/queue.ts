@@ -54,7 +54,8 @@ import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
 import { programmeShowKey } from './resume-show.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
-import type { MixDropReason } from '../schemas/transitions.js';
+import type { MixDropReason, SeamRead } from '../schemas/transitions.js';
+import { buildSeamRead, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
@@ -474,6 +475,10 @@ class Queue {
   tracksUntilLink = pickLinkInterval();
   _transitionsSinceSfx = 999;  // DJ-mode transition-FX spacing counter (see drainToLiquidsoap)
   _lastBed: string | null = null;      // last bed aired — anti-repeat for bed-policy.pickBed
+  // The seam record of the track on air, as written to plays.transition_* when
+  // it started, for the admin seam read (GET /dj/seam). Memory only: after a
+  // restart the read has no label for the seam on air, which it says (absent).
+  _airedSeam: { item: QueueItem; label: string | null } | null = null;
   _lastBedStartedAt = 0;               // bed-playing.json's last-seen startedAt — the edge onBedStarted fires on
   _recentEffects: string[] = [];  // the model's last few transition CHOICES — anti-streak guard + fed back into the pick event turn
   _mixApplied = new WeakSet<QueueItem>(); // items applyMixTransition has reached — their ask is the ledger's, not a pending one
@@ -4254,6 +4259,7 @@ class Queue {
     const prevStartedMs = outgoingPrev?.startedAt ? Date.parse(outgoingPrev.startedAt) : NaN;
     const seam = seamRecordAtPlay(outgoingPrev, this.current, interposedSince(prevStartedMs));
     for (const k of seam.stranded) this.noteDrop(this.current.track, k, 'jingle-seam');
+    this._airedSeam = { item: this.current, label: seam.label };
     const transitionAsk = this.current.track.transitionAsk ?? null;
     const transitionDrops = this.current.track.mixDrops?.length ? this.current.track.mixDrops : null;
 
@@ -5726,6 +5732,27 @@ class Queue {
       autoLink: this.autoLink,
       pickerBusy: this.pickerBusy,
     };
+  }
+
+  // The admin seam read (broadcast/seam-read.ts): what the controller armed for
+  // each seam, from memory. The running-order clock is upcomingTiming(), so its
+  // airsAt can never disagree with GET /state's.
+  seamRead(): SeamRead {
+    const nowMs = Date.now();
+    const s = settings.get();
+    const crossfade = Number(s?.crossfadeDuration);
+    return buildSeamRead({
+      nowMs,
+      current: this.current,
+      currentStartedAtMs: effectiveStartedAtMs(this.current, nowMs),
+      currentSeamLabel: this.current && this._airedSeam?.item === this.current ? this._airedSeam.label : undefined,
+      currentDurationSec: this.current ? this.playableSecOf(this.current) : null,
+      upcoming: this.upcoming,
+      timing: this.upcomingTiming(),
+      crossfadeSec: Number.isFinite(crossfade) && crossfade >= 0 ? crossfade : null,
+      enabledEffects: settings.enabledEffects(s),
+      markers: readSeamMarkers(),
+    });
   }
 
   // Now-playing as Liquidsoap last reported it. Served from the watcher's
