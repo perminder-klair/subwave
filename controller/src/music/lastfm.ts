@@ -4,7 +4,13 @@
 
 import * as subsonic from './subsonic.js';
 import { LASTFM_API, resolveLastfmApiKey } from './lastfm-shared.js';
-import { classifyTopTagsResponse, dropNameEchoes, mergeCrowdTags } from './lastfm-tag-policy.js';
+import {
+  classifyTopTagsResponse,
+  dropNameEchoes,
+  lastfmKeyRefusal,
+  mergeCrowdTags,
+  type LastfmKeyRefusal,
+} from './lastfm-tag-policy.js';
 import type { LastfmPacer } from './lastfm-pacer.js';
 import { nameKey } from './recency.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -58,6 +64,54 @@ export interface TagLookup {
 
 const NOT_ANSWERED: TagLookup = { tags: [], answered: false, rateLimited: false };
 
+// One per pass (or per Retag click), shared by every lookup in it: once Last.fm
+// refuses the key (lastfm-tag-policy.ts), nothing else in the pass asks. Until a
+// first reply has come back, only one request is out, so a refused key costs one
+// request, not one per worker in the pool. Any other first reply opens the gate,
+// an outage included: that stays the pacer's business, at the pool's width.
+// `onRefused` runs once, with the first refusal.
+export interface LastfmKeyGate {
+  readonly refusal: LastfmKeyRefusal | null;
+  // Resolves when a request may go out; false once the key has been refused.
+  admit(): Promise<boolean>;
+  // The reply to an admitted request: its refusal, or null for anything else.
+  settle(refusal: LastfmKeyRefusal | null): void;
+}
+
+export function createLastfmKeyGate(onRefused?: (refusal: LastfmKeyRefusal) => void): LastfmKeyGate {
+  let refusal: LastfmKeyRefusal | null = null;
+  let open = false;
+  let probe: Promise<void> | null = null;
+  let release = () => {};
+  return {
+    get refusal() {
+      return refusal;
+    },
+    async admit() {
+      for (;;) {
+        if (refusal) return false;
+        if (open) return true;
+        if (!probe) {
+          probe = new Promise<void>((resolve) => { release = resolve; });
+          return true;
+        }
+        await probe;
+      }
+    },
+    settle(reply) {
+      if (reply && !refusal) {
+        refusal = reply;
+        onRefused?.(reply);
+      }
+      if (!reply) open = true;
+      if (probe) {
+        probe = null;
+        release();
+      }
+    },
+  };
+}
+
 function parseTopTags(data: any): string[] {
   const raw = data?.toptags?.tag ?? [];
   const arr = Array.isArray(raw) ? raw : [raw];
@@ -77,8 +131,13 @@ async function askTopTags(
   query: Record<string, string>,
   label: string,
   pacer?: LastfmPacer,
+  gate?: LastfmKeyGate,
 ): Promise<TagLookup> {
-  if (pacer && !(await pacer.turn())) return NOT_ANSWERED;
+  if (gate && !(await gate.admit())) return NOT_ANSWERED;
+  if (pacer && !(await pacer.turn())) {
+    gate?.settle(null);
+    return NOT_ANSWERED;
+  }
 
   const params = new URLSearchParams({
     method,
@@ -89,6 +148,7 @@ async function askTopTags(
   });
 
   let lookup = NOT_ANSWERED;
+  let refusal: LastfmKeyRefusal | null = null;
   try {
     const r = await fetchWithTimeout(`${LASTFM_API}?${params.toString()}`, {
       method: 'GET',
@@ -100,8 +160,10 @@ async function askTopTags(
     // JSON is a failure in its own right, so it throws to the catch below.
     const data = r.ok ? await r.json() : await r.json().catch(() => null);
     const verdict = classifyTopTagsResponse(r.status, data);
-    // An unknown track is a normal miss, and a library has thousands of them.
-    if (!r.ok && (verdict !== 'miss' || method === 'artist.getTopTags')) {
+    if (verdict === 'key-refused') refusal = lastfmKeyRefusal(data);
+    // An unknown track is a normal miss, and a library has thousands of them. A
+    // refused key is the gate's to report, once for the pass.
+    if (!r.ok && !(refusal && gate) && (verdict !== 'miss' || method === 'artist.getTopTags')) {
       console.warn(`[lastfm] ${method} → ${r.status} for "${label}"`);
     }
     if (verdict === 'answer') lookup = { tags: parseTopTags(data), answered: true, rateLimited: false };
@@ -111,7 +173,9 @@ async function askTopTags(
     console.warn(`[lastfm] ${method} failed for "${label}": ${err?.message || err}`);
   }
 
-  if (pacer) {
+  gate?.settle(refusal);
+  // The gate has stopped the pass, so the pacer has nothing to hold back.
+  if (pacer && !refusal) {
     if (lookup.answered) pacer.answered();
     else pacer.failed(lookup.rateLimited);
     if (lookup.rateLimited) console.warn('[lastfm] rate limited — backing off');
@@ -119,9 +183,14 @@ async function askTopTags(
   return lookup;
 }
 
-async function lookupArtistTopTags(artist: string, count: number, pacer?: LastfmPacer): Promise<TagLookup> {
+async function lookupArtistTopTags(
+  artist: string,
+  count: number,
+  pacer?: LastfmPacer,
+  gate?: LastfmKeyGate,
+): Promise<TagLookup> {
   if (!resolveKey() || !artist || !artist.trim()) return NOT_ANSWERED;
-  const lookup = await askTopTags('artist.getTopTags', { artist }, artist, pacer);
+  const lookup = await askTopTags('artist.getTopTags', { artist }, artist, pacer, gate);
   return { ...lookup, tags: lookup.tags.slice(0, count) };
 }
 
@@ -129,9 +198,9 @@ async function lookupArtistTopTags(artist: string, count: number, pacer?: Lastfm
 // (default 10). [] on no key, no coverage, or any failure.
 export async function getArtistTopTags(
   artist: string,
-  opts: { count?: number } = {},
+  opts: { count?: number; gate?: LastfmKeyGate } = {},
 ): Promise<string[]> {
-  return (await lookupArtistTopTags(artist, opts.count ?? 10)).tags;
+  return (await lookupArtistTopTags(artist, opts.count ?? 10, undefined, opts.gate)).tags;
 }
 
 // Crowd tags for one song, on the same terms, less any tag that only repeats the
@@ -140,10 +209,12 @@ export async function getArtistTopTags(
 export async function getTrackTopTags(
   artist: string,
   title: string,
-  opts: { count?: number; pacer?: LastfmPacer } = {},
+  opts: { count?: number; pacer?: LastfmPacer; gate?: LastfmKeyGate } = {},
 ): Promise<TagLookup> {
   if (!resolveKey() || !artist || !artist.trim() || !title || !title.trim()) return NOT_ANSWERED;
-  const lookup = await askTopTags('track.getTopTags', { artist, track: title }, `${artist} - ${title}`, opts.pacer);
+  const lookup = await askTopTags(
+    'track.getTopTags', { artist, track: title }, `${artist} - ${title}`, opts.pacer, opts.gate,
+  );
   return { ...lookup, tags: dropNameEchoes(lookup.tags, { artist, title }).slice(0, opts.count ?? 10) };
 }
 
@@ -151,15 +222,16 @@ export async function getTrackTopTags(
 // else Navidrome's getArtistInfo2 (empty on vanilla). [] on any miss/failure.
 // The single chokepoint for the bulk tagger and the retag route, so the two
 // cannot drift on which source they use (#532). getMergedTags is its opt-in
-// track-level twin.
+// track-level twin. A `gate` is the caller's pass (LastfmKeyGate); the keyless
+// Navidrome path never reaches Last.fm with our key, so it never needs one.
 export async function getArtistTags(
   artist: string,
-  opts: { count?: number } = {},
+  opts: { count?: number; gate?: LastfmKeyGate } = {},
 ): Promise<string[]> {
   const count = opts.count ?? 10;
   if (!artist || !artist.trim()) return [];
   if (hasLastfmKey()) {
-    return getArtistTopTags(artist, { count });
+    return getArtistTopTags(artist, { count, gate: opts.gate });
   }
   try {
     const matches = await subsonic.searchArtists(artist, { artistCount: 1 });
@@ -179,17 +251,18 @@ export interface TagSource {
   artist(artist: string, count: number): Promise<TagLookup>;
 }
 
-const directTagSource: TagSource = {
-  track: (artist, title, count) => getTrackTopTags(artist, title, { count }),
-  artist: (artist, count) => lookupArtistTopTags(artist, count),
-};
+const directTagSource = (gate?: LastfmKeyGate): TagSource => ({
+  track: (artist, title, count) => getTrackTopTags(artist, title, { count, gate }),
+  artist: (artist, count) => lookupArtistTopTags(artist, count, undefined, gate),
+});
 
 // A pass's view of Last.fm: every request through the pacer, one call per
 // normalised artist and per normalised artist + title. The memo holds the
 // in-flight promise so a pool shares it, as phaseEnrich's artist memo does, but
 // lets go of a failure: left in place, one blip on an artist would cost all that
-// artist's rows their stamp for the rest of the pass.
-export function pacedTagSource(pacer: LastfmPacer): TagSource {
+// artist's rows their stamp for the rest of the pass. The pass's key gate, when
+// it has one, is shared with its artist lookups.
+export function pacedTagSource(pacer: LastfmPacer, gate?: LastfmKeyGate): TagSource {
   const memo = new Map<string, Promise<TagLookup>>();
   const once = (key: string, ask: () => Promise<TagLookup>): Promise<TagLookup> => {
     let held = memo.get(key);
@@ -204,9 +277,9 @@ export function pacedTagSource(pacer: LastfmPacer): TagSource {
   };
   return {
     track: (artist, title, count) =>
-      once(`t\0${nameKey(artist)}\0${nameKey(title)}`, () => getTrackTopTags(artist, title, { count, pacer })),
+      once(`t\0${nameKey(artist)}\0${nameKey(title)}`, () => getTrackTopTags(artist, title, { count, pacer, gate })),
     artist: (artist, count) =>
-      once(`a\0${nameKey(artist)}`, () => lookupArtistTopTags(artist, count, pacer)),
+      once(`a\0${nameKey(artist)}`, () => lookupArtistTopTags(artist, count, pacer, gate)),
   };
 }
 
@@ -224,10 +297,10 @@ export interface MergedTags {
 export async function getMergedTags(
   artist: string,
   title: string,
-  opts: { count?: number; source?: TagSource } = {},
+  opts: { count?: number; source?: TagSource; gate?: LastfmKeyGate } = {},
 ): Promise<MergedTags> {
   const count = opts.count ?? 10;
-  const source = opts.source ?? directTagSource;
+  const source = opts.source ?? directTagSource(opts.gate);
   const track = await source.track(artist, title, count);
   const fill = await source.artist(artist, count);
   return {
