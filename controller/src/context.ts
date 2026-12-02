@@ -8,6 +8,7 @@ import { buildOutlook, conditionForCode, describeCode, outlookEvents, OUTLOOK_HO
 import * as session from './broadcast/session.js';
 import { getListenerCount } from './broadcast/listeners.js';
 import { zonedParts, zonedISODate, clockDisplay, spokenHourPhrase, spokenTimePhrases, spokenDaypartPhrase } from './time.js';
+import { daylightAt, type Daylight } from './util/daylight-policy.js';
 import { nextShowChangeMs } from './broadcast/show-boundary.js';
 import { festivalActiveOn } from './schemas/settings.js';
 
@@ -87,6 +88,14 @@ let weatherInFlight: { promise: Promise<any>; configKey: string } | null = null;
 // until a controller restart.
 function weatherConfig() {
   return getSettings().weather || config.weather;
+}
+
+// Whether it is dark at the station at `date`, from the sun's position at the
+// configured coordinates (util/daylight-policy.ts). null when they can't place
+// the station.
+export function clockDaylight(date: Date): Daylight | null {
+  const weather = weatherConfig();
+  return daylightAt(date, weather?.lat, weather?.lng);
 }
 
 function weatherConfigKey(weather: ReturnType<typeof weatherConfig>) {
@@ -483,12 +492,17 @@ export async function getFullContext(at?: Date, { ignoreTakeover = false }: { ig
   const date = getDateContext(now);
   const clock = getClockContext(now);
 
-  // Open-Meteo reports whether the sun is up at the station right now; ride it
-  // on the clock so the DJ stops describing dusk/daylight after dark (issue:
-  // "night is starting to claim its place" / "shadows lengthen" said two hours
-  // past sunset). Only set when known — a failed weather fetch leaves it unset
-  // and the model falls back to inferring from the wall-clock time.
-  if (typeof weather?.isDay === 'boolean') (clock as any).isDark = !weather.isDay;
+  // Whether it is dark rides on the clock so the DJ stops describing
+  // dusk/daylight after dark (issue: "night is starting to claim its place" /
+  // "shadows lengthen" said two hours past sunset). Only set when the weather
+  // is known, as before — a station without weather keeps letting the model
+  // infer from the wall-clock time. The answer comes from the sun's position
+  // at `now`, not the cached `is_day`, which flips only at sunrise and lagged
+  // up to 45 minutes behind it (#2433); `is_day` is the fallback when the
+  // coordinates can't place the station.
+  if (typeof weather?.isDay === 'boolean') {
+    Object.assign(clock, clockDaylight(now) ?? { isDark: !weather.isDay });
+  }
 
   // A scheduled show for this hour, if any. Its mood wins everything below —
   // an empty hour leaves the station running autonomously.

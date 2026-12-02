@@ -168,7 +168,9 @@ export function buildContextLines(
   }
   if (on('clock') && context?.clock) {
     const tags: string[] = [];
-    if (context.clock.isDark) tags.push('after dark');
+    // "before dawn" in the small hours ahead of first light, else "after dark"
+    // (util/daylight-policy.ts); a clock without the word is an older reading.
+    if (context.clock.isDark) tags.push(context.clock.darkness === 'before dawn' ? 'before dawn' : 'after dark');
     if (context.clock.isWeekend) tags.push('weekend');
     if (context.clock.isLateNight) tags.push('late night');
     // No 'commute hour' tag: stapling it to every spoken segment (alongside the
