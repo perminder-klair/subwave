@@ -762,6 +762,10 @@ export interface FilteredRow {
   loudnessLufs?: number | null;
   paceMean?: number | null;
   instrumental?: boolean | null;
+  // The file's own advisory tag: 'explicit', 'clean', or null for no tag, which
+  // is not "clean" (music/explicit-policy.ts). Always written: a row that
+  // carries the key is judged on it, and this one knows its own column.
+  explicitStatus: db.ExplicitStatus | null;
 }
 
 // One admin Library row from a library record: what Browse lists, and what the
@@ -772,7 +776,8 @@ export type AdminRowSource = Pick<db.TrackRecord,
   'id' | 'title' | 'artist' | 'album' | 'year' | 'originalYear' | 'originalYearSource'
   | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'durationSec' | 'moods'
   | 'energy' | 'source' | 'taggedAt' | 'bpm' | 'musicalKey' | 'loudnessLufs' | 'pace'
-  | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'>;
+  | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'
+  | 'explicitStatus'>;
 
 export function adminRow(r: AdminRowSource): FilteredRow {
   return {
@@ -797,6 +802,7 @@ export function adminRow(r: AdminRowSource): FilteredRow {
     loudnessLufs: r.loudnessLufs,
     paceMean: paceMeanOf(r.pace),
     instrumental: isInstrumental(r),
+    explicitStatus: r.explicitStatus ?? null,
   };
 }
 
@@ -809,4 +815,12 @@ export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRo
     ...(res.reindexing !== undefined && { reindexing: res.reindexing }),
     rows: res.rows.map(adminRow),
   };
+}
+
+// Where the tempos fall among the tracks a browse filter names (library-db
+// bpmHistogram), for the range control's histogram. Null before the index is
+// open: no counts is not the same answer as every count at zero.
+export function bpmHistogram(opts: FilterOpts = {}): Record<string, number> | null {
+  if (!loaded) return null;
+  return db.bpmHistogram(opts);
 }

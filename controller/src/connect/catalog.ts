@@ -582,9 +582,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
     id: 'library',
     label: 'Library',
     blurb:
-      'Admin-gated reads of the library by album and by artist, for a client ' +
-      'that shows its own Albums and Artists views. Ids are the music ' +
-      "server's, so a row here feeds /dj/queue-block and /cover/:id directly.",
+      'Admin-gated reads of the library: tagged tracks, and the library by album ' +
+      'and by artist, for a client that shows its own Tracks, Albums and Artists ' +
+      "views. Ids are the music server's, so a row here feeds /dj/queue-track, " +
+      '/dj/queue-block and /cover/:id directly.',
     endpoints: [
       {
         method: 'GET',
@@ -705,6 +706,64 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
           }],
           total: 27,
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/browse',
+        summary: 'List and search tagged tracks',
+        description:
+          'One page of the tagged library, filtered and searched. `q` is the ' +
+          'Library query language (`live`, `artist:="ABBA"`, `genre:jazz ' +
+          'year:[1960 TO 1969]`, `bpm:[110 TO 140]`); text that is not a valid ' +
+          'query is searched as plain text and `queryError` says why. Each row ' +
+          'carries its tags and analysis, `explicitStatus` (`explicit`, `clean`, or ' +
+          'null when the file has no advisory tag, which is not "clean"), ' +
+          '`likeCount` (every like, all airings; 0 when none), `likedByOperator`, ' +
+          'and `blockedBy` when the never-play list holds it. `stats` counts the ' +
+          'whole tagged library, except `stats.byBpm`, sent only with `byBpm=1`: ' +
+          'the tempos of the tracks this request\'s filters and search find, with ' +
+          'the search\'s own `bpm:` term left out, so a histogram behind a BPM ' +
+          'range shows what the range would narrow. It counts per 3-BPM step ' +
+          '(`"60"` is 60 up to 63, on to `"177"`), with `<60`, `180+` and `unknown` ' +
+          '(no measured tempo) beside them; every key is always present.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Search text or a Library query', example: 'genre:electronic bpm:[110 TO 140]' },
+          { name: 'moods', description: 'Any of these moods, comma-separated', example: 'night,hypnotic' },
+          { name: 'energy', description: '`low`, `medium` or `high`', example: 'medium' },
+          { name: 'genre', description: 'A genre, exactly as the library spells it', example: 'Electronic' },
+          { name: 'vocal', description: '`vocal` or `instrumental`', example: 'instrumental' },
+          { name: 'yearFrom', description: 'Earliest era year', example: 2010 },
+          { name: 'yearTo', description: 'Latest era year', example: 2019 },
+          { name: 'sort', description: '`artist` (default), `title`, `year`, `taggedAt`, `bpm`, `loudness` or `pace`', example: 'artist' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+          { name: 'byBpm', description: '`1` to add `stats.byBpm`, the tempo counts for a BPM histogram', example: 1 },
+        ],
+        responseExample: {
+          total: 27,
+          rows: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            explicitStatus: null, blockedBy: null, likeCount: 3, likedByOperator: true,
+          }],
+          queryError: null,
+          readsAs: 'genre electronic (or a kind of electronic) · bpm 110–140',
+          searched: 'genre:electronic bpm:[110 TO 140]',
+          reindexing: false,
+          moodVocab: ['calm', 'hypnotic', 'night'],
+          stats: {
+            total: 4210,
+            byMood: { night: 912, hypnotic: 301 },
+            byEnergy: { low: 1400, medium: 1900, high: 910 },
+            byGenre: { Electronic: 640 },
+            byBpm: { '60': 0, '63': 1, '120': 9, '123': 11, '126': 4, '177': 0, '<60': 0, '180+': 1, unknown: 2 },
+            updatedAt: '2026-11-29T10:00:00.000Z',
+          },
         },
       },
     ],
