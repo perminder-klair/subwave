@@ -1,0 +1,146 @@
+// The station mode (subwave-pro#25, shape in schemas/station-mode.ts): the one
+// place the controller decides whether the AI may act on air by itself.
+//
+// `aiOnAir()` is that decision. Two gates read it and nothing else should:
+//   * queue.pickGateClosed(), the one gate every empty-slot pick path asks, so
+//     no auto-pick, no deadline pick, and no pick cycle (which carries the
+//     link cadence, the session roll and the show handoff);
+//   * voice-policy.autoVoiceAllowed(), the one gate for autonomous talk: the
+//     talk tick's rows, the segment director, skills on their cron, programme
+//     beats, links and request intros.
+// Manual operator actions never ask either (the existing rule), and jingles,
+// the coast and listener requests are outside both: jingles keep rotating, the
+// fallback playlist still plays when the queue runs dry, and a matched request
+// still queues itself until the request inbox (S5, subwave-pro#99) lands.
+//
+// Why its own state file rather than a settings field: it carries a change
+// record (when, why, from where) a console reads for its "the mode changed
+// without you" banner, it is switched by an on-air route a token with the
+// `air` scope will be allowed to call (S6), never by the admin settings write,
+// and a backup restore must not flip a live station into Manual or out of it.
+//
+// Absent or unreadable file: Auto, with no change record, so a station that
+// never sets the mode behaves exactly as before.
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { STATE_DIR } from '../config.js';
+import {
+  STATION_MODES, STATION_MODE_REASONS, STATION_MODE_VIA,
+  type StationMode, type StationModeReason, type StationModeVia, type StationModeView,
+} from '../schemas/station-mode.js';
+import { writeFileAtomic } from '../util/atomic-file.js';
+
+export const STATION_MODE_FILE = join(STATE_DIR, 'station-mode.json');
+
+/** Until Assist exists (subwave-pro#103), `assist` runs as Manual. */
+export const ASSIST_AVAILABLE = false;
+
+interface ModeRecord {
+  mode: StationMode;
+  changedAt?: string;
+  reason?: StationModeReason;
+  via?: StationModeVia;
+}
+
+const DEFAULT_RECORD: ModeRecord = { mode: 'auto' };
+
+let _record: ModeRecord | null = null;
+let _writes: Promise<unknown> = Promise.resolve();
+const listeners = new Set<(next: StationModeView, prev: StationModeView) => void>();
+
+const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined =>
+  typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined;
+
+/** Lenient read of the file's contents: an unknown mode is no record at all
+ *  (Auto), and an unknown reason or surface is dropped rather than guessed. */
+export function parseModeRecord(raw: string): ModeRecord {
+  let m: Record<string, unknown>;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return DEFAULT_RECORD;
+  }
+  const mode = oneOf(STATION_MODES, m?.mode);
+  if (!mode) return DEFAULT_RECORD;
+  const at = typeof m.changedAt === 'string' && Number.isFinite(Date.parse(m.changedAt)) ? m.changedAt : undefined;
+  return {
+    mode,
+    changedAt: at,
+    reason: oneOf(STATION_MODE_REASONS, m.reason),
+    via: oneOf(STATION_MODE_VIA, m.via),
+  };
+}
+
+function record(): ModeRecord {
+  if (_record) return _record;
+  try {
+    _record = parseModeRecord(readFileSync(STATION_MODE_FILE, 'utf8'));
+  } catch {
+    _record = DEFAULT_RECORD; // never set: Auto, as the station always was
+  }
+  return _record;
+}
+
+/** What the mode does on air: Assist answers as Manual until it exists. */
+export function runsAs(mode: StationMode): 'auto' | 'manual' {
+  if (mode === 'auto') return 'auto';
+  if (mode === 'assist' && ASSIST_AVAILABLE) return 'auto';
+  return 'manual';
+}
+
+/** May the AI act on air by itself: pick, link, talk on its schedule? */
+export function aiOnAir(): boolean {
+  return runsAs(record().mode) === 'auto';
+}
+
+export function stationModeView(): StationModeView {
+  const r = record();
+  return {
+    mode: r.mode,
+    runsAs: runsAs(r.mode),
+    assistAvailable: ASSIST_AVAILABLE,
+    ...(r.changedAt ? { changedAt: r.changedAt } : {}),
+    ...(r.reason ? { reason: r.reason } : {}),
+    ...(r.via ? { via: r.via } : {}),
+  };
+}
+
+/** Called after every change that took effect, with the views either side. */
+export function onStationModeChange(fn: (next: StationModeView, prev: StationModeView) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/**
+ * Set the mode. Setting the mode it already has changes nothing and stamps
+ * nothing, so a console's banner never fires for a change that did not happen.
+ * Persisted before it takes effect: a failed write throws and leaves the
+ * station in the mode it was in. Writes are serialised, so two switches land
+ * in the order they were asked and the file always matches memory.
+ */
+export function setStationMode(
+  mode: StationMode,
+  how: { reason: StationModeReason; via?: StationModeVia },
+  now = new Date(),
+): Promise<{ changed: boolean; view: StationModeView }> {
+  const run = _writes.then(async () => {
+    const prev = stationModeView();
+    if (record().mode === mode) return { changed: false, view: prev };
+    const next: ModeRecord = { mode, changedAt: now.toISOString(), reason: how.reason, ...(how.via ? { via: how.via } : {}) };
+    await writeFileAtomic(STATION_MODE_FILE, JSON.stringify(next, null, 2) + '\n');
+    _record = next;
+    const view = stationModeView();
+    for (const fn of listeners) {
+      try { fn(view, prev); } catch { /* a listener's failure is its own */ }
+    }
+    return { changed: true, view };
+  });
+  _writes = run.catch(() => {});
+  return run;
+}
+
+/** Tests only: forget the cached record so the next read goes to disk. */
+export function _reloadStationModeForTests(): void {
+  _record = null;
+}

@@ -15,6 +15,7 @@ import {
   deleteUserTheme,
 } from '../../themes.js';
 import { fetchWithTimeout } from '../../util/fetch-timeout.js';
+import { stationModeView } from '../../broadcast/station-mode.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
@@ -58,10 +59,14 @@ router.post('/stream-start', requireAdmin, async (req, res) => {
   }
 });
 
+// The auto-pick switch is a switch WITHIN Auto (broadcast/station-mode.ts):
+// in Manual it is stored and reported off, so the answer is what acts on air.
 router.post('/auto-pick', requireAdmin, express.json(), (req, res) => {
   if (typeof req.body?.on === 'boolean') queue.setAutoPick(req.body.on);
-  queue.log('scheduler', `auto-pick ${queue.autoPick ? 'enabled' : 'disabled'}`);
-  res.json({ autoPick: queue.autoPick });
+  const mode = stationModeView();
+  queue.log('scheduler', `auto-pick ${queue.autoPick ? 'enabled' : 'disabled'}`
+    + (mode.runsAs === 'auto' ? '' : ` (the station is in ${mode.mode === 'assist' ? 'Assist, which runs as Manual' : 'Manual'}: nothing picks by itself)`));
+  res.json({ autoPick: queue.effectiveAutoPick(), mode });
 });
 
 // Re-scans ${STATE_DIR}/themes/ so a hand-dropped JSON is picked up without a

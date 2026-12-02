@@ -26,6 +26,10 @@ const PUBLIC_QUEUE_KEYS = [
   'nextTransition',
   'autoPick',
   'autoLink',
+  // The station mode (Auto / Assist / Manual) and its change record: when, why
+  // and from which surface (web admin or API). No person's name rides it: once
+  // tokens name operators (S6), a name belongs on an admin read, not here.
+  'mode',
   'pickerBusy',
 ] as const;
 

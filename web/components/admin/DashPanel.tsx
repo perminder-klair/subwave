@@ -66,6 +66,7 @@ import { deleteBlockEntry, reconcileBlockCaches } from './library/block-actions'
 import type { BlockEntry, BlockType } from './library/types';
 import { deadlineFallbacks, djLatencyMs, failedCallsNote } from './dash/latency-gauge';
 import { BoothTurnText, SegmentButton, SortableTh, ToggleRow, classTone } from './dash/bits';
+import { MODE_OPTIONS, modeChangedBy, modeNote } from './dash/mode';
 import type {
   ActResponse,
   ConnectionsState,
@@ -831,18 +832,42 @@ export default function DashPanel() {
 
           <Card title="Broadcast">
             <div className="grid gap-2.5">
+              {q.mode && (
+                <div className="grid gap-1.5 border-b border-dashed border-separator-strong pb-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[12px] font-bold">Mode</div>
+                    {/* Filled from the station's answer, never on press: the
+                        poll after the write moves it. */}
+                    <Seg
+                      aria-label="Station mode"
+                      value={q.mode.mode}
+                      options={MODE_OPTIONS}
+                      onChange={next => {
+                        if (busy || next === q.mode?.mode) return;
+                        void act('mode', '/dj/mode', { mode: next }, `${next} mode`);
+                      }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-muted">
+                    {modeNote(q.mode)}
+                    {q.mode.changedAt && (
+                      <> · {modeChangedBy(q.mode)} at {fmtClockMinute(q.mode.changedAt, tz, locale)}</>
+                    )}
+                  </div>
+                </div>
+              )}
               <ToggleRow
                 label="Auto-pick"
-                desc="picks next track when queue runs dry"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'picks next track when queue runs dry'}
                 on={!!q.autoPick}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick')}
               />
               <ToggleRow
                 label="Auto-link"
-                desc="DJ talks between auto-played tracks"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'DJ talks between auto-played tracks'}
                 on={!!q.autoLink}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link')}
               />
               <div className="flex items-center justify-between border-t border-dashed border-separator-strong pt-2">

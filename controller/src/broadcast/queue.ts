@@ -191,6 +191,8 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
+import { aiOnAir, onStationModeChange, stationModeView } from './station-mode.js';
+import type { StationModeView } from '../schemas/station-mode.js';
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -4381,6 +4383,9 @@ class Queue {
   // tier is not here: the cycle still runs under it (session roll, programme,
   // handoff) and only its pick stands down, so runPickCycle reports that one.
   pickGateClosed(): HandoverReason | null {
+    // The station mode is the outer gate (broadcast/station-mode.ts): in
+    // Manual, and Assist until it exists, nothing picks by itself.
+    if (!aiOnAir()) return 'manual-mode';
     if (!this.autoPick) return 'auto-pick-off';
     return djCallsAllowed() ? null : 'listeners';
   }
@@ -4399,6 +4404,31 @@ class Queue {
   setAutoPick(on: boolean) {
     this.autoPick = on;
     if (!on && this.upcoming.length === 0 && !this.pickerBusy) this.handOverToCoast('auto-pick-off');
+  }
+
+  // The two operator switches as they act on air: each is a switch WITHIN Auto,
+  // so in Manual (and Assist until it exists) both read off whatever the
+  // in-memory switch holds. In Auto they are the switches, byte for byte.
+  effectiveAutoPick(): boolean {
+    return aiOnAir() && this.autoPick;
+  }
+
+  effectiveAutoLink(): boolean {
+    return aiOnAir() && this.autoLink;
+  }
+
+  // The station left Auto (or came back). Leaving it with nothing queued and
+  // no pick in flight makes the track on air the last the queue will play, so
+  // the coast takes over at its end with no boundary before it, exactly as
+  // switching auto-pick off does (#1992). A pick in flight reports it from its
+  // own tail through pickGateClosed.
+  onStationModeChanged(next: StationModeView, prev: StationModeView) {
+    this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
+      + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
+      + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
+    if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
+      this.handOverToCoast('manual-mode');
+    }
   }
 
   async runArmedBoundaryHandoff({
@@ -5728,8 +5758,12 @@ class Queue {
       // making the dashboard reverse-engineer mixer precedence/lifecycle.
       nextTransition: nextTransitionLabel(this.current, this.upcoming[0]),
       djLog: this.djLog.slice(0, 50),
-      autoPick: this.autoPick,
-      autoLink: this.autoLink,
+      // As they act on air (effectiveAutoPick): off in Manual whatever the
+      // switch holds, and exactly the switch in Auto.
+      autoPick: this.effectiveAutoPick(),
+      autoLink: this.effectiveAutoLink(),
+      // Who drives the air, and when and why that last changed (station-mode.ts).
+      mode: stationModeView(),
       pickerBusy: this.pickerBusy,
     };
   }
@@ -5804,6 +5838,10 @@ settings.onCacheChange(() => {
 onJingleRotateOwnerChange(owner => {
   if (owner === 'controller') queue.resetRotateJingleCount();
 });
+
+// The station mode's side effects on the queue live on the queue; the mode
+// module stays free of a queue import.
+onStationModeChange((next, prev) => queue.onStationModeChanged(next, prev));
 
 // The station-ID and hourly prompts read their kind's recent frames through
 // broadcast/kind-openers.ts, which never imports the queue.
