@@ -204,6 +204,13 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
   };
 }
 
+// The records for a page of ids, in the order asked, less what a pick may not
+// be offered (servable): the Library's Mixes list suggests what to air next,
+// so the never-play list and a walk's hold bind it as they bind a pick.
+export function servableByIds(ids: readonly string[]): db.TrackRecord[] {
+  return loaded ? servable(db.getTracksByIds(ids)) : [];
+}
+
 // Back-compat shim collapsing the DB's split write surfaces (metadata + tags).
 export function set(songId: string, data: any) {
   db.upsertTrackMeta(songId, {

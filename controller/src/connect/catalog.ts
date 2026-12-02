@@ -582,10 +582,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
     id: 'library',
     label: 'Library',
     blurb:
-      'Admin-gated reads of the library: tagged tracks, and the library by album ' +
-      'and by artist, for a client that shows its own Tracks, Albums and Artists ' +
-      "views. Ids are the music server's, so a row here feeds /dj/queue-track, " +
-      '/dj/queue-block and /cover/:id directly.',
+      'Admin-gated reads of the library: tagged tracks, the library by album ' +
+      'and by artist, and what mixes after a track, for a client that shows its ' +
+      "own Library views. Ids are the music server's, so a row here feeds " +
+      '/dj/queue-track, /dj/queue-block and /cover/:id directly.',
     endpoints: [
       {
         method: 'GET',
@@ -764,6 +764,53 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             byBpm: { '60': 0, '63': 1, '120': 9, '123': 11, '126': 4, '177': 0, '<60': 0, '180+': 1, unknown: 2 },
             updatedAt: '2026-11-29T10:00:00.000Z',
           },
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/mixes',
+        summary: 'What mixes after a track',
+        description:
+          'The library ranked by how well each track plays after `after`, best ' +
+          'first, on the tempo and key score the DJ\'s own picks and crossfades ' +
+          'use. `fit` runs 5 (tempo within 3 % and the same key) to 1, and ' +
+          '`closeEnough` says whether it is 3 or better: a list with no such row ' +
+          'has nothing close enough, so a client reads the flag rather than ' +
+          'copying the line. `deltaBpm` is ' +
+          'the tempo difference as the track plays, and `factor` what its tempo ' +
+          'was multiplied by to get there: 2 is a half-time track, 0.5 a ' +
+          'double-time one. `keySteps` counts steps on the Camelot wheel, and ' +
+          '`why` says both in words. `against` is what the rows were ranked ' +
+          'against: the target\'s tempo and the key it ends in. Each row is a ' +
+          'Library row. Only tracks with a related tempo are listed, and never ' +
+          'the target, a never-play track or the station archive. When the ' +
+          'target has no measured tempo or key, `analysed` is false, `missing` ' +
+          'names which, and `rows` is empty. 404 for a track the library does ' +
+          'not hold.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'after', required: true, description: 'Id of the track to mix out of', example: 'a1b2c3' },
+          { name: 'limit', description: 'Rows to answer (1–200, default 40)', example: 40 },
+        ],
+        responseExample: {
+          target: {
+            id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 468, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true, explicitStatus: null, blockedBy: null,
+          },
+          analysed: true,
+          missing: [],
+          against: { bpm: 122, key: '8A' },
+          rows: [{
+            id: 'd4e5f6', title: 'Kerala', artist: 'Bonobo', album: 'Migration', year: 2017,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 238, moods: ['hypnotic', 'bright'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 124,
+            musicalKey: '9A', loudnessLufs: -8.7, paceMean: 0.66, instrumental: true, explicitStatus: null, blockedBy: null,
+            fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
+          }],
         },
       },
     ],
