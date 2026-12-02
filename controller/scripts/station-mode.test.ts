@@ -10,7 +10,12 @@
 //  - Assist is stored as asked and runs as Manual, and says so.
 //  - Setting the mode it already has stamps nothing, so a console's "the mode
 //    changed without you" banner never fires for a change that did not happen.
-//  - The route is admin only, and records which surface switched it.
+//  - The route is admin only, and records which surface switched it. That
+//    record stays on the admin read: the public /state carries the mode alone.
+//  - A pick the AI was still choosing when the station left Auto never reaches
+//    the queue; an operator's own pick does.
+//  - Outside Auto a write to the auto-pick or auto-link switch is refused and
+//    the stored switch is untouched, so it comes back as the operator left it.
 //
 // Run: `npm test -- station-mode`.
 import assert from 'node:assert/strict';
@@ -34,7 +39,9 @@ const { shouldFire } = await import('../src/broadcast/dj-gate.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { publicQueueState } = await import('../src/util/public-feed.js');
 const { stationModeViewSchema } = await import('../src/schemas/station-mode.js');
+const { enqueuePick } = await import('../src/broadcast/dj-agent/enqueue.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
+const { router: stationRouter } = await import('../src/routes/settings/station.js');
 
 await settings.load();
 
@@ -45,6 +52,7 @@ q.drainToLiquidsoap = async () => {};
 const app = express();
 app.use(express.json());
 app.use(djRouter);
+app.use(stationRouter);
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -119,7 +127,9 @@ test('Manual survives a restart and closes both gates, whatever the switches say
   const snap = publicQueueState(queue.snapshot() as any) as any;
   assert.equal(snap.autoPick, false);
   assert.equal(snap.autoLink, false);
-  assert.deepEqual(stationModeViewSchema.parse(snap.mode), view);
+  // The public feed says what the station is doing, never when, why or from
+  // where it last changed: that is operator activity.
+  assert.deepEqual(snap.mode, { mode: 'manual', runsAs: 'manual', assistAvailable: false });
 
   // Back to Auto: the switches act again, as they were.
   await mode.setStationMode('auto', { reason: 'operator' });
@@ -186,7 +196,7 @@ test('GET/POST /dj/mode: admin only, validated, and it names the surface', async
     body: JSON.stringify({ mode: 'manual' }),
   });
   assert.equal(web.status, 200);
-  const body = await web.json();
+  const body = await web.json() as any;
   assert.equal(body.changed, true);
   assert.equal(body.mode, 'manual');
   assert.equal(body.via, 'web-admin');
@@ -195,19 +205,70 @@ test('GET/POST /dj/mode: admin only, validated, and it names the surface', async
   const api = await fetch(`${base}/dj/mode`, {
     method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }),
   });
-  assert.equal((await api.json()).via, 'api');
+  assert.equal((await api.json() as any).via, 'api');
 
   const read = await fetch(`${base}/dj/mode`, { headers: auth });
   assert.deepEqual(stationModeViewSchema.parse(await read.json()), mode.stationModeView());
 });
 
-test('POST /dj/auto-link answers what acts on air', async () => {
-  await mode.setStationMode('manual', { reason: 'operator' });
-  const res = await fetch(`${base}/dj/auto-link`, {
-    method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ on: true }),
+test('a pick still being chosen when the station leaves Auto never reaches the queue', async () => {
+  const pushed: unknown[] = [];
+  const lines: string[] = [];
+  const held = Object.create(queue, {
+    push: { value: async (item: unknown) => { pushed.push(item); return 0; } },
+    log: { value: (_kind: string, text: string) => { lines.push(text); } },
   });
-  const body = await res.json();
-  assert.equal(queue.autoLink, true, 'the switch is stored');
-  assert.equal(body.autoLink, false, 'and reported off while in Manual');
-  assert.equal(body.mode.mode, 'manual');
+  const song = { id: 'mode-1', title: 'Late Pick', artist: 'The Model', duration: 200 };
+
+  await mode.setStationMode('manual', { reason: 'operator' });
+  assert.equal(queue.stationHoldsPicks(), true);
+  assert.equal(await enqueuePick(held, song, 'a pick', 'agent'), -1);
+  assert.equal(pushed.length, 0, 'withdrawn before push()');
+  assert.match(lines.join('\n'), /Late Pick.*the station left Auto/);
+
+  // An operator's own pick (a steer's opening track) is not the AI acting by itself.
+  assert.equal(await enqueuePick(held, song, 'steer opening list', 'steer', null, null, {}, { byOperator: true }), 0);
+  assert.equal(pushed.length, 1);
+
+  // Auto-pick off is not the station mode: a pick in flight lands as it always did.
+  await mode.setStationMode('auto', { reason: 'operator' });
+  queue.autoPick = false;
+  assert.equal(queue.stationHoldsPicks(), false);
+  assert.equal(await enqueuePick(held, song, 'a pick', 'agent'), 0);
+});
+
+test('outside Auto a write to either switch is refused and the stored switch keeps', async () => {
+  const post = async (path: string, body: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() as any };
+  };
+  queue.autoPick = false;
+  queue.autoLink = false;
+  await mode.setStationMode('manual', { reason: 'operator' });
+
+  // What an older client sends: it reads "off" and asks for the opposite.
+  const pick = await post('/auto-pick', { on: true });
+  assert.equal(pick.status, 409);
+  assert.match(pick.body.error, /in Manual.*auto-pick/);
+  assert.equal(pick.body.autoPick, false);
+  assert.equal(pick.body.mode.mode, 'manual');
+  assert.equal(queue.autoPick, false, 'the stored switch is untouched');
+
+  const link = await post('/dj/auto-link', { on: true });
+  assert.equal(link.status, 409);
+  assert.match(link.body.error, /in Manual.*auto-link/);
+  assert.equal(queue.autoLink, false, 'the stored switch is untouched');
+
+  // No `on` is a read, in any mode.
+  assert.equal((await post('/auto-pick', {})).status, 200);
+
+  // Back in Auto both switches are as the operator left them, and writable.
+  await mode.setStationMode('auto', { reason: 'operator' });
+  assert.equal((queue.snapshot() as any).autoPick, false);
+  const on = await post('/dj/auto-link', { on: true });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.autoLink, true);
+  assert.equal(queue.autoLink, true);
 });

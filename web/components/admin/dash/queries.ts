@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride, Steer } from '../../../lib/schemas.generated';
+import type { ScheduleOverride, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -27,6 +27,9 @@ export const dashKeys = {
   // and the preview it invalidates alongside is stale the moment one lands.
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
   steer: () => ['dash', 'steer'] as const,
+  // Keyed by the mode the public /state reports, so the change record is read
+  // again whenever the mode moves, whoever moved it, and never polled.
+  mode: (mode: StationMode) => ['dash', 'mode', mode] as const,
   navidrome: () => ['dash', 'banner', 'navidrome'] as const,
   musicStarved: () => ['dash', 'banner', 'music-starved'] as const,
   // Keyed by the track the request names (?id=): the format of one file never
@@ -200,6 +203,12 @@ export interface SteerData {
   queued: (SteerTrack & { sent: boolean })[];
   /** The token budget tier, so the card can say what a steer is worth now. */
   budgetMode: 'normal' | 'soft' | 'hard';
+}
+
+/** The station mode with its change record (when, why, from which surface),
+ *  which only the admin read carries; the public /state has the mode alone. */
+export async function fetchStationMode(fetcher: AdminFetch, signal: AbortSignal): Promise<StationModeView> {
+  return adminJson<StationModeView>(fetcher, '/dj/mode', undefined, signal);
 }
 
 export async function fetchSteer(fetcher: AdminFetch, signal: AbortSignal): Promise<SteerData> {

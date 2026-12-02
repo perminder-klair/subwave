@@ -191,7 +191,7 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
-import { aiOnAir, onStationModeChange, stationModeView } from './station-mode.js';
+import { aiOnAir, onStationModeChange, stationModePublic } from './station-mode.js';
 import type { StationModeView } from '../schemas/station-mode.js';
 
 const NOW_PLAYING_POLL_MS = 1500;
@@ -4390,6 +4390,16 @@ class Queue {
     return djCallsAllowed() ? null : 'listeners';
   }
 
+  // Is the station mode what holds the AI's own picks? The pick paths ask this
+  // once more as a pick lands (dj-agent/enqueue.ts enqueuePick), so nothing the
+  // AI chose reaches the queue after a switch out of Auto, and a steer started
+  // meanwhile says nothing will follow its opening tracks (routes/steer.ts).
+  // Only the station mode withdraws a pick: one in flight when auto-pick goes
+  // off, or when the last listener leaves, still lands as it always did.
+  stationHoldsPicks(): boolean {
+    return this.pickGateClosed() === 'manual-mode';
+  }
+
   // Picking has stopped with nothing queued, so the coast takes over when the
   // track on air ends. Reports it once per stretch: the edge fires only if a
   // queued track started since the last report (#1975, #1992).
@@ -4420,8 +4430,8 @@ class Queue {
   // The station left Auto (or came back). Leaving it with nothing queued and
   // no pick in flight makes the track on air the last the queue will play, so
   // the coast takes over at its end with no boundary before it, exactly as
-  // switching auto-pick off does (#1992). A pick in flight reports it from its
-  // own tail through pickGateClosed.
+  // switching auto-pick off does (#1992). A pick in flight is withdrawn as it
+  // lands (stationHoldsPicks) and reports the handover from its own tail.
   onStationModeChanged(next: StationModeView, prev: StationModeView) {
     this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
@@ -5762,8 +5772,9 @@ class Queue {
       // switch holds, and exactly the switch in Auto.
       autoPick: this.effectiveAutoPick(),
       autoLink: this.effectiveAutoLink(),
-      // Who drives the air, and when and why that last changed (station-mode.ts).
-      mode: stationModeView(),
+      // Who drives the air (station-mode.ts). This snapshot is the public
+      // GET /state, so the change record stays on the admin GET /dj/mode.
+      mode: stationModePublic(),
       pickerBusy: this.pickerBusy,
     };
   }

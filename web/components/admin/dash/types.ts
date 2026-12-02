@@ -1,7 +1,7 @@
 import { clientLabel, type ListenerConnection } from '../../../lib/clientLabel';
 import type { FileFormat } from '../../../lib/fileFormat';
 import type { SessionTurn } from '../../../lib/types';
-import type { StationModeView } from '../../../lib/schemas.generated';
+import type { StationModePublic } from '../../../lib/schemas.generated';
 import type {
   NowPlayingTrack,
   StationContext,
@@ -54,8 +54,9 @@ export interface QueueState {
   nextTransition?: string | null;
   autoPick?: boolean;
   autoLink?: boolean;
-  /** The station mode and its change record; absent on an older controller. */
-  mode?: StationModeView;
+  /** The station mode, without its change record (GET /dj/mode has that);
+   *  absent on an older controller. */
+  mode?: StationModePublic;
   pickerBusy?: boolean;
 }
 

@@ -3,10 +3,17 @@
 // never invents a change record the station did not send.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MODE_OPTIONS, modeChangedBy, modeNote } from './mode';
+import { modeChangedBy, modeNote, modeOptions } from './mode';
 
 test('the three modes, in order', () => {
-  assert.deepEqual(MODE_OPTIONS.map(o => o.id), ['auto', 'assist', 'manual']);
+  assert.deepEqual(modeOptions(null).map(o => o.id), ['auto', 'assist', 'manual']);
+});
+
+test('Assist is called missing only while the station says it is', () => {
+  const assist = (assistAvailable: boolean) =>
+    modeOptions({ mode: 'auto', runsAs: 'auto', assistAvailable }).find(o => o.id === 'assist')?.title;
+  assert.match(assist(false) ?? '', /runs as Manual/);
+  assert.equal(assist(true), undefined);
 });
 
 test('Assist says it runs as Manual', () => {

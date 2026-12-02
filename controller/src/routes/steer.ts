@@ -151,6 +151,11 @@ async function steerFromBody(body: SteerBody): Promise<{ steer: Steer; windowMin
     // so below three tracks nothing holds a repeat back.
     if (pool.ids.size < 3 && body.until !== 'once') warnings.push('fewer than 3 tracks: it will loop freely');
   }
+  // A steer's picks after its opening tracks are the DJ's own, which only Auto
+  // makes. The opening tracks are the operator's and queue in any mode.
+  if (body.until !== 'once' && queue.stationHoldsPicks()) {
+    warnings.push('the station is not in Auto: nothing is picked after the opening tracks until it is');
+  }
   const startedAt = Date.now();
   const resolved = body.until === 'schedule-change' ? resolveTakeoverWindowNow(startedAt) : null;
   // A single track is never stored; its window only has to be a valid one.
@@ -200,8 +205,8 @@ async function queueOpening(picks: any[], key: string, body: SteerBody, { introd
   for (const [i, song] of playable.entries()) {
     const pos = i === 0 && intro?.link
       ? await enqueuePick(queue, song, 'steer opening list', 'steer', intro.link, previous, {},
-        { introPersona: intro.introPersona, hostSpeech: intro.hostSpeech, steerKey: key, introByOperator: true })
-      : await enqueuePick(queue, song, 'steer opening list', 'steer', null, null, {}, { steerKey: key });
+        { introPersona: intro.introPersona, hostSpeech: intro.hostSpeech, steerKey: key, introByOperator: true, byOperator: true })
+      : await enqueuePick(queue, song, 'steer opening list', 'steer', null, null, {}, { steerKey: key, byOperator: true });
     if (pos >= 0) tracks.push(brief(song));
     else skipped++;
   }

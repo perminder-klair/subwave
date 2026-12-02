@@ -161,7 +161,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 **Product behaviour**
 - The station keeps making sound: the token cap, a muted voice and an LLM outage never stop the music.
 - Manual operator triggers are exempt from every automatic gate (frequency, budget, voice switch, clock switch).
-- **The station mode is the outer gate on the AI acting by itself** (`broadcast/station-mode.ts` `aiOnAir()`, read only by `queue.pickGateClosed()` and `voice-policy.autoVoiceAllowed()`). Manual, and Assist until it exists, closes both whatever auto-pick, auto-link and the voice switch hold; absent state is Auto. It is its own state file, switched by `POST /dj/mode`, never a settings field (`broadcast.md`).
+- **The station mode is the outer gate on the AI acting by itself** (`broadcast/station-mode.ts` `aiOnAir()`, decided on only by `queue.pickGateClosed()` and `voice-policy.autoVoiceAllowed()`). Manual, and Assist until it exists, closes both whatever auto-pick, auto-link and the voice switch hold, withdraws a pick still being chosen as it lands (`queue.stationHoldsPicks()`), and refuses a write to either switch; absent state is Auto. It is its own state file, switched by `POST /dj/mode`, never a settings field, and its change record stays off the public `GET /state` (`broadcast.md`).
 - An operator block (`POST /dj/queue-block`) reuses `queue.push()` and its existing opt-outs, with no new bypass; the never-play list still applies.
 - `requestedBy` says which exemptions a track gets, not who is waiting. Count waiting listeners as `queue.pendingListenerRequests()` plus the requests still resolving in `routes/request.ts`, which hold no queue slot yet.
 - Gate before generation, never at `speak()`.

@@ -1,21 +1,24 @@
 // The station mode (subwave-pro#25, shape in schemas/station-mode.ts): the one
 // place the controller decides whether the AI may act on air by itself.
 //
-// `aiOnAir()` is that decision. Two gates read it and nothing else should:
+// `aiOnAir()` is that decision. Two gates decide by it and nothing else should:
 //   * queue.pickGateClosed(), the one gate every empty-slot pick path asks, so
 //     no auto-pick, no deadline pick, and no pick cycle (which carries the
 //     link cadence, the session roll and the show handoff);
 //   * voice-policy.autoVoiceAllowed(), the one gate for autonomous talk: the
 //     talk tick's rows, the segment director, skills on their cron, programme
 //     beats, links and request intros.
+// The queue also reads it to report the auto-pick and auto-link switches as
+// they act on air (queue.effectiveAutoPick), which decides nothing.
 // Manual operator actions never ask either (the existing rule), and jingles,
 // the coast and listener requests are outside both: jingles keep rotating, the
 // fallback playlist still plays when the queue runs dry, and a matched request
 // still queues itself until the request inbox (S5, subwave-pro#99) lands.
 //
 // Why its own state file rather than a settings field: it carries a change
-// record (when, why, from where) a console reads for its "the mode changed
-// without you" banner, it is switched by an on-air route a token with the
+// record (when, why, from where) a console reads from GET /dj/mode for its
+// "the mode changed without you" banner (the public GET /state carries the
+// mode without that record), it is switched by an on-air route a token with the
 // `air` scope will be allowed to call (S6), never by the admin settings write,
 // and a backup restore must not flip a live station into Manual or out of it.
 //
@@ -27,7 +30,7 @@ import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import {
   STATION_MODES, STATION_MODE_REASONS, STATION_MODE_VIA,
-  type StationMode, type StationModeReason, type StationModeVia, type StationModeView,
+  type StationMode, type StationModePublic, type StationModeReason, type StationModeVia, type StationModeView,
 } from '../schemas/station-mode.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 
@@ -106,6 +109,18 @@ export function stationModeView(): StationModeView {
   };
 }
 
+/** The mode for the public GET /state: no change record (operator activity). */
+export function stationModePublic(): StationModePublic {
+  const r = record();
+  return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE };
+}
+
+/** Why a write to a switch within Auto (auto-pick, auto-link) was refused. */
+export function switchHeldMessage(name: string, view: StationModeView): string {
+  const where = view.mode === 'assist' ? 'Assist, which runs as Manual' : 'Manual';
+  return `the station is in ${where}: ${name} is a switch within Auto, and is kept as it was until the station is back in Auto`;
+}
+
 /** Called after every change that took effect, with the views either side. */
 export function onStationModeChange(fn: (next: StationModeView, prev: StationModeView) => void): () => void {
   listeners.add(fn);
@@ -132,7 +147,10 @@ export function setStationMode(
     _record = next;
     const view = stationModeView();
     for (const fn of listeners) {
-      try { fn(view, prev); } catch { /* a listener's failure is its own */ }
+      // A listener's failure is its own: the mode is already saved and live.
+      try { fn(view, prev); } catch (err) {
+        console.error(`[station-mode] a change listener failed: ${(err as Error).message}`);
+      }
     }
     return { changed: true, view };
   });

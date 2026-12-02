@@ -1,16 +1,20 @@
 // The station mode on the Dash (subwave-pro#25): the three choices and the
 // line under them. The controller decides what each mode does
 // (broadcast/station-mode.ts) and reports it on GET /state; this only words it.
-import type { StationModeView } from '../../../lib/schemas.generated';
+// Who changed it and when comes from the admin read, GET /dj/mode.
+import type { StationModePublic, StationModeView } from '../../../lib/schemas.generated';
 
-export const MODE_OPTIONS = [
-  { id: 'auto', label: 'Auto', title: 'The DJ picks the music, writes the links and talks on its schedule' },
-  { id: 'assist', label: 'Assist', title: 'Not on this station yet: runs as Manual' },
-  { id: 'manual', label: 'Manual', title: 'You pick every track and trigger every word' },
-];
+/** The three choices. Assist says it is missing only while the station says so. */
+export function modeOptions(view: StationModePublic | null | undefined): { id: string; label: string; title?: string }[] {
+  return [
+    { id: 'auto', label: 'Auto', title: 'The DJ picks the music, writes the links and talks on its schedule' },
+    { id: 'assist', label: 'Assist', title: view?.assistAvailable ? undefined : 'Not on this station yet: runs as Manual' },
+    { id: 'manual', label: 'Manual', title: 'You pick every track and trigger every word' },
+  ];
+}
 
 /** What the mode does on air, in one line. Assist says it runs as Manual. */
-export function modeNote(view: StationModeView | null | undefined): string {
+export function modeNote(view: StationModePublic | null | undefined): string {
   if (!view) return 'mode unknown';
   if (view.runsAs === 'auto') return 'the DJ picks, links and talks on its schedule';
   const lead = view.mode === 'assist' ? 'Assist is not on this station yet, so it runs as Manual: ' : '';

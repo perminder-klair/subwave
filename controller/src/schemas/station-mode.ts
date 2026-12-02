@@ -33,7 +33,7 @@ export const stationModeBodySchema = z.object({
 });
 export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 
-/** The mode as GET/POST /dj/mode and GET /state report it. `changedAt`,
+/** The mode as GET/POST /dj/mode report it, to an operator. `changedAt`,
  *  `reason` and `via` are absent on a station whose mode was never set, which
  *  runs in Auto as it always did. */
 export const stationModeViewSchema = z.object({
@@ -46,3 +46,13 @@ export const stationModeViewSchema = z.object({
   via: z.enum(STATION_MODE_VIA).optional(),
 });
 export type StationModeView = z.infer<typeof stationModeViewSchema>;
+
+/** The mode as the public GET /state reports it: what the station is doing,
+ *  without the change record. When, why and from which surface it last changed
+ *  is operator activity, and stays on the admin read. */
+export const stationModePublicSchema = stationModeViewSchema.pick({
+  mode: true,
+  runsAs: true,
+  assistAvailable: true,
+});
+export type StationModePublic = z.infer<typeof stationModePublicSchema>;

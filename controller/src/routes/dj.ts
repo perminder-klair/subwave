@@ -27,7 +27,7 @@ import {
   skillCreateBodySchema,
 } from '../schemas/skill-server.js';
 import { validateBody } from '../middleware/validate.js';
-import { setStationMode, stationModeView } from '../broadcast/station-mode.js';
+import { setStationMode, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
 import { stationModeBodySchema, type StationModeBody } from '../schemas/station-mode.js';
 import { firstMessage } from '../util/zod-error.js';
 import { writeSkillFile, msToCooldownStr, resetBuiltinSkill } from '../skills/scaffold.js';
@@ -826,11 +826,18 @@ router.post('/dj/refresh-playlist', requireAdmin, async (req, res) => {
 });
 
 // Toggle between-track DJ links (mirrors POST /auto-pick).
-// Like /auto-pick, a switch within Auto: reported off in Manual.
+// Like /auto-pick, a switch within Auto: outside it, reported off and a write
+// refused with the stored switch untouched (routes/settings/station.ts).
 router.post('/dj/auto-link', requireAdmin, (req, res) => {
-  if (typeof req.body?.on === 'boolean') queue.autoLink = req.body.on;
+  const mode = stationModeView();
+  if (typeof req.body?.on === 'boolean') {
+    if (mode.runsAs !== 'auto') {
+      return res.status(409).json({ error: switchHeldMessage('auto-link', mode), autoLink: false, mode });
+    }
+    queue.autoLink = req.body.on;
+  }
   queue.log('scheduler', `auto-link ${queue.autoLink ? 'enabled' : 'disabled'}`);
-  res.json({ autoLink: queue.effectiveAutoLink(), mode: stationModeView() });
+  res.json({ autoLink: queue.effectiveAutoLink(), mode });
 });
 
 // The station mode (subwave-pro#25, broadcast/station-mode.ts). Its own on-air

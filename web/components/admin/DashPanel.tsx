@@ -66,7 +66,7 @@ import { deleteBlockEntry, reconcileBlockCaches } from './library/block-actions'
 import type { BlockEntry, BlockType } from './library/types';
 import { deadlineFallbacks, djLatencyMs, failedCallsNote } from './dash/latency-gauge';
 import { BoothTurnText, SegmentButton, SortableTh, ToggleRow, classTone } from './dash/bits';
-import { MODE_OPTIONS, modeChangedBy, modeNote } from './dash/mode';
+import { modeChangedBy, modeNote, modeOptions } from './dash/mode';
 import type {
   ActResponse,
   ConnectionsState,
@@ -96,6 +96,7 @@ import {
   fetchHealthStats,
   fetchNowPlayingFile,
   fetchRequests,
+  fetchStationMode,
   fetchSteer,
   fetchSuggestions,
   removeQueuedRow,
@@ -169,6 +170,14 @@ export default function DashPanel() {
   });
 
   const status = statusQuery.data ?? null;
+  // The public /state carries the mode alone. Who changed it and when is on
+  // the admin read, fetched again whenever the mode moves (the key holds it).
+  const liveMode = status?.queue?.mode?.mode;
+  const modeQuery = useAdminQuery({
+    key: dashKeys.mode(liveMode ?? 'auto'), adminFetch, enabled: ready && !!liveMode, staleTime: 0,
+    request: fetchStationMode,
+  });
+  const modeRecord = modeQuery.data?.mode === liveMode ? modeQuery.data : null;
   const err = statusQuery.error ? errorMessage(statusQuery.error) : null;
   const conns = connectionsQuery.data ?? null;
   const proxyHint = trustedProxyHint(conns?.trustedProxies);
@@ -841,7 +850,7 @@ export default function DashPanel() {
                     <Seg
                       aria-label="Station mode"
                       value={q.mode.mode}
-                      options={MODE_OPTIONS}
+                      options={modeOptions(q.mode)}
                       onChange={next => {
                         if (busy || next === q.mode?.mode) return;
                         void act('mode', '/dj/mode', { mode: next }, `${next} mode`);
@@ -850,8 +859,8 @@ export default function DashPanel() {
                   </div>
                   <div className="text-[10px] text-muted">
                     {modeNote(q.mode)}
-                    {q.mode.changedAt && (
-                      <> · {modeChangedBy(q.mode)} at {fmtClockMinute(q.mode.changedAt, tz, locale)}</>
+                    {modeRecord?.changedAt && (
+                      <> · {modeChangedBy(modeRecord)} at {fmtClockMinute(modeRecord.changedAt, tz, locale)}</>
                     )}
                   </div>
                 </div>
