@@ -244,11 +244,18 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   return ctxLines.join('\n');
 }
 
+// The station name is required in every ident, so a frame built on it is the
+// one most likely to repeat: the note keeps the name and moves the opening.
+export const STATION_ID_OPENERS_NOTE = '(The station name still belongs in the line; just do not open on the same words again.)';
+
 export async function generateStationId({ recap = null, context = null, recentOpeners = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   return djText({
     system: djSystem(speaker),
-    prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), { kind: 'station_id', recap, recentOpeners }),
+    prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), {
+      kind: 'station_id', recap, recentOpeners,
+      kindOpeners: { of: 'station-id', label: 'station IDs', note: STATION_ID_OPENERS_NOTE },
+    }),
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateStationId',
     speaker,
@@ -564,7 +571,7 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   }
   return djText({
     system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE,
-    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners }),
+    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
     temperature: 0.9, topP: 0.95, repeatPenalty: 1.15, seed: randomSeed(),
     kind: 'generateHourlyTime',
     speaker: persona || settings.getEffectivePersona(),

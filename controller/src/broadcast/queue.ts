@@ -44,6 +44,7 @@ import * as beds from './beds.js';
 import * as bedPolicy from './bed-policy.js';
 import * as jingleShowSync from './jingle-show-sync.js';
 import { allowedForShow } from './show-allowlist.js';
+import { recentKindFrames, setKindOpenersSource } from './kind-openers.js';
 import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
@@ -969,6 +970,14 @@ class Queue {
       if (out.length >= n) break;
     }
     return out;
+  }
+
+  // Up to six distinct openings (frames) of ONE kind ('station-id',
+  // 'hourly-check'), from the same session prompt memory as the list above,
+  // however much other speech aired in between (broadcast/kind-openers.ts).
+  // Newest first.
+  getRecentKindOpeners(kind: string, { n }: { n?: number } = {}): string[] {
+    return recentKindFrames(session.promptMemory(), kind, { n });
   }
 
   // Return the most recent link that aired, or null. Dropped compositions never affect
@@ -5745,3 +5754,7 @@ settings.onCacheChange(() => {
 onJingleRotateOwnerChange(owner => {
   if (owner === 'controller') queue.resetRotateJingleCount();
 });
+
+// The station-ID and hourly prompts read their kind's recent frames through
+// broadcast/kind-openers.ts, which never imports the queue.
+setKindOpenersSource((kind) => queue.getRecentKindOpeners(kind));

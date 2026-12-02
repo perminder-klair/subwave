@@ -993,7 +993,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             </div>
             <div className="field-hint">
               Optional. Reissues and compilations carry the reissue&rsquo;s year, so
-              era-bounded shows ask MusicBrainz for each song&rsquo;s original year.
+              era-bounded shows ask MusicBrainz (or a mirror set in{' '}
+              <code>MUSICBRAINZ_URL</code>) for each song&rsquo;s original year.
               With a token, Discogs is asked when MusicBrainz has none. Create one
               under Discogs &rarr; Settings &rarr; Developers (free). Stored in{' '}
               <code>state/secrets.env</code>. Tracks already marked &ldquo;not
