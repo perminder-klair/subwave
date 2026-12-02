@@ -22,11 +22,18 @@
 // What a pick may not be offered is not listed: a never-play track, a row a
 // walk is holding (library.servableByIds), the station archive, and the
 // target itself.
+//
+// One row per recording (music/recording-dedupe.ts): a second copy of a song
+// on another album (its "Bonus Track Version") is left out, and so is another
+// copy of the target. The rows are offered in rank order, so the better-ranked
+// copy stays; a tied pair lists the plain edition. Copies are left out as the
+// page fills, so a page still holds `limit` rows when the library has them.
 
 import * as db from './library-db.js';
 import * as library from './library.js';
 import * as blocklist from './blocklist.js';
 import * as subsonic from './subsonic.js';
+import { RecordingSet } from './recording-dedupe.js';
 import { byFit, isCloseEnough, mixMissing, mixScorer, outgoingKey, tempoInReach, tempoWindows, whyOf, type Fit, type MixScore } from './mix-fit.js';
 
 export const MIXES_DEFAULT_LIMIT = 40;
@@ -84,7 +91,10 @@ export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT)
   }
 
   const want = Math.min(Math.max(limit, 1), MIXES_MAX_LIMIT);
-  const rows: MixRow[] = [];
+  const scoreOf = new Map<string, MixScore>();
+  const kept = new RecordingSet<MixRow>((a, b) => byFit(scoreOf.get(a.id) as MixScore, scoreOf.get(b.id) as MixScore) === 0);
+  kept.claim(target);
+  const rows = kept.rows;
   let read = 0;
   for (const fit of [5, 4, 3, 2, 1] as const) {
     const ranked = (buckets.get(fit) ?? []).sort((a, b) => byFit(a.score, b.score) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -96,7 +106,8 @@ export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT)
       for (const rec of library.servableByIds(page.map(p => p.id))) {
         if (subsonic.isStationArchive(rec)) continue;
         const s = scores.get(rec.id) as MixScore;
-        rows.push({
+        scoreOf.set(rec.id, s);
+        kept.offer({
           ...library.adminRow(rec),
           blockedBy: null,
           fit: s.fit,

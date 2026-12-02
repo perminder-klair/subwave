@@ -9,10 +9,15 @@
 // (block-queue.orderAlbumTracks): the page shows the order the block airs in.
 // When the music server cannot answer, the mirror's rows are listed by title
 // with both numbers null.
+//
+// Every track row carries likeCount and likedByOperator, stamped by
+// likes.annotate in the route as Browse does: recordRow and songRow build on
+// library.adminRow, which pick paths share (music.md, #2465).
 import express from 'express';
 import { requireAdmin } from '../../middleware/auth.js';
 import * as library from '../../music/library.js';
 import * as blocklist from '../../music/blocklist.js';
+import * as likes from '../../broadcast/likes.js';
 import * as db from '../../music/library-db.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as catalogue from '../../music/library-catalogue.js';
@@ -135,9 +140,10 @@ router.get('/library/albums/:id', requireAdmin, async (req, res) => {
         .map(rec => ({ ...recordRow(rec), discNumber: null, trackNumber: null }));
     }
 
+    await likes.load();
     res.json({
       album,
-      tracks,
+      tracks: likes.annotate(tracks),
       genres: catalogue.topValues(tracks.map(t => t.genres)),
       moods: catalogue.topValues(tracks.map(t => t.moods)),
     });
@@ -166,10 +172,11 @@ router.get('/library/artists/:id', requireAdmin, async (req, res) => {
     const limit = Math.min(Math.max(parseIntSafe(req.query?.limit, ARTIST_TRACKS_PAGE), 1), ARTIST_TRACKS_PAGE);
     const offset = Math.max(parseIntSafe(req.query?.offset, 0), 0);
     const ids = catalogue.artistTrackIds(cat, id);
+    await likes.load();
     res.json({
       artist,
       albums: cat.artistAlbums.get(id) ?? [],
-      tracks: db.getTracksByIds(ids.slice(offset, offset + limit)).map(recordRow),
+      tracks: likes.annotate(db.getTracksByIds(ids.slice(offset, offset + limit)).map(recordRow)),
       // Every track of theirs, of which `tracks` is one page.
       total: ids.length,
     });

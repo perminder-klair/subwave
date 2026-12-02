@@ -28,6 +28,7 @@ await library.load();
 const blocklist = await import('../src/music/blocklist.js');
 await blocklist.load();
 const catalogue = await import('../src/music/library-catalogue.js');
+const likes = await import('../src/broadcast/likes.js');
 const { router } = await import('../src/routes/library/catalogue.js');
 
 const d = db.requireDb();
@@ -208,14 +209,14 @@ test('an album page lists the record in its running order: disc, then track', as
     'a missing disc is disc 1; the archive mixdown is not a track',
   );
   const [b2, b1, fresh] = page.tracks;
-  // A browse row, plus the ids and the two numbers.
+  // A browse row, plus the ids, the two numbers and the like flags.
   assert.deepEqual(b2, {
     id: 'b2', title: 'One Love', artist: 'Massive feat. Horace', album: 'Blue Lines', year: 1991,
     originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
     genres: ['trip hop'], genre: 'trip hop', duration: 280, moods: ['dark'], energy: null, source: null,
     taggedAt: T('2026-01-05'), bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
     instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
-    discNumber: 1, trackNumber: 1,
+    discNumber: 1, trackNumber: 1, likeCount: 0, likedByOperator: false,
   });
   // A never-play track stays listed, badged with what blocks it.
   assert.deepEqual(
@@ -231,7 +232,7 @@ test('an album page lists the record in its running order: disc, then track', as
     genres: ['trip hop'], genre: 'trip hop', duration: 150, moods: [], energy: null, source: null,
     taggedAt: null, bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
     instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
-    discNumber: null, trackNumber: 3,
+    discNumber: null, trackNumber: 3, likeCount: 0, likedByOperator: false,
   });
   assert.deepEqual(page.genres, ['trip hop', 'dub', 'electronic']);
   assert.deepEqual(page.moods, ['dark', 'night']);
@@ -326,6 +327,24 @@ test('an artist entry blocks their tracks by id on the artist page', async () =>
   const page = await get('/library/artists/ar-abba');
   assert.deepEqual(page.tracks.map((t: any) => t.blockedBy?.type), ['artist', 'artist', 'artist']);
   assert.deepEqual(page.albums.map((a: any) => [a.id, a.blockedCount]), [['al-comp', 1], ['al-abba', 2]]);
+});
+
+test('album and artist track rows carry likeCount and likedByOperator, a row not walked yet included', async () => {
+  await likes.operatorLike({ id: 'b1', title: 'Safe' });
+  await likes.recordLike({ track: { id: 'b1' }, startedAt: '2026-12-01T10:00:00.000Z', ip: '203.0.113.1' });
+  await likes.recordLike({ track: { id: 'b-new' }, startedAt: '2026-12-01T10:00:00.000Z', ip: '203.0.113.1' });
+  try {
+    const flags = (rows: any[]) => Object.fromEntries(rows.map(t => [t.id, [t.likeCount, t.likedByOperator]]));
+    const album = flags((await get('/library/albums/al-blue')).tracks);
+    assert.deepEqual(album.b1, [2, true]);
+    assert.deepEqual(album['b-new'], [1, false], 'the music server\'s row, not in the mirror yet');
+    assert.deepEqual(album.b2, [0, false]);
+    const artist = flags((await get('/library/artists/ar-mass')).tracks);
+    assert.deepEqual(artist.b1, [2, true]);
+    assert.deepEqual(artist.m1, [0, false]);
+  } finally {
+    await likes.clear();
+  }
 });
 
 test('an unknown artist is a 404', async () => {

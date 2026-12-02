@@ -620,8 +620,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The album\'s row and its tracks in the record\'s own order (disc, then ' +
           'track), the order /dj/queue-block { kind: "album", id } airs them in. ' +
-          'Each track is a Library row plus `albumId`, `artistId`, `discNumber` and ' +
-          '`trackNumber`; a never-play track stays listed with `blockedBy` set. ' +
+          'Each track is a Library row plus `albumId`, `artistId`, `discNumber`, ' +
+          '`trackNumber`, `likeCount` (every like, all airings; 0 when none) and ' +
+          '`likedByOperator`; a never-play track stays listed with `blockedBy` set. ' +
           '`genres` and `moods` are the most common few among the tracks. When the ' +
           'music server cannot be reached the tracks come by title with both ' +
           'numbers null. 404 for an album the library does not hold.',
@@ -639,8 +640,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
             energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
             musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
-            albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
-            discNumber: 1, trackNumber: 1,
+            explicitStatus: null, albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            discNumber: 1, trackNumber: 1, likeCount: 3, likedByOperator: true,
           }],
           genres: ['Electronic'],
           moods: ['hypnotic', 'night'],
@@ -678,7 +679,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The artist\'s row, their albums newest first, and their tracks a page at ' +
           'a time (album by album in that order, by title within one), with `total` ' +
-          'the full count. Answers for any artist id a track row carries, listed ' +
+          'the full count. Each track is a Library row plus `albumId`, `artistId`, ' +
+          '`likeCount` and `likedByOperator`, and `blockedBy` when the never-play ' +
+          'list holds it. Answers for any artist id a track row carries, listed ' +
           'or not. To queue a run of a listed artist, pass the id to ' +
           '/dj/queue-block as { kind: "artist", id }. 404 for an unknown artist.',
         auth: 'admin',
@@ -703,7 +706,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
             energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
             musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
-            albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            explicitStatus: null, albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            likeCount: 3, likedByOperator: true,
           }],
           total: 27,
         },
@@ -781,9 +785,14 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'was multiplied by to get there: 2 is a half-time track, 0.5 a ' +
           'double-time one. `keySteps` counts steps on the Camelot wheel, and ' +
           '`why` says both in words. `against` is what the rows were ranked ' +
-          'against: the target\'s tempo and the key it ends in. Each row is a ' +
-          'Library row. Only tracks with a related tempo are listed, and never ' +
-          'the target, a never-play track or the station archive. When the ' +
+          'against: the target\'s tempo and the key it ends in. The target and ' +
+          'each row are Library rows, with `likeCount` and `likedByOperator`. ' +
+          'Only tracks with a related tempo are listed, and never the target, a ' +
+          'never-play track or the station archive. Each recording is listed ' +
+          'once: a copy of a song on another album (same title and artist, case ' +
+          'and accents aside, length within 2 seconds) is left out, the ' +
+          'better-ranked copy kept, the plain edition when two tie, and a copy ' +
+          'of the target never listed. When the ' +
           'target has no measured tempo or key, `analysed` is false, `missing` ' +
           'names which, and `rows` is empty. 404 for a track the library does ' +
           'not hold.',
@@ -799,6 +808,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             genres: ['Electronic'], genre: 'Electronic', duration: 468, moods: ['hypnotic', 'night'],
             energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
             musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true, explicitStatus: null, blockedBy: null,
+            likeCount: 1, likedByOperator: false,
           },
           analysed: true,
           missing: [],
@@ -809,6 +819,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             genres: ['Electronic'], genre: 'Electronic', duration: 238, moods: ['hypnotic', 'bright'],
             energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 124,
             musicalKey: '9A', loudnessLufs: -8.7, paceMean: 0.66, instrumental: true, explicitStatus: null, blockedBy: null,
+            likeCount: 3, likedByOperator: true,
             fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
           }],
         },
