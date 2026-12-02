@@ -208,15 +208,22 @@ export function buildContextLines(
     }
   }
   if (on('time') && context?.time) {
+    // The internal period key ("early-morning", "drive-time") never reaches a
+    // model: it is a mood-schedule bucket with fixed hours, and the DJ spoke it
+    // ("early" at 08:00, #2410). The time of day comes from the same coarse
+    // phrase a station ident uses, with "late at night" before 05:00 so the
+    // small hours don't read as morning.
+    //
     // A show's pinned mood overrides the autonomous mood chain (context.ts),
     // but the daypart vibe ("wind down") was still riding into every script
     // prompt and pulling the talk against the show's brief — a high-energy
-    // evening show kept mellowing out. With a mood pinned, keep the period
-    // label (the clock is real) and stand the vibe down; the show line below
+    // evening show kept mellowing out. With a mood pinned, keep the time of
+    // day (the clock is real) and stand the vibe down; the show line below
     // carries the tone instead.
-    lines.push(context?.activeShow?.moods?.length
-      ? `Period: ${context.time.period}`
-      : `Period: ${context.time.period} (${context.time.vibe})`);
+    const daypart = context?.clock?.isLateNight ? 'late at night' : context?.clock?.spokenDaypart;
+    const vibe = context?.activeShow?.moods?.length ? null : context.time.vibe;
+    if (daypart) lines.push(`Time of day: ${daypart}${vibe ? ` (${vibe})` : ''}`);
+    else if (vibe) lines.push(`Time of day: ${vibe}`);
   }
   // A place the operator withholds (#2099) leaves the reading unattributed.
   const weather = spokenContext(context)?.weather;

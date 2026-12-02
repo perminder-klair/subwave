@@ -232,7 +232,9 @@ function sessionIdentity(s: Session, { mood = true }: { mood?: boolean } = {}): 
   const parts = [
     s.kind === 'show'
       ? `the show "${s.show?.name}"`
-      : `a ${s.scenario?.period || ''} block`,
+      // Never the internal period key: this line heads the pick and request
+      // agents' windows, and "a early-morning block" put "early" on air (#2410).
+      : 'an autonomous block',
   ];
   if (s.persona?.name) parts.push(`hosted as ${s.persona.name}`);
   if (mood && s.scenario?.mood) parts.push(`mood ${s.scenario.mood}`);
