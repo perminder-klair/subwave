@@ -813,35 +813,6 @@ export function adminRow(r: AdminRowSource): FilteredRow {
   };
 }
 
-// One admin Library row from a library record: what Browse lists, and what the
-// album and artist pages list (routes/library/catalogue.ts), so a track reads
-// the same on every tab.
-export function adminRow(r: db.TrackRecord): FilteredRow {
-  return {
-    id: r.id,
-    title: r.title,
-    artist: r.artist,
-    album: r.album,
-    year: r.year,
-    originalYear: r.originalYear,
-    originalYearSource: r.originalYearSource,
-    isCompilation: r.isCompilation,
-    eraUntrusted: r.eraUntrusted,
-    genres: r.genres,
-    genre: r.genre,
-    duration: r.durationSec,
-    moods: r.moods,
-    energy: r.energy,
-    source: r.source,
-    taggedAt: r.taggedAt,
-    bpm: r.bpm,
-    musicalKey: r.musicalKey,
-    loudnessLufs: r.loudnessLufs,
-    paceMean: paceMeanOf(r.pace),
-    instrumental: isInstrumental(r),
-  };
-}
-
 export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRow[]; reindexing?: boolean } {
   if (!loaded) return { total: 0, rows: [] };
   const res = db.filter(opts);
