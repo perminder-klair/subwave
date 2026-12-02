@@ -5,6 +5,7 @@
 
 import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReasoningRule, type OpenAICompatibleGateway } from '../../../schemas/providers.js';
+import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
   MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
   openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
@@ -301,11 +302,15 @@ export function sentAwayFromVendor(provider: string | undefined): boolean {
 // sent, leaving the service's default. The exceptions are Claude and Gemini
 // models behind a proxy (CLIProxyAPI, LiteLLM): those translate
 // `reasoning_effort` into the vendor's thinking setting, and left unset the
-// model thinks before every answer — measured on a Track Shortlist call,
-// 1,700–2,000 hidden output tokens and ~9s against ~135 tokens and ~1.5s with
-// reasoning off. A proxied Claude or Gemini model is therefore driven like
-// its native provider (using `reasoning_effort`), including the 'minimal' floor
-// for Claude generations whose thinking cannot be disabled.
+// model thinks before every answer. Measured on a proxied Claude Track
+// Shortlist call: 1,700–2,000 hidden output tokens and ~9s, against ~135
+// tokens and ~1.5s with reasoning off. #2450 reports the same shape on Gemini
+// 4 behind LiteLLM (1,000–3,100+ hidden reasoning tokens per DJ call with
+// reasoning off). A proxied Claude or Gemini model is therefore driven like
+// its native provider, through `reasoning_effort` alone, with a floor for the
+// generations whose thinking cannot be disabled: 'minimal' for Claude (they
+// 400 on 'none' through the proxy too), 'low' for Gemini
+// (thinkingMandatoryGeminiModel).
 const HOSTED_COMPAT_CAPS: ProviderCapabilities = {
   ...DEFAULT_CAPS,
   // Claude and Gemini ids (only ever served by their vendors or a proxy in
@@ -313,10 +318,46 @@ const HOSTED_COMPAT_CAPS: ProviderCapabilities = {
   // as reasoning_effort; a proxy can't take a thinking budget.
   reasoningLevel: (a) => {
     if (claudeModelId(a.modelId)) return CAPS.anthropic.reasoningLevel(a);
+    if (thinkingMandatoryGeminiModel(a.modelId)) return a.reasoning ? onLevel(a.effort, undefined) : 'low';
     if (geminiModelId(a.modelId)) return CAPS.google.reasoningLevel(a);
     return undefined;
   },
 };
+
+// Gemini generations that cannot switch thinking off: 2.5 Pro (its budget
+// floor is 128) and the 3 Pro line (thinking_level low or high). A proxy turns
+// 'none' into a zero budget, which they refuse, so with reasoning off they get
+// 'low', the cheapest level both accept, as a thinking-mandatory Claude gets
+// 'minimal'. Separators may be `-` or `.`, as gateways spell versions.
+const THINKING_MANDATORY_GEMINI_RE = /gemini-(?:2[-.]5|3(?:[-.]\d+)?)-pro\b/i;
+
+export function thinkingMandatoryGeminiModel(modelId: string): boolean {
+  return THINKING_MANDATORY_GEMINI_RE.test(String(modelId || ''));
+}
+
+// Body fields through which an operator already says how a hosted model
+// thinks (Request parameters, #2296), top level or inside `extra_body` (how
+// LiteLLM takes Gemini's thinking_config). The transport never overwrites a
+// field the SDK set (operatorBodyFetch), so a level of ours would silently
+// beat the operator's own; where one of these is set, ours is not sent.
+const OPERATOR_REASONING_FIELDS = ['reasoning_effort', 'thinking_config', 'thinking'];
+
+function setsReasoningField(o: unknown): boolean {
+  return !!o && typeof o === 'object' && !Array.isArray(o)
+    && OPERATOR_REASONING_FIELDS.some((k) => Object.hasOwn(o, k));
+}
+
+// Whether the operator's fields on the client this call uses (the no-think
+// client, with the tool-call overrides laid over, for a forced call) already
+// set the model's thinking.
+export function operatorSetsReasoning(cfg: any, forceNoThink = false): boolean {
+  const body = forceNoThink
+    ? llmBodyParamsBody(cfg?.bodyParams, cfg?.toolCallBodyParams)
+    : llmBodyParamsBody(cfg?.bodyParams);
+  if (setsReasoningField(body)) return true;
+  const extra = body.extra_body as Record<string, unknown> | undefined;
+  return setsReasoningField(extra) || setsReasoningField(extra?.google);
+}
 
 // Hosted OpenAI-compatible APIs can provide native structured output and do not
 // understand llama.cpp's chat_template_kwargs / repeat_penalty extensions.
@@ -482,11 +523,17 @@ export function effectiveReasoningEffort(cfg: any): ReasoningEffort {
 // does not merge them and the provider-specific block silently wins. The one
 // providerOptions form (a manual Claude budget) goes out through llmCallOptions
 // with this unset.
+//
+// A hosted OpenAI-compatible leg whose Request parameters already set the
+// model's thinking (operatorSetsReasoning) gets no level from us at all: the
+// operator's field is the one that reaches the server.
 export function reasoningFor(
   cfg: any,
   { forceNoThink = false }: { forceNoThink?: boolean } = {},
 ): ReasoningLevel | undefined {
-  return capabilitiesForCfg(cfg).reasoningLevel({
+  const caps = capabilitiesForCfg(cfg);
+  if (caps === HOSTED_COMPAT_CAPS && operatorSetsReasoning(cfg, forceNoThink)) return undefined;
+  return caps.reasoningLevel({
     modelId: cfg?.model || '',
     reasoning: cfg?.reasoning === true,
     forceNoThink,

@@ -10,7 +10,10 @@
 // alone, as before the field existed, on every provider but one. The
 // announced exception (#2357) is a native-Anthropic, manual-thinking Claude
 // model, whose Default is a fixed MANUAL_THINKING_DEFAULT_BUDGET rather than
-// the SDK's medium. A level is only ever read while reasoning is on, and only
+// the SDK's medium. A second announced upgrade change (#2450) is to reasoning
+// off, not Default: a Gemini id behind a hosted OpenAI-compatible proxy now
+// sends 'none' ('low' on the generations that cannot stop thinking) where it
+// sent nothing, unless the leg's Request parameters set the thinking. A level is only ever read while reasoning is on, and only
 // on a leg reasoningEffortOffered() accepts; anywhere else it is kept in
 // settings but sends nothing, so a saved level survives a provider switch and
 // back.
