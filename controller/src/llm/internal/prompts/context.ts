@@ -255,7 +255,8 @@ export function buildContextLines(
 // kind such as 'station-id') opened on, kept however much other speech aired
 // since. `label` names the segment ("station IDs"), `note` is its own reminder
 // (an ident must still carry the station name); `openers` overrides the
-// session's frames. No frames, no section.
+// session's frames and is used as given (kindOpenersFor() filters and caps the
+// session's). No frames, no section.
 export interface KindOpeners { of: string; label: string; openers?: readonly string[] | null; note?: string }
 
 export function decoratePrompt(
@@ -270,11 +271,9 @@ export function decoratePrompt(
     const list = recentOpeners.slice(0, 6).map((o: string) => `"${o}…"`).join(', ');
     out.push(`\nDo not start your line with any of these openers (vary the first words): ${list}`);
   }
-  const frames = kindOpeners
-    ? (kindOpeners.openers ?? kindOpenersFor(kindOpeners.of)).filter((o) => typeof o === 'string' && o.trim())
-    : [];
+  const frames = kindOpeners ? (kindOpeners.openers ?? kindOpenersFor(kindOpeners.of)) : [];
   if (kindOpeners && frames.length) {
-    const list = frames.slice(0, 6).map((o: string) => `"${o.trim()}…"`).join(', ');
+    const list = frames.map((o) => `"${o}…"`).join(', ');
     out.push(`\nRecent ${kindOpeners.label} opened like this — start differently and don't reuse their frame: ${list}${kindOpeners.note ? ` ${kindOpeners.note}` : ''}`);
   }
   return out.join('\n');

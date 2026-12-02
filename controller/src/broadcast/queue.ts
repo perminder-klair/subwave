@@ -971,12 +971,12 @@ class Queue {
     return out;
   }
 
-  // The short frames the last lines of ONE kind opened on ('station-id',
+  // Up to six distinct openings (frames) of ONE kind ('station-id',
   // 'hourly-check'), from the same session prompt memory as the list above,
   // however much other speech aired in between (broadcast/kind-openers.ts).
   // Newest first.
-  getRecentKindOpeners(kind: string, { n, words, prior = false }: { n?: number; words?: number; prior?: boolean } = {}): string[] {
-    return recentKindFrames(prior ? session.priorPromptMemory() : session.promptMemory(), kind, { n, words });
+  getRecentKindOpeners(kind: string, { n }: { n?: number } = {}): string[] {
+    return recentKindFrames(session.promptMemory(), kind, { n });
   }
 
   // Return the most recent link that aired, or null. Dropped compositions never affect

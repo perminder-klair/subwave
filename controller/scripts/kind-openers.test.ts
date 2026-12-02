@@ -30,7 +30,7 @@ const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { decoratePrompt } = await import('../src/llm/internal/prompts/context.js');
 const { generateStationId, generateHourlyTime, STATION_ID_OPENERS_NOTE } = await import('../src/llm/internal/prompts/scripts.js');
-const { setKindOpenersSource } = await import('../src/broadcast/kind-openers.js');
+const { setKindOpenersSource, kindOpenersFor, openerFrame } = await import('../src/broadcast/kind-openers.js');
 const { VERBATIM_META } = await import('../src/broadcast/prompt-memory.js');
 
 const template = settings.get().personas[0];
@@ -110,6 +110,16 @@ test('operator idents are withheld, and a guest\'s ident counts by its words', (
   assert.ok(queue.getRecentOpeners().some(o => o.startsWith(`${GUEST.name}:`)), 'the general list is unchanged (attribution kept)');
 });
 
+test('a leading delivery cue is not part of the frame, so a cued ident repeating a frame is caught', () => {
+  assert.equal(openerFrame('[warmly] Harbour Light Radio, still here.', 3), 'Harbour Light Radio,');
+  assert.equal(openerFrame('"[softly] [laughs] Όπου κι αν βρίσκεστε', 3), 'Όπου κι αν');
+  assert.equal(openerFrame('Harbour Light [short pause] Radio', 3), 'Harbour Light [short');
+  startSession();
+  ident('Harbour Light Radio, η νύχτα συνεχίζεται.');
+  ident('[warmly] Harbour Light Radio, ως το πρωί.');
+  assert.deepEqual(queue.getRecentKindOpeners('station-id'), ['Harbour Light Radio,']);
+});
+
 test('the ident prompt names the recent frames in their own section, with the station-name note', async () => {
   startSession();
   IDENTS.forEach(text => ident(text));
@@ -146,6 +156,11 @@ test('a writer with no queue behind it gets no frames, and the prompt is unchang
   setKindOpenersSource(null);
   try {
     assert.equal(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } }), decoratePrompt('Task.', { kind: 'no-angle' }));
+    // The source's frames reach the prompt trimmed, non-empty and at most six.
+    setKindOpenersSource(() => [' a b c ', '', '  ', 'd', 'e', 'f', 'g', 'h', 'i']);
+    assert.deepEqual(kindOpenersFor('station-id'), ['a b c', 'd', 'e', 'f', 'g', 'h']);
+    assert.ok(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } })
+      .endsWith('don\'t reuse their frame: "a b c…", "d…", "e…", "f…", "g…", "h…"'));
     setKindOpenersSource(() => { throw new Error('unreadable'); });
     assert.equal(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } }), decoratePrompt('Task.', { kind: 'no-angle' }), 'an unreadable source fails open');
   } finally {
