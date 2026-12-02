@@ -702,9 +702,13 @@ export async function getRecentSongsByArtist(
   return songs.slice(0, count);
 }
 
-export async function getAlbum(id, { signal }: { signal?: AbortSignal } = {}) {
+// `includeBlocked` is for the admin album page only (/library/albums/:id),
+// which lists a never-play track badged, as /dj/search does. Every airing path
+// takes the default.
+export async function getAlbum(id, { signal, includeBlocked = false }: { signal?: AbortSignal; includeBlocked?: boolean } = {}) {
   const r = await call('getAlbum', { id }, { ...RETRY_FAST_TRANSPORT, signal });
-  return rejectArchive(r.album?.song || []);
+  const songs: any[] = (r.album?.song || []).filter((s) => !isStationArchive(s));
+  return includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 
 // The album exactly as Navidrome answers it, with no archive or blocklist

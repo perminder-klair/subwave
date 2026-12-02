@@ -764,6 +764,42 @@ export interface FilteredRow {
   instrumental?: boolean | null;
 }
 
+// One admin Library row from a library record: what Browse lists, and what the
+// album and artist pages list (routes/library/catalogue.ts), so a track reads
+// the same on every tab. It reads only these fields, so a track the mirror has
+// not walked yet (an album page's music-server song) builds the same row.
+export type AdminRowSource = Pick<db.TrackRecord,
+  'id' | 'title' | 'artist' | 'album' | 'year' | 'originalYear' | 'originalYearSource'
+  | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'durationSec' | 'moods'
+  | 'energy' | 'source' | 'taggedAt' | 'bpm' | 'musicalKey' | 'loudnessLufs' | 'pace'
+  | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'>;
+
+export function adminRow(r: AdminRowSource): FilteredRow {
+  return {
+    id: r.id,
+    title: r.title,
+    artist: r.artist,
+    album: r.album,
+    year: r.year,
+    originalYear: r.originalYear,
+    originalYearSource: r.originalYearSource,
+    isCompilation: r.isCompilation,
+    eraUntrusted: r.eraUntrusted,
+    genres: r.genres,
+    genre: r.genre,
+    duration: r.durationSec,
+    moods: r.moods,
+    energy: r.energy,
+    source: r.source,
+    taggedAt: r.taggedAt,
+    bpm: r.bpm,
+    musicalKey: r.musicalKey,
+    loudnessLufs: r.loudnessLufs,
+    paceMean: paceMeanOf(r.pace),
+    instrumental: isInstrumental(r),
+  };
+}
+
 export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRow[]; reindexing?: boolean } {
   if (!loaded) return { total: 0, rows: [] };
   const res = db.filter(opts);
@@ -771,28 +807,6 @@ export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRo
     total: res.total,
     // A query search's keys are still being rebuilt (see library-db filter).
     ...(res.reindexing !== undefined && { reindexing: res.reindexing }),
-    rows: res.rows.map(r => ({
-      id: r.id,
-      title: r.title,
-      artist: r.artist,
-      album: r.album,
-      year: r.year,
-      originalYear: r.originalYear,
-      originalYearSource: r.originalYearSource,
-      isCompilation: r.isCompilation,
-      eraUntrusted: r.eraUntrusted,
-      genres: r.genres,
-      genre: r.genre,
-      duration: r.durationSec,
-      moods: r.moods,
-      energy: r.energy,
-      source: r.source,
-      taggedAt: r.taggedAt,
-      bpm: r.bpm,
-      musicalKey: r.musicalKey,
-      loudnessLufs: r.loudnessLufs,
-      paceMean: paceMeanOf(r.pace),
-      instrumental: isInstrumental(r),
-    })),
+    rows: res.rows.map(adminRow),
   };
 }
