@@ -406,6 +406,66 @@ docker compose \
 
 ## Cloudflare Tunnel
 
+### With the `subwave` CLI
+
+On a `prod` install the CLI runs the tunnel for you, with no router or firewall
+change. It starts one `cloudflared` container, `sub-wave-tunnel`, outside the
+compose project, pointed at the bundled Caddy edge through the host port
+(`http://host.docker.internal:7700`). It needs the bundled edge, so `prod-byo`
+and `dev` stacks use the manual setup below.
+
+```bash
+subwave tunnel start --quick     # temporary https://….trycloudflare.com address, no account
+subwave tunnel start             # asks: quick, or your own hostname (token + address)
+subwave tunnel status [--json]
+subwave tunnel stop [--forget]   # --forget also removes the saved token from .env
+```
+
+A quick tunnel gets a new address every time it starts and has no restart
+policy, so it is for trying the station from outside, not for listing it.
+
+For a permanent address, create the tunnel in the Cloudflare dashboard first:
+
+1. Zero Trust → Networks → Tunnels → Create a tunnel, type Cloudflared.
+2. Add a public hostname (for example `radio.example.com`) with the service
+   set to `http://host.docker.internal:7700`.
+3. Copy the install command it shows. `subwave tunnel start` accepts the whole
+   command or just the token at its end.
+
+Non-interactively, pass the token through the environment so it never shows
+in a process list:
+
+```bash
+SUBWAVE_TUNNEL_TOKEN=eyJ… subwave tunnel start --url https://radio.example.com
+```
+
+The CLI waits for Cloudflare to accept the token, and only then saves it and
+the address to `.env` (`SUBWAVE_TUNNEL_TOKEN`, `SUBWAVE_TUNNEL_URL`). A token
+Cloudflare refuses is reported and nothing is saved. The container runs with
+`--restart unless-stopped`, so the tunnel comes back after a reboot.
+`subwave stop` pauses it and `subwave start` resumes it, so the public address
+never serves 502s in front of a stopped stack. A quick tunnel is closed by
+`subwave stop` instead, since its address can't be kept.
+
+After the first start of a named tunnel:
+
+- Set `SITE_URL` in `.env` to the public address and run `subwave restart`.
+  Share links and tune-in files are built from it.
+- Through the tunnel every listener reaches the controller from one Docker
+  address, so per-IP limits (request cooldowns and hourly caps, the station
+  password throttle, like dedup) are shared by everyone listening publicly.
+  Set `TRUST_CF_CONNECTING_IP=1` in `.env` and run `subwave restart` to key them
+  on each listener's real address. Leave it unset if port 7700 is also open to
+  a network you don't trust: anything that reaches the port directly can send
+  its own `CF-Connecting-IP` header ([deployment.md](deployment.md#cloudflare-tunnel)).
+- Everything on the station is public, `/admin` included, behind your admin
+  password. `subwave tunnel stop` makes it private again.
+
+To list the station in the community directory, submit the public address at
+[getsubwave.com/stations](https://www.getsubwave.com/stations).
+
+### Running cloudflared yourself
+
 Keep the bundled edge for this topology. The Caddy container already owns the
 route contract, so the tunnel needs one public hostname and one upstream—not
 four path rules. Before trusting private proxy addresses, close Caddy's direct
