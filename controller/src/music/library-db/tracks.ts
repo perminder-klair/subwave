@@ -54,6 +54,15 @@ export function getLoudnessCurveJson(id: string): string | null {
   return row?.loudness_curve_json ?? null;
 }
 
+// What the Library's peaks read needs of one row (music/track-peaks.ts): the
+// raw curve and the decoded length beside it. null = no such row.
+export function trackPeaksSource(id: string): { curveJson: string | null; decodedDurationMs: number | null } | null {
+  const row = requireDb()
+    .prepare(`SELECT loudness_curve_json, decoded_duration_ms FROM tracks WHERE id = ?`)
+    .get(id) as { loudness_curve_json: string | null; decoded_duration_ms: number | null } | undefined;
+  return row ? { curveJson: row.loudness_curve_json, decodedDurationMs: row.decoded_duration_ms } : null;
+}
+
 // Whether a row exists for this id, without reading the row itself.
 export function trackExists(id: string): boolean {
   return requireDb().prepare('SELECT 1 FROM tracks WHERE id = ?').get(id) !== undefined;

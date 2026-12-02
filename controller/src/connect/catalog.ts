@@ -583,9 +583,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
     label: 'Library',
     blurb:
       'Admin-gated reads of the library: tagged tracks, the library by album ' +
-      'and by artist, and what mixes after a track, for a client that shows its ' +
-      "own Library views. Ids are the music server's, so a row here feeds " +
-      '/dj/queue-track, /dj/queue-block and /cover/:id directly.',
+      'and by artist, what mixes after a track, and a track\'s peaks, for a ' +
+      "client that shows its own Library views. Ids are the music server's, so " +
+      'a row here feeds /dj/queue-track, /dj/queue-block and /cover/:id directly.',
     endpoints: [
       {
         method: 'GET',
@@ -811,6 +811,29 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             musicalKey: '9A', loudnessLufs: -8.7, paceMean: 0.66, instrumental: true, explicitStatus: null, blockedBy: null,
             fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
           }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/track/:id/peaks',
+        summary: 'Peaks for a waveform scrubber',
+        description:
+          'A track drawn as `n` bars from 0 to 1, left to right across ' +
+          '`durationMs`, to sit under a seek bar. The bars are the track\'s ' +
+          'loudness second by second (the loudest moment is 1, 6 dB under it is ' +
+          '0.5, silence is 0), so they show its shape rather than each drum hit. ' +
+          'They come from the whole-file loudness measurement the analyzer ' +
+          'stores; nothing is decoded for this call. A track that measurement ' +
+          'has not read answers `{ id, peaks: null, reason }` with reason ' +
+          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 404 for ' +
+          'an id the library does not hold.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Track id from any library listing', example: 'a1b2c3' }],
+        queryParams: [{ name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 }],
+        responseExample: {
+          id: 'a1b2c3',
+          peaks: [0.071, 0.224, 0.447, 0.562, 0.794, 1, 0.891, 0.708, 0.316, 0.05],
+          durationMs: 290_133,
         },
       },
     ],
