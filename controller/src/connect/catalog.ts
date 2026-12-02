@@ -558,6 +558,12 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         ],
         responseExample: {
           results: [{ id: 'd4e5f6', title: 'Tape Loop', artist: 'Morcheeba', album: 'Big Calm', year: 1998 }],
+          // Only with `albums`: one header per album, owning `trackCount` rows from `firstTrackId`.
+          albums: [{
+            id: 'al-big-calm', name: 'Big Calm', artist: 'Morcheeba', year: 1998,
+            addedAt: '2026-11-29T10:00:00Z', trackCount: 1, firstTrackId: 'd4e5f6',
+          }],
+          nextOffset: 20,
         },
       },
       {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useLibrary } from '../LibraryContext';
 import { libraryKeys } from '../queries';
 import { adminJson, useQueryErrorToast } from '../../../../lib/admin-query';
@@ -27,6 +27,7 @@ export const RECENT_ALBUMS_PER_PAGE = 20;
 
 export function useRecentTracks(enabled: boolean) {
   const { adminFetch, ready } = useLibrary();
+  const qc = useQueryClient();
   const q = useInfiniteQuery<RecentPage>({
     queryKey: libraryKeys.recent(),
     enabled: enabled && ready,
@@ -49,7 +50,16 @@ export function useRecentTracks(enabled: boolean) {
     loading: q.isFetching,
     hasMore: !!q.hasNextPage,
     loadMore: () => { void q.fetchNextPage(); },
-    reload: () => { void q.refetch(); },
+    // Refresh starts over at the newest page. A refetch of the whole infinite
+    // query would ask every loaded page again, 20 getAlbum calls apiece, and an
+    // import has shifted every offset past the first page anyway. The first
+    // page stays on screen while it reloads; Load older albums grows it again.
+    reload: () => {
+      qc.setQueryData<InfiniteData<RecentPage>>(libraryKeys.recent(), d => (d && d.pages.length > 1
+        ? { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) }
+        : d));
+      void q.refetch();
+    },
   };
 }
 

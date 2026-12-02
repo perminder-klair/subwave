@@ -10,7 +10,10 @@
 //
 // Paging is by offset into Navidrome's list. An import landing between two
 // pages shifts that list, so a later page can repeat the album that ended the
-// one before: the web hook skips an album id it already holds.
+// one before: the web hook skips an album id it already holds. A deletion does
+// the opposite: the list shifts up, so the album that would have opened the
+// next page lands at the end of one already loaded and is skipped until a
+// Refresh, which starts again from the newest page.
 
 export const RECENT_ALBUMS_PAGE = 20;
 export const RECENT_ALBUMS_MAX = 50;
