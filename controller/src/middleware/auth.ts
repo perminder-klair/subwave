@@ -13,6 +13,12 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 // address must survive a few typos.
 const MAX_AUTH_FAILURES = 10;
 const AUTH_LOCKOUT_MS = 15 * 60 * 1000;
+// A sign-in form's wrong-password 401 says how many guesses are left once this
+// few remain, so the form can warn before the lock ("2 tries left"). Not sooner:
+// a count on every 401 would hand a guesser a running countdown, and the first
+// typos need no warning. Read cross-origin through middleware/cors.ts.
+const ATTEMPTS_REMAINING_HEADER = 'X-Admin-Attempts-Remaining';
+const ATTEMPTS_WARN_AT = 3;
 // The operator's final say over the lock. Env only: a switch inside the console
 // is out of reach at the one moment it is needed, and setting this takes the
 // same host access that reads ADMIN_PASS. Anything but `off` keeps the lock.
@@ -176,14 +182,17 @@ function authenticateAdmin(req, res, next, challenge = true) {
     // A repeat keeps its original timestamp, so a stale poller's one strike
     // still decays by time like any other (rule 1).
     const guess = guessMac(header);
-    if (!entry.failures.some(s => s.guess === guess)) {
-      entry.failures.push({ at: now, guess });
-      if (entry.failures.length >= MAX_AUTH_FAILURES) {
-        entry.lockedUntil = now + AUTH_LOCKOUT_MS;
-        entry.failures = [];
-      }
+    if (!entry.failures.some(s => s.guess === guess)) entry.failures.push({ at: now, guess });
+    // Counted before a lock clears the strikes, so the guess that locks reads 0.
+    const remaining = Math.max(0, MAX_AUTH_FAILURES - entry.failures.length);
+    if (remaining === 0) {
+      entry.lockedUntil = now + AUTH_LOCKOUT_MS;
+      entry.failures = [];
     }
     authStrikes.set(key, entry, now);
+    // Only on a console form's own check (requireAdminUi), and only for the guess
+    // this 401 refuses: a request with no password learns nothing of the count.
+    if (!challenge && remaining <= ATTEMPTS_WARN_AT) res.setHeader(ATTEMPTS_REMAINING_HEADER, String(remaining));
   }
 
   if (challenge && !req.headers[CONSOLE_HEADER]) res.setHeader('WWW-Authenticate', 'Basic realm="SUB/WAVE admin"');

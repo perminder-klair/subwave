@@ -7,10 +7,12 @@ process.env.ADMIN_USER = 'test-admin';
 process.env.ADMIN_PASS = 'test-pass';
 
 const express = (await import('express')).default;
-const { requireAdmin } = await import('../src/middleware/auth.js');
+const { requireAdmin, resetAdminLockout } = await import('../src/middleware/auth.js');
+const { cors } = await import('../src/middleware/cors.js');
 const { router } = await import('../src/routes/auth.js');
 
 const app = express();
+app.use(cors);
 app.use(router);
 app.get('/protected', requireAdmin, (_req, res) => res.json({ ok: true }));
 
@@ -69,4 +71,21 @@ test('ordinary admin routes retain the Basic Auth challenge', async () => {
 
   assert.equal(response.status, 401);
   assert.equal(response.headers.get('www-authenticate'), 'Basic realm="SUB/WAVE admin"');
+});
+
+test('near the lockout, the sign-in check says how many tries are left, readable cross-origin', async () => {
+  resetAdminLockout();
+  const tryPassword = (pass: string) => fetch(`${base}/admin-auth`, {
+    headers: { authorization: `Basic ${Buffer.from(`test-admin:${pass}`).toString('base64')}` },
+  });
+  for (let i = 0; i < 6; i++) {
+    const early = await tryPassword(`early-${i}`);
+    assert.equal(early.status, 401);
+    assert.equal(early.headers.get('x-admin-attempts-remaining'), null);
+  }
+  const late = await tryPassword('late');
+  assert.equal(late.status, 401);
+  assert.equal(late.headers.get('x-admin-attempts-remaining'), '3');
+  assert.match(late.headers.get('access-control-expose-headers') ?? '', /X-Admin-Attempts-Remaining/);
+  resetAdminLockout();
 });
