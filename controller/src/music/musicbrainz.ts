@@ -6,8 +6,9 @@
 // first and needs no fuzzy matching.
 //
 // API etiquette (https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting):
-// keyless, but strictly 1 req/s per client with a descriptive User-Agent, so
-// every call funnels through the module-level throttle chain below. A lookup
+// keyless, but musicbrainz.org allows 1 req/s per client with a descriptive
+// User-Agent, so every call funnels through the module-level throttle chain
+// below (one request at a time, spaced only for musicbrainz.org). A lookup
 // answers found / not-found / error (music/original-year-policy.ts): only a
 // real answer is stamped on the track, so a timeout or an HTTP error is retried
 // later instead of becoming a permanent miss.
@@ -38,7 +39,8 @@ export function requestGapMs(root: string): number {
 export const MIN_GAP_MS = requestGapMs(MB_ROOT);
 
 // Serialise every MB request on one promise chain, spacing request STARTS by
-// MIN_GAP_MS, so a concurrent enrichment pool still emits <=1 req/s.
+// MIN_GAP_MS, so a concurrent enrichment pool still emits <=1 req/s to
+// musicbrainz.org. A mirror's gap is 0: one request at a time, unspaced.
 let gate: Promise<void> = Promise.resolve();
 let lastStart = 0;
 
@@ -149,7 +151,8 @@ async function searchRecordings(query: string): Promise<MbRecording[]> {
   let res = await get();
   // A busy MusicBrainz answers 503: asked once more after its Retry-After,
   // still inside the caller's throttle slot. The retry is a request too, so
-  // the throttle's clock moves to it and the next request keeps the 1 req/s gap.
+  // the throttle's clock moves to it and the next request keeps the gap (1 req/s
+  // on musicbrainz.org, none on a mirror).
   const wait = retryWaitMs(res.status, res.headers.get('retry-after'));
   if (wait != null) {
     await new Promise((r) => setTimeout(r, wait));

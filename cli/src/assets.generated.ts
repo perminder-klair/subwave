@@ -1565,7 +1565,10 @@ SITE_URL=
 # Point this at a MusicBrainz mirror's root (\`/ws/2\` is added) and the
 # MusicBrainz lookups go there instead (Discogs, if set, is still asked on a
 # miss). musicbrainz.org is asked at its 1 request a second limit; a mirror is
-# asked as fast as it answers, one request at a time.
+# asked as fast as it answers, one request at a time. The mirror needs its
+# search indexes built: without them a search finds nothing, and each track is
+# stamped "not found" and asked again only by
+# \`npm run analyze -- --facets year --where unmeasurable:not-found\`.
 # MUSICBRAINZ_URL=https://musicbrainz.org
 
 # ───────── Lyrics (optional) ─────────

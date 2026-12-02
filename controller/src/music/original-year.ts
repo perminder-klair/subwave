@@ -41,9 +41,11 @@ export interface YearPassStats {
   errors: number;
 }
 
-// `force` re-asks a track already answered "not found" (an explicit
-// `--where unmeasurable` / `--where all` run, or a `--re-enrich` miss inside the
-// run's scope); a resolved or manual year is never re-asked.
+// Effectively serial whatever the pool width: every MusicBrainz request waits
+// its turn on one chain (musicbrainz.ts). `force` re-asks a track already
+// answered "not found" (an explicit `--where unmeasurable` / `--where all` run,
+// or a `--re-enrich` miss inside the run's scope); a resolved or manual year is
+// never re-asked.
 export async function runYearLookups(
   ids: readonly string[],
   opts: { force?: boolean; concurrency?: number; label?: string } = {},
