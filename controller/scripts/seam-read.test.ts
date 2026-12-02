@@ -197,10 +197,22 @@ test('GET /dj/seam is admin only and answers the schema from the live queue', as
     assert.deepEqual(body.current?.seamIn, { label: 'After jingle', source: 'recorded' });
     assert.equal(body.current?.loopBarSec, 1.97);
     assert.equal(body.upcoming[0].seamIn.label, 'Loop');
-    assert.ok(body.upcoming[0].airsAt && Math.abs(body.upcoming[0].airsAt - (Date.parse(startedAt) + 200_000)) < 2_000);
+    // The fade-start: the on-air track's end less its own 8 s cross.
+    assert.ok(body.upcoming[0].airsAt && Math.abs(body.upcoming[0].airsAt - (Date.parse(startedAt) + 192_000)) < 2_000);
+    assert.equal(body.airsAtIs, 'fade-start');
   } finally {
     q.current = null;
     q._airedSeam = null;
     q.upcoming = [];
   }
+});
+
+test('the read says its airsAt is the fade-start, so a console can tell a fixed station', () => {
+  const read = buildSeamRead(input());
+  assert.equal(read.airsAtIs, 'fade-start');
+  seamReadSchema.parse(read);
+  // An older station's body (no field) still parses: the field is optional.
+  const older: Record<string, unknown> = { ...read };
+  delete older.airsAtIs;
+  seamReadSchema.parse(older);
 });

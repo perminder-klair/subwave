@@ -178,8 +178,10 @@ test('the emptied slot gets a fresh pick for the show that is now on', async () 
 const handedOver = () => readFileSync(config.liquidsoap.queueFile, 'utf8');
 
 test('a tagged pick running into a clean show fades where the show begins', async () => {
-  // Airs 180s out and ends at 420s; the show starts at 350s, so 70s would spill.
-  const q = stage({ fromSec: 350 });
+  // Its fade in starts one crossfade before the on-air track's end (the
+  // running-order clock's fade-start), so it airs 170s out and ends at 410s;
+  // the show starts at 340s, so 70s would spill.
+  const q = stage({ fromSec: 340 });
   await enqueue(q, TAGGED);
   await drain(q);
   assert.deepEqual(queued(q), ['tagged'], 'it starts in the outgoing show, so it airs');

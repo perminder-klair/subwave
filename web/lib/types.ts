@@ -220,6 +220,10 @@ export interface RequestResult {
  *  not part of this public read; older controllers still send it. */
 export interface StationState {
   upcoming: QueueEntry[];
+  /** What `upcoming[].airsAt` means: 'fade-start' is the instant the item's
+   *  fade in begins, with each seam's overlap already taken off. Absent on an
+   *  older controller, whose airsAt is the previous item's end. */
+  airsAtIs?: 'fade-start';
   history: QueueEntry[];
   timezone?: string;
   locale?: StationLocale;
