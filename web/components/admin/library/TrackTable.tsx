@@ -8,7 +8,7 @@ import { cn } from '../../../lib/cn';
  
 import { SkeletonRows } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
-import type { BlockRef, BlockType, LikeIndex, QueueBlockKind, TableVariant, Track } from './types';
+import type { BlockRef, BlockType, LikeIndex, QueueBlockKind, RecentAlbumHead, TableVariant, Track } from './types';
 import {
   CHECK_HIT,
   EnergyMeter,
@@ -22,6 +22,7 @@ import {
 import { BlockMenu, HeartButton, QueueMenu, likeStateFor } from './row-actions';
 import { ManualTagEditor } from './ManualTagEditor';
 import { PreviewBar, PreviewButton, usePreviewControls } from './PreviewControls';
+import { addedLabel } from './recent-pages';
 
 interface TrackTableProps {
   tab: TableVariant;
@@ -56,6 +57,9 @@ interface TrackTableProps {
   clearingLikes: string | null;
   onToggleLike: (t: Track, liked: boolean) => void;
   onClearLikes: (t: Track) => void;
+  // Recently added: one header line above each album's rows (its checkbox
+  // ticks the whole album). Absent everywhere else.
+  albumHeads?: RecentAlbumHead[];
 }
 
 export function TrackTable(p: TrackTableProps) {
@@ -94,6 +98,7 @@ export function TrackTable(p: TrackTableProps) {
 function TrackRows(p: TrackTableProps) {
   const { snap, player, linkFor } = usePreviewControls();
   const allSelected = p.rows.length > 0 && p.rows.every(t => p.selected.has(t.id));
+  const heads = albumHeadsByFirstRow(p.rows, p.albumHeads);
 
   return (
     // Dim, don't blank, stale rows during a refetch so filter changes read as updating.
@@ -121,6 +126,14 @@ function TrackRows(p: TrackTableProps) {
         const like = likeStateFor(t, p.likeIndex);
         return (
           <Fragment key={t.id}>
+          {heads.has(t.id) && (
+            <AlbumHeadRow
+              head={heads.get(t.id)!.head}
+              rows={heads.get(t.id)!.rows}
+              selected={p.selected}
+              onToggleAll={p.onToggleAll}
+            />
+          )}
           <div className={cn('lib-row !flex sm:!grid', p.flashId === t.id && 'flash')}>
             <label className={CHECK_HIT}>
               <input
@@ -399,3 +412,48 @@ export function RowActionsMenu({
 // The blocklist governs AIRING only — blocked tracks still list here in browse/search,
 // they just never make it to the queue.
 
+// The rows each header owns, keyed by its first row's id.
+function albumHeadsByFirstRow(rows: Track[], heads: RecentAlbumHead[] | undefined) {
+  const out = new Map<string, { head: RecentAlbumHead; rows: Track[] }>();
+  if (!heads?.length) return out;
+  const at = new Map(rows.map((t, i) => [t.id, i]));
+  for (const h of heads) {
+    const start = at.get(h.firstTrackId);
+    if (start == null) continue;
+    out.set(h.firstTrackId, { head: h, rows: rows.slice(start, start + h.trackCount) });
+  }
+  return out;
+}
+
+function AlbumHeadRow({ head, rows, selected, onToggleAll }: {
+  head: RecentAlbumHead;
+  rows: Track[];
+  selected: Set<string>;
+  onToggleAll: (rows: Track[]) => void;
+}) {
+  const all = rows.length > 0 && rows.every(t => selected.has(t.id));
+  const added = addedLabel(head.addedAt);
+  const name = head.name || 'Unknown album';
+  return (
+    <div className="flex items-center gap-3 border-b border-[var(--ink)] bg-[var(--ink-soft)] px-4 pt-4 pb-2">
+      <label className={CHECK_HIT}>
+        <input
+          type="checkbox"
+          checked={all}
+          onChange={() => onToggleAll(rows)}
+          aria-label={all ? `deselect the album ${name}` : `select the album ${name}`}
+        />
+      </label>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12px] font-bold text-ink">{name}</div>
+        <div className="truncate text-[11px] text-muted">
+          {head.artist || '—'}{head.year ? ` · ${head.year}` : ''}
+        </div>
+      </div>
+      <div className="shrink-0 text-right font-mono text-[10px] text-muted tabular-nums">
+        {added && <div>{added}</div>}
+        <div>{head.trackCount} track{head.trackCount === 1 ? '' : 's'}</div>
+      </div>
+    </div>
+  );
+}
