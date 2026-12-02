@@ -662,9 +662,11 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    "Starts"/"stops" are the first and last points above the BS.1770 absolute
    gate (-70 LUFS), so a long silent tail never leaves the fine window on
    silence. Stored as `loudness_curve_json` with every v2 figure
-   (`music/whole-loudness-curve.ts` is the one parser); nothing reads it yet:
-   level features (fade or cold ending, outro start, an energy envelope) become
-   computations on it, with no re-decode. A v2 figure stored WITHOUT a curve (an
+   (`music/whole-loudness-curve.ts` is the one parser). Level features are
+   computations on it, with no re-decode: the tail's level readings behind
+   `transitions.tailFromCurve` (`music/tail-levels.ts`) and the Library's
+   waveform peaks (`music/track-peaks.ts`, see Track peaks below). A v2 figure
+   stored WITHOUT a curve (an
    analyzer that predates it) is derived one version below with reason
    `no-curve`, and re-planned only on an analyzer that reports
    `loudness_curve_capable` / `analyze_loudness_curve_capable` (skip `no-curve`):
@@ -1070,6 +1072,24 @@ Pinned by `scripts/library-catalogue.test.ts` (listing, paging and sorts, runnin
 **A station whose library was never walked lists nothing.** Albums and artists come from the mirror's album and artist ids, which only a walk writes (a tagging run or Library → Reconcile). The music server is not asked to stand in: that is a `getAlbum` per album on the read path (#1570).
 
 The four routes are in the Connect catalog (`connect/catalog.ts`, the Library group), so admin → Connect and the OpenAPI export document them with a sample answer each.
+
+## Track peaks for a waveform scrubber (#2465)
+
+`GET /library/track/:id/peaks?n=200` (admin, `routes/library/peaks.ts`) answers `{ id, peaks, durationMs, scale }`: `n` bars from 0 to 1, left to right across `durationMs`, for a client to draw under its preview seek bar. `scale` names what a bar measures, and today it is always `loudness` (the rule below). The field name stays `peaks` whatever the scale, so a later true-peak series would answer under a new `scale` value and a client that draws only the scales it knows keeps working. `n` defaults to 200 and is clamped to 1–2000; a value that is not a number is the default, never an error.
+
+**The bars are read off the stored whole-file loudness curve, and nothing is decoded for the call.** The whole-file pass (Targeted acoustic analysis, rule 9) already reads every sample of a file and keeps its short-term loudness one point a second. That is the only whole-track level the station holds: every other measurement stops at the analysis window. The read is one indexed row (`db.trackPeaksSource`) and a parse of 1–2 KB for a song, about 120 KB for a six-hour set. `music/track-peaks.ts` is the one rule:
+
+- A point is stamped at the end of its 3 s window, so it is drawn at the window's middle, 1.5 s earlier. Left at its stamp, every build-up and drop would sit a bar or two late under the seek bar.
+- Between two points the level is a straight line. Before the first point and after the last it holds, because the curve says nothing finer about the first and last 1.5 s.
+- A bar takes the highest level inside its span. A bar wider than a second keeps its loudest second, so a long set's drops survive at 200 bars; a bar narrower than one reads the line between points.
+- A level becomes a height as linear amplitude against the track's own loudest point, `10^((L − Lmax) / 20)`. The loudest bar is 1 whatever the master's level, 6 dB under it is 0.5, and a point at or under the BS.1770 absolute gate (−70 LUFS) is 0.
+- The bars span the decoded length when the edges facet measured it (`decoded_duration_ms`), else the curve's last stamp, which is within a second of the end. A decoded length shorter than the curve is refused: only a row measured from two different files could say that.
+
+So a bar is a loudness reading, not a sample peak, which is what `scale: "loudness"` says. Short-term loudness smooths over 3 s: the bars show a track's shape (intro, breakdown, drop, fade), not each drum hit.
+
+**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass is opt-in, `ANALYZE_WHOLE_FILE=1` or `npm run analyze -- --facets loudness`, and a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
+
+**Do not answer a missing curve by decoding on the read.** That puts ffmpeg, a full read of the file from the music server and seconds of CPU behind an admin click, on the controller that is also feeding the mixer. Coverage is the analysis pass's job: turn the whole-file pass on and the bars arrive as it reaches each track. True peaks, if they are ever wanted, are an analyzer change answered under a new `scale` value, not a change to what `loudness` bars mean: the ebur128 lines the worker already parses carry a per-frame true peak (`FTPK`), so it costs no second decode, but it needs a second stored series and one more whole-file read of every track already measured.
 
 ## Scheduled tagging (#2282)
 
