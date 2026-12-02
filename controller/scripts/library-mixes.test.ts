@@ -27,6 +27,7 @@ await library.load();
 const blocklist = await import('../src/music/blocklist.js');
 await blocklist.load();
 const held = await import('../src/music/held-rows.js');
+const likes = await import('../src/broadcast/likes.js');
 const mix = await import('../src/music/mix.js');
 const { FIT_FLOORS, CLOSE_ENOUGH_FIT, byFit, fitOf, isCloseEnough, mixFit, mixMissing, tempoWindows } = await import('../src/music/mix-fit.js');
 const { router } = await import('../src/routes/library/mixes.js');
@@ -332,7 +333,8 @@ test('each row is the Library\'s own row, so it reads as it does in Browse', asy
   const browse = library.filter({ q: 'b-adj', limit: 5 }).rows.find(r => r.id === 'b-adj');
   assert.ok(browse);
   const row = rowOf(await get('/library/mixes?after=target&limit=200'), 'b-adj');
-  const added = ['blockedBy', 'closeEnough', 'compat', 'deltaBpm', 'factor', 'fit', 'keySteps', 'why'];
+  // likeCount and likedByOperator are stamped by the route, as Browse's are.
+  const added = ['blockedBy', 'closeEnough', 'compat', 'deltaBpm', 'factor', 'fit', 'keySteps', 'likeCount', 'likedByOperator', 'why'];
   assert.deepEqual(Object.keys(row).filter(k => !(k in browse)).sort(), added);
   const rest = Object.fromEntries(Object.entries(row).filter(([k]) => !added.includes(k)));
   assert.deepEqual(rest, JSON.parse(JSON.stringify(browse)));
@@ -423,6 +425,55 @@ test('nothing in reach is an empty list, not an error', async () => {
   const a = await get('/library/mixes?after=z-alone');
   assert.equal(a.analysed, true);
   assert.deepEqual(a.rows, []);
+});
+
+test('one row per recording: a second copy is left out, a tied pair lists the plain edition', async () => {
+  const copy = (id: string, o: Record<string, unknown>) => track(id, { artist: 'Duo', duration_sec: 200, ...o });
+  // Fit 5 and tied: the bonus copy ranks first on id alone.
+  copy('dup-a-bonus', at(122, '8A', { title: 'Twin', album: 'Twin (Bonus Track Version)' }));
+  copy('dup-b-plain', at(122, '8A', { title: 'TWIN', artist: 'Dúo', album: 'Twin', duration_sec: 201.5 }));
+  // Not tied: the reissue ranks better, so it stays.
+  copy('dup-c-deluxe', at(122, '8A', { title: 'Other', album: 'Other (Deluxe)' }));
+  copy('dup-d-plain', at(124, '9A', { title: 'Other', album: 'Other' }));
+  // Three seconds apart: two recordings.
+  copy('dup-e-short', at(122, '8A', { title: 'Edit' }));
+  copy('dup-f-long', at(122, '8A', { title: 'Edit', duration_sec: 203 }));
+  // Another copy of the target is never what plays after it.
+  track('dup-g-target', at(122, '8A', { title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity (Expanded)', duration_sec: 469 }));
+  try {
+    const got = ids((await get('/library/mixes?after=target&limit=200')).rows);
+    assert.ok(got.includes('dup-b-plain') && !got.includes('dup-a-bonus'), 'the plain edition of a tied pair');
+    assert.ok(got.includes('dup-c-deluxe') && !got.includes('dup-d-plain'), 'the better-ranked copy');
+    assert.ok(got.includes('dup-e-short') && got.includes('dup-f-long'), 'durations past the slack are two songs');
+    assert.ok(!got.includes('dup-g-target'), 'no copy of the target');
+
+    // Copies are left out before the limit: the page still fills.
+    const all = got.length;
+    for (const limit of [1, 3, 5, 8]) {
+      const page = ids((await get(`/library/mixes?after=target&limit=${limit}`)).rows);
+      assert.equal(page.length, Math.min(limit, all), `limit ${limit}`);
+      assert.ok(!page.includes('dup-g-target') && !(page.includes('dup-a-bonus') && page.includes('dup-b-plain')), `limit ${limit}`);
+    }
+  } finally {
+    d.exec(`DELETE FROM tracks WHERE id LIKE 'dup-%'`);
+  }
+});
+
+test('the target and every row carry likeCount and likedByOperator', async () => {
+  await likes.operatorLike({ id: 'a-same', title: 'a-same' });
+  await likes.recordLike({ track: { id: 'a-same' }, startedAt: '2026-12-01T10:00:00.000Z', ip: '203.0.113.1' });
+  await likes.recordLike({ track: { id: 'target' }, startedAt: '2026-12-01T10:00:00.000Z', ip: '203.0.113.1' });
+  try {
+    type Liked = { id: string; likeCount: number; likedByOperator: boolean };
+    const a = await get<{ target: Liked; rows: Liked[] }>('/library/mixes?after=target&limit=200');
+    assert.deepEqual([a.target.likeCount, a.target.likedByOperator], [1, false]);
+    const same = a.rows.find(r => r.id === 'a-same')!;
+    assert.deepEqual([same.likeCount, same.likedByOperator], [2, true]);
+    assert.ok(a.rows.every(r => typeof r.likeCount === 'number' && typeof r.likedByOperator === 'boolean'));
+    assert.deepEqual([a.rows.find(r => r.id === 'b-adj')!.likeCount, a.rows.find(r => r.id === 'b-adj')!.likedByOperator], [0, false]);
+  } finally {
+    await likes.clear();
+  }
 });
 
 // ── The read ────────────────────────────────────────────────────────────────

@@ -140,7 +140,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - Enforce variety (artist spacing, album cooldown) at the point of choice, never inside the discovery tools.
 - The track-length cap and floor are different mechanisms; never unify them. A never-starve filter never returns its input array.
 - Tempo-derived timing is octave-safe: fold, then halve, never clamp.
-- The Library's Mixes fit is `mix.mixCompat` in bands (`music/mix-fit.ts`), never thresholds of its own, and its candidate read stays on `idx_tracks_mix`, never the wide rows (`music.md`).
+- The Library's Mixes fit is `mix.mixCompat` in bands (`music/mix-fit.ts`), never thresholds of its own, its candidate read stays on `idx_tracks_mix`, never the wide rows, and it lists one row per recording through `music/recording-dedupe.ts`, before the limit (`music.md`).
 - The seed track id is not a pick (`util/pick-seed.ts`).
 - A clean show (`show.excludeExplicit`) holds back only a positive `explicit` tag; no tag and unknown pass (`music/explicit-policy.ts`). It filters before every never-starve step, is hard on the pick paths and requests, and only the coast may relax it, last, in the booth log. The drain judges an unsent automatic pick again, and a tagged pick running into one fades where it begins (`music.md`).
 - The blocklist is absolute, with no never-starve anywhere, requests included. Its rules ride the existing chokepoints, and every name tier keys through one fold (`recency.nameKey`).
