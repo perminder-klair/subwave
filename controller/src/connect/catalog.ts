@@ -598,7 +598,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'A listing can be up to 15 seconds behind a library scan.',
         auth: 'admin',
         queryParams: [
-          { name: 'q', description: 'Plain text over the album\'s name and its artist\'s, case-insensitive', example: 'immunity' },
+          { name: 'q', description: 'Plain text over the album\'s name and its artist\'s; case and accents are ignored', example: 'immunity' },
           { name: 'sort', description: '`recent` (default: newest tagged first), `name`, `artist` or `year` (newest first)', example: 'recent' },
           { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
           { name: 'offset', description: 'Rows to skip', example: 0 },
@@ -650,13 +650,14 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         path: '/library/artists',
         summary: 'List artists',
         description:
-          'One row per artist who leads a track or an album. `albumCount` is the ' +
-          'albums holding one of their tracks, `genres` their most common three, ' +
-          'and `coverId` (for /cover/:id) a cover of the album their tracks aired ' +
-          'from most, else of their newest.',
+          'One row per artist who leads an album, as the music server lists its ' +
+          'artists (a joint track credit has a page but no row). `albumCount` is ' +
+          'the albums holding one of their tracks, `genres` their most common ' +
+          'three, and `coverId` (for /cover/:id) a cover of the album their tracks ' +
+          'aired from most, else of their newest.',
         auth: 'admin',
         queryParams: [
-          { name: 'q', description: 'Plain text over the artist\'s name, case-insensitive', example: 'hopkins' },
+          { name: 'q', description: 'Plain text over the artist\'s name; case and accents are ignored', example: 'hopkins' },
           { name: 'sort', description: '`name` (default) or `tracks` (most tracks first)', example: 'name' },
           { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
           { name: 'offset', description: 'Rows to skip', example: 0 },
@@ -676,8 +677,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The artist\'s row, their albums newest first, and their tracks a page at ' +
           'a time (album by album in that order, by title within one), with `total` ' +
-          'the full count. To queue a run of them, pass the id to /dj/queue-block ' +
-          'as { kind: "artist", id }. 404 for an unknown artist.',
+          'the full count. Answers for any artist id a track row carries, listed ' +
+          'or not. To queue a run of a listed artist, pass the id to ' +
+          '/dj/queue-block as { kind: "artist", id }. 404 for an unknown artist.',
         auth: 'admin',
         pathParams: [{ name: 'id', required: true, description: 'Artist id from /library/artists, or a track row\'s `artistId`', example: 'ar-jon-hopkins' }],
         queryParams: [

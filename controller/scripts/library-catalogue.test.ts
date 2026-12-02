@@ -56,11 +56,12 @@ track('b3', { ...blue, title: 'Blue', artist: 'Massive', year: 1990, duration_se
 track('m1', { ...mezz, title: 'Angel', tagged_at: T('2026-02-01'), genres: ['trip hop'], moods: ['dark'] });
 track('m2', { ...mezz, title: 'Teardrop', duration_sec: 330, tagged_at: T('2026-02-02'), genres: ['trip hop'], moods: ['calm'] });
 track('c1', { ...comp, title: 'Karma', artist: 'Massive', artist_id: 'ar-mass', duration_sec: 240, tagged_at: T('2026-01-10'), genres: ['electronic'], moods: ['warm'] });
-track('c2', { ...comp, title: 'Zed Song', artist: 'Zed', artist_id: 'ar-zed', duration_sec: 200, tagged_at: T('2026-01-10'), genres: ['pop'], moods: ['warm'] });
+// A joint credit: the music server gives it an artist id of its own, which leads no album.
+track('c2', { ...comp, title: 'Zed Song', artist: 'Zed & Yoko', artist_id: 'ar-joint', duration_sec: 200, tagged_at: T('2026-01-10'), genres: ['pop'], moods: ['warm'] });
 track('c3', { ...comp, title: 'Waterloo', artist: 'Abba', artist_id: 'ar-abba', duration_sec: 180, tagged_at: T('2026-01-10'), genres: ['pop'], moods: ['warm'] });
 track('a1', { ...abba, title: 'Dancing', duration_sec: 230, tagged_at: T('2025-12-01'), genres: ['pop', 'disco'], moods: ['warm'] });
 track('a2', { ...abba, title: 'Money', duration_sec: 190, tagged_at: T('2025-12-02'), genres: ['pop'], moods: ['warm'] });
-// No walk has stamped an album id on this row: an artist's track, on no album.
+// No walk has stamped an album id or an album artist on this row: an artist's track, on no album.
 track('x1', { title: 'Loose One', artist: 'Zed', artist_id: 'ar-zed', album: 'Loose', year: 2010, duration_sec: 100, genres: ['pop'] });
 // The station's own hourly mixdown, indexed by an old tagger (#273).
 track('arch', { title: '14-00', album_id: 'al-arch', artist_id: 'ar-arch', duration_sec: 3600 });
@@ -247,9 +248,9 @@ test('an unknown album is a 404, and its id never reaches the music server', asy
 
 // ── Artists ─────────────────────────────────────────────────────────────────
 
-test('one row per artist who leads a track or an album, by name', async () => {
+test('one row per artist who leads an album, by name', async () => {
   const { total, rows } = await get('/library/artists');
-  assert.equal(total, 4);
+  assert.equal(total, 4, 'the joint credit "Zed & Yoko" leads no album: it has a page, not a row');
   assert.deepEqual(rows.map((r: any) => r.name), ['Abba', 'Massive', 'Various Artists', 'Zed']);
   assert.deepEqual(rows[1], {
     id: 'ar-mass',
@@ -262,8 +263,10 @@ test('one row per artist who leads a track or an album, by name', async () => {
     // Nothing aired yet: their newest own album, not the newer compilation.
     coverId: 'm1',
   });
-  // Tracks on a row with no album id still count; the compilation is their one album.
-  assert.deepEqual(rows[3], { id: 'ar-zed', name: 'Zed', albumCount: 1, trackCount: 2, genres: ['pop'], coverId: 'c1' });
+  // A row no walk has named an album artist for lists its track artist, with
+  // the track's own art when there is no album to show.
+  assert.deepEqual(rows[3], { id: 'ar-zed', name: 'Zed', albumCount: 0, trackCount: 1, genres: ['pop'], coverId: 'x1' });
+  assert.deepEqual((await get('/library/artists?q=yoko')), { total: 0, rows: [] });
 });
 
 test('artists sort by track count, search by name and page', async () => {
@@ -304,8 +307,11 @@ test('an artist page: their albums newest first, their tracks a page at a time, 
   assert.deepEqual(ids(second.tracks), ['m1', 'm2']);
   assert.equal(second.total, 6);
 
-  // A track on no album comes after the albums.
-  assert.deepEqual(ids((await get('/library/artists/ar-zed')).tracks), ['c2', 'x1']);
+  // An artist the listing leaves out still has a page: a track row's artistId opens it.
+  const joint = await get('/library/artists/ar-joint');
+  assert.deepEqual(joint.artist, { id: 'ar-joint', name: 'Zed & Yoko', albumCount: 1, trackCount: 1, genres: ['pop'], coverId: 'c1' });
+  assert.deepEqual(ids(joint.tracks), ['c2']);
+  assert.deepEqual(ids(joint.albums), ['al-comp']);
   // The album artist of a compilation holds every track on it.
   assert.deepEqual(ids((await get('/library/artists/ar-va')).tracks), ['c1', 'c3', 'c2']);
 });
@@ -403,4 +409,61 @@ test('an album no walk named an album artist for takes its tracks\' artist only 
   // A row with neither id is on the album and belongs to no artist.
   assert.equal(mixed.albums[0].trackCount, 3);
   assert.deepEqual(mixed.artists.map(a => [a.id, a.trackCount]), [['ar-one', 1], ['ar-two', 1]]);
+});
+
+const built = (rows: Array<Partial<Parameters<typeof catalogue.buildCatalogue>[0][number]> & { id: string }>) =>
+  catalogue.buildCatalogue(rows.map(o => ({
+    title: o.id, artist: null, album: null, albumId: null, artistId: null, albumArtist: null, albumArtistId: null,
+    genres: null, genre: null, moods: [], audioMoods: [], lastfmTags: [], durationSec: 60, year: null, taggedAt: null, ...o,
+  })), () => null);
+
+test('an artist is named by the lead of their credits, and listed only when they lead an album', () => {
+  const cat = built([
+    // The only rows on this id carry a guest credit: the name is still the host.
+    { id: 't1', artist: 'Host Feat. Guest', artistId: 'ar-host', album: 'Single', albumId: 'al-s', albumArtist: 'Host Feat. Guest', albumArtistId: 'ar-host' },
+    // A joint credit on the host's record: an id of its own, leading no album.
+    { id: 't2', artist: 'Host & Friend', artistId: 'ar-pair', album: 'LP', albumId: 'al-lp', albumArtist: 'Host', albumArtistId: 'ar-host' },
+    { id: 't3', title: 'Loose', artist: 'Host & Friend', artistId: 'ar-pair' },
+  ]);
+  assert.equal(cat.artistById.get('ar-host')?.name, 'Host');
+  // But a whole credit the server keeps as an artist of its own is not
+  // shortened onto a name someone else already goes by: no second "Host".
+  const kept = built([
+    { id: 't1', artist: 'Host', artistId: 'ar-host', albumId: 'al-1', albumArtist: 'Host', albumArtistId: 'ar-host' },
+    { id: 't2', artist: 'Host Featuring Guest', artistId: 'ar-whole', albumId: 'al-2', albumArtist: 'Host Featuring Guest', albumArtistId: 'ar-whole' },
+    { id: 't3', artist: 'Host feat. Other', artistId: 'ar-host', albumId: 'al-1', albumArtist: 'Host', albumArtistId: 'ar-host' },
+  ]);
+  assert.deepEqual(kept.artists.map(a => [a.id, a.name]).sort(), [['ar-host', 'Host'], ['ar-whole', 'Host Featuring Guest']]);
+  // The joint track is on the page of the artist who leads its album.
+  assert.equal(cat.artistById.get('ar-host')?.trackCount, 2);
+  // t3 has no album artist yet (no walk named one), so its track artist is listed, as before that column.
+  assert.deepEqual(cat.artists.map(a => a.id).sort(), ['ar-host', 'ar-pair']);
+  const walked = built([
+    { id: 't1', artist: 'Host', artistId: 'ar-host', albumId: 'al-lp', albumArtist: 'Host', albumArtistId: 'ar-host' },
+    { id: 't2', artist: 'Host & Friend', artistId: 'ar-pair', albumId: 'al-lp', albumArtist: 'Host', albumArtistId: 'ar-host' },
+  ]);
+  assert.deepEqual(walked.artists.map(a => a.id), ['ar-host']);
+  assert.equal(walked.artistById.get('ar-pair')?.trackCount, 1, 'unlisted, but it has a page');
+  // An artist's tracks: their albums first, a track on no album after them.
+  assert.deepEqual(catalogue.artistTrackIds(cat, 'ar-pair'), ['t2', 't3']);
+});
+
+test('search ignores accents, and names file under their first letter or digit', () => {
+  const cat = built([
+    { id: 't1', album: "'G' Maane", albumId: 'al-g', artist: 'Prabh', artistId: 'ar-p', albumArtist: 'Prabh', albumArtistId: 'ar-p' },
+    { id: 't2', album: '#Hashtag', albumId: 'al-h', artist: 'Beyoncé', artistId: 'ar-b', albumArtist: 'Beyoncé', albumArtistId: 'ar-b' },
+    { id: 't3', album: 'Apple', albumId: 'al-a', artist: 'JAŸ-Z', artistId: 'ar-j', albumArtist: 'JAŸ-Z', albumArtistId: 'ar-j' },
+    { id: 't4', album: '2 Much', albumId: 'al-2', artist: '¥$', artistId: 'ar-y', albumArtist: '¥$', albumArtistId: 'ar-y' },
+    { id: 't5', album: 'Zebra', albumId: 'al-z', artist: 'Zed', artistId: 'ar-z', albumArtist: 'Zed', albumArtistId: 'ar-z' },
+  ]);
+  const names = (opts: object) => catalogue.listAlbums(cat, opts).rows.map(a => a.name);
+  // Not ahead of the whole alphabet: under G and H. Digits still come first.
+  assert.deepEqual(names({ sort: 'name' }), ['2 Much', 'Apple', "'G' Maane", '#Hashtag', 'Zebra']);
+  // A name with no letter or digit sorts as written.
+  assert.deepEqual(catalogue.listArtists(cat).rows.map(a => a.name), ['¥$', 'Beyoncé', 'JAŸ-Z', 'Prabh', 'Zed']);
+  assert.deepEqual(names({ q: 'beyonce' }), ['#Hashtag']);
+  assert.deepEqual(names({ q: 'BEYONCÉ' }), ['#Hashtag']);
+  assert.deepEqual(catalogue.listArtists(cat, { q: 'jay-z' }).rows.map(a => a.name), ['JAŸ-Z']);
+  assert.deepEqual(catalogue.listArtists(cat, { q: 'jaÿ' }).rows.map(a => a.name), ['JAŸ-Z']);
+  assert.deepEqual(names({ q: "'g'" }), ["'G' Maane"]);
 });

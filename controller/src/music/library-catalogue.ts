@@ -15,10 +15,24 @@
 // next walk: there is no name to group it under that the music server would
 // resolve back.
 //
+// Every such artist has a page, but only one who leads an album is LISTED.
+// A music server gives a joint track credit ("JAY-Z & Kanye West") an artist
+// id of its own and leaves it out of its artist list, and so does this one:
+// on the 10,381-track library this was first run against, listing every
+// credited id gave 3,840 artists where the server's own list has 1,094, with
+// 2,828 of them holding one track. The tracks are not lost: they are on the
+// page of the album's artist, who leads the record. A row whose album artist
+// no walk has stored yet lists its track artist, as before that column.
+//
 // Names come from the rows, not from a lookup: an album's is its tracks' album
 // tag, its artist the album artist the walk stored (else the track artist when
-// every track agrees, else unknown), and an artist's is the credit most of
-// their rows carry, so one "Host feat. Guest" row does not rename the host.
+// every track agrees, else unknown), and an artist's is the lead credit most
+// of their rows carry (recency.leadCredit), so "Host feat. Guest" on the
+// host's id reads "Host" even when it is the only row they have. The one
+// exception: when another artist already goes by that lead name and this one
+// never does, the id is the server's own entity for the whole credit (it
+// split "Feat." but kept "Featuring" on that library), and shortening it
+// would list two artists called "Kanye West". It keeps the credit as written.
 //
 // Like the Library counts line, the listing holds never-play tracks (counted,
 // per album, as `blockedCount`) and leaves the station archive out.
@@ -37,6 +51,7 @@
 import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
 import { isStationArchive } from './subsonic.js';
+import { leadCredit } from './recency.js';
 
 /** One library row, as the catalogue pass reads it. Also what the never-play list is asked about. */
 export interface CatalogueTrack {
@@ -101,6 +116,7 @@ export interface CatalogueEntryTrack {
 
 export interface Catalogue {
   albums: AlbumRow[];
+  /** The artists the listing shows: those who lead an album. Every artist is in `artistById`. */
   artists: ArtistRow[];
   albumTracks: Map<string, CatalogueEntryTrack[]>;
   artistTracks: Map<string, CatalogueEntryTrack[]>;
@@ -115,9 +131,15 @@ export interface Catalogue {
 const TOP_GENRES = 3;
 
 // Names sort the way a person files records: case and accents aside, "Vol. 2"
-// before "Vol. 10". One fixed locale, so the order does not move with the host's.
+// before "Vol. 10", and by their first letter or digit, so "'G' Maane" files
+// under G and "#Grindmode" under G rather than ahead of the whole alphabet. A
+// name with no letter or digit at all sorts as written. One fixed locale, so
+// the order does not move with the host's.
 const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
-const fold = (s: string) => s.toLowerCase();
+const filed = (s: string) => s.replace(/^[^\p{L}\p{N}]+/u, '') || s;
+// What a search compares: case and accents aside, so "beyonce" finds "Beyoncé"
+// and "jay-z" finds "JAŸ-Z". Nobody types the diacritic a tag was written with.
+const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Nulls last, whichever way the values run. */
 function cmpNullable<T>(a: T | null, b: T | null, cmp: (x: T, y: T) => number): number {
@@ -125,7 +147,7 @@ function cmpNullable<T>(a: T | null, b: T | null, cmp: (x: T, y: T) => number): 
   if (b == null) return -1;
   return cmp(a, b);
 }
-const byName = (a: string | null, b: string | null) => cmpNullable(a, b, (x, y) => collator.compare(x, y));
+const byName = (a: string | null, b: string | null) => cmpNullable(a, b, (x, y) => collator.compare(filed(x), filed(y)));
 const byNumber = (a: number | null, b: number | null) => cmpNullable(a, b, (x, y) => x - y);
 const byNumberDesc = (a: number | null, b: number | null) => cmpNullable(a, b, (x, y) => y - x);
 
@@ -171,11 +193,15 @@ interface AlbumAcc {
 
 interface ArtistAcc {
   id: string;
-  names: Map<string, number>;
+  /** Their credits as written, and each credit's lead act (see the header on names). */
+  credits: Map<string, number>;
+  leads: Map<string, number>;
   genres: Map<string, number>;
   /** Their albums, each with how often THEIR tracks on it aired. */
   albumPlays: Map<string, number>;
   tracks: CatalogueEntryTrack[];
+  /** Leads an album, so the listing shows them (see the header). */
+  listed: boolean;
 }
 
 /**
@@ -203,7 +229,7 @@ export function catalogueBuilder(
   const artistOf = (id: string): ArtistAcc => {
     let a = artistAcc.get(id);
     if (!a) {
-      a = { id, names: new Map(), genres: new Map(), albumPlays: new Map(), tracks: [] };
+      a = { id, credits: new Map(), leads: new Map(), genres: new Map(), albumPlays: new Map(), tracks: [], listed: false };
       artistAcc.set(id, a);
     }
     return a;
@@ -246,8 +272,13 @@ export function catalogueBuilder(
       if (r.albumArtistId) credited.add(r.albumArtistId);
       for (const id of credited) {
         const a = artistOf(id);
-        if (r.artistId === id) count(a.names, r.artist);
-        if (r.albumArtistId === id) count(a.names, r.albumArtist);
+        for (const credit of [r.artistId === id ? r.artist : null, r.albumArtistId === id ? r.albumArtist : null]) {
+          if (!credit) continue;
+          count(a.credits, credit);
+          count(a.leads, leadCredit(credit));
+        }
+        // The album's artist, or the track's where no walk has named one yet.
+        if (r.albumArtistId === id || r.albumArtistId == null) a.listed = true;
         for (const g of r.genres ?? []) count(a.genres, g);
         if (r.albumId) a.albumPlays.set(r.albumId, (a.albumPlays.get(r.albumId) ?? 0) + (plays.get(r.id) ?? 0));
         a.tracks.push(entry);
@@ -279,6 +310,24 @@ export function catalogueBuilder(
       albumTracks.set(a.id, a.tracks);
     }
 
+    // Who goes by each name outright: a credit with no feat. marker on their id.
+    const goesBy = new Map<string, Set<string>>();
+    for (const a of artistAcc.values()) {
+      for (const credit of a.credits.keys()) {
+        if (leadCredit(credit) !== credit) continue;
+        const key = fold(credit);
+        if (!goesBy.has(key)) goesBy.set(key, new Set());
+        goesBy.get(key)!.add(a.id);
+      }
+    }
+    const nameOf = (a: ArtistAcc): string | null => {
+      const lead = ranked(a.leads)[0] ?? null;
+      if (lead == null || a.credits.has(lead)) return lead;
+      const others = goesBy.get(fold(lead));
+      const taken = !!others && [...others].some(id => id !== a.id);
+      return taken ? ranked(a.credits)[0] ?? lead : lead;
+    };
+
     const artists: ArtistRow[] = [];
     const artistById = new Map<string, ArtistRow>();
     const artistTracks = new Map<string, CatalogueEntryTrack[]>();
@@ -298,13 +347,13 @@ export function catalogueBuilder(
       const anyTrack = a.tracks.reduce<string | null>((min, t) => (min == null || t.id < min ? t.id : min), null);
       const row: ArtistRow = {
         id: a.id,
-        name: ranked(a.names)[0] ?? null,
+        name: nameOf(a),
         albumCount: theirs.length,
         trackCount: a.tracks.length,
         genres: ranked(a.genres).slice(0, TOP_GENRES),
         coverId: cover?.coverId ?? anyTrack,
       };
-      artists.push(row);
+      if (a.listed) artists.push(row);
       artistById.set(a.id, row);
       artistTracks.set(a.id, a.tracks);
       artistAlbums.set(a.id, theirs);
