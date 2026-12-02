@@ -149,6 +149,7 @@ import {
   transitionAskOf,
   ENTRY_EFFECTS,
   seamRecordAtPlay,
+  pendingStemCueInSec,
   seamStartSec,
   stemClipExtraSec,
   voiceChannelFor,
@@ -5014,18 +5015,19 @@ class Queue {
     return kept.at(-1)?.track ?? this.current?.track ?? null;
   }
 
-  // Seconds until a track queued now would start: behind the track on air and
-  // everything queued, less what "start now" is about to drop. Null when a
-  // length ahead of it is unknown; 0 with nothing on air or queued.
+  // Seconds until a track queued now would fade in: behind the track on air
+  // and everything queued, less what "start now" is about to drop. The same
+  // walk as `airsAt` (runningOrder), so a steer's lead and the running order
+  // never disagree. Null when a length ahead of it is unknown; 0 with nothing
+  // on air or queued, and never below 0 (a track already inside the on-air
+  // one's exit overlap would start as soon as it reached the mixer).
   secondsUntilQueuedTail(startNow: boolean): number | null {
-    let sec = this.current ? this.remainingSecOnAir() : 0;
-    if (sec == null) return null;
-    for (const item of startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming) {
-      const playable = this.playableSecOf(item);
-      if (playable == null) return null;
-      sec += playable + this.ownHiddenDelaySec(item);
-    }
-    return sec;
+    const items = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const start = this.current
+      ? { endSec: this.remainingSecOnAir(), prev: this.current }
+      : { endSec: 0, prev: null, idle: true };
+    const { nextStartSec } = this.runningOrder(items, start);
+    return nextStartSec == null ? null : Math.max(0, nextStartSec);
   }
 
   // A steer's opening tracks that have not aired, for the dashboard.
@@ -5135,19 +5137,47 @@ class Queue {
   // item's also delays everything behind it; an unsent one's is decided at its
   // own drain, so it counts for that item alone.
   upcomingTiming(): { durationSec: number | null; airsInSec: number | null }[] {
+    return this.runningOrder(this.upcoming, { endSec: this.remainingSecOnAir(), prev: this.current }).rows;
+  }
+
+  // The walk itself, over ITEMS from a starting point: `endSec` is when the
+  // playable span before the first item ends (null: unknown), `prev` the item
+  // that span belongs to, and `idle` says nothing is airing, so the first item
+  // starts at `endSec` with no seam to overlap. `nextStartSec` is when a plain
+  // track queued behind the last item would fade in.
+  //
+  // What an item's start means for the items behind it: a SENT item's bed or
+  // break is on the mixer's timeline and pushes them back; an unsent one's is
+  // decided at its own drain, so behind it the walk carries on from the plain
+  // seam start it would have without one (the overlap included, not just the
+  // delay taken off). Its span is its playable length, plus a stem clip it
+  // comes in through, less the head that clip already plays while its own cue
+  // in is unstamped (queue/pure.ts stemClipExtraSec, pendingStemCueInSec).
+  private runningOrder(
+    items: readonly QueueItem[],
+    start: { endSec: number | null; prev: QueueItem | null; idle?: boolean },
+  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; nextStartSec: number | null } {
     const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
-    let endSec = this.remainingSecOnAir();
-    let prev: QueueItem | null = this.current;
-    return this.upcoming.map((item) => {
+    let { endSec, prev } = start;
+    let idle = !!start.idle;
+    const plainStartSec = (end: number) => (idle ? end : seamStartSec(end, prev, {}, stationCrossSec));
+    const rows = items.map((item) => {
       const durationSec = this.playableSecOf(item);
-      const airsInSec = endSec == null ? null : seamStartSec(endSec, prev, item, stationCrossSec);
-      const carried = item.sent ? 0 : this.ownHiddenDelaySec(item);
-      endSec = airsInSec == null || durationSec == null
-        ? null
-        : airsInSec - carried + stemClipExtraSec(prev, item) + durationSec;
+      let airsInSec: number | null = null;
+      if (endSec != null) {
+        airsInSec = idle ? endSec + this.ownHiddenDelaySec(item) : seamStartSec(endSec, prev, item, stationCrossSec);
+        const startBehind = item.sent ? airsInSec : plainStartSec(endSec);
+        endSec = durationSec == null
+          ? null
+          : startBehind
+            + Math.max(0, durationSec - pendingStemCueInSec(item))
+            + stemClipExtraSec(prev, item, stationCrossSec);
+      }
       prev = item;
+      idle = false;
       return { durationSec, airsInSec };
     });
+    return { rows, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
   }
 
   // Tracks played in the last `hours` hours — used by the picker to block

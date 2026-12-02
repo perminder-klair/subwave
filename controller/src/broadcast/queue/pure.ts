@@ -687,8 +687,11 @@ export function requestWaitClause(input: {
 //   * a bed or a pause-and-talk silence REPLACES the seam: it is fed over the
 //     outgoing's exit and the incoming fades in over its tail, and its stored
 //     delay (bedDelaySec, pauseDelaySec) is already net of both overlaps, so
-//     the incoming starts at the outgoing's end plus that delay and nothing
-//     more is taken off;
+//     the incoming starts at the outgoing's end plus that delay. A bed's delay
+//     nets the outgoing's own stamp (maybePushBed's entryCrossSec). A pause's
+//     nets the STATION crossfade, which sizes the silence as a safe upper
+//     bound (maybePushPauseTalk), while the mixer overlaps the silence by the
+//     outgoing's own stamp, so the shortfall between the two is added back;
 //   * a stem-blend clip carries the INCOMING track's own title and id
 //     (subsonic.getClipUri), so the incoming is stamped as started when the
 //     clip fades in: an ordinary overlap on the outgoing's stamp (the clip's
@@ -697,7 +700,8 @@ export function requestWaitClause(input: {
 // Not counted, because the queue cannot see them: a jingle the mixer's rotate
 // or an operator press puts between two songs (a jingle seam is a `sequence`,
 // with no overlap), and a mixer whose crossfade differs from the saved one
-// until /restart-mixer.
+// until /restart-mixer (a pause armed before a crossfade change is judged on
+// the new figure too).
 export function seamStartSec(
   outgoingEndSec: number,
   outgoing: Pick<QueueItem, 'track'> | null | undefined,
@@ -705,8 +709,12 @@ export function seamStartSec(
   stationCrossSec: number,
 ): number {
   const hidden = (Number(incoming.bedDelaySec) || 0) + (Number(incoming.pauseDelaySec) || 0);
-  if (incoming.bedded || incoming.pauseDelaySec != null) return outgoingEndSec + hidden;
-  return outgoingEndSec - exitOverlapSec(outgoing, stationCrossSec) + hidden;
+  const overlap = exitOverlapSec(outgoing, stationCrossSec);
+  if (incoming.pauseDelaySec != null) {
+    return outgoingEndSec + hidden + Math.max(0, stationOverlapSec(stationCrossSec) - overlap);
+  }
+  if (incoming.bedded) return outgoingEndSec + hidden;
+  return outgoingEndSec - overlap + hidden;
 }
 
 // How long OUTGOING's exit overlaps whatever follows it: its own stamp when it
@@ -718,22 +726,41 @@ export function exitOverlapSec(
 ): number {
   const own = outgoing?.track?.crossSec;
   if (typeof own === 'number' && Number.isFinite(own) && own >= 0) return own;
+  return stationOverlapSec(stationCrossSec);
+}
+
+function stationOverlapSec(stationCrossSec: number): number {
   return Number.isFinite(stationCrossSec) && stationCrossSec > 0 ? stationCrossSec : 0;
 }
 
 // Seconds a stem-blend clip adds to the span of the track it leads into. The
-// clip fades in over the outgoing's last `lead` seconds (when the incoming is
-// stamped as started) and the incoming's own file fades in over the clip's last
-// `lead`, so the file starts `clipSec - lead` after that stamp. The incoming's
-// cue in already skips what the clip played. 0 without a measured clip length.
+// clip fades in over the outgoing's exit overlap (its stamp, the clip's lead;
+// when the incoming is stamped as started) and the incoming's own file fades in
+// over the clip's last `lead`, so the file starts `clipSec - lead` after that
+// stamp. 0 without a measured clip length. The incoming's cue in skips what
+// the clip played, but only once its own drain stamps it: until then
+// `pendingStemCueInSec` is that part, still inside its playable span.
 export function stemClipExtraSec(
   outgoing: Pick<QueueItem, 'track' | 'stemBlend'> | null | undefined,
   incoming: Pick<QueueItem, 'stemSeam'>,
+  stationCrossSec: number,
 ): number {
   const clipSec = Number((outgoing?.stemBlend as { clipSec?: unknown } | null | undefined)?.clipSec);
   if (!incoming.stemSeam || !Number.isFinite(clipSec) || clipSec <= 0) return 0;
-  const lead = Number(outgoing?.track?.crossSec);
-  return Math.max(0, clipSec - (Number.isFinite(lead) && lead > 0 ? lead : 0));
+  return Math.max(0, clipSec - exitOverlapSec(outgoing, stationCrossSec));
+}
+
+// The head of a stem-seam track the clip already plays, while its own cue in
+// is unstamped. The pair's drain sets `stemCueInSec` when it arms the blend,
+// and the track's own drain folds it into `cueInSec` (with the silence trim's);
+// between the two, `playableSecOf` still counts the whole file, so a clock that
+// also adds the clip must take this off or the seam is counted twice.
+export function pendingStemCueInSec(
+  incoming: Pick<QueueItem, 'stemSeam' | 'stemCueInSec' | 'cueInSec'>,
+): number {
+  if (!incoming.stemSeam || incoming.cueInSec != null) return 0;
+  const cue = Number(incoming.stemCueInSec);
+  return Number.isFinite(cue) && cue > 0 ? cue : 0;
 }
 
 // Effective start time of an on-air track after excluding idle-pause time

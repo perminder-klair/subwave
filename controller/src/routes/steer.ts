@@ -123,9 +123,14 @@ async function introduction(playable: any[], previous: any, direction: string | 
   }
 }
 
-// How soon a track queued now would start, and how long the steer has left.
+// How soon a track queued now would fade in, how long the steer has left, and
+// the overlap each later opening track takes off the one ahead of it.
 function timingFor(steer: Steer, startNow: boolean) {
-  return { leadSec: queue.secondsUntilQueuedTail(startNow), windowSec: (steer.expiresAt - Date.now()) / 1000 };
+  return {
+    leadSec: queue.secondsUntilQueuedTail(startNow),
+    windowSec: (steer.expiresAt - Date.now()) / 1000,
+    overlapSec: Number(settings.get()?.crossfadeDuration) || 0,
+  };
 }
 
 // A steer none of whose tracks could start before it ends would change
@@ -187,7 +192,7 @@ async function queueOpening(picks: any[], key: string, body: SteerBody, { introd
   let skipped = picks.length - eligible.length;
   const timing = steer ? timingFor(steer, body.startNow) : null;
   const playable = timing
-    ? eligible.slice(0, openingTracksThatFit(eligible.map(lengthOf), timing.leadSec, timing.windowSec))
+    ? eligible.slice(0, openingTracksThatFit(eligible.map(lengthOf), timing.leadSec, timing.windowSec, timing.overlapSec))
     : eligible;
   const unfit = eligible.length - playable.length;
   const previous = queue.tailTrack(body.startNow);
@@ -237,7 +242,7 @@ router.post('/steer/preview', requireAdmin, validateBody(steerRequestSchema), as
     const timing = once ? null : timingFor(steer, body.startNow);
     if (timing) refuseWithoutRoom(timing, body.startNow);
     const opening = await openingList(steer, once, body.startNow);
-    const fit = timing ? openingTracksThatFit(opening.picks.map(lengthOf), timing.leadSec, timing.windowSec) : opening.picks.length;
+    const fit = timing ? openingTracksThatFit(opening.picks.map(lengthOf), timing.leadSec, timing.windowSec, timing.overlapSec) : opening.picks.length;
     res.json({ picks: opening.picks.map(brief), fit, pool: opening.pool, cached: opening.cached, at: opening.at, warnings: [...warnings, ...openingWarnings(opening)] });
   } catch (err: any) {
     refuse(res, err, 'POST /steer/preview');

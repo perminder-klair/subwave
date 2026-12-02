@@ -192,3 +192,137 @@ test('a stem-blend clip: the incoming starts at the clip lead, and its span grow
   // y's file fades in over the clip's last 0.3 s, then plays 220 s.
   assert.ok(Math.abs(zAt - (yAt + (16 - 0.3) + 220 - CROSS)) < 2, `z at ${zAt}s`);
 });
+
+// Between the pair's drain arming a blend (stemSeam, stemCueInSec on the
+// incoming) and the incoming's own drain folding that into cueInSec, the
+// incoming's playable span still counts the head the clip plays. The clock
+// must not add the clip on top of it: the forecast behind it is the same
+// before and after that drain.
+test('a stem-blend clip armed ahead of the incoming drain is not counted twice', async () => {
+  onAir(200);
+  await push('x', 180);
+  await push('y', 240);
+  await push('z', 180);
+  const [x, y] = queue.upcoming;
+  Object.assign(x, { sent: true, stemBlend: { clipPath: '/c.wav', outCueSec: 170, inCueSec: 20, clipSec: 16 } });
+  x.track.crossSec = 0.3;
+  x.cueOutSec = 170;
+  Object.assign(y, { stemSeam: true, stemCueInSec: 20 });
+  const [, yBefore, zBefore] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(zBefore - (yBefore + (16 - 0.3) + 220 - CROSS)) < 2, `z at ${zBefore}s before y's drain`);
+  Object.assign(y, { sent: true, cueInSec: 20 });
+  const [, yAfter, zAfter] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(yAfter - yBefore) < 0.5 && Math.abs(zAfter - zBefore) < 0.5, `moved ${zAfter - zBefore}s at y's drain`);
+});
+
+// A silence trim that cuts deeper than the clip's cue wins at the drain
+// (cueInSec is the larger of the two); the pending clip head is then spent.
+test('a stamped cue in replaces the pending clip head', async () => {
+  onAir(200);
+  await push('x', 180);
+  await push('y', 240);
+  await push('z', 180);
+  const [x, y] = queue.upcoming;
+  Object.assign(x, { sent: true, stemBlend: { clipPath: '/c.wav', outCueSec: 170, inCueSec: 20, clipSec: 16 } });
+  x.track.crossSec = 0.3;
+  x.cueOutSec = 170;
+  Object.assign(y, { sent: true, stemSeam: true, stemCueInSec: 20, cueInSec: 25 });
+  const [, yAt, zAt] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(zAt - (yAt + (16 - 0.3) + 215 - CROSS)) < 2, `z at ${zAt}s`);
+});
+
+// The clip's lead is the outgoing's exit overlap, the same figure the seam
+// takes off, so a missing stamp falls back to the station crossfade on both.
+test("a stem clip's lead falls back to the station crossfade, like the seam", async () => {
+  onAir(200);
+  await push('x', 180);
+  await push('y', 240);
+  await push('z', 180);
+  const [x, y] = queue.upcoming;
+  Object.assign(x, { sent: true, stemBlend: { clipPath: '/c.wav', outCueSec: 170, inCueSec: 20, clipSec: 16 } });
+  x.cueOutSec = 170;
+  Object.assign(y, { sent: true, stemSeam: true, cueInSec: 20 });
+  const [xAt, yAt, zAt] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(yAt - (xAt + 170 - CROSS)) < 2, `y at ${yAt}s`);
+  assert.ok(Math.abs(zAt - (yAt + (16 - CROSS) + 220 - CROSS)) < 2, `z at ${zAt}s`);
+});
+
+// An unsent item's bed is decided at its own drain, so it delays that item
+// alone; behind it the clock carries on from the plain seam start, with the
+// overlap the bed would have replaced, not just the delay taken off.
+test("an unsent item's bed delays it alone, and the seam behind it keeps its overlap", async () => {
+  onAir(200);
+  await push('linked', 180);
+  await push('next', 200);
+  const [plainLinked, plainNext] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  Object.assign(queue.upcoming[0], { bedded: true, bedDelaySec: 24 });
+  const [linked, next] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(linked - (plainLinked + 24 + CROSS)) < 1, `linked moved ${linked - plainLinked}s`);
+  assert.ok(Math.abs(next - plainNext) < 0.5, `next moved ${next - plainNext}s`);
+});
+
+// The silence is sized on the station crossfade (a safe upper bound), and its
+// delay nets that figure, but the mixer overlaps the silence by the outgoing's
+// own stamp: the difference is time the incoming waits.
+test("a pause-and-talk break after a short cross stamp adds back what the stamp didn't overlap", async () => {
+  onAir(200);
+  (queue.current as any).track.crossSec = 4;
+  await push('after-break', 180);
+  await push('then', 180);
+  Object.assign(queue.upcoming[0], { sent: true, pauseDelaySec: 20 });
+  const [row, then] = upcomingRows().map((r) => airsInSec(r.airsAt)!);
+  assert.ok(Math.abs(row - (200 + 20 + (CROSS - 4))) < 2, `at ${row}s`);
+  assert.ok(Math.abs(then - (row + 180 - CROSS)) < 2, `then at ${then}s`);
+});
+
+test('the seam rule, directly', async () => {
+  const { seamStartSec, exitOverlapSec, stemClipExtraSec, pendingStemCueInSec } = await import('../src/broadcast/queue/pure.js');
+  const stamped = (crossSec?: number) => ({ track: { id: 't', title: 't', ...(crossSec == null ? {} : { crossSec }) } }) as any;
+  assert.equal(exitOverlapSec(stamped(6), 12), 6);
+  assert.equal(exitOverlapSec(stamped(0), 12), 0, 'a zero stamp is a hard cut, not a missing one');
+  assert.equal(exitOverlapSec(stamped(), 12), 12);
+  assert.equal(exitOverlapSec(null, 12), 12, 'an untracked play overlaps by the station crossfade');
+  assert.equal(exitOverlapSec(stamped(), NaN), 0);
+  assert.equal(seamStartSec(100, stamped(6), {}, 12), 94);
+  assert.equal(seamStartSec(100, stamped(6), { bedded: true, bedDelaySec: 10 }, 12), 110);
+  assert.equal(seamStartSec(100, stamped(6), { pauseDelaySec: 10 }, 12), 116);
+  assert.equal(seamStartSec(100, stamped(15), { pauseDelaySec: 10 }, 12), 110, 'a stamp above the station figure never pulls a break earlier');
+  assert.equal(seamStartSec(100, stamped(), { pauseDelaySec: 0 }, 12), 100, 'a zero-delay break still replaces the seam');
+  const blend = (clipSec: unknown, crossSec?: number) => ({ ...stamped(crossSec), stemBlend: { clipSec } }) as any;
+  assert.equal(stemClipExtraSec(blend(16, 0.3), { stemSeam: true }, 12), 15.7);
+  assert.equal(stemClipExtraSec(blend(16), { stemSeam: true }, 12), 4);
+  assert.equal(stemClipExtraSec(blend(8), { stemSeam: true }, 12), 0, 'never negative');
+  assert.equal(stemClipExtraSec(blend(16, 0.3), {}, 12), 0, 'only into a stem seam');
+  assert.equal(stemClipExtraSec(blend(undefined, 0.3), { stemSeam: true }, 12), 0, 'no measured clip, nothing added');
+  assert.equal(pendingStemCueInSec({ stemSeam: true, stemCueInSec: 20 }), 20);
+  assert.equal(pendingStemCueInSec({ stemSeam: true, stemCueInSec: 20, cueInSec: 0 }), 0, 'any stamped cue in, even 0, has spent it');
+  assert.equal(pendingStemCueInSec({ stemCueInSec: 20 }), 0);
+  assert.equal(pendingStemCueInSec({ stemSeam: true }), 0);
+});
+
+// The steer's lead is the same walk as airsAt: a track queued behind the tail
+// is forecast where the lead said it would start.
+test("a steer's lead is where a track queued behind the tail is forecast", async () => {
+  onAir(200, 50);
+  await push('a', 180);
+  await push('b', 240);
+  queue.upcoming[0].track.crossSec = 6;
+  const lead = queue.secondsUntilQueuedTail(false)!;
+  assert.ok(Math.abs(lead - (150 - CROSS + 180 - 6 + 240 - CROSS)) < 2, `lead ${lead}s`);
+  await push('c', 200);
+  const c = airsInSec(upcomingRows()[2].airsAt)!;
+  assert.ok(Math.abs(c - lead) < 1, `c at ${c}s, lead ${lead}s`);
+});
+
+test("a steer's lead: nothing queued, inside the on-air overlap, and idle", async () => {
+  onAir(200, 50);
+  assert.ok(Math.abs(queue.secondsUntilQueuedTail(false)! - (150 - CROSS)) < 2);
+  onAir(200, 195);
+  assert.equal(queue.secondsUntilQueuedTail(false), 0, 'already inside the exit overlap: it starts as soon as it is handed over');
+  queue.current = null;
+  assert.equal(queue.secondsUntilQueuedTail(false), 0);
+  await push('a', 100);
+  await push('b', 60);
+  // Nothing on air: the first starts now with no seam to overlap.
+  assert.ok(Math.abs(queue.secondsUntilQueuedTail(false)! - (100 + 60 - CROSS - CROSS)) < 0.5);
+});
