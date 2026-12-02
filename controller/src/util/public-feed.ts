@@ -27,6 +27,10 @@ const PUBLIC_QUEUE_KEYS = [
   'nextTransition',
   'autoPick',
   'autoLink',
+  // The station mode (Auto / Assist / Manual) and what it runs as. The queue
+  // puts only that here (station-mode.ts stationModePublic): when, why and from
+  // which surface it last changed is operator activity, on GET /dj/mode.
+  'mode',
   'pickerBusy',
 ] as const;
 

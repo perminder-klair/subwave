@@ -73,7 +73,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
     const piperVoices = await piper.listPiperVoices();
     const voiceDir = chatterbox.voiceDir();
     res.json({
-      autoPick: queue.autoPick,
+      autoPick: queue.effectiveAutoPick(),
       pickerBusy: queue.pickerBusy,
       streamOnAir,
       onAir,

@@ -27,6 +27,8 @@ import {
   skillCreateBodySchema,
 } from '../schemas/skill-server.js';
 import { validateBody } from '../middleware/validate.js';
+import { setStationMode, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
+import { stationModeBodySchema, type StationModeBody } from '../schemas/station-mode.js';
 import { firstMessage } from '../util/zod-error.js';
 import { writeSkillFile, msToCooldownStr, resetBuiltinSkill } from '../skills/scaffold.js';
 import {
@@ -824,10 +826,39 @@ router.post('/dj/refresh-playlist', requireAdmin, async (req, res) => {
 });
 
 // Toggle between-track DJ links (mirrors POST /auto-pick).
+// Like /auto-pick, a switch within Auto: outside it, reported off and a write
+// refused with the stored switch untouched (routes/settings/station.ts).
 router.post('/dj/auto-link', requireAdmin, (req, res) => {
-  if (typeof req.body?.on === 'boolean') queue.autoLink = req.body.on;
+  const mode = stationModeView();
+  if (typeof req.body?.on === 'boolean') {
+    if (mode.runsAs !== 'auto') {
+      return res.status(409).json({ error: switchHeldMessage('auto-link', mode), autoLink: false, mode });
+    }
+    queue.autoLink = req.body.on;
+  }
   queue.log('scheduler', `auto-link ${queue.autoLink ? 'enabled' : 'disabled'}`);
-  res.json({ autoLink: queue.autoLink });
+  res.json({ autoLink: queue.effectiveAutoLink(), mode });
+});
+
+// The station mode (subwave-pro#25, broadcast/station-mode.ts). Its own on-air
+// route, not a settings field: a token with the `air` scope will be allowed to
+// switch it (S6), never the admin settings write. Setting the mode it already
+// has changes and stamps nothing. The surface is the web admin when the
+// request carries X-Subwave-Console (lib/adminAuth.ts sends it), else the API.
+router.get('/dj/mode', requireAdmin, (_req, res) => {
+  res.json(stationModeView());
+});
+
+router.post('/dj/mode', requireAdmin, validateBody(stationModeBodySchema), async (req, res) => {
+  const { mode } = req.body as StationModeBody;
+  try {
+    const via = req.get('X-Subwave-Console') ? 'web-admin' : 'api';
+    const { changed, view } = await setStationMode(mode, { reason: 'operator', via });
+    res.json({ ...view, changed });
+  } catch (err) {
+    queue.log('error', `/dj/mode failed: ${(err as Error).message}`);
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 // The admin seam read (getsubwave/desktop#20): what the controller armed for
