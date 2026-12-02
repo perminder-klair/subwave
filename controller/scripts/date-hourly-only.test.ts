@@ -23,7 +23,8 @@ const { buildSituation } = await import('../src/skills/_agent.js');
 const { buildSegmentTools, withSkillDate } = await import('../src/llm/internal/tools/segment-tools.js');
 const { dateDetailFor, skillDateDetail, skillWantsFullDate } = await import('../src/broadcast/date-policy.js');
 const { findDatePhrases, stripDateSentences } = await import('../src/broadcast/date-phrases.js');
-const { promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
+const { HOURLY_CHECK_STRIPPED, promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
+const { queue } = await import('../src/broadcast/queue.js');
 
 // Monday 30 November 2026, 14:20 at the station: a fixed clock.
 const moment = () => ({
@@ -168,6 +169,13 @@ test('stated dates are found in every supported shape and language, and nothing 
     'The thirtieth of November, a grey one.',
     'Δευτέρα 30 Νοεμβρίου, καλησπέρα.',
     'Σήμερα 30 του Νοέμβρη.',
+    'Στις 3 Απρίλη παίζουμε.',
+    'Это было 30-го, в ноябре 2 раза.',
+    'Było to 3 w listopadzie.',
+    'Feb 3 was a good night.',
+    'On Dec. 3rd we play live.',
+    'See you 3 Nov at the club.',
+    "It's 30.11. today.",
     'Νοέμβριος 30, απόγευμα.',
     'Nous sommes le 30 novembre.',
     'Heute ist der 30. November.',
@@ -188,6 +196,17 @@ test('stated dates are found in every supported shape and language, and nothing 
     'Δευτέρα απόγευμα, με καφέ.',
     'Top 40 hits all afternoon.',
     'At 10:30 in November we close the doors.',
+    // English words that start like a month name, beside a number.
+    "We're marching 2 by 2 into the night.",
+    "Here's Augustana with 3 minutes of joy.",
+    "Number 1 in Marchesi's list.",
+    // Polish month stems against Spanish and Italian words.
+    'Estamos listos para 3 canciones.',
+    'Top 1 de la lista.',
+    // An abbreviation only right beside a day, and a dotted pair only mid-sentence.
+    'Thanks Jan, 2 more coming.',
+    "It's 12.5. Light rain later.",
+    'Track 7 from her July album.',
   ]) assert.deepEqual(findDatePhrases(line), [], line);
 });
 
@@ -197,6 +216,14 @@ test('prompt memory withholds date-stating sentences, and keeps the rest of the 
   assert.equal(stripDateSentences('No date here at all.'), 'No date here at all.');
   assert.equal(stripDateSentences('Four p.m. here on the 30th of November. Stay close.'), 'Stay close.', 'an abbreviation dot is not a sentence end');
   assert.equal(promptMemoryText('It is 30 November. Stay close.'), 'Stay close.');
+  assert.equal(stripDateSentences('On Dec. 3rd we play live. Yes.'), 'Yes.', 'an abbreviation before its day is not a sentence end');
+  assert.equal(stripDateSentences('Heute ist der 30. November. Gut.'), 'Gut.', 'a German ordinal day is not a sentence end');
+  assert.equal(stripDateSentences("It's 30.11. today. Great."), 'Great.');
+  // A capital letter ends a sentence after a word ("Plan B."), not in a run of initials.
+  assert.equal(stripDateSentences('That was Plan B. Next up, on the 30th of November, more. Bye.'), 'That was Plan B. Bye.');
+  assert.equal(stripDateSentences('Lovely. J. S. Bach wrote this on 30 November. Next.'), 'Lovely. Next.');
+  assert.equal(stripDateSentences('Lovely. B. B. King on 30 November. Next.'), 'Lovely. Next.');
+  assert.equal(stripDateSentences('Lovely, by J. Cole on 30 November. Next.'), 'Next.');
 
   const now = Date.parse('2026-11-30T13:20:00.000Z');
   const turns = [
@@ -207,6 +234,25 @@ test('prompt memory withholds date-stating sentences, and keeps the rest of the 
   assert.deepEqual(entries.map((e) => e.message), ['Ένα τραγούδι για τη βροχή.'], 'a line that only stated the date is gone');
   const recap = promptRecapEntries(entries, { limit: 6, withinMinutes: 60, maxChars: 400 }, now);
   assert.deepEqual(recap.map((e) => e.message), ['Ένα τραγούδι για τη βροχή.']);
+});
+
+test('an hourly check that only stated the date leaves a stand-in in the recap, never in the openers', () => {
+  const now = Date.parse('2026-11-30T13:20:00.000Z');
+  const turns = [
+    { t: '2026-11-30T13:00:00.000Z', role: 'segment', kind: 'hourly-check', text: 'Two o\'clock, Monday 30 November.' },
+    { t: '2026-11-30T13:05:00.000Z', role: 'segment', kind: 'link', text: 'Monday, the 30th of November.' },
+  ];
+  const entries = promptMemoryEntries(turns);
+  assert.deepEqual(entries.map((e) => [e.kind, e.message, e.standIn]), [['hourly-check', HOURLY_CHECK_STRIPPED, true]], 'a link of only dates still goes');
+  const recap = promptRecapEntries(entries, { limit: 6, withinMinutes: 60, maxChars: 400 }, now);
+  assert.deepEqual(recap.map((e) => e.message), [HOURLY_CHECK_STRIPPED]);
+
+  session.start({ ...moment(), dominantMood: 'calm', listeners: 1, weather: null, festival: null } as never);
+  session.appendTurn({ role: 'segment', kind: 'hourly-check', text: 'Two o\'clock, Monday 30 November.' });
+  session.appendTurn({ role: 'segment', kind: 'link', text: 'Here comes the rain again.' });
+  assert.match(queue.getDjRecap({ limit: 6, withinMinutes: 60, maxChars: 400 }) ?? '', /\[hourly\]: "\(the top-of-the-hour time check aired here/);
+  assert.deepEqual(queue.getRecentOpeners(), ['Here comes the rain again.']);
+  assert.doesNotMatch(session.windowMessages().map((m) => m.content).join('\n'), /time check aired/, 'the stand-in is a recap line, never a replayed turn');
 });
 
 test('the replayed session turns withhold a stated date too, and the session keeps the words', () => {

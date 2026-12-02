@@ -32,7 +32,13 @@ export interface PromptMemoryEntry {
   t: string;
   kind: string;
   message: string;
+  // Not words that aired: HOURLY_CHECK_STRIPPED in place of a line memory
+  // withheld whole. A recap shows it; the openers list skips it.
+  standIn?: true;
 }
+
+// The recap's line for an hourly check whose every sentence stated the date.
+export const HOURLY_CHECK_STRIPPED = '(the top-of-the-hour time check aired here; its words are withheld)';
 
 // `personaId` is the session's OWN persona. A foreign speaker is either the
 // mic-pass sign-off or a guest co-host, treated differently below.
@@ -47,7 +53,14 @@ export function promptMemoryEntries(
     // recover() validates the array but not each turn, and getDjRecap() runs
     // synchronously inside request/DJ routes: a hand-edited state file must
     // not turn into a 500.
-    const text = typeof turn.text === 'string' ? promptMemoryText(turn.text.trim()) : '';
+    const aired = typeof turn.text === 'string' ? turn.text.trim() : '';
+    let text = promptMemoryText(aired);
+    // An hourly check that only stated the date strips to nothing, but that it
+    // aired is still news to the next prompt (the recap's "[hourly]" line says
+    // the time check is done). A stand-in line keeps that, marked so the
+    // openers list never offers it as a way a line began.
+    const stoodIn = !text && Boolean(aired) && turn.kind === 'hourly-check';
+    if (stoodIn) text = HOURLY_CHECK_STRIPPED;
     if (!text) continue;
     const speakerId = turn.meta?.personaId;
     const foreign = Boolean(speakerId) && speakerId !== personaId;
@@ -58,7 +71,7 @@ export function promptMemoryEntries(
     // Everything else foreign is a guest co-host. Carry the attribution so the
     // recap doesn't hand the host a guest's words as their own.
     const speaker = foreign ? (turn.meta?.personaName || 'another host') : null;
-    out.push({ t: turn.t, kind: turn.kind, message: speaker ? `${speaker}: ${text}` : text });
+    out.push({ t: turn.t, kind: turn.kind, message: speaker ? `${speaker}: ${text}` : text, ...(stoodIn ? { standIn: true } : {}) });
   }
   return out.reverse();
 }

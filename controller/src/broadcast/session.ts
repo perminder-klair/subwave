@@ -10,12 +10,11 @@ import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
 import * as settings from '../settings.js';
 import { logEvent } from '../observability/events.js';
 import type { getFullContext } from '../context.js';
-import { promptMemoryEntries, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
+import { promptMemoryEntries, promptMemoryText, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
 import { snapshotBoothCarry, type BoothCarry } from './booth-carry.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs, showKeyAt, showRunContinues, showTakeoverStartedAt } from './show-boundary.js';
 import type { Persona } from './queue/types.js';
 import { leaningsBlindPickReason } from './dj-agent/leanings-review.js';
-import { promptMemoryText } from './prompt-memory.js';
 import { pickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Type-only import, erased at runtime, so no cycle with context.ts.
