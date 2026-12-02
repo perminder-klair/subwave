@@ -22,6 +22,7 @@
 const PUBLIC_QUEUE_KEYS = [
   'current',
   'upcoming',
+  'airsAtIs',
   'history',
   'nextTransition',
   'autoPick',

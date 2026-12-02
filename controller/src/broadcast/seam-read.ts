@@ -90,6 +90,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
   const enabled = new Set(input.enabledEffects);
   return {
     asOf: nowMs,
+    airsAtIs: 'fade-start',
     crossfadeSec: input.crossfadeSec ?? undefined,
     switchedOff: TRANSITION_EFFECTS.filter(k => !enabled.has(k)),
     current: current

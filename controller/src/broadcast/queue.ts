@@ -149,6 +149,9 @@ import {
   transitionAskOf,
   ENTRY_EFFECTS,
   seamRecordAtPlay,
+  pendingStemCueInSec,
+  seamStartSec,
+  stemClipExtraSec,
   voiceChannelFor,
 } from './queue/pure.js';
 import {
@@ -1943,21 +1946,6 @@ class Queue {
     return (Number(item.bedDelaySec) || 0) + (Number(item.pauseDelaySec) || 0);
   }
 
-  // Seconds of hidden music-timeline items that remainingUntilItemAirs cannot
-  // see. Beds and pause silences go straight to next.txt and are never
-  // `upcoming` entries, so omitting either makes listener ETAs optimistic and
-  // can land a show-boundary cut a whole spoken break late.
-  hiddenDelayBeforeItemAirs(item: QueueItem): number {
-    const idx = this.upcoming.indexOf(item);
-    if (idx < 0) return 0;
-    let delay = this.ownHiddenDelaySec(item);
-    for (const ahead of this.upcoming.slice(0, idx)) {
-      if (!ahead.sent) continue;
-      delay += this.ownHiddenDelaySec(ahead);
-    }
-    return delay;
-  }
-
   // Not private: scripts/show-boundary-drain.test.ts drives the exemptions and
   // the cap interaction through it, the same way it reaches applyPairStamps.
   resolveBoundaryCut(
@@ -1967,9 +1955,13 @@ class Queue {
     maxDurationSec: number | null,
   ): showBoundary.BoundaryCut | null {
     if (item.requestedBy) return null;
-    const untilAirs = this.remainingUntilItemAirs(item);
-    if (untilAirs == null) return null;
-    const startMs = Date.now() + (untilAirs + this.hiddenDelayBeforeItemAirs(item)) * 1000;
+    // The running-order clock's fade-start for this item: the same forecast
+    // /state publishes, with each seam's overlap taken off and the bed counted.
+    // The drain only asks about its first unsent item, so nothing unsent is
+    // ahead of it and this is the sent-chain walk plus those overlaps.
+    const airsInSec = this.airForecastSec(item);
+    if (airsInSec == null) return null;
+    const startMs = Date.now() + airsInSec * 1000;
     const fading = showBoundary.fadeAtShowEndActive(new Date(startMs));
     if (!fading && !anyCleanShow(settings.get().shows)) return null;
     // The span that would actually air, after the cap and the trimmed tail —
@@ -5063,18 +5055,19 @@ class Queue {
     return kept.at(-1)?.track ?? this.current?.track ?? null;
   }
 
-  // Seconds until a track queued now would start: behind the track on air and
-  // everything queued, less what "start now" is about to drop. Null when a
-  // length ahead of it is unknown; 0 with nothing on air or queued.
+  // Seconds until a track queued now would fade in: behind the track on air
+  // and everything queued, less what "start now" is about to drop. The same
+  // walk as `airsAt` (runningOrder), so a steer's lead and the running order
+  // never disagree. Null when a length ahead of it is unknown; 0 with nothing
+  // on air or queued, and never below 0 (a track already inside the on-air
+  // one's exit overlap would start as soon as it reached the mixer).
   secondsUntilQueuedTail(startNow: boolean): number | null {
-    let sec = this.current ? this.remainingSecOnAir() : 0;
-    if (sec == null) return null;
-    for (const item of startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming) {
-      const playable = this.playableSecOf(item);
-      if (playable == null) return null;
-      sec += playable + this.ownHiddenDelaySec(item);
-    }
-    return sec;
+    const items = startNow ? this.upcoming.filter(startNowKeeps) : this.upcoming;
+    const start = this.current
+      ? { endSec: this.remainingSecOnAir(), prev: this.current }
+      : { endSec: 0, prev: null, idle: true };
+    const { nextStartSec } = this.runningOrder(items, start);
+    return nextStartSec;
   }
 
   // A steer's opening tracks that have not aired, for the dashboard.
@@ -5156,11 +5149,9 @@ class Queue {
   // Beds and pause silences are written straight to `next.txt` and are never
   // `upcoming` entries, so a clock that walks the queue sails straight past
   // them — the #1574 failure put the show-boundary cut a whole link late.
-  // `hiddenDelayBeforeItemAirs` is that measurement and is reused rather than
-  // re-walked: it sums this item's OWN hidden delay plus the delays of SENT
-  // items ahead. An UNSENT item ahead legitimately contributes zero — its
-  // hidden item is decided at ITS drain and has not been pushed yet — so the
-  // two walks agree by construction.
+  // `upcomingTiming` counts this item's OWN hidden delay plus the delays of
+  // SENT items ahead. An UNSENT item ahead legitimately contributes zero — its
+  // hidden item is decided at ITS drain and has not been pushed yet.
   //
   // Both callers are understated by a miss here, in the direction that matters:
   // the listener wait notice would say a request is closer than it is, on the
@@ -5174,21 +5165,66 @@ class Queue {
   // The running order's clock: for each `upcoming` item, its playable length
   // and how many seconds until it airs. This IS airForecastSec's walk, done
   // once for the whole queue (airForecastSec reads its row), so GET /state's
-  // `airsAt` and the listener wait notice can never disagree. An item's own
-  // hidden delay always counts, and a SENT item's also delays everything
-  // behind it, exactly as hiddenDelayBeforeItemAirs sums them. One unknown
-  // length makes every later forecast unknown (null), never short.
+  // `airsAt`, the admin seam read and the listener wait notice can never
+  // disagree. One unknown length makes every later forecast unknown (null),
+  // never short.
+  //
+  // "Airs" is the FADE-START: the instant the item's fade in begins, which is
+  // what the watcher stamps as its startedAt. Each seam takes off what the
+  // mixer overlaps there (queue/pure.ts seamStartSec), so the forecast does
+  // not drift one crossfade later per row. An item's own hidden delay (a bed
+  // or pause silence, already net of its overlaps) always counts, and a SENT
+  // item's also delays everything behind it; an unsent one's is decided at its
+  // own drain, so it counts for that item alone.
   upcomingTiming(): { durationSec: number | null; airsInSec: number | null }[] {
-    let clock = this.remainingSecOnAir();
-    let sentHidden = 0;
-    return this.upcoming.map((item) => {
-      const own = this.ownHiddenDelaySec(item);
+    return this.runningOrder(this.upcoming, { endSec: this.remainingSecOnAir(), prev: this.current }).rows;
+  }
+
+  // The walk itself, over ITEMS from a starting point: `endSec` is when the
+  // playable span before the first item ends (null: unknown), `prev` the item
+  // that span belongs to, and `idle` says nothing is airing, so the first item
+  // starts at `endSec` with no seam to overlap. `nextStartSec` is when a plain
+  // track queued behind the last item would fade in.
+  //
+  // What an item's start means for the items behind it: a SENT item's bed or
+  // break is on the mixer's timeline and pushes them back; an unsent one's is
+  // decided at its own drain, so behind it the walk carries on from the plain
+  // seam start it would have without one (the overlap included, not just the
+  // delay taken off). Its span is its playable length, plus a stem clip it
+  // comes in through, less the head that clip already plays while its own cue
+  // in is unstamped (queue/pure.ts stemClipExtraSec, pendingStemCueInSec).
+  //
+  // An UNSENT item never starts before now: the mixer does not have it, so
+  // once the track ahead is inside its own exit overlap the seam is already
+  // late and the item starts when it gets there. Its row, and the rows behind
+  // it, are held at 0 rather than published in the past. A SENT item's start
+  // may read a little below 0 for the moment before the watcher stamps it.
+  private runningOrder(
+    items: readonly QueueItem[],
+    start: { endSec: number | null; prev: QueueItem | null; idle?: boolean },
+  ): { rows: { durationSec: number | null; airsInSec: number | null }[]; nextStartSec: number | null } {
+    const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
+    let { endSec, prev } = start;
+    let idle = !!start.idle;
+    const plainStartSec = (end: number) => (idle ? end : Math.max(0, seamStartSec(end, prev, {}, stationCrossSec)));
+    const rows = items.map((item) => {
       const durationSec = this.playableSecOf(item);
-      const airsInSec = clock == null ? null : clock + sentHidden + own;
-      if (item.sent) sentHidden += own;
-      clock = clock == null || durationSec == null ? null : clock + durationSec;
+      let airsInSec: number | null = null;
+      if (endSec != null) {
+        airsInSec = idle ? endSec + this.ownHiddenDelaySec(item) : seamStartSec(endSec, prev, item, stationCrossSec);
+        if (!item.sent) airsInSec = Math.max(0, airsInSec);
+        const startBehind = item.sent ? airsInSec : plainStartSec(endSec);
+        endSec = durationSec == null
+          ? null
+          : startBehind
+            + Math.max(0, durationSec - pendingStemCueInSec(item))
+            + stemClipExtraSec(prev, item, stationCrossSec);
+      }
+      prev = item;
+      idle = false;
       return { durationSec, airsInSec };
     });
+    return { rows, nextStartSec: endSec == null ? null : plainStartSec(endSec) };
   }
 
   // Tracks played in the last `hours` hours — used by the picker to block
@@ -5761,6 +5797,10 @@ class Queue {
           ? undefined
           : new Date(nowMs + timing[n].airsInSec * 1000).toISOString(),
       })),
+      // What `airsAt` means, for a client that would otherwise take the fade
+      // off itself (schemas/transitions.ts seamReadSchema says the same on
+      // GET /dj/seam). Absent on a station whose airsAt is the previous end.
+      airsAtIs: 'fade-start' as const,
       history: this.history.map(mapItem),
       // One operator-facing answer for the imminent FINALISED seam. Effect
       // flags live on opposite sides of the pair and remain proposals until
