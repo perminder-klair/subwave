@@ -579,6 +579,135 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
     ],
   },
   {
+    id: 'library',
+    label: 'Library',
+    blurb:
+      'Admin-gated reads of the library by album and by artist, for a client ' +
+      'that shows its own Albums and Artists views. Ids are the music ' +
+      "server's, so a row here feeds /dj/queue-block and /cover/:id directly.",
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/library/albums',
+        summary: 'List albums',
+        description:
+          'One row per album in the library. `coverId` is one of its track ids, ' +
+          'for /cover/:id. `durationSec` is null when any track\'s length is ' +
+          'unknown, `blockedCount` is how many of its tracks the never-play list ' +
+          'keeps off air, and `taggedAt` is the newest of its tracks\' tag times. ' +
+          'A listing can be up to 15 seconds behind a library scan.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Plain text over the album\'s name and its artist\'s, case-insensitive', example: 'immunity' },
+          { name: 'sort', description: '`recent` (default: newest tagged first), `name`, `artist` or `year` (newest first)', example: 'recent' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+        ],
+        responseExample: {
+          total: 412,
+          rows: [{
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/albums/:id',
+        summary: 'One album, in running order',
+        description:
+          'The album\'s row and its tracks in the record\'s own order (disc, then ' +
+          'track), the order /dj/queue-block { kind: "album", id } airs them in. ' +
+          'Each track is a Library row plus `albumId`, `artistId`, `discNumber` and ' +
+          '`trackNumber`; a never-play track stays listed with `blockedBy` set. ' +
+          '`genres` and `moods` are the most common few among the tracks. When the ' +
+          'music server cannot be reached the tracks come by title with both ' +
+          'numbers null. 404 for an album the library does not hold.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Album id from /library/albums', example: 'al-immunity' }],
+        responseExample: {
+          album: {
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          },
+          tracks: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            discNumber: 1, trackNumber: 1,
+          }],
+          genres: ['Electronic'],
+          moods: ['hypnotic', 'night'],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/artists',
+        summary: 'List artists',
+        description:
+          'One row per artist who leads a track or an album. `albumCount` is the ' +
+          'albums holding one of their tracks, `genres` their most common three, ' +
+          'and `coverId` (for /cover/:id) a cover of the album their tracks aired ' +
+          'from most, else of their newest.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Plain text over the artist\'s name, case-insensitive', example: 'hopkins' },
+          { name: 'sort', description: '`name` (default) or `tracks` (most tracks first)', example: 'name' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+        ],
+        responseExample: {
+          total: 187,
+          rows: [{
+            id: 'ar-jon-hopkins', name: 'Jon Hopkins', albumCount: 3, trackCount: 27,
+            genres: ['Electronic', 'Ambient'], coverId: 'a1b2c3',
+          }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/artists/:id',
+        summary: 'One artist, with albums and tracks',
+        description:
+          'The artist\'s row, their albums newest first, and their tracks a page at ' +
+          'a time (album by album in that order, by title within one), with `total` ' +
+          'the full count. To queue a run of them, pass the id to /dj/queue-block ' +
+          'as { kind: "artist", id }. 404 for an unknown artist.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Artist id from /library/artists, or a track row\'s `artistId`', example: 'ar-jon-hopkins' }],
+        queryParams: [
+          { name: 'limit', description: 'Tracks per page (1–200, default 200)', example: 200 },
+          { name: 'offset', description: 'Tracks to skip', example: 0 },
+        ],
+        responseExample: {
+          artist: {
+            id: 'ar-jon-hopkins', name: 'Jon Hopkins', albumCount: 3, trackCount: 27,
+            genres: ['Electronic', 'Ambient'], coverId: 'a1b2c3',
+          },
+          albums: [{
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          }],
+          tracks: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+          }],
+          total: 27,
+        },
+      },
+    ],
+  },
+  {
     id: 'skills-sfx',
     label: 'Skills & Sound Effects',
     blurb:
