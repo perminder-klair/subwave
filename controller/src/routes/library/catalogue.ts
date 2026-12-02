@@ -51,33 +51,38 @@ function recordRow(rec: TrackRecord) {
 }
 
 // A track the music server lists on the album and the mirror has not walked
-// yet: the same row, with nothing measured.
+// yet: the same row, built by the same mapper, with nothing measured.
 function songRow(song: BlockSong) {
   const genres = subsonic.songGenres(song as { genres?: unknown; genre?: unknown });
   const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
-    id: String(song.id),
-    title: str(song.title),
-    artist: str(song.artist),
-    album: str(song.album),
-    year: num(song.year),
-    originalYear: null,
-    originalYearSource: null,
-    isCompilation: null,
-    eraUntrusted: null,
-    genres,
-    genre: genres[0] ?? null,
-    duration: num(song.duration),
-    moods: [] as string[],
-    energy: null,
-    source: null,
-    taggedAt: null,
-    bpm: null,
-    musicalKey: null,
-    loudnessLufs: null,
-    paceMean: null,
-    instrumental: null,
+    ...library.adminRow({
+      id: String(song.id),
+      title: str(song.title),
+      artist: str(song.artist),
+      album: str(song.album),
+      year: num(song.year),
+      originalYear: null,
+      originalYearSource: null,
+      isCompilation: null,
+      eraUntrusted: null,
+      genres,
+      genre: genres[0] ?? null,
+      durationSec: num(song.duration),
+      moods: [],
+      energy: null,
+      source: null,
+      taggedAt: null,
+      bpm: null,
+      musicalKey: null,
+      loudnessLufs: null,
+      pace: null,
+      vocalRanges: null,
+      vocalRangesInvalid: false,
+      tailVocalRanges: null,
+      tailVocalRangesInvalid: false,
+    }),
     albumId: str(song.albumId),
     artistId: str(song.artistId),
     blockedBy: blocklist.hitOf(song),

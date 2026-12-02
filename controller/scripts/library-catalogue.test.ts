@@ -223,11 +223,16 @@ test('an album page lists the record in its running order: disc, then track', as
     { kind: 'entry', type: 'track', id: 'b1' },
   );
   // On the server but not in the mirror yet: the same row, nothing measured.
-  assert.deepEqual(Object.keys(fresh).sort(), Object.keys(b2).sort());
-  assert.deepEqual(
-    { title: fresh.title, duration: fresh.duration, genres: fresh.genres, moods: fresh.moods, taggedAt: fresh.taggedAt },
-    { title: 'Brand New', duration: 150, genres: ['trip hop'], moods: [], taggedAt: null },
-  );
+  // Built by Browse's own mapper, so its keys come in the same order as a walked row's.
+  assert.deepEqual(Object.keys(fresh), Object.keys(b2));
+  assert.deepEqual(fresh, {
+    id: 'b-new', title: 'Brand New', artist: 'Massive', album: 'Blue Lines', year: 1991,
+    originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
+    genres: ['trip hop'], genre: 'trip hop', duration: 150, moods: [], energy: null, source: null,
+    taggedAt: null, bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
+    instrumental: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
+    discNumber: null, trackNumber: 3,
+  });
   assert.deepEqual(page.genres, ['trip hop', 'dub', 'electronic']);
   assert.deepEqual(page.moods, ['dark', 'night']);
 });

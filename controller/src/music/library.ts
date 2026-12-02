@@ -766,8 +766,15 @@ export interface FilteredRow {
 
 // One admin Library row from a library record: what Browse lists, and what the
 // album and artist pages list (routes/library/catalogue.ts), so a track reads
-// the same on every tab.
-export function adminRow(r: db.TrackRecord): FilteredRow {
+// the same on every tab. It reads only these fields, so a track the mirror has
+// not walked yet (an album page's music-server song) builds the same row.
+export type AdminRowSource = Pick<db.TrackRecord,
+  'id' | 'title' | 'artist' | 'album' | 'year' | 'originalYear' | 'originalYearSource'
+  | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'durationSec' | 'moods'
+  | 'energy' | 'source' | 'taggedAt' | 'bpm' | 'musicalKey' | 'loudnessLufs' | 'pace'
+  | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'>;
+
+export function adminRow(r: AdminRowSource): FilteredRow {
   return {
     id: r.id,
     title: r.title,
