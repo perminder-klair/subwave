@@ -31,6 +31,8 @@ export interface PromptMemoryEntry {
   t: string;
   kind: string;
   message: string;
+  /** The words as aired, without a guest's attribution label (`message` carries it). */
+  line?: string;
 }
 
 // `personaId` is the session's OWN persona. A foreign speaker is either the
@@ -57,7 +59,9 @@ export function promptMemoryEntries(
     // Everything else foreign is a guest co-host. Carry the attribution so the
     // recap doesn't hand the host a guest's words as their own.
     const speaker = foreign ? (turn.meta?.personaName || 'another host') : null;
-    out.push({ t: turn.t, kind: turn.kind, message: speaker ? `${speaker}: ${text}` : text });
+    out.push(speaker
+      ? { t: turn.t, kind: turn.kind, message: `${speaker}: ${text}`, line: text }
+      : { t: turn.t, kind: turn.kind, message: text });
   }
   return out.reverse();
 }

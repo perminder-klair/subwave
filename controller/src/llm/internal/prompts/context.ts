@@ -4,6 +4,7 @@
 import { CONTEXT_FIELDS, type ContextField } from '../../../schemas/skill.js';
 import { steerClause } from '../../../schemas/steer.js';
 import { activeSteer } from '../../../settings/persona.js';
+import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { spokenContext } from '../../../settings.js';
@@ -249,9 +250,18 @@ export function buildContextLines(
 }
 
 // Append rotating angle + recap + opener blocklist to the user prompt.
+// `kindOpeners` asks for the same-kind list too (broadcast/kind-openers.ts):
+// the short frames the last few lines of THIS segment kind (`of`, a session
+// kind such as 'station-id') opened on, kept however much other speech aired
+// since. `label` names the segment ("station IDs"), `note` is its own reminder
+// (an ident must still carry the station name); `openers` overrides the
+// session's frames and is used as given (kindOpenersFor() filters and caps the
+// session's). No frames, no section.
+export interface KindOpeners { of: string; label: string; openers?: readonly string[] | null; note?: string }
+
 export function decoratePrompt(
   prompt: string,
-  { kind, recap, recentOpeners }: { kind: string; recap?: string | null; recentOpeners?: string[] | null },
+  { kind, recap, recentOpeners, kindOpeners = null }: { kind: string; recap?: string | null; recentOpeners?: string[] | null; kindOpeners?: KindOpeners | null },
 ) {
   const out: string[] = [prompt];
   const angle = pickAngle(kind);
@@ -260,6 +270,11 @@ export function decoratePrompt(
   if (recentOpeners && recentOpeners.length) {
     const list = recentOpeners.slice(0, 6).map((o: string) => `"${o}…"`).join(', ');
     out.push(`\nDo not start your line with any of these openers (vary the first words): ${list}`);
+  }
+  const frames = kindOpeners ? (kindOpeners.openers ?? kindOpenersFor(kindOpeners.of)) : [];
+  if (kindOpeners && frames.length) {
+    const list = frames.map((o) => `"${o}…"`).join(', ');
+    out.push(`\nRecent ${kindOpeners.label} opened like this — start differently and don't reuse their frame: ${list}${kindOpeners.note ? ` ${kindOpeners.note}` : ''}`);
   }
   return out.join('\n');
 }
