@@ -17,6 +17,7 @@ export * from './library-db/id-adoption.js';
 export * from './library-db/id-rotation-journal.js';
 export * from './library-db/queries.js';
 export * from './library-db/browse.js';
+export * from './library-db/mix-pool.js';
 export * from './library-db/scenes.js';
 export * from './library-db/plays.js';
 export * from './library-db/stem-scan.js';

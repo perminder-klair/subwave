@@ -166,6 +166,11 @@ export function pickStats(): PickStats {
 const STATS_INDEXES: Array<[name: string, sql: string]> = [
   ['idx_tracks_tagged_artist', 'CREATE INDEX IF NOT EXISTS idx_tracks_tagged_artist ON tracks(LOWER(TRIM(artist)), moods) WHERE moods IS NOT NULL'],
   ['idx_tracks_analysed', 'CREATE INDEX IF NOT EXISTS idx_tracks_analysed ON tracks(bpm) WHERE bpm IS NOT NULL'],
+  // The Library's Mixes ranking (mix-pool.ts) reads the tempo and key of every
+  // track within reach of a target's tempo, up to half the library, and this
+  // holds all three columns it reads, so no wide row is visited. Slim: about
+  // 40 bytes a measured track.
+  ['idx_tracks_mix', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix ON tracks(bpm, musical_key, id) WHERE bpm IS NOT NULL AND musical_key IS NOT NULL'],
   ['idx_tracks_vocal_measured', 'CREATE INDEX IF NOT EXISTS idx_tracks_vocal_measured ON tracks((vocal_ranges_json IS NOT NULL))'],
   ['idx_tracks_fail_count', 'CREATE INDEX IF NOT EXISTS idx_tracks_fail_count ON tracks(analyze_fail_count) WHERE analyze_fail_count IS NOT NULL'],
   // damagedDecodeCount() and the Needs you CSV (few rows; partial, keyed on
