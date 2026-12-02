@@ -1,0 +1,122 @@
+// The operator's on-air presses as booth lines. Each press that lands writes
+// one session turn, `role: 'event'`, `kind: 'operator'`, so a console or a
+// listener booth reading GET /session can say what happened ("Skipped by the
+// operator") rather than show a track ending early for no stated reason.
+//
+// The rules:
+//   * One line per press that LANDED, written by its route once the station
+//     has taken it: a skip once the mixer skipped, a jingle once it is queued
+//     for the next safe boundary, a say or segment once its line is accepted.
+//     A press the station refuses writes nothing, with one exception, the
+//     targeted skip that arrived too late: the operator meant to end a track
+//     and it played on, and that is worth saying.
+//   * `role: 'event'` on purpose. Clients older than this line draw an event
+//     turn as a quiet system line or leave it out (web/lib/sessionFeed.ts
+//     turnClass, the desktop's Booth kindOf); `segment` would draw it as the
+//     host speaking, and `dj` as the host's own pick note.
+//   * Words a listener-facing feed can carry. GET /session is public, so the
+//     text names no person and no token (S6 adds who on an admin read), no
+//     skill (skills stay off public reads), and only what the feed already
+//     shows: a track's title and artist, a show's name.
+//   * Stamped verbatim (prompt-memory.ts VERBATIM_META): no model wrote it,
+//     and as a user turn in windowMessages() the agent would read a skip as an
+//     instruction. So nothing the AI is handed changes.
+//   * `meta.action` says which press it was, for a console that wants its own
+//     words or an icon. `meta.airedAt` rides only on a skip, the one press
+//     whose moment on air is the moment it landed: a listener surface holds the
+//     line until its buffer reaches the cut, as it does for spoken lines.
+//   * Carried across a show roll like the host's lines (booth-carry.ts), so a
+//     takeover's own line survives the roll it causes.
+
+import * as session from './session.js';
+import { VERBATIM_META } from './prompt-memory.js';
+import type { SkipRefusalReason } from '../schemas/dj.js';
+import type { StationMode } from '../schemas/station-mode.js';
+
+export const OPERATOR_TURN_KIND = 'operator';
+
+export const OPERATOR_ACTIONS = [
+  'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end', 'mode',
+] as const;
+export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
+
+/** POST /dj/segment's types, in a listener's words. */
+const SEGMENT_LABELS: Record<string, string> = {
+  'station-id': 'Station ID',
+  hourly: 'Time check',
+  link: 'Link',
+  banter: 'Banter',
+  'programme-intro': 'Programme intro',
+  'programme-feature': 'Programme feature',
+  'programme-outro': 'Programme outro',
+};
+
+const MODE_LABELS: Record<StationMode, string> = { auto: 'Auto', assist: 'Assist', manual: 'Manual' };
+
+/** Why a targeted skip did not land, in a listener's words. */
+const SKIP_REFUSED_LINES: Record<SkipRefusalReason, string> = {
+  'track-changed': 'A skip from the operator arrived after that track had ended, so nothing was skipped',
+  'jingle-on-air': 'A skip from the operator arrived as a jingle took over, so nothing was skipped',
+  'bed-on-air': 'A skip from the operator arrived as the track ended into a bed, so nothing was skipped',
+  'break-on-air': 'A skip from the operator arrived as the track ended into a break, so nothing was skipped',
+};
+
+const quoted = (track: { title?: string | null; artist?: string | null } | null | undefined): string => {
+  const title = track?.title?.trim();
+  if (!title) return '';
+  const artist = track?.artist?.trim();
+  return artist ? `"${title}" by ${artist}` : `"${title}"`;
+};
+
+export type OperatorPress =
+  | { action: 'skip'; track?: { title?: string | null; artist?: string | null } | null }
+  | { action: 'skip-refused'; reason: SkipRefusalReason }
+  | { action: 'jingle' }
+  | { action: 'sfx'; name: string }
+  | { action: 'say' }
+  | { action: 'segment'; type: string }
+  | { action: 'skill' }
+  | { action: 'takeover-start'; show: string | null }
+  | { action: 'takeover-end' }
+  | { action: 'mode'; mode: StationMode };
+
+/** The line's text. Pure, so the words are pinned in one place. */
+export function operatorLineText(press: OperatorPress): string {
+  switch (press.action) {
+    case 'skip': {
+      const what = quoted(press.track);
+      return what ? `Skipped by the operator: ${what}` : 'Skipped by the operator';
+    }
+    case 'skip-refused': return SKIP_REFUSED_LINES[press.reason];
+    case 'jingle': return 'Jingle queued by the operator';
+    case 'sfx': return press.name ? `Sound effect played by the operator: ${press.name}` : 'Sound effect played by the operator';
+    case 'say': return 'A line put on air by the operator';
+    case 'segment': return `${SEGMENT_LABELS[press.type] ?? 'Segment'} fired by the operator`;
+    case 'skill': return 'Segment run by the operator';
+    case 'takeover-start': return `Takeover started by the operator: ${press.show || 'Default programming'}`;
+    case 'takeover-end': return 'Takeover ended by the operator, back to the weekly schedule';
+    case 'mode': return `Switched to ${MODE_LABELS[press.mode]} by the operator`;
+  }
+}
+
+/** Write the press into the live session as a booth line. Never throws: a
+ *  booth line is a record of an action that already happened, and its failure
+ *  must not turn the operator's success into an error. */
+export function recordOperatorPress(press: OperatorPress, now = Date.now()): void {
+  try {
+    const meta: Record<string, unknown> = { ...VERBATIM_META, action: press.action };
+    if (press.action === 'skip') {
+      meta.airedAt = new Date(now).toISOString();
+      if (press.track?.title) meta.title = press.track.title;
+      if (press.track?.artist) meta.artist = press.track.artist;
+    }
+    session.appendTurn({ role: 'event', kind: OPERATOR_TURN_KIND, text: operatorLineText(press), meta });
+  } catch (err) {
+    console.error(`[operator-lines] could not record ${press.action}: ${(err as Error).message}`);
+  }
+}
+
+/** Is this turn an operator's press? */
+export function isOperatorTurn(turn: { role?: unknown; kind?: unknown } | null | undefined): boolean {
+  return turn?.role === 'event' && turn?.kind === OPERATOR_TURN_KIND;
+}

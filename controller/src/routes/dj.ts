@@ -5,6 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
 import * as blocklist from '../music/blocklist.js';
 import { zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -749,6 +750,7 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
+    if (outcome.accepted || outcome.deferred) recordOperatorPress({ action: 'say' });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
   } catch (err) {
     queue.log('error', `/dj/say failed: ${err.message}`);
@@ -782,6 +784,7 @@ router.post('/dj/segment', requireAdmin, async (req, res) => {
     // the booth log already says why.
     const spoken = await run();
     if (spoken === null) return res.status(502).json({ error: 'nothing aired, see the booth log' });
+    recordOperatorPress({ action: 'segment', type });
     res.json({ ok: true, type, spoken });
   } catch (err) {
     queue.log('error', `/dj/segment ${type} failed: ${err.message}`);
@@ -799,6 +802,9 @@ router.post('/dj/skill', requireAdmin, async (req, res) => {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.
     const run = await runCapability(name, await getFullContext());
+    // A line on its way to air; a run with nothing to say writes none. Never
+    // the skill's name: skills stay off the public reads.
+    if (run.aired || run.queued || run.deferred) recordOperatorPress({ action: 'skill' });
     res.json({
       ok: true,
       name,
@@ -854,6 +860,7 @@ router.post('/dj/mode', requireAdmin, validateBody(stationModeBodySchema), async
   try {
     const via = req.get('X-Subwave-Console') ? 'web-admin' : 'api';
     const { changed, view } = await setStationMode(mode, { reason: 'operator', via });
+    if (changed) recordOperatorPress({ action: 'mode', mode: view.mode });
     res.json({ ...view, changed });
   } catch (err) {
     queue.log('error', `/dj/mode failed: ${(err as Error).message}`);
@@ -893,6 +900,8 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
   ) => {
     const error = SKIP_REFUSAL_MESSAGES[refusal.reason];
     queue.log('scheduler', `operator skip refused — ${error}`, { reason: refusal.reason, expectId });
+    // The operator meant to end a track and it played on: say so.
+    recordOperatorPress({ action: 'skip-refused', reason: refusal.reason });
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
@@ -905,7 +914,10 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal, prep);
     }
+    // The track the skip ends, read before it does.
+    const skipped = queue.current?.track ?? null;
     await skipTrack();
+    recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);
     } else {

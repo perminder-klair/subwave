@@ -66,6 +66,9 @@ const PUBLIC_TURN_META_KEYS = [
   'carried',
   'carriedFrom',
   'boundary',
+  // Which operator press a `kind: 'operator'` line records
+  // (broadcast/operator-lines.ts). An enum, never a name.
+  'action',
 ] as const;
 
 export interface PublicTurn {
