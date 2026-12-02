@@ -819,9 +819,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         summary: 'Peaks for a waveform scrubber',
         description:
           'A track drawn as `n` bars from 0 to 1, left to right across ' +
-          '`durationMs`, to sit under a seek bar. The bars are the track\'s ' +
-          'loudness second by second (the loudest moment is 1, 6 dB under it is ' +
-          '0.5, silence is 0), so they show its shape rather than each drum hit. ' +
+          '`durationMs`, to sit under a seek bar. `scale` names what a bar ' +
+          'measures: `loudness` is the track\'s loudness second by second (the ' +
+          'loudest moment is 1, 6 dB under it is 0.5, silence is 0), so the bars ' +
+          'show its shape rather than each drum hit. ' +
           'They come from the whole-file loudness measurement the analyzer ' +
           'stores; nothing is decoded for this call. A track that measurement ' +
           'has not read answers `{ id, peaks: null, reason }` with reason ' +
@@ -834,6 +835,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           id: 'a1b2c3',
           peaks: [0.071, 0.224, 0.447, 0.562, 0.794, 1, 0.891, 0.708, 0.316, 0.05],
           durationMs: 290_133,
+          scale: 'loudness',
         },
       },
     ],

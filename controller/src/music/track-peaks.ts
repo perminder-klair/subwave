@@ -52,9 +52,17 @@ const ABS_GATE_TENTHS = -700;
 //                 nothing to plot.
 export type PeaksUnavailable = 'not-measured' | 'no-curve' | 'too-short';
 
+// What a bar measures. Every answer with bars names it, so a client can tell
+// these loudness bars from a later true-peak series on a different scale.
+//   loudness  short-term loudness as linear amplitude against the track's
+//             own loudest point (this module's rule).
+export const PEAKS_SCALE = 'loudness';
+export type PeaksScale = typeof PEAKS_SCALE;
+
 export interface TrackPeaks {
   peaks: number[];
   durationMs: number;
+  scale: PeaksScale;
 }
 
 export type TrackPeaksAnswer = TrackPeaks | { peaks: null; reason: PeaksUnavailable };
@@ -110,7 +118,7 @@ export function peaksFromSeries(
     for (let i = lo; i <= hi; i++) if (heights[i]! > top) top = heights[i]!;
     peaks.push(Math.round(top * 1000) / 1000);
   }
-  return { peaks, durationMs };
+  return { peaks, durationMs, scale: PEAKS_SCALE };
 }
 
 /** The answer for one library row's stored curve (`loudness_curve_json`). */

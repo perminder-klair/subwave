@@ -1,6 +1,7 @@
 // `GET /library/track/:id/peaks?n=200` (admin): the bars a client draws under
-// its preview seek bar, `{ id, peaks: number[], durationMs }` with each bar
-// from 0 to 1. They are read off the loudness curve the whole-file pass stored
+// its preview seek bar, `{ id, peaks: number[], durationMs, scale }` with each
+// bar from 0 to 1 and `scale: 'loudness'` naming what a bar measures. They
+// are read off the loudness curve the whole-file pass stored
 // (music/track-peaks.ts has the rule and why): one indexed row, no decode, no
 // call to the analyzer or the music server. A track that pass has not read
 // answers 200 `{ id, peaks: null, reason }`, so a client keeps its plain seek

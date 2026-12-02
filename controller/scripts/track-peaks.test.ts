@@ -12,6 +12,8 @@
 //     reads the line between points when it is narrower than a second;
 //   - the bars span the decoded length when the edges facet measured it, else
 //     the curve's last stamp, and never a decoded length shorter than the curve;
+//   - an answer with bars names its scale (`loudness`), so a later true-peak
+//     series can be told apart;
 //   - a track the pass has not read answers `peaks: null` with a reason, 200,
 //     never zeros and never an error; 404 is an id the library lacks.
 //
@@ -52,6 +54,7 @@ test('the bars span the decoded length, unless it is shorter than the curve', ()
   assert.equal(peaksFromSeries(series(lufs), 8, 6000)!.durationMs, 8000);
   assert.equal(peaksFromSeries(series(lufs), 8, null)!.durationMs, 8000);
   assert.equal(peaksFromSeries(series(lufs), 8)!.durationMs, 8000);
+  assert.equal(peaksFromSeries(series(lufs), 8)!.scale, 'loudness');
 });
 
 test('a master at any level fills the scrubber: the loudest bar is 1', () => {
@@ -140,7 +143,7 @@ const app = express();
 app.use(router);
 const { server, url: base } = await listen(app);
 const ADMIN = { Authorization: `Basic ${Buffer.from('admin:admin-pass').toString('base64')}` };
-type Answer = { id: string; peaks: number[] | null; durationMs?: number; reason?: string };
+type Answer = { id: string; peaks: number[] | null; durationMs?: number; scale?: string; reason?: string };
 const get = async (path: string) => {
   const r = await fetch(`${base}${path}`, { headers: ADMIN });
   return { status: r.status, body: await r.json() as Answer };
@@ -155,7 +158,8 @@ after(async () => {
 test('a measured track answers its bars across the decoded length', async () => {
   const { status, body: a } = await get('/library/track/measured/peaks');
   assert.equal(status, 200);
-  assert.deepEqual(Object.keys(a).sort(), ['durationMs', 'id', 'peaks']);
+  assert.deepEqual(Object.keys(a).sort(), ['durationMs', 'id', 'peaks', 'scale']);
+  assert.equal(a.scale, 'loudness');
   assert.equal(a.id, 'measured');
   assert.equal(a.durationMs, 240_480);
   assert.equal(a.peaks!.length, 200);
