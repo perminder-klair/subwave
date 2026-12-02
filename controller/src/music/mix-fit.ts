@@ -45,7 +45,13 @@ export const FIT_FLOORS: ReadonlyArray<readonly [fit: Fit, floor: number]> = [
 ];
 
 // A list with nothing at this fit or better has nothing close enough to mix.
+// The one place the line is drawn: each Mixes row answers it as `closeEnough`,
+// so a client never copies the number.
 export const CLOSE_ENOUGH_FIT: Fit = 3;
+
+export function isCloseEnough(fit: Fit): boolean {
+  return fit >= CLOSE_ENOUGH_FIT;
+}
 
 export function fitOf(compat: number): Fit {
   for (const [fit, floor] of FIT_FLOORS) if (compat >= floor) return fit;

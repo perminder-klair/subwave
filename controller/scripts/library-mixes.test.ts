@@ -28,7 +28,7 @@ const blocklist = await import('../src/music/blocklist.js');
 await blocklist.load();
 const held = await import('../src/music/held-rows.js');
 const mix = await import('../src/music/mix.js');
-const { FIT_FLOORS, CLOSE_ENOUGH_FIT, byFit, fitOf, mixFit, mixMissing, tempoWindows } = await import('../src/music/mix-fit.js');
+const { FIT_FLOORS, CLOSE_ENOUGH_FIT, byFit, fitOf, isCloseEnough, mixFit, mixMissing, tempoWindows } = await import('../src/music/mix-fit.js');
 const { router } = await import('../src/routes/library/mixes.js');
 type MixesAnswer = import('../src/music/library-mixes.js').MixesAnswer;
 type MixRow = import('../src/music/library-mixes.js').MixRow;
@@ -99,6 +99,7 @@ test('the fit is mixCompat in five bands, with every floor clear of a score', ()
   assert.equal(fitAt(0.3, 0), 1);
   assert.equal(fitAt(0, 0), 1);
   assert.equal(CLOSE_ENOUGH_FIT, 3);
+  assert.deepEqual(([1, 2, 3, 4, 5] as const).map(isCloseEnough), [false, false, true, true, true]);
 });
 
 test('a fit is the pick paths\' own score for the pair, and never rises as the pair drifts', () => {
@@ -314,24 +315,24 @@ test('ranks the library against the target, best first, with the reason on each 
   assert.deepEqual(fits(['k-near-far', 'l-loose-far']), [1, 1]);
 
   const pick = (id: string) => {
-    const { fit, compat, deltaBpm, factor, keySteps, why } = rowOf(a, id);
-    return { fit, compat, deltaBpm, factor, keySteps, why };
+    const { fit, closeEnough, compat, deltaBpm, factor, keySteps, why } = rowOf(a, id);
+    return { fit, closeEnough, compat, deltaBpm, factor, keySteps, why };
   };
-  assert.deepEqual(pick('a-same'), { fit: 5, compat: 1, deltaBpm: 0, factor: 1, keySteps: 0, why: 'same tempo · same key' });
-  assert.deepEqual(pick('d-half'), { fit: 5, compat: 1, deltaBpm: 0, factor: 2, keySteps: 0, why: 'half-time, plays as 122 · same key' });
-  assert.deepEqual(pick('e-double'), { fit: 4, compat: 0.92, deltaBpm: 0, factor: 0.5, keySteps: 1, why: 'double-time, plays as 122 · 8A to 7A' });
-  assert.deepEqual(pick('b-adj'), { fit: 4, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A' });
-  assert.deepEqual(pick('c-rel'), { fit: 4, compat: 0.92, deltaBpm: -1, factor: 1, keySteps: 1, why: '−1 BPM · 8A to 8B, relative major' });
-  assert.deepEqual(pick('g-near-adj'), { fit: 3, compat: 0.68, deltaBpm: -6, factor: 1, keySteps: 1, why: '−6 BPM · 8A to 7A' });
-  assert.deepEqual(pick('h-locked-far'), { fit: 2, compat: 0.6, deltaBpm: 1, factor: 1, keySteps: 6, why: '+1 BPM · 8A to 2A' });
-  assert.deepEqual(pick('l-loose-far'), { fit: 1, compat: 0.18, deltaBpm: 12, factor: 1, keySteps: 6, why: '+12 BPM · 8A to 3B' });
+  assert.deepEqual(pick('a-same'), { fit: 5, closeEnough: true, compat: 1, deltaBpm: 0, factor: 1, keySteps: 0, why: 'same tempo · same key' });
+  assert.deepEqual(pick('d-half'), { fit: 5, closeEnough: true, compat: 1, deltaBpm: 0, factor: 2, keySteps: 0, why: 'half-time, plays as 122 · same key' });
+  assert.deepEqual(pick('e-double'), { fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 0, factor: 0.5, keySteps: 1, why: 'double-time, plays as 122 · 8A to 7A' });
+  assert.deepEqual(pick('b-adj'), { fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A' });
+  assert.deepEqual(pick('c-rel'), { fit: 4, closeEnough: true, compat: 0.92, deltaBpm: -1, factor: 1, keySteps: 1, why: '−1 BPM · 8A to 8B, relative major' });
+  assert.deepEqual(pick('g-near-adj'), { fit: 3, closeEnough: true, compat: 0.68, deltaBpm: -6, factor: 1, keySteps: 1, why: '−6 BPM · 8A to 7A' });
+  assert.deepEqual(pick('h-locked-far'), { fit: 2, closeEnough: false, compat: 0.6, deltaBpm: 1, factor: 1, keySteps: 6, why: '+1 BPM · 8A to 2A' });
+  assert.deepEqual(pick('l-loose-far'), { fit: 1, closeEnough: false, compat: 0.18, deltaBpm: 12, factor: 1, keySteps: 6, why: '+12 BPM · 8A to 3B' });
 });
 
 test('each row is the Library\'s own row, so it reads as it does in Browse', async () => {
   const browse = library.filter({ q: 'b-adj', limit: 5 }).rows.find(r => r.id === 'b-adj');
   assert.ok(browse);
   const row = rowOf(await get('/library/mixes?after=target&limit=200'), 'b-adj');
-  const added = ['blockedBy', 'compat', 'deltaBpm', 'factor', 'fit', 'keySteps', 'why'];
+  const added = ['blockedBy', 'closeEnough', 'compat', 'deltaBpm', 'factor', 'fit', 'keySteps', 'why'];
   assert.deepEqual(Object.keys(row).filter(k => !(k in browse)).sort(), added);
   const rest = Object.fromEntries(Object.entries(row).filter(([k]) => !added.includes(k)));
   assert.deepEqual(rest, JSON.parse(JSON.stringify(browse)));

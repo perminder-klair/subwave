@@ -27,7 +27,7 @@ import * as db from './library-db.js';
 import * as library from './library.js';
 import * as blocklist from './blocklist.js';
 import * as subsonic from './subsonic.js';
-import { byFit, mixMissing, mixScorer, outgoingKey, tempoInReach, tempoWindows, whyOf, type Fit, type MixScore } from './mix-fit.js';
+import { byFit, isCloseEnough, mixMissing, mixScorer, outgoingKey, tempoInReach, tempoWindows, whyOf, type Fit, type MixScore } from './mix-fit.js';
 
 export const MIXES_DEFAULT_LIMIT = 40;
 // The browse page's most.
@@ -41,6 +41,8 @@ type AdminRow = ReturnType<typeof library.adminRow> & { blockedBy: blocklist.Blo
 
 export interface MixRow extends AdminRow {
   fit: Fit;
+  /** Whether `fit` reaches CLOSE_ENOUGH_FIT: a list with no such row has nothing close enough to mix. */
+  closeEnough: boolean;
   compat: number;
   deltaBpm: number;
   factor: MixScore['factor'];
@@ -98,6 +100,7 @@ export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT)
           ...library.adminRow(rec),
           blockedBy: null,
           fit: s.fit,
+          closeEnough: isCloseEnough(s.fit),
           compat: s.compat,
           deltaBpm: s.deltaBpm,
           factor: s.factor,

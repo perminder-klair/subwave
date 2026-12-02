@@ -773,8 +773,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The library ranked by how well each track plays after `after`, best ' +
           'first, on the tempo and key score the DJ\'s own picks and crossfades ' +
-          'use. `fit` runs 5 (tempo within 3 % and the same key) to 1; a list ' +
-          'with nothing at 3 or better has nothing close enough. `deltaBpm` is ' +
+          'use. `fit` runs 5 (tempo within 3 % and the same key) to 1, and ' +
+          '`closeEnough` says whether it is 3 or better: a list with no such row ' +
+          'has nothing close enough, so a client reads the flag rather than ' +
+          'copying the line. `deltaBpm` is ' +
           'the tempo difference as the track plays, and `factor` what its tempo ' +
           'was multiplied by to get there: 2 is a half-time track, 0.5 a ' +
           'double-time one. `keySteps` counts steps on the Camelot wheel, and ' +
@@ -807,7 +809,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             genres: ['Electronic'], genre: 'Electronic', duration: 238, moods: ['hypnotic', 'bright'],
             energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 124,
             musicalKey: '9A', loudnessLufs: -8.7, paceMean: 0.66, instrumental: true, blockedBy: null,
-            fit: 4, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
+            fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
           }],
         },
       },
