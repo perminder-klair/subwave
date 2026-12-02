@@ -6,7 +6,9 @@ import { stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as subsonic from '../music/subsonic.js';
-import { recordHttpAttempt } from '../music/subsonic-log.js';
+import { fetchCover } from '../music/cover-art.js';
+import { cachedCoverUsable, coverCacheControl } from '../music/cover-policy.js';
+import { QueueTimeoutError } from '../util/fifo-limiter.js';
 import * as library from '../music/library.js';
 import * as blocklist from '../music/blocklist.js';
 import * as settings from '../settings.js';
@@ -30,7 +32,6 @@ import { resolveEraYear } from '../music/show-filter.js';
 import { resolveSilenceTrim } from '../music/silence-trim.js';
 import { playableDurationSec } from '../broadcast/drain-policy.js';
 import { lifetimeTokenCount } from '../llm/log.js';
-import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { requireAdminUi } from '../middleware/auth.js';
 import { forwardedByProxy, listenerAuthDecision, stationAuthDecision } from '../util/listener-auth.js';
 import { publicGuestIds, publicPersonaShape, soulsArePublic } from '../util/public-persona.js';
@@ -104,8 +105,19 @@ export function publicOrigin(req: express.Request): string {
 
 // Proxy Subsonic cover art so browsers get MediaSession artwork without the
 // Subsonic credentials. Cached at the edge and in a small in-process LRU.
+// Every request to the music server waits its turn in one FIFO limiter (4 in
+// flight, music/cover-limiter.ts): a burst of concurrent getCoverArt makes
+// Navidrome answer some ids that have art with its no-art placeholder. A
+// request still queued after the deadline gets 503, never cached, rather than
+// hanging. An answer that says "no art" (the server's placeholder, or an
+// error document for an id it does not know) is asked once more before it is
+// believed (music/cover-art.ts, music/cover-policy.ts), and is then served as
+// sent but cached for 5 minutes in the browser and the LRU, never for a day:
+// a wrong "no art" heals by itself. Real art keeps a day, immutable.
 const COVER_CACHE_MAX = 20;
-const coverCache = new Map<string, { buf: Buffer; contentType: string }>();
+const COVER_SIZE = 512;
+type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; at: number };
+const coverCache = new Map<string, CoverEntry>();
 
 router.get('/cover/:id', async (req, res) => {
   const { id } = req.params;
@@ -113,35 +125,37 @@ router.get('/cover/:id', async (req, res) => {
   // surface.
   if (!/^[\w-]{1,64}$/.test(id)) return res.status(400).end();
 
-  const sendCover = (entry: { buf: Buffer; contentType: string }) => {
+  const sendCover = (entry: CoverEntry) => {
     res.setHeader('Content-Type', entry.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.setHeader('Cache-Control', coverCacheControl(entry.missing));
     res.send(entry.buf);
   };
 
   const hit = coverCache.get(id);
   if (hit) {
-    // Map order is insertion order, so delete+set keeps the oldest first.
     coverCache.delete(id);
-    coverCache.set(id, hit);
-    return sendCover(hit);
+    if (cachedCoverUsable(hit, Date.now())) {
+      // Map order is insertion order, so delete+set keeps the oldest first.
+      coverCache.set(id, hit);
+      return sendCover(hit);
+    }
   }
 
   try {
-    const url = subsonic.getCoverArtUrl(id, 512);
-    recordHttpAttempt('getCoverArt', 'cover');
-    const r = await fetchWithTimeout(url, { timeoutMs: 5000 });
-    if (!r.ok) return res.status(502).end();
-    const entry = {
-      buf: Buffer.from(await r.arrayBuffer()),
-      contentType: r.headers.get('content-type') || 'image/jpeg',
-    };
+    const got = await fetchCover(id, COVER_SIZE);
+    const entry: CoverEntry = { buf: got.buf, contentType: got.contentType, missing: got.missing, at: Date.now() };
     coverCache.set(id, entry);
     if (coverCache.size > COVER_CACHE_MAX) {
       coverCache.delete(coverCache.keys().next().value!);
     }
     sendCover(entry);
-  } catch {
+  } catch (err) {
+    if (res.headersSent) return;
+    if (err instanceof QueueTimeoutError) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '2');
+      return res.status(503).end();
+    }
     res.status(502).end();
   }
 });
