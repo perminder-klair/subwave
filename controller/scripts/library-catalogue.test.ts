@@ -214,7 +214,7 @@ test('an album page lists the record in its running order: disc, then track', as
     originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
     genres: ['trip hop'], genre: 'trip hop', duration: 280, moods: ['dark'], energy: null, source: null,
     taggedAt: T('2026-01-05'), bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
-    instrumental: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
+    instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
     discNumber: 1, trackNumber: 1,
   });
   // A never-play track stays listed, badged with what blocks it.
@@ -230,7 +230,7 @@ test('an album page lists the record in its running order: disc, then track', as
     originalYear: null, originalYearSource: null, isCompilation: null, eraUntrusted: null,
     genres: ['trip hop'], genre: 'trip hop', duration: 150, moods: [], energy: null, source: null,
     taggedAt: null, bpm: null, musicalKey: null, loudnessLufs: null, paceMean: null,
-    instrumental: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
+    instrumental: null, explicitStatus: null, albumId: 'al-blue', artistId: 'ar-mass', blockedBy: null,
     discNumber: null, trackNumber: 3,
   });
   assert.deepEqual(page.genres, ['trip hop', 'dub', 'electronic']);
