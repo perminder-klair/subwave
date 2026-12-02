@@ -4,6 +4,7 @@ import express from 'express';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { jingleImportSchema } from '../schemas/imaging.js';
@@ -79,7 +80,7 @@ router.get('/jingles/:filename/audio', requireAdmin, async (req, res) => {
 // /sfx/:name/play, which ducks under the programme and is capped). Manual
 // trigger, so it ignores jingleRatio. Queued, not immediate: it takes the next
 // safe track boundary, deferring behind speech or a bed/track pair.
-router.post('/jingles/:filename/play', requireAdmin, async (req, res) => {
+router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     if (!(await jingles.getPath(req.params.filename))) {
       const names = (await jingles.list()).map(j => j.filename).join(', ');

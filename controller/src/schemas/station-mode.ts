@@ -17,8 +17,9 @@ export type StationMode = (typeof STATION_MODES)[number];
 /** What the station does on air while in a mode: Assist answers as Manual. */
 export const STATION_MODE_RUNS_AS = ['auto', 'manual'] as const;
 
-/** Why the mode last changed. Only `operator` is written today; `auto-return`
- *  (S19) and `schedule` (S12) are reserved so a console can name them. */
+/** Why the mode last changed: `operator` (a switch by hand), `auto-return`
+ *  (S19, the station went back to Auto after its queue sat empty in Manual) and
+ *  `schedule` (S12), reserved so a console can name it. */
 export const STATION_MODE_REASONS = ['operator', 'auto-return', 'schedule'] as const;
 export type StationModeReason = (typeof STATION_MODE_REASONS)[number];
 
@@ -33,6 +34,18 @@ export const stationModeBodySchema = z.object({
 });
 export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 
+/** Auto-return (S19, broadcast/auto-return-policy.ts). `minutes` is always
+ *  there, so a console can state the rule before a switch out of Auto. `at` is
+ *  the ISO instant the station goes back to Auto, present only while the clock
+ *  runs: the mode runs as Manual and no DJ track is queued. A console counts
+ *  down from it and keeps no timer of its own. Station time, not shifted by the
+ *  listener buffer. */
+export const stationModeAutoReturnSchema = z.object({
+  minutes: z.number().int(),
+  at: z.string().optional(),
+});
+export type StationModeAutoReturn = z.infer<typeof stationModeAutoReturnSchema>;
+
 /** The mode as GET/POST /dj/mode report it, to an operator. `changedAt`,
  *  `reason` and `via` are absent on a station whose mode was never set, which
  *  runs in Auto as it always did. */
@@ -44,15 +57,18 @@ export const stationModeViewSchema = z.object({
   changedAt: z.string().optional(),
   reason: z.enum(STATION_MODE_REASONS).optional(),
   via: z.enum(STATION_MODE_VIA).optional(),
+  autoReturn: stationModeAutoReturnSchema,
 });
 export type StationModeView = z.infer<typeof stationModeViewSchema>;
 
 /** The mode as the public GET /state reports it: what the station is doing,
  *  without the change record. When, why and from which surface it last changed
- *  is operator activity, and stays on the admin read. */
+ *  is operator activity, and stays on the admin read. The auto-return clock
+ *  is what the station is doing, so it is here, with no one's name in it. */
 export const stationModePublicSchema = stationModeViewSchema.pick({
   mode: true,
   runsAs: true,
   assistAvailable: true,
+  autoReturn: true,
 });
 export type StationModePublic = z.infer<typeof stationModePublicSchema>;

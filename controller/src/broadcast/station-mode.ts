@@ -24,14 +24,19 @@
 //
 // Absent or unreadable file: Auto, with no change record, so a station that
 // never sets the mode behaves exactly as before.
+//
+// Auto-return (S19) switches back to Auto through setStationMode, as a hand
+// switch does, with reason `auto-return`; its clock is auto-return-policy.ts.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import {
   STATION_MODES, STATION_MODE_REASONS, STATION_MODE_VIA,
-  type StationMode, type StationModePublic, type StationModeReason, type StationModeVia, type StationModeView,
+  type StationMode, type StationModeAutoReturn, type StationModePublic, type StationModeReason, type StationModeVia,
+  type StationModeView,
 } from '../schemas/station-mode.js';
+import { autoReturnMinutes } from './auto-return-policy.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 
 export const STATION_MODE_FILE = join(STATE_DIR, 'station-mode.json');
@@ -51,6 +56,15 @@ const DEFAULT_RECORD: ModeRecord = { mode: 'auto' };
 let _record: ModeRecord | null = null;
 let _writes: Promise<unknown> = Promise.resolve();
 const listeners = new Set<(next: StationModeView, prev: StationModeView) => void>();
+
+// The auto-return clock (S19) lives with the queue, which owns what is queued;
+// it registers itself here so every view of the mode carries it without this
+// module importing the queue. Until it does (tests, boot), only the minutes.
+let autoReturnSource: () => StationModeAutoReturn = () => ({ minutes: autoReturnMinutes() });
+
+export function setAutoReturnSource(fn: () => StationModeAutoReturn): void {
+  autoReturnSource = fn;
+}
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined =>
   typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined;
@@ -106,13 +120,14 @@ export function stationModeView(): StationModeView {
     ...(r.changedAt ? { changedAt: r.changedAt } : {}),
     ...(r.reason ? { reason: r.reason } : {}),
     ...(r.via ? { via: r.via } : {}),
+    autoReturn: autoReturnSource(),
   };
 }
 
 /** The mode for the public GET /state: no change record (operator activity). */
 export function stationModePublic(): StationModePublic {
   const r = record();
-  return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE };
+  return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE, autoReturn: autoReturnSource() };
 }
 
 /** Why a write to a switch within Auto (auto-pick, auto-link) was refused. */
@@ -152,7 +167,9 @@ export function setStationMode(
         console.error(`[station-mode] a change listener failed: ${(err as Error).message}`);
       }
     }
-    return { changed: true, view };
+    // Read again after the listeners: the queue's restarts the auto-return
+    // clock on a change, and the caller reports the deadline that now stands.
+    return { changed: true, view: stationModeView() };
   });
   _writes = run.catch(() => {});
   return run;

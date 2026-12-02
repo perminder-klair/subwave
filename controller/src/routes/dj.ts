@@ -5,6 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
 import { zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -712,7 +713,7 @@ router.delete('/dj/skills/:slug', requireAdmin, async (req, res) => {
 // trigger, ignores the settings.sfx.enabled autonomy toggle. A raw line is
 // stamped verbatim so later prompts never read it back (#1908); a styled one is
 // the model's own words and stays in its memory like any other segment.
-router.post('/dj/say', requireAdmin, async (req, res) => {
+router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   const text = (typeof req.body?.text === 'string' ? req.body.text : '').trim().slice(0, SAY_TEXT_MAX);
   if (!text) return res.status(400).json({ error: 'text is required' });
 
@@ -770,7 +771,7 @@ const SEGMENTS = {
   'programme-outro': runProgrammeOutro,
 };
 
-router.post('/dj/segment', requireAdmin, async (req, res) => {
+router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
   const type = req.body?.type;
   const run = SEGMENTS[type];
   if (!run) {
@@ -790,7 +791,7 @@ router.post('/dj/segment', requireAdmin, async (req, res) => {
 });
 
 // Run a named skill on demand (operator override).
-router.post('/dj/skill', requireAdmin, async (req, res) => {
+router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
   const name = req.body?.name;
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'name is required' });
@@ -843,13 +844,15 @@ router.post('/dj/auto-link', requireAdmin, (req, res) => {
 // The station mode (subwave-pro#25, broadcast/station-mode.ts). Its own on-air
 // route, not a settings field: a token with the `air` scope will be allowed to
 // switch it (S6), never the admin settings write. Setting the mode it already
-// has changes and stamps nothing. The surface is the web admin when the
-// request carries X-Subwave-Console (lib/adminAuth.ts sends it), else the API.
+// has changes and stamps nothing, but is still an on-air press, so it restarts
+// the auto-return clock (S19, operatorOnAir); both answers carry that clock as
+// `autoReturn`. The surface is the web admin when the request carries
+// X-Subwave-Console (lib/adminAuth.ts sends it), else the API.
 router.get('/dj/mode', requireAdmin, (_req, res) => {
   res.json(stationModeView());
 });
 
-router.post('/dj/mode', requireAdmin, validateBody(stationModeBodySchema), async (req, res) => {
+router.post('/dj/mode', requireAdmin, operatorOnAir, validateBody(stationModeBodySchema), async (req, res) => {
   const { mode } = req.body as StationModeBody;
   try {
     const via = req.get('X-Subwave-Console') ? 'web-admin' : 'api';
@@ -885,7 +888,7 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
 // again after it, immediately before the telnet skip, because the song can end
 // inside that wait. A refusal after the commit leaves the pick committed; it
 // airs next anyway, as the admin queue shows. No id: the bare skip, unchanged.
-router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, res) => {
+router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema), async (req, res) => {
   const { expectId } = req.body as SkipBody;
   const refuse = (
     refusal: { reason: SkipRefusalReason; onAirId: string | null },
@@ -920,7 +923,7 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
 
 // Remove a not-yet-aired track. 409 once it has left Liquidsoap's dj_queue (that
 // is /dj/skip territory). Admin-only, mirroring skip.
-router.delete('/dj/queue/:trackId', requireAdmin, async (req, res) => {
+router.delete('/dj/queue/:trackId', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     const result = await queue.removeUpcoming(req.params.trackId);
     if (!result.ok) {
@@ -1054,7 +1057,7 @@ router.get('/dj/recent', requireAdmin, async (req, res) => {
 
 // Push a /dj/search result to the queue. No DJ intro is generated; an auto-link
 // still fires if auto-link is on.
-router.post('/dj/queue-track', requireAdmin, async (req, res) => {
+router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => {
   const track = req.body || {};
   if (!track.id || !track.title) {
     return res.status(400).json({ error: 'id and title are required' });
@@ -1169,6 +1172,7 @@ async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockS
 router.post(
   '/dj/queue-block',
   requireAdmin,
+  operatorOnAir,
   // verbatim: every message in queueBlockSchema names its own field, so the
   // default dotted-path prefix would double the location — the same narrow
   // exception POST /library/blocklist/rules takes.
@@ -1323,7 +1327,7 @@ router.post(
 // two-segment path, so a block id can never be read as a track id. Kept beside
 // the route that creates a block rather than beside the one it resembles.
 // ---------------------------------------------------------------------------
-router.delete('/dj/queue/block/:blockId', requireAdmin, async (req, res) => {
+router.delete('/dj/queue/block/:blockId', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     const result = await queue.removeUpcomingBlock(req.params.blockId);
     if (!result.removed && !result.kept) {
