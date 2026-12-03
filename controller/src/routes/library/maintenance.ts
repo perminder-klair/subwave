@@ -411,7 +411,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
             genres: subsonic.songGenres(song),
             eraYear,
           },
-          { lastfmTags, discogsTags: rec?.discogsTags ?? null, lyricExcerpt },
+          { lastfmTags, lyricExcerpt },
           acoustics,
         );
         // Must match the task-prefix mode the rest of the index was built in.

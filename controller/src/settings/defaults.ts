@@ -680,7 +680,8 @@ export const DEFAULTS = {
       // Discogs genres and styles, asked once per album (music/discogs-tags.ts)
       // and read beside the Last.fm tags (crowd-tags-policy.ts). Off by default:
       // it needs a Discogs token, and a library pass costs one or two requests
-      // per album at Discogs' 60 a minute, then a re-embed of what changes.
+      // per album at Discogs' 60 a minute. No vector is rebuilt: the embed
+      // text leaves Discogs tags out (embeddings.formatTrackText).
       discogsTags: false,
       lyrics: true,       // fetch + include lyric excerpt in embed text
       // Resolve original release years for compilation tracks via MusicBrainz

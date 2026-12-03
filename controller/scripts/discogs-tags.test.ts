@@ -314,7 +314,7 @@ test('without Discogs tags the list is the stored Last.fm list, untouched', () =
 
 // ── text surfaces: off is byte-identical ────────────────────────────────────
 
-test('the evidence line and the embed text: no change without Discogs, a labelled line with it', () => {
+test('the evidence line: no change without Discogs, a labelled line with it; the embed text never carries it', () => {
   const lastfmOnly = { lastfmTags: ['shoegaze', 'dream pop'] };
   assert.deepEqual(formatEvidence(lastfmOnly), { sound: null, discogs: null, lastfm: 'Last.fm: shoegaze, dream pop' });
   const both = { lastfmTags: ['shoegaze', 'Dream Pop', '90s'], discogsTags: ['dream pop', 'rock'] };
@@ -322,7 +322,13 @@ test('the evidence line and the embed text: no change without Discogs, a labelle
 
   const song = { title: 'T', artist: 'A', album: 'L', year: 1991, genres: ['Rock'] };
   assert.equal(formatTrackText(song, lastfmOnly), 'A — T · L (1991) [Rock]\nLast.fm: shoegaze, dream pop');
-  assert.equal(formatTrackText(song, both), 'A — T · L (1991) [Rock]\nDiscogs: dream pop, rock\nLast.fm: shoegaze, 90s');
+  // Discogs tags stay out of the vectors: the text is byte-identical with and
+  // without them, so turning the source on rebuilds no vector.
+  const withDiscogs = { ...lastfmOnly, discogsTags: ['dream pop', 'rock'], lyricExcerpt: 'la la' };
+  assert.equal(formatTrackText(song, withDiscogs), formatTrackText(song, { ...lastfmOnly, lyricExcerpt: 'la la' }));
+  const discogsOnly = { lastfmTags: null, discogsTags: ['house'] };
+  assert.equal(formatTrackText(song, discogsOnly), 'A — T · L (1991) [Rock]');
+  assert.doesNotMatch(formatTrackText(song, both), /Discogs/);
 });
 
 test('Discogs tags reach the tagger input and its untaggable key', () => {
@@ -519,17 +525,22 @@ test('scope: the run\'s own albums first, --limit caps albums, --re-enrich re-as
   assert.ok(discogsTagScope(later, { reEnrich: true, ids: ['s0'], limit: Infinity }).albums.some(a => a.search.artist === 'Act S'));
 });
 
-test('a changed list marks the text vector; an unchanged one does not', () => {
+test('a Discogs write leaves the text vector alone', () => {
   seedAlbum('v', 1, 'Act V', 'Rec V');
   db.upsertTrackVector('v0', Array.from({ length: 8 }, (_, i) => (i === 0 ? 1 : 0)), null);
   const dirty = () => (db.requireDb().prepare('SELECT text_vector_dirty AS d FROM tracks WHERE id = ?').get('v0') as { d: number }).d;
   // As a finished embed pass leaves it.
   db.requireDb().prepare('UPDATE tracks SET text_vector_dirty = 0 WHERE id = ?').run('v0');
   assert.equal(dirty(), 0);
-  const missChanged = db.recordDiscogsTags(['v0'], { tags: [], ref: null });
-  assert.equal(dirty(), 0, 'a miss on a row with none marks nothing');
-  assert.equal(missChanged, 0, 'and counts no change');
-  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['house'], ref: 'master/1' }), 1);
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: [], ref: null }), 0, 'a miss on a row with none counts no change');
+  assert.equal(dirty(), 0);
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['house'], ref: 'master/1' }), 1, 'a new list counts as a change');
+  assert.equal(dirty(), 0, 'the embed text carries no Discogs tags, so the vector stays clean');
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['techno'], ref: 'master/2' }), 1);
+  assert.equal(dirty(), 0);
+  // A row already dirty for another reason stays dirty.
+  db.requireDb().prepare('UPDATE tracks SET text_vector_dirty = 1 WHERE id = ?').run('v0');
+  db.recordDiscogsTags(['v0'], { tags: [], ref: null });
   assert.equal(dirty(), 1);
 });
 

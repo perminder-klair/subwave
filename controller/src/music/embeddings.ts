@@ -4,7 +4,6 @@
 
 import { embedMany } from 'ai';
 import { soundDescriptors, type TrackAcoustics } from './sound-line.js';
-import { crowdTagGroups } from './crowd-tags-policy.js';
 import {
   embeddingModel,
   activeEmbeddingModelLabel,
@@ -45,10 +44,6 @@ export interface SongMeta {
 
 export interface TrackEnrichment {
   lastfmTags?: string[] | null;
-  // The album's Discogs styles and genres (opt-in): a `Discogs:` line before
-  // the `Last.fm:` one, through crowd-tags-policy.crowdTagGroups. Absent or
-  // empty prints exactly what the text held before the source existed.
-  discogsTags?: string[] | null;
   lyricExcerpt?: string | null;
 }
 
@@ -134,8 +129,11 @@ export function formatTrackText(
     `${song.artist || 'Unknown Artist'} — ${song.title || 'Unknown Title'} ` +
     `· ${song.album || 'Unknown Album'} (${song.year ?? '?'}) [${genre || '?'}]`;
   const lines = [head];
-  for (const group of crowdTagGroups(enrich)) {
-    if (group.tags.length) lines.push(`${group.label}: ${group.tags.join(', ')}`);
+  // Only Last.fm's crowd tags: the album's Discogs styles stay out of the
+  // vectors (they reach the mood tagger, show `tag` rules and the dossier), so
+  // turning that source on rebuilds no vector.
+  if (enrich?.lastfmTags && enrich.lastfmTags.length) {
+    lines.push(`Last.fm: ${enrich.lastfmTags.join(', ')}`);
   }
   if (enrich?.lyricExcerpt) {
     const trimmed = enrich.lyricExcerpt.slice(0, LYRIC_EXCERPT_CHARS).replace(/\s+/g, ' ').trim();

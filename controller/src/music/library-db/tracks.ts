@@ -1053,10 +1053,10 @@ export function discogsAlbumRows(): DiscogsAlbumRow[] {
 // The one write of a Discogs answer, for every track of the album it was
 // about: the list (null for none), the record that answered (null on a miss)
 // and the stamp. Only an answer reaches here, a match or a settled miss; a
-// failure writes nothing, so the album stays owed. A row whose list really
-// changed has its text vector marked dirty, since the embed text carries the
-// crowd tags (embeddings.formatTrackText); an unchanged list marks nothing.
-// Returns how many rows' lists changed.
+// failure writes nothing, so the album stays owed. The text vector is never
+// marked dirty: the embed text leaves Discogs tags out
+// (embeddings.formatTrackText), so a new list changes no vector. Returns how
+// many rows' lists changed.
 export function recordDiscogsTags(ids: readonly string[], answer: { tags: string[]; ref: string | null }): number {
   const d = requireDb();
   const read = d.prepare(`SELECT discogs_tags FROM tracks WHERE id = ?`);
@@ -1070,10 +1070,7 @@ export function recordDiscogsTags(ids: readonly string[], answer: { tags: string
       if (!row) continue;
       const before = row.discogs_tags ? safeParseArray(row.discogs_tags) : [];
       write.run(list, answer.ref, at, id);
-      if (JSON.stringify(before) !== JSON.stringify(answer.tags)) {
-        markTextVectorDirty(id);
-        changed += 1;
-      }
+      if (JSON.stringify(before) !== JSON.stringify(answer.tags)) changed += 1;
     }
   })();
   return changed;

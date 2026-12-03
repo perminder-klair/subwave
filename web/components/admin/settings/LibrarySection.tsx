@@ -952,13 +952,15 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Tags from Discogs (genres and styles, per album)</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Ask Discogs once per album for its genres and styles (for
-                example new wave, post-punk, electronic) and add them to the
-                tags the mood tagger, the similarity text and never-play tag
-                rules read, beside any Last.fm tags. Needs the Discogs token
-                below. Discogs answers 60 requests a minute, so a first run
-                takes about a minute per 50 albums, resumes on the runs after
-                it, then re-embeds the tracks that changed.
+                Adds each album&apos;s Discogs genres and styles (for example
+                new wave, post-punk, electronic) to the tags the mood tagger
+                and show tag rules read, beside any Last.fm tags. Existing mood
+                tags and similarity vectors are kept: tag rules see the new
+                tags as soon as an album is looked up, the mood tagger only on
+                tracks it tags from now on (or a Re-decide). One lookup per
+                album at Discogs&apos; limit of 60 a minute, so about 5 to 10
+                hours for a library of 15,000 albums, spread over tagging runs.
+                Needs the Discogs token below.
               </div>
               {!discogsSet && (
                 <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">

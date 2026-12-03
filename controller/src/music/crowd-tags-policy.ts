@@ -12,9 +12,11 @@
 // no Discogs tags reads exactly its Last.fm list, untouched, so a station that
 // never turns Discogs on sees no change anywhere.
 //
-// Text surfaces (the tagger's evidence line, the embed text) keep the sources
+// Text surfaces (the tagger's evidence line, the dossier) keep the sources
 // apart under their own labels, so a model knows a style from a listener's tag;
 // crowdTagGroups gives them in the same order and with the same once-each rule.
+// The embed text is not one of them: it carries Last.fm's list only
+// (embeddings.formatTrackText), so turning Discogs on rebuilds no vector.
 
 import { nameKey } from './recency.js';
 
