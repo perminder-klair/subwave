@@ -36,6 +36,15 @@ export interface TrackRecord {
   // Last genuine track.getTopTags answer, hit or miss. Set only while the opt-in
   // is on; null = owed a lookup then.
   lastfmTrackTagsAt: string | null;
+  // The album's Discogs styles then genres, lower-cased (discogs-tags.ts); null
+  // = none known. Read through crowd-tags-policy.crowdTags, never alone.
+  discogsTags: string[] | null;
+  // Which Discogs record answered ("master/1234", "release/5678"); null on a
+  // miss or before any lookup.
+  discogsRef: string | null;
+  // When Discogs last answered for this row's album, match or miss; null =
+  // owed a lookup while the opt-in is on.
+  discogsTagsAt: string | null;
   lyricExcerpt: string | null;
   enrichedAt: string | null;
   moods: string[];
@@ -170,6 +179,9 @@ export interface TrackRow {
   duration_sec: number | null;
   lastfm_tags: string | null;
   lastfm_track_tags_at: string | null;
+  discogs_tags?: string | null;
+  discogs_ref?: string | null;
+  discogs_tags_at?: string | null;
   lyric_excerpt: string | null;
   enriched_at: string | null;
   moods: string | null;

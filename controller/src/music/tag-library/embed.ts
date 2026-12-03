@@ -133,7 +133,7 @@ async function embedIds(
           // Era precedence lives in ONE place (show-filter, #842), never raw year.
           eraYear: eraYears[index],
         },
-        { lastfmTags: t.lastfmTags, lyricExcerpt: t.lyricExcerpt },
+        { lastfmTags: t.lastfmTags, discogsTags: t.discogsTags, lyricExcerpt: t.lyricExcerpt },
         acoustics[index],
       ),
     );

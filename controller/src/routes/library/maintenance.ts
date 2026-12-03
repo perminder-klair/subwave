@@ -11,6 +11,9 @@ import * as lastfm from '../../music/lastfm.js';
 import { listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
+import { discogsTagsEnabled } from '../../music/discogs-tags.js';
+import { albumSearchFor, discogsAlbumKey } from '../../music/discogs-tags-policy.js';
+import { answerDiscogsAlbum, discogsAlbumJob } from '../../music/tag-library/discogs-tags-pass.js';
 import * as settings from '../../settings.js';
 import * as embeddings from '../../music/embeddings.js';
 import { resolveEraYear } from '../../music/show-filter.js';
@@ -346,6 +349,25 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
       db.upsertTrackEnrichment(id, { lastfmTags, lyricExcerpt });
     }
 
+    // 2a. The album's Discogs genres and styles (opt-in), asked again: the
+    // bulk pass's lookup and write, for every track of the album, since the
+    // answer is the album's. A failure keeps what the rows hold.
+    if (discogsTagsEnabled(enrichCfg)) {
+      try {
+        const rows = db.discogsAlbumRows();
+        const self = rows.find((r) => r.id === id);
+        const search = self ? albumSearchFor(self) : null;
+        if (self && search) {
+          const key = discogsAlbumKey(self);
+          const answer = await answerDiscogsAlbum(discogsAlbumJob(key, search, rows.filter((r) => discogsAlbumKey(r) === key)));
+          for (const w of answer.writes) db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref });
+          if (answer.error) queue.log('warn', `/library/retag enrich(discogs) ${id}: ${answer.error.reason}`);
+        }
+      } catch (err) {
+        queue.log('warn', `/library/retag enrich(discogs) ${id}: ${err.message}`);
+      }
+    }
+
     // 2b. Refresh the original-year resolution (best-effort, #842). Retag counts as
     // an explicit refresh, so a prior miss is retried.
     if (enrichCfg.originalYear !== false) {
@@ -389,7 +411,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
             genres: subsonic.songGenres(song),
             eraYear,
           },
-          { lastfmTags, lyricExcerpt },
+          { lastfmTags, discogsTags: rec?.discogsTags ?? null, lyricExcerpt },
           acoustics,
         );
         // Must match the task-prefix mode the rest of the index was built in.

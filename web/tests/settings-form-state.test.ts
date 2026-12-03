@@ -158,6 +158,9 @@ test('the audible-end controls hydrate, save and dirty the Broadcast section onl
 test('Last.fm track tags hydrate off, and read as unavailable without what they need', () => {
   assert.equal(settingsForm({}).embedding.enrichment.lastfmTrackTags, false);
   assert.equal(settingsForm({ embedding: { enrichment: { lastfmTrackTags: true } } }).embedding.enrichment.lastfmTrackTags, true);
+  // Discogs tags: off unless the controller says on.
+  assert.equal(settingsForm({}).embedding.enrichment.discogsTags, false);
+  assert.equal(settingsForm({ embedding: { enrichment: { discogsTags: true } } }).embedding.enrichment.discogsTags, true);
 
   assert.equal(lastfmTrackTagsBlocker(true, true), null);
   assert.match(lastfmTrackTagsBlocker(false, true) ?? '', /API key/);
@@ -199,6 +202,7 @@ test('Last.fm tags keep Auto through the Library form (#2233)', () => {
   const enrichment = {
     lastfmTags: form.embedding.enrichment.lastfmTags,
     lastfmTrackTags: form.embedding.enrichment.lastfmTrackTags,
+    discogsTags: form.embedding.enrichment.discogsTags,
     lyrics: form.embedding.enrichment.lyrics,
   };
   assert.equal(enrichment.lastfmTags, null);

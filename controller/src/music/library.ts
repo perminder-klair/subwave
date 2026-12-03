@@ -104,6 +104,7 @@ export function get(songId: string): any {
     // show-filter.trackAllTags (blocklist `tag` rules) resolves these through
     // this projection for Subsonic-sourced rows.
     lastfmTags: t.lastfmTags,
+    discogsTags: t.discogsTags,
     energy: t.energy,
     // music/explicit-policy's fallback for a candidate that carries no tag field.
     explicitStatus: t.explicitStatus,

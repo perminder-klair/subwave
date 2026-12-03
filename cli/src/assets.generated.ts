@@ -1561,6 +1561,8 @@ SITE_URL=
 # and compilations. With a Discogs personal access token (Discogs → Settings →
 # Developers, free), Discogs is asked when MusicBrainz has no year: one search
 # per track, sending its artist and title. Admin → Settings → Library → Enrichment.
+# The same token serves "Tags from Discogs" (off by default, same card): one or
+# two searches per album, sending its artist and album title.
 # DISCOGS_TOKEN=
 # Point this at a MusicBrainz mirror's root (\`/ws/2\` is added) and the
 # MusicBrainz lookups go there instead (Discogs, if set, is still asked on a

@@ -1244,6 +1244,10 @@ export async function load() {
           typeof stored.embedding?.enrichment?.lastfmTrackTags === 'boolean'
             ? stored.embedding.enrichment.lastfmTrackTags
             : DEFAULTS.embedding.enrichment.lastfmTrackTags,
+        discogsTags:
+          typeof stored.embedding?.enrichment?.discogsTags === 'boolean'
+            ? stored.embedding.enrichment.discogsTags
+            : DEFAULTS.embedding.enrichment.discogsTags,
         lyrics:
           typeof stored.embedding?.enrichment?.lyrics === 'boolean'
             ? stored.embedding.enrichment.lyrics
@@ -2491,6 +2495,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.lastfmTrackTags !== undefined) {
         next.embedding.enrichment.lastfmTrackTags = !!en.lastfmTrackTags;
+      }
+      if (en.discogsTags !== undefined) {
+        next.embedding.enrichment.discogsTags = !!en.discogsTags;
       }
       if (en.lyrics !== undefined) {
         next.embedding.enrichment.lyrics = !!en.lyrics;

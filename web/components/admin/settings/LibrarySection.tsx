@@ -113,6 +113,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
         enrichment: {
           lastfmTags: e.enrichment.lastfmTags,
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
+          discogsTags: e.enrichment.discogsTags,
           lyrics: e.enrichment.lyrics,
         },
         // Write only when typed; getRedacted()'s 'set' sentinel is ignored
@@ -949,6 +950,43 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
             <div>
+              <div className="text-[13px] font-bold">Tags from Discogs (genres and styles, per album)</div>
+              <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
+                Ask Discogs once per album for its genres and styles (for
+                example new wave, post-punk, electronic) and add them to the
+                tags the mood tagger, the similarity text and never-play tag
+                rules read, beside any Last.fm tags. Needs the Discogs token
+                below. Discogs answers 60 requests a minute, so a first run
+                takes about a minute per 50 albums, resumes on the runs after
+                it, then re-embeds the tracks that changed.
+              </div>
+              {!discogsSet && (
+                <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
+                  Needs a Discogs token
+                </div>
+              )}
+            </div>
+            <Seg
+              accent
+              value={e.enrichment.discogsTags ? 'on' : 'off'}
+              options={[
+                { id: 'off', label: 'Off' },
+                { id: 'on', label: 'On' },
+              ]}
+              onChange={v =>
+                setForm(f => ({
+                  ...f,
+                  embedding: {
+                    ...f.embedding,
+                    enrichment: { ...f.embedding.enrichment, discogsTags: v === 'on' },
+                  },
+                }))
+              }
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+            <div>
               <div className="text-[13px] font-bold">Lyrics</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
                 Fetch a short lyric excerpt per track and fold it into the
@@ -977,7 +1015,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           </div>
 
           <div className="field">
-            <Label>Discogs token (original years)</Label>
+            <Label>Discogs token (original years, Discogs tags)</Label>
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 type="password"

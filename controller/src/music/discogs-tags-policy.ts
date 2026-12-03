@@ -1,0 +1,245 @@
+// What a Discogs album search means: which result is this album, what a reply
+// is worth, and the tag list a match stores. Pure: music/discogs-tags.ts does
+// the asking, this decides.
+//
+// Discogs files genres (a dozen broad ones: Electronic, Rock) and styles (a few
+// hundred: New Wave, Post-Punk, Deep House) per release, and a master groups
+// every pressing of one record. So the question is asked per ALBUM, never per
+// song: one search answers every track of it. The master is preferred, since
+// its styles are the record's, not one reissue's; a record Discogs has no
+// master for (many singles and small-label LPs) is matched on a release.
+//
+// The artist is matched strictly, the title tolerantly. A wrong match writes
+// another record's styles onto every track of the album, and a `tag`
+// never-play rule then acts on them, so a result answers only when its artist
+// is this album's artist (or Discogs' "Various" for a compilation). Titles
+// drift more than credits: files say "Samba EP" where Discogs says "Samba",
+// "Volume 3" where it says "Vol. 3", "Against X Remixes" where it says
+// "Against X (The Remixes)". So both sides drop edition noise ("(Deluxe
+// Edition)", "[2011 Remaster]", " - Expanded", "Disc 2") and trailing format
+// words (EP, LP, Single, Remixes), and a title also answers when one side's
+// words are all in the other's (at least two of them, covering half of the
+// longer) or the two share three quarters of their words. An exact title wins
+// over a close one, a master over a release.
+//
+// A library often holds one or two tracks of an album: a cut from a
+// compilation or a DJ mix, filed under the track's own artist, which no album
+// search finds. For such a fragment (at most three tracks, a compilation flag,
+// or a "Various" credit) a missed album falls back to the SONG: one search by
+// the track's artist and title (`track=`), answered by that artist's own
+// record of it, the earliest master, else the earliest release. It is asked
+// once per artist of the fragment (pickTrackRecord), never for a full album
+// that missed, whose tracks would each cost a request to learn what the album
+// search already said.
+//
+// The verdict is what resumability rests on, like lastfm-tag-policy's: only a
+// readable answer may stamp a row (a match, or no match = a settled miss).
+// A refused token, a rate limit, a 5xx or a reply of unknown shape stamps
+// nothing, so an outage never marks the library done.
+
+import { artistKey } from './discogs.js';
+import { albumEraKey } from './era-album-key.js';
+import { primaryArtist, stripTitleNoise } from './musicbrainz.js';
+
+export type DiscogsSearchVerdict = 'answer' | 'refused' | 'rate-limited' | 'transient';
+
+export function classifyDiscogsSearch(status: number, body: unknown): DiscogsSearchVerdict {
+  if (status === 401 || status === 403) return 'refused';
+  if (status === 429) return 'rate-limited';
+  if (status < 200 || status >= 300) return 'transient';
+  const results = (body && typeof body === 'object' ? (body as { results?: unknown }).results : undefined);
+  return Array.isArray(results) ? 'answer' : 'transient';
+}
+
+export interface DiscogsSearchResult {
+  id?: number | string;
+  type?: string;
+  title?: string;
+  year?: string | number;
+  genre?: unknown;
+  style?: unknown;
+}
+
+// The album as a search: who and what to ask for. null when the row cannot be
+// asked about (no album, no artist, or a placeholder album name).
+export interface AlbumSearch {
+  artist: string;
+  title: string;
+  various: boolean;
+}
+
+const VARIOUS = /^(various(\s+artists?)?|va|v\/a|v\.\s*a\.?)$/i;
+const PLACEHOLDER_ALBUM = /^(unknown( album)?|\[?non[- ]album( tracks?)?\]?|singles?|\[?unknown\]?)$/i;
+
+export function albumSearchFor(row: {
+  artist?: string | null;
+  albumArtist?: string | null;
+  album?: string | null;
+}): AlbumSearch | null {
+  const album = (row.album ?? '').trim();
+  const credited = ((row.albumArtist ?? '').trim() || (row.artist ?? '').trim());
+  if (!album || !credited || PLACEHOLDER_ALBUM.test(album)) return null;
+  const various = VARIOUS.test(credited);
+  const title = cleanAlbumTitle(album);
+  if (!title) return null;
+  return { artist: various ? 'Various' : primaryArtist(credited), title, various };
+}
+
+// Edition words that may follow " - " or sit in trailing brackets without
+// changing which record it is.
+const EDITION = /\b(remaster(ed)?|deluxe|edition|expanded|anniversary|bonus|reissue|re-issue|version|mono|stereo|special|collector'?s|legacy|definitive|super|disc|cd|lp|vinyl|digital)\b/i;
+// Format words a file adds at the end that Discogs keeps in its format field.
+const FORMAT_SUFFIX = /\s+(?:e\.?p\.?|l\.?p\.?|single|maxi(?:[- ]single)?|(?:the\s+)?remix(?:es)?|remixed)$/i;
+
+export function cleanAlbumTitle(album: string): string {
+  let t = (album ?? '').trim();
+  for (;;) {
+    let next = stripTitleNoise(t);
+    // "Title - 2011 Remaster", "Title - Deluxe Edition"
+    const dash = next.match(/^(.*\S)(?:\s+[-–—]|\s*:)\s+([^-–—:]+)$/);
+    if (dash && EDITION.test(dash[2])) next = dash[1].trim();
+    // "Title CD1", "Title Disc 2", "Title (Disc 2)" was taken by stripTitleNoise
+    next = next.replace(/\s+(cd|disc|disk)\s*\d+$/i, '').trim();
+    // "Samba EP", "Against X Remixes": never down to nothing.
+    const bare = next.replace(FORMAT_SUFFIX, '').trim();
+    if (bare) next = bare;
+    if (!next || next === t) break;
+    t = next;
+  }
+  return t;
+}
+
+// A title's words once folded: case, accents, "&"/"and", "Volume"/"Vol.",
+// punctuation.
+export function albumTitleWords(title: string): string[] {
+  return cleanAlbumTitle(title)
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/\bvolume\b|\bvol\b\.?/g, ' vol ')
+    .replace(/['’]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+export function albumTitleKey(title: string): string {
+  return albumTitleWords(title).join('');
+}
+
+// How two album titles compare: 'exact' when their keys are equal, 'close'
+// when one's words are all in the other's (at least two, covering half of the
+// longer) or they share three quarters of their words, else null.
+export function titleMatch(a: string, b: string): 'exact' | 'close' | null {
+  const ka = albumTitleKey(a);
+  const kb = albumTitleKey(b);
+  if (!ka || !kb) return null;
+  if (ka === kb) return 'exact';
+  const wa = new Set(albumTitleWords(a));
+  const wb = new Set(albumTitleWords(b));
+  const [small, large] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  const shared = [...small].filter(w => large.has(w)).length;
+  if (shared === small.size && small.size >= 2 && small.size * 2 >= large.size) return 'close';
+  const union = new Set([...wa, ...wb]).size;
+  return union && shared / union >= 0.75 ? 'close' : null;
+}
+
+function artistKeys(artist: string): Set<string> {
+  return new Set([artistKey(artist), artistKey(primaryArtist(artist))].filter(Boolean));
+}
+
+// "Artist - Title" as Discogs writes a result; null for artist/label results.
+function splitResult(r: DiscogsSearchResult): { artist: string; title: string } | null {
+  const full = typeof r?.title === 'string' ? r.title : '';
+  const cut = full.indexOf(' - ');
+  return cut > 0 ? { artist: full.slice(0, cut), title: full.slice(cut + 3) } : null;
+}
+
+function byArtist(r: DiscogsSearchResult, wantArtists: Set<string>): boolean {
+  const parts = splitResult(r);
+  return !!parts && [...artistKeys(parts.artist)].some(k => wantArtists.has(k));
+}
+
+// The result that is this album: an exact title before a close one, a master
+// before a release, each in Discogs' own relevance order. null when none
+// qualifies.
+export function pickAlbumMatch(results: readonly DiscogsSearchResult[], want: AlbumSearch): DiscogsSearchResult | null {
+  const wantArtists = want.various ? new Set(['various']) : artistKeys(want.artist);
+  if (!albumTitleKey(want.title) || wantArtists.size === 0) return null;
+  const how = (r: DiscogsSearchResult) => (r?.id != null && byArtist(r, wantArtists)
+    ? titleMatch(splitResult(r)!.title, want.title) : null);
+  for (const level of ['exact', 'close'] as const) {
+    for (const type of ['master', 'release']) {
+      const hit = results.find(r => r?.type === type && how(r) === level);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+// A song search's question: the track's own (first) artist and its title.
+export interface TrackSearch {
+  artist: string;
+  title: string;
+}
+
+export function trackSearchFor(row: { artist?: string | null; title?: string | null }): TrackSearch | null {
+  const artist = primaryArtist((row.artist ?? '').trim());
+  const title = stripTitleNoise((row.title ?? '').trim());
+  if (!artist || !title || VARIOUS.test(artist)) return null;
+  return { artist, title };
+}
+
+// Whether a missed album falls back to its songs: the library holds only a
+// fragment of it (a compilation or mix cut), see the header.
+export const FRAGMENT_MAX_TRACKS = 3;
+export function albumIsFragment(g: { trackCount: number; various: boolean; compilation: boolean }): boolean {
+  return g.various || g.compilation || g.trackCount <= FRAGMENT_MAX_TRACKS;
+}
+
+// The record a song search answers with: the artist's own, the earliest master
+// (the song's first record), else the earliest release; a result with no
+// readable year counts after those with one. Never a "Various" compilation or
+// another act's record.
+export function pickTrackRecord(results: readonly DiscogsSearchResult[], want: TrackSearch): DiscogsSearchResult | null {
+  const wantArtists = artistKeys(want.artist);
+  if (wantArtists.size === 0) return null;
+  const yearOf = (r: DiscogsSearchResult) => {
+    const y = parseInt(String(r.year ?? ''), 10);
+    return Number.isFinite(y) && y >= 1900 ? y : Infinity;
+  };
+  for (const type of ['master', 'release']) {
+    const mine = results.filter(r => r?.type === type && r.id != null && byArtist(r, wantArtists));
+    if (!mine.length) continue;
+    return mine.reduce((best, r) => (yearOf(r) < yearOf(best) ? r : best));
+  }
+  return null;
+}
+
+// What a match stores: styles first, because they are what separates two
+// records Discogs files under one genre, then genres; lower-cased, each once.
+export function discogsTagList(result: Pick<DiscogsSearchResult, 'genre' | 'style'>): string[] {
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...strings(result.style), ...strings(result.genre)]) {
+    const tag = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (tag && !seen.has(tag)) {
+      seen.add(tag);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+// Which tracks one search answers for: the album as its album artist credits
+// it (the track artist on a row the walk has not given one), folded like the
+// era review's key. Two acts' "Greatest Hits" stay two albums.
+export function discogsAlbumKey(row: { artist?: string | null; albumArtist?: string | null; album?: string | null }): string {
+  return albumEraKey((row.albumArtist ?? '').trim() || row.artist, row.album);
+}
+
+// The stored provenance of a match: "master/1234" or "release/5678".
+export function discogsRefOf(result: DiscogsSearchResult): string {
+  return `${result.type}/${result.id}`;
+}

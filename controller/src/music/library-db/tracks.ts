@@ -1014,6 +1014,71 @@ export function recordLastfmTrackTags(
   return next.length ? next : null;
 }
 
+// Every row with an album, as the Discogs album pass groups them
+// (tag-library/enrich.ts backfillDiscogsTags): who, which album, and what the
+// row already holds from Discogs. One narrow read for the whole pass.
+export interface DiscogsAlbumRow {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  albumArtist: string | null;
+  album: string | null;
+  // Navidrome's compilation flag (NULL = not walked: false here).
+  isCompilation: boolean;
+  discogsTags: string[] | null;
+  discogsRef: string | null;
+  discogsTagsAt: string | null;
+}
+export function discogsAlbumRows(): DiscogsAlbumRow[] {
+  return (
+    requireDb()
+      .prepare(
+        `SELECT id, title, artist, album_artist, album, is_compilation, discogs_tags, discogs_ref, discogs_tags_at FROM tracks
+          WHERE TRIM(COALESCE(album, '')) <> ''`,
+      )
+      .all() as Array<Record<string, any>>
+  ).map((r) => ({
+    id: r.id,
+    title: r.title ?? null,
+    artist: r.artist ?? null,
+    albumArtist: r.album_artist ?? null,
+    album: r.album ?? null,
+    isCompilation: r.is_compilation === 1,
+    discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
+    discogsRef: r.discogs_ref ?? null,
+    discogsTagsAt: r.discogs_tags_at ?? null,
+  }));
+}
+
+// The one write of a Discogs answer, for every track of the album it was
+// about: the list (null for none), the record that answered (null on a miss)
+// and the stamp. Only an answer reaches here, a match or a settled miss; a
+// failure writes nothing, so the album stays owed. A row whose list really
+// changed has its text vector marked dirty, since the embed text carries the
+// crowd tags (embeddings.formatTrackText); an unchanged list marks nothing.
+// Returns how many rows' lists changed.
+export function recordDiscogsTags(ids: readonly string[], answer: { tags: string[]; ref: string | null }): number {
+  const d = requireDb();
+  const read = d.prepare(`SELECT discogs_tags FROM tracks WHERE id = ?`);
+  const write = d.prepare(`UPDATE tracks SET discogs_tags = ?, discogs_ref = ?, discogs_tags_at = ? WHERE id = ?`);
+  const list = answer.tags.length ? JSON.stringify(answer.tags) : null;
+  const at = new Date().toISOString();
+  let changed = 0;
+  d.transaction(() => {
+    for (const id of ids) {
+      const row = read.get(id) as { discogs_tags: string | null } | undefined;
+      if (!row) continue;
+      const before = row.discogs_tags ? safeParseArray(row.discogs_tags) : [];
+      write.run(list, answer.ref, at, id);
+      if (JSON.stringify(before) !== JSON.stringify(answer.tags)) {
+        markTextVectorDirty(id);
+        changed += 1;
+      }
+    }
+  })();
+  return changed;
+}
+
 export function upsertTrackTags(id: string, tags: TagWrite): void {
   requireDb()
     .prepare(

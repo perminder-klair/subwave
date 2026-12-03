@@ -209,6 +209,8 @@ export interface EmbeddingEnrichmentForm {
   /** null is auto: on when a Last.fm key is set (lastfm.lastfmEnrichEnabled). */
   lastfmTags: boolean | null;
   lastfmTrackTags: boolean;
+  /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
+  discogsTags: boolean;
   lyrics: boolean;
 }
 

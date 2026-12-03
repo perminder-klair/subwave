@@ -318,6 +318,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         // Library save and stopped Last.fm enrichment on a keyed install (#2233).
         lastfmTags: v.embedding?.enrichment?.lastfmTags ?? null,
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
+        discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
       },
     },

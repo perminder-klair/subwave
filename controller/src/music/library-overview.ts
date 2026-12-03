@@ -61,6 +61,9 @@ export interface OverviewRow {
   moods: string[] | null;
   audioMoods: string[] | null;
   lastfmTags: string[] | null;
+  // Only on a row Discogs has tagged (the opt-in): read in a second, narrow
+  // pass (discogsTagsById) so the main one keeps its covering index.
+  discogsTags?: string[] | null;
   durationSec: number | null;
   tagged: boolean;
   ready: boolean;
@@ -142,8 +145,25 @@ export function overviewRowsSql(): string {
     FROM tracks`;
 }
 
+// The rows Discogs has tagged, through idx_tracks_discogs_tags (a partial
+// index holding just them), so a station with the opt-in off reads nothing.
+function discogsTagsById(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const rows = db.requireDb()
+      .prepare('SELECT id, discogs_tags FROM tracks WHERE discogs_tags IS NOT NULL')
+      .all() as Array<{ id: string; discogs_tags: string }>;
+    for (const r of rows) {
+      const tags = parseList(r.discogs_tags);
+      if (tags?.length) out.set(r.id, tags);
+    }
+  } catch { /* a database without the column: no Discogs tags */ }
+  return out;
+}
+
 function readRows(): OverviewRow[] {
   const raw = db.requireDb().prepare(overviewRowsSql()).all() as Array<Record<string, any>>;
+  const discogs = discogsTagsById();
   return raw.map(r => {
     const genres = parseList(r.genres);
     return {
@@ -163,6 +183,7 @@ function readRows(): OverviewRow[] {
       moods: parseList(r.moods) ?? [],
       audioMoods: parseList(r.audio_moods) ?? [],
       lastfmTags: parseList(r.lastfm_tags) ?? [],
+      ...(discogs.has(r.id) ? { discogsTags: discogs.get(r.id) } : {}),
       durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : null,
       tagged: r.tagged === 1,
       ready: r.ready === 1,

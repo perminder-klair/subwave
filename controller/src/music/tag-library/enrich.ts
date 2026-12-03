@@ -1,6 +1,7 @@
 // Phase 0 - enrichment: Last.fm tags (artist-level, plus the opt-in track-level
-// lookups), lyric excerpts, and MusicBrainz original-year resolution for
-// compilation tracks. See ../tag-library.ts for main().
+// lookups), the opt-in Discogs album genres and styles (./discogs-tags-pass.ts),
+// lyric excerpts, and MusicBrainz original-year resolution for compilation
+// tracks. See ../tag-library.ts for main().
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
@@ -13,6 +14,8 @@ import { listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
+import { discogsTagsEnabled } from '../discogs-tags.js';
+import { backfillDiscogsTags, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
 export async function phaseEnrich(
   ids: string[],
@@ -32,8 +35,18 @@ export async function phaseEnrich(
   const trackTagIds = trackTagsOn
     ? selectTrackTagIds({ reEnrich, limit, ids, owed: db.idsNeedingLastfmTrackTags() })
     : [];
-  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0) return;
-  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0) {
+  // Only read with the opt-in on and a usable token, so a station without it
+  // runs exactly as before.
+  const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
+    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit })
+    : null;
+  const discogsWork = (discogsScope?.albums.length ?? 0) > 0 || (discogsScope?.copies.length ?? 0) > 0;
+  if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {
+    logEvent('warning', 'Discogs genres and styles are on but there is no usable Discogs token: ' +
+      'add or re-test it under Settings → Library → Enrichment');
+  }
+  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) return;
+  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
     console.log('[tag] phase-0 skipped: lastfmTags and lyrics disabled, no original-year lookups pending');
     return;
   }
@@ -111,6 +124,7 @@ export async function phaseEnrich(
 
   enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency);
   enrichedYears = await backfillOriginalYears(yearIds, reEnrich, concurrency);
+  if (discogsScope) await backfillDiscogsTags(discogsScope);
 
   logEvent(
     'info',
