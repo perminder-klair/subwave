@@ -302,6 +302,7 @@ export default function ShowsPanel() {
       fadeAtShowEnd: null,
       playlistIds: [], playlistStrict: false, playlistExhaust: false, playlistInOrder: false, excludedPlaylistIds: [], excludedAlbumKinds: [],
       excludeExplicit: false,
+      closeRequests: false,
       programme: false, segmentSkill: '', preparationSkill: '', tags: [],
       allowedJingles: [], allowedBeds: [], description: '',
     });

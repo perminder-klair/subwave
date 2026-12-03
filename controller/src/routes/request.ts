@@ -23,7 +23,6 @@ import {
 } from '../util/request-guard.js';
 import {
   checkRateLimit, checkGlobalRateLimit, commitRateLimit, commitGlobalRateLimit, clientIp,
-  REQUESTS_DISABLED,
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerRequestSchema } from '../schemas/request.js';
@@ -32,6 +31,7 @@ import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
 import { ARTIST_VARIETY_WINDOW, drawRequestCandidate } from '../broadcast/dj-agent/artist-guard.js';
 import { heldBackFromShow } from '../music/explicit-policy.js';
+import { requestsClosureNow } from '../util/requests-open.js';
 
 export const router = express.Router();
 
@@ -646,8 +646,12 @@ async function resolveRequest(entry) {
 // carries an unprefixed message plus the success/message keys the native app reads.
 router.post('/request', validatePublicBody(listenerRequestSchema), async (req, res) => {
   const cfg = (settings.get() as any)?.requests || {};
-  if (REQUESTS_DISABLED || cfg.enabled === false) {
-    return res.status(503).json({ success: false, message: 'Requests are temporarily closed.' });
+  // Station switched off, or the show on air closes them: one decision, also
+  // published on GET /state so players say so before anyone types
+  // (util/requests-open.ts). Operator pushes never come through here.
+  const closure = requestsClosureNow();
+  if (!closure.open) {
+    return res.status(503).json({ success: false, message: closure.message });
   }
 
   // Zero-listener pause.

@@ -174,6 +174,11 @@ Navidrome, so the id moved), the anchor is **ignored and logged** — including 
 note that the strict toggle had no effect. The show still airs; it just airs
 unanchored. Re-select the playlists in the show editor to fix it.
 
+A show can also **close listener requests** while it is on air (the show
+editor's *Close listener requests*), for a live set or an album played start to
+finish. Every player says so before anyone types, and a request sent anyway is
+turned away with the same line. What you queue yourself still plays.
+
 ### Rules of thumb
 
 - Recurring identity, fixed hour, its own voice → **show**.

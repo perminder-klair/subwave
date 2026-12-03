@@ -103,6 +103,7 @@ router.post('/shows/community/:slug/install', requireAdmin, async (req, res) => 
     excludedPlaylistIds: [],
     excludeExplicit: false,
     excludedAlbumKinds: [],
+    closeRequests: false,
   };
 
   try {
