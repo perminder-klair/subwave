@@ -64,13 +64,17 @@ function noteRateBudget(res: Response): void {
 
 // Artist names as Discogs writes them: "Wendy Rene (2)" disambiguates two
 // artists of one name, "Name*" marks a name variation; "The" is dropped on
-// both sides.
+// both sides, accents are folded, and "&", "+" and the word "and" are one
+// joining word, so none of them counts ("Rook & Wren" is "Rook and Wren").
 export function artistKey(s: string): string {
   return s
     .replace(/\s*\(\d+\)\s*$/, '')
     .replace(/\*+$/, '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
     .toLowerCase()
     .replace(/^the\s+/, '')
+    .replace(/(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])/gu, ' ')
     .replace(/[^a-z0-9]/g, '');
 }
 

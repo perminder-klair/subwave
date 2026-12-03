@@ -28,7 +28,7 @@ const settings = await import('../src/settings.js');
 const policy = await import('../src/music/discogs-tags-policy.js');
 const crowd = await import('../src/music/crowd-tags-policy.js');
 const { lookupDiscogsAlbumTags, discogsTagsEnabled } = await import('../src/music/discogs-tags.js');
-const { forgetDiscogsRefusal, setDiscogsMinGapForTests } = await import('../src/music/discogs.js');
+const { artistKey, forgetDiscogsRefusal, setDiscogsMinGapForTests } = await import('../src/music/discogs.js');
 const { discogsTagScope, backfillDiscogsTags, discogsPassSummary } = await import('../src/music/tag-library/discogs-tags-pass.js');
 const { phaseEnrich } = await import('../src/music/tag-library/enrich.js');
 const { createLastfmPacer } = await import('../src/music/lastfm-pacer.js');
@@ -113,6 +113,67 @@ test('production misses: format suffixes and Discogs\' own spellings match the r
   // The search itself goes out without the suffix Discogs does not carry.
   assert.equal(policy.albumSearchFor({ artist: 'Paul Ritch', album: 'Samba EP' })!.title, 'Samba');
   assert.equal(policy.cleanAlbumTitle('EP'), 'EP', 'never down to nothing');
+});
+
+test('a title that repeats its own artist after "by" is searched and matched without it', () => {
+  const want = policy.albumSearchFor({ artist: 'Nora Väljas', album: 'Parallels: Wax Reworks by Nora Väljas' })!;
+  assert.deepEqual(want, { artist: 'Nora Väljas', title: 'Parallels: Wax Reworks', various: false });
+  assert.ok(policy.pickAlbumMatch([master(1, 'Nora Väljas - Parallels: Wax Reworks', [], [])], want));
+  // Case and accents aside, bracketed, after a separator, with edition noise, or
+  // naming the album artist or the track artist.
+  for (const [row, title] of [
+    [{ artist: 'Nora Väljas', album: 'Parallels by NORA VALJAS' }, 'Parallels'],
+    [{ artist: 'Nora Väljas', album: 'Parallels (by Nora Väljas)' }, 'Parallels'],
+    [{ artist: 'Nora Väljas', album: 'Parallels - by Nora Väljas' }, 'Parallels'],
+    [{ artist: 'Nora Väljas', album: 'Parallels by Nora Väljas (Deluxe Edition)' }, 'Parallels'],
+    [{ artist: 'The Lanterns', album: 'Harmony by Lanterns' }, 'Harmony'],
+    [{ artist: 'Ana Ray feat. Bo', albumArtist: 'Ana Ray', album: 'Glass by Ana Ray' }, 'Glass'],
+    [{ artist: 'Ana Ray', albumArtist: 'Ana Ray & Bo', album: 'Glass by Ana Ray & Bo' }, 'Glass'],
+    [{ artist: 'Ana Ray', albumArtist: 'Various Artists', album: 'Night Moves by Ana Ray' }, 'Night Moves'],
+  ] as Array<[{ artist: string; albumArtist?: string; album: string }, string]>) {
+    assert.equal(policy.albumSearchFor(row)!.title, title, row.album);
+  }
+});
+
+test('"by" that does not name the album\'s own artist stays in the title', () => {
+  for (const [row, title] of [
+    [{ artist: 'Ben Nolan', album: 'Stand By Me' }, 'Stand By Me'],
+    [{ artist: 'Ben Nolan', album: 'Songs by Ana Ray' }, 'Songs by Ana Ray'],
+    [{ artist: 'Ana Ray', album: 'Covers by Ana Rayburn' }, 'Covers by Ana Rayburn'],
+    [{ artist: 'Ana Ray', album: 'By Ana Ray' }, 'By Ana Ray'],
+    [{ artist: 'Ana Ray', album: 'Stand By Ana Ray Forever' }, 'Stand By Ana Ray Forever'],
+  ] as Array<[{ artist: string; album: string }, string]>) {
+    assert.equal(policy.albumSearchFor(row)!.title, title, row.album);
+  }
+});
+
+test('"&", "+" and "and" are one word in titles, artists and the query', () => {
+  const want = policy.albumSearchFor({ artist: 'Eduardo Mcgregor', album: 'Eduardo Mcgregor & Friends EP' })!;
+  assert.equal(policy.titleMatch(want.title, 'Eduardo McGregor + Friends'), 'exact');
+  assert.equal(policy.titleMatch('Salt and Pepper', 'Salt + Pepper'), 'exact');
+  assert.equal(policy.titleMatch('Salt & Pepper', 'Salt and Pepper'), 'exact');
+  assert.ok(policy.pickAlbumMatch([master(1, 'Eduardo McGregor - Eduardo McGregor + Friends', [], [])], want));
+  assert.equal(artistKey('Rook & Wren'), artistKey('Rook + Wren'));
+  assert.equal(artistKey('Rook and Wren'), artistKey('Rook & Wren'));
+  assert.ok(policy.pickAlbumMatch([master(2, 'Rook + Wren - Harmony', [], [])], { artist: 'Rook and Wren', title: 'Harmony', various: false }));
+  // Only the word: "and" inside a word stays.
+  assert.notEqual(policy.albumTitleKey('Sand Castles'), policy.albumTitleKey('S Castles'));
+  assert.notEqual(artistKey('Andy Wren'), artistKey('y Wren'));
+  assert.notEqual(artistKey('Band of Rooks'), artistKey('B of Rooks'));
+  // The query leaves the joining word out, so every spelling Discogs filed finds it.
+  assert.equal(policy.discogsQueryText('Eduardo Mcgregor & Friends'), 'Eduardo Mcgregor Friends');
+  assert.equal(policy.discogsQueryText('Salt + Pepper and Oil'), 'Salt Pepper Oil');
+  assert.equal(policy.discogsQueryText('Andromeda Band'), 'Andromeda Band');
+  assert.equal(policy.discogsQueryText('And'), 'And', 'never down to nothing');
+});
+
+test('client: the album query leaves "&" out of the title', async () => {
+  reply(results(master(12, 'Eduardo McGregor - Eduardo McGregor + Friends', ['Deep House'], ['Electronic'])));
+  const want = policy.albumSearchFor({ artist: 'Eduardo Mcgregor', album: 'Eduardo Mcgregor & Friends EP' })!;
+  const got = await lookupDiscogsAlbumTags(want);
+  assert.equal(got.kind, 'found');
+  assert.equal(seen[0].url.searchParams.get('release_title'), 'Eduardo Mcgregor Friends');
+  assert.equal(seen[0].url.searchParams.get('artist'), 'Eduardo Mcgregor');
 });
 
 test('a close title answers only after every exact one, and never across artists', () => {

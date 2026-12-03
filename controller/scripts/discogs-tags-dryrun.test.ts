@@ -33,9 +33,13 @@ const titles = [
   'Nude Dimensions Vol. 3', 'Deep Mix Chetvergi', 'EP',
   'Harmony', 'Harmony (Deluxe Edition)', 'Harmony [2011 Remaster]', 'Harmony - Remastered 2011',
   'Harmony: 40th Anniversary Edition', 'Harmony CD1', 'Café & Bar', '(Untitled)', 'Songs - For Drella',
-  'Vol. 2 (Expanded) [Bonus Tracks]', 'Ünïcode Ålbum',
+  'Vol. 2 (Expanded) [Bonus Tracks]', 'Ünïcode Ålbum', 'Reworks by Björk', 'Glass - by The Lanterns', 'Stand By Me',
+  'Name & Friends EP', 'Name + Friends', 'Salt and Pepper', 'Sand Castles',
 ];
-const artists = ['The Lanterns', 'Lanterns, The', 'Ana Ray feat. Bo', 'Ana Ray & Bo', 'Act (2)', 'Name*', 'Various Artists', 'Björk'];
+const artists = [
+  'The Lanterns', 'Lanterns, The', 'Ana Ray feat. Bo', 'Ana Ray & Bo', 'Act (2)', 'Name*', 'Various Artists', 'Björk',
+  'Rook + Wren', 'Rook and Wren', 'Andy Wren',
+];
 
 test('the dry run matches exactly as the controller does', () => {
   for (const t of titles) {
@@ -60,6 +64,7 @@ test('the dry run matches exactly as the controller does', () => {
     assert.deepEqual(dry.pickTrackRecord(songs.slice(0, n), { artist: 'Ana Ray', title: 'Gold' }),
       policy.pickTrackRecord(songs.slice(0, n), { artist: 'Ana Ray', title: 'Gold' }));
   }
+  for (const s of [...titles, ...artists, 'And', '']) assert.equal(dry.discogsQueryText(s), policy.discogsQueryText(s), s);
   for (const a of artists) {
     assert.equal(dry.artistKey(a), artistKey(a), a);
     for (const t of titles) {

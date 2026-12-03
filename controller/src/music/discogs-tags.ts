@@ -9,8 +9,8 @@
 // An album fragment the library holds only a cut of (discogs-tags-policy.ts)
 // that both miss is asked once more per artist, as a song (`track=`).
 // The artist and the album title go in as separate fields (artist,
-// release_title) and the answer is checked by pickAlbumMatch, never taken on
-// Discogs' relevance alone.
+// release_title), without "&"/"+"/"and" (discogsQueryText), and the answer is
+// checked by pickAlbumMatch, never taken on Discogs' relevance alone.
 //
 // It does not share a request with the original-year fallback (discogs.ts).
 // That one asks per SONG (`track=`, the earliest release of the song by its
@@ -27,7 +27,7 @@
 
 import { discogsGet, discogsRefused, discogsToken } from './discogs.js';
 import {
-  classifyDiscogsSearch, discogsRefOf, discogsTagList, pickAlbumMatch, pickTrackRecord,
+  classifyDiscogsSearch, discogsQueryText, discogsRefOf, discogsTagList, pickAlbumMatch, pickTrackRecord,
   type AlbumSearch, type DiscogsSearchResult, type TrackSearch,
 } from './discogs-tags-policy.js';
 import { yearErrorReason } from './original-year-policy.js';
@@ -86,7 +86,9 @@ export async function lookupDiscogsAlbumTags(want: AlbumSearch): Promise<Discogs
   let requests = 0;
   try {
     for (const type of ['master', 'release'] as const) {
-      const got = await search(token, { type, artist: want.artist, release_title: want.title, per_page: '50' }, requests);
+      const got = await search(token, {
+        type, artist: discogsQueryText(want.artist), release_title: discogsQueryText(want.title), per_page: '50',
+      }, requests);
       if ('stop' in got) return got.stop;
       requests += 1;
       const hit = pickAlbumMatch(got.results, { ...want });
@@ -106,7 +108,9 @@ export async function lookupDiscogsTrackTags(want: TrackSearch): Promise<Discogs
   const token = discogsToken();
   if (!token) return { kind: 'skipped', requests: 0 };
   try {
-    const got = await search(token, { artist: want.artist, track: want.title, per_page: '100' }, 0);
+    const got = await search(token, {
+      artist: discogsQueryText(want.artist), track: discogsQueryText(want.title), per_page: '100',
+    }, 0);
     if ('stop' in got) return got.stop;
     const hit = pickTrackRecord(got.results, want);
     return hit ? found(hit, 1) : { kind: 'not-found', requests: 1 };

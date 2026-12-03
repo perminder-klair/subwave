@@ -20,7 +20,12 @@
 // words (EP, LP, Single, Remixes), and a title also answers when one side's
 // words are all in the other's (at least two of them, covering half of the
 // longer) or the two share three quarters of their words. An exact title wins
-// over a close one, a master over a release.
+// over a close one, a master over a release. "&", "+" and "and" are one word
+// ("Name & Friends" is Discogs' "Name + Friends"), and the query leaves that
+// word out (discogsQueryText): the field search wants each word it is sent,
+// so dropping one only widens what comes back for the matcher to check. A
+// file that repeats the album's own artist after "by" ("Reworks by Name") is
+// asked without it; "by" naming anyone else stays ("Stand By Me").
 //
 // A library often holds one or two tracks of an album: a cut from a
 // compilation or a DJ mix, filed under the track's own artist, which no album
@@ -80,9 +85,34 @@ export function albumSearchFor(row: {
   const credited = ((row.albumArtist ?? '').trim() || (row.artist ?? '').trim());
   if (!album || !credited || PLACEHOLDER_ALBUM.test(album)) return null;
   const various = VARIOUS.test(credited);
-  const title = cleanAlbumTitle(album);
+  let title = cleanAlbumTitle(album);
+  const unsigned = stripByArtist(title, [credited, (row.artist ?? '').trim()]);
+  if (unsigned !== title) title = cleanAlbumTitle(unsigned) || title;
   if (!title) return null;
   return { artist: various ? 'Various' : primaryArtist(credited), title, various };
+}
+
+// "Title by Artist" -> "Title", only when the name after the last "by" is one
+// of `artists` (or its first credited act), compared by artistKey: case,
+// accents and a leading "The" aside. Never down to nothing ("By Name" stays).
+const BY_TAIL = /^(.*\S)\s+by\s+(\S.*)$/i;
+export function stripByArtist(title: string, artists: readonly string[]): string {
+  const m = title.match(BY_TAIL);
+  if (!m) return title;
+  const head = m[1].replace(/\s*[-–—:,]$/, '').trim();
+  const named = artistKey(m[2]);
+  if (!head || !named) return title;
+  const own = artists.filter(Boolean).flatMap(a => [artistKey(a), artistKey(primaryArtist(a))]);
+  return own.includes(named) ? head : title;
+}
+
+// A name or title as the search sends it: "&", "+" and the word "and" left
+// out, since Discogs files one record under any of the three. Never down to
+// nothing.
+const JOINING_WORD = /[&+]|(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])/giu;
+export function discogsQueryText(s: string): string {
+  const out = s.replace(JOINING_WORD, ' ').replace(/\s+/g, ' ').trim();
+  return out || s;
 }
 
 // Edition words that may follow " - " or sit in trailing brackets without
@@ -109,14 +139,14 @@ export function cleanAlbumTitle(album: string): string {
   return t;
 }
 
-// A title's words once folded: case, accents, "&"/"and", "Volume"/"Vol.",
+// A title's words once folded: case, accents, "&"/"+"/"and", "Volume"/"Vol.",
 // punctuation.
 export function albumTitleWords(title: string): string[] {
   return cleanAlbumTitle(title)
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
     .toLowerCase()
-    .replace(/&/g, ' and ')
+    .replace(/[&+]/g, ' and ')
     .replace(/\bvolume\b|\bvol\b\.?/g, ' vol ')
     .replace(/['’]/g, '')
     .split(/[^\p{L}\p{N}]+/u)

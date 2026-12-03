@@ -65,8 +65,11 @@ export function artistKey(s) {
   return s
     .replace(/\s*\(\d+\)\s*$/, '')
     .replace(/\*+$/, '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
     .toLowerCase()
     .replace(/^the\s+/, '')
+    .replace(/(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])/gu, ' ')
     .replace(/[^a-z0-9]/g, '');
 }
 
@@ -92,7 +95,7 @@ export function albumTitleWords(title) {
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
     .toLowerCase()
-    .replace(/&/g, ' and ')
+    .replace(/[&+]/g, ' and ')
     .replace(/\bvolume\b|\bvol\b\.?/g, ' vol ')
     .replace(/['’]/g, '')
     .split(/[^\p{L}\p{N}]+/u)
@@ -122,9 +125,28 @@ export function albumSearchFor(row) {
   const credited = ((row.albumArtist ?? '').trim() || (row.artist ?? '').trim());
   if (!album || !credited || PLACEHOLDER_ALBUM.test(album)) return null;
   const various = VARIOUS.test(credited);
-  const title = cleanAlbumTitle(album);
+  let title = cleanAlbumTitle(album);
+  const unsigned = stripByArtist(title, [credited, (row.artist ?? '').trim()]);
+  if (unsigned !== title) title = cleanAlbumTitle(unsigned) || title;
   if (!title) return null;
   return { artist: various ? 'Various' : primaryArtist(credited), title, various };
+}
+
+const BY_TAIL = /^(.*\S)\s+by\s+(\S.*)$/i;
+export function stripByArtist(title, artists) {
+  const m = title.match(BY_TAIL);
+  if (!m) return title;
+  const head = m[1].replace(/\s*[-–—:,]$/, '').trim();
+  const named = artistKey(m[2]);
+  if (!head || !named) return title;
+  const own = artists.filter(Boolean).flatMap((a) => [artistKey(a), artistKey(primaryArtist(a))]);
+  return own.includes(named) ? head : title;
+}
+
+const JOINING_WORD = /[&+]|(?<![\p{L}\p{N}])and(?![\p{L}\p{N}])/giu;
+export function discogsQueryText(s) {
+  const out = s.replace(JOINING_WORD, ' ').replace(/\s+/g, ' ').trim();
+  return out || s;
 }
 
 const sqliteFold = (s) => (s ?? '').replace(/^ +| +$/g, '').replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -355,7 +377,7 @@ function makeClient({ api, token, gapMs }) {
   // lists each query and what it found, for the misses report.
   async function album(want, tried) {
     for (const type of ['master', 'release']) {
-      const params = { type, artist: want.artist, release_title: want.title, per_page: '50' };
+      const params = { type, artist: discogsQueryText(want.artist), release_title: discogsQueryText(want.title), per_page: '50' };
       const { status, body } = await get(params);
       if (status === 401 || status === 403) return { kind: 'refused', status };
       if (status !== 200 || !Array.isArray(body?.results)) {
@@ -373,7 +395,7 @@ function makeClient({ api, token, gapMs }) {
   }
   // A song of an album fragment, as the controller asks it.
   async function song(want, tried) {
-    const params = { artist: want.artist, track: want.title, per_page: '100' };
+    const params = { artist: discogsQueryText(want.artist), track: discogsQueryText(want.title), per_page: '100' };
     const { status, body } = await get(params);
     if (status === 401 || status === 403) return { kind: 'refused', status };
     if (status !== 200 || !Array.isArray(body?.results)) {
