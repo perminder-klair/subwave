@@ -444,7 +444,7 @@ const fastPacer = () => createLastfmPacer({ minGapMs: 0, failureBackoffMs: 1, ra
 
 test('pass: twelve tracks of one album cost one request, and a new track later costs none', async () => {
   seedAlbum('a', 12, 'The Lanterns', 'Harmony (Deluxe Edition)');
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.equal(scope.albums.length, 1);
   assert.equal(scope.albums[0].ids.length, 12);
   assert.equal(scope.albums[0].search.title, 'Harmony');
@@ -460,7 +460,7 @@ test('pass: twelve tracks of one album cost one request, and a new track later c
   }
   // A track added to the answered album takes the answer without a request.
   db.upsertTrackMeta('a99', { title: 'Bonus', artist: 'The Lanterns', album: 'Harmony (Deluxe Edition)', year: 1982, genres: [], duration: 200 });
-  const next = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const next = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.equal(next.albums.length, 0);
   assert.deepEqual(next.copies, [{ ids: ['a99'], tags: ['new wave', 'rock'], ref: 'master/11' }]);
   await backfillDiscogsTags(next, fastPacer());
@@ -472,7 +472,7 @@ test('pass: a miss is stamped as answered-empty; a failure stamps nothing', asyn
   // Full albums (more than a fragment), so a miss asks no song.
   seedAlbum('m', 4, 'Nobody Known', 'Lost Tapes');
   seedAlbum('f', 4, 'Flaky Act', 'Bad Luck');
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   const order = scope.albums.map(a => a.search.artist);
   // Lost Tapes: master none, release none = miss. Bad Luck: 503 twice = error.
   for (const artist of order) {
@@ -484,13 +484,13 @@ test('pass: a miss is stamped as answered-empty; a failure stamps nothing', asyn
   assert.equal(db.getTrack('m0')!.discogsTags, null);
   assert.ok(db.getTrack('m0')!.discogsTagsAt, 'a miss is an answer');
   assert.equal(db.getTrack('f0')!.discogsTagsAt, null, 'a failure leaves the album owed');
-  const again = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const again = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.deepEqual(again.albums.map(a => a.search.artist), ['Flaky Act']);
 });
 
 test('pass: a run of failures ends it, and an outage marks nothing done', async () => {
   for (const n of [1, 2, 3, 4, 5]) seedAlbum(`o${n}-`, 1, `Act ${n}`, `Record ${n}`);
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   for (let i = 0; i < 5; i++) reply({ status: 500 });
   const stats = await backfillDiscogsTags(scope, fastPacer());
   assert.equal(stats.gaveUp, true);
@@ -503,7 +503,7 @@ test('pass: a run of failures ends it, and an outage marks nothing done', async 
 test('pass: a refused token ends the pass at once', async () => {
   seedAlbum('x', 1, 'Act X', 'Rec X');
   seedAlbum('y', 1, 'Act Y', 'Rec Y');
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   reply({ status: 403 });
   const stats = await backfillDiscogsTags(scope, fastPacer());
   assert.equal(stats.refused, true);
@@ -518,7 +518,7 @@ test('scope: the run\'s own albums first, --limit caps albums, --re-enrich re-as
   const rows = db.discogsAlbumRows();
   const s = discogsTagScope(rows, { reEnrich: false, ids: ['u0'], limit: Infinity, order: inOrder });
   assert.equal(s.albums[0].search.artist, 'Act U');
-  assert.equal(discogsTagScope(rows, { reEnrich: false, ids: [], limit: 2, order: inOrder }).albums.length, 2);
+  assert.equal(discogsTagScope(rows, { reEnrich: false, ids: [], limit: 2, backfill: true, order: inOrder }).albums.length, 2);
   db.recordDiscogsTags(['s0', 's1', 's2'], { tags: ['house'], ref: 'master/5' });
   const later = db.discogsAlbumRows();
   assert.ok(!discogsTagScope(later, { reEnrich: false, ids: ['s0'], limit: Infinity }).albums.some(a => a.search.artist === 'Act S'));
@@ -552,7 +552,7 @@ test('pass: a compilation fragment the album search misses takes each artist\'s 
   db.upsertTrackMeta('c2', { title: 'Second', artist: 'Act One feat. Guest', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
   db.upsertTrackMeta('c3', { title: 'Night', artist: 'Act Two', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
   db.upsertTrackMeta('c4', { title: 'Flaky', artist: 'Act Three', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.equal(scope.albums.length, 1);
   assert.equal(scope.albums[0].fragment, true, 'a Various credit is a fragment');
   reply(none, none); // the album: master, release
@@ -573,7 +573,7 @@ test('pass: a compilation fragment the album search misses takes each artist\'s 
 
 test('pass: a full album that misses asks no song', async () => {
   seedAlbum('n', 5, 'Full Act', 'Whole Record');
-  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.equal(scope.albums[0].fragment, false);
   reply(none, none);
   await backfillDiscogsTags(scope, fastPacer());
@@ -605,7 +605,7 @@ test('enrich step: with the setting off Discogs is never asked; on, it fills the
 
   await coldLoadSettings({ embedding: { enrichment: { lastfmTags: false, lyrics: false, originalYear: false, discogsTags: true } } });
   reply(results(master(11, 'The Lanterns - Harmony', ['New Wave'], ['Rock'])));
-  await phaseEnrich([], false);
+  await phaseEnrich(['e0', 'e1'], false);
   assert.equal(seen.length, 1);
   assert.deepEqual(db.getTrack('e1')!.discogsTags, ['new wave', 'rock']);
   await coldLoadSettings({});

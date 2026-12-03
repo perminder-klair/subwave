@@ -3,6 +3,12 @@
 // `embedding.enrichment.discogsTags` would give a sample of this library's
 // albums, read-only, before any library-wide pass.
 //
+// By default it samples what the next tagging run would look up: the albums
+// holding a track the run enriches anyway (untagged and never enriched: a new
+// track) or one an earlier run left unanswered, and only those tracks of them,
+// as the controller's pass does (discogs-tags-policy.discogsTrackInScope).
+// --all samples the whole library instead (a --discogs-backfill run's scope).
+//
 // Takes N albums at random (seeded, so a re-run asks the same ones), asks
 // Discogs about each the way the controller's album pass does (masters first,
 // then releases, artist + album title checked on the answer), and prints one
@@ -24,8 +30,9 @@
 // merge); scripts/discogs-tags-dryrun.test.ts checks the two agree.
 //
 // Usage (inside the controller container):
-//   node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--no-lastfm] [--recent TRACKS]
+//   node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--all] [--no-lastfm] [--recent TRACKS]
 //        [--db /var/sub-wave/library.db] [--secrets /var/sub-wave/secrets.env] [--format md|tsv]
+// --all samples every album, not only the next run's;
 // --no-lastfm keeps only albums none of whose tracks has a Last.fm tag;
 // --recent N only albums holding one of the N newest tracks (by insertion
 // order: the library keeps no "added" date). Both can be combined. Every album
@@ -253,6 +260,7 @@ function parseArgs(argv) {
     else if (a === '--gap-ms') out.gapMs = Math.max(0, parseInt(v(), 10) || 0);
     else if (a === '--api') out.api = v().replace(/\/+$/, '');
     else if (a === '--no-lastfm') out.noLastfm = true;
+    else if (a === '--all') out.all = true;
     else if (a === '--recent') out.recent = Math.max(1, parseInt(v(), 10) || 500);
     else if (a === '-h' || a === '--help') out.help = true;
   }
@@ -293,17 +301,33 @@ function openDb(path) {
   return new Database(path, { readonly: true, fileMustExist: true });
 }
 
+// Whether the next tagging run would look a track up: one it enriches anyway
+// (in its untagged scope and never enriched, enrich-scope.enrichOwed), or one
+// an earlier run left due, and not answered yet. The controller's rule is
+// discogs-tags-policy.discogsTrackInScope; the tagger's untagged scope is
+// mirrored by "no moods".
+export function nextRunAsks(r) {
+  if (r.discogs_tags_at) return false;
+  let moods = [];
+  try { moods = JSON.parse(r.moods ?? '[]'); } catch { moods = []; }
+  const untagged = !Array.isArray(moods) || moods.length === 0;
+  return r.discogs_due === 1 || (untagged && !r.enriched_at);
+}
+
 // Every album as the controller's pass groups it, with what the sample
-// filters need: Last.fm tags, the compilation flag and the newest insertion
-// (rowid: the library keeps no "added" date, and new imports get new rows).
+// filters need: Last.fm tags, the compilation flag, the newest insertion
+// (rowid: the library keeps no "added" date, and new imports get new rows)
+// and which tracks the next run would look up (`next`).
 function readAlbums(dbPath) {
   const d = openDb(dbPath);
   try {
     const cols = new Set(d.prepare('PRAGMA table_info(tracks)').all().map((c) => c.name));
-    const sel = ['rowid AS rid', 'id', 'title', 'artist', 'album', 'lastfm_tags',
+    const sel = ['rowid AS rid', 'id', 'title', 'artist', 'album', 'lastfm_tags', 'moods', 'enriched_at',
       cols.has('album_artist') ? 'album_artist' : 'NULL AS album_artist',
       cols.has('is_compilation') ? 'is_compilation' : 'NULL AS is_compilation',
-      cols.has('discogs_tags') ? 'discogs_tags' : 'NULL AS discogs_tags'];
+      cols.has('discogs_tags') ? 'discogs_tags' : 'NULL AS discogs_tags',
+      cols.has('discogs_tags_at') ? 'discogs_tags_at' : 'NULL AS discogs_tags_at',
+      cols.has('discogs_due') ? 'discogs_due' : 'NULL AS discogs_due'];
     const albums = new Map();
     const rids = [];
     let tracks = 0;
@@ -318,11 +342,12 @@ function readAlbums(dbPath) {
       if (!g) {
         albums.set(key, (g = {
           key, search, album: r.album, artist: (r.album_artist || r.artist), ids: [], tracks: [],
-          lastfm: [], storedDiscogs: null, compilation: false, rids: [],
+          lastfm: [], storedDiscogs: null, compilation: false, rids: [], next: [],
         }));
       }
       g.ids.push(r.id);
       g.tracks.push({ id: r.id, artist: r.artist, title: r.title });
+      if (nextRunAsks(r)) g.next.push({ id: r.id, artist: r.artist, title: r.title });
       if (r.is_compilation === 1) g.compilation = true;
       g.rids.push(r.rid);
       let lf = [];
@@ -444,7 +469,8 @@ const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ');
 export async function main(argv = process.argv.slice(2), out = (s) => console.log(s)) {
   const o = parseArgs(argv);
   if (o.help) {
-    out('node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--no-lastfm] [--recent TRACKS] [--db PATH] [--secrets PATH] [--format md|tsv]');
+    out('node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--all] [--no-lastfm] [--recent TRACKS] [--db PATH] [--secrets PATH] [--format md|tsv]');
+    out('  --all            every album, not only what the next tagging run would look up (its new tracks)');
     out('  --no-lastfm      only albums none of whose tracks carry a Last.fm tag');
     out('  --recent TRACKS  only albums holding one of the TRACKS most recently added rows');
     return 0;
@@ -464,6 +490,15 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
   const rand = mulberry32(o.seed);
   let eligible = lib.albums;
   const filters = [];
+  let nextTracks = 0;
+  if (!o.all) {
+    // The next run's albums, each asked for (and counted by) its scoped tracks
+    // only; whether it is a fragment stays the whole album's.
+    eligible = eligible.filter((g) => g.next.length > 0)
+      .map((g) => ({ ...g, ids: g.next.map((t) => t.id), tracks: g.next }));
+    nextTracks = eligible.reduce((n, g) => n + g.ids.length, 0);
+    filters.push(`holding one of the ${nextTracks} tracks the next tagging run would look up (new tracks; --all for the whole library)`);
+  }
   if (o.noLastfm) {
     eligible = eligible.filter((g) => g.lastfm.length === 0);
     filters.push('with no Last.fm tags');
@@ -486,6 +521,10 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
   out(`  Runs on : Discogs API at ${new URL(o.api).host}, one request every ${(o.gapMs / 1000).toFixed(1)} s · token from ${source}`);
   out(`  Scope   : ${sample.length} albums picked at random (seed ${o.seed})${filters.length ? `, among the ${eligible.length} albums ${filters.join(' and ')}` : ''}, out of ${lib.albums.length} albums (${lib.tracks} tracks with an album) in the library`);
   out('');
+  if (!sample.length) {
+    out(`✔ Nothing to ask: ${o.all ? 'the library has no album to look up' : 'the next tagging run would look up no track (no new tracks); --all samples the whole library'}.`);
+    return 0;
+  }
 
   const client = makeClient({ api: o.api, token, gapMs: o.gapMs });
   const rows = [];
@@ -545,11 +584,11 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
   out(`  Albums with no Last.fm tags today: ${noLastfm.length}, of which ${noLastfmMatched} would get Discogs tags`);
   const perAlbum = asked ? client.requests / asked : 0;
   if (asked && answered) {
-    const albumsLeft = lib.albums.length;
+    const albumsLeft = o.all ? lib.albums.length : eligible.length;
     // At Discogs' 60 a minute (the controller's pass spaces requests 1.1 s).
     const minutes = Math.ceil((albumsLeft * perAlbum * 1.1) / 60);
     const span = minutes < 90 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`;
-    out(`  Whole library at this rate: about ${albumsLeft} albums × ${perAlbum.toFixed(2)} requests ≈ ${span} (one request every 1.1 s)`);
+    out(`  ${o.all ? 'Whole library' : 'Next tagging run'} at this rate: about ${albumsLeft} albums × ${perAlbum.toFixed(2)} requests ≈ ${span} (one request every 1.1 s)`);
   }
   const unmatched = rows.map((x, i) => ({ ...x, n: i + 1 })).filter((x) => x.r.kind !== 'found');
   if (unmatched.length) {

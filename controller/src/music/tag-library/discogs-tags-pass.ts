@@ -1,17 +1,21 @@
 // The Discogs album pass of the enrich step (embedding.enrichment.discogsTags,
-// opt-in): every album still owed an answer is asked once, and the answer is
-// written to every track of it. See ../discogs-tags.ts for the asking and
-// ../discogs-tags-policy.ts for what an answer means. An album fragment (a
-// cut or two of a compilation or DJ mix) the album search misses is asked per
-// artist as a song, and each artist's tracks take their own record's answer
+// opt-in): each album holding a track in the run's scope is asked once, and
+// the answer is written to those tracks. See ../discogs-tags.ts for the asking
+// and ../discogs-tags-policy.ts for what an answer means and which tracks a
+// run takes (discogsTrackInScope). An album fragment (a cut or two of a
+// compilation or DJ mix) the album search misses is asked per artist as a
+// song, and each artist's tracks take their own record's answer
 // (answerDiscogsAlbum, shared with Retag).
 //
-// Scope is library-wide, like Last.fm's track tags and the original years, not
-// the tagger's untagged set: gating on that would never fill an already-tagged
-// library. An album is owed while none of its tracks carries a stamp. A track
-// added to an album already answered takes that answer with no request. With
-// --re-enrich, the albums of the run's own tracks are asked again. --limit caps
-// the albums asked this run.
+// Scope: the tracks the run enriches anyway (new rows), never the library the
+// station already processed, so turning the source on adds no work to a run;
+// the whole library is a --discogs-backfill run's, on request. The album is
+// still the unit: it is asked only while none of its tracks carries an answer,
+// and a scoped track of an album already answered (a new track of a known
+// record) takes the stored answer with no request. The tracks a run takes in
+// are marked due before anything is asked, so a failure, an early end or the
+// --limit cut leaves them to the next run. With --re-enrich, the albums of the
+// run's own tracks are asked again. --limit caps the albums asked this run.
 //
 // Rate: every request goes through discogs.ts's one spacing (60 a minute, the
 // token's whole budget, shared with the year fallback). The pacer here adds the
@@ -25,7 +29,7 @@
 import * as db from '../library-db.js';
 import { lookupDiscogsAlbumTags, lookupDiscogsTrackTags } from '../discogs-tags.js';
 import {
-  albumIsFragment, albumSearchFor, discogsAlbumKey, trackSearchFor, type AlbumSearch, type TrackSearch,
+  albumIsFragment, albumSearchFor, discogsAlbumKey, discogsTrackInScope, trackSearchFor, type AlbumSearch, type TrackSearch,
 } from '../discogs-tags-policy.js';
 import { artistKey } from '../discogs.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
@@ -44,14 +48,22 @@ export interface DiscogsAlbumJob {
   fragment: boolean;
 }
 
-export function discogsAlbumJob(key: string, search: AlbumSearch, rows: readonly db.DiscogsAlbumRow[]): DiscogsAlbumJob {
+// `rows` are the tracks the answer is written to; `album` every track of the
+// album in the library, which says whether the library holds only a fragment
+// of it (a record's size does not depend on which of its tracks are asked).
+export function discogsAlbumJob(
+  key: string,
+  search: AlbumSearch,
+  rows: readonly db.DiscogsAlbumRow[],
+  album: readonly db.DiscogsAlbumRow[] = rows,
+): DiscogsAlbumJob {
   return {
     key,
     search,
     ids: rows.map((r) => r.id),
     tracks: rows.map((r) => ({ id: r.id, artist: r.artist, title: r.title })),
     fragment: albumIsFragment({
-      trackCount: rows.length, various: search.various, compilation: rows.some((r) => r.isCompilation),
+      trackCount: album.length, various: search.various, compilation: album.some((r) => r.isCompilation),
     }),
   };
 }
@@ -114,15 +126,21 @@ export async function answerDiscogsAlbum(job: DiscogsAlbumJob): Promise<DiscogsA
 export interface DiscogsTagScope {
   // Albums to ask, in asking order.
   albums: DiscogsAlbumJob[];
-  // Tracks of answered albums that have no answer yet: copied, no request.
+  // Scoped tracks of answered albums that have no answer yet: copied, no request.
   copies: Array<{ ids: string[]; tags: string[]; ref: string | null }>;
+  // Tracks to mark due before asking: every scoped track waiting on a request,
+  // --limit's cut included. Empty for a backfill, whose tracks no automatic
+  // run takes over.
+  due: string[];
 }
 
 // Who this pass asks about. Pure over the rows, so the scope can be tested and
-// counted without a request.
+// counted without a request. `ids` is the enrich step's scope, which
+// discogsTrackInScope narrows to the tracks it enriches this run; `backfill`
+// (--discogs-backfill) takes the whole library instead.
 export function discogsTagScope(
   rows: readonly db.DiscogsAlbumRow[],
-  opts: { reEnrich: boolean; ids: readonly string[]; limit: number; order?: <T>(xs: T[]) => T[] },
+  opts: { reEnrich: boolean; ids: readonly string[]; limit: number; backfill?: boolean; order?: <T>(xs: T[]) => T[] },
 ): DiscogsTagScope {
   const order = opts.order ?? shuffle;
   const groups = new Map<string, { search: AlbumSearch; rows: db.DiscogsAlbumRow[] }>();
@@ -134,27 +152,36 @@ export function discogsTagScope(
     if (g) g.rows.push(r);
     else groups.set(key, { search, rows: [r] });
   }
-  const inRun = new Set(opts.ids);
+  const run = { ids: new Set(opts.ids), reEnrich: opts.reEnrich, backfill: opts.backfill === true };
   const first: DiscogsAlbumJob[] = [];
   const rest: DiscogsAlbumJob[] = [];
   const copies: DiscogsTagScope['copies'] = [];
   for (const [key, g] of groups) {
+    const scoped = g.rows.filter((r) => discogsTrackInScope(r, run));
+    if (!scoped.length) continue;
+    // The album's stored answer, whichever of its tracks holds it.
     const answered = g.rows
       .filter((r) => r.discogsTagsAt)
       .sort((a, b) => String(b.discogsTagsAt).localeCompare(String(a.discogsTagsAt)))[0];
-    const ownRun = g.rows.some((r) => inRun.has(r.id));
-    const job = discogsAlbumJob(key, g.search, g.rows);
+    const ownRun = scoped.some((r) => run.ids.has(r.id));
     if (opts.reEnrich && ownRun) {
-      first.push(job);
-    } else if (!answered) {
-      (ownRun ? first : rest).push(job);
+      first.push(discogsAlbumJob(key, g.search, scoped, g.rows));
+      continue;
+    }
+    const owed = scoped.filter((r) => !r.discogsTagsAt);
+    if (!owed.length) continue;
+    if (!answered) {
+      (ownRun ? first : rest).push(discogsAlbumJob(key, g.search, owed, g.rows));
     } else {
-      const owed = g.rows.filter((r) => !r.discogsTagsAt).map((r) => r.id);
-      if (owed.length) copies.push({ ids: owed, tags: answered.discogsTags ?? [], ref: answered.discogsRef });
+      copies.push({ ids: owed.map((r) => r.id), tags: answered.discogsTags ?? [], ref: answered.discogsRef });
     }
   }
   const albums = [...order(first), ...order(rest)];
-  return { albums: opts.limit === Infinity ? albums : albums.slice(0, Math.max(0, opts.limit)), copies };
+  return {
+    albums: opts.limit === Infinity ? albums : albums.slice(0, Math.max(0, opts.limit)),
+    copies,
+    due: run.backfill ? [] : albums.flatMap((a) => a.ids),
+  };
 }
 
 export interface DiscogsPassStats {
@@ -177,6 +204,7 @@ export async function backfillDiscogsTags(
   const stats: DiscogsPassStats = {
     albums: 0, matched: 0, missed: 0, errors: 0, tracks: 0, copied: 0, requests: 0, gaveUp: false, refused: false,
   };
+  db.markDiscogsDue(scope.due);
   for (const c of scope.copies) {
     db.recordDiscogsTags(c.ids, { tags: c.tags, ref: c.ref });
     stats.copied += c.ids.length;
@@ -220,6 +248,15 @@ export async function backfillDiscogsTags(
 
 const n = (x: number): string => x.toLocaleString('en-GB');
 const count = (x: number, one: string, many = `${one}s`): string => `${n(x)} ${x === 1 ? one : many}`;
+
+// The pass's scope, said before it asks: how many tracks on how many albums,
+// and why the rest of the library is not asked. Pure, like the summary.
+export function discogsScopeLine(scope: DiscogsTagScope, backfill: boolean): string {
+  const tracks = scope.albums.reduce((t, a) => t + a.ids.length, 0);
+  return `Discogs genres and styles: ${count(tracks, 'track')} on ${count(scope.albums.length, 'album')} to look up` +
+    (backfill ? ' (the whole library, on request)'
+      : ' (only tracks enriched this run; the rest of the library is looked up only on request)');
+}
 
 // The pass's one event line: what it found, and why albums are left owed when
 // it ended early. Pure, so the wording is pinned by discogs-tags.test.ts.

@@ -43,6 +43,7 @@
 // nothing, so an outage never marks the library done.
 
 import { artistKey } from './discogs.js';
+import { enrichOwed } from './enrich-scope.js';
 import { albumEraKey } from './era-album-key.js';
 import { primaryArtist, stripTitleNoise } from './musicbrainz.js';
 
@@ -272,4 +273,25 @@ export function discogsAlbumKey(row: { artist?: string | null; albumArtist?: str
 // The stored provenance of a match: "master/1234" or "release/5678".
 export function discogsRefOf(result: DiscogsSearchResult): string {
   return `${result.type}/${result.id}`;
+}
+
+// Which tracks a tagging run looks up: the selection rule, decided here only
+// (tag-library/discogs-tags-pass.ts discogsTagScope groups what it lets in).
+//
+// Automatically, only the tracks the run fetches details for anyway: its
+// enrich scope's tracks not enriched before (enrich-scope.enrichOwed, the
+// enrich step's own test), plus any an earlier run took in and got no answer
+// for (`discogsDue`). So turning Discogs on adds no track to a run, whether
+// Last.fm works or not: a track the library already enriched, with or without
+// Last.fm tags, is never asked, stamped or written, and the embed and mood
+// scopes see nothing new. Discogs is additive on those tracks while Last.fm
+// works, and their only crowd tags while it does not; the rule is the same.
+// The rest of the library is looked up only on request: Retag (the track's
+// album), or a run started with --discogs-backfill (`backfill`), which takes
+// every track still without an answer, as the pass did when it shipped.
+export function discogsTrackInScope(
+  row: { id: string; enrichedAt: string | null; discogsDue: boolean },
+  run: { ids: ReadonlySet<string>; reEnrich: boolean; backfill: boolean },
+): boolean {
+  return run.backfill || row.discogsDue || (run.ids.has(row.id) && enrichOwed(row, run.reEnrich));
 }

@@ -954,13 +954,15 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
                 Adds each album&apos;s Discogs genres and styles (for example
                 new wave, post-punk, electronic) to the tags the mood tagger
-                and show tag rules read, beside any Last.fm tags. Existing mood
-                tags and similarity vectors are kept: tag rules see the new
-                tags as soon as an album is looked up, the mood tagger only on
-                tracks it tags from now on (or a Re-decide). One lookup per
-                album at Discogs&apos; limit of 60 a minute, so about 5 to 10
-                hours for a library of 15,000 albums, spread over tagging runs.
-                Needs the Discogs token below.
+                and show tag rules read, beside any Last.fm tags. Tagging runs
+                look up only the new tracks they enrich anyway, one lookup per
+                album (none for a new track of an album already looked up), so
+                turning it on adds no work for tracks already in the library:
+                their tags, mood tags and similarity vectors stay as they are.
+                To look up older tracks, Retag a track, or start a tagging run
+                with --discogs-backfill (the whole library, at Discogs&apos;
+                limit of 60 a minute: hours for a large library). Needs the
+                Discogs token below.
               </div>
               {!discogsSet && (
                 <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">

@@ -9,18 +9,22 @@ import { runYearLookups } from '../original-year.js';
 import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
-import { selectTrackTagIds } from '../enrich-scope.js';
+import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
 import { listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
 import { discogsTagsEnabled } from '../discogs-tags.js';
-import { backfillDiscogsTags, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
+import { backfillDiscogsTags, discogsScopeLine, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
+// `discogsBackfill` (--discogs-backfill): the Discogs pass takes every track
+// of the library still without an answer, not only this run's
+// (discogs-tags-policy.discogsTrackInScope).
 export async function phaseEnrich(
   ids: string[],
   reEnrich: boolean,
   limit: number = Infinity,
+  opts: { discogsBackfill?: boolean } = {},
 ): Promise<void> {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   // With a Last.fm api_key we hit the API directly (it returns tags); the
@@ -36,9 +40,11 @@ export async function phaseEnrich(
     ? selectTrackTagIds({ reEnrich, limit, ids, owed: db.idsNeedingLastfmTrackTags() })
     : [];
   // Only read with the opt-in on and a usable token, so a station without it
-  // runs exactly as before.
+  // runs exactly as before. Scoped before the loop below stamps this run's
+  // tracks enriched: the pass takes the tracks the loop enriches.
+  const discogsBackfill = opts.discogsBackfill === true;
   const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
-    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit })
+    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit, backfill: discogsBackfill })
     : null;
   const discogsWork = (discogsScope?.albums.length ?? 0) > 0 || (discogsScope?.copies.length ?? 0) > 0;
   if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {
@@ -56,6 +62,7 @@ export async function phaseEnrich(
       `[tag] phase-0 Last.fm tags via ${hasKey ? `direct API (${methods})` : 'Navidrome getArtistInfo2 (no api_key — likely empty)'}`,
     );
   }
+  if (discogsScope?.albums.length) logEvent('info', discogsScopeLine(discogsScope, discogsBackfill));
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
   // Memoize on the in-flight PROMISE, not the value, so the pool below shares one
   // API call per artist.
@@ -80,8 +87,7 @@ export async function phaseEnrich(
   const metaIds = lastfmEnabled || lyricsEnabled ? ids : [];
   await mapPool(metaIds, concurrency, async (id) => {
     const t = db.getTrack(id);
-    if (!t) return;
-    if (!reEnrich && t.enrichedAt) return;
+    if (!t || !enrichOwed(t, reEnrich)) return;
 
     // The track pass below owns a stored list on this path. It must find the row
     // as it stands: an artist-only rewrite here would read as a change to every

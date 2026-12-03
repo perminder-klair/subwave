@@ -849,6 +849,10 @@ function ensureNamedColumns(d: Database.Database): void {
     // last answered for the album, match or miss (NULL = owed while the
     // setting is on). Their own columns, so Last.fm's list is never rewritten.
     ['discogs_tags', 'TEXT'], ['discogs_ref', 'TEXT'], ['discogs_tags_at', 'TEXT'],
+    // 1 = a tagging run took this track into its Discogs scope and has no
+    // answer for it yet (a failure, a pass that ended early, --limit): later
+    // runs keep asking until one answers. Cleared by the answer.
+    ['discogs_due', 'INTEGER'],
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

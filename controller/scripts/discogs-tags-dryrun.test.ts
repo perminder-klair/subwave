@@ -138,7 +138,7 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
   process.env.DISCOGS_TOKEN = 'secret-tok-777';
   const out: string[] = [];
   try {
-    const code = await dry.main(['--n', '10', '--seed', '3', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port}`], (s: string) => out.push(s));
+    const code = await dry.main(['--all', '--n', '10', '--seed', '3', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port}`], (s: string) => out.push(s));
     assert.equal(code, 0);
   } finally {
     delete process.env.DISCOGS_TOKEN;
@@ -169,14 +169,20 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
   await new Promise<void>((r) => server2.listen(0, '127.0.0.1', r));
   try {
     const port2 = (server2.address() as { port: number }).port;
-    await dry.main(['--no-lastfm', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out2.push(s));
+    await dry.main(['--all', '--no-lastfm', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out2.push(s));
     assert.match(out2.join('\n'), /4 albums picked at random \(seed 1\), among the 4 albums with no Last\.fm tags, out of 5 albums/);
     assert.ok(!out2.join('\n').includes('Harmony'));
     // The newest track only (inserted last): one album.
     const out3: string[] = [];
-    await dry.main(['--recent', '1', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out3.push(s));
+    await dry.main(['--all', '--recent', '1', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out3.push(s));
     assert.match(out3.join('\n'), /among the 1 albums holding one of the 1 most recently added tracks/);
     assert.match(out3.join('\n'), /Club Mix 05/);
+    // By default, what the next tagging run would look up, as the controller
+    // decides it: the Lanterns were enriched before, so they drop out.
+    const out4: string[] = [];
+    await dry.main(['--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out4.push(s));
+    assert.match(out4.join('\n'), /4 albums picked at random \(seed 1\), among the 4 albums holding one of the 4 tracks the next tagging run would look up \(new tracks; --all for the whole library\), out of 5 albums/);
+    assert.match(out4.join('\n'), /Next tagging run at this rate: about 4 albums/);
   } finally {
     delete process.env.DISCOGS_TOKEN;
     server2.close();
@@ -189,6 +195,34 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
   const created = readdirSync(stateDir).filter((f) => !filesBefore.includes(f));
   assert.deepEqual(created.filter((f) => f !== 'library.db-shm' && f !== 'library.db-wal'), [], 'no file of its own');
   if (existsSync(join(stateDir, 'library.db-wal'))) assert.equal(readFileSync(join(stateDir, 'library.db-wal')).length, 0, 'nothing logged to write');
+});
+
+test('the dry run picks the same next-run tracks as the controller', async () => {
+  const { discogsTagScope } = await import('../src/music/tag-library/discogs-tags-pass.js');
+  await db.open({ embeddingDim: 8, adoptStoredDim: true });
+  try {
+    db.requireDb().exec('DELETE FROM tracks;');
+    const seed = (id: string, album: string, opts: { enriched?: boolean; tagged?: boolean; stamped?: boolean; due?: boolean } = {}) => {
+      db.upsertTrackMeta(id, { title: `Song ${id}`, artist: 'Act', album, year: 1990, genres: [], duration: 200 });
+      if (opts.enriched) db.upsertTrackEnrichment(id, { lastfmTags: null, lyricExcerpt: null });
+      if (opts.tagged) db.upsertTrackTags(id, { moods: ['calm'], energy: 'low', source: 'llm' });
+      if (opts.stamped) db.recordDiscogsTags([id], { tags: [], ref: null });
+      if (opts.due) db.markDiscogsDue([id]);
+    };
+    seed('n1', 'One');
+    seed('o1', 'One', { enriched: true, tagged: true });
+    seed('h1', 'Two', { enriched: true });
+    seed('d1', 'Three', { enriched: true, tagged: true, due: true });
+    seed('s1', 'Four', { enriched: true, tagged: true, stamped: true });
+    const raw = db.requireDb().prepare('SELECT * FROM tracks').all() as Array<Record<string, any>>;
+    const dryIds = raw.filter((r) => dry.nextRunAsks(r)).map((r) => r.id).sort();
+    const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: db.untaggedIds(), limit: Infinity });
+    const ctlIds = [...scope.albums.flatMap((a) => a.ids), ...scope.copies.flatMap((c) => c.ids)].sort();
+    assert.deepEqual(dryIds, ['d1', 'n1']);
+    assert.deepEqual(dryIds, ctlIds);
+  } finally {
+    db.close();
+  }
 });
 
 test('without a token the dry run says how to set one, and asks nothing', async () => {
