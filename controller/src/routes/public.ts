@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as subsonic from '../music/subsonic.js';
 import { fetchCover } from '../music/cover-art.js';
-import { cachedCoverUsable, coverCacheControl } from '../music/cover-policy.js';
+import { cachedCoverUsable, coverCacheable, coverCacheControl, COVER_MISSING_HEADER } from '../music/cover-policy.js';
 import { QueueTimeoutError } from '../util/fifo-limiter.js';
 import * as library from '../music/library.js';
 import * as blocklist from '../music/blocklist.js';
@@ -112,12 +112,40 @@ export function publicOrigin(req: express.Request): string {
 // hanging. An answer that says "no art" (the server's placeholder, or an
 // error document for an id it does not know) is asked once more before it is
 // believed (music/cover-art.ts, music/cover-policy.ts), and is then served as
-// sent but cached for 5 minutes in the browser and the LRU, never for a day:
-// a wrong "no art" heals by itself. Real art keeps a day, immutable.
+// sent but cached for 30 seconds in the browser and the LRU, never for a day:
+// a wrong "no art" heals by itself. One answered during or just after a
+// library scan is served `no-store` and not kept at all. Every miss carries
+// `X-Cover-Missing: 1`, so a player (web lib/coverRetry.ts, the app) knows to
+// ask again; the query string is ignored, so `?r=n` makes a fresh URL for an
+// <img>. Real art keeps a day, immutable. Concurrent asks for one id share one
+// fetch (every listener's player asks for the new cover at a track change).
 const COVER_CACHE_MAX = 20;
 const COVER_SIZE = 512;
-type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; at: number };
+type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; doubtful: boolean; at: number };
 const coverCache = new Map<string, CoverEntry>();
+const coverInflight = new Map<string, Promise<CoverEntry>>();
+
+function fetchCoverEntry(id: string): Promise<CoverEntry> {
+  let p = coverInflight.get(id);
+  if (!p) {
+    p = fetchCover(id, COVER_SIZE)
+      .then((got) => {
+        const entry: CoverEntry = {
+          buf: got.buf, contentType: got.contentType, missing: got.missing, doubtful: got.doubtful, at: Date.now(),
+        };
+        if (coverCacheable(entry)) {
+          coverCache.set(id, entry);
+          if (coverCache.size > COVER_CACHE_MAX) {
+            coverCache.delete(coverCache.keys().next().value!);
+          }
+        }
+        return entry;
+      })
+      .finally(() => { coverInflight.delete(id); });
+    coverInflight.set(id, p);
+  }
+  return p;
+}
 
 router.get('/cover/:id', async (req, res) => {
   const { id } = req.params;
@@ -127,7 +155,8 @@ router.get('/cover/:id', async (req, res) => {
 
   const sendCover = (entry: CoverEntry) => {
     res.setHeader('Content-Type', entry.contentType);
-    res.setHeader('Cache-Control', coverCacheControl(entry.missing));
+    res.setHeader('Cache-Control', coverCacheControl(entry.missing, entry.doubtful));
+    if (entry.missing) res.setHeader(COVER_MISSING_HEADER, '1');
     res.send(entry.buf);
   };
 
@@ -142,13 +171,7 @@ router.get('/cover/:id', async (req, res) => {
   }
 
   try {
-    const got = await fetchCover(id, COVER_SIZE);
-    const entry: CoverEntry = { buf: got.buf, contentType: got.contentType, missing: got.missing, at: Date.now() };
-    coverCache.set(id, entry);
-    if (coverCache.size > COVER_CACHE_MAX) {
-      coverCache.delete(coverCache.keys().next().value!);
-    }
-    sendCover(entry);
+    sendCover(await fetchCoverEntry(id));
   } catch (err) {
     if (res.headersSent) return;
     if (err instanceof QueueTimeoutError) {

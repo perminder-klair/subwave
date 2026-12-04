@@ -33,9 +33,9 @@ import {
 import { useTuneInGate } from '@/components/player/useTuneInGate';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useLyricsPreference, useTrackLyrics } from '@/components/skins/lyrics';
-import { useStationClient } from '@/lib/stationClient';
 import type { SkinProps } from '@/components/skins/types';
 import type { QueueEntry, RequestResult } from '@/lib/types';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 const DRAWER_TITLES: Record<PlayerDrawer, string> = {
   timeline: 'Timeline',
@@ -52,7 +52,6 @@ const BOOTH_ICON = <Mic size={18} strokeWidth={1.5} />;
 const SCHEDULE_ICON = <CalendarClock size={18} strokeWidth={1.5} />;
 
 export default function ClassicSkin({ portalNode }: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, llmTokens,
     state, session, trackStartedAt, timezone, locale,
@@ -70,7 +69,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
   // Same coverSrc shape as CenterStage so the extraction hits the controller's
   // cached proxy.
   const coverSubsonicId = nowPlaying?.subsonic_id ?? null;
-  const coverSrc = coverSubsonicId ? client.coverUrl(coverSubsonicId) : null;
+  const coverSrc = useCoverSrc(coverSubsonicId);
 
   const [requestText, setRequestText] = useState('');
   const [requesterName, setRequesterName] = useState('');

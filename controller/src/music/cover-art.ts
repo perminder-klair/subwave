@@ -3,14 +3,18 @@
 // has the why). Every request waits its turn in music/cover-limiter.ts; the
 // judging (which may learn the placeholder fingerprint, itself a limited
 // request) happens after the slot is released, so it can never wait on itself.
+// A miss that survives the second ask is then checked against the server's
+// scan state (music/cover-scan.ts): one answered during or just after a scan
+// is `doubtful`, served but never kept.
 
 import * as subsonic from './subsonic.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { recordHttpAttempt } from './subsonic-log.js';
 import { coverLimiter } from './cover-limiter.js';
 import { isPlaceholder } from './cover-placeholder.js';
+import { coverScanState } from './cover-scan.js';
 import {
-  ASK_AGAIN_DELAY_MS, classifyCoverAnswer, isImageType, isMissing, shouldAskAgain,
+  ASK_AGAIN_DELAY_MS, classifyCoverAnswer, isImageType, isMissing, missingDuringScan, shouldAskAgain,
   type CoverAnswer,
 } from './cover-policy.js';
 
@@ -27,6 +31,8 @@ export interface FetchedCover {
   contentType: string;
   answer: CoverAnswer;
   missing: boolean;
+  /** A miss answered during or just after a library scan: not to be kept. */
+  doubtful: boolean;
 }
 
 function askOnce(id: string, size: number): Promise<{ buf: Buffer; contentType: string }> {
@@ -51,7 +57,9 @@ export async function fetchCover(id: string, size: number): Promise<FetchedCover
     const placeholder = isImageType(got.contentType) && await isPlaceholder(got.buf, size);
     const answer = classifyCoverAnswer(got.contentType, placeholder);
     if (!shouldAskAgain(answer, attempt)) {
-      return { ...got, answer, missing: isMissing(answer) };
+      const missing = isMissing(answer);
+      const doubtful = missing && missingDuringScan(await coverScanState(), Date.now());
+      return { ...got, answer, missing, doubtful };
     }
     await new Promise(resolve => setTimeout(resolve, ASK_AGAIN_DELAY_MS));
   }
