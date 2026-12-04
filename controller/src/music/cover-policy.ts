@@ -25,13 +25,28 @@
 // is unknown (the call failed, or the server does not report it) the miss is
 // believed, as before.
 //
+// An answer is art only when it looks like a picture: at least MIN_ART_BYTES
+// long, and either starting with a known image signature (JPEG, PNG, GIF,
+// WebP) or typed image/* in a format we cannot check (AVIF, SVG...). Seen on
+// air while covers were being re-embedded and Navidrome quick-scanned the
+// files: it answered getCoverArt with an EMPTY body typed
+// application/octet-stream, HTTP 200, and since only JSON/XML/text counted as
+// an error document, that nothing was served as art for a day, immutable,
+// leaving the browser a broken thumbnail until its cache was cleared. Such an
+// answer is now a miss like any other: asked once more, then kept 30 s, or
+// not at all during a scan. A body with an image signature counts as art
+// whatever its type, as it did before.
+//
 // Why 30 s for a believed miss: long enough that a page of thumbnails, or
 // every listener's player at a track change, costs the server one ask per id,
 // short enough that a wrong verdict heals within the track. Players that
 // see `X-Cover-Missing` ask again after the miss's max-age (web
 // lib/coverRetry.ts), so that is also the soonest a healed cover can show.
 
-export type CoverAnswer = 'image' | 'placeholder' | 'error-document';
+export type CoverAnswer = 'image' | 'placeholder' | 'error-document' | 'not-image';
+
+/** No real cover is this small: an answer shorter than this is never art. */
+export const MIN_ART_BYTES = 64;
 
 /** How long a browser and the in-process cache may keep a missing answer. */
 export const MISSING_TTL_MS = 30_000;
@@ -68,14 +83,43 @@ export function isErrorDocument(contentType: string | null | undefined): boolean
   return /^(application\/(json|xml)|text\/)/i.test(String(contentType ?? ''));
 }
 
+/** The image format `body` starts with, from its signature, or null. */
+export function sniffImage(body: Uint8Array): 'jpeg' | 'png' | 'gif' | 'webp' | null {
+  const at = (i: number, ...bytes: number[]) => bytes.every((b, k) => body[i + k] === b);
+  if (at(0, 0xff, 0xd8, 0xff)) return 'jpeg';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png';
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'gif'; // GIF8
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'webp'; // RIFF....WEBP
+  return null;
+}
+
+/** image/* formats sniffImage can check: one of these without its signature is not a picture. */
+const CHECKABLE_IMAGE_TYPE = /^image\/(jpe?g|pjpeg|png|gif|webp)\s*(;|$)/i;
+
+/**
+ * Whether an answer's bytes are a picture: MIN_ART_BYTES or more, and a known
+ * image signature, or else an image/* type whose format has no signature
+ * here to check. Empty, tiny, and non-image bodies are not.
+ */
+export function looksLikeArt(contentType: string | null | undefined, body: Uint8Array): boolean {
+  if (body.length < MIN_ART_BYTES) return false;
+  if (sniffImage(body)) return true;
+  const type = String(contentType ?? '');
+  return isImageType(type) && !CHECKABLE_IMAGE_TYPE.test(type);
+}
+
 /**
  * `matchesPlaceholder`: the bytes equal the server's known no-art placeholder
- * (music/cover-placeholder.ts). Anything else that is not an error document is
- * served as the server sent it, as before.
+ * (music/cover-placeholder.ts). An answer that is neither an error document
+ * nor the placeholder is art only when its bytes look like a picture
+ * (`looksLikeArt`); otherwise it is `not-image`, a miss.
  */
-export function classifyCoverAnswer(contentType: string | null | undefined, matchesPlaceholder: boolean): CoverAnswer {
+export function classifyCoverAnswer(
+  contentType: string | null | undefined, body: Uint8Array, matchesPlaceholder: boolean,
+): CoverAnswer {
   if (isErrorDocument(contentType)) return 'error-document';
-  return matchesPlaceholder ? 'placeholder' : 'image';
+  if (matchesPlaceholder) return 'placeholder';
+  return looksLikeArt(contentType, body) ? 'image' : 'not-image';
 }
 
 export function isMissing(answer: CoverAnswer): boolean {

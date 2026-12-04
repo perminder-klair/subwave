@@ -6,19 +6,55 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  cachedCoverUsable, classifyCoverAnswer, coverCacheable, coverCacheControl, isMissing, missingDuringScan,
-  MISSING_TTL_MS, SCAN_READ_MAX_AGE_MS, SCAN_SETTLE_MS, scanReadFresh, shouldAskAgain,
+  cachedCoverUsable, classifyCoverAnswer, coverCacheable, coverCacheControl, isMissing, looksLikeArt, MIN_ART_BYTES,
+  missingDuringScan, MISSING_TTL_MS, sniffImage, SCAN_READ_MAX_AGE_MS, SCAN_SETTLE_MS, scanReadFresh, shouldAskAgain,
 } from '../src/music/cover-policy.js';
 
-test('an answer is art, the placeholder, or an error document', () => {
-  assert.equal(classifyCoverAnswer('image/jpeg', false), 'image');
-  assert.equal(classifyCoverAnswer('image/webp', true), 'placeholder');
-  assert.equal(classifyCoverAnswer('application/json', false), 'error-document');
-  assert.equal(classifyCoverAnswer('text/xml; charset=utf-8', false), 'error-document');
-  assert.equal(classifyCoverAnswer('application/octet-stream', false), 'image', 'anything else is served as sent');
+const sized = (head: number[], n = 2048) => Buffer.concat([Buffer.from(head), Buffer.alloc(n - head.length, 7)]);
+const JPEG = sized([0xff, 0xd8, 0xff, 0xe0]);
+const PNG = sized([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const GIF = sized([...Buffer.from('GIF89a')]);
+const WEBP = sized([...Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 ')]);
+const JSON_DOC = Buffer.from('{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Artwork not found"}}}');
+
+test('an answer is art, the placeholder, an error document, or not an image', () => {
+  assert.equal(classifyCoverAnswer('image/jpeg', JPEG, false), 'image');
+  assert.equal(classifyCoverAnswer('image/webp', WEBP, true), 'placeholder');
+  assert.equal(classifyCoverAnswer('application/json', JSON_DOC, false), 'error-document');
+  assert.equal(classifyCoverAnswer('text/xml; charset=utf-8', JSON_DOC, false), 'error-document');
+  assert.equal(classifyCoverAnswer('application/octet-stream', JPEG, false), 'image', 'picture bytes are art whatever the type');
   assert.equal(isMissing('image'), false);
   assert.equal(isMissing('placeholder'), true);
   assert.equal(isMissing('error-document'), true);
+  assert.equal(isMissing('not-image'), true);
+});
+
+test('an empty, tiny or non-image body is never art', () => {
+  const EMPTY = Buffer.alloc(0);
+  assert.equal(classifyCoverAnswer('application/octet-stream', EMPTY, false), 'not-image', 'the answer seen during a scan');
+  assert.equal(classifyCoverAnswer('image/jpeg', EMPTY, false), 'not-image');
+  assert.equal(classifyCoverAnswer(null, EMPTY, false), 'not-image');
+  assert.equal(classifyCoverAnswer('image/jpeg', JPEG.subarray(0, MIN_ART_BYTES - 1), false), 'not-image', 'truncated to a few bytes');
+  assert.equal(classifyCoverAnswer('image/jpeg', JPEG.subarray(0, MIN_ART_BYTES), false), 'image');
+  assert.equal(classifyCoverAnswer('image/jpeg', sized([0x3c, 0x68, 0x74, 0x6d, 0x6c]), false), 'not-image', 'a JPEG that is not one');
+  assert.equal(classifyCoverAnswer('image/png; charset=binary', sized([0]), false), 'not-image');
+  assert.equal(classifyCoverAnswer('application/octet-stream', sized([0]), false), 'not-image', 'unknown bytes, untyped');
+  assert.equal(classifyCoverAnswer('audio/mpeg', sized([0x49, 0x44, 0x33]), false), 'not-image');
+});
+
+test('every known signature is art; an image type with no signature to check is trusted', () => {
+  assert.equal(sniffImage(JPEG), 'jpeg');
+  assert.equal(sniffImage(PNG), 'png');
+  assert.equal(sniffImage(GIF), 'gif');
+  assert.equal(sniffImage(WEBP), 'webp');
+  assert.equal(sniffImage(Buffer.from('RIFF\x10\x00\x00\x00WAVEfmt ')), null, 'RIFF alone is not WebP');
+  assert.equal(sniffImage(Buffer.alloc(0)), null);
+  for (const [type, body] of [['image/png', PNG], ['image/gif', GIF], ['image/webp', WEBP], ['image/jpg', JPEG]] as const) {
+    assert.equal(looksLikeArt(type, body), true, type);
+  }
+  assert.equal(looksLikeArt('image/avif', sized([0, 0, 0, 0x1c])), true, 'a format with no signature here');
+  assert.equal(looksLikeArt('image/svg+xml', sized([...Buffer.from('<svg ')])), true);
+  assert.equal(looksLikeArt('image/avif', Buffer.alloc(MIN_ART_BYTES - 1)), false, 'still never tiny');
 });
 
 test('a missing answer is asked once more, and only once; art never', () => {
@@ -26,6 +62,8 @@ test('a missing answer is asked once more, and only once; art never', () => {
   assert.equal(shouldAskAgain('error-document', 1), true);
   assert.equal(shouldAskAgain('placeholder', 2), false);
   assert.equal(shouldAskAgain('error-document', 2), false);
+  assert.equal(shouldAskAgain('not-image', 1), true);
+  assert.equal(shouldAskAgain('not-image', 2), false);
   assert.equal(shouldAskAgain('image', 1), false);
 });
 

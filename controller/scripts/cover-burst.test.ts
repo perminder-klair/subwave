@@ -26,9 +26,13 @@ const { coverLimiter, COVER_MAX_IN_FLIGHT, COVER_QUEUE_DEADLINE_MS } = await imp
 const coverScan = await import('../src/music/cover-scan.js');
 const { MISSING_TTL_MS, SCAN_READ_WAIT_MS } = await import('../src/music/cover-policy.js');
 
-const img = (tag: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag.padEnd(16, '.'))]);
+// A cover-sized JPEG (a real 512 px cover is 20-70 KB): at least MIN_ART_BYTES.
+const img = (tag: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag.padEnd(24_000, '.'))]);
 const PLACEHOLDER = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), Buffer.from('nd-placeholder')]);
-type Kind = 'art' | 'ph' | 'err';
+// 'empty' is what Navidrome answered while re-reading a file during a scan:
+// HTTP 200, no body, application/octet-stream. 'empty-jpeg' and 'tiny' are the
+// same with an image type, and a body cut to a few bytes.
+type Kind = 'art' | 'ph' | 'err' | 'empty' | 'empty-jpeg' | 'tiny';
 
 // Per id, the answers in order; the last one repeats. `scan` is what
 // getScanStatus answers: a scan state, or 'error' for a server that does not
@@ -60,6 +64,9 @@ const nd = await listen(async (req, res) => {
   const kind = answers.length > 1 ? answers.shift()! : answers[0];
   if (kind === 'art') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(img(id)); }
   if (kind === 'ph') { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(PLACEHOLDER); }
+  if (kind === 'empty') { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(); }
+  if (kind === 'empty-jpeg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(); }
+  if (kind === 'tiny') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(img(id).subarray(0, 12)); }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end('{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Artwork not found"}}}');
 });
@@ -236,9 +243,67 @@ test('a scan read slower than its wait never holds the cover: the miss is believ
   assert.equal(r.cache, 'public, max-age=30', 'unknown in time: believed');
 });
 
-test('concurrent asks for one id share one fetch', async () => {
+test('concurrent asks for one id share one fetch, and each gets the whole picture', async () => {
   fake.delayMs = 50;
-  const all = await Promise.all([1, 2, 3].map(() => get('/cover/shared1')));
-  assert.ok(all.every(r => r.status === 200 && r.body.equals(img('shared1'))));
+  const first = get('/cover/shared1');
+  await new Promise(resolve => setTimeout(resolve, 20)); // joins the fetch already under way
+  const all = await Promise.all([first, ...[1, 2, 3].map(() => get('/cover/shared1'))]);
+  for (const r of all) {
+    assert.equal(r.status, 200);
+    assert.equal(r.body.length, img('shared1').length, 'no participant gets an empty or cut body');
+    assert.ok(r.body.equals(img('shared1')));
+    assert.equal(r.cache, 'public, max-age=86400, immutable');
+  }
   assert.equal(askedFor('shared1'), 1);
+  const cached = await get('/cover/shared1');
+  assert.ok(cached.body.equals(img('shared1')), 'the shared buffer is intact after being sent');
+});
+
+test('an empty octet-stream answer (seen during a scan) is a miss, never art kept a day', async () => {
+  fake.script.set('empty1', ['empty']);
+  const r = await get('/cover/empty1');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.length, 0);
+  assert.equal(r.cache, 'public, max-age=30', 'never immutable');
+  assert.equal(r.missingHeader, '1', 'the player asks again');
+  assert.equal(askedFor('empty1'), 2, 'asked once more before it is believed');
+});
+
+test('an empty answer that turns into art when asked again is served as the art', async () => {
+  fake.script.set('empty2', ['empty', 'art']);
+  const r = await get('/cover/empty2');
+  assert.ok(r.body.equals(img('empty2')));
+  assert.equal(r.cache, 'public, max-age=86400, immutable');
+  assert.equal(r.missingHeader, null);
+});
+
+test('an empty answer during a scan is kept by nobody; the next ask gets the art', async () => {
+  fake.scan = { scanning: true, lastScan: LONG_AGO };
+  fake.script.set('empty3', ['empty-jpeg', 'empty-jpeg', 'art']);
+  const r = await get('/cover/empty3');
+  assert.equal(r.body.length, 0);
+  assert.equal(r.cache, 'no-store');
+  assert.equal(r.missingHeader, '1');
+  const again = await get('/cover/empty3');
+  assert.ok(again.body.equals(img('empty3')), 'the LRU kept nothing');
+  assert.equal(again.cache, 'public, max-age=86400, immutable');
+});
+
+test('an empty image/jpeg or a truncated tiny body is a miss too', async () => {
+  fake.script.set('empty4', ['empty-jpeg']);
+  fake.script.set('tiny1', ['tiny']);
+  for (const id of ['empty4', 'tiny1']) {
+    const r = await get(`/cover/${id}`);
+    assert.equal(r.cache, 'public, max-age=30', id);
+    assert.equal(r.missingHeader, '1', id);
+    assert.equal(askedFor(id), 2, id);
+  }
+});
+
+test('concurrent asks sharing an empty answer all get a miss, none a day of nothing', async () => {
+  fake.delayMs = 50;
+  fake.script.set('empty5', ['empty']);
+  const all = await Promise.all([1, 2, 3].map(() => get('/cover/empty5')));
+  assert.ok(all.every(r => r.cache === 'public, max-age=30' && r.missingHeader === '1'));
+  assert.equal(askedFor('empty5'), 2, 'one shared fetch, asked twice');
 });

@@ -109,8 +109,9 @@ export function publicOrigin(req: express.Request): string {
 // flight, music/cover-limiter.ts): a burst of concurrent getCoverArt makes
 // Navidrome answer some ids that have art with its no-art placeholder. A
 // request still queued after the deadline gets 503, never cached, rather than
-// hanging. An answer that says "no art" (the server's placeholder, or an
-// error document for an id it does not know) is asked once more before it is
+// hanging. An answer that says "no art" (the server's placeholder, an error
+// document for an id it does not know, or a body that is not a picture: Navidrome
+// answers an empty one while it re-reads a file) is asked once more before it is
 // believed (music/cover-art.ts, music/cover-policy.ts), and is then served as
 // sent but cached for 30 seconds in the browser and the LRU, never for a day:
 // a wrong "no art" heals by itself. One answered during or just after a

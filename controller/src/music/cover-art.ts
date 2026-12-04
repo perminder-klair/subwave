@@ -1,6 +1,6 @@
 // Fetch one cover from the music server and say whether it is real art,
 // asking once more when the first answer says "no art" (music/cover-policy.ts
-// has the why). Every request waits its turn in music/cover-limiter.ts; the
+// has the why; an empty or non-image body is a miss too, never art). Every request waits its turn in music/cover-limiter.ts; the
 // judging (which may learn the placeholder fingerprint, itself a limited
 // request) happens after the slot is released, so it can never wait on itself.
 // A miss that survives the second ask is then checked against the server's
@@ -55,7 +55,7 @@ export async function fetchCover(id: string, size: number): Promise<FetchedCover
   for (let attempt = 1; ; attempt++) {
     const got = await askOnce(id, size);
     const placeholder = isImageType(got.contentType) && await isPlaceholder(got.buf, size);
-    const answer = classifyCoverAnswer(got.contentType, placeholder);
+    const answer = classifyCoverAnswer(got.contentType, got.buf, placeholder);
     if (!shouldAskAgain(answer, attempt)) {
       const missing = isMissing(answer);
       const doubtful = missing && missingDuringScan(await coverScanState(), Date.now());
