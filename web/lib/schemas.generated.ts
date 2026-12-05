@@ -2848,8 +2848,9 @@ export const QUEUE_EDIT_REFUSALS = [
 ] as const;
 export type QueueEditRefusal = (typeof QUEUE_EDIT_REFUSALS)[number];
 
-/** Why Clear upcoming left a row in place. */
-export const QUEUE_CLEAR_KEPT_REASONS = ['committed', 'listener-request', 'mixer-refused'] as const;
+/** Why Clear upcoming left a row in place. `break-armed`: a pause-and-talk
+ *  break is in the mixer ahead of it, and its silence cannot be taken back. */
+export const QUEUE_CLEAR_KEPT_REASONS = ['committed', 'listener-request', 'mixer-refused', 'break-armed'] as const;
 export type QueueClearKeptReason = (typeof QUEUE_CLEAR_KEPT_REASONS)[number];
 
 // ─── from controller/src/schemas/reasoning.ts ────────────────────────────

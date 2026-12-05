@@ -101,6 +101,39 @@ export function planMove(input: {
   return { ok: true, order: next, landedAfterCommitted, changed: target !== from };
 }
 
+/**
+ * Does this move reach the head of the queue? Only then is the mixer asked
+ * which row has left it (one telnet read): the committed row can only be the
+ * head, so a move that neither starts at the head nor lands there cannot
+ * touch it.
+ */
+export function moveReachesHead(order: readonly string[], qid: string, to: QueueMoveStep | number): boolean {
+  const from = order.indexOf(qid);
+  return to === 'next' || to === 0 || from === 0 || (to === 'up' && from === 1);
+}
+
+/**
+ * The order an edit leaves once the queue has moved on under it. `planned` is
+ * the order the edit chose from the rows it read; `now` is the rows as they
+ * are after the edit's awaits. A planned row that aired or was removed
+ * meanwhile is gone; a row pushed meanwhile keeps its place after them, as
+ * push() appended it. Nothing an edit did not read is ever dropped.
+ */
+export function settleOrder(planned: readonly string[], now: readonly string[]): string[] {
+  const present = new Set(now);
+  const plannedSet = new Set(planned);
+  return [...planned.filter(q => present.has(q)), ...now.filter(q => !plannedSet.has(q))];
+}
+
+/**
+ * A pause-and-talk break is in the mixer ahead of this row: its silence has
+ * no id to take back, so the row stays where it is (a move refuses it, a
+ * clear and a checked remove keep it). Only a sent row can have one.
+ */
+export function breakArmedAhead(row: { sent?: boolean; pauseDelaySec?: number | null }): boolean {
+  return !!row.sent && row.pauseDelaySec != null;
+}
+
 /** The first index at which two orders differ, or -1 when they are equal. */
 export function firstDivergence(before: readonly string[], after: readonly string[]): number {
   const n = Math.max(before.length, after.length);

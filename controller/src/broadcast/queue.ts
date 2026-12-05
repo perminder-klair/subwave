@@ -6,9 +6,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import * as queueEdit from './queue-edit-policy.js';
 import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
-
-// A row id: short, opaque, unique enough within one queue.
-const newQid = () => randomBytes(6).toString('hex');
 import { basename } from 'node:path';
 import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -203,6 +200,9 @@ import { picksAllowed } from './dj-budget.js';
 import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
 import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
 import * as autoReturn from './auto-return-policy.js';
+
+// A queue row's id (S2): short, opaque, unique enough within one queue.
+const newQid = () => randomBytes(6).toString('hex');
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -5026,7 +5026,7 @@ class Queue {
     await this.discardUnpublishedBlend(item);
 
     if (item.sent) {
-      const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(trackId);
+      const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(trackId, this.laterSentCopies(item));
       if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) {
         return { ok: false, reason: 'already-playing' };
       }
@@ -5245,8 +5245,18 @@ class Queue {
   async committedHead(): Promise<QueueItem | null> {
     const head = this.upcoming[0];
     if (!head?.sent) return null;
-    const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(head.track?.id || '');
+    const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(head.track?.id || '', this.laterSentCopies(head));
     return rid ? null : head;
+  }
+
+  // How many sent rows behind this one carry the same track. The mixer finds a
+  // row by track id, so this is how a track queued twice names the copy meant
+  // (liquidsoapControl.resolveDjQueueRidWithBed counts from the end).
+  laterSentCopies(item: QueueItem): number {
+    const id = item.track?.id;
+    const at = this.upcoming.indexOf(item);
+    if (!id || at < 0) return 0;
+    return this.upcoming.slice(at + 1).filter(i => i.sent && i.track?.id === id).length;
   }
 
   // Take a sent row back from the mixer so the drain sends it again, in its
@@ -5264,10 +5274,14 @@ class Queue {
     }
     // The silence of a pause-and-talk break sits in dj_queue ahead of the row
     // with no id of its own to pull; leaving it would air dead air elsewhere.
-    if (item.pauseDelaySec != null) return 'break-armed';
+    if (queueEdit.breakArmedAhead(item)) return 'break-armed';
     const id = item.track?.id || '';
-    const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(id);
+    const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(id, this.laterSentCopies(item));
     if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) return 'committed';
+    // Unsent from here, before the awaits below: the reconcile sweep would
+    // otherwise find a confirmed row missing from dj_queue and drop it.
+    item.sent = false;
+    item.confirmedInLiquidsoap = false;
     if (item.bedded && bedRid) {
       if (!(await liquidsoapControl.removeFromDjQueue(bedRid).catch(() => false))) {
         this.log('error', `orphan bed left in dj_queue after moving "${item.track?.title}"`);
@@ -5281,7 +5295,10 @@ class Queue {
       const successor = this.upcoming[this.upcoming.indexOf(item) + 1];
       if (successor?.track?.id) {
         const clipRid = await liquidsoapControl.resolveClipRid(successor.track.id).catch(() => null);
-        if (clipRid) await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+        const pulled = !!clipRid && await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+        // The clip is this row's own render; once the mixer no longer holds it,
+        // nothing will. A clip still queued is left on disk for it to play.
+        if (pulled) await unlink(item.stemBlend.clipPath).catch(() => {});
       }
       const originalExit = item.stemBlend.originalExit;
       for (const key of STEM_BLEND_EXIT_KEYS) {
@@ -5295,8 +5312,6 @@ class Queue {
         delete successor.cueInSec;
       }
     }
-    item.sent = false;
-    item.confirmedInLiquidsoap = false;
     delete item.resolveProbeId;
     delete item.bedded;
     delete item.bedEntrySec;
@@ -5319,13 +5334,10 @@ class Queue {
   // the rows already taken back are sent again in that order.
   private async applyOrder(order: string[]): Promise<{ ok: true } | { ok: false; reason: 'committed' | 'break-armed' }> {
     const before = this.upcoming.map(i => this.qidOf(i));
-    let k = queueEdit.firstDivergence(before, order);
+    const k = queueEdit.firstDivergence(before, order);
     if (k < 0) return { ok: true };
-    // The mixer finds a row by its track id, so a track queued twice is taken
-    // back as a pair: start at the first sent copy of any track being moved.
-    const moving = new Set(this.upcoming.slice(k).filter(i => i.sent).map(i => i.track?.id));
-    const firstCopy = this.upcoming.findIndex(i => i.sent && moving.has(i.track?.id));
-    if (firstCopy >= 0 && firstCopy < k) k = firstCopy;
+    // A track queued twice needs no special case: each take-back names its own
+    // copy in the mixer (laterSentCopies), so a copy ahead of the change stays.
     const toTake = this.upcoming.slice(k).filter(i => i.sent).reverse();
     for (const item of toTake) {
       const result = await this.takeBackForResend(item);
@@ -5334,8 +5346,12 @@ class Queue {
         return { ok: false, reason: result };
       }
     }
+    // The take-backs awaited the mixer, and the queue went on living: a row
+    // pushed meanwhile is kept, after the rows the edit ordered (where push()
+    // put it), and a row that aired or was removed meanwhile stays gone.
     const byQid = new Map(this.upcoming.map(i => [this.qidOf(i), i]));
-    this.upcoming = order.map(q => byQid.get(q)!).filter(Boolean);
+    this.upcoming = queueEdit.settleOrder(order, this.upcoming.map(i => this.qidOf(i)))
+      .map(q => byQid.get(q)!);
     this.persist();
     return { ok: true };
   }
@@ -5355,10 +5371,15 @@ class Queue {
       if (!item) return { ok: false as const, reason: 'not-queued' as const };
       const refusal = queueEdit.moveRefusal(aiOnAir() ? 'auto' : 'manual', item);
       if (refusal) return { ok: false as const, reason: refusal };
+      // Ask the mixer only when the move reaches the head. The read awaits,
+      // and a track that starts meanwhile changes the order: refused like any
+      // other stale edit, never planned from the order before it.
+      let committed: QueueItem | null = null;
+      if (queueEdit.moveReachesHead(this.upcoming.map(i => this.qidOf(i)), qid, to)) {
+        committed = await this.committedHead();
+        if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      }
       const order = this.upcoming.map(i => this.qidOf(i));
-      // Ask the mixer only when the move reaches the head.
-      const touchesHead = to === 'next' || to === 0 || order.indexOf(qid) === 0 || (to === 'up' && order.indexOf(qid) === 1);
-      const committed = touchesHead ? await this.committedHead() : null;
       const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
       if (!plan.ok) return plan;
       if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
@@ -5373,6 +5394,30 @@ class Queue {
         direction: to === 'next' ? 'next' as const : toIdx < fromIdx ? 'up' as const : 'down' as const,
         track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null },
       };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
+  }
+
+  // Remove one row, named by its id and the revision it was read at (S2). The
+  // bare DELETE by track id stays on removeUpcoming, answering as before.
+  // `trackId` must match the row, so a stale console cannot name one row's
+  // id with another's track. A row with a break armed ahead of it stays.
+  async removeUpcomingChecked({ trackId, qid, expectRev }: { trackId: string; qid: string | null; expectRev: string | null }): Promise<
+    | { ok: true; track: { title?: string | null; artist?: string | null } }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    // A stale edit is refused at once, never made to wait out a drain.
+    if (expectRev && this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (expectRev && this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const item = qid
+        ? this.upcoming.find(i => this.qidOf(i) === qid && i.track?.id === trackId)
+        : this.upcoming.find(i => i.track?.id === trackId);
+      if (!item) return { ok: false as const, reason: 'not-queued' as const };
+      if (queueEdit.breakArmedAhead(item)) return { ok: false as const, reason: 'break-armed' as const };
+      const removed = await this.removeUpcomingItem(item);
+      if (!removed.ok) return { ok: false as const, reason: removed.reason === 'already-playing' ? 'committed' as const : 'not-queued' as const };
+      return { ok: true as const, track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null } };
     });
     return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
   }
@@ -5397,6 +5442,12 @@ class Queue {
       for (const qid of [...plan.remove].reverse()) {
         const item = byQid.get(qid);
         if (!item) continue;
+        // Its pause-and-talk silence sits in dj_queue with no id to pull, and
+        // would air as dead air with the row gone.
+        if (queueEdit.breakArmedAhead(item)) {
+          kept.push({ qid, reason: 'break-armed' });
+          continue;
+        }
         const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
         if (result.ok) removed++;
         else kept.push({ qid, reason: result.reason === 'already-playing' ? 'committed' : 'mixer-refused' });

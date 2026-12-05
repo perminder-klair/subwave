@@ -32,9 +32,14 @@ import { listen } from './test-utils/http.js';
 // ── a fake Liquidsoap with a dj_queue ───────────────────────────────────────
 let djQueue: { rid: string; id: string }[] = [];
 const removes: string[] = [];
+const removedRids: string[] = [];
 let refuseRemove: string | null = null;
+// Runs on every command before the mixer answers: the station living on while
+// an edit awaits the mixer (a pick lands, a track starts).
+let onCommand: ((cmd: string) => void) | null = null;
 const mixer = createServer(socket => socket.once('data', data => {
   const cmd = data.toString().trim();
+  onCommand?.(cmd);
   let reply = '';
   if (cmd === 'dj_queue.queue') reply = djQueue.map(e => e.rid).join(' ');
   else if (cmd.startsWith('request.metadata ')) {
@@ -45,6 +50,7 @@ const mixer = createServer(socket => socket.once('data', data => {
     const at = djQueue.findIndex(x => x.rid === rid);
     if (at >= 0 && djQueue[at].id !== refuseRemove) {
       removes.push(djQueue[at].id);
+      removedRids.push(rid);
       djQueue.splice(at, 1);
       reply = 'OK';
     } else reply = 'NOT_FOUND';
@@ -103,7 +109,11 @@ const request = (id: string, extra: Row = {}) => row(id, { requestedBy: 'Jas', o
 /** Rows in the queue, and the sent ones in the fake dj_queue (committed: not). */
 function stage(rows: Row[], { committed = [] as string[] } = {}) {
   queue.upcoming = rows as any;
-  djQueue = rows.filter(r => r.sent && !committed.includes(r.track.id)).map(r => ({ rid: `r${r.track.id}`, id: r.track.id }));
+  // A rid per row, so a track queued twice has two. `committed` names rows by
+  // qid when a track is queued twice, else by track id.
+  djQueue = rows
+    .filter(r => r.sent && !committed.includes(r.track.id) && !committed.includes(r.qid))
+    .map(r => ({ rid: `r-${r.qid}`, id: r.track.id }));
 }
 const order = () => queue.upcoming.map(i => i.track.id).join('');
 const rev = () => queue.queueRevision();
@@ -122,7 +132,9 @@ beforeEach(async () => {
   rmSync(mode.STATION_MODE_FILE, { force: true });
   mode._reloadStationModeForTests();
   removes.length = 0;
+  removedRids.length = 0;
   refuseRemove = null;
+  onCommand = null;
   drains = 0;
   queue.senderBusy = false;
   queue.pickerBusy = false;
@@ -325,6 +337,103 @@ test('an edit waits for a drain in flight, and gives up past its wait', async ()
   const busy = await q.withSenderLock(async () => 'ran', 120);
   assert.equal(busy, 'mixer-busy');
   queue.senderBusy = false;
+});
+
+test('a track pushed while a move takes rows back is kept, after the rows the move ordered', async () => {
+  stage([sent('A'), sent('B'), row('C')]);
+  let pushed = false;
+  onCommand = (cmd) => {
+    if (!pushed && cmd.startsWith('dj_queue_remove ')) {
+      pushed = true;
+      queue.upcoming.push(request('E') as any); // a listener request lands mid-move
+    }
+  };
+  const r = await move('q-C', 'next');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(order(), 'CABE', 'the request is not dropped');
+  assert.deepEqual(r.body.upcoming.map((u: any) => u.qid), ['q-C', 'q-A', 'q-B', 'q-E']);
+});
+
+test('a row that aired while a move took rows back stays gone', async () => {
+  stage([sent('A'), sent('B'), sent('C'), row('D')]);
+  let aired = false;
+  onCommand = (cmd) => {
+    if (!aired && cmd.startsWith('dj_queue_remove ')) {
+      aired = true;
+      queue.upcoming.splice(queue.upcoming.findIndex(i => i.track.id === 'A'), 1);
+    }
+  };
+  // A B D C: only C is taken back, and A airs while the mixer answers.
+  const r = await move('q-D', 2);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(order(), 'BDC');
+});
+
+test('a track that starts while a move asks the mixer about the head refuses the move', async () => {
+  stage([sent('A'), sent('B'), row('C')], { committed: ['A'] });
+  onCommand = (cmd) => {
+    if (cmd === 'dj_queue.queue' && queue.upcoming[0]?.track.id === 'A') queue.upcoming.shift(); // A airs
+  };
+  const r = await move('q-C', 'next');
+  assert.equal(r.status, 409);
+  assert.equal(r.body.reason, 'queue-changed');
+  assert.equal(order(), 'BC');
+  assert.deepEqual(removes, [], 'nothing taken back on a plan from the old order');
+});
+
+test('a track queued twice: each copy reaches its own place in the mixer', async () => {
+  // The checked remove takes the second copy, not the first.
+  stage([sent('A', { qid: 'q-A1' }), sent('B'), sent('A', { qid: 'q-A2' }), row('C')]);
+  const named = await call('DELETE', `/dj/queue/A?qid=q-A2&expectRev=${rev()}`);
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.deepEqual(removedRids, ['r-q-A2']);
+  assert.deepEqual(djQueue.map(e => e.rid), ['r-q-A1', 'r-q-B']);
+  assert.deepEqual(queue.upcoming.map(i => i.qid), ['q-A1', 'q-B', 'q-C']);
+  removedRids.length = 0;
+
+  // The first copy has left for air; the second is still queued. The head is
+  // committed, so Play next lands second and nothing is taken back from it.
+  stage([sent('A', { qid: 'q-A1' }), sent('B'), sent('A', { qid: 'q-A2' }), row('C')], { committed: ['q-A1'] });
+  const next = await move('q-C', 'next');
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  assert.equal(next.body.landedAfterCommitted, true);
+  assert.deepEqual(queue.upcoming.map(i => i.qid), ['q-A1', 'q-C', 'q-B', 'q-A2']);
+  assert.deepEqual(removedRids, ['r-q-A2', 'r-q-B'], 'each copy taken back from its own place');
+  assert.equal(queue.upcoming[0].sent, true, 'the committed copy is untouched');
+
+  // A bare remove of the committed first copy is too late, and never takes
+  // the second copy in its place.
+  stage([sent('A', { qid: 'q-A1' }), sent('A', { qid: 'q-A2' })], { committed: ['q-A1'] });
+  removedRids.length = 0;
+  const bare = await call('DELETE', '/dj/queue/A');
+  assert.equal(bare.status, 409);
+  assert.deepEqual(removedRids, []);
+  assert.deepEqual(djQueue.map(e => e.rid), ['r-q-A2']);
+});
+
+test('Clear upcoming keeps a row with a pause-and-talk break armed ahead of it', async () => {
+  stage([sent('A'), sent('B', { pauseDelaySec: 12 }), row('C')]);
+  const r = await call('POST', '/dj/queue/clear', { expectRev: rev() });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.kept.map((k: any) => [k.qid, k.reason]), [['q-B', 'break-armed']]);
+  assert.equal(order(), 'B');
+  assert.deepEqual(removes, ['A'], 'B stays in the mixer behind its break');
+
+  // A checked remove refuses it the same way.
+  const del = await call('DELETE', `/dj/queue/B?qid=q-B&expectRev=${rev()}`);
+  assert.equal(del.status, 409);
+  assert.equal(del.body.reason, 'break-armed');
+});
+
+test('the queue settles around an edit\'s awaits', () => {
+  assert.deepEqual(policy.settleOrder(['c', 'a', 'b'], ['a', 'b', 'c', 'e']), ['c', 'a', 'b', 'e']);
+  assert.deepEqual(policy.settleOrder(['c', 'a', 'b'], ['b', 'c']), ['c', 'b']);
+  assert.equal(policy.moveReachesHead(['a', 'b', 'c'], 'c', 'up'), false);
+  assert.equal(policy.moveReachesHead(['a', 'b', 'c'], 'b', 'up'), true);
+  assert.equal(policy.moveReachesHead(['a', 'b', 'c'], 'a', 'down'), true);
+  assert.equal(policy.moveReachesHead(['a', 'b', 'c'], 'c', 0), true);
+  assert.equal(policy.breakArmedAhead({ sent: false, pauseDelaySec: 3 }), false);
+  assert.equal(policy.breakArmedAhead({ sent: true, pauseDelaySec: 0 }), true);
 });
 
 test('a remove can name its row and revision; a bare one is as before', async () => {

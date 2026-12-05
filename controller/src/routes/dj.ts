@@ -1032,19 +1032,9 @@ router.delete('/dj/queue/:trackId', requireAdmin, operatorOnAir, async (req, res
   const expectRev = typeof req.query?.expectRev === 'string' && req.query.expectRev ? req.query.expectRev : null;
   try {
     if (qid || expectRev) {
-      // Stale: refused at once, without waiting out a drain in flight.
-      if (expectRev && queue.queueRevision() !== expectRev) return refuseQueueEdit(res, 'queue-changed');
-      const outcome = await queue.withSenderLock(async () => {
-        if (expectRev && queue.queueRevision() !== expectRev) return 'queue-changed' as const;
-        const item = qid
-          ? queue.upcoming.find(i => queue.qidOf(i) === qid && i.track?.id === req.params.trackId)
-          : queue.upcoming.find(i => i.track?.id === req.params.trackId);
-        if (!item) return 'not-queued' as const;
-        const removed = await queue.removeUpcomingItem(item);
-        if (removed.ok) recordOperatorPress({ action: 'remove', track: item.track });
-        return removed.ok ? 'ok' as const : 'committed' as const;
-      });
-      if (outcome !== 'ok') return refuseQueueEdit(res, outcome);
+      const result = await queue.removeUpcomingChecked({ trackId: req.params.trackId, qid, expectRev });
+      if (!result.ok) return refuseQueueEdit(res, result.reason);
+      recordOperatorPress({ action: 'remove', track: result.track });
       return res.json({ removed: true, ...queueOrderNow() });
     }
     const track = queue.upcoming.find(i => i.track?.id === req.params.trackId)?.track ?? null;

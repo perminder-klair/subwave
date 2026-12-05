@@ -291,6 +291,10 @@ interface DjQueueSnapshot {
   ids: Set<string>;
   // subsonic_id → Liquidsoap request id; first occurrence wins.
   ridBySubsonicId: Map<string, string>;
+  // subsonic_id → every Liquidsoap request id carrying it, oldest first. A
+  // block can queue one track twice, and a cancel or a queue edit must reach
+  // the copy it means, not the first one.
+  ridsBySubsonicId: Map<string, string[]>;
   // Pre-rendered transition clips carry the INCOMING track's subsonic_id and
   // sit earlier in dj_queue, so first-occurrence would bind that id to the
   // clip's rid and a cancel would remove the clip, not the track. Kept here
@@ -315,6 +319,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
   const rids = res.trim().split(/\s+/).filter(Boolean);
   const ids = new Set<string>();
   const ridBySubsonicId = new Map<string, string>();
+  const ridsBySubsonicId = new Map<string, string[]>();
   const clipRidBySubsonicId = new Map<string, string>();
   const bedRids = new Set<string>();
 
@@ -332,6 +337,9 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
         } else {
           ids.add(match[1]);
           if (!ridBySubsonicId.has(match[1])) ridBySubsonicId.set(match[1], rid);
+          const copies = ridsBySubsonicId.get(match[1]);
+          if (copies) copies.push(rid);
+          else ridsBySubsonicId.set(match[1], [rid]);
         }
       }
       if (/subwave_kind=\\?"bed/.test(meta)) bedRids.add(rid);
@@ -340,7 +348,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
     }
   }
 
-  return { ids, ridBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
+  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
 }
 
 // Returns a Set of subsonic_ids currently in the queue (cached ~4s).
@@ -368,12 +376,20 @@ export async function getDjQueueIds(): Promise<Set<string>> {
 // The rid for a queued track plus the bed queued immediately ahead of it.
 // Always a fresh read — cancel decisions can't ride the 4s cache. A bed has no
 // subsonic_id, so this is the only way an id-keyed cancel can find it.
+//
+// `fromEnd` names which copy of a track queued more than once: 0 the last, 1
+// the one before it. Counted from the end because the queue is FIFO: every
+// copy behind the one meant is still in dj_queue whenever that one is, while
+// a copy ahead of it may already have left for air. Null when there is no
+// such copy, which is the answer for a row that has left dj_queue.
 export async function resolveDjQueueRidWithBed(
   subsonicId: string,
+  fromEnd = 0,
 ): Promise<{ rid: string | null; bedRid: string | null }> {
   const snap = await fetchDjQueue();
   _djQueueCache = { timestamp: Date.now(), ...snap };
-  const rid = snap.ridBySubsonicId.get(subsonicId) ?? null;
+  const copies = snap.ridsBySubsonicId.get(subsonicId) ?? [];
+  const rid = copies[copies.length - 1 - fromEnd] ?? null;
   if (!rid) return { rid: null, bedRid: null };
   const prev = snap.orderedRids[snap.orderedRids.indexOf(rid) - 1];
   return { rid, bedRid: prev && snap.bedRids.has(prev) ? prev : null };
