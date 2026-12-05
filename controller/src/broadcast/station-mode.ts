@@ -24,14 +24,19 @@
 //
 // Absent or unreadable file: Auto, with no change record, so a station that
 // never sets the mode behaves exactly as before.
+//
+// Auto-return (S19) switches back to Auto through setStationMode, as a hand
+// switch does, with reason `auto-return`; its clock is auto-return-policy.ts.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import {
   STATION_MODES, STATION_MODE_REASONS, STATION_MODE_VIA,
-  type StationMode, type StationModePublic, type StationModeReason, type StationModeVia, type StationModeView,
+  type StationMode, type StationModeAutoReturn, type StationModePublic, type StationModeReason, type StationModeVia,
+  type StationModeView,
 } from '../schemas/station-mode.js';
+import { autoReturnMinutes } from './auto-return-policy.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 
 export const STATION_MODE_FILE = join(STATE_DIR, 'station-mode.json');
@@ -51,6 +56,15 @@ const DEFAULT_RECORD: ModeRecord = { mode: 'auto' };
 let _record: ModeRecord | null = null;
 let _writes: Promise<unknown> = Promise.resolve();
 const listeners = new Set<(next: StationModeView, prev: StationModeView) => void>();
+
+// The auto-return clock (S19) lives with the queue, which owns what is queued;
+// it registers itself here so every view of the mode carries it without this
+// module importing the queue. Until it does (tests, boot), only the minutes.
+let autoReturnSource: () => StationModeAutoReturn = () => ({ minutes: autoReturnMinutes() });
+
+export function setAutoReturnSource(fn: () => StationModeAutoReturn): void {
+  autoReturnSource = fn;
+}
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | undefined =>
   typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : undefined;
@@ -106,10 +120,12 @@ export function stationModeView(): StationModeView {
     ...(r.changedAt ? { changedAt: r.changedAt } : {}),
     ...(r.reason ? { reason: r.reason } : {}),
     ...(r.via ? { via: r.via } : {}),
+    autoReturn: autoReturnSource(),
   };
 }
 
-/** The mode for the public GET /state: no change record (operator activity). */
+/** The mode for the public GET /state: no change record and no auto-return
+ *  clock, whose deadline would publish the operator's last press. */
 export function stationModePublic(): StationModePublic {
   const r = record();
   return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE };
@@ -133,15 +149,20 @@ export function onStationModeChange(fn: (next: StationModeView, prev: StationMod
  * Persisted before it takes effect: a failed write throws and leaves the
  * station in the mode it was in. Writes are serialised, so two switches land
  * in the order they were asked and the file always matches memory.
+ *
+ * `stillWanted`, when given, is asked again in this write's turn, after any
+ * write queued ahead of it: false changes nothing. Auto-return passes it, so
+ * a press that lands between its decision and its turn keeps the desk.
  */
 export function setStationMode(
   mode: StationMode,
-  how: { reason: StationModeReason; via?: StationModeVia },
+  how: { reason: StationModeReason; via?: StationModeVia; stillWanted?: () => boolean },
   now = new Date(),
 ): Promise<{ changed: boolean; view: StationModeView }> {
   const run = _writes.then(async () => {
     const prev = stationModeView();
     if (record().mode === mode) return { changed: false, view: prev };
+    if (how.stillWanted && !how.stillWanted()) return { changed: false, view: prev };
     const next: ModeRecord = { mode, changedAt: now.toISOString(), reason: how.reason, ...(how.via ? { via: how.via } : {}) };
     await writeFileAtomic(STATION_MODE_FILE, JSON.stringify(next, null, 2) + '\n');
     _record = next;
@@ -152,7 +173,9 @@ export function setStationMode(
         console.error(`[station-mode] a change listener failed: ${(err as Error).message}`);
       }
     }
-    return { changed: true, view };
+    // Read again after the listeners: the queue's restarts the auto-return
+    // clock on a change, and the caller reports the deadline that now stands.
+    return { changed: true, view: stationModeView() };
   });
   _writes = run.catch(() => {});
   return run;

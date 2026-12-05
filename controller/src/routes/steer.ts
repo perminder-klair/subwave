@@ -15,6 +15,7 @@
 import express from 'express';
 import * as settings from '../settings.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { validateBody } from '../middleware/validate.js';
 import {
   STEER_MIN_MINUTES, STEER_OPENING_TRACKS, STEER_PREVIEW_MS,
@@ -257,7 +258,7 @@ router.post('/steer/preview', requireAdmin, validateBody(steerRequestSchema), as
 // Start a steer; re-POSTing replaces a live one. The opening tracks are worked
 // out BEFORE anything is saved, so a refused or failed start leaves no
 // half-started steer behind.
-router.post('/steer', requireAdmin, validateBody(steerRequestSchema), (req, res) => serialSteer(async () => {
+router.post('/steer', requireAdmin, operatorOnAir, validateBody(steerRequestSchema), (req, res) => serialSteer(async () => {
   const body = req.body as SteerBody;
   try {
     await settings.load();
@@ -308,7 +309,7 @@ router.post('/steer', requireAdmin, validateBody(steerRequestSchema), (req, res)
 }));
 
 // End a steer early, taking its un-aired opening tracks with it. Idempotent.
-router.delete('/steer', requireAdmin, (_req, res) => serialSteer(async () => {
+router.delete('/steer', requireAdmin, operatorOnAir, (_req, res) => serialSteer(async () => {
   try {
     await settings.load();
     const existing = settings.activeSteer();

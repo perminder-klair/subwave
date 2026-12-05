@@ -5,6 +5,7 @@ import * as sfx from '../broadcast/sfx.js';
 import { isConfigured } from '../audio/sfx-gen.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { imagingImportSchema, sfxCreateSchema } from '../schemas/imaging.js';
@@ -72,7 +73,7 @@ router.get('/sfx/:name/audio', requireAdmin, async (req, res) => {
 
 // Manual trigger, so it ignores the settings.sfx.enabled autonomy toggle like
 // every explicit operator press.
-router.post('/sfx/:name/play', requireAdmin, async (req, res) => {
+router.post('/sfx/:name/play', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     if (!(await sfx.getPath(req.params.name))) {
       const names = (await sfx.list()).map(e => e.name).join(', ');
