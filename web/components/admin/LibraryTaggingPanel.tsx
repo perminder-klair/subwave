@@ -188,6 +188,9 @@ export type TagSteps = {
   analyze: boolean;
   // Only honoured when analyze is on and vocal is enabled in settings.
   vocal: boolean;
+  // Only honoured when enrich is on and Tags from Discogs is on in settings:
+  // look up every track still without a Discogs answer (--discogs-backfill).
+  discogsBackfill?: boolean;
 };
 
 export function num(n: number | null | undefined): string {
@@ -232,6 +235,8 @@ interface TaggingPanelProps {
   onVocalBackfill: () => void;
   // null until the first settings poll lands.
   vocalEnabled: boolean | null;
+  // Settings → Library → Enrichment → Tags from Discogs.
+  discogsTagsOn?: boolean;
   // Quiet-times gate (#1099): analysis pauses while listeners are tuned in.
   quietEnabled: boolean | null;
   quietMinutes: number | null;
@@ -1389,6 +1394,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         libraryTotal={total}
         analysisOff={analysisOff}
         vocalWanted={vocalOptedIn}
+        discogsOn={!!p.discogsTagsOn}
         // Only true when the dimension is on AND the engine can do it.
         soundsLikeActive={!analysisOff && audioStatus !== 'pending-heavy' && !!p.audioEnabled}
         budgetMode={p.budgetMode}

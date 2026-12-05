@@ -206,7 +206,7 @@ test('the dry run picks the same next-run tracks as the controller', async () =>
       db.upsertTrackMeta(id, { title: `Song ${id}`, artist: 'Act', album, year: 1990, genres: [], duration: 200 });
       if (opts.enriched) db.upsertTrackEnrichment(id, { lastfmTags: null, lyricExcerpt: null });
       if (opts.tagged) db.upsertTrackTags(id, { moods: ['calm'], energy: 'low', source: 'llm' });
-      if (opts.stamped) db.recordDiscogsTags([id], { tags: [], ref: null });
+      if (opts.stamped) db.recordDiscogsTags([id], { tags: [], ref: null, via: 'album' });
       if (opts.due) db.markDiscogsDue([id]);
     };
     seed('n1', 'One');

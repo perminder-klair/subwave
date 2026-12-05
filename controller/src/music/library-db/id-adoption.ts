@@ -45,7 +45,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   // stamp carried onto a new row's own artist-only list would falsely mark it done.
   { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'enriched_at'] },
   // The Discogs answer is one record: list, source and stamp move together.
-  { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at', 'discogs_due'] },
+  { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at', 'discogs_via', 'discogs_due'] },
   // untaggable_key (#2283) is the tagger's answer for an untagged row, so it
   // moves with the tags: a rotated id keeps its metadata and is not re-asked.
   // tagged_measured (#2281) is the stamp on the tags themselves.

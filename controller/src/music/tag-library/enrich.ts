@@ -15,16 +15,19 @@ import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
 import { discogsTagsEnabled } from '../discogs-tags.js';
+import { discogsReAsks } from '../discogs-tags-policy.js';
 import { backfillDiscogsTags, discogsScopeLine, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
 // `discogsBackfill` (--discogs-backfill): the Discogs pass takes every track
 // of the library still without an answer, not only this run's
-// (discogs-tags-policy.discogsTrackInScope).
+// (discogs-tags-policy.discogsTrackInScope). `rescan` (--rescan): a re-enrich
+// over the already-enriched library, which keeps the stored Discogs answers
+// (discogs-tags-policy.discogsReAsks).
 export async function phaseEnrich(
   ids: string[],
   reEnrich: boolean,
   limit: number = Infinity,
-  opts: { discogsBackfill?: boolean } = {},
+  opts: { discogsBackfill?: boolean; rescan?: boolean } = {},
 ): Promise<void> {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   // With a Last.fm api_key we hit the API directly (it returns tags); the
@@ -44,7 +47,9 @@ export async function phaseEnrich(
   // tracks enriched: the pass takes the tracks the loop enriches.
   const discogsBackfill = opts.discogsBackfill === true;
   const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
-    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit, backfill: discogsBackfill })
+    ? discogsTagScope(db.discogsAlbumRows(), {
+      reEnrich: discogsReAsks({ reEnrich, rescan: opts.rescan === true }), ids, limit, backfill: discogsBackfill,
+    })
     : null;
   const discogsWork = (discogsScope?.albums.length ?? 0) > 0 || (discogsScope?.copies.length ?? 0) > 0;
   if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {

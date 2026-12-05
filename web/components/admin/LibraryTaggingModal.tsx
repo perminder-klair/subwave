@@ -27,6 +27,8 @@ interface Props {
   // sub-toggles hidden until the operator opts vocal in on the panel (#646).
   analysisOff: boolean;
   vocalWanted: boolean;
+  // Tags from Discogs is on: the enrich step offers a whole-library lookup.
+  discogsOn: boolean;
   // The dimension is enabled AND the engine can produce fingerprints. false →
   // the analyse steps run bpm/key only, so their hints drop the promise.
   soundsLikeActive: boolean;
@@ -58,7 +60,7 @@ export default function LibraryTaggingModal(p: Props) {
   // All on by default EXCEPT the Demucs vocal pass, measured at ~90% of the
   // whole acoustics phase (~10s/track on a 24-thread CPU).
   const [steps, setSteps] = useState<TagSteps>({
-    reconcile: true, enrich: true, tagMoods: true, analyze: true, vocal: false,
+    reconcile: true, enrich: true, tagMoods: true, analyze: true, vocal: false, discogsBackfill: false,
   });
   const toggleStep = (k: keyof TagSteps) => setSteps(s => ({ ...s, [k]: !s[k] }));
 
@@ -113,6 +115,8 @@ export default function LibraryTaggingModal(p: Props) {
     analyze: effAnalyze,
     // Otherwise send false — a harmless --no-vocal the backend ignores.
     vocal: effAnalyze && p.vocalWanted ? steps.vocal : false,
+    // Hours on a large library: only when asked, and only with the enrich step.
+    discogsBackfill: p.discogsOn && steps.enrich && !!steps.discogsBackfill,
   };
   const anyStep = effSteps.reconcile || effSteps.enrich || effSteps.tagMoods || effSteps.analyze;
   const onlyReconcile = effSteps.reconcile && !effSteps.enrich && !effSteps.tagMoods && !effSteps.analyze;
@@ -202,6 +206,15 @@ export default function LibraryTaggingModal(p: Props) {
               <Pass on={steps.enrich} onClick={() => toggleStep('enrich')}
                 name="Enrich metadata" tag="network"
                 hint="Fetch Last.fm tags + lyrics per track to sharpen the mood read. External API calls — slower on big batches." />
+              {p.discogsOn && (
+                <div className="pl-6">
+                  <Pass on={steps.enrich && !!steps.discogsBackfill} onClick={() => toggleStep('discogsBackfill')}
+                    disabled={!steps.enrich} name="Discogs tags for the whole library" tag="hours"
+                    hint={!steps.enrich
+                      ? 'Part of enrichment — tick "Enrich metadata" first.'
+                      : 'Also look up every older track still without Discogs genres and styles, not only the new ones. One or two lookups per album at Discogs\' 60 a minute: hours on a large library. A run that stops early carries on next time you tick this.'} />
+                </div>
+              )}
               <Pass on={steps.tagMoods} onClick={() => toggleStep('tagMoods')}
                 name="Tag moods (LLM)" tag="AI · billed"
                 hint="The core step: embeds each track, then your DJ's LLM picks mood & energy and spreads tags to similar songs. Billed to the Settings → LLM provider — the embedding provider only handles similarity." />
@@ -275,7 +288,7 @@ export default function LibraryTaggingModal(p: Props) {
             </div>
             <div className="grid gap-2.5">
               <Pass on={!!passes.reEnrich} onClick={() => togglePass('reEnrich')} name="Re-enrich metadata" tag="network"
-                hint="Re-fetch Last.fm tags + lyrics for tracks you've already enriched. External API calls — slow on a big library." />
+                hint={`Re-fetch Last.fm tags + lyrics for tracks you've already enriched. External API calls — slow on a big library.${p.discogsOn ? ' Discogs tags are kept: Retag a track to ask Discogs about its album again.' : ''}`} />
               <Pass on={!!passes.reseed} onClick={() => togglePass('reseed')} name="Re-embed all tracks" tag="slow"
                 hint={`Drop & rebuild the similarity vectors for your whole library${p.libraryTotal != null ? ` (${num(p.libraryTotal)} tracks)` : ''} at the current embedding model — not just tagged tracks. Re-spends embedding calls; only needed after a model change. Your mood tags are kept.`} />
               {reseedOnly && (

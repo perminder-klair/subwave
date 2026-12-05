@@ -15,6 +15,7 @@ import { touchGenreInputs } from './genre-inputs.js';
 import { resolveEraYear } from '../era-year.js';
 import { ERA_ALBUM_KEY_SQL } from '../era-album-key.js';
 import { keepStoredTags } from '../lastfm-tag-policy.js';
+import type { DiscogsVia } from '../discogs-tags-policy.js';
 import { eraSuspectSql, storedYearUntrusted } from '../era-suspect.js';
 import { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capability.js';
 import { acceptedAt, fileReplaced } from '../replaced-file-policy.js';
@@ -1035,12 +1036,14 @@ export interface DiscogsAlbumRow {
   discogsTags: string[] | null;
   discogsRef: string | null;
   discogsTagsAt: string | null;
+  // Which search gave the stored answer (null: stamped before it was stored).
+  discogsVia: DiscogsVia | null;
 }
 export function discogsAlbumRows(): DiscogsAlbumRow[] {
   return (
     requireDb()
       .prepare(
-        `SELECT id, title, artist, album_artist, album, is_compilation, enriched_at, discogs_due, discogs_tags, discogs_ref, discogs_tags_at FROM tracks
+        `SELECT id, title, artist, album_artist, album, is_compilation, enriched_at, discogs_due, discogs_tags, discogs_ref, discogs_tags_at, discogs_via FROM tracks
           WHERE TRIM(COALESCE(album, '')) <> ''`,
       )
       .all() as Array<Record<string, any>>
@@ -1056,20 +1059,24 @@ export function discogsAlbumRows(): DiscogsAlbumRow[] {
     discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
     discogsRef: r.discogs_ref ?? null,
     discogsTagsAt: r.discogs_tags_at ?? null,
+    discogsVia: r.discogs_via === 'album' || r.discogs_via === 'track' ? r.discogs_via : null,
   }));
 }
 
 // The one write of a Discogs answer, for the tracks of the album the pass
 // asked about: the list (null for none), the record that answered (null on a
-// miss) and the stamp, which settles the row's due mark. Only an answer reaches here, a match or a settled miss; a
+// miss), which search answered (`via`) and the stamp, which settles the row's due mark. Only an answer reaches here, a match or a settled miss; a
 // failure writes nothing, so the album stays owed. The text vector is never
 // marked dirty: the embed text leaves Discogs tags out
 // (embeddings.formatTrackText), so a new list changes no vector. Returns how
 // many rows' lists changed.
-export function recordDiscogsTags(ids: readonly string[], answer: { tags: string[]; ref: string | null }): number {
+export function recordDiscogsTags(
+  ids: readonly string[],
+  answer: { tags: string[]; ref: string | null; via: DiscogsVia },
+): number {
   const d = requireDb();
   const read = d.prepare(`SELECT discogs_tags FROM tracks WHERE id = ?`);
-  const write = d.prepare(`UPDATE tracks SET discogs_tags = ?, discogs_ref = ?, discogs_tags_at = ?, discogs_due = NULL WHERE id = ?`);
+  const write = d.prepare(`UPDATE tracks SET discogs_tags = ?, discogs_ref = ?, discogs_tags_at = ?, discogs_via = ?, discogs_due = NULL WHERE id = ?`);
   const list = answer.tags.length ? JSON.stringify(answer.tags) : null;
   const at = new Date().toISOString();
   let changed = 0;
@@ -1078,7 +1085,7 @@ export function recordDiscogsTags(ids: readonly string[], answer: { tags: string
       const row = read.get(id) as { discogs_tags: string | null } | undefined;
       if (!row) continue;
       const before = row.discogs_tags ? safeParseArray(row.discogs_tags) : [];
-      write.run(list, answer.ref, at, id);
+      write.run(list, answer.ref, at, answer.via, id);
       if (JSON.stringify(before) !== JSON.stringify(answer.tags)) changed += 1;
     }
   })();

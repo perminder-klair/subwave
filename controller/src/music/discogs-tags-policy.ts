@@ -275,6 +275,61 @@ export function discogsRefOf(result: DiscogsSearchResult): string {
   return `${result.type}/${result.id}`;
 }
 
+// Which search a stored answer came from (`discogs_via`). 'album': the album
+// search answered (a match, or a settled miss of a full album), so it is the
+// whole album's answer. 'track': the song search for one artist of a fragment
+// (or a fragment track that could not be asked as a song), so it is that
+// artist's answer only, and says the album search already missed.
+export type DiscogsVia = 'album' | 'track';
+
+// The artist a song search groups a fragment's tracks by
+// (tag-library/discogs-tags-pass.ts answerDiscogsAlbum); '' when the track
+// cannot be asked as a song.
+export function discogsSongArtistKey(row: { artist?: string | null; title?: string | null }): string {
+  const search = trackSearchFor(row);
+  return search ? (artistKey(search.artist) || search.artist.toLowerCase()) : '';
+}
+
+// The stored answer a track of an already answered album takes without a
+// request, or null when it has to be asked. An album-search answer is the
+// whole album's, so any track takes it (the newest, when there are several).
+// A song-search answer is one artist's record, so it goes only to a track of
+// the same artist: a new track by another act on a compilation would
+// otherwise take that act's styles, which a never-play `tag` rule then acts
+// on. A row stamped before the kind was stored (`via` null) is trusted only
+// like a song answer, since it may have been one.
+export interface StoredDiscogsAnswer {
+  artist?: string | null;
+  title?: string | null;
+  discogsTagsAt: string | null;
+  discogsVia: DiscogsVia | null;
+}
+export function inheritedDiscogsAnswer<R extends StoredDiscogsAnswer>(
+  track: { artist?: string | null; title?: string | null },
+  album: readonly R[],
+): R | null {
+  const answered = album
+    .filter((r) => r.discogsTagsAt)
+    .sort((a, b) => String(b.discogsTagsAt).localeCompare(String(a.discogsTagsAt)));
+  const whole = answered.find((r) => r.discogsVia === 'album');
+  if (whole) return whole;
+  const key = discogsSongArtistKey(track);
+  if (!key) return null;
+  return answered.find((r) => discogsSongArtistKey(r) === key) ?? null;
+}
+
+// Whether a run that re-enriches also asks Discogs again about the albums it
+// already answered. Only a --re-enrich run with its own scope does (the CLI,
+// usually with --limit). A --rescan re-enrich (the admin Re-scan tab's
+// "Re-enrich metadata") covers every enriched track of the library, and
+// re-asking Discogs there would add one or two requests per album at 60 a
+// minute, hours on a large library, to a pass that re-fetches Last.fm tags
+// and lyrics; it keeps the stored answers. Retag re-asks one album, and
+// --discogs-backfill asks every album still without an answer.
+export function discogsReAsks(run: { reEnrich: boolean; rescan: boolean }): boolean {
+  return run.reEnrich && !run.rescan;
+}
+
 // Which tracks a tagging run looks up: the selection rule, decided here only
 // (tag-library/discogs-tags-pass.ts discogsTagScope groups what it lets in).
 //

@@ -959,10 +959,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                 album (none for a new track of an album already looked up), so
                 turning it on adds no work for tracks already in the library:
                 their tags, mood tags and similarity vectors stay as they are.
-                To look up older tracks, Retag a track, or start a tagging run
-                with --discogs-backfill (the whole library, at Discogs&apos;
-                limit of 60 a minute: hours for a large library). Needs the
-                Discogs token below.
+                To look up older tracks, Retag a track, or tick &ldquo;Discogs
+                tags for the whole library&rdquo; under Enrich metadata when you
+                start a tagging run (at Discogs&apos; limit of 60 a minute:
+                hours for a large library). A Re-enrich keeps the Discogs tags
+                already looked up. Needs the Discogs token below.
               </div>
               {!discogsSet && (
                 <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">

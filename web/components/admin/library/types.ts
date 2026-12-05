@@ -204,7 +204,12 @@ export interface SettingsResponse {
     // Cost-preview attribution (#1162): seed calls bill to the chat LLM, embedding
     // calls to the embedding provider (blank = follows the LLM provider).
     llm?: { provider?: string; model?: string };
-    embedding?: { provider?: string; model?: string };
+    embedding?: {
+      provider?: string;
+      model?: string;
+      // Tags from Discogs: the Run tab offers a whole-library lookup while on.
+      enrichment?: { discogsTags?: boolean };
+    };
   };
   // Absent on an old controller → treated as 'normal'.
   budget?: { mode: BudgetMode };

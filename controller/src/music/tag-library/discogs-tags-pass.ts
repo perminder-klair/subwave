@@ -12,10 +12,14 @@
 // the whole library is a --discogs-backfill run's, on request. The album is
 // still the unit: it is asked only while none of its tracks carries an answer,
 // and a scoped track of an album already answered (a new track of a known
-// record) takes the stored answer with no request. The tracks a run takes in
-// are marked due before anything is asked, so a failure, an early end or the
-// --limit cut leaves them to the next run. With --re-enrich, the albums of the
-// run's own tracks are asked again. --limit caps the albums asked this run.
+// record) takes the stored answer with no request when that answer is the
+// album's (discogs-tags-policy.inheritedDiscogsAnswer): a song-search answer
+// is one artist's, so a new track by another act on the same compilation is
+// asked as a song of its own instead. The tracks a run takes in are marked
+// due before anything is asked, so a failure, an early end or the --limit cut
+// leaves them to the next run. With --re-enrich, the albums of the run's own
+// tracks are asked again, except under --rescan (discogs-tags-policy
+// discogsReAsks, decided by the caller). --limit caps the albums asked.
 //
 // Rate: every request goes through discogs.ts's one spacing (60 a minute, the
 // token's whole budget, shared with the year fallback). The pacer here adds the
@@ -29,9 +33,9 @@
 import * as db from '../library-db.js';
 import { lookupDiscogsAlbumTags, lookupDiscogsTrackTags } from '../discogs-tags.js';
 import {
-  albumIsFragment, albumSearchFor, discogsAlbumKey, discogsTrackInScope, trackSearchFor, type AlbumSearch, type TrackSearch,
+  albumIsFragment, albumSearchFor, discogsAlbumKey, discogsSongArtistKey, discogsTrackInScope, inheritedDiscogsAnswer,
+  trackSearchFor, type AlbumSearch, type DiscogsVia, type TrackSearch,
 } from '../discogs-tags-policy.js';
-import { artistKey } from '../discogs.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { reportProgress } from '../tagger-progress.js';
 import { shuffle } from '../../util/shuffle.js';
@@ -46,6 +50,9 @@ export interface DiscogsAlbumJob {
   // Only part of the album is in the library: a missed album falls back to
   // its songs (discogs-tags-policy.albumIsFragment).
   fragment: boolean;
+  // The album search is known to miss (an earlier song-search answer on the
+  // album says so): ask only the songs.
+  songsOnly: boolean;
 }
 
 // `rows` are the tracks the answer is written to; `album` every track of the
@@ -56,8 +63,10 @@ export function discogsAlbumJob(
   search: AlbumSearch,
   rows: readonly db.DiscogsAlbumRow[],
   album: readonly db.DiscogsAlbumRow[] = rows,
+  songsOnly = false,
 ): DiscogsAlbumJob {
   return {
+    songsOnly,
     key,
     search,
     ids: rows.map((r) => r.id),
@@ -68,10 +77,18 @@ export function discogsAlbumJob(
   };
 }
 
+// One answer for some tracks, with the search it came from.
+export interface DiscogsWrite {
+  ids: string[];
+  tags: string[];
+  ref: string | null;
+  via: DiscogsVia;
+}
+
 export interface DiscogsAnswer {
   // What to write, each list for its own tracks: only answers (a match or a
   // settled miss), never a failure.
-  writes: Array<{ ids: string[]; tags: string[]; ref: string | null }>;
+  writes: DiscogsWrite[];
   matched: boolean;
   error: { reason: string; rateLimited: boolean } | null;
   refused: boolean;
@@ -83,18 +100,20 @@ export interface DiscogsAnswer {
 // failed get no write and stay owed; a refused token ends it.
 export async function answerDiscogsAlbum(job: DiscogsAlbumJob): Promise<DiscogsAnswer> {
   const out: DiscogsAnswer = { writes: [], matched: false, error: null, refused: false, requests: 0 };
-  const album = await lookupDiscogsAlbumTags(job.search);
-  out.requests += album.requests;
-  if (album.kind === 'skipped') return { ...out, refused: true };
-  if (album.kind === 'error') return { ...out, error: { reason: album.reason, rateLimited: album.rateLimited } };
-  if (album.kind === 'found') {
-    out.writes.push({ ids: job.ids, tags: album.tags, ref: album.ref });
-    out.matched = true;
-    return out;
-  }
-  if (!job.fragment) {
-    out.writes.push({ ids: job.ids, tags: [], ref: null });
-    return out;
+  if (!job.songsOnly) {
+    const album = await lookupDiscogsAlbumTags(job.search);
+    out.requests += album.requests;
+    if (album.kind === 'skipped') return { ...out, refused: true };
+    if (album.kind === 'error') return { ...out, error: { reason: album.reason, rateLimited: album.rateLimited } };
+    if (album.kind === 'found') {
+      out.writes.push({ ids: job.ids, tags: album.tags, ref: album.ref, via: 'album' });
+      out.matched = true;
+      return out;
+    }
+    if (!job.fragment) {
+      out.writes.push({ ids: job.ids, tags: [], ref: null, via: 'album' });
+      return out;
+    }
   }
   // Per artist of the fragment: one song search, with the first of its tracks.
   const byArtist = new Map<string, { search: TrackSearch; ids: string[] }>();
@@ -102,12 +121,12 @@ export async function answerDiscogsAlbum(job: DiscogsAlbumJob): Promise<DiscogsA
   for (const t of job.tracks) {
     const search = trackSearchFor(t);
     if (!search) { unaskable.push(t.id); continue; }
-    const k = artistKey(search.artist) || search.artist.toLowerCase();
+    const k = discogsSongArtistKey(t);
     const g = byArtist.get(k);
     if (g) g.ids.push(t.id);
     else byArtist.set(k, { search, ids: [t.id] });
   }
-  if (unaskable.length) out.writes.push({ ids: unaskable, tags: [], ref: null });
+  if (unaskable.length) out.writes.push({ ids: unaskable, tags: [], ref: null, via: 'track' });
   for (const g of byArtist.values()) {
     const song = await lookupDiscogsTrackTags(g.search);
     out.requests += song.requests;
@@ -115,9 +134,9 @@ export async function answerDiscogsAlbum(job: DiscogsAlbumJob): Promise<DiscogsA
     if (song.kind === 'error') { out.error ??= { reason: song.reason, rateLimited: song.rateLimited }; continue; }
     if (song.kind === 'found') {
       out.matched = true;
-      out.writes.push({ ids: g.ids, tags: song.tags, ref: song.ref });
+      out.writes.push({ ids: g.ids, tags: song.tags, ref: song.ref, via: 'track' });
     } else {
-      out.writes.push({ ids: g.ids, tags: [], ref: null });
+      out.writes.push({ ids: g.ids, tags: [], ref: null, via: 'track' });
     }
   }
   return out;
@@ -126,8 +145,9 @@ export async function answerDiscogsAlbum(job: DiscogsAlbumJob): Promise<DiscogsA
 export interface DiscogsTagScope {
   // Albums to ask, in asking order.
   albums: DiscogsAlbumJob[];
-  // Scoped tracks of answered albums that have no answer yet: copied, no request.
-  copies: Array<{ ids: string[]; tags: string[]; ref: string | null }>;
+  // Scoped tracks of answered albums that have no answer yet and may take one
+  // the album holds (inheritedDiscogsAnswer): copied, no request.
+  copies: DiscogsWrite[];
   // Tracks to mark due before asking: every scoped track waiting on a request,
   // --limit's cut included. Empty for a backfill, whose tracks no automatic
   // run takes over.
@@ -159,10 +179,6 @@ export function discogsTagScope(
   for (const [key, g] of groups) {
     const scoped = g.rows.filter((r) => discogsTrackInScope(r, run));
     if (!scoped.length) continue;
-    // The album's stored answer, whichever of its tracks holds it.
-    const answered = g.rows
-      .filter((r) => r.discogsTagsAt)
-      .sort((a, b) => String(b.discogsTagsAt).localeCompare(String(a.discogsTagsAt)))[0];
     const ownRun = scoped.some((r) => run.ids.has(r.id));
     if (opts.reEnrich && ownRun) {
       first.push(discogsAlbumJob(key, g.search, scoped, g.rows));
@@ -170,10 +186,28 @@ export function discogsTagScope(
     }
     const owed = scoped.filter((r) => !r.discogsTagsAt);
     if (!owed.length) continue;
-    if (!answered) {
+    if (!g.rows.some((r) => r.discogsTagsAt)) {
       (ownRun ? first : rest).push(discogsAlbumJob(key, g.search, owed, g.rows));
-    } else {
-      copies.push({ ids: owed.map((r) => r.id), tags: answered.discogsTags ?? [], ref: answered.discogsRef });
+      continue;
+    }
+    // A new track of an answered album: the album's answer when there is one,
+    // the same artist's song answer otherwise, else asked (only as a song
+    // when the album search is known to miss).
+    const bySource = new Map<db.DiscogsAlbumRow, string[]>();
+    const ask: db.DiscogsAlbumRow[] = [];
+    for (const r of owed) {
+      const from = inheritedDiscogsAnswer(r, g.rows);
+      if (!from) { ask.push(r); continue; }
+      const ids = bySource.get(from);
+      if (ids) ids.push(r.id);
+      else bySource.set(from, [r.id]);
+    }
+    for (const [from, ids] of bySource) {
+      copies.push({ ids, tags: from.discogsTags ?? [], ref: from.discogsRef, via: from.discogsVia ?? 'track' });
+    }
+    if (ask.length) {
+      const songsOnly = g.rows.some((r) => r.discogsTagsAt && r.discogsVia === 'track');
+      (ownRun ? first : rest).push(discogsAlbumJob(key, g.search, ask, g.rows, songsOnly));
     }
   }
   const albums = [...order(first), ...order(rest)];
@@ -206,7 +240,7 @@ export async function backfillDiscogsTags(
   };
   db.markDiscogsDue(scope.due);
   for (const c of scope.copies) {
-    db.recordDiscogsTags(c.ids, { tags: c.tags, ref: c.ref });
+    db.recordDiscogsTags(c.ids, { tags: c.tags, ref: c.ref, via: c.via });
     stats.copied += c.ids.length;
   }
   const total = scope.albums.length;
@@ -221,7 +255,7 @@ export async function backfillDiscogsTags(
     // Whatever was answered is written, even when a later search of the same
     // album failed or was refused: only the failed tracks stay owed.
     for (const w of answer.writes) {
-      db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref });
+      db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref, via: w.via });
       stats.tracks += w.ids.length;
     }
     if (answer.refused) {

@@ -334,7 +334,7 @@ test('the evidence line: no change without Discogs, a labelled line with it; the
 test('Discogs tags reach the tagger input and its untaggable key', () => {
   db.upsertTrackMeta('k1', { title: 'T', artist: 'A', album: 'L', year: 1991, genres: ['Rock'], duration: 200 });
   const before = untaggableKey(tagInputFor(db.getTrack('k1')!), 'p', 'm');
-  db.recordDiscogsTags(['k1'], { tags: ['post-punk'], ref: 'master/1' });
+  db.recordDiscogsTags(['k1'], { tags: ['post-punk'], ref: 'master/1', via: 'album' });
   const input = tagInputFor(db.getTrack('k1')!);
   assert.deepEqual(input.discogsTags, ['post-punk']);
   assert.notEqual(untaggableKey(input, 'p', 'm'), before, 'new evidence is a new question');
@@ -352,7 +352,7 @@ test('a `tag` rule matches a Discogs style, and still matches its Last.fm tag', 
   );
   assert.equal(blocks('post-punk'), false, 'red before: no Discogs tags yet');
   assert.equal(blocks('80s'), true);
-  db.recordDiscogsTags(['r1'], { tags: ['post-punk', 'rock'], ref: 'master/9' });
+  db.recordDiscogsTags(['r1'], { tags: ['post-punk', 'rock'], ref: 'master/9', via: 'album' });
   assert.equal(blocks('Post-Punk'), true);
   assert.equal(blocks('80s'), true, 'additive');
   assert.ok(trackAllTags(db.getTrack('r1')).includes('post-punk'));
@@ -462,7 +462,7 @@ test('pass: twelve tracks of one album cost one request, and a new track later c
   db.upsertTrackMeta('a99', { title: 'Bonus', artist: 'The Lanterns', album: 'Harmony (Deluxe Edition)', year: 1982, genres: [], duration: 200 });
   const next = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
   assert.equal(next.albums.length, 0);
-  assert.deepEqual(next.copies, [{ ids: ['a99'], tags: ['new wave', 'rock'], ref: 'master/11' }]);
+  assert.deepEqual(next.copies, [{ ids: ['a99'], tags: ['new wave', 'rock'], ref: 'master/11', via: 'album' }]);
   await backfillDiscogsTags(next, fastPacer());
   assert.equal(seen.length, 1, 'no request for the copy');
   assert.deepEqual(db.getTrack('a99')!.discogsTags, ['new wave', 'rock']);
@@ -519,7 +519,7 @@ test('scope: the run\'s own albums first, --limit caps albums, --re-enrich re-as
   const s = discogsTagScope(rows, { reEnrich: false, ids: ['u0'], limit: Infinity, order: inOrder });
   assert.equal(s.albums[0].search.artist, 'Act U');
   assert.equal(discogsTagScope(rows, { reEnrich: false, ids: [], limit: 2, backfill: true, order: inOrder }).albums.length, 2);
-  db.recordDiscogsTags(['s0', 's1', 's2'], { tags: ['house'], ref: 'master/5' });
+  db.recordDiscogsTags(['s0', 's1', 's2'], { tags: ['house'], ref: 'master/5', via: 'album' });
   const later = db.discogsAlbumRows();
   assert.ok(!discogsTagScope(later, { reEnrich: false, ids: ['s0'], limit: Infinity }).albums.some(a => a.search.artist === 'Act S'));
   assert.ok(discogsTagScope(later, { reEnrich: true, ids: ['s0'], limit: Infinity }).albums.some(a => a.search.artist === 'Act S'));
@@ -532,15 +532,15 @@ test('a Discogs write leaves the text vector alone', () => {
   // As a finished embed pass leaves it.
   db.requireDb().prepare('UPDATE tracks SET text_vector_dirty = 0 WHERE id = ?').run('v0');
   assert.equal(dirty(), 0);
-  assert.equal(db.recordDiscogsTags(['v0'], { tags: [], ref: null }), 0, 'a miss on a row with none counts no change');
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: [], ref: null, via: 'album' }), 0, 'a miss on a row with none counts no change');
   assert.equal(dirty(), 0);
-  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['house'], ref: 'master/1' }), 1, 'a new list counts as a change');
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['house'], ref: 'master/1', via: 'album' }), 1, 'a new list counts as a change');
   assert.equal(dirty(), 0, 'the embed text carries no Discogs tags, so the vector stays clean');
-  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['techno'], ref: 'master/2' }), 1);
+  assert.equal(db.recordDiscogsTags(['v0'], { tags: ['techno'], ref: 'master/2', via: 'album' }), 1);
   assert.equal(dirty(), 0);
   // A row already dirty for another reason stays dirty.
   db.requireDb().prepare('UPDATE tracks SET text_vector_dirty = 1 WHERE id = ?').run('v0');
-  db.recordDiscogsTags(['v0'], { tags: [], ref: null });
+  db.recordDiscogsTags(['v0'], { tags: [], ref: null, via: 'album' });
   assert.equal(dirty(), 1);
 });
 
@@ -579,6 +579,90 @@ test('pass: a full album that misses asks no song', async () => {
   await backfillDiscogsTags(scope, fastPacer());
   assert.equal(seen.length, 2);
   assert.ok(db.getTrack('n0')!.discogsTagsAt);
+});
+
+// A compilation answered per artist: a song-search answer is one act's record,
+// so it is never copied onto another act's new track (the review's probe).
+const compRow = (o: Record<string, unknown>) => ({
+  albumArtist: 'Various Artists', album: 'Fabric 50', isCompilation: true, discogsDue: false,
+  enrichedAt: null, discogsTags: null, discogsRef: null, discogsTagsAt: null, discogsVia: null, ...o,
+}) as unknown as Parameters<typeof discogsTagScope>[0][number];
+const answeredA = (via: 'album' | 'track' | null) => compRow({
+  id: 'a1', title: 'Song A', artist: 'Artist A', enrichedAt: '2026-11-01',
+  discogsTags: ['deep house', 'electronic'], discogsRef: 'master/111', discogsTagsAt: '2026-11-01T00:00:00Z', discogsVia: via,
+});
+const newB = compRow({ id: 'b1', title: 'Song B', artist: 'Artist B' });
+
+test('scope: a song-search answer is never copied to another artist\'s new track on the album', () => {
+  const s = discogsTagScope([answeredA('track'), newB], { reEnrich: false, ids: ['b1'], limit: Infinity, order: inOrder });
+  assert.deepEqual(s.copies, [], 'artist B does not take artist A\'s record');
+  assert.deepEqual(s.albums.map((a) => [a.ids, a.songsOnly]), [[['b1'], true]], 'asked as a song: the album search already missed');
+  assert.deepEqual(s.due, ['b1']);
+});
+
+test('scope: an album-search answer is the whole album\'s; a song answer goes to the same artist only', () => {
+  const album = discogsTagScope([answeredA('album'), newB], { reEnrich: false, ids: ['b1'], limit: Infinity, order: inOrder });
+  assert.deepEqual(album.copies, [{ ids: ['b1'], tags: ['deep house', 'electronic'], ref: 'master/111', via: 'album' }]);
+  assert.equal(album.albums.length, 0);
+  const sameArtist = compRow({ id: 'a2', title: 'Song A2', artist: 'Artist A feat. Guest' });
+  const song = discogsTagScope([answeredA('track'), sameArtist], { reEnrich: false, ids: ['a2'], limit: Infinity, order: inOrder });
+  assert.deepEqual(song.copies, [{ ids: ['a2'], tags: ['deep house', 'electronic'], ref: 'master/111', via: 'track' }],
+    'the song search groups by the first credited act, and so does the copy');
+  assert.equal(song.albums.length, 0);
+});
+
+test('scope: a row stamped before the kind was stored is trusted only like a song answer', () => {
+  const s = discogsTagScope([answeredA(null), newB], { reEnrich: false, ids: ['b1'], limit: Infinity, order: inOrder });
+  assert.deepEqual(s.copies, []);
+  assert.deepEqual(s.albums.map((a) => [a.ids, a.songsOnly]), [[['b1'], false]], 'unknown kind: the album is asked whole');
+  const same = discogsTagScope([answeredA(null), compRow({ id: 'a3', title: 'Song A3', artist: 'Artist A' })],
+    { reEnrich: false, ids: ['a3'], limit: Infinity, order: inOrder });
+  assert.equal(same.copies.length, 1, 'the same artist still takes it');
+});
+
+test('pass: a new act on a compilation answered per artist is asked as a song, its own record stored', async () => {
+  const mix = 'Some Club Live 09';
+  const on = (id: string, title: string, artist: string) =>
+    db.upsertTrackMeta(id, { title, artist, album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
+  on('k1', 'Hold On', 'Act One');
+  on('k2', 'Night', 'Act Two');
+  reply(none, none);
+  reply(results({ type: 'master', id: 41, title: 'Act One - Hold On', year: '2001', style: ['Electro'], genre: ['Electronic'] }));
+  reply(results({ type: 'master', id: 42, title: 'Act Two - Night', year: '2002', style: ['Deep House'], genre: ['Electronic'] }));
+  await backfillDiscogsTags(discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder }), fastPacer());
+  assert.deepEqual(db.discogsAlbumRows().filter((r) => r.discogsTagsAt).map((r) => r.discogsVia), ['track', 'track']);
+  const asked = seen.length;
+
+  on('k3', 'Late', 'Act Four'); // another act: its own song search
+  on('k4', 'Later', 'Act One'); // the same act: copied, no request
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder });
+  assert.deepEqual(scope.copies.map((c) => [c.ids, c.ref]), [[['k4'], 'master/41']]);
+  assert.deepEqual(scope.albums.map((a) => [a.ids, a.songsOnly]), [[['k3'], true]]);
+  reply(results({ type: 'release', id: 43, title: 'Act Four - Late', year: '2004', style: ['Techno'], genre: ['Electronic'] }));
+  await backfillDiscogsTags(scope, fastPacer());
+  assert.equal(seen.length, asked + 1, 'one song search, no album search again');
+  assert.deepEqual(Object.fromEntries(seen.at(-1)!.url.searchParams), { artist: 'Act Four', track: 'Late', per_page: '100' });
+  assert.deepEqual(db.getTrack('k3')!.discogsTags, ['techno', 'electronic']);
+  assert.equal(db.getTrack('k3')!.discogsRef, 'release/43');
+  assert.deepEqual(db.getTrack('k4')!.discogsTags, ['electro', 'electronic']);
+});
+
+test('pass: an album-search answer is stored as the album\'s', async () => {
+  seedAlbum('w', 4, 'Whole Act', 'Whole Thing');
+  reply(results(master(77, 'Whole Act - Whole Thing', ['Dub'], ['Reggae'])));
+  await backfillDiscogsTags(discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder }), fastPacer());
+  assert.deepEqual([...new Set(db.discogsAlbumRows().map((r) => r.discogsVia))], ['album']);
+  // A settled miss of a full album is the album's too.
+  seedAlbum('m', 4, 'Miss Act', 'Nowhere');
+  reply(none, none);
+  await backfillDiscogsTags(discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, backfill: true, order: inOrder }), fastPacer());
+  assert.equal(db.discogsAlbumRows().find((r) => r.id === 'm0')!.discogsVia, 'album');
+});
+
+test('re-enrich: only a run with its own scope re-asks Discogs; a --rescan re-enrich keeps the answers', () => {
+  assert.equal(policy.discogsReAsks({ reEnrich: true, rescan: false }), true);
+  assert.equal(policy.discogsReAsks({ reEnrich: true, rescan: true }), false);
+  assert.equal(policy.discogsReAsks({ reEnrich: false, rescan: false }), false);
 });
 
 // ── the setting ─────────────────────────────────────────────────────────────

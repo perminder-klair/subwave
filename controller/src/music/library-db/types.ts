@@ -182,6 +182,7 @@ export interface TrackRow {
   discogs_tags?: string | null;
   discogs_ref?: string | null;
   discogs_tags_at?: string | null;
+  discogs_via?: string | null;
   discogs_due?: number | null;
   lyric_excerpt: string | null;
   enriched_at: string | null;

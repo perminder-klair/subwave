@@ -360,7 +360,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         if (self && search) {
           const key = discogsAlbumKey(self);
           const answer = await answerDiscogsAlbum(discogsAlbumJob(key, search, rows.filter((r) => discogsAlbumKey(r) === key)));
-          for (const w of answer.writes) db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref });
+          for (const w of answer.writes) db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref, via: w.via });
           if (answer.error) queue.log('warn', `/library/retag enrich(discogs) ${id}: ${answer.error.reason}`);
         }
       } catch (err) {
