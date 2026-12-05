@@ -2551,29 +2551,37 @@ class Queue {
             localPath = null;
             item.resolveProbeId = randomBytes(8).toString('hex');
           }
-          // Only the stream resolver can check the exact recording it will
-          // play. Shorten the plain pair overlap within its existing bounds.
-          let gridCrossfade: subsonic.GridCrossfade | undefined;
+          // The stream resolver verifies the outgoing recording before the
+          // mixer uses any of this timing.
+          let gridTransition: subsonic.GridTransition | undefined;
           const crossSec = item.track.crossSec;
-          const nextTrack = successor?.track;
-          if (!localPath && pairTiming && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null
-            && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend || nextTrack.chop)
-            && successor === this.upcoming[this.upcoming.indexOf(item) + 1]) {
+          const nextTrack = successor === this.upcoming[this.upcoming.indexOf(item) + 1] ? successor?.track : null;
+          const loop = item.track.loop && !item.track.washout;
+          const pair = pairTiming && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend);
+          if (!localPath && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null && (loop || pair)) {
             const grid = cachedWholeBeatGrid(item.track.id);
             if (grid) {
-              const seconds = mix.downbeatCrossSeconds(grid, {
+              const window = {
                 crossSec,
                 cueInSec: item.cueInSec,
                 cueOutSec: item.cueOutSec,
-                nextIntroMs: pairTiming.nextIntroMs,
                 maxSec: settings.get()?.crossfadeDuration ?? null,
-              });
-              if (seconds != null) gridCrossfade = { seconds, source: grid.source };
+              };
+              if (loop) {
+                const timing = mix.gridLoopTiming(grid, window);
+                if (timing) gridTransition = { kind: 'loop', source: grid.source, ...timing };
+              } else if (pair && nextTrack.chop) {
+                const timing = mix.gridChopTiming(grid, window);
+                if (timing) gridTransition = { kind: 'chop', source: grid.source, ...timing };
+              } else if (pairTiming) {
+                const seconds = mix.downbeatCrossSeconds(grid, { ...window, nextIntroMs: pairTiming.nextIntroMs });
+                if (seconds != null) gridTransition = { kind: 'cross', seconds, source: grid.source };
+              }
             }
           }
           return subsonic.getAnnotatedUri(item.track, {
             localPath,
-            gridCrossfade,
+            gridTransition,
             // The cap's cue only when this track actually runs past it — a stamp
             // past a short track's end defeats the crossfade (track-floor.ts).
             maxDurationSec: durationCap,

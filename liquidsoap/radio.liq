@@ -248,15 +248,21 @@ subhttp_min_bytes = 4096
 # Match resolver evidence to both the handoff nonce and the file that will
 # play. Bound the list even when a resolved request is cancelled before play.
 subhttp_grid_proofs = ref([])
+no_grid = {kind="", seconds=0., interval=0., beat_before_end=0.}
 
-def verified_grid_cross(m) =
+def verified_grid(m) =
   probe = m["subwave_grid_probe"]
   if probe == "" then
-    0.
+    no_grid
   else
     fname = m["filename"]
-    float_of_string(default=0., list.assoc(default="", "#{probe}:#{fname}", subhttp_grid_proofs()))
+    list.assoc(default=no_grid, "#{probe}:#{fname}", subhttp_grid_proofs())
   end
+end
+
+def verified_grid_cross(m) =
+  grid = verified_grid(m)
+  if grid.kind == "chop" then 0. else grid.seconds end
 end
 
 # Per-handoff completion outcomes consumed by the controller over telnet. The
@@ -299,17 +305,22 @@ end
 
 # Check the actual audio the request will open, within its existing deadline.
 # An unverified proposal leaves the outer liq_cross_duration in charge.
-def remember_subhttp_grid_cross(uri, outfile, size, maxtime) =
-  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})$", uri)
+def remember_subhttp_grid(uri, outfile, size, maxtime) =
+  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop):([0-9]+\\.[0-9]{3,6})(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
   probe = list.assoc(default="", 1, fields)
   expected = list.assoc(default="", 2, fields)
-  seconds = list.assoc(default="", 4, fields)
   budget = min(0.25, maxtime - time() - 0.1)
   if probe != "" and string(size) == list.assoc(default="", 3, fields) and budget > 0. then
     ret = process.run(timeout=budget, "timeout --signal=KILL #{budget}s sha256sum -- #{process.quote(outfile)}")
     digest = list.hd(default="", string.split(separator=" ", ret.stdout))
     if ret.status == "exit" and ret.status.code == 0 and digest == expected then
-      subhttp_grid_proofs := [("#{probe}:#{outfile}", seconds), ...list.slice(length=127, subhttp_grid_proofs())]
+      grid = {
+        seconds=float_of_string(default=0., list.assoc(default="", 4, fields)),
+        kind=list.assoc(default="", 5, fields),
+        interval=float_of_string(default=0., list.assoc(default="", 6, fields)),
+        beat_before_end=float_of_string(default=0., list.assoc(default="", 7, fields))
+      }
+      subhttp_grid_proofs := [("#{probe}:#{outfile}", grid), ...list.slice(length=127, subhttp_grid_proofs())]
     end
   end
 end
@@ -358,7 +369,7 @@ def proto_subhttp(~rlog, ~maxtime, arg) =
     file.remove(outfile)
     null
   else
-    remember_subhttp_grid_cross(uri, outfile, size, maxtime)
+    remember_subhttp_grid(uri, outfile, size, maxtime)
     remember_subhttp_outcome(uri, "ready")
     outfile
   end
@@ -733,8 +744,7 @@ def cross_stamps(~grid=0., m) =
     stamps = [
       ("liq_cross_start_duration", string(cross_prev_end())),
       ("liq_cross_end_duration", string(own)),
-      ("liq_cross_duration", ""),
-      ("subwave_grid_probe", "")
+      ("liq_cross_duration", "")
     ]
     cross_prev_end := own
     cross_last_file := fname
@@ -751,7 +761,8 @@ def strip_cross_stamps(s) =
   metadata.map(update=true, strip=true, fun (_) -> [
     ("liq_cross_duration", ""),
     ("liq_cross_start_duration", ""),
-    ("liq_cross_end_duration", "")
+    ("liq_cross_end_duration", ""),
+    ("subwave_grid_probe", "")
   ], s)
 end
 
@@ -927,6 +938,10 @@ def dj_transition(a, b) =
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
+  grid = if looping or chopping then verified_grid(a.metadata) else no_grid end
+  # A shortened buffer (for example after a skip) lacks the source tail the
+  # grid described. Allow two mixer frames of buffer rounding.
+  grid_covers_buffer = buffered > 0. and abs(buffered - grid.seconds) <= 2. * frame.duration() + 0.001
   # A plain song-to-song seam: no gesture flag on either side (a flag the queue
   # stripped as a loser never reaches here, so any flag present means a gesture
   # owns the fades), no jingle, no stem-blend clip, no bed or pause break
@@ -1317,10 +1332,15 @@ def dj_transition(a, b) =
   chop_dd = if d > 10. then 10. else d end
   a_source =
     if chopping then
-      p = float_of_string(default=0.5, b.metadata["liq_chop_period"])
+      measured = grid_covers_buffer and grid.kind == "chop"
+        and grid.interval >= 0.25 and grid.interval <= 0.75 and grid.beat_before_end > 0.
+      p = if measured then grid.interval else float_of_string(default=0.5, b.metadata["liq_chop_period"]) end
       p = if p <= 0.05 then 0.5 else p end
       dd = chop_dd
-      log("DJ chop: cutting the outgoing track on the beat (p=#{p}s, dd=#{dd}s, d=#{d}s)")
+      # The measured beat is d - beat_before_end seconds into this buffer.
+      # Adding two whole beats keeps the clock nonnegative at every rate.
+      phase_offset = if measured then 2. * p + grid.beat_before_end - d else 0. end
+      log("DJ chop: cutting the outgoing track on the beat (p=#{p}s, dd=#{dd}s, d=#{d}s, grid=#{measured})")
       chop_src = a_source
       def chop_gain() =
         e = source.elapsed(chop_src)
@@ -1331,8 +1351,8 @@ def dj_transition(a, b) =
           elsif e < 0.72 * dd then 0.5 * p
           else 0.25 * p
           end
-        beat = int_of_float(e / pp)
-        ph = e / pp - float_of_int(beat)         # phase within the gate
+        cycles = (e + phase_offset) / pp
+        ph = cycles - float_of_int(int_of_float(cycles))
         t1 = 0.15 * dd
         t2 = 0.72 * dd
         duty =
@@ -1417,15 +1437,16 @@ def dj_transition(a, b) =
   # snap moves the loop's tempo by at most 10 ms a bar; it is a tape loop with
   # no beat phase anyway (below).
   #
-  # Known compromise: the analyzer gives tempo, not beat PHASE, so this is a
-  # tape-loop, not a gridded loop; the ride-out lowpass softens the splice tick.
+  # Verified grid timing puts the buffer start on a downbeat and supplies the
+  # measured bar. The BPM fallback captures a bar-length slice of the tail.
   a_source =
     if looping then
-      bar = float_of_string(default=2.0, a.metadata["liq_loop_bar"])
+      measured = grid_covers_buffer and grid.kind == "loop" and grid.interval >= 1.2 and grid.interval <= 3.4
+      bar = if measured then grid.interval else float_of_string(default=2.0, a.metadata["liq_loop_bar"]) end
       bar = if bar <= 0.2 then 2.0 else bar end
       fd = frame.duration()
       bar = fd * float_of_int(int_of_float(bar / fd + 0.5))
-      log("DJ loop: catching the last bar of the outgoing track (bar=#{bar}s, d=#{d}s)")
+      log("DJ loop: catching a bar of the outgoing track (bar=#{bar}s, d=#{d}s, grid=#{measured})")
       loop_src = a_source
       # Dry gate: unity through the capture pass plus the one frame the combs
       # drop (FRAME RULES above), then the hard cut. Everything after is the

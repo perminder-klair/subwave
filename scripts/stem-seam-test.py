@@ -268,6 +268,10 @@ def mixer(radio_path, work):
         start = radio.index("def dj_transition(a, b) =")
     end = radio.index("# The PRE-cross handle", start)
     with open(os.path.join(work, "transition.liq"), "w") as f:
+        # The live cross looks up stream proofs. Local fixtures leave that map empty.
+        proofs = radio.find("subhttp_grid_proofs = ref([])")
+        if proofs >= 0:
+            f.write(radio[proofs:radio.index("# Per-handoff completion outcomes", proofs)])
         f.write(radio[start:end])
     region = radio[radio.index('music = amplify(override="liq_amplify"'):radio.index("# DJ VOICE")]
     cross = re.search(r'^music = cross\(.*?^\)', region, re.M | re.S)

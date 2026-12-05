@@ -643,9 +643,11 @@ The response says whether it measured a new grid or reused one for the same
 recording. Turning the setting off keeps the saved grids for re-use.
 
 In DJ mode with pair-aware transitions enabled, a saved grid can start a
-plain crossfade on a nearby outgoing downbeat. This applies to tracks streamed
-from the music server. The mixer checks that its download matches the measured
-recording and keeps the usual overlap when the check fails or no downbeat fits.
+plain crossfade on a nearby outgoing downbeat. It can also capture a measured
+bar for an exit loop or align the chop gate to the outgoing beat. This applies
+to tracks streamed from the music server. The mixer checks that its download
+matches the measured recording and uses the usual timing when the check fails
+or the measured timing does not fit.
 
 On the licence: Beat This!'s code and weights are MIT, but upstream says some
 of its training audio is copyrighted

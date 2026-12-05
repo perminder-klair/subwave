@@ -1007,24 +1007,31 @@ export function getCoverArtUrl(id, size = 512) {
   return buildUrl('getCoverArt', { id, size });
 }
 
-export interface GridCrossfade {
-  seconds: number;
+export type GridTransition = {
   source: { sha256: string; bytes: number };
-}
+  seconds: number;
+} & (
+  | { kind: 'cross' }
+  | { kind: 'loop'; barSec: number }
+  | { kind: 'chop'; periodSec: number; beatBeforeEndSec: number }
+);
 
 // Streamable URL for Liquidsoap. The `subhttp:` scheme routes the fetch
 // through curl instead of Liquidsoap's http.get.stream, which returns spurious
 // 522s against a Cloudflare-fronted Navidrome. format=raw streams the original
 // bytes, avoiding a lossy transcode before Liquidsoap's own re-encode.
-export function getStreamUrl(songId, resolveProbeId: string | null = null, gridCrossfade?: GridCrossfade) {
+export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
   // The fragment stays in the mixer. The probe identifies this handoff, and
   // the grid crossfade is conditional on the downloaded recording's digest.
   const fragments: string[] = [];
   if (resolveProbeId) fragments.push(`subwave_probe=${encodeURIComponent(resolveProbeId)}`);
-  if (resolveProbeId && gridCrossfade) {
-    const { seconds, source } = gridCrossfade;
-    fragments.push(`subwave_grid=${source.sha256}:${source.bytes}:${seconds.toFixed(3)}`);
+  if (resolveProbeId && gridTransition) {
+    const { kind, seconds, source } = gridTransition;
+    const fields = [source.sha256, String(source.bytes), seconds.toFixed(3)];
+    if (kind === 'loop') fields.push(kind, gridTransition.barSec.toFixed(3));
+    if (kind === 'chop') fields.push(kind, gridTransition.periodSec.toFixed(6), gridTransition.beatBeforeEndSec.toFixed(3));
+    fragments.push(`subwave_grid=${fields.join(':')}`);
   }
   return `subhttp:${url}${fragments.length ? `#${fragments.join('&')}` : ''}`;
 }
@@ -1212,7 +1219,7 @@ export function getPlayableUri(song, resolveProbeId: string | null = null) {
 export function escAnnotate(s) {
   return String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
-export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null; gridCrossfade?: GridCrossfade } = {}) {
+export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null; gridTransition?: GridTransition } = {}) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
@@ -1232,8 +1239,8 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   // configured crossfade) or a washout's 12s canvas outlives its transition.
   const crossSec = song.crossSec ?? settings.get()?.crossfadeDuration ?? null;
   if (crossSec != null) fields.push(`liq_cross_duration="${escAnnotate(crossSec)}"`);
-  const gridCrossfade = opts.localPath === null && opts.resolveProbeId ? opts.gridCrossfade : undefined;
-  if (gridCrossfade) fields.push(`subwave_grid_probe="${escAnnotate(opts.resolveProbeId)}"`);
+  const gridTransition = opts.localPath === null && opts.resolveProbeId ? opts.gridTransition : undefined;
+  if (gridTransition) fields.push(`subwave_grid_probe="${escAnnotate(opts.resolveProbeId)}"`);
   // The outgoing side of a stem-blend clip seam: how far its cue-out sits past
   // the clip's start (broadcast/stem-seam.ts). radio.liq buffers past it and
   // aligns the clip on it; an older mixer ignores the key.
@@ -1291,7 +1298,7 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   // the choice is made here from the cached proof (the coast).
   const target = opts.localPath === undefined
     ? getPlayableUri(song, opts.resolveProbeId ?? null)
-    : opts.localPath || getStreamUrl(song.id, opts.resolveProbeId ?? null, gridCrossfade);
+    : opts.localPath || getStreamUrl(song.id, opts.resolveProbeId ?? null, gridTransition);
   return `annotate:${fields.join(',')}:${target}`;
 }
 

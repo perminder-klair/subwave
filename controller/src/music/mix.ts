@@ -310,16 +310,33 @@ export function crossSecondsFor(
   return Math.round(secs * 10) / 10;
 }
 
-// Move only the fade start, later and by at most half a second or one beat.
-// The end and both cue points stay where the existing policy put them.
-export function downbeatCrossSeconds(
-  grid: { durationMs: number; beatsMs: readonly number[]; downbeatsMs: readonly number[] },
-  opts: { crossSec: number; cueInSec?: number; cueOutSec?: number; nextIntroMs: number | null; maxSec: number | null },
-): number | null {
+interface GridTimes {
+  durationMs: number;
+  beatsMs: readonly number[];
+  downbeatsMs: readonly number[];
+}
+
+interface GridWindow {
+  crossSec: number;
+  cueInSec?: number;
+  cueOutSec?: number;
+}
+
+function gridWindow(grid: GridTimes, opts: GridWindow) {
   const endMs = opts.cueOutSec == null ? grid.durationMs : Math.round(opts.cueOutSec * 1000);
-  const targetMs = endMs - Math.round(opts.crossSec * 1000);
+  const startMs = endMs - Math.round(opts.crossSec * 1000);
   const cueInMs = Math.round((opts.cueInSec ?? 0) * 1000);
-  if (endMs > grid.durationMs || targetMs < cueInMs) return null;
+  return endMs <= grid.durationMs && startMs >= cueInMs ? { endMs, startMs, cueInMs } : null;
+}
+
+// Move the fade start later by at most half a second or one beat.
+export function downbeatCrossSeconds(
+  grid: GridTimes,
+  opts: GridWindow & { nextIntroMs: number | null; maxSec: number | null },
+): number | null {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs: targetMs, cueInMs } = window;
   const downbeat = grid.downbeatsMs.find(ms => ms >= targetMs);
   if (downbeat == null || downbeat === targetMs || downbeat - targetMs > 500) return null;
   const crossSec = (endMs - downbeat) / 1000;
@@ -337,6 +354,41 @@ export function downbeatCrossSeconds(
   if (shortest < 240 || Math.max(...intervals) > Math.min(1500, shortest * 1.35)
     || downbeat - targetMs > shortest) return null;
   return crossSec;
+}
+
+export function gridLoopTiming(grid: GridTimes, opts: GridWindow & { maxSec: number | null }) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs } = window;
+  const i = grid.downbeatsMs.findIndex(ms => ms >= startMs);
+  if (i < 0 || i + 1 >= grid.downbeatsMs.length) return null;
+  const first = grid.downbeatsMs[i];
+  const next = grid.downbeatsMs[i + 1];
+  const barMs = next - first;
+  const seconds = (endMs - first) / 1000;
+  const maxSec = opts.maxSec ?? CROSS_MAX_SECONDS;
+  if (barMs < 1200 || barMs > 3400 || first - startMs > barMs || seconds < Math.min(8, maxSec)
+    || seconds > maxSec || endMs - first < 2 * barMs) return null;
+  const beats = grid.beatsMs.filter(ms => ms >= first && ms <= next);
+  const intervals = beats.slice(1).map((ms, j) => ms - beats[j]);
+  const shortest = Math.min(...intervals);
+  if (intervals.length < 3 || shortest < 240 || Math.max(...intervals) > shortest * 1.35) return null;
+  return { seconds, barSec: barMs / 1000 };
+}
+
+export function gridChopTiming(grid: GridTimes, opts: GridWindow) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs } = window;
+  const gateEndMs = Math.min(startMs + 10000, endMs);
+  const beats = grid.beatsMs.filter(ms => ms >= startMs && ms <= gateEndMs);
+  if (beats.length < 5) return null;
+  const first = beats[0];
+  const last = beats[beats.length - 1];
+  const periodMs = (last - first) / (beats.length - 1);
+  if (periodMs < 250 || periodMs > 750 || first - startMs > periodMs || gateEndMs - last > periodMs
+    || beats.some((ms, i) => Math.abs(ms - first - i * periodMs) > 45)) return null;
+  return { seconds: opts.crossSec, periodSec: periodMs / 1000, beatBeforeEndSec: (endMs - first) / 1000 };
 }
 
 // Exit canvas sized by a track's OWN measured ending, so unlike the pair-sized
