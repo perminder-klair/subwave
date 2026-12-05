@@ -56,6 +56,17 @@ const nextConfig = {
   // otherwise infer it as the workspace root — destabilising module resolution and
   // crashing the dev server when it loads tailwind.config.js through the ESM loader.
   outputFileTracingRoot: __dirname,
+  // tui (the TTY skin's console face, skins/tty/term/tuiScreen.ts) is a
+  // terminal library, and its one entry imports `node:fs` for raw-mode
+  // terminal writes that the browser never reaches: the skin composes its
+  // screens headless. Turbopack would refuse the import in a client bundle,
+  // so the browser alone gets an empty stand-in (lib/shims/empty-node-fs.ts);
+  // the server resolves the real module.
+  turbopack: {
+    resolveAlias: {
+      'node:fs': { browser: './lib/shims/empty-node-fs.ts' },
+    },
+  },
   // Verifying the onboarding wizard needs a SECOND `next dev` running
   // concurrently against a second controller (needsSetup is only ever true
   // there — see web/scripts/verify-forms.py's `onboarding` check), from this
