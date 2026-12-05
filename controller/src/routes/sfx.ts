@@ -5,6 +5,7 @@ import * as sfx from '../broadcast/sfx.js';
 import { isConfigured } from '../audio/sfx-gen.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
@@ -80,6 +81,7 @@ router.post('/sfx/:name/play', requireAdmin, operatorOnAir, async (req, res) => 
       return res.status(404).json({ error: `unknown sound effect: ${req.params.name}${names ? `. Available: ${names}` : ''}` });
     }
     await queue.playSfx(req.params.name);
+    recordOperatorPress({ action: 'sfx', name: req.params.name });
     res.json({ ok: true, name: req.params.name });
   } catch (err) {
     res.status(500).json({ error: err.message });

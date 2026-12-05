@@ -4,6 +4,7 @@ import express from 'express';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
@@ -95,6 +96,7 @@ router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, 
         : 'too many jingles are already queued and haven\'t aired yet';
       return res.status(409).json({ error: msg, reason: result.reason });
     }
+    recordOperatorPress({ action: 'jingle' });
     res.json({ ok: true, filename: req.params.filename });
   } catch (err) {
     res.status(500).json({ error: err.message });

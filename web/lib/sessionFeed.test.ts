@@ -7,11 +7,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   isCarriedTurn,
+  isOperatorTurn,
   isShowBoundary,
+  isVoiceTurn,
   selectThinkingTurn,
   showBoundaryLabel,
+  splitAudibleTurns,
   turnClass,
 } from './sessionFeed';
+import { boothLines } from '../components/skins/shared';
 import type { SessionTurn } from './types';
 
 const boundary: SessionTurn = {
@@ -71,4 +75,22 @@ test('the thinking line never falls back to the outgoing show', () => {
 
   const live: SessionTurn = { t: '2026-10-07T20:01:00.000Z', role: 'segment', kind: 'link', text: 'Welcome in.' };
   assert.equal(selectThinkingTurn([...feed, live], 'tr_1'), live);
+});
+
+test('an operator press is a quiet system line, never the host speaking', () => {
+  const skip: SessionTurn = {
+    t: '2026-12-02T22:35:08.000Z', role: 'event', kind: 'operator',
+    text: 'Skipped by the operator: "Dhan Dhan Kalgidhar Diyan Gallan" by Bhai Harjinder Singh',
+    meta: { action: 'skip', airedAt: '2026-12-02T22:35:08.000Z' },
+  };
+  assert.equal(isOperatorTurn(skip), true);
+  assert.equal(turnClass(skip), 'system');
+  assert.equal(isVoiceTurn(skip), false);
+  assert.equal(selectThinkingTurn([skip]), null, 'never the DJ\'s thinking line');
+  assert.deepEqual(boothLines([skip], 10).map(l => [l.kind, l.text]), [['system', skip.text]]);
+  // Held like a spoken line until the listener's buffer reaches the cut.
+  const at = Date.parse('2026-12-02T22:35:08.000Z');
+  assert.equal(splitAudibleTurns([skip], 22_000, at + 1_000).visible.length, 0);
+  assert.equal(splitAudibleTurns([skip], 22_000, at + 22_000).visible.length, 1);
+  assert.equal(isOperatorTurn(boundary), false);
 });

@@ -128,7 +128,9 @@ test('a RAW /dj/say airs and is logged, but no prompt reads it back', async () =
   const res = await say({ text: EMERGENCY, mode: 'raw' });
   assert.equal(res.spoken, EMERGENCY, 'raw is spoken verbatim');
 
-  const turn = session.getSession()!.messages.at(-1)!;
+  // The spoken line; the press's own operator line sits beside it
+  // (operator-lines.test.ts), so it need not be the newest turn.
+  const turn = [...session.getSession()!.messages].reverse().find(m => m.role === 'segment')!;
   assert.equal(turn.role, 'segment');
   assert.equal(turn.text, EMERGENCY);
   assert.equal(turn.meta.verbatim, true);

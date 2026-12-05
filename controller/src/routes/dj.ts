@@ -5,6 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
 import { zipUpload } from '../middleware/upload.js';
@@ -63,6 +64,9 @@ import {
   type QueueBlockBody,
   type SkipBody,
   type SkipRefusalReason,
+  DJ_SEGMENT_TYPES,
+  isDjSegmentType,
+  type DjSegmentType,
 } from '../schemas/dj.js';
 import { SKIP_REFUSAL_MESSAGES } from '../broadcast/skip-policy.js';
 
@@ -738,7 +742,10 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
         recentOpeners: queue.getRecentOpeners(),
       });
     }
-    const outcome = await queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {});
+    // The booth line for this press is written when the line airs, beside it
+    // (operator-lines.ts); a line that never airs writes none.
+    const outcome = await withOperatorPress({ action: 'say' }, () =>
+      queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {}));
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
     if (outcome.reason === 'stand-in') {
@@ -757,8 +764,9 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   }
 });
 
-// Fire a voice segment on demand.
-const SEGMENTS = {
+// Fire a voice segment on demand. Keyed on the one list (schemas/dj.ts
+// DJ_SEGMENT_TYPES), so a type there without a runner does not compile.
+const SEGMENTS: Record<DjSegmentType, () => Promise<string | null>> = {
   'station-id': runStationId,
   hourly: runHourlyCheck,
   link: runLink,
@@ -773,15 +781,18 @@ const SEGMENTS = {
 
 router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
   const type = req.body?.type;
-  const run = SEGMENTS[type];
-  if (!run) {
-    return res.status(400).json({ error: `type must be one of: ${Object.keys(SEGMENTS).join(', ')}` });
+  // The list, never a property lookup: `SEGMENTS[type]` also answered an
+  // inherited name ("constructor") with a function that was not a runner.
+  if (!isDjSegmentType(type)) {
+    return res.status(400).json({ error: `type must be one of: ${DJ_SEGMENT_TYPES.join(', ')}` });
   }
+  const run = SEGMENTS[type];
   try {
     // null: the queue refused the line. An error, not a success in the words of
     // a line that never aired: the dash toast prints `spoken` as "on air", and
     // the booth log already says why.
-    const spoken = await run();
+    // Its booth line is written when the line airs (operator-lines.ts).
+    const spoken = await withOperatorPress({ action: 'segment', type }, () => run());
     if (spoken === null) return res.status(502).json({ error: 'nothing aired, see the booth log' });
     res.json({ ok: true, type, spoken });
   } catch (err) {
@@ -799,7 +810,10 @@ router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.
-    const run = await runCapability(name, await getFullContext());
+    // Its booth line is written when the line airs (operator-lines.ts); a run
+    // with nothing to say writes none. Never the skill's name: skills stay off
+    // the public reads.
+    const run = await withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext()));
     res.json({
       ok: true,
       name,
@@ -896,6 +910,8 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
   ) => {
     const error = SKIP_REFUSAL_MESSAGES[refusal.reason];
     queue.log('scheduler', `operator skip refused — ${error}`, { reason: refusal.reason, expectId });
+    // The operator meant to end a track and it played on: say so.
+    recordOperatorPress({ action: 'skip-refused', reason: refusal.reason });
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
@@ -908,7 +924,10 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal, prep);
     }
+    // The track the skip ends, read before it does.
+    const skipped = queue.current?.track ?? null;
     await skipTrack();
+    recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);
     } else {

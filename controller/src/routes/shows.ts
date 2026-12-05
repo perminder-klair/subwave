@@ -6,6 +6,7 @@ import express from 'express';
 import * as settings from '../settings.js';
 import { updateEndingSteer } from '../broadcast/takeover-steer.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { validateBody, validateBodyAsync } from '../middleware/validate.js';
 import {
@@ -285,6 +286,9 @@ router.post('/schedule/override', requireAdmin, operatorOnAir, validateBody(sche
         ? `[takeover] "${show.name}" pinned for ${windowMinutes} min${reason} via admin UI`
         : `[takeover] Default programming selected for ${windowMinutes} min${reason} via admin UI`,
     );
+    // Before the roll: the line is carried into the takeover's session with
+    // the host's last lines, ahead of its show-boundary rule (booth-carry.ts).
+    recordOperatorPress({ action: 'takeover-start', show: show?.name ?? null });
     void rollSessionNow({ manual: true, reason: 'takeover started' });
     res.json({ override });
   } catch (err: any) {
@@ -302,6 +306,7 @@ router.delete('/schedule/override', requireAdmin, operatorOnAir, async (req, res
     await settings.update({ scheduleOverride: null });
     if (existing) {
       queue.log('scheduler', '[takeover] cancelled via admin UI — back to the weekly schedule');
+      recordOperatorPress({ action: 'takeover-end' });
       void rollSessionNow({ manual: true, reason: 'takeover cancelled' });
     }
     res.json({ override: null });
