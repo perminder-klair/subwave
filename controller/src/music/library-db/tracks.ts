@@ -31,6 +31,20 @@ export function getTrack(id: string): TrackRecord | null {
   return row ? rowToTrack(row) : null;
 }
 
+// A page of tracks by id, in the order asked (IN () answers in storage order).
+// For the Library's album and artist pages: a few hundred wide rows at most,
+// the same bound the browse page reads (#1937). Ids the mirror lacks are left out.
+export function getTracksByIds(ids: readonly string[]): TrackRecord[] {
+  const d = requireDb();
+  const byId = new Map<string, TrackRow>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const row of d.prepare(`SELECT * FROM tracks WHERE id IN (${part.map(() => '?').join(', ')})`)
+      .all(...part) as TrackRow[]) byId.set(row.id, row);
+  }
+  return ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined).map(rowToTrack);
+}
+
 // The raw whole-file loudness curve (loudness_curve_json), or null. Read on
 // its own so rowToTrack never carries it: a DJ set's runs to ~120 KB.
 export function getLoudnessCurveJson(id: string): string | null {
@@ -38,6 +52,15 @@ export function getLoudnessCurveJson(id: string): string | null {
     .prepare(`SELECT loudness_curve_json FROM tracks WHERE id = ?`)
     .get(id) as { loudness_curve_json: string | null } | undefined;
   return row?.loudness_curve_json ?? null;
+}
+
+// What the Library's peaks read needs of one row (music/track-peaks.ts): the
+// raw curve and the decoded length beside it. null = no such row.
+export function trackPeaksSource(id: string): { curveJson: string | null; decodedDurationMs: number | null } | null {
+  const row = requireDb()
+    .prepare(`SELECT loudness_curve_json, decoded_duration_ms FROM tracks WHERE id = ?`)
+    .get(id) as { loudness_curve_json: string | null; decoded_duration_ms: number | null } | undefined;
+  return row ? { curveJson: row.loudness_curve_json, decodedDurationMs: row.decoded_duration_ms } : null;
 }
 
 // Whether a row exists for this id, without reading the row itself.

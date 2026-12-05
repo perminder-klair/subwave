@@ -1756,6 +1756,8 @@ export async function runTrackEvent(queue, ctx, { wantLink, showAt = null, pickA
         if (health.modelFailed) breakerFailure(queue);
         else breakerSuccess();
         if (queued) return;
+        // Withdrawn because the station left Auto (enqueuePick), not a collision.
+        if (queue.stationHoldsPicks?.()) return;
         // The route produced a valid pick but it was already queued/on-air, so
         // push() dropped it. The model itself is healthy — don't trip the
         // breaker; fall through to the pool for a fresh pick (auto.m3u backstops
@@ -1779,6 +1781,9 @@ export async function runTrackEvent(queue, ctx, { wantLink, showAt = null, pickA
         }
       }
     }
+    // The station left Auto during the model call: its pick would be withdrawn
+    // as it landed, so the pool call is not spent on it.
+    if (queue.stationHoldsPicks?.()) return;
     await pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint);
   });
 }

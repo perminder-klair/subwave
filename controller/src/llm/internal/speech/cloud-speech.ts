@@ -1,6 +1,8 @@
 // Cloud TTS engine (OpenAI, ElevenLabs, Fish Audio), sitting behind tts.js as
 // the `cloud` engine. tts.js still owns the dispatch + fallback.
 
+// Side effect: silences the AI SDK's console copy of call warnings (we log them).
+import '../telemetry/sdk-warnings.js';
 import { generateSpeech } from 'ai';
 import { resolvePersonaVoiceSlot } from '../../../audio/persona-engine.js';
 import type { FetchFunction } from '@ai-sdk/provider-utils';

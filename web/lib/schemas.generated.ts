@@ -298,6 +298,28 @@ export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-a
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
+ * The scripted segments `POST /dj/segment` fires on demand, defined once.
+ * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
+ * enum, and all three are typed from this list, so a type added here without
+ * one of them does not compile (#2485).
+ */
+export const DJ_SEGMENT_TYPES = [
+  'station-id',
+  'hourly',
+  'link',
+  'banter',
+  'programme-intro',
+  'programme-feature',
+  'programme-outro',
+] as const;
+export type DjSegmentType = (typeof DJ_SEGMENT_TYPES)[number];
+
+export function isDjSegmentType(value: unknown): value is DjSegmentType {
+  return typeof value === 'string' && (DJ_SEGMENT_TYPES as readonly string[]).includes(value);
+}
+
+/**
  * Body for `POST /dj/skip`.
  *
  * `expectId` is the on-air track's `subsonic_id` as the caller saw it on
@@ -4057,6 +4079,25 @@ export const handoverPatchSchema = settingsBlockOf({
   offsetMinutes: handoverOffsetMinutesSchema,
 });
 
+// Auto-return (S19, getsubwave/desktop#20): how long a station in Manual (or
+// Assist, which runs as Manual) may sit with no DJ track queued before it goes
+// back to Auto by itself. The clock and its rules are broadcast/auto-return-
+// policy.ts. The floor is 1, never 0: an operator may change the time but may
+// never turn the return off (decided 2026-12-02), so there is no "off" value
+// for this schema to accept. Two hours is the ceiling, long enough for a DJ who
+// steps away mid-set and short enough that a forgotten desk still comes back.
+export const AUTO_RETURN_MINUTES_BOUNDS: SettingsNumericBound = { min: 1, max: 120 };
+export const AUTO_RETURN_MINUTES_DEFAULT = 10;
+
+export const autoReturnMinutesSchema = settingsIntLike(
+  AUTO_RETURN_MINUTES_BOUNDS,
+  `autoReturn.minutes must be int in [${AUTO_RETURN_MINUTES_BOUNDS.min}, ${AUTO_RETURN_MINUTES_BOUNDS.max}]`,
+);
+
+export const autoReturnPatchSchema = settingsBlockOf({
+  minutes: autoReturnMinutesSchema,
+});
+
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
 // rather than six flat keys beside pairDrain/stemBlends: those two are drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
@@ -6415,6 +6456,85 @@ export function skillFieldsFrom(kind: string, parsed: SkillFileParsed) {
   };
 }
 
+// ─── from controller/src/schemas/station-mode.ts ─────────────────────────
+
+// The station mode (subwave-pro#25): who drives the air. `auto` is the station
+// as it always was: the AI picks, links and talks on its schedule. `manual`
+// means the AI does nothing on air by itself; the operator picks every track
+// and triggers every word, and manual presses stay exempt from every automatic
+// gate. `assist` is accepted and stored, but runs as `manual` until Assist
+// exists (subwave-pro#103), and every read says so through `runsAs`.
+//
+// The decision itself (broadcast/station-mode.ts) and why the mode is its own
+// state file rather than a settings field are in docs/internals/broadcast.md.
+//
+// Zod only: this file is mirrored into the admin bundle.
+
+export const STATION_MODES = ['auto', 'assist', 'manual'] as const;
+export type StationMode = (typeof STATION_MODES)[number];
+
+/** What the station does on air while in a mode: Assist answers as Manual. */
+export const STATION_MODE_RUNS_AS = ['auto', 'manual'] as const;
+
+/** Why the mode last changed: `operator` (a switch by hand), `auto-return`
+ *  (S19, the station went back to Auto after its queue sat empty in Manual) and
+ *  `schedule` (S12), reserved so a console can name it. */
+export const STATION_MODE_REASONS = ['operator', 'auto-return', 'schedule'] as const;
+export type StationModeReason = (typeof STATION_MODE_REASONS)[number];
+
+/** The surface an operator change came from: the web admin (it sends
+ *  X-Subwave-Console) or any other API client. */
+export const STATION_MODE_VIA = ['web-admin', 'api'] as const;
+export type StationModeVia = (typeof STATION_MODE_VIA)[number];
+
+/** POST /dj/mode. */
+export const stationModeBodySchema = z.object({
+  mode: z.enum(STATION_MODES, { error: 'must be auto, assist or manual' }),
+});
+export type StationModeBody = z.infer<typeof stationModeBodySchema>;
+
+/** Auto-return (S19, broadcast/auto-return-policy.ts). `minutes` is always
+ *  there, so a console can state the rule before a switch out of Auto. `at` is
+ *  the ISO instant the station goes back to Auto, present only while the clock
+ *  runs: the mode runs as Manual and no DJ track is queued or on air, so from
+ *  the moment the DJ's last track ends. A console counts
+ *  down from it and keeps no timer of its own. Station time, not shifted by the
+ *  listener buffer. */
+export const stationModeAutoReturnSchema = z.object({
+  minutes: z.number().int(),
+  at: z.string().optional(),
+});
+export type StationModeAutoReturn = z.infer<typeof stationModeAutoReturnSchema>;
+
+/** The mode as GET/POST /dj/mode report it, to an operator, with the
+ *  auto-return clock, which only this admin read carries. `changedAt`,
+ *  `reason` and `via` are absent on a station whose mode was never set, which
+ *  runs in Auto as it always did. */
+export const stationModeViewSchema = z.object({
+  mode: z.enum(STATION_MODES),
+  runsAs: z.enum(STATION_MODE_RUNS_AS),
+  /** False until the station has Assist; `assist` runs as Manual meanwhile. */
+  assistAvailable: z.boolean(),
+  changedAt: z.string().optional(),
+  reason: z.enum(STATION_MODE_REASONS).optional(),
+  via: z.enum(STATION_MODE_VIA).optional(),
+  autoReturn: stationModeAutoReturnSchema,
+});
+export type StationModeView = z.infer<typeof stationModeViewSchema>;
+
+/** The mode as the public GET /state reports it: what the station is doing,
+ *  without the change record. When, why and from which surface it last changed
+ *  is operator activity, and stays on the admin read. So does the auto-return
+ *  clock (S19): its deadline moves with every operator press, so it would
+ *  publish when the operator last pressed something, and its minutes are a
+ *  behaviour dial. */
+export const stationModePublicSchema = stationModeViewSchema.pick({
+  mode: true,
+  runsAs: true,
+  assistAvailable: true,
+});
+export type StationModePublic = z.infer<typeof stationModePublicSchema>;
+
 // ─── from controller/src/schemas/station.ts ──────────────────────────────
 
 // Shared station-profile schema — the single source of truth for the multi-
@@ -6657,6 +6777,11 @@ export function quotedSteer(text: string | null | undefined): string {
 //
 // Codes are STORED, so they are append-only: renaming one orphans every row
 // already written under it. Retire a code by leaving it here unused.
+//
+// Also the admin seam read's shape (GET /dj/seam), below the labels: it lives
+// here because a mirrored schema module may import nothing but zod, and its drop
+// reasons are this file's.
+
 export const MIX_DROP_REASONS = [
   'dj-mode-off',     // the on-air persona left DJ mode between pick and drain
   'switched-off',    // the operator switched this effect off (transitions.effects)
@@ -6688,6 +6813,150 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'pause-talk': 'Pause-and-talk break',
   'jingle-seam': 'Jingle in between',
 };
+
+// ---------------------------------------------------------------------------
+// The admin seam read (GET /dj/seam): what the controller ARMED for each seam,
+// read from the queue's memory, for a console that draws the station mixing
+// each join. Admin only, never part of a public allowlist.
+//
+// It is the controller's view, never a mixer measurement: a mixer older than
+// the controller can still differ. `seamIn.source` says which record a label
+// is: `armed` for a seam still to come (queue/pure.ts nextTransitionLabel),
+// `recorded` for the seam into the track on air (seamRecordAtPlay, the same
+// value written to plays.transition_* when it started). Labels and drop
+// reasons are the controller's own; a client never works out precedence.
+//
+// Times are epoch ms on the station clock (live edge: listeners hear them
+// stream.bufferSeconds later). Lengths are seconds. A value the controller has
+// not measured or stamped is ABSENT, never zero.
+
+// Restated from schemas/settings.ts TRANSITION_EFFECTS (a mirrored module
+// imports nothing but zod). Pinned equal by seam-read.test.ts.
+export const SEAM_EFFECTS = ['sweep', 'washout', 'blend', 'dissolve', 'chop', 'loop'] as const;
+
+const seamEffectSchema = z.enum(SEAM_EFFECTS);
+
+export const seamDropSchema = z.object({
+  effect: seamEffectSchema,
+  reason: z.enum(MIX_DROP_REASONS),
+  /** MIX_DROP_REASON_LABELS[reason]. */
+  label: z.string(),
+  /** The length-cap washout the controller armed itself (washoutAuto). */
+  auto: z.literal(true).optional(),
+});
+
+export const seamInSchema = z.object({
+  /** "Washout + Sweep", "Stem blend", "After jingle"…; null when the
+   *  controller has no label (an unsent pick, or no song before it). */
+  label: z.string().nullable(),
+  source: z.enum(['armed', 'recorded']),
+});
+
+export const seamItemSchema = z.object({
+  id: z.string().nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  bpm: z.number().optional(),
+  musicalKey: z.string().optional(),
+  gainDb: z.number().optional(),
+  /** The playable span, after both cues: the queue's own duration ladder. */
+  durationSec: z.number().optional(),
+  /** Handed over to the mixer. Never "playable": resolution is the probe's. */
+  sent: z.boolean(),
+  /** The six gestures as armed on this track: entry gestures (sweep, blend,
+   *  dissolve, chop) for the seam into it, exit gestures (washout, loop) for
+   *  the seam out of it. Null until sent: before its drain a flag is the
+   *  picker's proposal, which vetoes may strip and drain policy may add to. */
+  armed: z.record(seamEffectSchema, z.boolean()).nullable(),
+  washoutAuto: z.literal(true).optional(),
+  /** The washout's delay tap (mix.washoutDelayFor). */
+  washoutDelaySec: z.number().optional(),
+  /** The chop gate's period (mix.chopPeriodFor). */
+  chopPeriodSec: z.number().optional(),
+  /** One bar of this track's tempo, for its exit loop (mix.loopBarFor). */
+  loopBarSec: z.number().optional(),
+  /** This track's own exit cross; absent means the mixer's crossfade. */
+  crossSec: z.number().optional(),
+  /** Cued out at a show change: its exit is a plain fade, every gesture down. */
+  showFade: z.literal(true).optional(),
+  /** The seam INTO this track is a pre-rendered stem blend. */
+  stemSeam: z.literal(true).optional(),
+  /** A rendered stem clip airs right after this track. */
+  stemBlend: z.literal(true).optional(),
+  /** The DJ's ask on this pick before any strip (plays.transition_ask). */
+  transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
+  /** Who asked. Only the AI DJ's picks carry an ask today. */
+  askedBy: z.literal('dj').optional(),
+  mixDrops: z.array(seamDropSchema),
+  /** A bed was pushed ahead of this track; its link airs over the bed. */
+  bedded: z.literal(true).optional(),
+  bedEntrySec: z.number().optional(),
+  bedDelaySec: z.number().optional(),
+  pauseDelaySec: z.number().optional(),
+  cueInSec: z.number().optional(),
+  cueOutSec: z.number().optional(),
+  /** The seam into this track. */
+  seamIn: seamInSchema,
+});
+
+export const seamMarkersSchema = z.object({
+  /** jingle-playing.json. `placement: 'over'` is an ID over the music, not a
+   *  jingle between two songs. */
+  jingle: z.object({
+    startedAt: z.number(),
+    filename: z.string().optional(),
+    durationSec: z.number().optional(),
+    /** How long it waited behind a jingle fed just before it. */
+    queuedSec: z.number().optional(),
+    placement: z.enum(['between', 'over']),
+  }).optional(),
+  /** bed-playing.json. */
+  bed: z.object({ startedAt: z.number(), filename: z.string().optional() }).optional(),
+  /** voice-playing.json: the latest spoken clip. */
+  voice: z.object({
+    startedAt: z.number(),
+    voiceId: z.string(),
+    channel: z.enum(['say', 'intro']).optional(),
+    filename: z.string().optional(),
+  }).optional(),
+  /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
+  pauseTalk: z.object({
+    startedAt: z.number(),
+    pauseId: z.string().optional(),
+    filename: z.string().optional(),
+  }).optional(),
+});
+
+export const seamReadSchema = z.object({
+  /** When the controller answered. */
+  asOf: z.number(),
+  /** What `upcoming[].airsAt` (and /state's) means: 'fade-start' is the
+   *  instant the item's fade in begins, the same instant later stamped as its
+   *  startedAt, with each seam's overlap already taken off. Absent on a
+   *  station from before that, whose airsAt is the previous item's end. */
+  airsAtIs: z.literal('fade-start').optional(),
+  /** The saved station crossfade, for a seam with no crossSec of its own. The
+   *  mixer reads it at startup, so a change since needs /restart-mixer. */
+  crossfadeSec: z.number().optional(),
+  /** Gestures the operator switched off (transitions.effects). */
+  switchedOff: z.array(seamEffectSchema),
+  current: seamItemSchema.extend({
+    /** Air start, shifted past idle pauses as /state's is. */
+    startedAt: z.number().optional(),
+  }).nullable(),
+  upcoming: z.array(seamItemSchema.extend({
+    /** The forecast fade-start (see airsAtIs), the same clock as /state's. */
+    airsAt: z.number().optional(),
+  })),
+  /** The latest start stamp of each marker, on the mixer's clock. A marker
+   *  file is never deleted, so a stamp can be old: compare it with asOf. */
+  markers: seamMarkersSchema,
+});
+
+export type SeamDrop = z.infer<typeof seamDropSchema>;
+export type SeamItem = z.infer<typeof seamItemSchema>;
+export type SeamMarkers = z.infer<typeof seamMarkersSchema>;
+export type SeamRead = z.infer<typeof seamReadSchema>;
 
 // ─── from controller/src/schemas/webhook.ts ──────────────────────────────
 

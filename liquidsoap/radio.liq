@@ -1014,9 +1014,18 @@ def dj_transition(a, b) =
       # early makeup (x1.12) and ~-11.6 dB under the late one (x0.88).
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_source))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_source),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks (see the dissolve block): one muxer, for a_source's
+      # metadata and track marks, instead of three source-level amplify
+      # muxers around the add, which walked the faded track 8 times a frame
+      # (live 2.4.6 mixer, every seam a sweep, the ducks on tracks too: 12.7%
+      # of a core, now 7.9%). Same operators and summation order,
+      # bit-identical render. The old add relayed a_source's metadata twice
+      # (once per branch); this relays it once.
+      sweep_in = source.tracks(a_source)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else
       a_source
     end
@@ -1119,10 +1128,17 @@ def dj_transition(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=wd, feedback=wash_fb, a_source)
+      # Built on tracks (see the dissolve block): one metadata-free source for
+      # filter.rc, one muxer at the end for a_source's metadata and track marks.
+      # The source-level comb and makeup walked the faded track 4 times a
+      # frame, now 2 (live 2.4.6 mixer, every seam a washout, the ducks on
+      # tracks too: 10.1% of a core, now 6.8%). Same operators,
+      # bit-identical render, same metadata (one copy of a_source's).
+      wash_in = source.tracks(a_source)
+      washed = source({audio = track.audio.comb(delay=wd, feedback=wash_fb, wash_in.audio)})
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else
       a_source
     end
@@ -1215,17 +1231,32 @@ def dj_transition(a, b) =
       # to two combs buys ~15%. A host that still cannot afford the dissolve
       # turns it off (`transitions.effects.dissolve`) rather than thinning it.
       # scripts/fx-render-test.sh mirrors this shape; keep them in lockstep.
-      washed = add(normalize=false,
-        [comb(delay=0.089, feedback=diss_fb, a_source),
-         comb(delay=0.113, feedback=diss_fb, a_source),
-         comb(delay=0.151, feedback=diss_fb, a_source),
-         comb(delay=0.181, feedback=diss_fb, a_source),
-         amplify(override=null, -4., a_source)])
-      washed = amplify(override=null, 0.7, washed)
+      #
+      # BUILT ON TRACKS, not sources (same DSP, bit-identical render). Every
+      # source asks its own `remaining` once per frame, and that call walks
+      # its whole subgraph, uncached. A source-level `amplify`/`comb` is a
+      # muxer over the effect AND its input (for the metadata), so each one
+      # walks its input twice: the source-level wash reached the fading
+      # track 82 times per walk, and every operator above the cross walks it
+      # again (live 2.4.6 mixer, every seam a dissolve: 23.9% of a core,
+      # against 7.7% for a plain seam). As tracks, with one muxer
+      # (no metadata, no track marks) for filter.rc, it is 12. The wash
+      # carries no metadata now; it only ever duplicated the dry side's.
+      # With the ducks on tracks too, an all-dissolve mixer now costs 8.1%.
+      a_audio = source.tracks(a_source).audio
+      taps = track.audio.add(normalize=false,
+        [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.113, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.151, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.181, feedback=diss_fb, a_audio),
+         track.audio.amplify(override=null, -4., a_audio)])
+      taps = track.audio.amplify(override=null, 0.7, taps)
+      washed = source({audio = taps})
       washed = filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet,
                  filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet, washed))
+      wash = track.audio.amplify(override=null, diss_gain, source.tracks(washed).audio)
       # Dry (faded) + wash: the track walks out through its own ambience.
-      add(normalize=false, [a_source, amplify(override=null, diss_gain, washed)])
+      add(normalize=false, [a_source, source({audio = wash})])
     else
       a_source
     end
@@ -1399,19 +1430,29 @@ def dj_transition(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_source)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks (see the dissolve block): the gate and the cascade as
+      # track operators, one metadata-free source for filter.rc and one muxer
+      # at the end for a_source's metadata and track marks. As nested
+      # source-level operators each stage doubled the per-frame walk: the
+      # outgoing track was walked 32 times at bar 2.0, d 10, now 2 (live 2.4.6
+      # mixer, every seam a loop, the ducks on tracks too: 12.9% of a core, now
+      # 6.3%, a plain seam's cost). Same operators, bit-identical
+      # render, same metadata (one copy of a_source's, as before).
+      loop_in = source.tracks(a_source)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
       # feedback=0.0 emits each delayed copy at 0 dB, and because the dry gate
       # keeps exactly one bar and the delays double, the copies occupy
       # non-overlapping bar slots at unity. NEVER apply global makeup to the
       # cascade: it doubles the direct capture pass before any delayed copy
       # exists, recreating the ~+6 dB transition-entry jump.
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else
       a_source
     end
@@ -2188,7 +2229,8 @@ intro = mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override
 #   * the stdlib builds smooth_add as
 #       add(normalize=false, [normal, fallback(track_sensitive=false, [special, blank()])])
 #     whose inner fallback falls through to `blank()`, so the special leg is
-#     always ready regardless of `normal`.
+#     always ready regardless of `normal`. smooth_add_track (DUCKING below)
+#     builds the same add on tracks.
 # Measured: -91.0 dB with the fallback below the ducking, -3.0 dB with it here.
 # Do not add a second guard further down "for safety".
 #
@@ -2269,18 +2311,106 @@ music_bus =
 #
 # Both depths come from liquidsoap_duck_*.txt, read once at startup above, so a
 # change needs a mixer restart.
-ducked = smooth_add(
+#
+# BUILT ON TRACKS (savonet/liquidsoap#5733). `smooth_add_track` is the
+# Liquidsoap 2.4.6 stdlib `smooth_add` (libs/extra/audio.liq, the version the
+# broadcast image pins) with `normal` as an audio track. Against the stdlib,
+# line by line:
+#   * signature: `duration` and `p` lose their defaults (every call passes
+#     them) and `~clock` is added (below);
+#   * `c(fn, s)` = `fade.scale(v, s)` becomes `c(fn)` = `v`, applied by the
+#     caller: the special side keeps `fade.scale(c(special_volume), special)`,
+#     the normal side is `track.audio.amplify(override=null, c(normal_volume),
+#     normal)`, the track form of the same `amplify(override=null, ...)`
+#     that `fade.scale` is;
+#   * `mkfade(..., normal)` becomes `mkfade(..., clock)`: mkfade reads only
+#     `source.time`, the clock's time whatever source it is given;
+#   * the final `add(normalize=false, [normal, special])` becomes
+#     `track.audio.add(normalize=false, [normal, source.tracks(special).audio])`;
+#   * everything else (last_p, the ramps, to_special/to_blank, the
+#     track-insensitive fallback with its two transitions falling through to
+#     blank()) is unchanged.
+# The 2.5 stdlib rewrote the fallback (`on_select`, `to_special({starting})`,
+# `x?.ending`); 2.4.6 accepts that form at --check but does not run it as
+# 2.5 does, so this follows 2.4.6. Recheck against the stdlib `smooth_add` on
+# every Liquidsoap upgrade.
+# Why: the stdlib's `fade.scale` and `add` are source-level operators, each a
+# muxer over the gain and its input. Every source asks its own `remaining`
+# each frame and that walks its whole subgraph, uncached: through the three
+# source-level layers and the limiter's muxer the top of the chain walked
+# `cross` 16 times a frame, now 4, and the cost of every transition below was
+# paid that many times over (live 2.4.6 mixer: plain seams 7.7% of a core,
+# now 6.3%; no seam at all 5.7%, now 4.2%; with every gesture on tracks too,
+# every seam a sweep 12.7% -> 7.9%, a dissolve 23.9% -> 8.1%). One muxer after
+# the third layer puts back music_bus's metadata and track marks. The ducks
+# and the dead-air guard render bit-identical.
+# Behaviour change, metadata only: the voice, intro and sfx clips' metadata
+# and track marks no longer reach the bus (the stdlib `add` relayed them).
+# Nothing reads them there: the output strips all metadata (METADATA below).
+# Timing only: whether the jingle rotate's first pick after boot is a song or
+# a stinger is a race, with this chain and the stdlib's alike (a song first in
+# 7 of 24 boots each on 2.4.6). After a song-first boot a song's now-playing
+# marker can land at the start of the stinger before it, and with this chain
+# scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
+# misfired (2 of 12 cases, none with the stdlib's); it now times from the
+# stinger. Nothing on air reads that order.
+def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
+  p = getter.function(p)
+  last_p = ref(p())
+
+  def c(fn) =
+    def v() =
+      fn = fn()
+      fn()
+    end
+
+    v
+  end
+
+  special_volume = ref(fun () -> 0.)
+  special = fade.scale(c(special_volume), special)
+  normal_volume = ref(fun () -> 1.)
+  normal = track.audio.amplify(override=null, c(normal_volume), normal)
+
+  def to_special(_, special) =
+    last_p := p()
+    q = 1. - last_p()
+    normal_volume := mkfade(start=1., stop=last_p(), duration=duration, clock)
+    special_volume := mkfade(stop=q, duration=duration, special)
+    special
+  end
+
+  def to_blank(special, b) =
+    normal_volume := mkfade(start=last_p(), duration=duration, clock)
+    special_volume := mkfade(start=1. - last_p(), duration=duration, special)
+    sequence([special, b])
+  end
+
+  special =
+    fallback(
+      track_sensitive=false,
+      transitions=[to_special, to_blank],
+      [special, blank()]
+    )
+
+  track.audio.add(normalize=false, [normal, source.tracks(special).audio])
+end
+
+bus_tracks = source.tracks(music_bus)
+ducked = smooth_add_track(
   duration=0.8,
   # heavy duck: 0.22 (the default) drops the music to ~-13 dB under solo voice
   p={duck_voice()},
-  normal=music_bus,
+  clock=music_bus,
+  normal=bus_tracks.audio,
   special=voice
 )
 
 # Light duck on top for talk-over links — leaves the song audible underneath.
-radio = smooth_add(
+radio = smooth_add_track(
   duration=0.8,
   p={duck_intro()},   # 0.30 default, ~-10 dB
+  clock=music_bus,
   normal=ducked,
   special=intro
 )
@@ -2290,12 +2420,14 @@ radio = smooth_add(
 # buried stingers under the mic_chain-boosted DJ (#1689); the bus limiter below
 # catches the sum's peaks.
 sfx_bed = amplify(1.0, sfx_queue)
-radio = smooth_add(
+radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
   p={0.7},          # ~-3 dB
+  clock=music_bus,
   normal=radio,
   special=sfx_bed
 )
+radio = source(bus_tracks.{audio = radio})
 
 # Neither the jingle rotate nor the emergency dead-air fallback can sit here —
 # see the JINGLES and SAFETY blocks above (#1300 bug 7).

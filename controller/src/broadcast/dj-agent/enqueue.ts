@@ -143,16 +143,25 @@ export function trimLinkToIntro(
 // was written to speak, present only when a clock was offered; the queue drops
 // the line if the real seam drifts too far from it (#1314).
 //
-// Returns the queue position, or -1 when push() dropped the pick (dedup or
-// blocklist). On -1 neither the ai-pick log nor the durable picks-log record is
+// A pick the AI chose by itself is withdrawn here if the station left Auto
+// while it was being chosen (queue.stationHoldsPicks): this is the last moment
+// before the queue, and every pick path funnels through it. `byOperator` marks
+// a pick an operator asked for (a steer's opening tracks), which no mode holds.
+//
+// Returns the queue position, or -1 when the pick was withdrawn or push()
+// dropped it (dedup or blocklist). On -1 neither the ai-pick log nor the durable picks-log record is
 // written, and callers fall through (agent → pool → auto.m3u).
 export async function enqueuePick(
   queue, song, reason, source,
   link: string | null = null,
   linkPrev: any = null,
   { sweep = false, washout = false, blend = false, dissolve = false, chop = false, loop = false }: { sweep?: boolean; washout?: boolean; blend?: boolean; dissolve?: boolean; chop?: boolean; loop?: boolean } = {},
-  { linkClockAt = null, introPersona = null, hostSpeech = null, showAt = null, steerKey = null, introByOperator = false }: { linkClockAt?: Date | null; introPersona?: Persona | null; hostSpeech?: HostSpeechStamp | null; showAt?: Date | null; steerKey?: string | null; introByOperator?: boolean } = {},
+  { linkClockAt = null, introPersona = null, hostSpeech = null, showAt = null, steerKey = null, introByOperator = false, byOperator = false }: { linkClockAt?: Date | null; introPersona?: Persona | null; hostSpeech?: HostSpeechStamp | null; showAt?: Date | null; steerKey?: string | null; introByOperator?: boolean; byOperator?: boolean } = {},
 ): Promise<number> {
+  if (!byOperator && queue.stationHoldsPicks?.()) {
+    queue.log('picker', `${song.title} — ${song.artist} not queued: the station left Auto while it was being picked`);
+    return -1;
+  }
   // Single chokepoint for the intro budget: every pick path funnels its link
   // through here, so a new caller can't skip it. Near-idempotent for callers
   // that already budgeted — the agent passes the original output after its

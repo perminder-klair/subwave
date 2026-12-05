@@ -423,6 +423,9 @@ export interface FormState {
   djTalkOnlyBetweenTracks: boolean;
   /** Station-wide minimum length before a show may use pause-and-talk. */
   pauseTalkMinSeconds: string;
+  /** Minutes a Manual station may sit with no DJ track queued before it goes
+   *  back to Auto (S19). Never off: 1 to 120. */
+  autoReturn: { minutes: string };
   djBehaviour: DjBehaviourForm;
   weather: WeatherCfg;
   tts: TtsForm;
@@ -520,6 +523,8 @@ export interface SettingsData {
     /** Absent on a settings.json predating the key — the controller's own
      *  coercion reads it as the 5-minute default. */
     handover?: { offsetMinutes?: number };
+    /** Absent from a controller older than S19: the form reads it as 10. */
+    autoReturn?: { minutes?: number };
     theme?: { active?: string };
     weather?: {
       lat?: number;

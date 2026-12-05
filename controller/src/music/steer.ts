@@ -59,21 +59,26 @@ export function episodeUnderSteer<C extends object, E>(
 // How many of a steer's opening tracks it has time for: each one that would
 // START before the steer ends. The rest would only wait in the queue to be
 // taken back when it runs out (scheduler.ts steerJanitor). `leadSec` is how
-// long until the first of them starts (queue.secondsUntilQueuedTail); an
-// unmeasured lead or length stops the count from shrinking the list past it,
-// because a guess is worse than the janitor's tidy-up. Never more than given.
+// long until the first of them fades in (queue.secondsUntilQueuedTail); each
+// later one fades in `overlapSec` (the station crossfade: none of them carries
+// a cross stamp yet) before the one ahead of it ends, the running order's own
+// seam rule (queue/pure.ts seamStartSec). An unmeasured lead or length stops
+// the count from shrinking the list past it, because a guess is worse than the
+// janitor's tidy-up. Never more than given.
 export function openingTracksThatFit(
   lengthsSec: ReadonlyArray<number | null | undefined>,
   leadSec: number | null,
   windowSec: number,
+  overlapSec: number,
 ): number {
   if (leadSec == null) return lengthsSec.length;
+  const overlap = Number.isFinite(overlapSec) && overlapSec > 0 ? overlapSec : 0;
   let startsInSec = leadSec;
   for (const [i, length] of lengthsSec.entries()) {
     if (startsInSec >= windowSec) return i;
     const sec = Number(length);
     if (!Number.isFinite(sec) || sec <= 0) return lengthsSec.length;
-    startsInSec += sec;
+    startsInSec += Math.max(0, sec - overlap);
   }
   return lengthsSec.length;
 }
