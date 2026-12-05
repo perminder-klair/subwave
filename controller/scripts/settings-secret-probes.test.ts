@@ -411,6 +411,32 @@ test("SpecStream: another provider's key is refused without a request", async (t
   assert.equal(outbound.length, 0);
 });
 
+// Since 1 December 2026 a valid key without Pro answers every read with 33; it
+// still scrobbles, which is why the message says so rather than "invalid".
+test('Last.fm: a refused key says why, in the tagging run\'s words', async (t) => {
+  const pro = { message: 'Pro Required - The owner of this API key must have an active Pro subscription to call this method', error: 33 };
+  const outbound = stubProvider(t, 403, pro);
+  const r = await testKey({ key: 'LASTFM_API_KEY', value: 'lf-no-pro' });
+  assert.equal(r.ok, false);
+  assert.equal(
+    r.message,
+    'Last.fm refused this key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s account for '
+      + 'tag lookups (scrobbling still works). Subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger.',
+  );
+  assert.equal(outbound.length, 1);
+  assert.match(outbound[0].url, /^https:\/\/ws\.audioscrobbler\.com\/2\.0\/\?method=artist\.getinfo&/);
+  t.mock.restoreAll();
+  stubProvider(t, 403, { message: 'Invalid API key - You must be granted a valid key by last.fm', error: 10 });
+  const bad = await testKey({ key: 'LASTFM_API_KEY', value: 'lf-bogus' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.message, /^Last\.fm refused this key: Last\.fm does not recognise it as a valid API key\. Check the API key in Settings → Listeners → Last\.fm/);
+  t.mock.restoreAll();
+  stubProvider(t, 200, { artist: { name: 'Radiohead' } });
+  const good = await testKey({ key: 'LASTFM_API_KEY', value: 'lf-pro' });
+  assert.equal(good.ok, true);
+  assert.equal(good.message, '✓ Last.fm API key valid');
+});
+
 test('Discogs: the identity call with the token in the header names the user', async (t) => {
   const outbound = stubProvider(t, 200, { username: 'crate-digger' });
   const r = await testKey({ key: 'DISCOGS_TOKEN', value: 'dg-good' });
