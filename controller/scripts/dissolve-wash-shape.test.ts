@@ -13,11 +13,21 @@
 // The per-tap form stalled the clock on roughly one dissolve in five on a real
 // station, which is the whole of #1565.
 //
+// The wash is also built on TRACKS (`track.audio.comb/add/amplify`), with one
+// metadata-free muxer for filter.rc. Every source walks its whole subgraph
+// for `remaining` once per frame, uncached, and a source-level
+// `amplify`/`comb` is a muxer over the effect and its input, so each one
+// doubles the walk below it: the source-level wash reached the fading track
+// 82 times per walk, the track form 12. Same DSP, bit-identical render; on a
+// live 2.4.6 mixer (ducks on tracks too) the dissolve went from 23.9% to 8.1%
+// of a core.
+//
 // So the shape is the fix, and a well-meaning "clearer" rewrite back to a
-// per-tap helper would silently restore the stutter. This test refuses that,
-// and refuses it in BOTH copies: `scripts/fx-render-test.sh` mirrors the block
-// so envelope tuning can be rendered offline, and a harness that has drifted
-// from the mixer proves nothing about the mixer.
+// per-tap helper or to source-level operators would silently restore the
+// cost. This test refuses that, and refuses it in BOTH copies:
+// `scripts/fx-render-test.sh` mirrors the block so envelope tuning can be
+// rendered offline, and a harness that has drifted from the mixer proves
+// nothing about the mixer.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -34,27 +44,46 @@ const SOURCES = [
 ];
 
 for (const { name, path, src } of SOURCES) {
-  test(`${name} sums the dissolve combs and subtracts the dry ONCE`, () => {
+  test(`${name} sums the dissolve combs and subtracts the dry ONCE, on tracks`, () => {
     const body = readFileSync(path, 'utf8');
     // The comments in both files quote the OLD shape to explain why it went,
     // so the negative assertions below read the code alone.
     const code = body.split('\n').filter(l => !l.trimStart().startsWith('#')).join('\n');
+
+    assert.ok(
+      code.includes(`a_audio = source.tracks(${src}).audio`),
+      `${name} takes the fading track's audio once`,
+    );
 
     // The four taps are the diffusion: mutually prime and tempo-unrelated, so
     // the tails smear instead of pulsing. Dropping to two was measured at only
     // ~15% on top of the fold — not worth the thinner wash.
     for (const tap of ['0.089', '0.113', '0.151', '0.181']) {
       assert.ok(
-        code.includes(`comb(delay=${tap}, feedback=diss_fb, ${src})`),
-        `${name} still runs a dissolve comb at ${tap}s`,
+        code.includes(`track.audio.comb(delay=${tap}, feedback=diss_fb, a_audio)`),
+        `${name} still runs a track-level dissolve comb at ${tap}s`,
       );
     }
 
     // ONE subtraction for the cluster, sized to the number of taps.
     assert.ok(
-      code.includes(`amplify(override=null, -4., ${src})`),
+      code.includes('track.audio.amplify(override=null, -4., a_audio)'),
       `${name} subtracts the dry once, scaled to the four taps`,
     );
+
+    // No source-level operator over the fading track inside the wash: each
+    // one is a muxer that doubles the per-frame remaining walk.
+    for (const op of ['comb', 'amplify']) {
+      assert.ok(
+        !new RegExp(`(^|[^.])\\b${op}\\([^)]*\\b${src}\\)`, 'm').test(code.split('a_audio = source.tracks')[1]?.split('else')[0] ?? ''),
+        `${name} has no source-level ${op} over ${src} in the wash`,
+      );
+    }
+    assert.ok(
+      !code.includes('amplify(override=null, diss_gain, washed)'),
+      `${name} applies the late makeup on the track, not as a source-level amplify`,
+    );
+    assert.ok(code.includes('washed = source({audio = taps})'), `${name} muxes the taps once, without metadata`);
 
     // ...and none of the per-tap bookkeeping the fold removed.
     assert.ok(
