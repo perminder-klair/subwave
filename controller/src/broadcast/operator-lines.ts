@@ -22,8 +22,10 @@
 //     host speaking, and `dj` as the host's own pick note.
 //   * Words a listener-facing feed can carry. GET /session is public, so the
 //     text names no person and no token (S6 adds who on an admin read), no
-//     skill (skills stay off public reads), and only what the feed already
-//     shows: a track's title and artist, a show's name.
+//     skill (skills stay off public reads): a track's title and artist and a
+//     show's name, which the feed already shows, and a sound effect's name,
+//     which is new to it (the old `sfx` turn never reached the feed). Effect
+//     names are station production assets, kept on purpose.
 //   * Stamped verbatim (prompt-memory.ts VERBATIM_META): no model wrote it,
 //     and as a user turn in windowMessages() the agent would read a skip as an
 //     instruction. So nothing the AI is handed changes.
