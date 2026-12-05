@@ -196,6 +196,18 @@ test('blockedCount counts what the never-play list keeps off, and moves with the
   assert.equal((await counts())['al-blue'], 0);
 });
 
+test('blockedCount sees a `tag` rule that matches only an album\'s Discogs style', async () => {
+  const counts = async () => Object.fromEntries((await get('/library/albums')).rows.map((r: { id: string; blockedCount: number }) => [r.id, r.blockedCount]));
+  // Waterloo carries no Last.fm tag and no mood that says schlager: only Discogs does.
+  d.prepare('UPDATE tracks SET discogs_tags = ? WHERE id = ?').run(JSON.stringify(['schlager', 'pop']), 'c3');
+  try {
+    await blocklist.addRule({ label: 'No schlager', field: 'tag', values: ['Schlager'] });
+    assert.deepEqual(await counts(), { 'al-blue': 0, 'al-mezz': 0, 'al-comp': 1, 'al-abba': 0 });
+  } finally {
+    d.prepare('UPDATE tracks SET discogs_tags = NULL WHERE id = ?').run('c3');
+  }
+});
+
 // ── One album ───────────────────────────────────────────────────────────────
 
 test('an album page lists the record in its running order: disc, then track', async () => {
@@ -360,11 +372,15 @@ test('the pass reads its two covering indexes, never the wide rows (#1937)', () 
   // A page is a range seek on the index's leading id, in id order: no sort step.
   const rows = () => plan(catalogue.catalogueRowsSql(), '', catalogue.PASS_PAGE_ROWS);
   const extras = () => plan(catalogue.catalogueExtrasSql(), '', 'zzz');
+  // The Discogs tags: only the rows that have any, from their partial index.
+  const discogs = () => plan(catalogue.catalogueDiscogsSql(), '', 'zzz');
   assert.match(rows(), /^SEARCH tracks USING COVERING INDEX idx_tracks_overview \(id>\?\)$/);
   assert.match(extras(), /^SEARCH tracks USING COVERING INDEX idx_tracks_catalogue \(id>\? AND id<\?\)$/);
+  assert.match(discogs(), /^SEARCH tracks USING COVERING INDEX idx_tracks_discogs_tags \(id>\? AND id<\?\)$/);
   d.exec('ANALYZE');
   assert.match(rows(), /^SEARCH tracks USING COVERING INDEX idx_tracks_overview \(id>\?\)$/, 'still chosen once ANALYZE has run');
   assert.match(extras(), /^SEARCH tracks USING COVERING INDEX idx_tracks_catalogue \(id>\? AND id<\?\)$/, 'still chosen once ANALYZE has run');
+  assert.match(discogs(), /^SEARCH tracks USING COVERING INDEX idx_tracks_discogs_tags \(id>\? AND id<\?\)$/, 'still chosen once ANALYZE has run');
 });
 
 test('a library larger than one page of the pass is read whole', async () => {

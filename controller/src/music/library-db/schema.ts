@@ -844,6 +844,19 @@ function ensureNamedColumns(d: Database.Database): void {
     // so a prepared artist episode reads the same set from the mirror as from
     // the artist's albums (#2333). NULL = not walked since this column arrived.
     ['album_artist_id', 'TEXT'],
+    // Discogs crowd tags (music/discogs-tags.ts, opt-in): the album's styles
+    // then genres as a JSON array, the record that answered, and when Discogs
+    // last answered for the album, match or miss (NULL = owed while the
+    // setting is on). Their own columns, so Last.fm's list is never rewritten.
+    ['discogs_tags', 'TEXT'], ['discogs_ref', 'TEXT'], ['discogs_tags_at', 'TEXT'],
+    // Which search answered ('album' or 'track', discogs-tags-policy.DiscogsVia):
+    // only an album-search answer is copied to a new track of another artist.
+    // NULL on a row stamped before the kind was stored.
+    ['discogs_via', 'TEXT'],
+    // 1 = a tagging run took this track into its Discogs scope and has no
+    // answer for it yet (a failure, a pass that ended early, --limit): later
+    // runs keep asking until one answers. Cleared by the answer.
+    ['discogs_due', 'INTEGER'],
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

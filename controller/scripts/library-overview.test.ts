@@ -288,3 +288,25 @@ test('albums to review are exactly the Era tab\'s "To review"', () => {
   assert.equal(era.countEraToReview(d()), listed.length);
   assert.equal(ov.computeOverview(NOW).attention.eraAlbums, listed.length);
 });
+
+test('a `tag` rule counts a row by its album\'s Discogs styles too, without a wide-row lookup', async () => {
+  track('wave', { lastfm_tags: null, discogs_tags: '["post-punk","rock"]' });
+  track('plain', { lastfm_tags: '["post-punk"]' });
+  track('other');
+  await blocklist.addRule({ label: 'No post-punk', field: 'tag', values: ['post-punk'] });
+  const conn = d();
+  const prepare = conn.prepare.bind(conn);
+  let lookups = 0;
+  conn.prepare = ((sql: string) => {
+    if (/SELECT \* FROM tracks WHERE id = \?/.test(sql)) lookups++;
+    return prepare(sql);
+  }) as typeof conn.prepare;
+  try {
+    const o = ov.computeOverview(NOW);
+    assert.equal(o.blocked.rule, 2, 'the Discogs style and the Last.fm tag both match');
+    assert.equal(o.canAir, 1);
+  } finally {
+    conn.prepare = prepare;
+  }
+  assert.equal(lookups, 0);
+});

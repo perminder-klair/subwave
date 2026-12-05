@@ -68,6 +68,10 @@ export interface CatalogueTrack {
   moods: string[];
   audioMoods: string[];
   lastfmTags: string[];
+  // The album's Discogs styles and genres (the opt-in), only on a row that has
+  // them: show-filter.trackAllTags trusts a row carrying `lastfmTags`, so a
+  // row without this key would hide them from a `tag` never-play rule.
+  discogsTags?: string[];
   durationSec: number | null;
   year: number | null;
   taggedAt: string | null;
@@ -464,6 +468,15 @@ export function catalogueExtrasSql(): string {
   return 'SELECT id, year, tagged_at, album_artist, album_artist_id FROM tracks WHERE id > ? AND id <= ?';
 }
 
+/**
+ * The same page's Discogs tags, from idx_tracks_discogs_tags: a partial index
+ * holding only the rows the opt-in has tagged, so a station without it reads
+ * nothing, and idx_tracks_overview stays the covering index of the main read.
+ */
+export function catalogueDiscogsSql(): string {
+  return 'SELECT id, discogs_tags FROM tracks WHERE discogs_tags IS NOT NULL AND id > ? AND id <= ?';
+}
+
 /** Rows per page of the pass: what one block on the controller's thread reads. */
 export const PASS_PAGE_ROWS = 10_000;
 
@@ -484,6 +497,7 @@ async function* readPages(): AsyncGenerator<CatalogueTrack[]> {
   const handle = db.requireDb();
   const baseStmt = handle.prepare(catalogueRowsSql());
   const extraStmt = handle.prepare(catalogueExtrasSql());
+  const discogsStmt = handle.prepare(catalogueDiscogsSql());
   // A track's tag lists repeat across the library (Last.fm tags are one list
   // per artist), so each distinct list is parsed once per pass.
   const lists = new Map<string, string[] | null>();
@@ -509,6 +523,9 @@ async function* readPages(): AsyncGenerator<CatalogueTrack[]> {
     if (!base.length) return;
     const last = base[base.length - 1].id;
     const extras = new Map((extraStmt.all(after, last) as ExtraRow[]).map(r => [r.id, r]));
+    const discogs = new Map(
+      (discogsStmt.all(after, last) as Array<{ id: string; discogs_tags: string }>).map(r => [r.id, parseList(r.discogs_tags)]),
+    );
     after = last;
     const out: CatalogueTrack[] = [];
     for (const r of base) {
@@ -531,6 +548,7 @@ async function* readPages(): AsyncGenerator<CatalogueTrack[]> {
         moods: parseList(r.moods) ?? [],
         audioMoods: parseList(r.audio_moods) ?? [],
         lastfmTags: parseList(r.lastfm_tags) ?? [],
+        ...(discogs.get(r.id)?.length ? { discogsTags: discogs.get(r.id)! } : {}),
         durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : null,
         year: typeof x?.year === 'number' ? x.year : null,
         taggedAt: x?.tagged_at ?? null,

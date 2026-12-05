@@ -96,6 +96,9 @@ export interface TaggableSong {
   // metadata alone, blind.
   acoustics?: TaggerAcoustics | null;
   lastfmTags?: string[] | null;
+  // The album's Discogs styles and genres (opt-in), printed beside Last.fm's
+  // under their own label (crowd-tags-policy.ts). Absent adds nothing.
+  discogsTags?: string[] | null;
 }
 
 export interface TagResult {
@@ -127,8 +130,8 @@ function formatSong(song: TaggableSong): string {
     `Album: ${song.album || '?'} | ` +
     `Year: ${song.year || '?'} | ` +
     `Genre: ${songGenres(song).join(', ') || '?'}`;
-  const { sound, lastfm } = formatEvidence(song);
-  const evidence = [sound, lastfm].filter(Boolean).join(' | ');
+  const { sound, discogs, lastfm } = formatEvidence(song);
+  const evidence = [sound, discogs, lastfm].filter(Boolean).join(' | ');
   return evidence ? `${head}\n   ${evidence}` : head;
 }
 
@@ -146,8 +149,8 @@ export async function tagOne(song: TaggableSong, opts: TagOpts = {}): Promise<Ta
     `Album: ${song.album || '?'}\n` +
     `Year: ${song.year || '?'}\n` +
     `Genre: ${songGenres(song).join(', ') || '?'}`;
-  const { sound, lastfm } = formatEvidence(song);
-  const evidence = [sound, lastfm].filter(Boolean).join('\n');
+  const { sound, discogs, lastfm } = formatEvidence(song);
+  const evidence = [sound, discogs, lastfm].filter(Boolean).join('\n');
 
   const parsed = await djObject({
     system: taggerSystem(),

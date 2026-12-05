@@ -684,6 +684,12 @@ export const DEFAULTS = {
       // it costs one call per track plus a re-embed of whatever changes, about 50
       // minutes on a 10k library. Needs an api_key and lastfmTags not forced off.
       lastfmTrackTags: false,
+      // Discogs genres and styles, asked once per album (music/discogs-tags.ts)
+      // and read beside the Last.fm tags (crowd-tags-policy.ts). Off by default:
+      // it needs a Discogs token, and a library pass costs one or two requests
+      // per album at Discogs' 60 a minute. No vector is rebuilt: the embed
+      // text leaves Discogs tags out (embeddings.formatTrackText).
+      discogsTags: false,
       lyrics: true,       // fetch + include lyric excerpt in embed text
       // Resolve original release years for compilation tracks via MusicBrainz
       // (#842) — a compilation's `year` tag is the compilation's release date, so

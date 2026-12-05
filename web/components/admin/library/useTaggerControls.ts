@@ -84,6 +84,7 @@ export function useTaggerControls() {
   // null until the first poll lands — the toggles render disabled until then.
   const audioEnabled = audio ? !!audio.embeddings : null;
   const vocalEnabled = audio ? !!audio.vocalActivity : null;
+  const discogsTagsOn = settings?.values?.embedding?.enrichment?.discogsTags === true;
   const quietEnabled = audio ? !!audio.analyzeQuietOnly : null;
   const quietMins = audio
     ? (typeof audio.analyzeQuietMinutes === 'number' ? audio.analyzeQuietMinutes : 10)
@@ -324,7 +325,7 @@ export function useTaggerControls() {
   return {
     coverage, remaining, tagger, libStats, failures,
     batch, setBatch, busy, logOpen, setLogOpen,
-    audioEnabled, vocalEnabled, quietEnabled, quietMins, budgetMode,
+    audioEnabled, vocalEnabled, quietEnabled, quietMins, budgetMode, discogsTagsOn,
     llmLabel, embedLabel, musicServerUrl,
     startTagger: (steps?: TagSteps) => { startM.mutate(steps); },
     stopTagger: () => { stopM.mutate(); },

@@ -131,6 +131,8 @@ router.post('/tag-library', requireAdmin, (req, res) => {
     tagMoods: stepBool(req.body?.tagMoods),
     analyze: stepBool(req.body?.analyze),
     vocal: stepBool(req.body?.vocal),
+    // Discogs tags for the whole library, not only this run's new tracks.
+    discogsBackfill: req.body?.discogsBackfill === true,
     confirmReplaced: req.body?.confirmReplaced === true,
     acceptReplaced: req.body?.acceptReplaced === true,
   });

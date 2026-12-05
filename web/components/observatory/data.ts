@@ -254,6 +254,9 @@ export interface TrackDetail {
     model: string | null;
     taggedAt: string | null;
     lastfmTags: string[] | null;
+    // Absent from an older controller: the dossier then shows lastfmTags alone.
+    crowdTagGroups?: Array<{ label: string; tags: string[] }>;
+    discogsRef?: string | null;
     lyricExcerpt: string | null;
     bpm: number | null;
     musicalKey: string | null;
