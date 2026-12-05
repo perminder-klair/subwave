@@ -7,13 +7,10 @@
 // <img>.
 
 import { useEffect, useRef, useState } from 'react';
-import AsciiCanvas, { type PaintEnv } from './term/AsciiCanvas';
 import type { Grid } from './term/grid';
 import { hash2 } from './term/noise';
-import { ink, mute } from './term/palette';
+import { ink, mute, type Rgb } from './term/palette';
 import { drawCover } from './cover';
-
-const coverFont = (w: number) => Math.max(6, Math.min(10, w / 21));
 
 /** Static for "no art": a dead channel, still. */
 function noArt(g: Grid): void {
@@ -27,12 +24,15 @@ function noArt(g: Grid): void {
   g.text(Math.floor((g.cols - label.length) / 2), Math.floor(g.rows / 2), label, mute(0.8));
 }
 
-export default function AsciiCover({ url, onTainted }: { url: string | null; onTainted: () => void }) {
+/** Returns a painter that prints the cover at `url` into a grid of any size. */
+export function useAsciiCover(url: string | null, onTainted: () => void): (g: Grid, bg: Rgb) => void {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const sampled = useRef<{ key: string; px: Uint8ClampedArray } | null>(null);
   const scratch = useRef<CanvasRenderingContext2D | null>(null);
   const taintedRef = useRef(onTainted);
   taintedRef.current = onTainted;
+  const imgRef = useRef(img);
+  imgRef.current = img;
 
   useEffect(() => {
     setImg(null);
@@ -47,9 +47,19 @@ export default function AsciiCover({ url, onTainted }: { url: string | null; onT
     return () => { alive = false; };
   }, [url]);
 
-  const paint = (g: Grid, _t: number, env: PaintEnv) => {
-    if (!img) { noArt(g); return; }
-    const key = `${img.src}:${g.cols}x${g.rows}`;
+  // The scratch canvas is the one bitmap this holds: handed back on unmount
+  // like the painter's own (iOS counts it until the GC runs).
+  useEffect(() => () => {
+    const ctx = scratch.current;
+    if (ctx) ctx.canvas.width = ctx.canvas.height = 0;
+    scratch.current = null;
+  }, []);
+
+  const paintRef = useRef<(g: Grid, bg: Rgb) => void>(() => {});
+  paintRef.current = (g, bg) => {
+    const el = imgRef.current;
+    if (!el) { noArt(g); return; }
+    const key = `${el.src}:${g.cols}x${g.rows}`;
     if (sampled.current?.key !== key) {
       scratch.current ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const ctx = scratch.current;
@@ -57,7 +67,7 @@ export default function AsciiCover({ url, onTainted }: { url: string | null; onT
       ctx.canvas.width = g.cols;
       ctx.canvas.height = g.rows;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, g.cols, g.rows);
+      ctx.drawImage(el, 0, 0, g.cols, g.rows);
       try {
         sampled.current = { key, px: ctx.getImageData(0, 0, g.cols, g.rows).data };
       } catch {
@@ -65,8 +75,9 @@ export default function AsciiCover({ url, onTainted }: { url: string | null; onT
         return;
       }
     }
-    drawCover(g, sampled.current.px, env.theme.bg);
+    drawCover(g, sampled.current.px, bg);
   };
-
-  return <AsciiCanvas paint={paint} fontSize={coverFont} fps={0} frame={img} lineHeight={1} className="h-full w-full" />;
+  // Stable, so the canvas's paint closure can hold it.
+  const stable = useRef((g: Grid, bg: Rgb) => paintRef.current(g, bg));
+  return stable.current;
 }

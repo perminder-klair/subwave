@@ -14,14 +14,19 @@ import { cellWidth } from './grid';
  *  repaints every inked cell rather than clearing cell runs one by one. */
 export const FULL_REDRAW_SHARE = 0.4;
 
-/** Marks each cell that differs from the last frame — and the other half of
- *  any wide glyph either frame had there, since one blit covers both cells.
- *  Returns how many cells are marked. */
+/** Marks each cell that differs from the last frame (its glyph, its ink, or
+ *  its paper when both are given) — and the other half of any wide glyph
+ *  either frame had there, since one blit covers both cells. Returns how
+ *  many cells are marked. */
 export function markDamage(
   chars: Uint32Array, ink: Uint16Array, prevChars: Uint32Array, prevInk: Uint16Array, marks: Uint8Array,
+  paper?: Uint16Array, prevPaper?: Uint16Array,
 ): number {
   const n = chars.length;
   for (let i = 0; i < n; i++) marks[i] = chars[i] !== prevChars[i] || ink[i] !== prevInk[i] ? 1 : 0;
+  if (paper && prevPaper) {
+    for (let i = 0; i < n; i++) if (paper[i] !== prevPaper[i]) marks[i] = 1;
+  }
   for (let i = 0; i < n - 1; i++) {
     if (marks[i + 1] && cellWidth(chars[i]!) === 2) marks[i] = 1;
     if (marks[i] && cellWidth(prevChars[i]!) === 2) marks[i + 1] = 1;

@@ -24,6 +24,9 @@
 //    no loop runs; it repaints only on resize, theme or `frame` change.
 //  - `paused` (hidden behind something opaque) schedules no frames at all,
 //    keeping everything built, and paints afresh when it lifts.
+//  - A cell's paper (grid.ts) is filled under its glyph, and a cell's bold
+//    bit draws it from the atlas's bold face. `onLayout` reports the cell
+//    geometry whenever it changes, for DOM laid over the grid cell for cell.
 //
 // Unmounting hands every bitmap back at once: iOS counts canvas memory
 // against a page-wide cap until the GC gets round to it, and past the cap a
@@ -33,7 +36,7 @@ import { useEffect, useRef } from 'react';
 import { cn } from '@/lib/cn';
 import { Grid, SPACE, WIDE_TAIL, cellWidth } from './grid';
 import { createColorProbe, readThemeRgb, sameThemeRgb, watchTheme } from '@/lib/theme-rgb';
-import { buildPalette, glows, isDarkTheme, type ThemeRgb } from './palette';
+import { INK_MASK, buildPalette, glows, isDarkTheme, type ThemeRgb } from './palette';
 import type { GlyphMetrics } from './glyphs';
 import { GlyphAtlas } from './atlas';
 import { FULL_REDRAW_SHARE, cellEdges, forEachRun, markDamage } from './damage';
@@ -50,6 +53,20 @@ export interface PaintEnv {
 }
 
 export type Painter = (g: Grid, t: number, env: PaintEnv) => void;
+
+/** Where the grid sits in its box, in CSS pixels: what DOM laid over a cell
+ *  range needs to line up with it. */
+export interface GridLayout {
+  cols: number;
+  rows: number;
+  cellW: number;
+  cellH: number;
+  /** The grid's top-left inside the box (it is centred). */
+  left: number;
+  top: number;
+  /** The glyph size, CSS pixels. */
+  fontSize: number;
+}
 
 interface AsciiCanvasProps {
   /** Fills the grid for time `t` (seconds). Read through a ref: a new
@@ -69,6 +86,9 @@ interface AsciiCanvasProps {
   /** Covered: paint nothing until it lifts. Unlike `still`, changing it
    *  rebuilds nothing. */
   paused?: boolean;
+  /** Called after a layout that changed the grid or its cells. Read through
+   *  a ref. */
+  onLayout?: (layout: GridLayout) => void;
   className?: string;
 }
 
@@ -84,7 +104,8 @@ function place(c: HTMLCanvasElement, w: number, h: number, cssW: number, cssH: n
 }
 
 export default function AsciiCanvas({
-  paint, fontSize, fps = 20, still = false, stillAt = 0, frame, lineHeight = 1.2, glow = false, paused = false, className,
+  paint, fontSize, fps = 20, still = false, stillAt = 0, frame, lineHeight = 1.2, glow = false, paused = false, onLayout,
+  className,
 }: AsciiCanvasProps) {
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -97,6 +118,8 @@ export default function AsciiCanvas({
   stillAtRef.current = stillAt;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const onLayoutRef = useRef(onLayout);
+  onLayoutRef.current = onLayout;
   const requestRef = useRef<() => void>(() => {});
   const resumeRef = useRef<() => void>(() => {});
 
@@ -114,6 +137,7 @@ export default function AsciiCanvas({
     let grid = new Grid(0, 0);
     let prevChars = new Uint32Array(0);
     let prevInk = new Uint16Array(0);
+    let prevPaper = new Uint16Array(0);
     let marks = new Uint8Array(0);
     let slots = new Int32Array(0);
     // Cells with a glyph on the glow canvas (both halves of a wide one), and
@@ -144,6 +168,7 @@ export default function AsciiCanvas({
       const px = typeof fs === 'function' ? fs(rect.width, rect.height) : fs;
       const family = getComputedStyle(host).fontFamily || 'monospace';
       const font = `500 ${Math.round(px * dpr)}px ${family}`;
+      const boldFont = `700 ${Math.round(px * dpr)}px ${family}`;
       ctx.font = font;
       const tm = ctx.measureText('M');
       const w = Math.max(1, Math.round(tm.width));
@@ -158,7 +183,7 @@ export default function AsciiCanvas({
       const cellChanged = !m || m.w !== w || m.h !== h || m.baseline !== baseline || m.stroke !== stroke || face !== measured;
       // The atlas outlives a resize that keeps the cell: its glyphs still fit.
       if (cellChanged) {
-        m = { w, h, font, baseline, stroke };
+        m = { w, h, font, boldFont, baseline, stroke };
         face = measured;
         atlas.reset(m);
       }
@@ -167,6 +192,7 @@ export default function AsciiCanvas({
         grid = new Grid(cols, rows);
         prevChars = new Uint32Array(n);
         prevInk = new Uint16Array(n);
+        prevPaper = new Uint16Array(n);
         marks = new Uint8Array(n);
         slots = new Int32Array(n);
         glowed = new Uint8Array(n);
@@ -184,6 +210,9 @@ export default function AsciiCanvas({
           place(glowCanvas, gx[cols]!, gy[rows]!, gx[cols]! / (s * dpr), gy[rows]! / (s * dpr), left, top);
         }
         full = true;
+        onLayoutRef.current?.({
+          cols, rows, cellW: w / dpr, cellH: h / dpr, left: parseFloat(left), top: parseFloat(top), fontSize: px,
+        });
       }
       env = { cellW: w / dpr, cellH: h / dpr, fontFamily: family, theme, dark: isDarkTheme(theme) };
       return true;
@@ -202,9 +231,9 @@ export default function AsciiCanvas({
     const flush = () => {
       if (!m) return;
       const { w, h } = m;
-      const { cols, chars, ink } = grid;
+      const { cols, chars, ink, paper } = grid;
       const n = chars.length;
-      const dirty = full ? n : markDamage(chars, ink, prevChars, prevInk, marks);
+      const dirty = full ? n : markDamage(chars, ink, prevChars, prevInk, marks, paper, prevPaper);
       full = false;
       if (dirty === 0) return;
       if (dirty > n * FULL_REDRAW_SHARE) {
@@ -232,11 +261,21 @@ export default function AsciiCanvas({
         const cp = chars[i]!;
         if (!marks[i] || cp === SPACE || cp === WIDE_TAIL) continue;
         const k = ink[i]!;
-        slots[i] = atlas.locate(cp, k, palette[k] ?? palette[0]!);
+        slots[i] = atlas.locate(cp, k, palette[k & INK_MASK] ?? palette[0]!);
       }
       // …unless it filled and started over part-way, dropping slots already
       // found: then this frame locates each glyph as it blits, as it once did.
       const settled = atlas.generation === generation;
+
+      // Paper goes down before any glyph: a wide glyph's blit covers the
+      // cell to its right, which a later fill would paint over.
+      for (let i = 0; i < n; i++) {
+        const p = paper[i]!;
+        if (!marks[i] || !p) continue;
+        const c = i % cols;
+        ctx.fillStyle = palette[p - 1] ?? palette[0]!;
+        ctx.fillRect(c * w, ((i - c) / cols) * h, w, h);
+      }
 
       for (let i = 0; i < n; i++) {
         if (!marks[i]) continue;
@@ -244,14 +283,15 @@ export default function AsciiCanvas({
         const k = ink[i]!;
         prevChars[i] = cp;
         prevInk[i] = k;
+        prevPaper[i] = paper[i]!;
+        const c = i % cols;
+        const r = (i - c) / cols;
         if (cp === SPACE || cp === WIDE_TAIL) continue;
-        const slot = settled ? slots[i]! : atlas.locate(cp, k, palette[k] ?? palette[0]!);
+        const slot = settled ? slots[i]! : atlas.locate(cp, k, palette[k & INK_MASK] ?? palette[0]!);
         const sx = atlas.x(slot);
         const sy = atlas.y(slot);
         const wide = cellWidth(cp) === 2;
         const sw = wide ? w * 2 : w;
-        const c = i % cols;
-        const r = (i - c) / cols;
         ctx.drawImage(atlas.canvas, sx, sy, sw, h, c * w, r * h, sw, h);
         if (gctx && glows(k)) {
           const x0 = gx[c]!;

@@ -4,12 +4,22 @@
 // default; focus mode (F, or the status line's toggle, remembered as
 // `subwave:tty-focus`) hands the window to an ANSI landscape that plays along
 // with the music, chosen for the station's hour and weather unless the
-// listener picks one ([ and ]). Every drawing here — the scenes, the scope,
-// the cover — is characters on one grid (term/), in the theme's own colours.
+// listener picks one ([ and ]).
+//
+// The whole face is one grid of characters on one canvas. view.ts draws the
+// console with tui (vercel-labs/tui) — panes, rules, meters, the scrolling
+// booth log, the key bar, the boot screen — and term/tuiScreen.ts hands its
+// cells to the painter (term/AsciiCanvas.tsx); the pictures (the scope, the
+// cover, focus mode's scene) are then drawn into the rects the view left for
+// them. Everything a listener uses is real DOM laid over the grid cell for
+// cell: a transparent <button> on each key and toggle, the request prompt's
+// <input>s, the theme switcher, a raw <img> cover, and the scroll surfaces.
+// So taps, Tab order, focus rings, screen readers, the mobile keyboard and
+// the station gate's `inert` all work as on any other skin, and the canvas
+// is aria-hidden, with the same facts kept as text beside it.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { m, steps } from 'motion/react';
-import styles from './Tty.module.css';
+import type { Frame } from 'tui';
 import {
   usePlayerActions,
   usePlayerAudio,
@@ -20,10 +30,10 @@ import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useElapsed } from '@/hooks/useElapsed';
 import { useClock } from '@/lib/hooks';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
-import { cn } from '@/lib/cn';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale } from '@/lib/format';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
+import { cn } from '@/lib/cn';
 import {
   boothLines,
   contextLine,
@@ -36,33 +46,40 @@ import {
   turnClock,
 } from '../shared';
 import {
-  useDjOnAir, useRequestSlip, useSkinCalm, useSkinMotion, useTrackLike, useVolumeNudge,
+  useDjOnAir, useRequestSlip, useSkinCalm, useTrackLike, useVolumeNudge,
 } from '../sharedHooks';
 import type { SkinProps } from '../types';
-import { CAP_CENTRE_16 } from '../capCentre';
-import AsciiCover from './AsciiCover';
-import BannerArt from './BannerArt';
-import FocusStage from './FocusStage';
-import Scope from './Scope';
 import type { StageInfo } from './focus';
-import { INSTRUMENTS, isInstrument, type InstrumentId } from './instruments';
+import {
+  INSTRUMENTS, createInstrumentState, drawInstrument, isChart, isInstrument, type InstrumentId,
+} from './instruments';
 import { useStoredPref } from './prefs';
 import {
   SCENES, autoSceneId, isScenePick, periodForHour, sceneById, weatherOf, type ScenePick,
 } from './scenes';
+import { createStage } from './stage';
+import AsciiCanvas, { type GridLayout, type PaintEnv } from './term/AsciiCanvas';
+import { fitBanner, type BannerMask } from './term/banner';
+import { Grid } from './term/grid';
+import { STILL_SIGNAL } from './term/signal';
+import { createTuiScreen } from './term/tuiScreen';
 import { useSignal } from './term/useSignal';
-import { useCoverSrc } from '@/hooks/useCoverSrc';
-
-const PROGRESS_CELLS = 16;
-const VOL_CELLS = 8;
-
-/* Print cadence: 14ms a cell, compressed past ~32 cells so even a very long
-   title lands inside the cap rather than holding the pane for a second. */
-const PRINT_STEP_MS = 14;
-const PRINT_CAP_MS = 450;
+import { useAsciiCover } from './useAsciiCover';
+import {
+  createTtyMotion, drawTty, type ScrollId, type TargetId, type TtyLayout, type TtyModel,
+} from './view';
 
 const isFlag = (v: unknown): v is '1' | '0' => v === '1' || v === '0';
 const SCENE_ORDER: readonly ScenePick[] = ['auto', ...SCENES.map(s => s.id)];
+
+/** The glyph size: a phone gets a few more columns, a desktop a little more
+ *  air. */
+const ttyFont = (w: number): number => (w < 520 ? 11 : w < 1000 ? 12 : 13);
+const LINE_HEIGHT = 1.3;
+/** Rows a wheel notch scrolls. */
+const WHEEL_ROWS = 3;
+
+const EMPTY_LAYOUT: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, scene: null, request: null };
 
 /** The hour on the station's clock, for picking a scene when the feed hasn't
  *  named the day period. */
@@ -74,116 +91,39 @@ function stationHour(d: Date, timeZone: string | null | undefined): number {
   }
 }
 
-/** The reveal is a clip-path wipe stepped to the character count, not an
- *  opacity ramp. Keyed on its own text, so changing the text remounts and
- *  reprints. No exit animation, deliberately — which is also why this needs no
- *  AnimatePresence. */
-function Printed({
-  text, printing, delay = 0, className, children,
-}: {
-  /** The line's plain text — sets the cadence, and keys the reprint. */
-  text: string;
-  printing: boolean;
-  delay?: number;
-  className?: string;
-  /** What to render when the line carries markup. Defaults to `text`. */
-  children?: React.ReactNode;
-}) {
-  const cells = Math.max(text.length, 1);
-  // Lite mode means no motion element at all: a zero-duration transition would
-  // still paint `initial` for a frame, and here `initial` is a full-width clip
-  // — a blank line flashing on every track change.
-  if (!printing) {
-    return <span className={cn('inline-block', className)}>{children ?? text}</span>;
-  }
-  const duration = Math.min(cells * PRINT_STEP_MS, PRINT_CAP_MS) / 1000;
-  return (
-    <m.span
-      key={text}
-      // Units match across both keyframes (all four values percent) so motion
-      // interpolates the inset rather than snapping between two strings it
-      // can't line up.
-      initial={{ clipPath: 'inset(0% 100% 0% 0%)' }}
-      animate={{ clipPath: 'inset(0% 0% 0% 0%)' }}
-      transition={{ duration, delay, ease: steps(cells) }}
-      className={cn('inline-block', className)}
-    >
-      {children ?? text}
-    </m.span>
-  );
+/** What the DOM layer needs from a layout: when this changes, React renders. */
+function layoutKey(l: TtyLayout): string {
+  return JSON.stringify([
+    l.targets.map(t => [t.id, t.rect, t.label, t.pressed, t.disabled, t.title]),
+    l.scrolls, l.theme, l.cover, l.request,
+  ]);
 }
 
-/** A TUI window: a ruled frame with its title set into the top border, the
- *  way lazygit and btop label theirs. */
-function Pane({
-  title, hint, right, className, bodyClassName, children,
-}: {
-  title: React.ReactNode;
-  hint?: React.ReactNode;
-  /** Controls set into the top border's right end. */
-  right?: React.ReactNode;
-  /** The frame itself: size and placement. */
-  className?: string;
-  /** The body inside it: padding, gaps, scrolling. A frame that scrolled
-   *  would clip the title sitting on its border. */
-  bodyClassName?: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <section className={cn('relative flex min-h-0 min-w-0 flex-col border border-[var(--line)]', className)}>
-      <h2 className="absolute -top-[0.6em] left-3 m-0 flex max-w-[calc(100%-1.5rem)] items-baseline gap-2 bg-bg px-1.5 text-[11px] leading-none font-normal tracking-[0.14em] whitespace-nowrap select-none">
-        <span className="font-bold text-ink uppercase">{title}</span>
-        {hint && <span className="truncate text-muted">{hint}</span>}
-      </h2>
-      {right && (
-        <div className="absolute -top-[0.6em] right-3 flex items-baseline gap-1 bg-bg px-1.5 text-[11px] leading-none tracking-[0.1em]">
-          {right}
-        </div>
-      )}
-      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', bodyClassName)}>{children}</div>
-    </section>
-  );
-}
+/** Places an overlay element on a cell rect: the rect goes on it as CSS
+ *  variables (`--x`… in cells), and CELL turns them into pixels with the
+ *  overlay's `--cw`/`--ch`. Inline styles are off-limits (issue #50). */
+const onCells = (r: { x: number; y: number; columns: number; rows: number }) => (el: HTMLElement | null) => {
+  if (!el) return;
+  el.style.setProperty('--x', String(r.x));
+  el.style.setProperty('--y', String(r.y));
+  el.style.setProperty('--w', String(r.columns));
+  el.style.setProperty('--h', String(r.rows));
+};
+const CELL = 'absolute top-[calc(var(--y)*var(--ch))] left-[calc(var(--x)*var(--cw))] h-[calc(var(--h)*var(--ch))] w-[calc(var(--w)*var(--cw))]';
 
-/** One key on the htop-style bar: the key itself, then its action on a
- *  filled label. `pressed` inverts the label for toggles that are on. */
-function FnKey({
-  k, label, onClick, pressed, disabled, ariaLabel, className,
-}: {
-  k: string;
-  label: React.ReactNode;
-  onClick: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-  ariaLabel?: string;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={pressed}
-      aria-label={ariaLabel}
-      className={cn(
-        'v3-focus group inline-flex cursor-pointer items-stretch border-0 bg-transparent p-0 font-mono text-[11px] leading-[1.6] tracking-[0.06em] uppercase disabled:cursor-default',
-        className,
-      )}
-    >
-      <span className="pr-1 font-bold text-ink">{k}</span>
-      <span
-        className={cn(
-          'px-1.5',
-          pressed
-            ? 'bg-ink text-bg'
-            : 'bg-[var(--accent)] text-bg group-hover:bg-ink group-disabled:bg-[var(--accent)]',
-        )}
-      >
-        {label}
-      </span>
-    </button>
-  );
-}
+/** The overlay's own box and cell size, from the painter's layout. */
+const onGrid = (g: GridLayout) => (el: HTMLElement | null) => {
+  if (!el) return;
+  el.style.setProperty('--cw', `${g.cellW}px`);
+  el.style.setProperty('--ch', `${g.cellH}px`);
+  el.style.setProperty('--gx', `${g.left}px`);
+  el.style.setProperty('--gy', `${g.top}px`);
+  el.style.setProperty('--gw', `${g.cols * g.cellW}px`);
+  el.style.setProperty('--gh', `${g.rows * g.cellH}px`);
+  el.style.setProperty('--fs', `${g.fontSize}px`);
+};
+
+type Base = Omit<TtyModel, 't' | 'aspect' | 'banner' | 'signal'>;
 
 export default function TtySkin(_props: SkinProps) {
   const {
@@ -209,9 +149,9 @@ export default function TtySkin(_props: SkinProps) {
   const like = useTrackLike();
   const calm = useSkinCalm();
 
-  // The panes' pictures wait for this (every stored pref lands in the same
-  // commit): with focus saved, they'd mount canvases and atlases only for
-  // the stage to replace them a commit later.
+  // The pictures wait for this (every stored pref lands in the same commit):
+  // with focus saved, they'd build the panes' scope and cover only for the
+  // stage to replace them a commit later.
   const [focusPref, setFocusPref, prefsLoaded] = useStoredPref('subwave:tty-focus', '0', isFlag);
   const focus = focusPref === '1';
   const toggleFocus = () => setFocusPref(focus ? '0' : '1');
@@ -241,13 +181,13 @@ export default function TtySkin(_props: SkinProps) {
   const [reqOpen, setReqOpen] = useState(false);
   const [logDeep, setLogDeep] = useState(false);
   const [rawCover, setRawCover] = useState(false);
+  const [hover, setHover] = useState<TargetId | null>(null);
+  const [scroll, setScroll] = useState<Record<ScrollId, number | null>>({ booth: null, history: null });
   const slip = useRequestSlip({
     sent: 'request received — the DJ is on it.',
     refused: 'request refused.',
     failed: 'network error — request not sent.',
   });
-  const reqInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { if (reqOpen) reqInputRef.current?.focus(); }, [reqOpen]);
 
   useKeyboardShortcuts(
     {
@@ -288,18 +228,11 @@ export default function TtySkin(_props: SkinProps) {
   }, [showTuneIn, offline]);
 
   const history = (state.history ?? []).slice(0, logDeep ? 40 : 12);
-  const filled = ratio == null ? 0 : Math.round(ratio * PROGRESS_CELLS);
-  const volFilled = Math.round(volume * VOL_CELLS);
   const coverId = nowPlaying?.subsonic_id;
   const coverUrl = useCoverSrc(offline ? null : coverId);
   useEffect(() => { setRawCover(false); }, [coverUrl]);
+  const paintCover = useAsciiCover(coverUrl, () => setRawCover(true));
 
-  // Lite mode's CSS kill can't reach motion — gate the print ourselves. The
-  // first paint doesn't print either, because the boot log already animates.
-  const mayPrint = useSkinMotion();
-  const painted = useRef(false);
-  useEffect(() => { painted.current = true; }, []);
-  const printing = mayPrint && painted.current;
 
   const albumLine = [nowPlaying?.album, nowPlaying?.year].filter(Boolean).join(' · ');
   const stage: StageInfo = {
@@ -315,7 +248,6 @@ export default function TtySkin(_props: SkinProps) {
     live: playing,
   };
   const caption = playing && onMic && voice ? { who: djName, text: voice.text } : null;
-  // The boot screen is opaque: nothing under it needs to animate.
   const covered = showOverlay && !offline;
 
   const tuneLabel = offline
@@ -324,354 +256,291 @@ export default function TtySkin(_props: SkinProps) {
       ? (status === 'playing' ? 'tuned ●' : 'tuning…')
       : 'tune in';
 
+  const base: Base = {
+    calm,
+    station: stationName,
+    show: showName || null,
+    dj: djName,
+    context: [contextLine(context), clock ? turnClock(clock.getTime(), timezone, stationLocale) : '']
+      .filter(Boolean).join(' · '),
+    offline,
+    tunedIn,
+    playing,
+    status: stage.status,
+    boot: covered,
+    focus: prefsLoaded && focus,
+    track: {
+      title: nowPlaying?.title ?? null,
+      artist: nowPlaying?.artist ?? null,
+      album: albumLine,
+      facts: meta.facts,
+      moods: meta.moods,
+      elapsed: fmtTime(elapsed),
+      duration: fmtTime(nowPlaying?.duration),
+      ratio,
+    },
+    booth: booth.map(line => ({
+      time: turnClock(line.t, timezone, stationLocale),
+      text: line.text,
+      kind: line.kind,
+      speaker: line.speaker ?? djName,
+      carried: line.carried,
+      boundary: line.boundary,
+    })),
+    upNext: upNext?.title ? { title: upNext.title, artist: upNext.artist ?? null, requestedBy: upNext.requestedBy ?? null } : null,
+    history: history.map(h => ({ time: turnClock(entryTime(h), timezone, stationLocale), title: h.title ?? '?', artist: h.artist ?? null })),
+    logDeep,
+    instrument,
+    coverShown: prefsLoaded,
+    coverAvailable: !!coverUrl,
+    rawCover,
+    scene: {
+      file: scene.file,
+      hint: scenePick === 'auto'
+        ? `auto · ${period?.replace('-', ' ') ?? 'station clock'}${weather !== 'clear' ? ` · ${weather}` : ''}`
+        : 'pinned',
+    },
+    keys: {
+      tuneLabel,
+      tunePressed: tunedIn && !offline,
+      tuneDisabled: offline,
+      tuneName: offline ? 'Off air' : tunedIn ? 'Stop listening' : 'Tune in',
+      muted,
+      like: { available: like.available, liked: like.liked, count: like.count, pending: like.pending },
+      volume,
+      listeners: listenerCount ?? null,
+      signal: signal.latencyMs != null ? `sig ${signal.latencyMs}ms · ${signal.quality}` : null,
+    },
+    request: {
+      open: reqOpen,
+      prompt: `listener@${stationName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'subwave'}:~$ req`,
+      ack: slip.ack ?? null,
+      sending: slip.sending,
+    },
+    scroll,
+    hover,
+  };
+
+  // The painter reads everything through refs: a new render never restarts it.
+  const live = useRef({ base, sceneId, weather, stage, caption, instrument, sample, paintCover });
+  live.current = { base, sceneId, weather, stage, caption, instrument, sample, paintCover };
+
+  const [grid, setGrid] = useState<GridLayout | null>(null);
+  const [layout, setLayout] = useState<TtyLayout>(EMPTY_LAYOUT);
+  const painter = useRef<{ paint: (g: Grid, t: number, env: PaintEnv) => void } | null>(null);
+  painter.current ??= (() => {
+    let model: TtyModel | null = null;
+    let out: TtyLayout = EMPTY_LAYOUT;
+    let published = '';
+    const motion = createTtyMotion();
+    const screen = createTuiScreen((f: Frame) => { if (model) out = drawTty(f, model, motion); });
+    const stagePaint = createStage();
+    const instruments = createInstrumentState();
+    const banners = new Map<string, BannerMask | null>();
+    let cover: Grid | null = null;
+    let sky: Grid | null = null;
+
+    return {
+      paint(g, t, env) {
+        const L = live.current;
+        const aspect = env.cellW / env.cellH;
+        const banner = (text: string, maxCols: number, maxRows: number) => {
+          const key = `${text}|${maxCols}|${maxRows}|${env.fontFamily}|${aspect.toFixed(3)}`;
+          if (!banners.has(key)) {
+            if (banners.size > 24) banners.clear();
+            banners.set(key, fitBanner(text, env.fontFamily, aspect, maxCols, maxRows));
+          }
+          return banners.get(key) ?? null;
+        };
+        const sig = L.base.calm ? STILL_SIGNAL : L.sample(performance.now());
+        model = { ...L.base, t, aspect, banner, signal: sig };
+        screen.draw(g, t);
+
+        // The chart instruments are the view's; the pictures are drawn here.
+        if (out.scope && !L.base.boot && !isChart(L.instrument)) {
+          const r = out.scope;
+          drawInstrument(L.instrument, g, sig, t, instruments, { x: r.x, y: r.y, w: r.columns, h: r.rows });
+        }
+        if (out.cover && !L.base.boot && !L.base.rawCover) {
+          const r = out.cover;
+          if (cover?.cols !== r.columns || cover.rows !== r.rows) cover = new Grid(r.columns, r.rows);
+          cover.clear();
+          L.paintCover(cover, env.theme.bg);
+          g.blit(cover, r.x, r.y);
+        }
+        if (out.scene && !L.base.boot) {
+          const r = out.scene;
+          if (sky?.cols !== r.columns || sky.rows !== r.rows) sky = new Grid(r.columns, r.rows);
+          sky.clear();
+          stagePaint(sky, t, {
+            sceneId: L.sceneId, weather: L.weather, info: L.stage, caption: L.caption, sig, calm: L.base.calm,
+            fontFamily: env.fontFamily, aspect,
+          });
+          g.blit(sky, r.x, r.y);
+        }
+
+        const key = layoutKey(out);
+        if (key !== published) {
+          published = key;
+          setLayout(out);
+        }
+      },
+    };
+  })();
+
+  // Lite mode paints one frame and repaints when this changes.
+  const still = calm ? JSON.stringify([base, sceneId, weather, stage, caption]) : null;
+
+  const actions: Record<TargetId, () => void> = {
+    boot: tuneInFromOverlay,
+    focus: toggleFocus,
+    tune: handleTune,
+    mute: toggleMute,
+    like: () => void like.like(),
+    request: () => setReqOpen(true),
+    scope: cycleInstrument,
+    log: () => setLogDeep(d => !d),
+    'scene-prev': () => cycleScene(-1),
+    'scene-next': () => cycleScene(1),
+    'vol-down': () => adjustVolume(-0.125),
+    'vol-up': () => adjustVolume(0.125),
+    cover: () => setRawCover(v => !v),
+    'req-close': () => { slip.reset(); setReqOpen(false); },
+  };
+
+  const scrollBy = (id: ScrollId, rows: number) => {
+    const region = layout.scrolls.find(s => s.id === id);
+    if (!region) return;
+    const most = Math.max(0, region.total - region.rows);
+    const rest = region.rest === 'end' ? most : 0;
+    setScroll(prev => {
+      const next = Math.max(0, Math.min(most, (prev[id] ?? rest) + rows));
+      return { ...prev, [id]: next === rest ? null : next };
+    });
+  };
+  const drag = useRef<{ id: ScrollId; y: number } | null>(null);
+
+  const reqField = useRef<HTMLInputElement | null>(null);
+  const asking = layout.request != null;
+  useEffect(() => { if (asking) reqField.current?.focus(); }, [asking]);
+  const onFieldKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') void slip.send();
+    if (e.key === 'Escape') setReqOpen(false);
+  };
+  const fieldClass = cn(CELL, 'm-0 min-w-0 border-0 bg-transparent p-0 font-mono [font-size:inherit] [line-height:inherit] text-ink outline-none placeholder:text-muted');
+
   return (
-    <div className="absolute inset-0 overflow-hidden bg-bg p-3 font-mono text-[13px] leading-relaxed text-ink sm:p-6">
-      <div className="flex h-full w-full flex-col gap-4">
+    <div className="absolute inset-0 overflow-hidden bg-bg p-3 font-mono text-ink sm:p-6">
+      <div className="relative h-full w-full">
+        <AsciiCanvas
+          paint={(g, t, env) => painter.current!.paint(g, t, env)}
+          fontSize={ttyFont}
+          fps={20}
+          still={calm}
+          stillAt={4}
+          frame={still}
+          lineHeight={LINE_HEIGHT}
+          glow
+          onLayout={setGrid}
+          className="absolute inset-0"
+        />
 
-        {/* The status line. */}
-        <div className="flex flex-none items-center justify-between gap-x-4 border border-ink px-4 py-2.5">
-          <div className="min-w-0 truncate text-[13px] tracking-[0.1em]">
-            <span className={cn(offline ? 'text-muted' : 'text-[var(--accent)]')}>●</span>{' '}
-            <span className="font-bold">{stationName.toUpperCase()}</span>
-            {showName ? <> ▸ {showName.toUpperCase()}</> : null}
-            <span className="text-[var(--accent)]"> — WITH {djName.toUpperCase()}</span>
-          </div>
-          {/* Baseline-aligned so the palette can sit on the run's cap centre
-              (CAP_CENTRE_16). The focus toggle is text at every width, so the
-              nudge applies at every width too. */}
-          <div className="flex shrink-0 items-baseline gap-3 text-[12px]">
-            <span className="hidden max-w-[40vw] truncate tracking-[0.1em] text-muted uppercase sm:inline">
-              {[contextLine(context), clock ? turnClock(clock.getTime(), timezone, stationLocale) : '']
-                .filter(Boolean).join(' · ')}
-            </span>
-            <button
-              type="button"
-              onClick={toggleFocus}
-              aria-pressed={focus}
-              aria-label="Focus mode"
-              title={focus ? 'Back to the panes (F)' : 'Focus — the window becomes a scene (F)'}
-              className={cn(
-                'v3-focus shrink-0 cursor-pointer border-0 bg-transparent p-0 tracking-[0.1em] uppercase',
-                focus ? 'font-bold text-[var(--accent)]' : 'text-muted hover:text-ink',
-              )}
-            >
-              {focus ? '[▣ focus]' : '[▢ focus]'}
-            </button>
-            <ThemeSwitcher className={CAP_CENTRE_16} />
-          </div>
-        </div>
-
-        {focus ? (
-          <Pane
-            title={scene.file}
-            hint={scenePick === 'auto' ? `auto · ${period?.replace('-', ' ') ?? 'station clock'}${weather !== 'clear' ? ` · ${weather}` : ''}` : 'pinned'}
-            right={(
-              <>
-                <button type="button" aria-label="Previous scene" onClick={() => cycleScene(-1)}
-                  className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">[</button>
-                <span className="text-muted">scene</span>
-                <button type="button" aria-label="Next scene" onClick={() => cycleScene(1)}
-                  className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">]</button>
-              </>
-            )}
-            className="flex-1"
-            bodyClassName="relative overflow-hidden"
+        {grid && !covered && (
+          <div
+            ref={onGrid(grid)}
+            className="absolute top-(--gy) left-(--gx) h-(--gh) w-(--gw) text-(length:--fs) leading-(--ch)"
           >
-            <FocusStage sceneId={sceneId} weather={weather} info={stage} caption={caption} sample={sample} calm={calm} paused={covered} />
-            <p className="sr-only">
-              {offline
-                ? 'Off air.'
-                : `Now playing: ${nowPlaying?.title ?? 'unknown'}${nowPlaying?.artist ? ` by ${nowPlaying.artist}` : ''}.`}
-              {caption ? ` ${caption.who} on the mic: ${caption.text}` : ''}
-            </p>
-          </Pane>
-        ) : (
-          <>
-            <div className="grid min-h-0 flex-[2] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-4 lg:grid-cols-[1fr_380px] lg:grid-rows-1">
-              <Pane
-                title="now playing"
-                hint={stage.status}
-                bodyClassName="gap-4 overflow-y-auto px-5 pt-5 pb-4 sm:px-6"
-              >
-                <div className="flex min-w-0 flex-row items-start gap-4 sm:gap-6">
-                  <div className="flex min-w-0 flex-1 flex-col gap-3">
-                    <div className="text-[clamp(22px,4vw,46px)] leading-[1.05] font-extrabold tracking-[0.06em] uppercase">
-                      {offline ? (
-                        <span className="text-muted">— OFF AIR —</span>
-                      ) : (
-                        <Printed text={nowPlaying?.title ?? 'SCANNING…'} printing={printing} />
-                      )}
-                    </div>
-                    {!offline && nowPlaying?.artist && (
-                      <div className="text-[15px] tracking-[0.08em] uppercase">
-                        <Printed
-                          text={nowPlaying.artist + (albumLine ? ` — ${albumLine}` : '')}
-                          printing={printing}
-                          delay={0.12}
-                        >
-                          {nowPlaying.artist}
-                          {albumLine && <span className="text-muted"> — {albumLine}</span>}
-                        </Printed>
-                      </div>
-                    )}
-                    {!offline && (meta.facts.length > 0 || meta.moods.length > 0) && (
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] tracking-[0.1em] uppercase">
-                        {meta.facts.map(f => (
-                          <span key={f}><span className="text-muted">[</span>{f}<span className="text-muted">]</span></span>
-                        ))}
-                        {meta.moods.map(mood => (
-                          <span key={mood} className="text-[var(--accent)]">#{mood.replace(/\s+/g, '-')}</span>
-                        ))}
-                      </div>
-                    )}
-                    {!offline && (
-                      <div className="mt-1 text-[14px] tracking-[0.06em]">
-                        {fmtTime(elapsed)}{' '}
-                        {ratio != null ? (
-                          <>
-                            <span className="text-[var(--accent)]">{'▓'.repeat(filled)}</span>
-                            <span className="text-muted">{'░'.repeat(PROGRESS_CELLS - filled)}</span>
-                            {' '}{fmtTime(nowPlaying?.duration)}
-                          </>
-                        ) : (
-                          <span className="text-muted">▸ live — duration unknown</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="hidden flex-none flex-col items-center gap-1.5 sm:flex">
-                    <div className="h-[150px] w-[150px] border border-[var(--line)] lg:h-[176px] lg:w-[176px]">
-                      {rawCover && coverUrl ? (
-                        <img src={coverUrl} alt="" className="h-full w-full object-cover" />
-                      ) : prefsLoaded && (
-                        <AsciiCover url={coverUrl} onTainted={() => setRawCover(true)} />
-                      )}
-                    </div>
-                    {coverUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => setRawCover(v => !v)}
-                        aria-pressed={rawCover}
-                        className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-[10px] tracking-[0.14em] text-muted hover:text-ink"
-                      >
-                        {rawCover ? 'cover.raw ⇄ txt' : 'cover.txt ⇄ raw'}
-                      </button>
-                    ) : (
-                      <span className="text-[10px] tracking-[0.14em] text-muted">cover.txt</span>
-                    )}
-                  </div>
-                </div>
-                <Pane
-                  title={`scope · ${instrument}`}
-                  hint={playing ? undefined : 'idle'}
-                  right={(
-                    <button type="button" onClick={cycleInstrument}
-                      className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted uppercase hover:text-ink">
-                      [v] next
-                    </button>
-                  )}
-                  className="mt-1 h-[84px] flex-none sm:h-auto sm:min-h-[104px] sm:flex-1"
-                  bodyClassName="px-2 pt-3 pb-1.5"
-                >
-                  {prefsLoaded && <Scope id={instrument} sample={sample} calm={calm} paused={covered} />}
-                </Pane>
-              </Pane>
+            {layout.scrolls.map(s => (
+              <div
+                key={s.id}
+                ref={onCells(s.rect)}
+                aria-hidden="true"
+                className={cn(CELL, 'touch-none')}
+                onWheel={e => scrollBy(s.id, Math.sign(e.deltaY) * WHEEL_ROWS)}
+                onPointerDown={e => { drag.current = { id: s.id, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
+                onPointerMove={e => {
+                  const d = drag.current;
+                  if (!d || d.id !== s.id) return;
+                  const rows = Math.trunc((d.y - e.clientY) / grid.cellH);
+                  if (rows) { d.y -= rows * grid.cellH; scrollBy(s.id, rows); }
+                }}
+                onPointerUp={() => { drag.current = null; }}
+                onPointerCancel={() => { drag.current = null; }}
+              />
+            ))}
 
-              <Pane title="booth" hint="tail -f" bodyClassName="gap-3 px-5 pt-5 pb-4">
-                <ScrollArea className="-mx-5 min-h-0 flex-1">
-                  <div className="flex flex-col gap-3 px-5">
-                    {booth.length === 0 && (
-                      <div className="text-[12px] text-muted">▸ waiting for the booth…</div>
-                    )}
-                    {/* After a show boundary the previous show's tail is dimmed and
-                        voiced under its own host, below a rule (#1690). */}
-                    {booth.map((line, i) => line.boundary ? (
-                      <div key={`${line.t ?? i}-${i}`} role="separator" className="truncate text-[12px] leading-relaxed text-muted">
-                        ──── {line.text} ────
-                      </div>
-                    ) : (
-                      <div key={`${line.t ?? i}-${i}`} className={cn('text-[12px] leading-relaxed break-words', line.carried && 'opacity-60')}>
-                        <span className="text-muted">{turnClock(line.t, timezone, stationLocale)}</span>{' '}
-                        {line.kind === 'voice' ? (
-                          <>
-                            <span className="font-bold text-[var(--accent)]">{(line.speaker ?? djName).toUpperCase()} ●</span>{' '}
-                            <span>“{line.text}”</span>
-                          </>
-                        ) : (
-                          <span className="text-muted">{line.kind === 'dj' ? 'dj' : 'sys'} ▸ {line.text}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </ScrollArea>
-                <div className={cn('text-[12px] text-muted', styles.cursor)}>▊</div>
-              </Pane>
-            </div>
+            {layout.cover && rawCover && coverUrl && (
+              <img ref={onCells(layout.cover)} src={coverUrl} alt="" className={cn(CELL, 'object-cover')} />
+            )}
 
-            <div className="grid min-h-0 flex-none grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-4 sm:flex-[1] sm:grid-cols-2 sm:grid-rows-1">
-              <Pane title="up next" hint="queue" bodyClassName="gap-2.5 px-5 pt-5 pb-4">
-                {upNext?.title ? (
-                  <>
-                    <div className="truncate text-[14px] font-bold tracking-[0.06em] uppercase">
-                      {upNext.title}
-                      {upNext.artist && <span className="font-normal text-muted"> — {upNext.artist}</span>}
-                    </div>
-                    <div className="text-[11px] tracking-[0.1em] text-muted">
-                      queued{upNext.requestedBy ? ` · wire request — ${upNext.requestedBy}` : ''}
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[12px] text-muted">queue empty — the DJ decides at the wire</div>
-                )}
-              </Pane>
-              <Pane title="last" hint={logDeep ? 'history | head -40' : 'history | head'} className="hidden sm:flex" bodyClassName="gap-2 px-5 pt-5 pb-4">
-                <ScrollArea className="-mx-5 min-h-0 flex-1">
-                  <div className="flex flex-col gap-2 px-5">
-                    {history.length === 0 && <div className="text-[12px] text-muted">nothing yet this session</div>}
-                    {history.map((h, i) => (
-                      <div key={`${h.t ?? i}-${h.title ?? i}`} className="truncate text-[12px] uppercase">
-                        <span className="text-muted">{turnClock(entryTime(h), timezone, stationLocale)}</span>{' '}
-                        {h.title ?? '?'}
-                        {h.artist && <span className="text-muted"> — {h.artist}</span>}
-                      </div>
-                    ))}
-                  </div>
-                </ScrollArea>
-              </Pane>
-            </div>
-          </>
-        )}
+            {layout.targets.filter(t => t.id !== 'boot').map((t, i) => (
+              <button
+                key={`${t.id}-${i}`}
+                type="button"
+                aria-label={t.label}
+                aria-pressed={t.pressed}
+                disabled={t.disabled}
+                title={t.title}
+                onClick={actions[t.id]}
+                onPointerEnter={() => setHover(t.id)}
+                onPointerLeave={() => setHover(h => (h === t.id ? null : h))}
+                ref={onCells(t.rect)}
+                className={cn(CELL, 'v3-focus cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default')}
+              />
+            ))}
 
-        {reqOpen ? (
-          <div className="flex flex-none flex-col gap-1.5 border border-[var(--accent)] bg-[var(--field)] px-4 py-2.5 text-[12px]">
-            <div className={cn('flex items-baseline gap-3', slip.closed && 'flex-wrap')}>
-              <span className="font-bold text-[var(--accent)] select-none">listener@{stationName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'subwave'}:~$ req</span>
-              {slip.ack ? (
-                <>
-                  {/* A closed line wraps, onto its own row on a phone: it is the
-                      only thing the box says, and one line cuts it to a word. */}
-                  <span className={cn('flex-1', slip.closed ? 'min-w-[16rem]' : 'min-w-0 truncate')}>{slip.ack}</span>
-                  <button
-                    type="button"
-                    className="v3-focus cursor-pointer border-0 bg-transparent p-0 tracking-[0.1em] text-muted uppercase hover:text-ink"
-                    onClick={() => { slip.reset(); setReqOpen(false); }}
-                  >
-                    [esc] close
-                  </button>
-                </>
-              ) : (
-                <>
-                  <input
-                    ref={reqInputRef}
-                    value={slip.text}
-                    onChange={e => slip.setText(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') void slip.send();
-                      if (e.key === 'Escape') setReqOpen(false);
-                    }}
-                    aria-label="Request a song"
-                    placeholder="artist, song, or a vibe… [enter] send · [esc] cancel"
-                    className="v3-focus min-w-0 flex-1 border-0 bg-transparent font-mono text-[12px] text-ink outline-none placeholder:text-muted"
-                  />
-                  <span className={cn('text-muted select-none', slip.sending && 'text-[var(--accent)]')}>
-                    {slip.sending ? 'sending…' : '▊'}
-                  </span>
-                </>
-              )}
-            </div>
-            {!slip.ack && (
-              <div className="flex items-baseline gap-3">
-                <span className="text-muted select-none">  --from</span>
+            {layout.theme && (
+              <div ref={onCells(layout.theme)} className={cn(CELL, 'flex items-center justify-end')}>
+                <ThemeSwitcher />
+              </div>
+            )}
+
+            {layout.request && (
+              <>
                 <input
+                  ref={el => { reqField.current = el; onCells(layout.request!.text)(el); }}
+                  value={slip.text}
+                  onChange={e => slip.setText(e.target.value)}
+                  onKeyDown={onFieldKey}
+                  aria-label="Request a song"
+                  placeholder="artist, song, or a vibe… [enter] send · [esc] cancel"
+                  className={fieldClass}
+                />
+                <input
+                  ref={onCells(layout.request.name)}
                   value={slip.name}
                   onChange={e => slip.setName(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') void slip.send();
-                    if (e.key === 'Escape') setReqOpen(false);
-                  }}
+                  onKeyDown={onFieldKey}
                   aria-label="Your name (optional)"
                   placeholder="your name (optional)"
                   maxLength={REQUEST_NAME_MAX}
-                  className="v3-focus min-w-0 flex-1 border-0 bg-transparent font-mono text-[12px] text-ink outline-none placeholder:text-muted/70"
+                  className={fieldClass}
                 />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--line)] pt-2.5">
-            <FnKey
-              k="␣"
-              label={tuneLabel}
-              onClick={handleTune}
-              pressed={tunedIn && !offline}
-              disabled={offline}
-              ariaLabel={offline ? 'Off air' : tunedIn ? 'Stop listening' : 'Tune in'}
-            />
-            <FnKey k="M" label={muted ? 'muted' : 'mute'} onClick={toggleMute} pressed={muted} />
-            {like.available && (
-              <FnKey
-                k="♥"
-                label={`${like.liked ? 'liked' : 'like'}${like.count > 0 ? ` ${like.count}` : ''}`}
-                onClick={() => void like.like()}
-                pressed={like.liked}
-                disabled={like.pending || like.liked}
-                ariaLabel={like.liked ? 'Liked' : 'Like this track'}
-                className={cn(like.pending && 'opacity-60')}
-              />
-            )}
-            <FnKey k="R" label="request" onClick={() => setReqOpen(true)} />
-            {focus ? (
-              <FnKey k="[]" label="scene" onClick={() => cycleScene(1)} />
-            ) : (
-              <>
-                <FnKey k="V" label="scope" onClick={cycleInstrument} />
-                <FnKey k="L" label={logDeep ? 'short log' : 'full log'} onClick={() => setLogDeep(d => !d)} pressed={logDeep} className="hidden sm:inline-flex" />
               </>
             )}
-            <FnKey k="F" label="focus" onClick={toggleFocus} pressed={focus} />
-            <span className="ml-auto flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] tracking-[0.08em] uppercase">
-              {signal.latencyMs != null && tunedIn && (
-                <span className="hidden text-muted lg:inline">sig {signal.latencyMs}ms · {signal.quality}</span>
-              )}
-              {listenerCount != null && (
-                <span className="hidden text-muted sm:inline">{listenerCount} listening</span>
-              )}
-              <span className="inline-flex items-baseline gap-1.5">
-                <span className="font-bold text-ink">↑↓</span>
-                <button type="button" aria-label="Volume down" onClick={() => adjustVolume(-0.125)}
-                  className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">−</button>
-                <span aria-label={`Volume ${Math.round(volume * 100)}%`}>
-                  vol <span className="text-ink">{'█'.repeat(volFilled)}</span>
-                  <span className="text-muted">{'░'.repeat(VOL_CELLS - volFilled)}</span>{' '}
-                  {Math.round(volume * 100)}
-                </span>
-                <button type="button" aria-label="Volume up" onClick={() => adjustVolume(0.125)}
-                  className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">+</button>
-              </span>
-            </span>
           </div>
         )}
+
+        <div className="sr-only">
+          <p>
+            {offline
+              ? 'Off air.'
+              : `Now playing: ${nowPlaying?.title ?? 'unknown'}${nowPlaying?.artist ? ` by ${nowPlaying.artist}` : ''}.`}
+            {caption ? ` ${caption.who} on the mic: ${caption.text}` : ''}
+          </p>
+          {upNext?.title && <p>Up next: {upNext.title}{upNext.artist ? ` by ${upNext.artist}` : ''}.</p>}
+          {slip.ack && <p role="status">{slip.ack}</p>}
+        </div>
       </div>
 
       {/* The tap/keypress is the browser's audio-unblock gesture. */}
       {covered && (
         <button
           type="button"
+          aria-label="Tune in"
           onClick={tuneInFromOverlay}
-          className="absolute inset-0 z-40 block w-full cursor-pointer bg-[var(--bg)] p-8 text-left font-mono text-[13px] leading-loose text-ink sm:p-14"
-        >
-          <span className="grid gap-1">
-            <BannerArt text={stationName} className={cn('mb-4 h-[84px] w-full max-w-[760px]', styles.bootline)} />
-            <span className={styles.bootline}>{stationName.toLowerCase()} tty — broadcast console</span>
-            <span className={cn(styles.bootline, 'text-muted')}>▸ resolving station ............ ok</span>
-            <span className={cn(styles.bootline, 'text-muted')}>▸ icecast mount /stream.mp3 .... ok</span>
-            <span className={cn(styles.bootline, 'text-muted')}>▸ dj session ................... live</span>
-            <span className={cn(styles.bootline, 'text-muted')}>▸ audio pipeline ............... locked</span>
-            <span className={cn(styles.bootline, 'font-bold')}>
-              audio locked — press any key to tune in <span className={styles.cursor}>▊</span>
-            </span>
-          </span>
-        </button>
+          className="absolute inset-0 z-40 block h-full w-full cursor-pointer border-0 bg-transparent p-0"
+        />
       )}
     </div>
   );
