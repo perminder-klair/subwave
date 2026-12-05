@@ -28,6 +28,7 @@ import { validateBodyAsync } from '../../middleware/validate.js';
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
+import { prepareWholeBeatGrid } from '../../music/whole-beat-grid.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -47,6 +48,18 @@ interface LibrarySong {
 }
 
 export const router = express.Router();
+
+// Explicit whole-recording preparation. Uses the installed analyzer and a
+// single in-flight grid request, independent of the normal tagging pass.
+router.post('/library/track/:id/beat-grid', requireAdmin, async (req, res) => {
+  try {
+    const result = await prepareWholeBeatGrid(String(req.params.id));
+    const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
+    return res.status(status[result.outcome]).json(result);
+  } catch {
+    return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare the beat grid.' });
+  }
+});
 
 // `cursor` is an opaque base64 of `albumOffset:songIndexInAlbum`; nextCursor is
 // null only at the end of the walk. A page that spends its scan budget before

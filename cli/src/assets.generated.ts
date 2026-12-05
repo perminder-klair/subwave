@@ -166,6 +166,7 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -436,9 +437,8 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      # Real downbeats for the bar grid: beat-this (Beat This!, heavy image
-      # only, ANALYZER_HEAVY=1; audible with stem blends on). Unset, anything
-      # else or a lean image = librosa's every-4th-beat grid.
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
@@ -606,6 +606,7 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -855,9 +856,8 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      # Real downbeats for the bar grid: beat-this (Beat This!, heavy image
-      # only, ANALYZER_HEAVY=1; audible with stem blends on). Unset, anything
-      # else or a lean image = librosa's every-4th-beat grid.
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
@@ -1000,6 +1000,7 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -1209,9 +1210,8 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      # Real downbeats for the bar grid: beat-this (Beat This!, heavy image
-      # only, ANALYZER_HEAVY=1; audible with stem blends on). Unset, anything
-      # else or a lean image = librosa's every-4th-beat grid.
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
@@ -1750,18 +1750,11 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
-# ANALYZE_DOWNBEATS=      # beat-this = take the bar grid (beats + bars, head
-#                         # and tail windows) from the Beat This! model, so
-#                         # stem-blend cues land on real downbeats. Needs the
-#                         # heavy analyzer image (ANALYZER_HEAVY=1), the only
-#                         # one that ships the model, and is audible only with
-#                         # stem blends on. Unset/anything else, or a lean
-#                         # image = librosa's every-4th-beat guess, whose bar
-#                         # phase is arbitrary. Costs ~3 s per track on two
-#                         # cores and up to ~225 MB more analyzer memory while
-#                         # loaded. Existing tracks keep their old grid until
-#                         # re-analysed (no whole-library re-grid needed): see
-#                         # docs/tts-heavy.md, "Real downbeats".
+# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! small0 on CPU for the head
+#                         # and tail bar grids and enable explicit whole-track
+#                         # preparation. Included in standard and heavy analyzer
+#                         # and AIO images. Unset keeps the original timing and
+#                         # preserves saved grids. See docs/tts-heavy.md.
 #                         # Opt-in also for licence reasons: code and weights
 #                         # are MIT, but some training audio is copyrighted
 #                         # (CPJKU/beat_this#18, #21); see CREDITS.md

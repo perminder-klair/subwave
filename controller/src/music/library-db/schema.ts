@@ -655,6 +655,11 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // it, so it never takes a number from upstream's migration sequence. Runs
   // last because the seed reads track_audio_vectors.
   ensureFacetStatus(d);
+  d.exec(`CREATE TABLE IF NOT EXISTS whole_track_beat_grids (
+    track_id TEXT NOT NULL PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    grid_json TEXT NOT NULL
+  )`);
   return effectiveDim;
 }
 

@@ -55,7 +55,7 @@ import time
 import urllib.request
 import warnings
 
-from beat_this_grid import DownbeatTracker, PREPROCESSING_VERSION, SMALL0_SHA256, grid_evidence
+from beat_this_grid import BT_SR, DownbeatTracker, PREPROCESSING_VERSION, SMALL0_SHA256, grid_evidence
 
 # 40s is enough for stable BPM (beat_track) / key (chroma); intro detection
 # only needs the first ~20-30s. Env-overridable; the window is shared by
@@ -255,10 +255,9 @@ ANALYZE_MAX_BYTES = _env_int("ANALYZE_MAX_BYTES", 12 * 1024 * 1024)
 # track on that grid. With the flag on, the beat and bar grid of BOTH windows
 # (head and tail) comes from Beat This! (CPJKU, ISMIR 2024) instead: a small
 # ONNX export run by onnxruntime on a numpy front end, no torch involved
-# (tools/beat-this/ has the export and the evaluation). Only the heavy images
-# ship onnxruntime and the model: the grid's only consumers are stem blends
-# and the stem cache, which need Demucs stems, so a lean image falls back to
-# today's grid and says why. BPM and key stay librosa's either way. Unset,
+# (tools/beat-this/ has the export and the evaluation). The same opt-in
+# enables explicit whole-track preparation on CPU. BPM and key stay
+# librosa's either way. Unset,
 # empty and unrecognised values all mean today's grid, byte for byte; an
 # unrecognised one also says so once here.
 DOWNBEAT_TRACKERS = ("beat-this",)
@@ -281,8 +280,8 @@ def downbeats_mode():
 
 
 DOWNBEATS = downbeats_mode()
-# Baked into the heavy (WITH_DEMUCS=1) builds of docker/Dockerfile.analyzer
-# and docker/Dockerfile.aio. A local offline venv points this at its own copy.
+# Included in docker/Dockerfile.analyzer and docker/Dockerfile.aio.
+# A local offline venv points this at its own copy.
 BEAT_THIS_MODEL = (
     os.environ.get("BEAT_THIS_MODEL", "").strip() or "/opt/analyzer/models/beat_this-small0.onnx"
 )
@@ -2009,11 +2008,9 @@ def get_downbeat_tracker():
             )
             _maybe_start_downbeat_release()
         except (ImportError, FileNotFoundError) as ex:
-            # The lean images ship neither onnxruntime nor the model.
             log(
-                f"ANALYZE_DOWNBEATS=beat-this needs the heavy analyzer image "
-                f"(ANALYZER_HEAVY=1, or subwave-aio-heavy), which ships onnxruntime "
-                f"and the Beat This model ({ex}); using librosa's bar grid for this run"
+                f"ANALYZE_DOWNBEATS=beat-this needs onnxruntime and the Beat This model "
+                f"from a current analyzer image ({ex}); using librosa's bar grid for this run"
             )
             _downbeat_failed = True
             return None
@@ -2649,10 +2646,11 @@ def render_transition(req):
     }
 
 
-def fetch_audio(url):
+def fetch_audio(url, *, whole=False):
     """Download (capped) to a temp file. Returns (path, complete) — `complete`
     is False when the byte cap truncated the download, which vetoes outro
-    analysis (the file's "tail" would be mid-song audio)."""
+    analysis (the file's "tail" would be mid-song audio). A whole-track grid
+    reads the complete raw response and checks its declared length."""
     suffix = ".audio"
     fd, path = tempfile.mkstemp(suffix=suffix, prefix="swanalyze_")
     try:
@@ -2666,9 +2664,13 @@ def fetch_audio(url):
                         break
                     out.write(chunk)
                     read += len(chunk)
-                    if read >= ANALYZE_MAX_BYTES:
+                    if not whole and read >= ANALYZE_MAX_BYTES:
                         break
-        return path, read < ANALYZE_MAX_BYTES
+                if whole:
+                    expected = resp.headers.get("Content-Length")
+                    if resp.status != 200 or read == 0 or (expected is not None and read != int(expected)):
+                        raise ValueError("music source did not return a complete recording")
+        return path, whole or read < ANALYZE_MAX_BYTES
     except BaseException:
         try:
             os.remove(path)
@@ -4530,11 +4532,71 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     return {name: out[name] for name in FACET_NAMES if name in out}
 
 
+def whole_beat_grid_facet(librosa, req, name):
+    """Measure or identify the complete recording without a window or stems pass."""
+    if DOWNBEATS != "beat-this":
+        return _unavailable("Beat This is off")
+    owned = False
+    path = None
+    try:
+        if req.get("path") and req.get("complete") is True:
+            path = req["path"]
+        elif req.get("stream_url") or req.get("url"):
+            path, _ = fetch_audio(req.get("stream_url") or req["url"], whole=True)
+            owned = True
+        else:
+            return _unavailable("no complete recording")
+        source = source_fingerprint(path, True)
+        if not source or source["bytes"] == 0:
+            return _failed("recording fingerprint unavailable")
+        if name == "beat_grid_source" or req.get("beat_grid_source") == source:
+            return _ok({"beat_grid_source": source})
+
+        tracker = get_downbeat_tracker()
+        if tracker is None or tracker.model_sha256 != SMALL0_SHA256:
+            return _unavailable("Beat This small0 model unavailable")
+        import numpy as np
+
+        pcm = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
+             "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"],
+            capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S,
+        ).stdout
+        audio = np.frombuffer(pcm, dtype="<f4")
+        duration_s = len(audio) / BT_SR
+        duration_ms = round(duration_s * 1000)
+        if duration_ms <= 0 or not np.all(np.isfinite(audio)):
+            return _failed("no decodable audio")
+        if decoded_short_of(probe_audio_format(path).duration_ms, duration_ms):
+            return _failed("the recording decoded short of its header duration")
+        beats, downbeats = tracker.track(audio, BT_SR, librosa)
+        # The tracker allows one frame of endpoint rounding. Store only
+        # markers within the measured portion of the decoded recording.
+        beats_ms = [round(float(t) * 1000) for t in beats if t <= duration_s]
+        downbeats_ms = [round(float(t) * 1000) for t in downbeats if t <= duration_s]
+        if not owned and source != source_fingerprint(path, True):
+            return _failed("recording changed during measurement")
+        return _ok({"whole_beat_grid": {
+            "status": "ready" if len(beats_ms) >= 4 and len(downbeats_ms) >= 2 else "sparse",
+            "version": 1, "backend": "beat-this-onnx", "model": "small0", "modelSha256": SMALL0_SHA256,
+            "preprocessingVersion": PREPROCESSING_VERSION,
+            "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
+        }})
+    except Exception as e:  # noqa: BLE001 — failed measurements remain retryable
+        return _failed(e)
+    finally:
+        _remove_owned_download(owned, path)
+
+
 def analyze_facet_request(librosa, req):
     """The worker's facet entry point: parse, open the source, compute, close.
     Raises FacetRequestError for a malformed request. Fetch / source-open
     failures fail the request; window failures stay inside their facets."""
-    facets = parse_facets(req.get("facets"))
+    requested = req.get("facets")
+    if requested in (["beat_grid"], ["beat_grid_source"]):
+        name = requested[0]
+        return {"facets": {name: whole_beat_grid_facet(librosa, req, name)}}
+    facets = parse_facets(requested)
     # The whole-file facets stream the music server's URL (or read a local
     # copy known to be complete); `stream_url` rides along with a path request.
     whole_input = whole_file_input(req.get("path"), req.get("complete"), req.get("stream_url") or req.get("url"))

@@ -159,7 +159,7 @@ def t_missing_model_falls_back_logged_once():
             assert aw.bar_grid(None, 22050, _FakeLibrosa(), FRAMES) == todays_grid()
             assert aw.bar_grid(None, 22050, _FakeLibrosa(), FRAMES, offset_s=3.0) == todays_grid(3.0)
             assert aw._downbeat_failed is True
-            loads = [m for m in logs if "needs the heavy analyzer image" in m]
+            loads = [m for m in logs if "needs onnxruntime and the Beat This model" in m]
             assert len(loads) == 1 and len(logs) == 1, logs
             assert "no Beat This model at" in loads[0], loads
             assert "librosa's bar grid" in loads[0], loads
@@ -179,7 +179,7 @@ def t_missing_onnxruntime_falls_back():
         def run(logs):
             assert aw.bar_grid(None, 22050, _FakeLibrosa(), FRAMES) == todays_grid()
             assert aw._downbeat_failed is True
-            assert any("needs the heavy analyzer image" in m and "onnxruntime" in m for m in logs), logs
+            assert any("needs onnxruntime and the Beat This model" in m for m in logs), logs
 
         with_state(run, "beat-this", model=__file__)
     finally:
@@ -330,7 +330,7 @@ def t_real_model_finds_band_downbeats():
     model = os.environ.get("BEAT_THIS_MODEL", "").strip() or "/opt/analyzer/models/beat_this-small0.onnx"
     have = all(importlib.util.find_spec(m) is not None for m in ("onnxruntime", "librosa"))
     if not have or not os.path.isfile(model):
-        print("      (skipped: needs onnxruntime, librosa and the Beat This model — runs in the heavy analyzer image)")
+        print("      (skipped: needs onnxruntime, librosa and the Beat This model)")
         return
     import librosa
 
@@ -536,8 +536,8 @@ def t_flat_route_hashes_only_a_learned_grid():
 test("flag values: unset/empty/off are off, beat-this is on, silently", t_flag_values)
 test("an unknown ANALYZE_DOWNBEATS value is off and says so", t_unknown_value_is_off_and_says_so)
 test("flag off: today's grid exactly, no tracker constructed", t_off_is_todays_grid_and_loads_nothing)
-test("missing model: today's grid, one line naming the heavy image", t_missing_model_falls_back_logged_once)
-test("missing onnxruntime: today's grid, the heavy image named", t_missing_onnxruntime_falls_back)
+test("missing model: today's grid, dependency named once", t_missing_model_falls_back_logged_once)
+test("missing onnxruntime: today's grid, dependency named", t_missing_onnxruntime_falls_back)
 test("a model that won't load is reported as such, not as a lean image", t_unloadable_model_is_not_blamed_on_the_image)
 test("failed inference: today's grid, logged once, model kept", t_inference_failure_falls_back_logged_once)
 test("tracker on: beats and bars from it, bars ⊂ beats, offset applied", t_tracker_grid_with_offset)

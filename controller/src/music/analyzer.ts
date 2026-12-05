@@ -16,7 +16,7 @@ import { envInt } from '../util/env.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
-import { parseBeatGridProvenance, type BeatGridProvenance } from '../schemas/beat-grid.js';
+import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource } from '../schemas/beat-grid.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -270,6 +270,8 @@ function localConfigured(): boolean {
 
 // A line of JSON from the stdio worker, or the sidecar's /analyze body — same
 // payload; ready/fatal/id are worker-only.
+type WorkerFacetAnswer = { status?: string; reason?: string; data?: WorkerMessage };
+
 interface WorkerMessage {
   id?: string;
   ok?: boolean;
@@ -305,7 +307,9 @@ interface WorkerMessage {
   tail_window?: unknown;
   tail_curve_unavailable?: unknown;
   // Facet-shape answer.
-  facets?: Record<string, { status?: string; reason?: string; data?: WorkerMessage }>;
+  facets?: Record<string, WorkerFacetAnswer>;
+  whole_beat_grid?: unknown;
+  beat_grid_source?: unknown;
   source?: Record<string, unknown>;
   // Capabilities advertised at ready but lost when the model was asked to load.
   // Rides on EVERY message: the failure it exists for answers ok=true with the
@@ -1278,7 +1282,8 @@ const readsWholeFile = (body: Record<string, unknown>) =>
   Array.isArray(body.facets) && body.facets.some(f => (WHOLE_FILE_FACET_NAMES as readonly unknown[]).includes(f));
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
 // reach it), so it needs the URL and the whole-file timeout too.
-const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null;
+const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
+  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1403,10 +1408,10 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
   };
 }
 
-async function facetRequest(
+async function rawFacetRequest(
   body: Record<string, unknown>,
   deadlineMs?: number,
-): Promise<FacetAnalysis> {
+): Promise<WorkerMessage> {
   const backend = await resolveBackend();
   if (!backend) throw new Error('no analysis backend available');
   const timeoutMs = analyzeRequestTimeoutMs(body, deadlineMs);
@@ -1427,7 +1432,24 @@ async function facetRequest(
     msg = await localRequestRaw(body, timeoutMs);
   }
   if (!msg.ok) throw new Error(msg.error || 'analysis failed');
-  return parseFacetAnswer(msg);
+  return msg;
+}
+
+async function facetRequest(body: Record<string, unknown>, deadlineMs?: number): Promise<FacetAnalysis> {
+  return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
+}
+
+export async function requestWholeBeatGrid(
+  songId: string,
+  facet: 'beat_grid' | 'beat_grid_source',
+  cachedSource?: BeatGridSource,
+): Promise<WorkerFacetAnswer | undefined> {
+  if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
+  const result = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), facets: [facet],
+    ...(cachedSource ? { beat_grid_source: cachedSource } : {}),
+  });
+  return result.facets?.[facet];
 }
 
 // Facet request for one track. A pre-fetched `localPath` is preferred, with
