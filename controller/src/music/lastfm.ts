@@ -134,53 +134,58 @@ async function askTopTags(
   gate?: LastfmKeyGate,
 ): Promise<TagLookup> {
   if (gate && !(await gate.admit())) return NOT_ANSWERED;
-  if (pacer && !(await pacer.turn())) {
-    gate?.settle(null);
-    return NOT_ANSWERED;
-  }
 
-  const params = new URLSearchParams({
-    method,
-    ...query,
-    autocorrect: '1',
-    api_key: resolveKey(),
-    format: 'json',
-  });
-
-  let lookup = NOT_ANSWERED;
+  // An admitted request always settles the gate, however it ends: while it is
+  // the gate's first, every other lookup in the pass waits on it, so a throw that
+  // skipped the settle would hang the step. A request that never got a reply
+  // (the pacer declined, or anything threw) settles as no refusal.
   let refusal: LastfmKeyRefusal | null = null;
   try {
-    const r = await fetchWithTimeout(`${LASTFM_API}?${params.toString()}`, {
-      method: 'GET',
-      headers: { 'User-Agent': 'sub-wave/tags' },
-      timeoutMs: TIMEOUT_MS,
-      bodyDeadline: true,
-    });
-    // A failed status can still carry Last.fm's JSON `error`; a 200 that isn't
-    // JSON is a failure in its own right, so it throws to the catch below.
-    const data = r.ok ? await r.json() : await r.json().catch(() => null);
-    const verdict = classifyTopTagsResponse(r.status, data);
-    if (verdict === 'key-refused') refusal = lastfmKeyRefusal(data);
-    // An unknown track is a normal miss, and a library has thousands of them. A
-    // refused key is the gate's to report, once for the pass.
-    if (!r.ok && !(refusal && gate) && (verdict !== 'miss' || method === 'artist.getTopTags')) {
-      console.warn(`[lastfm] ${method} → ${r.status} for "${label}"`);
-    }
-    if (verdict === 'answer') lookup = { tags: parseTopTags(data), answered: true, rateLimited: false };
-    else if (verdict === 'miss') lookup = { tags: [], answered: true, rateLimited: false };
-    else if (verdict === 'rate-limited') lookup = { tags: [], answered: false, rateLimited: true };
-  } catch (err: any) {
-    console.warn(`[lastfm] ${method} failed for "${label}": ${err?.message || err}`);
-  }
+    if (pacer && !(await pacer.turn())) return NOT_ANSWERED;
 
-  gate?.settle(refusal);
-  // The gate has stopped the pass, so the pacer has nothing to hold back.
-  if (pacer && !refusal) {
-    if (lookup.answered) pacer.answered();
-    else pacer.failed(lookup.rateLimited);
-    if (lookup.rateLimited) console.warn('[lastfm] rate limited — backing off');
+    const params = new URLSearchParams({
+      method,
+      ...query,
+      autocorrect: '1',
+      api_key: resolveKey(),
+      format: 'json',
+    });
+
+    let lookup = NOT_ANSWERED;
+    try {
+      const r = await fetchWithTimeout(`${LASTFM_API}?${params.toString()}`, {
+        method: 'GET',
+        headers: { 'User-Agent': 'sub-wave/tags' },
+        timeoutMs: TIMEOUT_MS,
+        bodyDeadline: true,
+      });
+      // A failed status can still carry Last.fm's JSON `error`; a 200 that isn't
+      // JSON is a failure in its own right, so it throws to the catch below.
+      const data = r.ok ? await r.json() : await r.json().catch(() => null);
+      const verdict = classifyTopTagsResponse(r.status, data);
+      if (verdict === 'key-refused') refusal = lastfmKeyRefusal(data);
+      // An unknown track is a normal miss, and a library has thousands of them. A
+      // refused key is the gate's to report, once for the pass.
+      if (!r.ok && !(refusal && gate) && (verdict !== 'miss' || method === 'artist.getTopTags')) {
+        console.warn(`[lastfm] ${method} → ${r.status} for "${label}"`);
+      }
+      if (verdict === 'answer') lookup = { tags: parseTopTags(data), answered: true, rateLimited: false };
+      else if (verdict === 'miss') lookup = { tags: [], answered: true, rateLimited: false };
+      else if (verdict === 'rate-limited') lookup = { tags: [], answered: false, rateLimited: true };
+    } catch (err: any) {
+      console.warn(`[lastfm] ${method} failed for "${label}": ${err?.message || err}`);
+    }
+
+    // The gate has stopped the pass, so the pacer has nothing to hold back.
+    if (pacer && !refusal) {
+      if (lookup.answered) pacer.answered();
+      else pacer.failed(lookup.rateLimited);
+      if (lookup.rateLimited) console.warn('[lastfm] rate limited — backing off');
+    }
+    return lookup;
+  } finally {
+    gate?.settle(refusal);
   }
-  return lookup;
 }
 
 async function lookupArtistTopTags(

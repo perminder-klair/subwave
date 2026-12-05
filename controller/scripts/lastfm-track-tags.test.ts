@@ -636,6 +636,25 @@ test('an outage on the first request does not hold the pool back to one', async 
   assert.deepEqual(both, [true, true]);
 });
 
+// The first admitted request holds every other lookup in the pass until it
+// settles, so a throw between admit and the reply must still settle the gate.
+test('a first request that throws before it is sent still lets the waiting lookups go', async () => {
+  artistReplies.set('B', tagReply('Rock'));
+  const within = <T>(p: Promise<T>) => Promise.race([
+    p,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('a waiting lookup hung')), 2000).unref()),
+  ]);
+
+  // Building the request throws: the artist name cannot be made a string.
+  const gate = lastfm.createLastfmKeyGate();
+  const unbuildable = { trim: () => 'Poison', toString: () => { throw new Error('unbuildable'); } } as unknown as string;
+  const first = lastfm.getArtistTopTags(unbuildable, { gate });
+  const waiting = lastfm.getArtistTopTags('B', { gate });
+  await assert.rejects(first, /unbuildable/);
+  assert.deepEqual(await within(waiting), ['rock']);
+  assert.equal(gate.refusal, null);
+});
+
 // A pass ends after six failures in a row, and a failed row stays owed for good.
 // In a fixed order, rows that always fail would end every pass at the same place.
 test('rows Last.fm always refuses cannot keep a pass from the rest of the library', async () => {

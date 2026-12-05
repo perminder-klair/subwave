@@ -46,7 +46,7 @@ export async function phaseEnrich(
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
   // One key gate for the whole step, artist and track lookups alike: a key Last.fm
   // refuses is asked once and reported once.
-  const gate = lastfmKeyGate();
+  const gate = createStepKeyGate();
   // Memoize on the in-flight PROMISE, not the value, so the pool below shares one
   // API call per artist.
   const artistTags = memoizeByKey<string[]>(artist =>
@@ -124,7 +124,7 @@ export async function phaseEnrich(
 }
 
 // The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
-function lastfmKeyGate(): lastfm.LastfmKeyGate {
+function createStepKeyGate(): lastfm.LastfmKeyGate {
   return lastfm.createLastfmKeyGate((refusal) => logEvent('warning', lastfmKeyRefusedLine(refusal)));
 }
 
@@ -140,7 +140,7 @@ export async function backfillLastfmTrackTags(
   ids: string[],
   concurrency: number,
   pacer: LastfmPacer = createLastfmPacer(),
-  gate: lastfm.LastfmKeyGate = lastfmKeyGate(),
+  gate: lastfm.LastfmKeyGate = createStepKeyGate(),
 ): Promise<number> {
   if (!ids.length || gate.refusal) return 0;
   console.log(`[tag] track tags: ${ids.length} tracks to look up via Last.fm (~4/s)`);
