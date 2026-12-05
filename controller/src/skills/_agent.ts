@@ -1035,6 +1035,10 @@ export async function runCapability(
     if (delivery.reason === 'script-leak') {
       return standDown('the DJ\'s line slipped into another writing system, so nothing aired');
     }
+    // So is a line naming another presenter who is not on the air.
+    if (delivery.reason === 'wrong-host') {
+      return standDown('the DJ\'s line named another presenter who is not on the air, so nothing aired');
+    }
     const reason = 'the station could not queue the rendered segment';
     queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
     return { aired: false, queued: false, deferred: false, text: null, reason };
