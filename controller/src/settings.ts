@@ -136,6 +136,7 @@ import {
   normalizeDjPrompts,
   normalizeDuckDepth,
   normalizeHandoverOffsetMinutes,
+  normalizeAutoReturnMinutes,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -711,6 +712,10 @@ export async function load() {
       offsetMinutes: normalizeHandoverOffsetMinutes(
         stored.handover?.offsetMinutes, DEFAULTS.handover.offsetMinutes,
       ),
+    },
+    // Repaired like the handover offset: a hand-edited 0 must not read as off.
+    autoReturn: {
+      minutes: normalizeAutoReturnMinutes(stored.autoReturn?.minutes, DEFAULTS.autoReturn.minutes),
     },
     station:
       typeof stored.station === 'string' && stored.station.trim()
@@ -1838,6 +1843,11 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // at each programme tick, not handed to liquidsoap as a startup file.
     const hv = parseSettingsPatchKey<{ offsetMinutes?: number }>('handover', patch.handover);
     if (hv.offsetMinutes !== undefined) next.handover.offsetMinutes = hv.offsetMinutes;
+  }
+  if ('autoReturn' in patch) {
+    // No restart: broadcast/auto-return-policy.ts reads it on every tick.
+    const ar = parseSettingsPatchKey<{ minutes?: number }>('autoReturn', patch.autoReturn);
+    if (ar.minutes !== undefined) next.autoReturn = { ...next.autoReturn, minutes: ar.minutes };
   }
   // Show-boundary fade (#1574). Read live by the drain (it stamps liq_cue_out
   // on the next pick that would cross a show change), so no restart and no

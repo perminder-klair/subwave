@@ -63,6 +63,7 @@ delete process.env.ADMIN_USER;
 delete process.env.ADMIN_PASS;
 
 const { queue } = await import('../src/broadcast/queue.js');
+const session = await import('../src/broadcast/session.js');
 const mode = await import('../src/broadcast/station-mode.js');
 const policy = await import('../src/broadcast/queue-edit-policy.js');
 const { publicQueueState } = await import('../src/util/public-feed.js');
@@ -347,6 +348,27 @@ test('the body is checked before anything moves', async () => {
   for (const body of [{ to: 'next', expectRev: rev() }, { qid: 'q-A', to: 'sideways', expectRev: rev() }, { qid: 'q-A', to: -1, expectRev: rev() }, { qid: 'q-A', to: 'next' }]) {
     assert.equal((await call('POST', '/dj/queue/move', body)).status, 400, JSON.stringify(body));
   }
+});
+
+test('each edit that landed writes one booth line; a refused one writes none', async () => {
+  session.start({ at: new Date().toISOString(), time: { period: 'day', vibe: 'day', mood: 'calm' }, weather: null, festival: null, dominantMood: 'calm', activeShow: null } as any);
+  const lines = () => session.getSession()!.messages.filter(m => m.kind === 'operator').map(m => [m.meta.action, m.text]);
+  stage([row('A'), row('B'), row('C'), row('D')]);
+  await move('q-D', 'next');
+  await move('q-A', 'down');
+  await move('q-C', 0);
+  await move('q-C', 'next', 'stale');                       // refused: no line
+  await call('DELETE', `/dj/queue/B?qid=q-B&expectRev=${rev()}`);
+  await call('POST', '/dj/queue/clear', { expectRev: rev() });
+  assert.deepEqual(lines(), [
+    ['play-next', 'Moved to play next by the operator: "Song D" by Artist'],
+    ['move', 'Moved down the queue by the operator: "Song A" by Artist'],
+    ['move', 'Moved up the queue by the operator: "Song C" by Artist'],
+    ['remove', 'Removed from the queue by the operator: "Song B" by Artist'],
+    ['clear', 'Queue cleared by the operator: 3 tracks removed'],
+  ]);
+  // Verbatim, so no prompt reads them back.
+  assert.ok(session.getSession()!.messages.filter(m => m.kind === 'operator').every(m => m.meta.verbatim === true));
 });
 
 // ── a playlist as one block ─────────────────────────────────────────────────

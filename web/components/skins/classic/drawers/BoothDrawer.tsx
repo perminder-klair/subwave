@@ -8,6 +8,7 @@ import {
   turnText,
   isCarriedTurn,
   isDjTurn,
+  isOperatorTurn,
   isShowBoundary,
   showBoundaryLabel,
   type TurnDisplayClass,
@@ -54,11 +55,13 @@ export default function BoothDrawer({ items, timezone, locale }: BoothDrawerProp
   const filtered = useMemo<SessionTurn[]>(() => {
     if (!items?.length) return [];
     // System turns (session cues, pick prompts) are operator-facing and never
-    // reach listeners. The one exception is the show-boundary separator that
-    // follows the previous show's carried tail after a hard roll (#1690); it
-    // stays in every filter so dimmed rows below it read as the last show.
+    // reach listeners. Two exceptions: the show-boundary separator that
+    // follows the previous show's carried tail after a hard roll (#1690),
+    // which stays in every filter so dimmed rows below it read as the last
+    // show, and an operator's press ("Skipped by the operator"), which says
+    // why a track ended early or a jingle played, under All.
     const ordered = [...items]
-      .filter((turn) => turnClass(turn) !== 'system' || isShowBoundary(turn))
+      .filter((turn) => turnClass(turn) !== 'system' || isShowBoundary(turn) || isOperatorTurn(turn))
       .reverse();
     if (filter === 'all') return ordered;
     return ordered.filter((turn) =>

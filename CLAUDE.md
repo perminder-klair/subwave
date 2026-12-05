@@ -89,6 +89,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - **State bootstrap is never fatal.** Guard each step and warn; Icecast and the dead-air guard must still come up.
 - **The admin lockout counts distinct guesses, never requests**, and `ADMIN_LOCKOUT=off` (env only) is the operator's final say (`infrastructure.md`). Only the routes behind the sign-in gate (`requireAdminUi`: `GET /admin-auth` and `GET /geocode`) say how many guesses are left, and only at three or fewer (`X-Admin-Attempts-Remaining`). The web console sends `X-Subwave-Console` so it is never answered with a Basic challenge.
 - **The edge drops Icecast's Basic challenge only for a client that can't answer it** (`?auth=`, or `Sec-Fetch-Dest: audio|video` from the same origin), in both Caddyfiles and every `docs/reverse-proxy.md` recipe. Unconditional either way is the bug: stripped, ffmpeg and mpv can't log in; kept, the browser's "Sign in" dialog covers the player (`infrastructure.md`).
+- **A "no art" cover answer is never believed on one answer, never cached `immutable`, and never kept during a scan.** `/cover/:id` asks once more before it believes a placeholder, error document or non-image body (a failed second ask leaves the first miss, never a 502), caches a believed miss 30 s, and serves one answered during or within 60 s of a library scan `no-store`, out of the LRU; only real art keeps a day `immutable` (`music/cover-policy.ts`, `infrastructure.md`, Cover art proxy).
 - **The listener-country chain fails open link by link** (`broadcast/listener-country.ts`). A later link runs when an earlier one misses (`XX`/`T1`), not only when it is absent.
 
 **Timing** (`broadcast.md`)
@@ -110,7 +111,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 
 **Audio** (`liquidsoap/CLAUDE.md`)
 - Keep fade duration equal to the cross buffer; vary the buffer, not the fade.
-- Ducking is `smooth_add`, never an RMS follower; `p` is the fraction of the music left up.
+- Ducking is `smooth_add_track` (the stdlib `smooth_add` with `normal` on tracks, copied from the stdlib of the Liquidsoap version the image pins), never an RMS follower and never the source-level stdlib `smooth_add`; `p` is the fraction of the music left up.
 - Every transition effect runs on Liquidsoap's single streaming thread, so its cost is its shape: the dissolve sums its combs and subtracts the dry once, never per tap.
 - Both sides of a rendered seam are gained by `music/loudness.ts` `resolveGainDb`, never from the analyzer's LUFS.
 - The Opus encoder is hard CBR (`vbr="none"`): `<burst-size>` is bytes, and VBR idle silence stretched a new listener's burst back past the pause (#2138).
@@ -163,6 +164,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - The station keeps making sound: the token cap, a muted voice and an LLM outage never stop the music.
 - Manual operator triggers are exempt from every automatic gate (frequency, budget, voice switch, clock switch).
 - **The station mode is the outer gate on the AI acting by itself** (`broadcast/station-mode.ts` `aiOnAir()`, decided on only by `queue.pickGateClosed()` and `voice-policy.autoVoiceAllowed()`). Manual, and Assist until it exists, closes both whatever auto-pick, auto-link and the voice switch hold, withdraws a pick still being chosen as it lands (`queue.stationHoldsPicks()`), and refuses a write to either switch; absent state is Auto. It is its own state file, switched by `POST /dj/mode`, never a settings field, and its change record stays off the public `GET /state` (`broadcast.md`).
+- **Auto-return is one clock, in `broadcast/auto-return-policy.ts`**: it runs only while the mode runs as Manual and no DJ track is queued or on air (so it starts when the DJ's last track ends), any operator on-air write resets it (`middleware/operator-on-air.ts`, never a read), and when due it switches through `setStationMode` with `reason: 'auto-return'`, asking again in that write's turn. Its minutes may change, never to off, and the clock rides only the admin `/dj/mode`, never the public `/state`, where its deadline would date the last press (`broadcast.md`).
 - **Queue edits name the revision they read** (`broadcast/queue-edit-policy.ts`, `queueRev` on `/state`): a stale one moves nothing (409 `queue-changed`, with the order now). A move takes sent rows back from the mixer and the drain resends them, under the drain's sender mutex; nothing goes ahead of the row that has left `dj_queue`, and in Auto the AI's own picks keep their places (`broadcast.md`).
 - An operator block (`POST /dj/queue-block`) reuses `queue.push()` and its existing opt-outs, with no new bypass; the never-play list still applies.
 - `requestedBy` says which exemptions a track gets, not who is waiting. Count waiting listeners as `queue.pendingListenerRequests()` plus the requests still resolving in `routes/request.ts`, which hold no queue slot yet.
@@ -173,4 +175,5 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - A multi-station switch is a pointer write + mixer restart + controller `process.exit`; never hot-swap state paths in-process.
 - A scheduled job deletes only files it wrote itself, matched on an anchored name (`backup/pure.ts`).
 - Operator curation outranks listener signal: an operator heart skips the `topLiked` cutoff and survives the trim.
+- **An operator's on-air press writes one booth line** (`broadcast/operator-lines.ts`): `role: 'event'`, `kind: 'operator'`, stamped verbatim so no prompt reads it, in public words with no person, token or skill name (`broadcast.md`).
 - Listeners never get a skip. `POST /dj/skip` is admin-only, and listener remote controls omit it.

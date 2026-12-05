@@ -54,6 +54,7 @@ import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
+import { claimOperatorPress, recordSpokenPress } from './operator-lines.js';
 import { getFullContext, getClockContext, energyForDaypart } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -199,8 +200,9 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
-import { aiOnAir, onStationModeChange, stationModePublic } from './station-mode.js';
-import type { StationModeView } from '../schemas/station-mode.js';
+import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
+import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
+import * as autoReturn from './auto-return-policy.js';
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -498,6 +500,9 @@ class Queue {
   _emptyDjQueueStreak = 0;      // consecutive reconcile checks seeing an empty dj_queue while sent items remain — see reconcileWithDjQueue
   _resolveFailStreak = 0;       // consecutive pushes Liquidsoap never resolved — re-pick budget, see onPushResolveFailed
   _deadlinePickAt = 0;          // last deadline-pick ATTEMPT (ms epoch) — failure-retry cooldown, see maybeDeadlinePick
+  // Auto-return (S19): the clock's state. Every rule is auto-return-policy.ts.
+  _autoReturn: autoReturn.AutoReturnClock = autoReturn.STOPPED_CLOCK;
+  _autoReturnFiring = false;
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
@@ -2854,7 +2859,9 @@ class Queue {
       const targetFile = channel === 'intro'
         ? config.liquidsoap.introFile
         : config.liquidsoap.sayFile;
-      const seg: SegmentDesc = { kind, channel, text: safeText, meta, persona };
+      // An operator's say, segment or skill rides its first accepted line
+      // (operator-lines.ts), and onSpoken writes the press when it airs.
+      const seg: SegmentDesc = { kind, channel, text: safeText, meta: { ...meta, ...claimOperatorPress() }, persona };
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
@@ -2961,6 +2968,8 @@ class Queue {
           ...(durationMs != null ? { durationMs } : {}),
         },
       });
+      // An operator's press this line carried, beside it and with its stamp.
+      recordSpokenPress(meta, airedAt);
       // An overlay ID gets the booth line and session turn every jingle gets,
       // but, like a manual or rotate jingle, no voice.* or dj.say webhook: a
       // relay posting DJ speech would otherwise post the ID every N songs.
@@ -3059,6 +3068,8 @@ class Queue {
       ...exchangeSegment(l, kind),
       settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
     }));
+    // An operator's segment or skill rides the exchange's first line.
+    segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
     if (!batchExchangeDelivery()) {
       for (const [index, l] of rendered.entries()) {
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
@@ -3246,6 +3257,10 @@ class Queue {
       this.log('scheduler', `Declined ${kind} — ${superseded.kind} is already waiting for the next track boundary`);
       return false;
     }
+    // An operator's say, segment or skill rides the first held clip, and
+    // onSpoken writes the press when that clip airs (operator-lines.ts).
+    const press = claimOperatorPress();
+    if (Object.keys(press).length) clips = [{ ...clips[0], meta: { ...clips[0].meta, ...press } }, ...clips.slice(1)];
     this._pendingVoice = {
       kind,
       clips,
@@ -3599,6 +3614,9 @@ class Queue {
     const segFor = (clip: PendingClip): SegmentDesc => p.exchange
       ? {
           ...exchangeSegment(clip, p.kind),
+          // A held exchange's clips carry `{}` but for an operator's press on
+          // the first one (holdForNextTrack), which must reach onSpoken.
+          meta: { ...clip.meta, ...exchangeSegment(clip, p.kind).meta },
           channel: 'intro',
           settlesHandoff: clip.settlesHandoff,
         }
@@ -4432,11 +4450,58 @@ class Queue {
   // lands (stationHoldsPicks) and reports the handover from its own tail.
   onStationModeChanged(next: StationModeView, prev: StationModeView) {
     this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
+      + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued or on air for ${prev.autoReturn.minutes} min)` : '')
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
       + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
     if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
       this.handOverToCoast('manual-mode');
     }
+    // Any change of mode starts the auto-return clock again (S19): a switch by
+    // hand is an operator on-air write, and a return to Auto stops it.
+    this._autoReturn = { emptySince: null, lastPress: Date.now() };
+  }
+
+  // Auto-return (S19, auto-return-policy.ts). Looks at the station, moves the
+  // clock to match, and says when it fires. Called from the watcher tick and
+  // from every read of the mode, so a read shows the same deadline the tick
+  // acts on; looking never resets a running clock.
+  autoReturnNow(now = Date.now()): { runs: boolean; minutes: number; at: number | null } {
+    // aiOnAir(), never stationModeView(): every mode view calls back in here.
+    const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming, this.current);
+    this._autoReturn = autoReturn.observe(this._autoReturn, runs, now);
+    const minutes = autoReturn.autoReturnMinutes();
+    return { runs, minutes, at: autoReturn.deadline(this._autoReturn, runs, minutes) };
+  }
+
+  autoReturnView(now = Date.now()): StationModeAutoReturn {
+    const { minutes, at } = this.autoReturnNow(now);
+    return autoReturn.autoReturnView(at, minutes);
+  }
+
+  // An operator on-air write (middleware/operator-on-air.ts): the clock starts
+  // again from now. Recorded in any mode, so the last press before a switch
+  // into Manual is never older than the switch itself.
+  noteOperatorOnAir(now = Date.now()) {
+    this._autoReturn = autoReturn.press(this._autoReturn, now);
+  }
+
+  // The watcher tick's half: when the clock is due, the mode goes back to Auto
+  // through setStationMode, the path a switch by hand takes, persisted, with
+  // reason auto-return. One attempt in flight at a time; a failed write is
+  // logged and tried again on a later tick, and the station stays as it was.
+  // The write waits its turn behind any other mode write, so it asks again
+  // there: a press or a DJ track that landed meanwhile keeps the desk.
+  maybeAutoReturn(now = Date.now()) {
+    if (this._autoReturnFiring) return;
+    const isDue = () => {
+      const { runs, minutes } = this.autoReturnNow(now);
+      return autoReturn.due(this._autoReturn, runs, minutes, now);
+    };
+    if (!isDue()) return;
+    this._autoReturnFiring = true;
+    void setStationMode('auto', { reason: 'auto-return', stillWanted: isDue })
+      .catch((err: Error) => this.log('error', `auto-return: could not switch back to Auto: ${err.message}`))
+      .finally(() => { this._autoReturnFiring = false; });
   }
 
   async runArmedBoundaryHandoff({
@@ -5278,7 +5343,7 @@ class Queue {
   // Play next, up, down or to an index. See queue-edit-policy.ts for who may
   // move what.
   async moveUpcoming(qid: string, to: QueueMoveStep | number, expectRev: string): Promise<
-    | { ok: true; landedAfterCommitted: boolean; moved: boolean }
+    | { ok: true; landedAfterCommitted: boolean; moved: boolean; direction?: 'next' | 'up' | 'down'; track?: { title?: string | null; artist?: string | null } }
     | { ok: false; reason: QueueEditRefusal }
   > {
     // A stale edit is refused at once, never made to wait out a drain in
@@ -5297,11 +5362,17 @@ class Queue {
       const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
       if (!plan.ok) return plan;
       if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
+      const fromIdx = order.indexOf(qid);
       const applied = await this.applyOrder(plan.order);
       if (!applied.ok) return applied;
+      const toIdx = plan.order.indexOf(qid);
       this.log('scheduler', `operator moved "${item.track?.title}" to ${plan.order.indexOf(qid) + 1} of ${plan.order.length}`
         + (plan.landedAfterCommitted ? ' (after the track already on its way to air)' : ''));
-      return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: true };
+      return {
+        ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: true,
+        direction: to === 'next' ? 'next' as const : toIdx < fromIdx ? 'up' as const : 'down' as const,
+        track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null },
+      };
     });
     return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
   }
@@ -5954,6 +6025,10 @@ class Queue {
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
+      // Auto-return (S19) rides this tick rather than a timer of its own: the
+      // deadline moves with every press and every queue change, and 1.5s is
+      // well inside a clock counted in minutes.
+      this.maybeAutoReturn();
     };
     void tick();
     setInterval(tick, NOW_PLAYING_POLL_MS);
@@ -6113,6 +6188,7 @@ onJingleRotateOwnerChange(owner => {
 // The station mode's side effects on the queue live on the queue; the mode
 // module stays free of a queue import.
 onStationModeChange((next, prev) => queue.onStationModeChanged(next, prev));
+setAutoReturnSource(() => queue.autoReturnView());
 
 // The station-ID and hourly prompts read their kind's recent frames through
 // broadcast/kind-openers.ts, which never imports the queue.

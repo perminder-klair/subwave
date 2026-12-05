@@ -180,9 +180,22 @@ class Station:
 
 
 def song_after_a_stinger(station):
-    """Wait until a stinger from A has aired and a song follows it."""
+    """Wait until a stinger from A has aired and the song after it is on air.
+
+    Timed from the stinger's own marker, not from a now-playing.json change:
+    the coast's playlist starts its next song as the current one ends, so
+    when the rotate's first pick at boot is a song, every later song marker
+    lands at the START of the stinger before it, and "the song marker after a
+    stinger" is then the next stinger's start. Which source the rotate picks
+    first is a boot race. The song starts within JINGLE_SECONDS of the
+    stinger's feed (CROSSFADE sooner when it overlaps); one second more puts
+    it surely on air, and the next stinger is still most of a song away.
+    """
     j = station.wait_event("jingle", "a stinger", timeout=90, after=0)
-    return station.wait_event("song", "the song after it", after=j + 1)
+    station.watch(station.events[j][0] + JINGLE_SECONDS + 1 - time.monotonic())
+    later = [e for e in station.events[j + 1:] if e[1] == "jingle"]
+    assert not later, f"another stinger aired before the song: {station.aired()}"
+    return j
 
 
 def idle(station):
