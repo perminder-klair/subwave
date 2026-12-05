@@ -735,7 +735,10 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
         recentOpeners: queue.getRecentOpeners(),
       });
     }
-    const outcome = await queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {});
+    // A styled line's presenter names come from the operator's instruction when
+    // it names them: the off-air-presenter guard takes the instruction as the
+    // line's credits, as generateAdLib's writer does (host-name-policy.ts).
+    const outcome = await queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : { credits: [text] });
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
     if (outcome.reason === 'stand-in') {
@@ -746,7 +749,8 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
     if (outcome.reason === 'script-leak') {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
-    // A presenter of this station who is not on the air, named in the line.
+    // A presenter of this station who is not on the air, named in the line
+    // though the instruction did not name them.
     if (outcome.reason === 'wrong-host') {
       return res.status(502).json({ error: 'the DJ\'s line named another presenter who is not on the air, so nothing aired' });
     }

@@ -2763,7 +2763,7 @@ class Queue {
   // The scene the off-air-presenter rule judges a line in (host-name-guard.ts,
   // registered below for the writer too). On the air: the roster's host and
   // guests, and the session's host (ahead of the grid after a look-ahead roll).
-  // The next show's presenter is on the air when the line's prompt offered him
+  // The next show's presenter is on the air when the line's prompt offered them
   // (host-name-guard.ts); `handover` is the live nod, for a caller that knows
   // no other. A line may carry the station, the weather place and the tracks
   // with their requesters; persona and show names are not offered here, since
@@ -2861,8 +2861,8 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [] }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[] } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [] }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[] } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -2876,7 +2876,7 @@ class Queue {
     const speaker = persona ?? settings.getEffectivePersona();
     const written = speaker?.name ? stripSpeakerLabel(text || '', [speaker.name]) : (text || '');
     const verbatim = meta?.verbatim === true;
-    const { text: safeText, dropped } = this.speakableLine(written, kind, { verbatim, persona: speaker, names: [...names, ...writerSources(text)] });
+    const { text: safeText, dropped } = this.speakableLine(written, kind, { verbatim, persona: speaker, names: [...names, ...writerSources(text)], credits });
     if (!safeText) {
       return {
         accepted: false, deferred: false, completed: Promise.resolve(false),

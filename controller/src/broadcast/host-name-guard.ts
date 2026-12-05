@@ -12,7 +12,7 @@
 // judged: the rule fails open, as it does on any error reading the scene.
 //
 // The next show's presenter is on the air for a line exactly when the line's
-// prompt offered him: the nod is `context.showHandover`, which
+// prompt offered that presenter: the nod is `context.showHandover`, which
 // context.ts previewedShowHandover() computes for the moment the prompt's
 // context describes. A pick link is written from the look-ahead context of
 // the moment its track airs (queue.ts runPickCycle, `showAt`), so its prompt

@@ -343,6 +343,9 @@ export async function generateAdLib({ instruction, context = null, recap = null,
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateAdLib',
     speaker: settings.getEffectivePersona(),
+    // A presenter the operator's own instruction names is the operator's
+    // choice (routes/dj.ts hands the gate the same instruction).
+    suppliedNames: clipped ? [clipped] : [],
   });
 }
 
@@ -487,6 +490,11 @@ function announceFallbackSystem(speaker: unknown): string {
     + settings.languageDirective(speaker) + '\n\n' + onAirLocationGrounding();
 }
 
+// The credits of a track a link introduces (host-name-guard's supplied names).
+function trackCredits(track: { title?: unknown; artist?: unknown; album?: unknown; albumArtist?: unknown } | null | undefined): unknown[] {
+  return track ? [track.title, track.artist, track.album, track.albumArtist] : [];
+}
+
 export async function generateLink(args: any) {
   const speaker = args.persona || settings.getEffectivePersona();
   if (settings.announceLinks(speaker)) {
@@ -520,6 +528,9 @@ export async function generateLink(args: any) {
     speaker,
     // The nod this prompt offered (followingShow reads the same field).
     handover: promptHandover(args.context),
+    // The track it introduces: an artist sharing a persona's name is that
+    // artist, as the pick-link trim judges it (trimLinkToIntro's credits).
+    suppliedNames: trackCredits(args.current),
   });
 }
 

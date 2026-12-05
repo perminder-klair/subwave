@@ -46,7 +46,11 @@ const MAX_TOKENS_TEXT = 4000;
 // voice on air. Both checks share the single retry, so a line is never
 // generated more than twice. `handover` is the next-show nod the writer's
 // prompt carried (undefined: the live one), so a presenter the prompt offered
-// is never judged off the air.
+// is never judged off the air. `suppliedNames` are the line's own credits the
+// rule may take a persona-like word for (a link's track, an operator's
+// instruction): the same list the speech gate gets as `credits`, so the writer
+// never spends its retry on a line the gate would air. Never the whole prompt,
+// whose recap can carry the previous host.
 export async function djText(args: any): Promise<string> {
   const out = await djTextOnce(args);
   if (args?.speaker === undefined) return out;
@@ -70,7 +74,10 @@ export async function djText(args: any): Promise<string> {
     logEvent('speech.scriptLeak', { kind, stage: 'retry', language: languages.primary, runs: leak.runs, scripts: leak.scripts });
     note += scriptLeakRetryNote(languages.primary, leak);
   }
-  const host = judgeHostNames(text, { speaker: args.speaker, kind, retry: true, handover: args.handover });
+  const host = judgeHostNames(text, {
+    speaker: args.speaker, kind, retry: true, handover: args.handover,
+    names: Array.isArray(args.suppliedNames) ? args.suppliedNames : [],
+  });
   if (host.action === 'regenerate') {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);

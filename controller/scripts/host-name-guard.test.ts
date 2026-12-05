@@ -1,4 +1,4 @@
-// A DJ never introduces another station presenter as himself on air.
+// A DJ never introduces another station presenter as the voice on air.
 //
 // Noticed on air (Greek-speaking personas, names invented here): the operator
 // moved the live show "Friday Drive" from Dario X to Lambros Karidis mid-show.
@@ -36,7 +36,7 @@ const { queue } = await import('../src/broadcast/queue.js');
 const { hostNameVerdict, wrongHostNames, nameKey } = await import('../src/util/host-name-policy.js');
 const { promptMemoryEntries } = await import('../src/broadcast/prompt-memory.js');
 const { trimLinkToIntro } = await import('../src/broadcast/dj-agent/enqueue.js');
-const { generateStationId } = await import('../src/llm/internal/prompts/scripts.js');
+const { generateStationId, generateLink } = await import('../src/llm/internal/prompts/scripts.js');
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 
 const template = settings.get().personas[0];
@@ -72,15 +72,15 @@ test('the ident that aired is rejected: Lambros "with Tom Pelagos", in Greek', (
   assert.equal(nameKey('Λάμπρος'), nameKey('Lambros'));
 });
 
-test('the speaker naming himself, in Greek or in Latin, airs', () => {
+test('the speaker naming themself, in Greek or in Latin, airs', () => {
   for (const line of [
     'Radio Example με τον Λάμπρο Καρίδη.',
     'Είμαι ο Λάμπρος Καρίδης, και συνεχίζουμε.',
     'Radio Example with Lambros Karidis.',
     'Ο Καρίδης εδώ, στο λιμάνι.',
   ]) assert.equal(policy(line, LAMBROS).action, 'keep', line);
-  // By id, whatever the name the caller holds; and a surname he shares with
-  // another persona is his own.
+  // By id, whatever the name the caller holds; and a surname the speaker
+  // shares with another persona is the speaker's own.
   assert.equal(hostNameVerdict('Λάμπρος Καρίδης εδώ.', { personas: PERSONAS, speaker: { id: LAMBROS.id, name: 'Lambros' } }).action, 'keep');
   const MARIA = { id: 'p_maria', name: 'Maria Karidis' };
   assert.equal(hostNameVerdict('Ο Καρίδης εδώ, στο λιμάνι.', { personas: [...PERSONAS, MARIA], speaker: LAMBROS, onAir: [LAMBROS.id] }).action, 'keep');
@@ -92,7 +92,59 @@ test('an English persona introducing another persona as the voice is rejected', 
   assert.equal(policy('You are listening to The Dead Professor on the night shift.', NOVA).action, 'drop');
   assert.equal(policy('Main Computer MK-69 here, keeping you company.', NOVA).action, 'drop');
   assert.equal(policy('Hier ist Übermensch, die Nacht gehört uns.', NOVA).action, 'drop');
-  assert.equal(policy('Pelagos here, with the late records.', NOVA).action, 'drop', 'a two-token name by its surname');
+  assert.equal(policy('And now, Pelagos here, with the late records.', NOVA).action, 'drop', 'a two-token name by its surname');
+  assert.equal(policy('Radio Example with Pelagos tonight.', NOVA).action, 'drop', 'a surname after a lowercase word');
+});
+
+// A capital is the only sign of a name, so a lone matched word does not count
+// where the capital proves nothing; a whole name, or a lone one in the middle
+// of a sentence, still does (host-name-policy.ts header).
+const STORM = { id: 'p_storm', name: 'Storm' };
+const ECHO = { id: 'p_echo', name: 'Echo' };
+const RIO = { id: 'p_rio', name: 'Rio' };
+const HALE = { id: 'p_hale', name: 'Hale' };
+const KORAL = { id: 'p_koral', name: 'DJ Koral Reef' };
+const ORDINARY = [...PERSONAS, STORM, ECHO, RIO, HALE, KORAL];
+const ordinary = (text: string, speaker: { id: string; name: string } = LAMBROS) =>
+  hostNameVerdict(text, { personas: ORDINARY, speaker, onAir: [speaker.id], kind: 'link' });
+
+test('a lone word that opens a sentence, or belongs to a longer name, is not a presenter', () => {
+  for (const line of [
+    'Alle zusammen jetzt, hier kommt mehr Musik.',
+    'Storm clouds are rolling in over the city tonight.',
+    'Bossa Nova classics for the evening.',
+    'Rio de Janeiro calling, and the samba keeps going.',
+    'Echo and the Bunnymen coming up after this.',
+    'Halle Berry was in that video. Ali Farka Touré is next.',
+    'Fine weather. Storm warnings are off for the weekend.',
+    'Ein langer Tag; Nova Scotia ruft.',
+  ]) assert.equal(ordinary(line).action, 'keep', line);
+  assert.equal(nameKey('Hale'), 'ali', 'the seed persona Hale keys to three letters');
+  assert.equal(ordinary('Radio Example with Hale tonight.').action, 'keep', 'a one-word name under four letters of key never matches');
+  assert.equal(ordinary('Radio Example with Rio tonight.').action, 'keep');
+});
+
+test('a real wrong-host line is still caught beside the new exemptions', () => {
+  for (const [line, said] of [
+    ['Radio Example with Storm, all night long.', 'Storm'],
+    ['Good evening, this is Radio Example with Nova.', 'Nova'],
+    ['Hey Nova here, stay close.', 'Nova'],
+    ['Stay with Echo for the late records.', 'Echo'],
+    [AIRED, 'Τομ Πέλαγο'],
+    ['Ο Καρίδης εδώ, στο λιμάνι.', 'Καρίδης'],
+    ['Mr. Pelagos is in the studio tonight.', 'Pelagos'],
+    ['Tom Pelagos here, with the late records.', 'Tom Pelagos'],
+    // A title is no word of a name: DJ is stripped (its key is "ds"), so
+    // "DJ Koral Reef" is a two-token name with a distinctive first name, and
+    // "Lady" beside a lone name excuses nothing.
+    ['Here with Koral, all night.', 'Koral'],
+    ['Our guest Lady Nova returns.', 'Nova'],
+  ] as const) {
+    const speaker = said === 'Καρίδης' ? DARIO : LAMBROS;
+    const v = ordinary(line, speaker);
+    assert.ok(v.action === 'drop', line);
+    assert.deepEqual(v.named.map(n => n.said), [said], line);
+  }
 });
 
 test('the show handoff, the roster and the exchange cast may name the other host', () => {
@@ -302,6 +354,25 @@ test('what the writer was handed never exempts a presenter: the recap that carri
   assert.deepEqual(spoken, []);
 });
 
+test('a link naming its own track\'s artist, who shares a persona\'s name, costs one call and airs', async () => {
+  // The track the link introduces is not on air or queued yet, so only its
+  // credits (generateLink's suppliedNames) say "Nova" is the artist.
+  const song = { id: 'nova-song', title: 'Luminous', artist: 'Nova', album: 'Night Swim' };
+  const line = 'Ακούμε τους Nova με το Luminous, ζεστά και αργά.';
+  replies = [line];
+  prompts = [];
+  const written = await generateLink({ persona: LAMBROS, current: song, context: {} });
+  assert.equal(written, line);
+  assert.equal(prompts.length, 1, 'no regeneration for the track\'s own artist');
+  assert.equal(trimLinkToIntro(written, song, LAMBROS as never, queue as never), line, 'and the trim airs it');
+  // Another track's link naming the persona is still regenerated once.
+  replies = [line, 'Ακούμε το Porcelain, ζεστά και αργά.'];
+  prompts = [];
+  await generateLink({ persona: LAMBROS, current: { id: 'p', title: 'Porcelain', artist: 'Moby', album: 'Play' }, context: {} });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /PRESENTER: a draft of this line named \\"Nova\\"/, 'the request body is JSON, so its quotes are escaped');
+});
+
 test('a clean line costs one call and comes back unchanged', async () => {
   replies = ['This is the night shift, stay with us.'];
   prompts = [];
@@ -349,7 +420,7 @@ test('after a mid-show host change the previous host\'s lines leave every prompt
   assert.ok(window.includes(LAMBROS_IDENT));
   for (const text of [recap, window, openers]) {
     assert.ok(!text.includes('Πέλαγο'), 'the previous host\'s greeting is gone');
-    assert.ok(!text.includes('Ντάριο'), 'every line he is credited with');
+    assert.ok(!text.includes('Ντάριο'), 'every line credited to the previous host');
   }
   assert.ok(recap.includes('Θάλασσα'), 'an unattributed line stays: nothing says whose it was');
   const messages = session.getSession()!.messages.map(m => m.text);
@@ -382,7 +453,7 @@ test('A -> B -> A keeps A\'s first lines and withholds B\'s; a legacy change tur
 });
 
 
-// ── the next presenter is on the air exactly when the line's prompt offered him
+// ── the next presenter is on the air exactly when the line's prompt offered them
 
 // Seen on air on 28 Nov 2026 (station clock UTC+2): at 11:38:23 a link by the
 // outgoing host said "coming up next with" the host of the 12:00 show, was
@@ -393,7 +464,6 @@ test('A -> B -> A keeps A\'s first lines and withholds B\'s; a legacy change tur
 // minutes out. Now the prompt's own nod is what the guard accepts.
 const { mock } = await import('node:test');
 const { previewedShowHandover } = await import('../src/context.js');
-const { generateLink } = await import('../src/llm/internal/prompts/scripts.js');
 
 const NOON = 's_noon';
 const EVENING = 's_evening';
@@ -439,7 +509,7 @@ async function offeredNodCase(iso: string, showAtIso: string, speaker: { id: str
     assert.equal(handover?.nextShow?.presenter, next.name, 'the look-ahead context offers the next presenter');
     assert.equal(previewedShowHandover(), null, 'while the live clock is still outside the final quarter hour');
 
-    // The writer: the prompt named him, so the reply costs one call.
+    // The writer: the prompt named that presenter, so the reply costs one call.
     replies = [line];
     prompts = [];
     const written = await generateLink({ persona: speaker, previous: PREVIOUS, current: SONG, context: { activeShow: { name: 'Current' }, showHandover: handover } });
@@ -471,7 +541,7 @@ test('a link written from the look-ahead nod naming the next host airs: 11:38:23
     'Το Porcelain του Moby, και σε λίγο έρχεται ο Τομ Πέλαγο με το Noon Tide.');
 });
 
-test('the 12:00 host naming the 18:00 host from his link\'s nod airs: 17:34:33, 26 minutes out', async () => {
+test('the 12:00 host naming the 18:00 host from their link\'s nod airs: 17:34:33, 26 minutes out', async () => {
   await offeredNodCase('2026-11-28T15:34:33.000Z', '2026-11-28T15:46:10.000Z', TOM, DARIO,
     'Το Porcelain του Moby. Μετά, ο Ντάριο σας κρατά συντροφιά στο Evening Swell.');
 });
