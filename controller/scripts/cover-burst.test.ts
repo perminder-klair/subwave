@@ -31,8 +31,9 @@ const img = (tag: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]
 const PLACEHOLDER = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), Buffer.from('nd-placeholder')]);
 // 'empty' is what Navidrome answered while re-reading a file during a scan:
 // HTTP 200, no body, application/octet-stream. 'empty-jpeg' and 'tiny' are the
-// same with an image type, and a body cut to a few bytes.
-type Kind = 'art' | 'ph' | 'err' | 'empty' | 'empty-jpeg' | 'tiny';
+// same with an image type, and a body cut to a few bytes. 'fail' is an HTTP
+// 500, the server failing outright.
+type Kind = 'art' | 'ph' | 'err' | 'empty' | 'empty-jpeg' | 'tiny' | 'fail';
 
 // Per id, the answers in order; the last one repeats. `scan` is what
 // getScanStatus answers: a scan state, or 'error' for a server that does not
@@ -66,6 +67,7 @@ const nd = await listen(async (req, res) => {
   if (kind === 'ph') { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(PLACEHOLDER); }
   if (kind === 'empty') { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(); }
   if (kind === 'empty-jpeg') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(); }
+  if (kind === 'fail') { res.writeHead(500); return res.end(); }
   if (kind === 'tiny') { res.writeHead(200, { 'Content-Type': 'image/jpeg' }); return res.end(img(id).subarray(0, 12)); }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end('{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Artwork not found"}}}');
@@ -306,4 +308,28 @@ test('concurrent asks sharing an empty answer all get a miss, none a day of noth
   const all = await Promise.all([1, 2, 3].map(() => get('/cover/empty5')));
   assert.ok(all.every(r => r.cache === 'public, max-age=30' && r.missingHeader === '1'));
   assert.equal(askedFor('empty5'), 2, 'one shared fetch, asked twice');
+});
+
+test('a miss whose second ask fails is served as the miss, never a 502', async () => {
+  fake.script.set('fail2', ['ph', 'fail']);
+  const r = await get('/cover/fail2');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, PLACEHOLDER, 'the first answer, as sent');
+  assert.equal(r.cache, 'public, max-age=30', 'a short-lived miss, never a day');
+  assert.equal(r.missingHeader, '1', 'the player asks again');
+  assert.equal(askedFor('fail2'), 2);
+  coverScan._reset(); // the first half's read would answer for 5 s
+  fake.scan = { scanning: true, lastScan: LONG_AGO };
+  fake.script.set('fail3', ['empty', 'fail']);
+  const s = await get('/cover/fail3');
+  assert.equal(s.status, 200);
+  assert.equal(s.cache, 'no-store', 'still judged against the scan');
+  assert.equal(s.missingHeader, '1');
+});
+
+test('a first ask that fails is still a 502', async () => {
+  fake.script.set('fail1', ['fail', 'art']);
+  const r = await get('/cover/fail1');
+  assert.equal(r.status, 502);
+  assert.equal(askedFor('fail1'), 1, 'a failure is not a miss: no second ask');
 });

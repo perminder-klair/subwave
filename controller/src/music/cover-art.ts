@@ -1,11 +1,14 @@
 // Fetch one cover from the music server and say whether it is real art,
 // asking once more when the first answer says "no art" (music/cover-policy.ts
-// has the why; an empty or non-image body is a miss too, never art). Every request waits its turn in music/cover-limiter.ts; the
-// judging (which may learn the placeholder fingerprint, itself a limited
-// request) happens after the slot is released, so it can never wait on itself.
-// A miss that survives the second ask is then checked against the server's
-// scan state (music/cover-scan.ts): one answered during or just after a scan
-// is `doubtful`, served but never kept.
+// has the why; an empty or non-image body is a miss too, never art). Every
+// request waits its turn in music/cover-limiter.ts; the judging (which may
+// learn the placeholder fingerprint, itself a limited request) happens after
+// the slot is released, so it can never wait on itself. When the second ask
+// fails (a timeout, a non-2xx, no slot in time), the first answer stands: it
+// was a miss, and it is served as one rather than a 502. A miss that survives
+// the second ask is then checked against the server's scan state
+// (music/cover-scan.ts): one answered during or just after a scan is
+// `doubtful`, served but never kept.
 
 import * as subsonic from './subsonic.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -49,18 +52,33 @@ function askOnce(id: string, size: number): Promise<{ buf: Buffer; contentType: 
 
 /**
  * Throws `QueueTimeoutError` (util/fifo-limiter.ts) when no slot freed up in
- * time, `CoverHttpError` on a non-2xx answer, or the fetch's own error.
+ * time, `CoverHttpError` on a non-2xx answer, or the fetch's own error: all
+ * of them only for the first ask. A failed second ask returns the first miss.
  */
 export async function fetchCover(id: string, size: number): Promise<FetchedCover> {
+  let first: { buf: Buffer; contentType: string; answer: CoverAnswer } | null = null;
   for (let attempt = 1; ; attempt++) {
-    const got = await askOnce(id, size);
+    let got: { buf: Buffer; contentType: string };
+    try {
+      got = await askOnce(id, size);
+    } catch (err) {
+      // Only the first ask's failure is the request's: a failed second ask
+      // leaves the first answer, a miss, to decide.
+      if (!first) throw err;
+      return settle(first);
+    }
     const placeholder = isImageType(got.contentType) && await isPlaceholder(got.buf, size);
     const answer = classifyCoverAnswer(got.contentType, got.buf, placeholder);
-    if (!shouldAskAgain(answer, attempt)) {
-      const missing = isMissing(answer);
-      const doubtful = missing && missingDuringScan(await coverScanState(), Date.now());
-      return { ...got, answer, missing, doubtful };
-    }
+    if (!shouldAskAgain(answer, attempt)) return settle({ ...got, answer });
+    first = { ...got, answer };
     await new Promise(resolve => setTimeout(resolve, ASK_AGAIN_DELAY_MS));
   }
+}
+
+async function settle(
+  got: { buf: Buffer; contentType: string; answer: CoverAnswer },
+): Promise<FetchedCover> {
+  const missing = isMissing(got.answer);
+  const doubtful = missing && missingDuringScan(await coverScanState(), Date.now());
+  return { ...got, missing, doubtful };
 }
