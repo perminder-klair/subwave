@@ -4,6 +4,11 @@ import { prepareEpisodeContext } from './show-preparation.js';
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import * as queueEdit from './queue-edit-policy.js';
+import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
+
+// A row id: short, opaque, unique enough within one queue.
+const newQid = () => randomBytes(6).toString('hex');
 import { basename } from 'node:path';
 import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -1138,6 +1143,7 @@ class Queue {
       }
     }
     const item = {
+      qid: newQid(),
       track, requestedBy, operator, intent, introScript, introLabelChecked: true, ...(introScript ? { introScriptChecked: true } : {}), introKind, introPersona, introHostSpeech,
       // Links are editorially scoped to the session that wrote them. Preserve
       // the key alongside the persona: persona alone cannot distinguish two
@@ -4713,8 +4719,11 @@ class Queue {
 
       const verdict = probeVerdict({
         // Aired (onTrackStarted spliced it), cancelled, or already reconciled
-        // away — all mean this item is no longer ours to verify.
-        stillQueuedLocally: !!item.sent && this.upcoming.includes(item),
+        // away — all mean this item is no longer ours to verify. So does a
+        // row a queue edit took back and sent again (S2): that send carries a
+        // new probe id with its own probe, and this one would judge the
+        // withdrawn request as a failed push.
+        stillQueuedLocally: !!item.sent && this.upcoming.includes(item) && item.resolveProbeId === probeId,
         outcome,
       });
       if (verdict === 'pending') continue;
@@ -5127,6 +5136,211 @@ class Queue {
       + (kept ? `, ${kept} already committed to the mixer and will play out` : ''),
       { blockId, removed, kept });
     return { removed, kept, label };
+  }
+
+  // ── Queue editing (S2, subwave-pro#26; rules in queue-edit-policy.ts) ──
+
+  // A row's id. Stamped by push(); a row recovered from a queue.json written
+  // before ids existed gets one here, on first read, and keeps it.
+  qidOf(item: QueueItem): string {
+    if (!item.qid) item.qid = newQid();
+    return item.qid;
+  }
+
+  // The revision of the upcoming order: what every queue read carries and
+  // every edit names (`expectRev`).
+  queueRevision(): string {
+    return queueEdit.queueRevision(this.upcoming.map(i => this.qidOf(i)));
+  }
+
+  // An edit holds the drain's own mutex while it works, so the drain is never
+  // part-way through handing a row to the mixer (a bed already queued ahead of
+  // it, its TTS rendering) while rows move or leave. It waits for a drain in
+  // flight, up to `waitMs`, and a forced drain asked for meanwhile still runs.
+  // Releasing it runs the drain, which sends the rows an edit took back.
+  async withSenderLock<T>(fn: () => Promise<T>, waitMs = 15_000): Promise<T | 'mixer-busy'> {
+    const until = Date.now() + waitMs;
+    while (this.senderBusy) {
+      if (Date.now() >= until) return 'mixer-busy';
+      await sleep(50);
+    }
+    this.senderBusy = true;
+    try {
+      return await fn();
+    } finally {
+      this.senderBusy = false;
+      const force = this.pendingForceDrain;
+      this.pendingForceDrain = false;
+      void this.drainToLiquidsoap(force);
+    }
+  }
+
+  // The head row that has left dj_queue on its way to air, or null. Only the
+  // head can be: the mixer takes rows in order. One telnet read.
+  async committedHead(): Promise<QueueItem | null> {
+    const head = this.upcoming[0];
+    if (!head?.sent) return null;
+    const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(head.track?.id || '');
+    return rid ? null : head;
+  }
+
+  // Take a sent row back from the mixer so the drain sends it again, in its
+  // new place, with stamps for its new neighbours. Everything the drain stamped
+  // for the old neighbours goes: the pair crossfade, the cue points, the bed
+  // queued ahead of it, a rendered stem blend either side (the clip is pulled,
+  // the exit it replaced restored). The link stays: airIntro already drops one
+  // whose back-announce no longer matches what played before it (linkPrev).
+  // Effects the drain stripped stay stripped. An unsent row only drops an
+  // unpublished blend. Returns why it could not, and then changed nothing.
+  async takeBackForResend(item: QueueItem): Promise<'ok' | 'committed' | 'break-armed'> {
+    if (!item.sent) {
+      await this.discardUnpublishedBlend(item);
+      return 'ok';
+    }
+    // The silence of a pause-and-talk break sits in dj_queue ahead of the row
+    // with no id of its own to pull; leaving it would air dead air elsewhere.
+    if (item.pauseDelaySec != null) return 'break-armed';
+    const id = item.track?.id || '';
+    const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(id);
+    if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) return 'committed';
+    if (item.bedded && bedRid) {
+      if (!(await liquidsoapControl.removeFromDjQueue(bedRid).catch(() => false))) {
+        this.log('error', `orphan bed left in dj_queue after moving "${item.track?.title}"`);
+      }
+    }
+    if (item.stemSeam && id) {
+      const clipRid = await liquidsoapControl.resolveClipRid(id).catch(() => null);
+      if (clipRid) await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+    }
+    if (item.stemBlend) {
+      const successor = this.upcoming[this.upcoming.indexOf(item) + 1];
+      if (successor?.track?.id) {
+        const clipRid = await liquidsoapControl.resolveClipRid(successor.track.id).catch(() => null);
+        if (clipRid) await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+      }
+      const originalExit = item.stemBlend.originalExit;
+      for (const key of STEM_BLEND_EXIT_KEYS) {
+        delete item.track[key];
+        if (originalExit && key in originalExit) Object.assign(item.track, { [key]: originalExit[key] });
+      }
+      delete item.stemBlend;
+      if (successor) {
+        delete successor.stemSeam;
+        delete successor.stemCueInSec;
+        delete successor.cueInSec;
+      }
+    }
+    item.sent = false;
+    item.confirmedInLiquidsoap = false;
+    delete item.resolveProbeId;
+    delete item.bedded;
+    delete item.bedEntrySec;
+    delete item.bedDelaySec;
+    delete item.stemSeam;
+    delete item.stemCueInSec;
+    delete item.cueInSec;
+    delete item.cueOutSec;
+    delete item.lengthPolicyCommitted;
+    // The pair blend was sized for the old successor; the drain recomputes the
+    // ending canvas and the new pair's blend when it sends the row again.
+    delete item.track.crossSec;
+    return 'ok';
+  }
+
+  // Put the upcoming rows in `order` (row ids). Every sent row from the first
+  // place the order changes onward is taken back from the mixer first, last
+  // row first, and the drain sends them again in the new order. A row the
+  // mixer will not give back stops it there: the order stays as it was, and
+  // the rows already taken back are sent again in that order.
+  private async applyOrder(order: string[]): Promise<{ ok: true } | { ok: false; reason: 'committed' | 'break-armed' }> {
+    const before = this.upcoming.map(i => this.qidOf(i));
+    let k = queueEdit.firstDivergence(before, order);
+    if (k < 0) return { ok: true };
+    // The mixer finds a row by its track id, so a track queued twice is taken
+    // back as a pair: start at the first sent copy of any track being moved.
+    const moving = new Set(this.upcoming.slice(k).filter(i => i.sent).map(i => i.track?.id));
+    const firstCopy = this.upcoming.findIndex(i => i.sent && moving.has(i.track?.id));
+    if (firstCopy >= 0 && firstCopy < k) k = firstCopy;
+    const toTake = this.upcoming.slice(k).filter(i => i.sent).reverse();
+    for (const item of toTake) {
+      const result = await this.takeBackForResend(item);
+      if (result !== 'ok') {
+        this.persist();
+        return { ok: false, reason: result };
+      }
+    }
+    const byQid = new Map(this.upcoming.map(i => [this.qidOf(i), i]));
+    this.upcoming = order.map(q => byQid.get(q)!).filter(Boolean);
+    this.persist();
+    return { ok: true };
+  }
+
+  // Play next, up, down or to an index. See queue-edit-policy.ts for who may
+  // move what.
+  async moveUpcoming(qid: string, to: QueueMoveStep | number, expectRev: string): Promise<
+    | { ok: true; landedAfterCommitted: boolean; moved: boolean }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    // A stale edit is refused at once, never made to wait out a drain in
+    // flight first; the check runs again under the lock.
+    if (this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const item = this.upcoming.find(i => this.qidOf(i) === qid);
+      if (!item) return { ok: false as const, reason: 'not-queued' as const };
+      const refusal = queueEdit.moveRefusal(aiOnAir() ? 'auto' : 'manual', item);
+      if (refusal) return { ok: false as const, reason: refusal };
+      const order = this.upcoming.map(i => this.qidOf(i));
+      // Ask the mixer only when the move reaches the head.
+      const touchesHead = to === 'next' || to === 0 || order.indexOf(qid) === 0 || (to === 'up' && order.indexOf(qid) === 1);
+      const committed = touchesHead ? await this.committedHead() : null;
+      const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
+      if (!plan.ok) return plan;
+      if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
+      const applied = await this.applyOrder(plan.order);
+      if (!applied.ok) return applied;
+      this.log('scheduler', `operator moved "${item.track?.title}" to ${plan.order.indexOf(qid) + 1} of ${plan.order.length}`
+        + (plan.landedAfterCommitted ? ' (after the track already on its way to air)' : ''));
+      return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: true };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
+  }
+
+  // Clear upcoming: every row the mixer can still give back, in one press.
+  // Listener requests stay in Auto (queue-edit-policy.ts planClear). Then the
+  // same empty-slot gate a track start asks: in Auto the DJ picks again, in
+  // Manual the fallback playlist takes over.
+  async clearUpcoming(expectRev: string): Promise<
+    | { ok: true; removed: number; kept: { qid: string; reason: QueueClearKeptReason }[] }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    if (this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const runsAs = aiOnAir() ? 'auto' : 'manual';
+      const plan = queueEdit.planClear(runsAs, this.upcoming.map(i => ({ ...i, qid: this.qidOf(i) })));
+      const kept: { qid: string; reason: QueueClearKeptReason }[] = [...plan.keep];
+      let removed = 0;
+      // Last first, so the head (the one row that may be committed) is asked last.
+      const byQid = new Map(this.upcoming.map(i => [this.qidOf(i), i]));
+      for (const qid of [...plan.remove].reverse()) {
+        const item = byQid.get(qid);
+        if (!item) continue;
+        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
+        if (result.ok) removed++;
+        else kept.push({ qid, reason: result.reason === 'already-playing' ? 'committed' : 'mixer-refused' });
+      }
+      this.log('scheduler', `operator cleared the queue: ${removed} removed`
+        + (kept.length ? `, ${kept.length} kept (${[...new Set(kept.map(k => k.reason))].join(', ')})` : ''));
+      return { ok: true as const, removed, kept };
+    });
+    if (outcome === 'mixer-busy') return { ok: false, reason: 'mixer-busy' };
+    if (outcome.ok && this.upcoming.length === 0 && !this.pickerBusy) {
+      const closed = this.pickGateClosed();
+      if (closed) this.handOverToCoast(closed);
+      else this.runPickCycle({ isAutonomous: true });
+    }
+    return outcome;
   }
 
   // When will this queued item reach air? A FORECAST, and named as one.
@@ -5748,6 +5962,9 @@ class Queue {
 
   snapshot() {
     const mapItem = (i: QueueItem) => ({
+      // The row's own id, which a queue edit addresses (S2). Opaque and per
+      // row: a track id is not unique in the queue.
+      qid: this.qidOf(i),
       // Track id rides along so the admin dash can target rows for the
       // queue-cancel button (DELETE /dj/queue/:trackId); named to match the
       // subsonic_id already public on /now-playing.
@@ -5801,6 +6018,9 @@ class Queue {
       // off itself (schemas/transitions.ts seamReadSchema says the same on
       // GET /dj/seam). Absent on a station whose airsAt is the previous end.
       airsAtIs: 'fade-start' as const,
+      // The revision of the upcoming order (S2, queue-edit-policy.ts): an edit
+      // sends the one it read, and a stale one is refused with this order.
+      queueRev: this.queueRevision(),
       history: this.history.map(mapItem),
       // One operator-facing answer for the imminent FINALISED seam. Effect
       // flags live on opposite sides of the pair and remain proposals until

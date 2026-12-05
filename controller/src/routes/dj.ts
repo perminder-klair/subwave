@@ -29,6 +29,10 @@ import {
 import { validateBody } from '../middleware/validate.js';
 import { setStationMode, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
 import { stationModeBodySchema, type StationModeBody } from '../schemas/station-mode.js';
+import {
+  queueClearBodySchema, queueMoveBodySchema,
+  type QueueClearBody, type QueueEditRefusal, type QueueMoveBody,
+} from '../schemas/queue-edit.js';
 import { firstMessage } from '../util/zod-error.js';
 import { writeSkillFile, msToCooldownStr, resetBuiltinSkill } from '../skills/scaffold.js';
 import {
@@ -918,10 +922,102 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
   }
 });
 
+// ── Queue editing (S2, subwave-pro#26) ─────────────────────────────────────
+// Rules in broadcast/queue-edit-policy.ts. Every answer, success or refusal,
+// carries the order as it is now (`queueRev` and `upcoming`, the same rows as
+// GET /state), so a console redraws from it rather than guessing. Admin only;
+// a token will need the `air` scope (S6).
+
+const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
+  'queue-changed': 409,
+  'not-queued': 409,
+  committed: 409,
+  'break-armed': 409,
+  'ai-pick': 403,
+  'out-of-range': 400,
+  'mixer-busy': 503,
+};
+
+const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
+  'queue-changed': 'the queue changed before your edit, so nothing moved: this is the order now',
+  'not-queued': 'that row is no longer in the queue',
+  committed: 'that track has already left the queue for the mixer: nothing can move it or go ahead of it',
+  'break-armed': 'a pause-and-talk break is queued ahead of that track, so it cannot move',
+  'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
+  'out-of-range': 'there is no place there to move it to',
+  'mixer-busy': 'the station was busy handing a track to the mixer, so nothing moved: try again',
+};
+
+/** The order as it is now: the revision and the upcoming rows of GET /state. */
+function queueOrderNow() {
+  const snap = queue.snapshot() as { queueRev: string; upcoming: unknown[] };
+  return { queueRev: snap.queueRev, upcoming: snap.upcoming };
+}
+
+function refuseQueueEdit(res: express.Response, reason: QueueEditRefusal) {
+  return res.status(QUEUE_EDIT_STATUS[reason]).json({ error: QUEUE_EDIT_MESSAGES[reason], reason, ...queueOrderNow() });
+}
+
+// Play next, one place up or down, or to an index.
+// Body: { qid, to: 'next' | 'up' | 'down' | number, expectRev }.
+// 200 { ok, moved, landedAfterCommitted, queueRev, upcoming }. `moved: false`
+// when the row was already there; `landedAfterCommitted` when Play next put it
+// second, behind the one track already on its way to air.
+router.post('/dj/queue/move', requireAdmin, validateBody(queueMoveBodySchema), async (req, res) => {
+  const { qid, to, expectRev } = req.body as QueueMoveBody;
+  try {
+    const result = await queue.moveUpcoming(qid, to, expectRev);
+    if (!result.ok) return refuseQueueEdit(res, result.reason);
+    res.json({ ok: true, moved: result.moved, landedAfterCommitted: result.landedAfterCommitted, ...queueOrderNow() });
+  } catch (err) {
+    queue.log('error', `/dj/queue/move failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message, ...queueOrderNow() });
+  }
+});
+
+// Clear upcoming. Body: { expectRev }.
+// 200 { ok, removed, kept: [{ qid, reason }], queueRev, upcoming }. The one
+// track already on its way to air stays (`committed`), and in Auto so do
+// listener requests (`listener-request`).
+router.post('/dj/queue/clear', requireAdmin, validateBody(queueClearBodySchema), async (req, res) => {
+  const { expectRev } = req.body as QueueClearBody;
+  try {
+    const result = await queue.clearUpcoming(expectRev);
+    if (!result.ok) return refuseQueueEdit(res, result.reason);
+    res.json({ ok: true, removed: result.removed, kept: result.kept, ...queueOrderNow() });
+  } catch (err) {
+    queue.log('error', `/dj/queue/clear failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message, ...queueOrderNow() });
+  }
+});
+
 // Remove a not-yet-aired track. 409 once it has left Liquidsoap's dj_queue (that
 // is /dj/skip territory). Admin-only, mirroring skip.
+//
+// S2 adds two optional query parameters, so an older console's bare
+// DELETE works exactly as before: `qid` names the row (a track id is not unique
+// in a block), and `expectRev` makes it a checked edit, refused with 409
+// `queue-changed` and the order now when the queue moved first. A checked
+// remove answers with the order now as well.
 router.delete('/dj/queue/:trackId', requireAdmin, async (req, res) => {
+  const qid = typeof req.query?.qid === 'string' && req.query.qid ? req.query.qid : null;
+  const expectRev = typeof req.query?.expectRev === 'string' && req.query.expectRev ? req.query.expectRev : null;
   try {
+    if (qid || expectRev) {
+      // Stale: refused at once, without waiting out a drain in flight.
+      if (expectRev && queue.queueRevision() !== expectRev) return refuseQueueEdit(res, 'queue-changed');
+      const outcome = await queue.withSenderLock(async () => {
+        if (expectRev && queue.queueRevision() !== expectRev) return 'queue-changed' as const;
+        const item = qid
+          ? queue.upcoming.find(i => queue.qidOf(i) === qid && i.track?.id === req.params.trackId)
+          : queue.upcoming.find(i => i.track?.id === req.params.trackId);
+        if (!item) return 'not-queued' as const;
+        const removed = await queue.removeUpcomingItem(item);
+        return removed.ok ? 'ok' as const : 'committed' as const;
+      });
+      if (outcome !== 'ok') return refuseQueueEdit(res, outcome);
+      return res.json({ removed: true, ...queueOrderNow() });
+    }
     const result = await queue.removeUpcoming(req.params.trackId);
     if (!result.ok) {
       const msg = result.reason === 'already-playing'
@@ -1119,6 +1215,20 @@ router.post('/dj/queue-track', requireAdmin, async (req, res) => {
 async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockSong[]; name: string | null; artist: string | null }> {
   const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
 
+  // A Navidrome playlist (S2), by id: its own order, or shuffled. The name is
+  // read off the playlist list, since getPlaylist answers with songs only.
+  if (body.kind === 'playlist') {
+    let songs: BlockSong[] = [];
+    try { songs = await subsonic.getPlaylist(body.id!); } catch { /* reported below */ }
+    if (!songs.length) throw fail(404, 'that playlist is empty or does not exist');
+    let name: string | null = null;
+    try {
+      const lists = await subsonic.getPlaylists();
+      name = (Array.isArray(lists) ? lists : []).find((p: { id?: string }) => p.id === body.id)?.name ?? null;
+    } catch { /* the label falls back to "Playlist" */ }
+    return { songs, name, artist: null };
+  }
+
   // A seed track resolves BOTH kinds, because the admin row UI never sees an
   // albumId or an artistId — the same reason POST /library/blocklist resolves
   // from a trackId.
@@ -1184,7 +1294,7 @@ router.post(
         kind: body.kind,
         songs,
         order: body.order,
-        limit: body.kind === 'artist' ? (body.limit ?? QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT) : null,
+        limit: body.kind === 'artist' ? (body.limit ?? QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT) : body.kind === 'playlist' ? (body.limit ?? null) : null,
         // Matched against the SOURCE song, not a projection of it: the row
         // shape drops albumId/artistId, which would demote an album or artist
         // block to its normalised-name fallback (the same note toAdminRow
@@ -1280,7 +1390,7 @@ router.post(
       // ONE booth-log line for the whole press — push() stays silent for block
       // members precisely so this is what the operator reads back.
       queue.log('queued',
-        `${body.kind === 'album' ? 'album' : 'artist block'}: ${label} — ${queued} track${queued === 1 ? '' : 's'}`
+        `${body.kind === 'album' ? 'album' : body.kind === 'playlist' ? 'playlist' : 'artist block'}: ${label} — ${queued} track${queued === 1 ? '' : 's'}`
         + (skipped.length ? `, ${skipped.length} skipped (never-play)` : '')
         + (plan.truncated ? `, ${plan.truncated} over the ${QUEUE_BLOCK_MAX_TRACKS}-track limit` : '')
         + (runsPastShowChange ? `, running ${Math.round(runsPastShowChange.bySec / 60)}min past the next show change` : ''),
