@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { downbeatCrossSeconds, gridChopTiming, gridLoopTiming } from '../src/music/mix.js';
+import { downbeatCrossSeconds, gridChopTiming, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
 
 const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
@@ -134,8 +134,10 @@ test('a measured loop captures one bar and a chop keeps the outgoing phase acros
   assert.equal(gridLoopTiming(playbackGrid, { ...trimmed, crossSec: 8 }), null);
   assert.equal(gridLoopTiming(playbackGrid, { ...trimmed, maxSec: 8 }), null);
   assert.deepEqual(gridChopTiming(playbackGrid, trimmed), { seconds: 9, periodSec: 0.5, beatBeforeEndSec: 8.6 });
+  assert.deepEqual(gridWashoutTiming(playbackGrid, trimmed), { seconds: 9, delaySec: 0.375 });
   const gap = { ...playbackGrid, beatsMs: beatsMs.filter(ms => ms !== 112750) };
   assert.equal(gridChopTiming(gap, trimmed), null);
+  assert.equal(gridWashoutTiming(gap, trimmed), null);
   assert.equal(gridChopTiming(playbackGrid, { ...trimmed, cueOutSec: 121 }), null);
 });
 
@@ -147,7 +149,7 @@ test('a normal queue handoff sends a conditional grid proposal with the legacy d
   await settings.update({
     personas: settings.get().personas.map((person, i) => i ? person : { ...person, djMode: true }),
     crossfadeDuration: 9,
-    transitions: { pairDrain: true, effects: { loop: true, chop: true } },
+    transitions: { pairDrain: true, effects: { loop: true, chop: true, washout: true } },
   });
   const id = 'grid-playback';
   db.upsertTrackMeta(id, { ...file, filePath: 'Fixture/Fixture/Fixture.flac' });
@@ -175,6 +177,7 @@ test('a normal queue handoff sends a conditional grid proposal with the legacy d
     assert.ok(verified.endsWith(`#subwave_probe=${probe}&subwave_grid=${'d'.repeat(64)}:123:8.600`));
     assert.match(await handoff({ chop: true }), /:9\.000:chop:0\.500000:8\.600$/);
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
+    assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
     assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
     delete process.env.ANALYZE_DOWNBEATS;
     assert.equal(cachedWholeBeatGrid(id), null);

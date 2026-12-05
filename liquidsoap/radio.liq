@@ -262,7 +262,7 @@ end
 
 def verified_grid_cross(m) =
   grid = verified_grid(m)
-  if grid.kind == "chop" then 0. else grid.seconds end
+  if grid.kind == "" or grid.kind == "loop" then grid.seconds else 0. end
 end
 
 # Per-handoff completion outcomes consumed by the controller over telnet. The
@@ -306,7 +306,7 @@ end
 # Check the actual audio the request will open, within its existing deadline.
 # An unverified proposal leaves the outer liq_cross_duration in charge.
 def remember_subhttp_grid(uri, outfile, size, maxtime) =
-  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop):([0-9]+\\.[0-9]{3,6})(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
+  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop|washout):([0-9]+\\.[0-9]{3,6})(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
   probe = list.assoc(default="", 1, fields)
   expected = list.assoc(default="", 2, fields)
   budget = min(0.25, maxtime - time() - 0.1)
@@ -938,7 +938,7 @@ def dj_transition(a, b) =
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
-  grid = if looping or chopping then verified_grid(a.metadata) else no_grid end
+  grid = if washing or looping or chopping then verified_grid(a.metadata) else no_grid end
   # A shortened buffer (for example after a skip) lacks the source tail the
   # grid described. Allow two mixer frames of buffer rounding.
   grid_covers_buffer = buffered > 0. and abs(buffered - grid.seconds) <= 2. * frame.duration() + 0.001
@@ -1115,8 +1115,9 @@ def dj_transition(a, b) =
   # work; it costs operators on the single streaming thread (#1565).
   a_source =
     if washing then
-      wd = float_of_string(default=0.30, a.metadata["liq_washout_delay"])
-      log("DJ washout: dissolving the outgoing track, tap=#{wd}s (d=#{d}s)")
+      measured = grid_covers_buffer and grid.kind == "washout" and grid.interval >= 0.18 and grid.interval <= 0.45
+      wd = if measured then grid.interval else float_of_string(default=0.30, a.metadata["liq_washout_delay"]) end
+      log("DJ washout: dissolving the outgoing track, tap=#{wd}s (d=#{d}s, grid=#{measured})")
       wash_src = a_source
       # The swell must beat the exp fade: swelling at 25% echoes an
       # already-faded signal and the echo is inaudible. Level is bounded by the

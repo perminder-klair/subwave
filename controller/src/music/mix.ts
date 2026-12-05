@@ -376,19 +376,31 @@ export function gridLoopTiming(grid: GridTimes, opts: GridWindow & { maxSec: num
   return { seconds, barSec: barMs / 1000 };
 }
 
-export function gridChopTiming(grid: GridTimes, opts: GridWindow) {
-  const window = gridWindow(grid, opts);
-  if (!window) return null;
-  const { endMs, startMs } = window;
-  const gateEndMs = Math.min(startMs + 10000, endMs);
-  const beats = grid.beatsMs.filter(ms => ms >= startMs && ms <= gateEndMs);
+function stableGridPulse(beatsMs: readonly number[], startMs: number, endMs: number) {
+  const beats = beatsMs.filter(ms => ms >= startMs && ms <= endMs);
   if (beats.length < 5) return null;
   const first = beats[0];
   const last = beats[beats.length - 1];
   const periodMs = (last - first) / (beats.length - 1);
-  if (periodMs < 250 || periodMs > 750 || first - startMs > periodMs || gateEndMs - last > periodMs
+  if (periodMs < 240 || periodMs > 1500 || first - startMs > periodMs || endMs - last > periodMs
     || beats.some((ms, i) => Math.abs(ms - first - i * periodMs) > 45)) return null;
-  return { seconds: opts.crossSec, periodSec: periodMs / 1000, beatBeforeEndSec: (endMs - first) / 1000 };
+  return { first, periodSec: periodMs / 1000 };
+}
+
+export function gridChopTiming(grid: GridTimes, opts: GridWindow) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs } = window;
+  const pulse = stableGridPulse(grid.beatsMs, startMs, Math.min(startMs + 10000, endMs));
+  if (!pulse || pulse.periodSec < 0.25 || pulse.periodSec > 0.75) return null;
+  return { seconds: opts.crossSec, periodSec: pulse.periodSec, beatBeforeEndSec: (endMs - pulse.first) / 1000 };
+}
+
+export function gridWashoutTiming(grid: GridTimes, opts: GridWindow) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const pulse = stableGridPulse(grid.beatsMs, window.startMs, window.endMs);
+  return pulse ? { seconds: opts.crossSec, delaySec: washoutSubdivision(pulse.periodSec) } : null;
 }
 
 // Exit canvas sized by a track's OWN measured ending, so unlike the pair-sized
@@ -522,10 +534,14 @@ export function washoutCrossSecondsFor(a: Analysis, maxSec: number | null = null
 export function washoutDelayFor(bpm: number | null): number {
   const folded = timingBpm(bpm);
   if (folded == null) return 0.3;
-  let tap = 0.75 * (60 / folded);
+  return Math.round(washoutSubdivision(60 / folded) * 100) / 100;
+}
+
+function washoutSubdivision(beatSec: number): number {
+  let tap = 0.75 * beatSec;
   while (tap > 0.45) tap = tap / 2;
   while (tap < 0.18) tap = tap * 2;
-  return Math.round(tap * 100) / 100;
+  return tap;
 }
 
 // One bar (4 beats, 4/4) of the octave-safe pulse, halved/doubled into a

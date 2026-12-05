@@ -1013,6 +1013,7 @@ export type GridTransition = {
 } & (
   | { kind: 'cross' }
   | { kind: 'loop'; barSec: number }
+  | { kind: 'washout'; delaySec: number }
   | { kind: 'chop'; periodSec: number; beatBeforeEndSec: number }
 );
 
@@ -1030,6 +1031,7 @@ export function getStreamUrl(songId, resolveProbeId: string | null = null, gridT
     const { kind, seconds, source } = gridTransition;
     const fields = [source.sha256, String(source.bytes), seconds.toFixed(3)];
     if (kind === 'loop') fields.push(kind, gridTransition.barSec.toFixed(3));
+    if (kind === 'washout') fields.push(kind, gridTransition.delaySec.toFixed(6));
     if (kind === 'chop') fields.push(kind, gridTransition.periodSec.toFixed(6), gridTransition.beatBeforeEndSec.toFixed(3));
     fragments.push(`subwave_grid=${fields.join(':')}`);
   }

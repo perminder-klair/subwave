@@ -2556,9 +2556,10 @@ class Queue {
           let gridTransition: subsonic.GridTransition | undefined;
           const crossSec = item.track.crossSec;
           const nextTrack = successor === this.upcoming[this.upcoming.indexOf(item) + 1] ? successor?.track : null;
+          const washout = item.track.washout && !item.track.washoutAuto;
           const loop = item.track.loop && !item.track.washout;
           const pair = pairTiming && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend);
-          if (!localPath && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null && (loop || pair)) {
+          if (!localPath && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null && (washout || loop || pair)) {
             const grid = cachedWholeBeatGrid(item.track.id);
             if (grid) {
               const window = {
@@ -2567,7 +2568,10 @@ class Queue {
                 cueOutSec: item.cueOutSec,
                 maxSec: settings.get()?.crossfadeDuration ?? null,
               };
-              if (loop) {
+              if (washout) {
+                const timing = mix.gridWashoutTiming(grid, window);
+                if (timing) gridTransition = { kind: 'washout', source: grid.source, ...timing };
+              } else if (loop) {
                 const timing = mix.gridLoopTiming(grid, window);
                 if (timing) gridTransition = { kind: 'loop', source: grid.source, ...timing };
               } else if (pair && nextTrack.chop) {

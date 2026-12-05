@@ -644,8 +644,8 @@ recording. Turning the setting off keeps the saved grids for re-use.
 
 In DJ mode with pair-aware transitions enabled, a saved grid can start a
 plain crossfade on a nearby outgoing downbeat. It can also capture a measured
-bar for an exit loop or align the chop gate to the outgoing beat. This applies
-to tracks streamed from the music server. The mixer checks that its download
+bar for an exit loop, align the chop gate, or time the washout echo to the
+outgoing beat. The mixer checks that its download from the music server
 matches the measured recording and uses the usual timing when the check fails
 or the measured timing does not fit.
 
