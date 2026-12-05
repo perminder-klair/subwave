@@ -45,6 +45,12 @@
 #       still choke the outgoing's highs. Lifts both sweep blocks from radio.liq.
 #       A sweep seam never takes the equal-power curve, so the reference is the
 #       linear fade.
+#   scripts/fx-render-test.sh duckdepth
+#       Regression check — the voice duck must still duck: a steady tone under a
+#       voice clip dips to the configured depth (20*log10(duck_voice), -13.2 dB
+#       at 0.22) while the clip plays and recovers after it. Lifts the
+#       duck_voice default, smooth_add_track and the voice layer's call from
+#       radio.liq, so a rewrite that type-checks but airs no duck fails here.
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams must not leave never-started clocks
 #       behind (a_source/b_source built but unused on a jingle seam leaked ~3
@@ -257,9 +263,12 @@ def t(a, b) =
       # track in the mix however deep the cutoff dives.
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_src))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_src),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      sweep_in = source.tracks(a_src)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else a_src end
   a_src =
     if blend_on then
@@ -323,10 +332,12 @@ def t(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=0.30, feedback=wash_fb, a_src)   # radio.liq's default tap
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      wash_in = source.tracks(a_src)
+      washed = source({audio = track.audio.comb(delay=0.30, feedback=wash_fb, wash_in.audio)})   # radio.liq's default tap
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else a_src end
   # DISSOLVE — keep in lockstep with radio.liq's dissolve block: 4 parallel
   # combs at mutually prime delays, shared swell/hold/release feedback, ONE
@@ -380,16 +391,20 @@ def t(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = add(normalize=false,
-        [comb(delay=0.089, feedback=diss_fb, a_src),
-         comb(delay=0.113, feedback=diss_fb, a_src),
-         comb(delay=0.151, feedback=diss_fb, a_src),
-         comb(delay=0.181, feedback=diss_fb, a_src),
-         amplify(override=null, -4., a_src)])
-      washed = amplify(override=null, 0.7, washed)
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      a_audio = source.tracks(a_src).audio
+      taps = track.audio.add(normalize=false,
+        [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.113, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.151, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.181, feedback=diss_fb, a_audio),
+         track.audio.amplify(override=null, -4., a_audio)])
+      taps = track.audio.amplify(override=null, 0.7, taps)
+      washed = source({audio = taps})
       washed = filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet,
                  filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet, washed))
-      add(normalize=false, [a_src, amplify(override=null, diss_gain, washed)])
+      wash = track.audio.amplify(override=null, diss_gain, source.tracks(washed).audio)
+      add(normalize=false, [a_src, source({audio = wash})])
     else a_src end
   # CHOP — keep in lockstep with radio.liq's chop block: compressed clock
   # dd=min(d,10) shared with the incoming fade, accelerating gate (beat →
@@ -503,14 +518,17 @@ def t(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_src)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      loop_in = source.tracks(a_src)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else a_src end
   b_fade = if chop_on then chop_dd else d end
   b_src = fade.in(duration=b_fade, b.source)
@@ -1175,6 +1193,79 @@ sweepstep() {
   return "$fail"
 }
 
+# DUCK DEPTH — the voice duck must still duck. smooth_add_track is a copy of
+# the pinned image's stdlib smooth_add with `normal` on tracks, and a rewrite
+# can type-check and air no duck at all (the 2.5 stdlib's `on_select` form does
+# exactly that on 2.4.6). Lifts the duck_voice default, smooth_add_track and
+# the voice layer's own call from radio.liq verbatim, puts a steady 2 kHz tone
+# under a 300 Hz "voice" clip that starts at 5 s and ends at 11 s, and reads
+# the tone's band alone: it must dip to the configured depth (20*log10(p),
+# -13.2 dB at the shipped 0.22) while the voice plays and come back after.
+duckdepth() {
+  mkdir -p "$WORK"
+  local radio="$HERE/../liquidsoap/radio.liq"
+  local p
+  p=$(sed -n 's/^duck_voice = ref(\([0-9.]*\))$/\1/p' "$radio")
+  [[ "$p" =~ ^[0-9]*\.?[0-9]+$ ]] \
+    || { echo "DUCKDEPTH FAIL — could not read the duck_voice default out of radio.liq"; return 1; }
+  awk '/^def smooth_add_track\(/{on=1} on{print} on&&/^end$/{exit}' "$radio" > "$WORK/duck-def.liq"
+  grep -q 'def smooth_add_track' "$WORK/duck-def.liq" \
+    || { echo "DUCKDEPTH FAIL — could not lift smooth_add_track out of radio.liq"; return 1; }
+  awk '/^bus_tracks = source.tracks\(music_bus\)$/{on=1} on{print} on&&/^\)$/{exit}' "$radio" > "$WORK/duck-call.liq"
+  grep -q 'special=voice' "$WORK/duck-call.liq" \
+    || { echo "DUCKDEPTH FAIL — could not lift the voice duck's call out of radio.liq"; return 1; }
+
+  [ -f "$WORK/duck-music.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=2000:duration=20" -af volume=-12dB -ar 44100 -ac 2 "$WORK/duck-music.wav"
+  [ -f "$WORK/duck-voice.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=300:duration=6" -af volume=-12dB -ar 44100 -ac 2 "$WORK/duck-voice.wav"
+  cat > "$WORK/duck.liq" <<LIQ
+settings.frame.audio.samplerate := 44100
+duck_voice = ref($p)
+$(cat "$WORK/duck-def.liq")
+music_bus = once(single("/work/duck-music.wav"))
+# The voice becomes available at 5 s of the clock, as a pushed voice_queue
+# clip does, and unavailable when it ends.
+voice = switch(track_sensitive=false,
+  [({source.time(music_bus) >= 5.}, once(single("/work/duck-voice.wav")))])
+$(cat "$WORK/duck-call.liq")
+radio = source(bus_tracks.{audio = ducked})
+radio = max_duration(18., radio)
+clock.assign_new(sync="none", [radio])
+output.file(%wav, fallible=true, on_stop=shutdown, "/work/duck.wav", radio)
+LIQ
+  local log
+  log=$(liq duck.liq) || { echo "$log" | tail -20; echo "DUCKDEPTH FAIL — the render crashed"; return 1; }
+
+  band() { # band <start> <dur>: RMS of the music tone's band alone
+    ffmpeg -hide_banner -nostats -ss "$1" -t "$2" -i "$WORK/duck.wav" \
+      -af "highpass=f=1200,highpass=f=1200,astats=metadata=0:reset=0" -f null - 2>&1 \
+      | awk '/Overall/{o=1} o && /RMS level dB/{print $NF; exit}'
+  }
+  local before during after voice
+  before=$(band 1 3); during=$(band 7 3); after=$(band 13 3)
+  voice=$(ffmpeg -hide_banner -nostats -ss 7 -t 3 -i "$WORK/duck.wav" \
+    -af "lowpass=f=600,lowpass=f=600,astats=metadata=0:reset=0" -f null - 2>&1 \
+    | awk '/Overall/{o=1} o && /RMS level dB/{print $NF; exit}')
+  # A short or silent render reads empty or -inf, which awk would score as 0.
+  for v in "$before" "$during" "$after" "$voice"; do
+    [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] \
+      || { echo "DUCKDEPTH FAIL — no level measured (a render came out short or silent)"; return 1; }
+  done
+  local want dip back
+  want=$(awk -v p="$p" 'BEGIN { printf "%.2f", 20 * log(p) / log(10) }')
+  dip=$(awk -v a="$before" -v b="$during" 'BEGIN { printf "%.2f", b - a }')
+  back=$(awk -v a="$before" -v b="$after" 'BEGIN { printf "%.2f", b - a }')
+  echo "  music band: ${before} dB before, ${dip} dB under the voice (want ${want}, p=${p}), ${back} dB after; voice band ${voice} dB"
+  local fail=0
+  awk -v d="$dip" -v w="$want" 'BEGIN { x = d - w; if (x < 0) x = -x; exit !(x <= 1.5) }' \
+    || { echo "DUCKDEPTH FAIL — the music did not dip to the configured depth under the voice"; fail=1; }
+  awk -v d="$back" 'BEGIN { if (d < 0) d = -d; exit !(d <= 0.5) }' \
+    || { echo "DUCKDEPTH FAIL — the music did not come back after the voice"; fail=1; }
+  awk -v v="$voice" -v a="$before" 'BEGIN { exit !(v >= a - 3) }' \
+    || { echo "DUCKDEPTH FAIL — the voice did not air over the music"; fail=1; }
+  [ "$fail" = 0 ] && echo "DUCKDEPTH PASS — the music ducks to ${want} dB under the voice and recovers after"
+  return "$fail"
+}
+
 orphans() {
   # Liquidsoap 2.4.6 never frees an operator that was built and never wired in:
   # it stays as its own never-started clock (`ticks: 0` in `clock.dump`) and the
@@ -1275,7 +1366,8 @@ case "${1:-}" in
   eqpower) eqpower ;;
   ampgain) ampgain ;;
   sweepstep) sweepstep ;;
+  duckdepth) duckdepth ;;
   xdur)   xdur ;;
   xchain) xchain ;;
-  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | orphans | xdur | xchain"; exit 2 ;;
+  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | orphans | xdur | xchain"; exit 2 ;;
 esac

@@ -23,7 +23,6 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale } from '@/lib/format';
-import { useStationClient } from '@/lib/stationClient';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   boothLines,
@@ -52,6 +51,7 @@ import {
   SCENES, autoSceneId, isScenePick, periodForHour, sceneById, weatherOf, type ScenePick,
 } from './scenes';
 import { useSignal } from './term/useSignal';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 const PROGRESS_CELLS = 16;
 const VOL_CELLS = 8;
@@ -186,7 +186,6 @@ function FnKey({
 }
 
 export default function TtySkin(_props: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, state, session,
     trackStartedAt, timezone, stationTimezone, locale,
@@ -292,7 +291,7 @@ export default function TtySkin(_props: SkinProps) {
   const filled = ratio == null ? 0 : Math.round(ratio * PROGRESS_CELLS);
   const volFilled = Math.round(volume * VOL_CELLS);
   const coverId = nowPlaying?.subsonic_id;
-  const coverUrl = coverId && !offline ? client.coverUrl(coverId) : null;
+  const coverUrl = useCoverSrc(offline ? null : coverId);
   useEffect(() => { setRawCover(false); }, [coverUrl]);
 
   // Lite mode's CSS kill can't reach motion — gate the print ourselves. The

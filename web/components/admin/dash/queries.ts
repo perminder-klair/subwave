@@ -28,7 +28,8 @@ export const dashKeys = {
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
   steer: () => ['dash', 'steer'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
-  // again whenever the mode moves, whoever moved it, and never polled.
+  // again whenever the mode moves, whoever moved it. Polled only outside Auto,
+  // for the auto-return clock (DashPanel).
   mode: (mode: StationMode) => ['dash', 'mode', mode] as const,
   navidrome: () => ['dash', 'banner', 'navidrome'] as const,
   musicStarved: () => ['dash', 'banner', 'music-starved'] as const,

@@ -18,6 +18,8 @@ import {
   CROSSFADE_DURATION_BOUNDS,
   DUCK_DEPTH_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
+  AUTO_RETURN_MINUTES_BOUNDS,
+  AUTO_RETURN_MINUTES_DEFAULT,
   JINGLE_RATIO_BOUNDS,
   LOUDNESS_MAX_BOOST_DB_BOUNDS,
   LOUDNESS_TARGET_LUFS_BOUNDS,
@@ -300,6 +302,11 @@ export const DEFAULTS = {
   // owns the complete sign-off/greeting pair, while between-tracks placement
   // holds that pair for the first eligible seam at the boundary.
   handover: { offsetMinutes: 5 },
+  // Auto-return (S19): minutes a station in Manual may sit with no DJ track
+  // queued before it goes back to Auto (broadcast/auto-return-policy.ts). Only
+  // a mode outside Auto runs the clock, so a station that never leaves Auto
+  // behaves exactly as before whatever this holds.
+  autoReturn: { minutes: AUTO_RETURN_MINUTES_DEFAULT },
   // One persona is active at a time; a scheduled show can override who is on air.
   personas: SEED_PERSONAS,
   activePersonaId: SEED_PERSONAS[0].id,
@@ -932,6 +939,7 @@ export const BOUNDS = {
   duckingVoice: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   duckingIntro: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   handoverOffsetMinutes: { ...HANDOVER_OFFSET_BOUNDS, type: 'int' },
+  autoReturnMinutes: { ...AUTO_RETURN_MINUTES_BOUNDS, type: 'int' },
   bedsThresholdSec: { ...BEDS_THRESHOLD_SEC_BOUNDS, type: 'float' },
   bedsCrossSec: { ...BEDS_CROSS_SEC_BOUNDS, type: 'float' },
   bedsTailSec: { ...BEDS_TAIL_SEC_BOUNDS, type: 'float' },

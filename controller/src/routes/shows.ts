@@ -6,6 +6,8 @@ import express from 'express';
 import * as settings from '../settings.js';
 import { updateEndingSteer } from '../broadcast/takeover-steer.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { validateBody, validateBodyAsync } from '../middleware/validate.js';
 import {
   isDefaultTakeover,
@@ -241,7 +243,7 @@ router.get('/schedule/next-change', requireAdmin, async (_req, res) => {
 // needs server state and answers 404, not 400. `until: 'schedule-change'`
 // (#1601) is spent here and never persisted: what is stored is an ordinary
 // ScheduleOverride either way.
-router.post('/schedule/override', requireAdmin, validateBody(scheduleOverrideRequestSchema), async (req, res) => {
+router.post('/schedule/override', requireAdmin, operatorOnAir, validateBody(scheduleOverrideRequestSchema), async (req, res) => {
   const { showId, minutes, until } = req.body as {
     showId: string | null;
     minutes?: number;
@@ -284,6 +286,9 @@ router.post('/schedule/override', requireAdmin, validateBody(scheduleOverrideReq
         ? `[takeover] "${show.name}" pinned for ${windowMinutes} min${reason} via admin UI`
         : `[takeover] Default programming selected for ${windowMinutes} min${reason} via admin UI`,
     );
+    // Before the roll: the line is carried into the takeover's session with
+    // the host's last lines, ahead of its show-boundary rule (booth-carry.ts).
+    recordOperatorPress({ action: 'takeover-start', show: show?.name ?? null });
     void rollSessionNow({ manual: true, reason: 'takeover started' });
     res.json({ override });
   } catch (err: any) {
@@ -294,13 +299,14 @@ router.post('/schedule/override', requireAdmin, validateBody(scheduleOverrideReq
 
 // Cancel a takeover early. Idempotent: clearing an already-clear override
 // succeeds without airing anything.
-router.delete('/schedule/override', requireAdmin, async (req, res) => {
+router.delete('/schedule/override', requireAdmin, operatorOnAir, async (req, res) => {
   await settings.load();
   const existing = settings.get().scheduleOverride;
   try {
     await settings.update({ scheduleOverride: null });
     if (existing) {
       queue.log('scheduler', '[takeover] cancelled via admin UI — back to the weekly schedule');
+      recordOperatorPress({ action: 'takeover-end' });
       void rollSessionNow({ manual: true, reason: 'takeover cancelled' });
     }
     res.json({ override: null });

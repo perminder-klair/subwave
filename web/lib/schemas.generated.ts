@@ -298,6 +298,28 @@ export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-a
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
+ * The scripted segments `POST /dj/segment` fires on demand, defined once.
+ * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
+ * enum, and all three are typed from this list, so a type added here without
+ * one of them does not compile (#2485).
+ */
+export const DJ_SEGMENT_TYPES = [
+  'station-id',
+  'hourly',
+  'link',
+  'banter',
+  'programme-intro',
+  'programme-feature',
+  'programme-outro',
+] as const;
+export type DjSegmentType = (typeof DJ_SEGMENT_TYPES)[number];
+
+export function isDjSegmentType(value: unknown): value is DjSegmentType {
+  return typeof value === 'string' && (DJ_SEGMENT_TYPES as readonly string[]).includes(value);
+}
+
+/**
  * Body for `POST /dj/skip`.
  *
  * `expectId` is the on-air track's `subsonic_id` as the caller saw it on
@@ -4057,6 +4079,25 @@ export const handoverPatchSchema = settingsBlockOf({
   offsetMinutes: handoverOffsetMinutesSchema,
 });
 
+// Auto-return (S19, getsubwave/desktop#20): how long a station in Manual (or
+// Assist, which runs as Manual) may sit with no DJ track queued before it goes
+// back to Auto by itself. The clock and its rules are broadcast/auto-return-
+// policy.ts. The floor is 1, never 0: an operator may change the time but may
+// never turn the return off (decided 2026-12-02), so there is no "off" value
+// for this schema to accept. Two hours is the ceiling, long enough for a DJ who
+// steps away mid-set and short enough that a forgotten desk still comes back.
+export const AUTO_RETURN_MINUTES_BOUNDS: SettingsNumericBound = { min: 1, max: 120 };
+export const AUTO_RETURN_MINUTES_DEFAULT = 10;
+
+export const autoReturnMinutesSchema = settingsIntLike(
+  AUTO_RETURN_MINUTES_BOUNDS,
+  `autoReturn.minutes must be int in [${AUTO_RETURN_MINUTES_BOUNDS.min}, ${AUTO_RETURN_MINUTES_BOUNDS.max}]`,
+);
+
+export const autoReturnPatchSchema = settingsBlockOf({
+  minutes: autoReturnMinutesSchema,
+});
+
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
 // rather than six flat keys beside pairDrain/stemBlends: those two are drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
@@ -6435,8 +6476,9 @@ export type StationMode = (typeof STATION_MODES)[number];
 /** What the station does on air while in a mode: Assist answers as Manual. */
 export const STATION_MODE_RUNS_AS = ['auto', 'manual'] as const;
 
-/** Why the mode last changed. Only `operator` is written today; `auto-return`
- *  (S19) and `schedule` (S12) are reserved so a console can name them. */
+/** Why the mode last changed: `operator` (a switch by hand), `auto-return`
+ *  (S19, the station went back to Auto after its queue sat empty in Manual) and
+ *  `schedule` (S12), reserved so a console can name it. */
 export const STATION_MODE_REASONS = ['operator', 'auto-return', 'schedule'] as const;
 export type StationModeReason = (typeof STATION_MODE_REASONS)[number];
 
@@ -6451,7 +6493,21 @@ export const stationModeBodySchema = z.object({
 });
 export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 
-/** The mode as GET/POST /dj/mode report it, to an operator. `changedAt`,
+/** Auto-return (S19, broadcast/auto-return-policy.ts). `minutes` is always
+ *  there, so a console can state the rule before a switch out of Auto. `at` is
+ *  the ISO instant the station goes back to Auto, present only while the clock
+ *  runs: the mode runs as Manual and no DJ track is queued or on air, so from
+ *  the moment the DJ's last track ends. A console counts
+ *  down from it and keeps no timer of its own. Station time, not shifted by the
+ *  listener buffer. */
+export const stationModeAutoReturnSchema = z.object({
+  minutes: z.number().int(),
+  at: z.string().optional(),
+});
+export type StationModeAutoReturn = z.infer<typeof stationModeAutoReturnSchema>;
+
+/** The mode as GET/POST /dj/mode report it, to an operator, with the
+ *  auto-return clock, which only this admin read carries. `changedAt`,
  *  `reason` and `via` are absent on a station whose mode was never set, which
  *  runs in Auto as it always did. */
 export const stationModeViewSchema = z.object({
@@ -6462,12 +6518,16 @@ export const stationModeViewSchema = z.object({
   changedAt: z.string().optional(),
   reason: z.enum(STATION_MODE_REASONS).optional(),
   via: z.enum(STATION_MODE_VIA).optional(),
+  autoReturn: stationModeAutoReturnSchema,
 });
 export type StationModeView = z.infer<typeof stationModeViewSchema>;
 
 /** The mode as the public GET /state reports it: what the station is doing,
  *  without the change record. When, why and from which surface it last changed
- *  is operator activity, and stays on the admin read. */
+ *  is operator activity, and stays on the admin read. So does the auto-return
+ *  clock (S19): its deadline moves with every operator press, so it would
+ *  publish when the operator last pressed something, and its minutes are a
+ *  behaviour dial. */
 export const stationModePublicSchema = stationModeViewSchema.pick({
   mode: true,
   runsAs: true,

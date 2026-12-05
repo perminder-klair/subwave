@@ -65,6 +65,10 @@ after(async () => {
   await removeTempDir(root);
 });
 
+// The mode without its auto-return clock, whose deadline is wall-clock time
+// (auto-return.test.ts pins the clock itself).
+const bare = ({ autoReturn: _clock, ...rest }: any) => rest;
+
 // Each test starts from a station that never set its mode.
 beforeEach(() => {
   rmSync(mode.STATION_MODE_FILE, { force: true });
@@ -75,7 +79,9 @@ beforeEach(() => {
 });
 
 test('never set: Auto, no change record, and every gate as before', () => {
-  assert.deepEqual(mode.stationModeView(), { mode: 'auto', runsAs: 'auto', assistAvailable: false });
+  // The only new thing an Auto station reads is the auto-return minutes, so a
+  // console can state the rule before a switch: no deadline, no clock.
+  assert.deepEqual(mode.stationModeView(), { mode: 'auto', runsAs: 'auto', assistAvailable: false, autoReturn: { minutes: 10 } });
   assert.equal(mode.aiOnAir(), true);
   assert.equal(autoVoiceAllowed(), true);
   assert.notEqual(queue.pickGateClosed(), 'manual-mode');
@@ -95,12 +101,12 @@ test('an unreadable or unknown file is Auto, not a guess', () => {
 
   writeFileSync(mode.STATION_MODE_FILE, JSON.stringify({ mode: 'live', changedAt: 'x' }));
   mode._reloadStationModeForTests();
-  assert.deepEqual(mode.stationModeView(), { mode: 'auto', runsAs: 'auto', assistAvailable: false });
+  assert.deepEqual(bare(mode.stationModeView()), { mode: 'auto', runsAs: 'auto', assistAvailable: false });
 
   // A known mode keeps, an unknown reason or surface is dropped.
   writeFileSync(mode.STATION_MODE_FILE, JSON.stringify({ mode: 'manual', changedAt: '2026-12-02T21:06:00.000Z', reason: 'magic', via: 'fax' }));
   mode._reloadStationModeForTests();
-  assert.deepEqual(mode.stationModeView(), {
+  assert.deepEqual(bare(mode.stationModeView()), {
     mode: 'manual', runsAs: 'manual', assistAvailable: false, changedAt: '2026-12-02T21:06:00.000Z',
   });
 });
@@ -109,7 +115,7 @@ test('Manual survives a restart and closes both gates, whatever the switches say
   const at = new Date('2026-12-02T21:06:00.000Z');
   const { changed, view } = await mode.setStationMode('manual', { reason: 'operator', via: 'api' }, at);
   assert.equal(changed, true);
-  assert.deepEqual(view, {
+  assert.deepEqual(bare(view), {
     mode: 'manual', runsAs: 'manual', assistAvailable: false,
     changedAt: at.toISOString(), reason: 'operator', via: 'api',
   });
@@ -129,7 +135,10 @@ test('Manual survives a restart and closes both gates, whatever the switches say
   assert.equal(snap.autoLink, false);
   // The public feed says what the station is doing, never when, why or from
   // where it last changed: that is operator activity.
+  // Nor the auto-return clock: its deadline moves with every press, so it
+  // would say when the operator last pressed something. The admin read has it.
   assert.deepEqual(snap.mode, { mode: 'manual', runsAs: 'manual', assistAvailable: false });
+  assert.ok(Date.parse(mode.stationModeView().autoReturn.at!) > Date.now());
 
   // Back to Auto: the switches act again, as they were.
   await mode.setStationMode('auto', { reason: 'operator' });
