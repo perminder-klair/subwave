@@ -44,7 +44,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
-import type { SkipRefusalReason } from '../schemas/dj.js';
+import type { DjSegmentType, SkipRefusalReason } from '../schemas/dj.js';
 
 export const OPERATOR_TURN_KIND = 'operator';
 
@@ -53,8 +53,10 @@ export const OPERATOR_ACTIONS = [
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
-/** POST /dj/segment's types, in a listener's words. */
-const SEGMENT_LABELS: Record<string, string> = {
+/** POST /dj/segment's types, in a listener's words. Keyed on the one list
+ *  (schemas/dj.ts DJ_SEGMENT_TYPES), so a new type without a label does not
+ *  compile (#2485). */
+export const SEGMENT_LABELS: Record<DjSegmentType, string> = {
   'station-id': 'Station ID',
   hourly: 'Time check',
   link: 'Link',
@@ -85,7 +87,7 @@ export type OperatorPress =
   | { action: 'jingle' }
   | { action: 'sfx'; name: string }
   | { action: 'say' }
-  | { action: 'segment'; type: string }
+  | { action: 'segment'; type: DjSegmentType }
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
   | { action: 'takeover-end' };
@@ -101,6 +103,8 @@ export function operatorLineText(press: OperatorPress): string {
     case 'jingle': return 'Jingle queued by the operator';
     case 'sfx': return press.name ? `Sound effect played by the operator: ${press.name}` : 'Sound effect played by the operator';
     case 'say': return 'A line put on air by the operator';
+    // The fallback guards only a press restored from disk (a held clip's meta)
+    // naming a type a later release removed; the type system covers the rest.
     case 'segment': return `${SEGMENT_LABELS[press.type] ?? 'Segment'} fired by the operator`;
     case 'skill': return 'Segment run by the operator';
     case 'takeover-start': return `Takeover started by the operator: ${press.show || 'Default programming'}`;

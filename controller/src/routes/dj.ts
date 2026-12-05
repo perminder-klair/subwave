@@ -63,6 +63,9 @@ import {
   type QueueBlockBody,
   type SkipBody,
   type SkipRefusalReason,
+  DJ_SEGMENT_TYPES,
+  isDjSegmentType,
+  type DjSegmentType,
 } from '../schemas/dj.js';
 import { SKIP_REFUSAL_MESSAGES } from '../broadcast/skip-policy.js';
 
@@ -760,8 +763,9 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
   }
 });
 
-// Fire a voice segment on demand.
-const SEGMENTS = {
+// Fire a voice segment on demand. Keyed on the one list (schemas/dj.ts
+// DJ_SEGMENT_TYPES), so a type there without a runner does not compile.
+const SEGMENTS: Record<DjSegmentType, () => Promise<string | null>> = {
   'station-id': runStationId,
   hourly: runHourlyCheck,
   link: runLink,
@@ -776,10 +780,12 @@ const SEGMENTS = {
 
 router.post('/dj/segment', requireAdmin, async (req, res) => {
   const type = req.body?.type;
-  const run = SEGMENTS[type];
-  if (!run) {
-    return res.status(400).json({ error: `type must be one of: ${Object.keys(SEGMENTS).join(', ')}` });
+  // The list, never a property lookup: `SEGMENTS[type]` also answered an
+  // inherited name ("constructor") with a function that was not a runner.
+  if (!isDjSegmentType(type)) {
+    return res.status(400).json({ error: `type must be one of: ${DJ_SEGMENT_TYPES.join(', ')}` });
   }
+  const run = SEGMENTS[type];
   try {
     // null: the queue refused the line. An error, not a success in the words of
     // a line that never aired: the dash toast prints `spoken` as "on air", and

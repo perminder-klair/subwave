@@ -237,7 +237,8 @@ test('the words, for every press: no person, no token, no skill', () => {
     lines.operatorLineText({ action: 'jingle' }),
     lines.operatorLineText({ action: 'sfx', name: 'airhorn' }),
     lines.operatorLineText({ action: 'segment', type: 'station-id' }),
-    lines.operatorLineText({ action: 'segment', type: 'something-new' }),
+    // Only a press restored from disk can name a type the list lost.
+    lines.operatorLineText({ action: 'segment', type: 'something-new' as never }),
     lines.operatorLineText({ action: 'skill' }),
     lines.operatorLineText({ action: 'takeover-start', show: 'Night Shift' }),
     lines.operatorLineText({ action: 'takeover-start', show: null }),
@@ -254,6 +255,19 @@ test('the words, for every press: no person, no token, no skill', () => {
     'Takeover started by the operator: Default programming',
     'Takeover ended by the operator, back to the weekly schedule',
   ]);
+});
+
+test('every segment type has its own label, and the route takes only the list', async () => {
+  const { DJ_SEGMENT_TYPES } = await import('../src/schemas/dj.js');
+  for (const type of DJ_SEGMENT_TYPES) {
+    assert.doesNotMatch(lines.operatorLineText({ action: 'segment', type }), /^Segment fired/, type);
+  }
+  // An inherited name used to reach a non-runner through SEGMENTS[type].
+  for (const type of ['constructor', 'toString', 'nope']) {
+    const r = await post('/dj/segment', { type });
+    assert.equal(r.status, 400, type);
+  }
+  assert.deepEqual(await operatorFeed(), []);
 });
 
 test('a show roll carries the operator line, never the agent\'s own events', () => {
