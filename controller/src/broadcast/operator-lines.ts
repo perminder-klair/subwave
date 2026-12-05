@@ -4,10 +4,15 @@
 // operator") rather than show a track ending early for no stated reason.
 //
 // The rules:
-//   * One line per press that LANDED, written by its route once the station
-//     has taken it: a skip once the mixer skipped, a jingle once it is queued
-//     for the next safe boundary, a say or segment once its line is accepted
-//     (a say deferred to a boundary that refused it was not).
+//   * One line per press that LANDED. A skip writes it once the mixer skipped,
+//     a jingle once it is queued for the next safe boundary, a sound effect
+//     once played, a takeover once set. A press that puts speech on air (say,
+//     segment, skill) writes it when that speech airs: the route runs inside
+//     withOperatorPress(), the first line the station accepts inside the scope
+//     carries the press (claimOperatorPress, at the queue's three ways in), and
+//     queue.onSpoken() writes the line beside the spoken one, with its airedAt.
+//     A line that never airs (refused, superseded, dropped at the boundary)
+//     writes nothing.
 //     A press the station refuses writes nothing, with one exception, the
 //     targeted skip that arrived too late: the operator meant to end a track
 //     and it played on, and that is worth saying.
@@ -23,15 +28,18 @@
 //     and as a user turn in windowMessages() the agent would read a skip as an
 //     instruction. So nothing the AI is handed changes.
 //   * `meta.action` says which press it was, for a console that wants its own
-//     words or an icon. `meta.airedAt` rides only on a skip, the one press
-//     whose moment on air is the moment it landed: a listener surface holds the
-//     line until its buffer reaches the cut, as it does for spoken lines.
+//     words or an icon. `meta.airedAt` rides on a skip (the cut is the moment
+//     it landed) and on a spoken press (the spoken line's own stamp, absent
+//     when the mixer did not measure it), so a listener surface holds the line
+//     until its buffer reaches the moment, as it does for spoken lines. A
+//     jingle, an effect or a takeover has no such moment and shows at once.
 //   * Carried across a show roll like the host's lines (booth-carry.ts), so a
 //     takeover's own line survives the roll it causes.
 //   * No station-mode switch. When and why the mode changed is operator
 //     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
 //     station mode); a public line would publish its change record.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
 import type { SkipRefusalReason } from '../schemas/dj.js';
@@ -100,12 +108,15 @@ export function operatorLineText(press: OperatorPress): string {
 
 /** Write the press into the live session as a booth line. Never throws: a
  *  booth line is a record of an action that already happened, and its failure
- *  must not turn the operator's success into an error. */
-export function recordOperatorPress(press: OperatorPress, now = Date.now()): void {
+ *  must not turn the operator's success into an error. A skip is stamped at
+ *  the moment it is written; any other press only with the `airedAt` it is
+ *  handed (a spoken press's measured stamp), never an invented one. */
+export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt?: number | null } = {}): void {
   try {
     const meta: Record<string, unknown> = { ...VERBATIM_META, action: press.action };
+    const at = press.action === 'skip' ? Date.now() : airedAt;
+    if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
     if (press.action === 'skip') {
-      meta.airedAt = new Date(now).toISOString();
       if (press.track?.title) meta.title = press.track.title;
       if (press.track?.artist) meta.artist = press.track.artist;
     }
@@ -113,6 +124,48 @@ export function recordOperatorPress(press: OperatorPress, now = Date.now()): voi
   } catch (err) {
     console.error(`[operator-lines] could not record ${press.action}: ${(err as Error).message}`);
   }
+}
+
+// A press that puts speech on air is written when that speech airs, so the
+// line sits beside the spoken one and carries its airedAt.
+type SpokenPress = Extract<OperatorPress, { action: 'say' | 'segment' | 'skill' }>;
+interface PressScope { press: SpokenPress; claimed: boolean; open: boolean }
+const pressScope = new AsyncLocalStorage<PressScope>();
+
+/** The spoken turn's meta key that carries its press to queue.onSpoken(). Off
+ *  the public turn allowlist (util/public-feed.ts), so it is never published. */
+export const OPERATOR_PRESS_META = 'operatorPress';
+
+/** Run a spoken press. The first line the station accepts inside it carries
+ *  the press; the scope closes when `fn` settles, so work it left running
+ *  (a fire-and-forget drain) never claims it later. */
+export async function withOperatorPress<T>(press: SpokenPress, fn: () => Promise<T>): Promise<T> {
+  const scope: PressScope = { press, claimed: false, open: true };
+  try {
+    return await pressScope.run(scope, fn);
+  } finally {
+    scope.open = false;
+  }
+}
+
+/** Meta for a line the station has just accepted: the open press, once, or
+ *  nothing. Called by the queue's three ways in (announce's immediate line,
+ *  deliverExchange's first line, holdForNextTrack's first clip), so a press
+ *  rides exactly one line however it is placed. */
+export function claimOperatorPress(): Record<string, unknown> {
+  const scope = pressScope.getStore();
+  if (!scope || !scope.open || scope.claimed) return {};
+  scope.claimed = true;
+  return { [OPERATOR_PRESS_META]: scope.press };
+}
+
+/** queue.onSpoken(), after the spoken turn: write the press that line carried,
+ *  with the line's own airedAt (null when unmeasured, so the line shows at once
+ *  rather than at an invented moment). */
+export function recordSpokenPress(meta: Record<string, unknown> | null | undefined, airedAt: number | null): void {
+  const press = meta?.[OPERATOR_PRESS_META] as SpokenPress | undefined;
+  if (!press || typeof press !== 'object' || typeof press.action !== 'string') return;
+  recordOperatorPress(press, { airedAt });
 }
 
 /** Is this turn an operator's press? */

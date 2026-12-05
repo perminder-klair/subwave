@@ -49,6 +49,7 @@ import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
+import { claimOperatorPress, recordSpokenPress } from './operator-lines.js';
 import { getFullContext, getClockContext, energyForDaypart } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -2848,7 +2849,9 @@ class Queue {
       const targetFile = channel === 'intro'
         ? config.liquidsoap.introFile
         : config.liquidsoap.sayFile;
-      const seg: SegmentDesc = { kind, channel, text: safeText, meta, persona };
+      // An operator's say, segment or skill rides its first accepted line
+      // (operator-lines.ts), and onSpoken writes the press when it airs.
+      const seg: SegmentDesc = { kind, channel, text: safeText, meta: { ...meta, ...claimOperatorPress() }, persona };
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
@@ -2955,6 +2958,8 @@ class Queue {
           ...(durationMs != null ? { durationMs } : {}),
         },
       });
+      // An operator's press this line carried, beside it and with its stamp.
+      recordSpokenPress(meta, airedAt);
       // An overlay ID gets the booth line and session turn every jingle gets,
       // but, like a manual or rotate jingle, no voice.* or dj.say webhook: a
       // relay posting DJ speech would otherwise post the ID every N songs.
@@ -3053,6 +3058,8 @@ class Queue {
       ...exchangeSegment(l, kind),
       settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
     }));
+    // An operator's segment or skill rides the exchange's first line.
+    segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
     if (!batchExchangeDelivery()) {
       for (const [index, l] of rendered.entries()) {
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
@@ -3240,6 +3247,10 @@ class Queue {
       this.log('scheduler', `Declined ${kind} — ${superseded.kind} is already waiting for the next track boundary`);
       return false;
     }
+    // An operator's say, segment or skill rides the first held clip, and
+    // onSpoken writes the press when that clip airs (operator-lines.ts).
+    const press = claimOperatorPress();
+    if (Object.keys(press).length) clips = [{ ...clips[0], meta: { ...clips[0].meta, ...press } }, ...clips.slice(1)];
     this._pendingVoice = {
       kind,
       clips,
@@ -3593,6 +3604,9 @@ class Queue {
     const segFor = (clip: PendingClip): SegmentDesc => p.exchange
       ? {
           ...exchangeSegment(clip, p.kind),
+          // A held exchange's clips carry `{}` but for an operator's press on
+          // the first one (holdForNextTrack), which must reach onSpoken.
+          meta: { ...clip.meta, ...exchangeSegment(clip, p.kind).meta },
           channel: 'intro',
           settlesHandoff: clip.settlesHandoff,
         }

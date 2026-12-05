@@ -5,7 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
-import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import * as blocklist from '../music/blocklist.js';
 import { zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -738,7 +738,10 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
         recentOpeners: queue.getRecentOpeners(),
       });
     }
-    const outcome = await queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {});
+    // The booth line for this press is written when the line airs, beside it
+    // (operator-lines.ts); a line that never airs writes none.
+    const outcome = await withOperatorPress({ action: 'say' }, () =>
+      queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {}));
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
     if (outcome.reason === 'stand-in') {
@@ -750,8 +753,6 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
-    // Accepted only: a say deferred to a boundary that refused it never airs.
-    if (outcome.accepted) recordOperatorPress({ action: 'say' });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
   } catch (err) {
     queue.log('error', `/dj/say failed: ${err.message}`);
@@ -783,9 +784,9 @@ router.post('/dj/segment', requireAdmin, async (req, res) => {
     // null: the queue refused the line. An error, not a success in the words of
     // a line that never aired: the dash toast prints `spoken` as "on air", and
     // the booth log already says why.
-    const spoken = await run();
+    // Its booth line is written when the line airs (operator-lines.ts).
+    const spoken = await withOperatorPress({ action: 'segment', type }, () => run());
     if (spoken === null) return res.status(502).json({ error: 'nothing aired, see the booth log' });
-    recordOperatorPress({ action: 'segment', type });
     res.json({ ok: true, type, spoken });
   } catch (err) {
     queue.log('error', `/dj/segment ${type} failed: ${err.message}`);
@@ -802,10 +803,10 @@ router.post('/dj/skill', requireAdmin, async (req, res) => {
   try {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.
-    const run = await runCapability(name, await getFullContext());
-    // A line on its way to air; a run with nothing to say writes none. Never
-    // the skill's name: skills stay off the public reads.
-    if (run.aired || run.queued || run.deferred) recordOperatorPress({ action: 'skill' });
+    // Its booth line is written when the line airs (operator-lines.ts); a run
+    // with nothing to say writes none. Never the skill's name: skills stay off
+    // the public reads.
+    const run = await withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext()));
     res.json({
       ok: true,
       name,

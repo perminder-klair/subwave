@@ -184,6 +184,53 @@ test('a say writes the operator line beside the spoken line, and no prompt reads
   assert.match(window, /pick the next one/, 'the window is not empty');
 });
 
+test('a say\'s line is written when the spoken line airs, with its airedAt, right after it', async () => {
+  const airedAt = Date.now() - 500;
+  q._airVoice = async () => ({ voiceId: 'voice-test', clipMs: 1000, aired: Promise.resolve(airedAt) });
+  const r = await post('/dj/say', { text: 'Back after the news.', mode: 'raw' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await new Promise(resolve => setImmediate(resolve));
+  const body = await (await fetch(`${http.url}/session`)).json() as any;
+  const spokenAt = body.messages.findIndex((m: any) => m.role === 'segment' && m.text === 'Back after the news.');
+  assert.ok(spokenAt >= 0, 'the spoken line aired');
+  const note = body.messages[spokenAt + 1];
+  assert.equal(note?.kind, 'operator');
+  assert.equal(note.meta.action, 'say');
+  // The spoken line's own stamp, so a listener surface holds both alike.
+  assert.equal(note.meta.airedAt, new Date(airedAt).toISOString());
+  assert.equal(note.meta.airedAt, body.messages[spokenAt].meta.airedAt);
+  // The press rides the spoken turn's meta, never the public read.
+  assert.equal(body.messages[spokenAt].meta.operatorPress, undefined);
+});
+
+test('a press held for the next track rides its first clip, once, and only inside its scope', async () => {
+  const clip = (text: string) => ({ text, wavPath: wav, persona: null, meta: {} });
+  await lines.withOperatorPress({ action: 'segment', type: 'station-id' }, async () => {
+    assert.equal(queue.holdForNextTrack('station-id', [clip('one'), clip('two')]), true);
+  });
+  const held = q._pendingVoice.clips;
+  assert.deepEqual(held[0].meta[lines.OPERATOR_PRESS_META], { action: 'segment', type: 'station-id' });
+  assert.equal(held[1].meta[lines.OPERATOR_PRESS_META], undefined, 'one line per press');
+  assert.deepEqual(await operatorFeed(), [], 'nothing written until it airs');
+  // A second line inside the same press, and a claim after it settled, carry nothing.
+  let inner: Record<string, unknown> = {};
+  await lines.withOperatorPress({ action: 'say' }, async () => {
+    lines.claimOperatorPress();
+    inner = lines.claimOperatorPress();
+  });
+  assert.deepEqual(inner, {});
+  assert.deepEqual(lines.claimOperatorPress(), {}, 'outside a scope');
+});
+
+test('an unmeasured air writes the line without a stamp, never an invented one', () => {
+  lines.recordSpokenPress({ [lines.OPERATOR_PRESS_META]: { action: 'skill' } }, null);
+  lines.recordSpokenPress({}, Date.now());
+  const ops = (session.getSession() as any).messages.filter((m: any) => m.kind === 'operator');
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].text, 'Segment run by the operator');
+  assert.equal(ops[0].meta.airedAt, undefined);
+});
+
 test('the words, for every press: no person, no token, no skill', () => {
   const texts = [
     lines.operatorLineText({ action: 'skip', track: null }),
