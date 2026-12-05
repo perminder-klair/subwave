@@ -243,6 +243,12 @@ test('the words, for every press: no person, no token, no skill', () => {
     lines.operatorLineText({ action: 'takeover-start', show: 'Night Shift' }),
     lines.operatorLineText({ action: 'takeover-start', show: null }),
     lines.operatorLineText({ action: 'takeover-end' }),
+    lines.operatorLineText({ action: 'play-next', track: { title: 'Lovely Day', artist: 'Bill Withers' } }),
+    lines.operatorLineText({ action: 'move', direction: 'up', track: { title: 'Lovely Day', artist: 'Bill Withers' } }),
+    lines.operatorLineText({ action: 'move', direction: 'down', track: { title: 'Akela', artist: null } }),
+    lines.operatorLineText({ action: 'remove', track: null }),
+    lines.operatorLineText({ action: 'clear', removed: 4 }),
+    lines.operatorLineText({ action: 'clear', removed: 1 }),
   ];
   assert.deepEqual(texts, [
     'Skipped by the operator',
@@ -254,6 +260,12 @@ test('the words, for every press: no person, no token, no skill', () => {
     'Takeover started by the operator: Night Shift',
     'Takeover started by the operator: Default programming',
     'Takeover ended by the operator, back to the weekly schedule',
+    'Moved to play next by the operator: "Lovely Day" by Bill Withers',
+    'Moved up the queue by the operator: "Lovely Day" by Bill Withers',
+    'Moved down the queue by the operator: "Akela"',
+    'Removed from the queue by the operator',
+    'Queue cleared by the operator: 4 tracks removed',
+    'Queue cleared by the operator: 1 track removed',
   ]);
 });
 
@@ -309,6 +321,10 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip-refused'"],
     ['shows.ts', "router.post('/schedule/override'", "action: 'takeover-start'"],
     ['shows.ts', "router.delete('/schedule/override'", "action: 'takeover-end'"],
+    ['dj.ts', "router.post('/dj/queue/move'", "action: 'play-next'"],
+    ['dj.ts', "router.post('/dj/queue/move'", "action: 'move'"],
+    ['dj.ts', "router.post('/dj/queue/clear'", "action: 'clear'"],
+    ['dj.ts', "router.delete('/dj/queue/:trackId'", "action: 'remove'"],
   ];
   for (const [file, route, call] of expect) {
     assert.ok(handler(read(file), route).includes(call), `${route} records ${call}`);
