@@ -25,6 +25,8 @@ let malformed = false;
 let sparse = false;
 let missingModel = false;
 let measured = 0;
+let facetRequests = 0;
+let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const send = (value: object) => res.end(JSON.stringify(value));
@@ -32,6 +34,7 @@ const sidecar = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
+  facetRequests++;
   const facet = payload.facets[0];
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
@@ -39,6 +42,7 @@ const sidecar = createServer(async (req, res) => {
   }
   if (missingModel) return send({ ok: true, facets: { [facet]: { status: 'unavailable', reason: 'Beat This small0 model unavailable' } } });
   measured++;
+  if (measureFixture) return answer({ whole_beat_grid: await measureFixture() });
   const source = current;
   if (changedDuringMeasurement) current = fingerprint('c');
   return answer({ whole_beat_grid: {
@@ -53,7 +57,7 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 
 const db = await import('../src/music/library-db.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
-const { cachedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
 await db.open({ embeddingDim: 8 });
 const file = { title: 'Fixture', artist: 'Fixture', fileSize: 123 };
 const legacy = '1'.repeat(32);
@@ -68,7 +72,8 @@ test.after(async () => {
 
 test('whole-track preparation respects the opt-in and persists only verified recordings', async () => {
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
-  assert.equal(measured, 0);
+  await prepareQueuedWholeBeatGrid([{ id: legacy, duration: 120 }]);
+  assert.equal(facetRequests, 0);
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
 
   const first = await prepareWholeBeatGrid(legacy);
@@ -102,6 +107,9 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   db.upsertTrackMeta(canonical, file);
   assert.equal(db.adoptRotatedIds(new Set([canonical])).map.get(legacy), canonical);
   assert.deepEqual(await prepareWholeBeatGrid(canonical), { ...result, outcome: 'reused' });
+  const before = facetRequests;
+  await prepareQueuedWholeBeatGrid([{ id: canonical, duration: 120 }]);
+  assert.equal(facetRequests, before);
   db.clearTrackAudio(canonical);
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids').pluck().get(), 0);
 });
@@ -149,10 +157,11 @@ test('early exits only move earlier within source coverage and the playable floo
   assert.equal(gridEarlyExitSec(playbackGrid, 121, 4, 90), null);
 });
 
-test('a normal queue handoff sends a conditional grid proposal with the legacy duration intact', async () => {
+test('queue handoff runs during grid preparation and reuses the verified grid on a later pick', async () => {
   const settings = await import('../src/settings.js');
   const { config } = await import('../src/config.js');
   const { queue } = await import('../src/broadcast/queue.js');
+  const { tagger } = await import('../src/broadcast/tagger.js');
   await settings.load();
   await settings.update({
     personas: settings.get().personas.map((person, i) => i ? person : { ...person, djMode: true }),
@@ -161,15 +170,16 @@ test('a normal queue handoff sends a conditional grid proposal with the legacy d
   });
   const id = 'grid-playback';
   db.upsertTrackMeta(id, { ...file, filePath: 'Fixture/Fixture/Fixture.flac' });
-  db.requireDb().prepare('INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)')
-    .run(id, 'fixture', JSON.stringify(playbackGrid));
   const pick = (track: QueueItem['track']): QueueItem => ({ track, queuedAt: new Date().toISOString(), sent: false });
   queue.current = { ...pick({ id: 'on-air', duration: 300 }), startedAt: new Date().toISOString(), sent: true };
-  const handoff = async (entry: Partial<QueueItem['track']> = {}, expectedCross = 9, exit: Partial<QueueItem['track']> = {}) => {
+  const setPair = (entry: Partial<QueueItem['track']> = {}, exit: Partial<QueueItem['track']> = {}) => {
     queue.upcoming = [
       pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 120, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
       pick({ id: 'successor', title: 'Incoming', artist: 'Other', bpm: 86, musicalKey: '2B', duration: 200, ...entry }),
     ];
+  };
+  const handoff = async (entry: Partial<QueueItem['track']> = {}, expectedCross = 9, exit: Partial<QueueItem['track']> = {}) => {
+    setPair(entry, exit);
     await queue.drainToLiquidsoap();
     const uri = await readFile(config.liquidsoap.queueFile, 'utf8');
     await unlink(config.liquidsoap.queueFile);
@@ -178,7 +188,44 @@ test('a normal queue handoff sends a conditional grid proposal with the legacy d
   };
   try {
     process.env.ANALYZE_DOWNBEATS = 'beat-this';
+    const before = measured;
+    setPair({}, { duration: 901 });
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(measured, before);
+    setPair();
+    tagger.running = true;
+    try {
+      await queue.maybePrepareQueuedBeatGrid();
+      assert.equal(measured, before);
+    } finally {
+      tagger.running = false;
+    }
+    current = playbackGrid.source;
+    let markStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    measureFixture = async () => {
+      markStarted();
+      await blocked;
+      return playbackGrid;
+    };
+    const pending = queue.maybePrepareQueuedBeatGrid();
+    try {
+      await Promise.race([started, pending.then(() => assert.fail('Grid job ended before inference'))]);
+      await queue.maybePrepareQueuedBeatGrid();
+      assert.equal((await prepareWholeBeatGrid(id)).outcome, 'conflict');
+      assert.equal(measured, before + 1);
+      assert.doesNotMatch(await handoff(), /subwave_grid=/);
+      assert.equal(cachedWholeBeatGrid(id), null);
+    } finally {
+      release();
+      await pending;
+      measureFixture = undefined;
+    }
     assert.deepEqual(cachedWholeBeatGrid(id), playbackGrid);
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(measured, before + 1);
     const verified = await handoff();
     const probe = verified.match(/subwave_grid_probe="([a-f0-9]{16})"/)?.[1];
     assert.ok(probe);

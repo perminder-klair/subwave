@@ -11,7 +11,7 @@ import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
-import { cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
+import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
 import * as library from '../music/library.js';
 import * as lyricsSources from '../music/lyrics-sources.js';
 import * as loudness from '../music/loudness.js';
@@ -6250,6 +6250,12 @@ class Queue {
     })();
   }
 
+  async maybePrepareQueuedBeatGrid(): Promise<void> {
+    if (!wholeBeatGridEnabled() || !(this.upcoming[0] || this.current)) return;
+    const { tagger } = await import('./tagger.js');
+    if (!tagger.running) await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
+  }
+
   // Poll now-playing.json every 1.5s and dispatch track changes. Each tick also
   // refreshes the in-memory copy getNowPlaying() serves, so the per-listener
   // /now-playing poll never has to touch the disk.
@@ -6270,6 +6276,7 @@ class Queue {
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
+      void this.maybePrepareQueuedBeatGrid().catch(() => {}); // Optional work stays off the handoff path.
       // Auto-return (S19) rides this tick rather than a timer of its own: the
       // deadline moves with every press and every queue change, and 1.5s is
       // well inside a clock counted in minutes.

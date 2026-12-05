@@ -40,17 +40,21 @@ function parseSavedGrid(gridJson: string | null): WholeTrackBeatGrid | null {
   }
 }
 
-function enabled(): boolean {
+export function wholeBeatGridEnabled(): boolean {
   return envStr('ANALYZE_DOWNBEATS', '').toLowerCase() === 'beat-this';
+}
+
+function savedGridFor(row: TrackSnapshot | undefined): WholeTrackBeatGrid | null {
+  const grid = parseSavedGrid(row?.gridJson ?? null);
+  return grid && (row?.bytes == null || row.bytes === grid.source.bytes) ? grid : null;
 }
 
 // Candidate only. The mixer compares its raw download to source before use.
 export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTrackBeatGrid | null {
-  if (!enabled() || !trackId || !getDb()) return null;
+  if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
-    const row = snapshot(trackId);
-    const grid = parseSavedGrid(row?.gridJson ?? null);
-    return grid?.status === 'ready' && (row?.bytes == null || row.bytes === grid.source.bytes) ? grid : null;
+    const grid = savedGridFor(snapshot(trackId));
+    return grid?.status === 'ready' ? grid : null;
   } catch {
     return null;
   }
@@ -59,9 +63,36 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
 const sourceChanged: Preparation = { outcome: 'conflict', reason: 'The recording or its library entry changed during preparation. Try again.' };
 let preparing = false;
+let retryBackgroundAfter = 0;
+
+// Limit speculative work to ordinary recordings. Explicit preparation still
+// accepts longer tracks. Both paths share the same preparation slot.
+const MAX_BACKGROUND_TRACK_SEC = 15 * 60;
+const MAX_BACKGROUND_TRACK_BYTES = 128 * 1024 * 1024;
+const BACKGROUND_RETRY_MS = 60_000;
+
+export async function prepareQueuedWholeBeatGrid(
+  tracks: readonly ({ id?: string | null; duration?: number | null } | undefined)[],
+): Promise<void> {
+  if (!wholeBeatGridEnabled() || preparing || !getDb() || Date.now() < retryBackgroundAfter) return;
+  try {
+    for (const track of tracks) {
+      if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
+      const row = snapshot(track.id);
+      if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
+      const result = await prepareWholeBeatGrid(track.id);
+      if (result.outcome !== 'measured' && result.outcome !== 'reused') {
+        retryBackgroundAfter = Date.now() + BACKGROUND_RETRY_MS;
+      }
+      return;
+    }
+  } catch {
+    retryBackgroundAfter = Date.now() + BACKGROUND_RETRY_MS;
+  }
+}
 
 export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation> {
-  if (!enabled()) {
+  if (!wholeBeatGridEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
   if (preparing) return { outcome: 'conflict', reason: 'A beat grid is already being prepared.' };
@@ -69,8 +100,7 @@ export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation
   if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
   const dbNonce = getDbNonce();
   const isCurrent = () => dbNonce === getDbNonce() && sameSnapshot(before, snapshot(trackId));
-  const saved = parseSavedGrid(before.gridJson);
-  const cached = saved && (before.bytes == null || saved.source.bytes === before.bytes) ? saved : null;
+  const cached = savedGridFor(before);
 
   preparing = true;
   try {

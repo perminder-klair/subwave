@@ -636,7 +636,11 @@ Set `ANALYZE_DOWNBEATS=beat-this` for the controller and analyzer to enable
 images include the CPU `small0` model. Beat This measures downbeats alongside
 the existing BPM and key analysis.
 
-To prepare a selected track, send an authenticated
+The station prepares missing grids for eligible queued or airing tracks one
+at a time. Playback continues while the analyzer works, and a later play can
+use the saved grid.
+
+To prepare a selected track on demand, send an authenticated
 `POST /api/library/track/{id}/beat-grid` using its library track ID. The analyzer
 reads the complete recording and saves beats and downbeats in the library DB.
 The response says whether it measured a new grid or reused one for the same
