@@ -195,8 +195,9 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
-import { aiOnAir, onStationModeChange, stationModePublic } from './station-mode.js';
-import type { StationModeView } from '../schemas/station-mode.js';
+import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
+import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
+import * as autoReturn from './auto-return-policy.js';
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -494,6 +495,9 @@ class Queue {
   _emptyDjQueueStreak = 0;      // consecutive reconcile checks seeing an empty dj_queue while sent items remain — see reconcileWithDjQueue
   _resolveFailStreak = 0;       // consecutive pushes Liquidsoap never resolved — re-pick budget, see onPushResolveFailed
   _deadlinePickAt = 0;          // last deadline-pick ATTEMPT (ms epoch) — failure-retry cooldown, see maybeDeadlinePick
+  // Auto-return (S19): the clock's state. Every rule is auto-return-policy.ts.
+  _autoReturn: autoReturn.AutoReturnClock = autoReturn.STOPPED_CLOCK;
+  _autoReturnFiring = false;
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
@@ -4440,11 +4444,58 @@ class Queue {
   // lands (stationHoldsPicks) and reports the handover from its own tail.
   onStationModeChanged(next: StationModeView, prev: StationModeView) {
     this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
+      + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued or on air for ${prev.autoReturn.minutes} min)` : '')
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
       + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
     if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
       this.handOverToCoast('manual-mode');
     }
+    // Any change of mode starts the auto-return clock again (S19): a switch by
+    // hand is an operator on-air write, and a return to Auto stops it.
+    this._autoReturn = { emptySince: null, lastPress: Date.now() };
+  }
+
+  // Auto-return (S19, auto-return-policy.ts). Looks at the station, moves the
+  // clock to match, and says when it fires. Called from the watcher tick and
+  // from every read of the mode, so a read shows the same deadline the tick
+  // acts on; looking never resets a running clock.
+  autoReturnNow(now = Date.now()): { runs: boolean; minutes: number; at: number | null } {
+    // aiOnAir(), never stationModeView(): every mode view calls back in here.
+    const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming, this.current);
+    this._autoReturn = autoReturn.observe(this._autoReturn, runs, now);
+    const minutes = autoReturn.autoReturnMinutes();
+    return { runs, minutes, at: autoReturn.deadline(this._autoReturn, runs, minutes) };
+  }
+
+  autoReturnView(now = Date.now()): StationModeAutoReturn {
+    const { minutes, at } = this.autoReturnNow(now);
+    return autoReturn.autoReturnView(at, minutes);
+  }
+
+  // An operator on-air write (middleware/operator-on-air.ts): the clock starts
+  // again from now. Recorded in any mode, so the last press before a switch
+  // into Manual is never older than the switch itself.
+  noteOperatorOnAir(now = Date.now()) {
+    this._autoReturn = autoReturn.press(this._autoReturn, now);
+  }
+
+  // The watcher tick's half: when the clock is due, the mode goes back to Auto
+  // through setStationMode, the path a switch by hand takes, persisted, with
+  // reason auto-return. One attempt in flight at a time; a failed write is
+  // logged and tried again on a later tick, and the station stays as it was.
+  // The write waits its turn behind any other mode write, so it asks again
+  // there: a press or a DJ track that landed meanwhile keeps the desk.
+  maybeAutoReturn(now = Date.now()) {
+    if (this._autoReturnFiring) return;
+    const isDue = () => {
+      const { runs, minutes } = this.autoReturnNow(now);
+      return autoReturn.due(this._autoReturn, runs, minutes, now);
+    };
+    if (!isDue()) return;
+    this._autoReturnFiring = true;
+    void setStationMode('auto', { reason: 'auto-return', stillWanted: isDue })
+      .catch((err: Error) => this.log('error', `auto-return: could not switch back to Auto: ${err.message}`))
+      .finally(() => { this._autoReturnFiring = false; });
   }
 
   async runArmedBoundaryHandoff({
@@ -5754,6 +5805,10 @@ class Queue {
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
+      // Auto-return (S19) rides this tick rather than a timer of its own: the
+      // deadline moves with every press and every queue change, and 1.5s is
+      // well inside a clock counted in minutes.
+      this.maybeAutoReturn();
     };
     void tick();
     setInterval(tick, NOW_PLAYING_POLL_MS);
@@ -5907,6 +5962,7 @@ onJingleRotateOwnerChange(owner => {
 // The station mode's side effects on the queue live on the queue; the mode
 // module stays free of a queue import.
 onStationModeChange((next, prev) => queue.onStationModeChanged(next, prev));
+setAutoReturnSource(() => queue.autoReturnView());
 
 // The station-ID and hourly prompts read their kind's recent frames through
 // broadcast/kind-openers.ts, which never imports the queue.

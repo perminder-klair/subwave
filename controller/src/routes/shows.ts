@@ -7,6 +7,7 @@ import * as settings from '../settings.js';
 import { updateEndingSteer } from '../broadcast/takeover-steer.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { validateBody, validateBodyAsync } from '../middleware/validate.js';
 import {
   isDefaultTakeover,
@@ -242,7 +243,7 @@ router.get('/schedule/next-change', requireAdmin, async (_req, res) => {
 // needs server state and answers 404, not 400. `until: 'schedule-change'`
 // (#1601) is spent here and never persisted: what is stored is an ordinary
 // ScheduleOverride either way.
-router.post('/schedule/override', requireAdmin, validateBody(scheduleOverrideRequestSchema), async (req, res) => {
+router.post('/schedule/override', requireAdmin, operatorOnAir, validateBody(scheduleOverrideRequestSchema), async (req, res) => {
   const { showId, minutes, until } = req.body as {
     showId: string | null;
     minutes?: number;
@@ -298,7 +299,7 @@ router.post('/schedule/override', requireAdmin, validateBody(scheduleOverrideReq
 
 // Cancel a takeover early. Idempotent: clearing an already-clear override
 // succeeds without airing anything.
-router.delete('/schedule/override', requireAdmin, async (req, res) => {
+router.delete('/schedule/override', requireAdmin, operatorOnAir, async (req, res) => {
   await settings.load();
   const existing = settings.get().scheduleOverride;
   try {

@@ -170,11 +170,15 @@ export default function DashPanel() {
   });
 
   const status = statusQuery.data ?? null;
-  // The public /state carries the mode alone. Who changed it and when is on
-  // the admin read, fetched again whenever the mode moves (the key holds it).
+  // The public /state carries the mode alone. Who changed it and when, and the
+  // auto-return clock (S19), are on the admin read, fetched again whenever the
+  // mode moves (the key holds it) and polled outside Auto, where every press
+  // moves the clock's deadline.
   const liveMode = status?.queue?.mode?.mode;
+  const liveRunsAs = status?.queue?.mode?.runsAs;
   const modeQuery = useAdminQuery({
     key: dashKeys.mode(liveMode ?? 'auto'), adminFetch, enabled: ready && !!liveMode, staleTime: 0,
+    refetchInterval: () => (liveRunsAs && liveRunsAs !== 'auto' ? 3_000 : false),
     request: fetchStationMode,
   });
   const modeRecord = modeQuery.data?.mode === liveMode ? modeQuery.data : null;
@@ -858,7 +862,7 @@ export default function DashPanel() {
                     />
                   </div>
                   <div className="text-[10px] text-muted">
-                    {modeNote(q.mode)}
+                    {modeNote(q.mode, modeRecord?.autoReturn)}
                     {modeRecord?.changedAt && (
                       <> · {modeChangedBy(modeRecord)} at {fmtClockMinute(modeRecord.changedAt, tz, locale)}</>
                     )}
