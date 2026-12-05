@@ -23,6 +23,9 @@ const PUBLIC_QUEUE_KEYS = [
   'current',
   'upcoming',
   'airsAtIs',
+  // The upcoming order's revision (S2 queue editing). A hash of row ids, no
+  // more than the order already on this read says.
+  'queueRev',
   'history',
   'nextTransition',
   'autoPick',

@@ -61,7 +61,7 @@ export function orderAlbumTracks<T extends BlockSong>(songs: readonly T[]): T[] 
  * `bedPolicy.pickBed` takes it — so the shuffle is a pinned property rather
  * than something a test has to observe statistically.
  *
- * Only ever reached for an artist block: `queueBlockSchema` refuses
+ * Only ever reached for an artist or playlist block: `queueBlockSchema` refuses
  * `order: 'shuffle'` on an album outright.
  */
 export function shuffleTracks<T>(songs: readonly T[], rand: () => number = Math.random): T[] {
@@ -77,7 +77,7 @@ export interface PlanBlockInput<T extends BlockSong> {
   kind: QueueBlockKind;
   songs: readonly T[];
   order: QueueBlockOrder;
-  /** Artist blocks only — the schema refuses it on an album. */
+  /** Artist and playlist blocks — the schema refuses it on an album. */
   limit?: number | null;
   /**
    * `blocklist.hitOf` as a value, for the same reason `album-guard.ts` takes
@@ -116,12 +116,12 @@ export function planBlock<T extends BlockSong>(input: PlanBlockInput<T>): BlockP
     keep.push(song);
   }
 
-  // An artist block's own `limit` binds before the hard cap; the schema already
+  // An artist or playlist block's own `limit` binds before the hard cap; the schema already
   // holds it at or under QUEUE_BLOCK_MAX_TRACKS, so the min() is belt over
   // braces rather than a second rule.
   const want = Math.min(
     QUEUE_BLOCK_MAX_TRACKS,
-    kind === 'artist' && limit != null && limit > 0 ? limit : QUEUE_BLOCK_MAX_TRACKS,
+    kind !== 'album' && limit != null && limit > 0 ? limit : QUEUE_BLOCK_MAX_TRACKS,
   );
   const tracks = keep.slice(0, want);
   return { tracks, skipped, truncated: keep.length - tracks.length };
@@ -137,6 +137,7 @@ export function blockLabel(input: { kind: QueueBlockKind; name?: string | null; 
   const name = (input.name || '').trim();
   const artist = (input.artist || '').trim();
   if (input.kind === 'artist') return artist || name || 'Unknown artist';
+  if (input.kind === 'playlist') return name || 'Playlist';
   if (name && artist) return `${name} — ${artist}`;
   return name || artist || 'Unknown album';
 }

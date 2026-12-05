@@ -37,6 +37,10 @@
 //     jingle, an effect or a takeover has no such moment and shows at once.
 //   * Carried across a show roll like the host's lines (booth-carry.ts), so a
 //     takeover's own line survives the roll it causes.
+//   * Queue edits (S2): play next, a move up or down, a remove, a clear. Each
+//     names the track it moved or removed, which the public /state queue
+//     already lists, and a clear only its count. Written once the edit landed;
+//     a refused or stale edit writes nothing.
 //   * No station-mode switch. When and why the mode changed is operator
 //     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
 //     station mode); a public line would publish its change record.
@@ -50,6 +54,7 @@ export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end',
+  'play-next', 'move', 'remove', 'clear',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
@@ -81,6 +86,11 @@ const quoted = (track: { title?: string | null; artist?: string | null } | null 
   return artist ? `"${title}" by ${artist}` : `"${title}"`;
 };
 
+const withTrack = (lead: string, track: TrackName | null | undefined): string => {
+  const what = quoted(track);
+  return what ? `${lead}: ${what}` : lead;
+};
+
 export type OperatorPress =
   | { action: 'skip'; track?: { title?: string | null; artist?: string | null } | null }
   | { action: 'skip-refused'; reason: SkipRefusalReason }
@@ -90,7 +100,13 @@ export type OperatorPress =
   | { action: 'segment'; type: DjSegmentType }
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
-  | { action: 'takeover-end' };
+  | { action: 'takeover-end' }
+  | { action: 'play-next'; track?: TrackName | null }
+  | { action: 'move'; direction: 'up' | 'down'; track?: TrackName | null }
+  | { action: 'remove'; track?: TrackName | null }
+  | { action: 'clear'; removed: number };
+
+type TrackName = { title?: string | null; artist?: string | null };
 
 /** The line's text. Pure, so the words are pinned in one place. */
 export function operatorLineText(press: OperatorPress): string {
@@ -109,6 +125,10 @@ export function operatorLineText(press: OperatorPress): string {
     case 'skill': return 'Segment run by the operator';
     case 'takeover-start': return `Takeover started by the operator: ${press.show || 'Default programming'}`;
     case 'takeover-end': return 'Takeover ended by the operator, back to the weekly schedule';
+    case 'play-next': return withTrack('Moved to play next by the operator', press.track);
+    case 'move': return withTrack(`Moved ${press.direction} the queue by the operator`, press.track);
+    case 'remove': return withTrack('Removed from the queue by the operator', press.track);
+    case 'clear': return `Queue cleared by the operator: ${press.removed} track${press.removed === 1 ? '' : 's'} removed`;
   }
 }
 
@@ -122,7 +142,7 @@ export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt
     const meta: Record<string, unknown> = { ...VERBATIM_META, action: press.action };
     const at = press.action === 'skip' ? Date.now() : airedAt;
     if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
-    if (press.action === 'skip') {
+    if (press.action === 'skip' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove') {
       if (press.track?.title) meta.title = press.track.title;
       if (press.track?.artist) meta.artist = press.track.artist;
     }

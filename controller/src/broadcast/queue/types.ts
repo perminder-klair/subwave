@@ -81,6 +81,12 @@ export interface MixDrop {
 // source added.
 export interface QueueItem {
   track: Track;
+  // The row's own id (S2 queue editing): what an edit addresses, since a track
+  // id is not unique in the queue (a block may carry one track twice), and what
+  // the queue revision hashes (queue-edit-policy.ts). Stamped by push();
+  // a row recovered from a queue.json written before it is given one on first
+  // read (queue.qidOf). Persisted with the row.
+  qid?: string;
   requestedBy?: string | null;
   // This item was queued by the OPERATOR, not by a listener. It exists because
   // `requestedBy` cannot answer that question: the studio queue pushes
