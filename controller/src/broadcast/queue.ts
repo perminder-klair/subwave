@@ -4469,12 +4469,17 @@ class Queue {
   // through setStationMode, the path a switch by hand takes, persisted, with
   // reason auto-return. One attempt in flight at a time; a failed write is
   // logged and tried again on a later tick, and the station stays as it was.
+  // The write waits its turn behind any other mode write, so it asks again
+  // there: a press or a DJ track that landed meanwhile keeps the desk.
   maybeAutoReturn(now = Date.now()) {
     if (this._autoReturnFiring) return;
-    const { runs, minutes } = this.autoReturnNow(now);
-    if (!autoReturn.due(this._autoReturn, runs, minutes, now)) return;
+    const isDue = () => {
+      const { runs, minutes } = this.autoReturnNow(now);
+      return autoReturn.due(this._autoReturn, runs, minutes, now);
+    };
+    if (!isDue()) return;
     this._autoReturnFiring = true;
-    void setStationMode('auto', { reason: 'auto-return' })
+    void setStationMode('auto', { reason: 'auto-return', stillWanted: isDue })
       .catch((err: Error) => this.log('error', `auto-return: could not switch back to Auto: ${err.message}`))
       .finally(() => { this._autoReturnFiring = false; });
   }

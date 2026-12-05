@@ -16,17 +16,22 @@ export function modeOptions(view: StationModePublic | null | undefined): { id: s
 /** What the mode does on air, in one line. Assist says it runs as Manual.
  *  Outside Auto it also says when the station goes back to Auto by itself
  *  (S19): counted down from the station's own deadline while its clock runs,
- *  else the rule (a DJ track queued or still playing holds the clock). The Dash keeps no timer; it rereads /state. */
-export function modeNote(view: StationModePublic | null | undefined, now = Date.now()): string {
+ *  else the rule (a DJ track queued or still playing holds the clock). The
+ *  clock comes from the admin GET /dj/mode, never the public /state, which
+ *  would date the operator's last press. The Dash keeps no timer; it rereads. */
+export function modeNote(
+  view: StationModePublic | null | undefined,
+  autoReturn?: StationModeView['autoReturn'] | null,
+  now = Date.now(),
+): string {
   if (!view) return 'mode unknown';
   if (view.runsAs === 'auto') return 'the DJ picks, links and talks on its schedule';
   const lead = view.mode === 'assist' ? 'Assist is not on this station yet, so it runs as Manual: ' : '';
-  return `${lead}nothing picks or talks by itself. Your presses, jingles, requests and the fallback playlist still play.${autoReturnNote(view, now)}`;
+  return `${lead}nothing picks or talks by itself. Your presses, jingles, requests and the fallback playlist still play.${autoReturnNote(autoReturn, now)}`;
 }
 
-function autoReturnNote(view: StationModePublic, now: number): string {
-  // Optional on purpose: a controller older than S19 sends no clock.
-  const ar = view.autoReturn as StationModePublic['autoReturn'] | undefined;
+function autoReturnNote(ar: StationModeView['autoReturn'] | null | undefined, now: number): string {
+  // Absent while the admin read is loading, and from a controller older than S19.
   if (!ar) return '';
   const at = ar.at ? Date.parse(ar.at) : NaN;
   if (Number.isFinite(at)) {

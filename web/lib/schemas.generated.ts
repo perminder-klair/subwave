@@ -6484,7 +6484,8 @@ export const stationModeAutoReturnSchema = z.object({
 });
 export type StationModeAutoReturn = z.infer<typeof stationModeAutoReturnSchema>;
 
-/** The mode as GET/POST /dj/mode report it, to an operator. `changedAt`,
+/** The mode as GET/POST /dj/mode report it, to an operator, with the
+ *  auto-return clock, which only this admin read carries. `changedAt`,
  *  `reason` and `via` are absent on a station whose mode was never set, which
  *  runs in Auto as it always did. */
 export const stationModeViewSchema = z.object({
@@ -6501,13 +6502,14 @@ export type StationModeView = z.infer<typeof stationModeViewSchema>;
 
 /** The mode as the public GET /state reports it: what the station is doing,
  *  without the change record. When, why and from which surface it last changed
- *  is operator activity, and stays on the admin read. The auto-return clock
- *  is what the station is doing, so it is here, with no one's name in it. */
+ *  is operator activity, and stays on the admin read. So does the auto-return
+ *  clock (S19): its deadline moves with every operator press, so it would
+ *  publish when the operator last pressed something, and its minutes are a
+ *  behaviour dial. */
 export const stationModePublicSchema = stationModeViewSchema.pick({
   mode: true,
   runsAs: true,
   assistAvailable: true,
-  autoReturn: true,
 });
 export type StationModePublic = z.infer<typeof stationModePublicSchema>;
 

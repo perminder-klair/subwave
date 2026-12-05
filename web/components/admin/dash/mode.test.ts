@@ -13,16 +13,16 @@ test('the three modes, in order', () => {
 
 test('Assist is called missing only while the station says it is', () => {
   const assist = (assistAvailable: boolean) =>
-    modeOptions({ mode: 'auto', runsAs: 'auto', assistAvailable, autoReturn: AR }).find(o => o.id === 'assist')?.title;
+    modeOptions({ mode: 'auto', runsAs: 'auto', assistAvailable }).find(o => o.id === 'assist')?.title;
   assert.match(assist(false) ?? '', /runs as Manual/);
   assert.equal(assist(true), undefined);
 });
 
 test('Assist says it runs as Manual', () => {
-  const note = modeNote({ mode: 'assist', runsAs: 'manual', assistAvailable: false, autoReturn: AR });
+  const note = modeNote({ mode: 'assist', runsAs: 'manual', assistAvailable: false });
   assert.match(note, /runs as Manual/);
-  assert.doesNotMatch(modeNote({ mode: 'manual', runsAs: 'manual', assistAvailable: false, autoReturn: AR }), /Assist/);
-  assert.match(modeNote({ mode: 'auto', runsAs: 'auto', assistAvailable: false, autoReturn: AR }), /picks, links and talks/);
+  assert.doesNotMatch(modeNote({ mode: 'manual', runsAs: 'manual', assistAvailable: false }), /Assist/);
+  assert.match(modeNote({ mode: 'auto', runsAs: 'auto', assistAvailable: false }), /picks, links and talks/);
 });
 
 test('no change record, no attribution', () => {
@@ -31,16 +31,17 @@ test('no change record, no attribution', () => {
   assert.equal(modeChangedBy({ mode: 'auto', runsAs: 'auto', assistAvailable: false, autoReturn: AR, changedAt: '2026-12-02T21:06:00Z', reason: 'auto-return' }), 'went back by itself');
 });
 
-test('outside Auto it says when the station goes back by itself', () => {
+test('outside Auto it says when the station goes back by itself, from the admin read', () => {
   const now = Date.parse('2026-12-02T21:00:00Z');
-  const manual = (autoReturn: { minutes: number; at?: string }) =>
-    modeNote({ mode: 'manual', runsAs: 'manual', assistAvailable: false, autoReturn }, now);
+  const MANUAL = { mode: 'manual', runsAs: 'manual', assistAvailable: false } as const;
+  const manual = (autoReturn: { minutes: number; at?: string }) => modeNote(MANUAL, autoReturn, now);
   // A DJ track queued: the rule, not a countdown.
   assert.match(manual({ minutes: 10 }), /nothing of yours queued or playing for 10 min, it goes back to Auto/);
   // The clock runs: counted from the station's deadline, rounded up.
   assert.match(manual({ minutes: 10, at: '2026-12-02T21:05:30Z' }), /Back to Auto in 6 min: queue a track to stay/);
   assert.match(manual({ minutes: 10, at: '2026-12-02T20:59:00Z' }), /Going back to Auto now/);
-  // Auto never mentions it, and an older controller that sends no clock says nothing.
-  assert.doesNotMatch(modeNote({ mode: 'auto', runsAs: 'auto', assistAvailable: false, autoReturn: AR }, now), /back to Auto/i);
-  assert.doesNotMatch(modeNote({ mode: 'manual', runsAs: 'manual', assistAvailable: false } as never, now), /back to Auto/i);
+  // Auto never mentions it; no admin read yet (or an older controller) says nothing.
+  assert.doesNotMatch(modeNote({ mode: 'auto', runsAs: 'auto', assistAvailable: false }, AR, now), /back to Auto/i);
+  assert.doesNotMatch(modeNote(MANUAL, null, now), /back to Auto/i);
+  assert.doesNotMatch(modeNote(MANUAL, undefined, now), /back to Auto/i);
 });

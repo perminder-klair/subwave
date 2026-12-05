@@ -12,7 +12,9 @@
 //  - There is no off: the minutes may change, never to 0, and a stored 0 is
 //    repaired to the default.
 //  - A station in Auto reads the minutes and nothing else, and nothing fires.
-//  - /state carries the deadline while the clock runs, with no one's name.
+//  - The admin GET /dj/mode carries the deadline while the clock runs; the
+//    public /state never carries the clock, which would date the last press.
+//  - A press that lands while the return waits its turn keeps the desk.
 //
 // Run: `npm test -- auto-return`.
 import assert from 'node:assert/strict';
@@ -138,8 +140,7 @@ test('the minutes change, but never to off', async () => {
 // ── the station ─────────────────────────────────────────────────────────────
 
 test('an Auto station reads the minutes and nothing else, and nothing fires', async () => {
-  const snap = publicQueueState(queue.snapshot() as any) as any;
-  assert.deepEqual(snap.mode.autoReturn, { minutes: 10 });
+  assert.deepEqual(mode.stationModeView().autoReturn, { minutes: 10 });
   q._autoReturn = { emptySince: 0, lastPress: 0 };
   queue.maybeAutoReturn(Date.now() + 999 * MIN);
   await new Promise((r) => setTimeout(r, 20));
@@ -147,16 +148,17 @@ test('an Auto station reads the minutes and nothing else, and nothing fires', as
   assert.equal(mode.stationModeView().changedAt, undefined, 'nothing was stamped');
 });
 
-test('in Manual with an empty queue, /state carries the deadline', async () => {
+test('in Manual with an empty queue, the admin read carries the deadline and /state does not', async () => {
   const before = Date.now();
   await mode.setStationMode('manual', { reason: 'operator', via: 'api' });
-  const snap = publicQueueState(queue.snapshot() as any) as any;
-  const parsed = stationModePublicSchema.parse(snap.mode);
+  const parsed = stationModeViewSchema.parse(mode.stationModeView());
   assert.equal(parsed.autoReturn.minutes, 10);
   const at = Date.parse(parsed.autoReturn.at!);
   assert.ok(at >= before + 10 * MIN && at <= Date.now() + 10 * MIN, `deadline ${parsed.autoReturn.at}`);
-  // No one's name, no surface: only the mode, what it runs as, and the clock.
-  assert.deepEqual(Object.keys(snap.mode).sort(), ['assistAvailable', 'autoReturn', 'mode', 'runsAs']);
+  // The public feed: the mode and what it runs as, nothing that dates a press.
+  const snap = publicQueueState(queue.snapshot() as any) as any;
+  assert.deepEqual(Object.keys(stationModePublicSchema.parse(snap.mode)).sort(), ['assistAvailable', 'mode', 'runsAs']);
+  assert.deepEqual(Object.keys(snap.mode).sort(), ['assistAvailable', 'mode', 'runsAs']);
 });
 
 test('a DJ track queued stops the clock; a request alone does not', async () => {
@@ -182,7 +184,7 @@ test('a DJ track longer than the setting plays out first; the clock starts when 
   queue.maybeAutoReturn(t0 + 11 * MIN);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(mode.stationModeView().mode, 'manual', 'eleven minutes in, still the DJ\'s');
-  assert.deepEqual((publicQueueState(queue.snapshot() as any) as any).mode.autoReturn, { minutes: 10 }, '/state carries no deadline');
+  assert.deepEqual(mode.stationModeView().autoReturn, { minutes: 10 }, 'no deadline while it plays');
 
   // The mix ends and the fallback takes over: the clock starts from that moment.
   queue.current = { track: track('fallback'), source: 'auto', requestedBy: null } as any;
@@ -221,6 +223,20 @@ test('when it runs out, the station goes back to Auto, persisted, reason auto-re
   assert.equal(disk.mode, 'auto');
   assert.equal(disk.reason, 'auto-return');
   assert.equal(queue.pickGateClosed() === 'manual-mode', false, 'the AI may pick again');
+});
+
+test('a press that lands while the return waits its turn keeps the desk', async () => {
+  await mode.setStationMode('manual', { reason: 'operator' });
+  const now = Date.now();
+  q._autoReturn = { emptySince: now - 11 * MIN, lastPress: now - 11 * MIN };
+  // Another mode write is in flight, so the return queues behind it.
+  const ahead = mode.setStationMode('manual', { reason: 'operator' });
+  queue.maybeAutoReturn(now);
+  queue.noteOperatorOnAir(now + 1);
+  await ahead;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(mode.stationModeView().mode, 'manual', 'the press came first');
+  assert.equal(q._autoReturnFiring, false, 'free to fire on a later tick');
 });
 
 test('a changed setting moves a running deadline', async () => {

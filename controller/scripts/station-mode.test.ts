@@ -135,10 +135,10 @@ test('Manual survives a restart and closes both gates, whatever the switches say
   assert.equal(snap.autoLink, false);
   // The public feed says what the station is doing, never when, why or from
   // where it last changed: that is operator activity.
-  assert.deepEqual(bare(snap.mode), { mode: 'manual', runsAs: 'manual', assistAvailable: false });
-  // The auto-return clock is what the station is doing, so it is public too.
-  assert.equal(snap.mode.autoReturn.minutes, 10);
-  assert.ok(Date.parse(snap.mode.autoReturn.at) > Date.now());
+  // Nor the auto-return clock: its deadline moves with every press, so it
+  // would say when the operator last pressed something. The admin read has it.
+  assert.deepEqual(snap.mode, { mode: 'manual', runsAs: 'manual', assistAvailable: false });
+  assert.ok(Date.parse(mode.stationModeView().autoReturn.at!) > Date.now());
 
   // Back to Auto: the switches act again, as they were.
   await mode.setStationMode('auto', { reason: 'operator' });

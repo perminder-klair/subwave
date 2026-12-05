@@ -124,10 +124,11 @@ export function stationModeView(): StationModeView {
   };
 }
 
-/** The mode for the public GET /state: no change record (operator activity). */
+/** The mode for the public GET /state: no change record and no auto-return
+ *  clock, whose deadline would publish the operator's last press. */
 export function stationModePublic(): StationModePublic {
   const r = record();
-  return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE, autoReturn: autoReturnSource() };
+  return { mode: r.mode, runsAs: runsAs(r.mode), assistAvailable: ASSIST_AVAILABLE };
 }
 
 /** Why a write to a switch within Auto (auto-pick, auto-link) was refused. */
@@ -148,15 +149,20 @@ export function onStationModeChange(fn: (next: StationModeView, prev: StationMod
  * Persisted before it takes effect: a failed write throws and leaves the
  * station in the mode it was in. Writes are serialised, so two switches land
  * in the order they were asked and the file always matches memory.
+ *
+ * `stillWanted`, when given, is asked again in this write's turn, after any
+ * write queued ahead of it: false changes nothing. Auto-return passes it, so
+ * a press that lands between its decision and its turn keeps the desk.
  */
 export function setStationMode(
   mode: StationMode,
-  how: { reason: StationModeReason; via?: StationModeVia },
+  how: { reason: StationModeReason; via?: StationModeVia; stillWanted?: () => boolean },
   now = new Date(),
 ): Promise<{ changed: boolean; view: StationModeView }> {
   const run = _writes.then(async () => {
     const prev = stationModeView();
     if (record().mode === mode) return { changed: false, view: prev };
+    if (how.stillWanted && !how.stillWanted()) return { changed: false, view: prev };
     const next: ModeRecord = { mode, changedAt: now.toISOString(), reason: how.reason, ...(how.via ? { via: how.via } : {}) };
     await writeFileAtomic(STATION_MODE_FILE, JSON.stringify(next, null, 2) + '\n');
     _record = next;
