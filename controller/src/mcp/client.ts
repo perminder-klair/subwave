@@ -269,8 +269,9 @@ export class SubwaveClient {
     }
 
     // 503 carries its own explanation — requests closed by the operator
-    // (REQUESTS_DISABLED) or the zero-listener autopilot pause. Pass the
-    // controller's message through rather than guessing which.
+    // (REQUESTS_DISABLED, the station switch, or a show on air that closes
+    // them) or the zero-listener autopilot pause. Pass the controller's
+    // message through rather than guessing which.
     if (res.status === 503) {
       throw new SubwaveError(
         field("message") ??

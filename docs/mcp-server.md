@@ -131,6 +131,9 @@ are easy to get wrong:
   hammering.
 - **It pauses with the station.** With zero listeners tuned in the DJ idles
   and `/request` returns 503 — the controller's explanation is passed through.
+  The same goes while requests are closed: switched off for the station, or
+  closed by the show on air (the show editor's *Close listener requests*).
+  `GET /state` → `requests` says so before the agent asks.
 
 ### `subwave_search_library` and `subwave_queue_track`
 
@@ -285,8 +288,8 @@ to act on, not for a log:
 - **HTTP 401/403** → whether credentials are missing entirely or simply don't
   match the controller's.
 - **HTTP 503** → the controller's own explanation is passed through — song
-  requests closed by the operator (`REQUESTS_DISABLED`) or the zero-listener
-  autopilot pause.
+  requests closed by the operator (`REQUESTS_DISABLED`, the station switch, or
+  a show on air that closes them) or the zero-listener autopilot pause.
 
 The tool wrapper catches these and returns them as MCP error results
 (`isError: true`) rather than throwing, so the model sees the message and can
