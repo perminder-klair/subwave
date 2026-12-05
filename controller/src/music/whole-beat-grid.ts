@@ -1,10 +1,10 @@
-// Explicit preparation. Verify the complete recording before reusing a grid
-// and again before saving new evidence. Playback will only read matched grids.
+// Verify the complete recording before reusing a grid during preparation and
+// before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { envStr } from '../util/env.js';
 import { requestWholeBeatGrid } from './analyzer.js';
-import { getDbNonce, requireDb } from './library-db.js';
+import { getDb, getDbNonce, requireDb } from './library-db.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid }
@@ -40,12 +40,28 @@ function parseSavedGrid(gridJson: string | null): WholeTrackBeatGrid | null {
   }
 }
 
+function enabled(): boolean {
+  return envStr('ANALYZE_DOWNBEATS', '').toLowerCase() === 'beat-this';
+}
+
+// Candidate only. The mixer compares its raw download to source before use.
+export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTrackBeatGrid | null {
+  if (!enabled() || !trackId || !getDb()) return null;
+  try {
+    const row = snapshot(trackId);
+    const grid = parseSavedGrid(row?.gridJson ?? null);
+    return grid?.status === 'ready' && (row?.bytes == null || row.bytes === grid.source.bytes) ? grid : null;
+  } catch {
+    return null;
+  }
+}
+
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
 const sourceChanged: Preparation = { outcome: 'conflict', reason: 'The recording or its library entry changed during preparation. Try again.' };
 let preparing = false;
 
 export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation> {
-  if (envStr('ANALYZE_DOWNBEATS', '').toLowerCase() !== 'beat-this') {
+  if (!enabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
   if (preparing) return { outcome: 'conflict', reason: 'A beat grid is already being prepared.' };

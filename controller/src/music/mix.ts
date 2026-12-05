@@ -310,6 +310,35 @@ export function crossSecondsFor(
   return Math.round(secs * 10) / 10;
 }
 
+// Move only the fade start, later and by at most half a second or one beat.
+// The end and both cue points stay where the existing policy put them.
+export function downbeatCrossSeconds(
+  grid: { durationMs: number; beatsMs: readonly number[]; downbeatsMs: readonly number[] },
+  opts: { crossSec: number; cueInSec?: number; cueOutSec?: number; nextIntroMs: number | null; maxSec: number | null },
+): number | null {
+  const endMs = opts.cueOutSec == null ? grid.durationMs : Math.round(opts.cueOutSec * 1000);
+  const targetMs = endMs - Math.round(opts.crossSec * 1000);
+  const cueInMs = Math.round((opts.cueInSec ?? 0) * 1000);
+  if (endMs > grid.durationMs || targetMs < cueInMs) return null;
+  const downbeat = grid.downbeatsMs.find(ms => ms >= targetMs);
+  if (downbeat == null || downbeat === targetMs || downbeat - targetMs > 500) return null;
+  const crossSec = (endMs - downbeat) / 1000;
+  const maxSec = opts.maxSec ?? CROSS_MAX_SECONDS;
+  if (crossSec < Math.min(CROSS_MIN_SECONDS, maxSec) || crossSec > maxSec
+    || (opts.nextIntroMs != null && endMs - downbeat > opts.nextIntroMs)) return null;
+
+  // A marker on its own gives weak evidence. Require four consistent local
+  // intervals on the portion of the recording that will actually air.
+  const i = grid.beatsMs.indexOf(downbeat);
+  if (i < 2 || i + 2 >= grid.beatsMs.length
+    || grid.beatsMs[i - 2] < cueInMs || grid.beatsMs[i + 2] > endMs) return null;
+  const intervals = grid.beatsMs.slice(i - 1, i + 3).map((ms, j) => ms - grid.beatsMs[i - 2 + j]);
+  const shortest = Math.min(...intervals);
+  if (shortest < 240 || Math.max(...intervals) > Math.min(1500, shortest * 1.35)
+    || downbeat - targetMs > shortest) return null;
+  return crossSec;
+}
+
 // Exit canvas sized by a track's OWN measured ending, so unlike the pair-sized
 // crossSecondsFor it can be stamped at annotation time (#749). null when the
 // ending is unknown, so the caller leaves crossSec unset. `windDownSec` is

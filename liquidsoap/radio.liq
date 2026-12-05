@@ -245,6 +245,20 @@ log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossf
 # origin that errors with no usable content type.
 subhttp_min_bytes = 4096
 
+# Match resolver evidence to both the handoff nonce and the file that will
+# play. Bound the list even when a resolved request is cancelled before play.
+subhttp_grid_proofs = ref([])
+
+def verified_grid_cross(m) =
+  probe = m["subwave_grid_probe"]
+  if probe == "" then
+    0.
+  else
+    fname = m["filename"]
+    float_of_string(default=0., list.assoc(default="", "#{probe}:#{fname}", subhttp_grid_proofs()))
+  end
+end
+
 # Per-handoff completion outcomes consumed by the controller over telnet. The
 # probe token rides in a URL fragment (never sent to the origin), so a stale
 # result for the same song id cannot satisfy a later push. Entries are removed
@@ -281,6 +295,23 @@ end
 def redact_subhttp_uri(uri) =
   no_query = string.replace(pattern="\\?[^#]*", fun(_) -> "?[redacted]", uri)
   string.replace(pattern="#.*$", fun(_) -> "", no_query)
+end
+
+# Check the actual audio the request will open, within its existing deadline.
+# An unverified proposal leaves the outer liq_cross_duration in charge.
+def remember_subhttp_grid_cross(uri, outfile, size, maxtime) =
+  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})$", uri)
+  probe = list.assoc(default="", 1, fields)
+  expected = list.assoc(default="", 2, fields)
+  seconds = list.assoc(default="", 4, fields)
+  budget = min(0.25, maxtime - time() - 0.1)
+  if probe != "" and string(size) == list.assoc(default="", 3, fields) and budget > 0. then
+    ret = process.run(timeout=budget, "timeout --signal=KILL #{budget}s sha256sum -- #{process.quote(outfile)}")
+    digest = list.hd(default="", string.split(separator=" ", ret.stdout))
+    if ret.status == "exit" and ret.status.code == 0 and digest == expected then
+      subhttp_grid_proofs := [("#{probe}:#{outfile}", seconds), ...list.slice(length=127, subhttp_grid_proofs())]
+    end
+  end
 end
 
 def proto_subhttp(~rlog, ~maxtime, arg) =
@@ -327,6 +358,7 @@ def proto_subhttp(~rlog, ~maxtime, arg) =
     file.remove(outfile)
     null
   else
+    remember_subhttp_grid_cross(uri, outfile, size, maxtime)
     remember_subhttp_outcome(uri, "ready")
     outfile
   end
@@ -660,7 +692,7 @@ music = fallback(
 # through its internal simple_transition and ignores a custom callback. `a`/`b`
 # are records with .source/.metadata/.db_level.
 #
-# CROSS STAMPS — the controller stamps ONE value per track, liq_cross_duration,
+# CROSS STAMPS — the controller stamps a baseline liq_cross_duration per track,
 # meaning "how long the transition OUT of this track lasts". `cross` needs it
 # twice: as the END duration of this track and as the START duration of the
 # next one. This rewrite runs on the source feeding `cross`, so it sees tracks
@@ -685,7 +717,7 @@ cross_last_file = ref("")
 cross_last_rid = ref("")
 cross_last_stamps = ref([])
 
-def cross_stamps(m) =
+def cross_stamps(~grid=0., m) =
   # `fname`, not `file`: a local `file` shadows the stdlib file.* module
   # (Liquidsoap Warning 6 at startup).
   fname = m["filename"]
@@ -695,12 +727,14 @@ def cross_stamps(m) =
   else
     own = float_of_string(default=crossfade_duration(), m["liq_cross_duration"])
     own = if own < 0. then crossfade_duration() else own end
+    own = if grid > 0. and grid < own then grid else own end
     lead = float_of_string(default=-1., m["liq_clip_lead"])
     own = if lead >= 0. then lead + clip_seam_slack else own end
     stamps = [
       ("liq_cross_start_duration", string(cross_prev_end())),
       ("liq_cross_end_duration", string(own)),
-      ("liq_cross_duration", "")
+      ("liq_cross_duration", ""),
+      ("subwave_grid_probe", "")
     ]
     cross_prev_end := own
     cross_last_file := fname
@@ -1960,7 +1994,7 @@ def fade_out_transition(a, b) =
   end
 end
 
-music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = metadata.map(update=true, strip=true, fun(m) -> cross_stamps(grid=verified_grid_cross(m), m), music)
 music = cross(
   duration=crossfade_duration(),
   persist_override=true,

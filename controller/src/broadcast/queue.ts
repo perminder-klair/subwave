@@ -11,6 +11,7 @@ import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
+import { cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import * as library from '../music/library.js';
 import * as lyricsSources from '../music/lyrics-sources.js';
 import * as loudness from '../music/loudness.js';
@@ -2127,6 +2128,7 @@ class Queue {
     item.track.crossSec = existing != null ? Math.min(existing, secs) : secs;
     this.log('mix', `pair blend ${item.track.crossSec}s: ${item.track.title} → ${successor.track.title}`
       + (existing != null && existing < secs ? ' (ending canvas kept)' : ''));
+    return { nextIntroMs };
   }
 
   // Walk the upcoming queue and feed unsent items to Liquidsoap one at a time,
@@ -2382,10 +2384,11 @@ class Queue {
         // may have removed the successor, in which case the item just drains
         // with its intrinsic stamps.
         let successor: QueueItem | null = null;
+        let pairTiming: ReturnType<typeof this.applyPairStamps>;
         if (action === 'send-pair') {
           successor = this.upcoming[this.upcoming.indexOf(item) + 1] ?? null;
           if (successor) {
-            this.applyPairStamps(item, successor);
+            pairTiming = this.applyPairStamps(item, successor);
             // Stem-blend seam (feature: stem-blend transitions): with the
             // pair known, try to upgrade this seam to a pre-rendered blend.
             // Cache-hit-only + deadline-raced inside; null → the plain
@@ -2531,6 +2534,7 @@ class Queue {
         const uri = () => {
           const liveMax = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;
           // The annotation and queue clock must resolve the same live cap.
+          const durationCap = capCueOutSec(itemDurSec, liveMax);
           const earlyEnds = positiveCues([item.stemBlend?.outCueSec, trim.cueOutSec, boundaryCueSec,
             liveMax && itemDurSec > liveMax ? liveMax : null]);
           item.cueOutSec = earlyEnds.length ? Math.min(...earlyEnds) : undefined;
@@ -2547,11 +2551,32 @@ class Queue {
             localPath = null;
             item.resolveProbeId = randomBytes(8).toString('hex');
           }
+          // Only the stream resolver can check the exact recording it will
+          // play. Shorten the plain pair overlap within its existing bounds.
+          let gridCrossfade: subsonic.GridCrossfade | undefined;
+          const crossSec = item.track.crossSec;
+          const nextTrack = successor?.track;
+          if (!localPath && pairTiming && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null
+            && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend || nextTrack.chop)
+            && successor === this.upcoming[this.upcoming.indexOf(item) + 1]) {
+            const grid = cachedWholeBeatGrid(item.track.id);
+            if (grid) {
+              const seconds = mix.downbeatCrossSeconds(grid, {
+                crossSec,
+                cueInSec: item.cueInSec,
+                cueOutSec: item.cueOutSec,
+                nextIntroMs: pairTiming.nextIntroMs,
+                maxSec: settings.get()?.crossfadeDuration ?? null,
+              });
+              if (seconds != null) gridCrossfade = { seconds, source: grid.source };
+            }
+          }
           return subsonic.getAnnotatedUri(item.track, {
             localPath,
+            gridCrossfade,
             // The cap's cue only when this track actually runs past it — a stamp
             // past a short track's end defeats the crossfade (track-floor.ts).
-            maxDurationSec: capCueOutSec(itemDurSec, liveMax),
+            maxDurationSec: durationCap,
             cueOutSec: earlyEnds.length ? Math.min(...earlyEnds) : null,
             cueInSec: item.cueInSec ?? null,
             resolveProbeId: item.resolveProbeId,

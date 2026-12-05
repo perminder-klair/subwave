@@ -642,6 +642,11 @@ reads the complete recording and saves beats and downbeats in the library DB.
 The response says whether it measured a new grid or reused one for the same
 recording. Turning the setting off keeps the saved grids for re-use.
 
+In DJ mode with pair-aware transitions enabled, a saved grid can start a
+plain crossfade on a nearby outgoing downbeat. This applies to tracks streamed
+from the music server. The mixer checks that its download matches the measured
+recording and keeps the usual overlap when the check fails or no downbeat fits.
+
 On the licence: Beat This!'s code and weights are MIT, but upstream says some
 of its training audio is copyrighted
 ([CPJKU/beat_this#18](https://github.com/CPJKU/beat_this/issues/18),
