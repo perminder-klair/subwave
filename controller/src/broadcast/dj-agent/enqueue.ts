@@ -16,6 +16,8 @@ import { logEvent } from '../../observability/events.js';
 import { writerSources } from '../../util/script-leak-sources.js';
 import { standInToken } from '../stand-in-policy.js';
 import { introMsOf } from './runs.js';
+import { previewedShowHandover } from '../../context.js';
+import type { PromptHandover } from '../host-name-guard.js';
 
 export interface GeneratedHostLink {
   link: string | null;
@@ -88,7 +90,10 @@ export function trimLinkToIntro(
   queue: {
     log?: (kind: string, message: string) => void;
     withoutScriptLeak?: (text: string, kind: string, opts: { persona?: Persona | null; names?: readonly unknown[] }) => string;
+    withoutWrongHost?: (text: string, kind: string, opts: { persona?: Persona | null; names?: readonly unknown[]; handover?: PromptHandover }) => string;
   } | null = null,
+  // The nod the link's prompt carried (host-name-guard.ts); undefined reads the live one.
+  handover: PromptHandover | undefined = undefined,
 ): string | null {
   const raw = (text || '').trim();
   if (!raw) return null;
@@ -111,6 +116,12 @@ export function trimLinkToIntro(
   // A line carrying only look-alike letters comes back mended.
   if (display && queue?.withoutScriptLeak) {
     display = queue.withoutScriptLeak(display, 'link', { persona: speaker, names: [song?.title, song?.artist, song?.album, ...writerSources(raw)] });
+    if (!display) return null;
+  }
+  // So does a line naming another station presenter who is not on the air
+  // (queue.withoutWrongHost, util/host-name-policy.ts).
+  if (display && queue?.withoutWrongHost) {
+    display = queue.withoutWrongHost(display, 'link', { persona: speaker, names: [song?.title, song?.artist, song?.album], handover });
     if (!display) return null;
   }
   // Non-DJ personas skip the budget but not the cleanup.
@@ -158,7 +169,7 @@ export async function enqueuePick(
   // and the queued text always honours the budget.
   const introLink = hostSpeech && !session.isHostSpeechCurrent(hostSpeech)
     ? null
-    : dropEchoedLink(trimLinkToIntro(link, song, introPersona, queue), queue);
+    : dropEchoedLink(trimLinkToIntro(link, song, introPersona, queue, showAt ? previewedShowHandover(showAt) : undefined), queue);
   const track: any = trackFields(song);
   // Transition effects (DJ mode only); getAnnotatedUri stamps the liq_* flags
   // and radio.liq ramps them. sweep muffles the crossfade INTO this pick;

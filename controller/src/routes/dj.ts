@@ -742,10 +742,13 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
         recentOpeners: queue.getRecentOpeners(),
       });
     }
+    // A styled line's presenter names come from the operator's instruction when
+    // it names them: the off-air-presenter guard takes the instruction as the
+    // line's credits, as generateAdLib's writer does (host-name-policy.ts).
     // The booth line for this press is written when the line airs, beside it
     // (operator-lines.ts); a line that never airs writes none.
     const outcome = await withOperatorPress({ action: 'say' }, () =>
-      queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : {}));
+      queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : { credits: [text] }));
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
     if (outcome.reason === 'stand-in') {
@@ -755,6 +758,11 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
     // so this is a word from another writing system the model slipped in.
     if (outcome.reason === 'script-leak') {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
+    }
+    // A presenter of this station who is not on the air, named in the line
+    // though the instruction did not name them.
+    if (outcome.reason === 'wrong-host') {
+      return res.status(502).json({ error: 'the DJ\'s line named another presenter who is not on the air, so nothing aired' });
     }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
