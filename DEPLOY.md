@@ -148,10 +148,15 @@ CLI runs it for you: `subwave tunnel start --quick` for a temporary
 `trycloudflare.com` address, or `subwave tunnel start` with a tunnel token from
 the Cloudflare dashboard for your own hostname, which survives reboots. See
 [`docs/reverse-proxy.md`](docs/reverse-proxy.md#cloudflare-tunnel) for the
-dashboard steps, `SITE_URL`, and what to set for real listener IPs.
+dashboard steps, `SITE_URL`, and the per-listener limits.
 
-The Caddyfile already trusts Cloudflare's IP ranges so `X-Forwarded-For`
-gives you real listener IPs in logs.
+With proxied DNS, the Caddyfile already trusts Cloudflare's IP ranges, so
+`X-Forwarded-For` gives you real listener IPs in logs. A tunnel reaches Caddy
+from a Docker address instead, so every tunnel listener shows up as that one
+address. `TRUST_CF_CONNECTING_IP=1` fixes the controller's per-IP limits (but
+only once port 7700 is closed to your LAN), and the Listeners table still shows
+the shared address
+([#2462](https://github.com/perminder-klair/subwave/issues/2462)).
 
 ### Make the station private (Cloudflare Access)
 

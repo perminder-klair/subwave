@@ -410,16 +410,21 @@ docker compose \
 
 On a `prod` install the CLI runs the tunnel for you, with no router or firewall
 change. It starts one `cloudflared` container, `sub-wave-tunnel`, outside the
-compose project, pointed at the bundled Caddy edge through the host port
-(`http://host.docker.internal:7700`). It needs the bundled edge, so `prod-byo`
-and `dev` stacks use the manual setup below.
+compose project, pointed at the bundled Caddy edge through the host port:
+`http://host.docker.internal:7700`, or your `CADDY_PORT` if you changed it. It
+needs the bundled edge, so `prod-byo` and `dev` stacks use the manual setup
+below.
 
 ```bash
 subwave tunnel start --quick     # temporary https://….trycloudflare.com address, no account
-subwave tunnel start             # asks: quick, or your own hostname (token + address)
+subwave tunnel start             # resumes a saved tunnel, else asks: quick, or your own hostname
 subwave tunnel status [--json]
-subwave tunnel stop [--forget]   # --forget also removes the saved token from .env
+subwave tunnel stop [--forget]   # --forget also removes the saved token and address from .env
 ```
+
+A bare `subwave tunnel start` starts the named tunnel saved in `.env` without
+asking. With nothing saved it asks which kind you want, and without a terminal
+to ask on (a script, a cron job) it fails, so pass `--quick` or a token there.
 
 A quick tunnel gets a new address every time it starts and has no restart
 policy, so it is for trying the station from outside, not for listing it.
@@ -428,7 +433,9 @@ For a permanent address, create the tunnel in the Cloudflare dashboard first:
 
 1. Zero Trust → Networks → Tunnels → Create a tunnel, type Cloudflared.
 2. Add a public hostname (for example `radio.example.com`) with the service
-   set to `http://host.docker.internal:7700`.
+   set to `http://host.docker.internal:7700` (your `CADDY_PORT` in place of
+   `7700` if you changed it; the interactive `subwave tunnel start` prints the
+   exact address).
 3. Copy the install command it shows. `subwave tunnel start` accepts the whole
    command or just the token at its end.
 
@@ -447,22 +454,73 @@ Cloudflare refuses is reported and nothing is saved. The container runs with
 never serves 502s in front of a stopped stack. A quick tunnel is closed by
 `subwave stop` instead, since its address can't be kept.
 
-After the first start of a named tunnel:
+Once either kind of tunnel is up:
 
-- Set `SITE_URL` in `.env` to the public address and run `subwave restart`.
-  Share links and tune-in files are built from it.
-- Through the tunnel every listener reaches the controller from one Docker
-  address, so per-IP limits (request cooldowns and hourly caps, the station
-  password throttle, like dedup) are shared by everyone listening publicly.
-  Set `TRUST_CF_CONNECTING_IP=1` in `.env` and run `subwave restart` to key them
-  on each listener's real address. Leave it unset if port 7700 is also open to
-  a network you don't trust: anything that reaches the port directly can send
-  its own `CF-Connecting-IP` header ([deployment.md](deployment.md#cloudflare-tunnel)).
 - Everything on the station is public, `/admin` included, behind your admin
   password. `subwave tunnel stop` makes it private again.
+- Through the tunnel every listener reaches the controller from one Docker
+  address, so per-IP limits (request cooldowns and hourly caps, the admin
+  brute-force lockout, the station password throttle, like dedup) are shared
+  by everyone listening publicly. Ten different wrong passwords from anyone on
+  the internet lock admin sign-in for every browser coming through the tunnel
+  that hasn't already signed in, yours included. Set
+  `TRUST_CF_CONNECTING_IP=1` in `.env`, then run `subwave restart` and pick
+  **all services**, to key these limits on each listener's real address. This fixes the controller only: the Listeners table
+  still shows the one Docker address
+  ([#2462](https://github.com/perminder-klair/subwave/issues/2462)).
+- `TRUST_CF_CONNECTING_IP` is safe only when the tunnel is the only way to
+  port 7700, because anything that reaches the port directly can send its own
+  `CF-Connecting-IP` header ([deployment.md](deployment.md#cloudflare-tunnel)).
+  The bundled compose publishes that port on every interface, so out of the
+  box it **is** reachable from your LAN. See
+  [Closing port 7700 to the LAN](#closing-port-7700-to-the-lan) before you set it.
 
-To list the station in the community directory, submit the public address at
-[getsubwave.com/stations](https://www.getsubwave.com/stations).
+For a named tunnel, also:
+
+- Set `SITE_URL` in `.env` to the public address, then run `subwave restart`
+  and pick **all services**. Share links and tune-in files are built from it,
+  and restarting a single service doesn't always re-read `.env`.
+- In the Cloudflare dashboard, add the Cache Rule and follow the Access advice
+  for `/stream` given under [Running cloudflared yourself](#running-cloudflared-yourself).
+  They apply to a CLI tunnel's hostname exactly as to a hand-run one.
+- To list the station in the community directory, submit the public address
+  at [getsubwave.com/stations](https://www.getsubwave.com/stations).
+
+#### Closing port 7700 to the LAN
+
+The CLI tunnel reaches Caddy through the host port, so you can't do what the
+manual setup below does and bind it to `127.0.0.1`: the tunnel would lose it
+too. Filter the LAN instead, and leave the Docker bridge alone.
+
+A firewall like `ufw` doesn't help here, because Docker's own rules route a
+published port before `ufw` sees the packet. Docker's place for your rules is
+the `DOCKER-USER` chain. Traffic from the LAN enters there on your LAN
+interface, while the tunnel's arrives from the Docker bridge, so one rule keyed
+on the interface drops the first and keeps the second:
+
+```bash
+# eth0 is the interface that faces your LAN: check with `ip -br addr`.
+# 7700 is the published port: use your CADDY_PORT if you changed it.
+sudo iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 7700 -j DROP
+```
+
+This also cuts off LAN players that used `http://<host>:7700`: they use the
+public address from then on. `http://localhost:7700` on the host itself keeps
+working. Repeat the rule with `ip6tables` if Docker publishes the port over
+IPv6 on your host. Rules added this way are lost at reboot, so persist them
+the way your distribution does (`iptables-persistent`, `netfilter-persistent
+save`, or your firewall manager's equivalent). Docker's
+[iptables firewall](https://docs.docker.com/engine/network/firewall-iptables/)
+page covers the chain; it applies to Docker's default iptables backend, not its
+nftables one.
+
+Check it from another machine on the LAN, where the request should now time
+out, and through the public address, where it should still answer:
+
+```bash
+curl -m 5 -sS -o /dev/null -w '%{http_code}\n' http://<host-lan-ip>:7700/api/health
+curl -m 5 -sS -o /dev/null -w '%{http_code}\n' https://radio.example.com/api/health
+```
 
 ### Running cloudflared yourself
 
