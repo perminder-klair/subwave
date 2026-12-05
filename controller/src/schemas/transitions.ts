@@ -180,6 +180,19 @@ export const seamReadSchema = z.object({
   /** The latest start stamp of each marker, on the mixer's clock. A marker
    *  file is never deleted, so a stamp can be old: compare it with asOf. */
   markers: seamMarkersSchema,
+  /** Fade out now (S7): present on a station that has POST /dj/fade, with the
+   *  length a fade would run, so a console can show the control and state it
+   *  before the press. Absent on an older station. */
+  fadeOut: z.object({ durationSec: z.number() }).optional(),
+  /** The fade running now: the track, when the mixer started the ramp (epoch
+   *  ms, the live edge) and its length. Absent while nothing fades. */
+  fade: z.object({
+    trackId: z.string().nullable(),
+    title: z.string().nullable(),
+    artist: z.string().nullable(),
+    startedAt: z.number(),
+    durationSec: z.number(),
+  }).optional(),
 });
 
 export type SeamDrop = z.infer<typeof seamDropSchema>;

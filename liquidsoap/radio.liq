@@ -1890,11 +1890,80 @@ music = amplify(override="liq_amplify", 1., music)
 # The cross_stamps rewrite (see CROSS STAMPS above dj_transition) runs right
 # here, on the source cross reads, and below every on_metadata consumer, so
 # now-playing and the ICY title never see the rewritten keys.
+# FADE OUT NOW (S7, POST /dj/fade). The operator ends the track on air with a
+# fade instead of skip's hard cut. `fade_out <seconds>` (below, beside `skip`)
+# starts a linear ramp to silence on the music bus, and when it reaches zero the
+# mixer skips the track itself, so the next one starts as the fade ends. The
+# mixer owns the timing; the controller only asks.
+#
+# The gain rides the music bus where it enters the first duck, as a per-frame
+# track.audio.amplify gain (never a source-level wrapper, the 2^depth walk rule):
+# music and bed fade, the voice, link and effect layers do not, so a host
+# talking over the fade keeps talking. It reads refs and the clock only.
+#
+# The skip that ends a fade takes NO crossfade. A skip hands `cross` an ordinary
+# transition whose outgoing side is the faded track's own buffered tail, and the
+# bus gain is downstream of `cross`, so resetting it at the skip brought that
+# tail back at full level for the length of the crossfade (measured live on
+# 2.4.6: -44.7 dBFS at the end of the ramp, then -26 dBFS of the old track for
+# ~5 s). So the delayed skip raises `fade_out_skip_pending`, and the transition
+# `cross` asks for next (fade_out_transition, wrapping dj_transition) answers
+# with the incoming track alone and puts the gain back to 1, on the streaming
+# thread, at the seam itself. Nothing else is built for that seam.
+#
+# Every new item on music_meta (on_meta), unless that skip is still pending, and
+# idle_on cancel a fade in progress, and the generation stops a delayed skip
+# from cutting the track after the one it was meant for (an operator skip
+# mid-fade, a pause). If no seam follows the skip (nothing ready), a safety net
+# puts the gain back after 3 s, so the dead-air guard below is never muted. The
+# controller refuses a fade that would still be running when the track's own
+# crossfade starts, so a natural next track never cancels the ramp half-way.
+fade_out_start = ref(-1.)
+fade_out_dur = ref(0.)
+fade_out_gen = ref(0)
+fade_out_skip_pending = ref(false)
+
+def fade_out_gain() =
+  start = fade_out_start()
+  if start < 0. then
+    1.
+  else
+    g = 1. - (time() - start) / fade_out_dur()
+    if g < 0. then 0. elsif g > 1. then 1. else g end
+  end
+end
+
+def cancel_fade_out() =
+  fade_out_gen := fade_out_gen() + 1
+  fade_out_skip_pending := false
+  fade_out_start := -1.
+end
+
+# on_meta: something new reached the music chain, so whatever a fade was ending
+# is over; but not while a fade's own skip waits for its seam, which resets the
+# gain itself. A function, so on_meta keeps one branch per kind of item.
+def fade_out_on_new_item() =
+  if not fade_out_skip_pending() then cancel_fade_out() end
+end
+
+# The seam after a fade's own skip: the incoming track alone, no tail.
+def fade_out_transition(a, b) =
+  if fade_out_skip_pending() then
+    fade_out_skip_pending := false
+    fade_out_start := -1.
+    log("Fade out: hard switch to the next track, no crossfade")
+    (b.source : source)
+  else
+    dj_transition(a, b)
+  end
+end
+
 music = metadata.map(update=true, strip=true, cross_stamps, music)
 music = cross(
   duration=crossfade_duration(),
   persist_override=true,
-  dj_transition,
+  # dj_transition, except the seam after a fade's own skip (FADE OUT NOW above).
+  fade_out_transition,
   music
 )
 
@@ -2402,7 +2471,8 @@ ducked = smooth_add_track(
   # heavy duck: 0.22 (the default) drops the music to ~-13 dB under solo voice
   p={duck_voice()},
   clock=music_bus,
-  normal=bus_tracks.audio,
+  # Fade out now (above): 1 except while an operator fade runs.
+  normal=track.audio.amplify(override=null, fade_out_gain, bus_tracks.audio),
   special=voice
 )
 
@@ -2588,6 +2658,9 @@ radio = metadata.map(update=false, strip=true, fun(_) -> [], radio)
 radio = insert_metadata(radio)
 
 def on_meta(m) =
+  # Something new reached the music chain: whatever a fade was ending is over.
+  # Not while a fade's own skip waits for its seam: that seam resets the gain.
+  fade_out_on_new_item()
   title = m["title"]
   artist = m["artist"]
   album = m["album"]
@@ -2978,6 +3051,8 @@ server.register(
       log("Idle gate ON via server command — programme paused, mounts stay up")
     end
     cancel_jingle_overlay()
+    # A fade cannot finish while the chain is frozen; the track resumes whole.
+    cancel_fade_out()
     idle_mode := true
     "OK"
   end
@@ -3015,6 +3090,47 @@ server.register(
     log("Skip requested via server command")
     radio.skip()
     "OK"
+  end
+)
+
+# Fade out now (S7): ramp the music bus to silence over <seconds>, then skip,
+# as the FADE OUT NOW block above describes. BUSY while one runs; ERROR on a
+# length outside (0, 60].
+server.register(
+  "fade_out",
+  description="Fade the current track out over <seconds>, then skip it",
+  usage="fade_out <seconds>",
+  fun(arg) -> begin
+    d = float_of_string(default=0., string.trim(arg))
+    if d <= 0. or d > 60. then
+      "ERROR: seconds must be in (0, 60]"
+    elsif fade_out_start() >= 0. then
+      "BUSY"
+    else
+      gen = fade_out_gen()
+      fade_out_dur := d
+      fade_out_start := time()
+      log("Fade out requested via server command (#{d}s)")
+      thread.run(delay=d, fun () -> begin
+        if fade_out_gen() == gen then
+          # The gain stays at 0: the seam this skip causes resets it.
+          fade_out_skip_pending := true
+          try
+            radio.skip()
+          catch err do
+            log(label="subwave", "fade_out skip failed (#{err})")
+          end
+          # No seam came (nothing ready to play): never leave the bus muted.
+          thread.run(delay=3., fun () -> begin
+            if fade_out_skip_pending() and fade_out_gen() == gen then
+              log(label="subwave", "fade_out: no seam followed the skip, gain restored")
+              cancel_fade_out()
+            end
+          end)
+        end
+      end)
+      "OK"
+    end
   end
 )
 

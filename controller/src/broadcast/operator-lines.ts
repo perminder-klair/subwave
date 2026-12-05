@@ -54,7 +54,7 @@ export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end',
-  'play-next', 'move', 'remove', 'clear',
+  'play-next', 'move', 'remove', 'clear', 'fade',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
@@ -104,7 +104,8 @@ export type OperatorPress =
   | { action: 'play-next'; track?: TrackName | null }
   | { action: 'move'; direction: 'up' | 'down'; track?: TrackName | null }
   | { action: 'remove'; track?: TrackName | null }
-  | { action: 'clear'; removed: number };
+  | { action: 'clear'; removed: number }
+  | { action: 'fade'; track?: TrackName | null };
 
 type TrackName = { title?: string | null; artist?: string | null };
 
@@ -128,6 +129,7 @@ export function operatorLineText(press: OperatorPress): string {
     case 'play-next': return withTrack('Moved to play next by the operator', press.track);
     case 'move': return withTrack(`Moved ${press.direction} the queue by the operator`, press.track);
     case 'remove': return withTrack('Removed from the queue by the operator', press.track);
+    case 'fade': return withTrack('Faded out by the operator', press.track);
     case 'clear': return `Queue cleared by the operator: ${press.removed} track${press.removed === 1 ? '' : 's'} removed`;
   }
 }
@@ -140,9 +142,11 @@ export function operatorLineText(press: OperatorPress): string {
 export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt?: number | null } = {}): void {
   try {
     const meta: Record<string, unknown> = { ...VERBATIM_META, action: press.action };
-    const at = press.action === 'skip' ? Date.now() : airedAt;
+    // A skip, and a fade's start, land at the moment they are written: the
+    // mixer acts at the live edge.
+    const at = press.action === 'skip' || press.action === 'fade' ? Date.now() : airedAt;
     if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
-    if (press.action === 'skip' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove') {
+    if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove') {
       if (press.track?.title) meta.title = press.track.title;
       if (press.track?.artist) meta.artist = press.track.artist;
     }

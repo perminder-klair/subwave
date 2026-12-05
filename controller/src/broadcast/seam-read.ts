@@ -35,6 +35,10 @@ export interface SeamReadInput {
   crossfadeSec: number | null;
   enabledEffects: readonly TransitionEffect[];
   markers: SeamMarkers;
+  /** Fade out now (S7): the length a fade would run on this station. */
+  fadeOutSec?: number;
+  /** The fade running now (queue.fadeOnAir), or null. */
+  fade?: { trackId: string | null; title: string | null; artist: string | null; startedAt: number; durationSec: number } | null;
 }
 
 const num = (v: unknown): number | undefined =>
@@ -110,6 +114,8 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       };
     }),
     markers: input.markers,
+    ...(input.fadeOutSec != null ? { fadeOut: { durationSec: input.fadeOutSec } } : {}),
+    ...(input.fade ? { fade: { ...input.fade } } : {}),
   };
 }
 

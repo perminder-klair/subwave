@@ -63,6 +63,9 @@ import { planBlock, blockLabel, blockPlayableSec, type BlockSong } from '../broa
 import {
   queueBlockSchema,
   skipBodySchema,
+  fadeBodySchema,
+  type FadeBody,
+  type FadeRefusalReason,
   QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT,
   QUEUE_BLOCK_MAX_TRACKS,
   type QueueBlockBody,
@@ -901,6 +904,44 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
     res.json(queue.seamRead());
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+// Fade out now (S7, perminder-klair/subwave-pro#54; rules in
+// broadcast/fade-policy.ts, the ramp in radio.liq's FADE OUT NOW block). Ends
+// the track on air with a fade instead of skip's hard cut: the mixer ramps the
+// music to silence over the station's fade length, then skips, so the next
+// queued track (else the fallback) starts as the fade ends. Body: { expectId? },
+// which makes it targeted, as for skip.
+// 200 { ok, fade: { trackId, title, artist, startedAt, durationSec }, next:
+// 'queued' | 'fallback' }. While it runs, GET /dj/seam carries `fade`; every
+// seam read carries `fadeOut.durationSec`, which is how a console knows the
+// station has this. Admin only; a token will need the `air` scope (S6).
+const FADE_REFUSAL_MESSAGES: Record<FadeRefusalReason, string> = {
+  ...SKIP_REFUSAL_MESSAGES,
+  ending: 'that track ends on its own sooner than a fade would — nothing faded',
+  'already-fading': 'a fade is already running',
+  'nothing-on-air': 'the station has no track on air it knows of — nothing faded',
+  'mixer-too-old': 'the mixer has no fade: rebuild the broadcast image (docker compose up -d --build broadcast)',
+};
+
+router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema), async (req, res) => {
+  const { expectId } = req.body as FadeBody;
+  try {
+    const result = await queue.fadeOutNow(expectId ?? null);
+    if (!result.ok) {
+      queue.log('scheduler', `operator fade refused — ${FADE_REFUSAL_MESSAGES[result.reason]}`, { reason: result.reason, expectId });
+      return res.status(result.reason === 'mixer-too-old' ? 503 : 409).json({
+        error: FADE_REFUSAL_MESSAGES[result.reason],
+        reason: result.reason,
+        ...(result.onAirId !== undefined ? { onAirId: result.onAirId } : {}),
+      });
+    }
+    recordOperatorPress({ action: 'fade', track: { title: result.fade.title, artist: result.fade.artist } });
+    res.json({ ok: true, fade: result.fade, next: result.next });
+  } catch (err) {
+    queue.log('error', `/dj/fade failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message });
   }
 });
 
