@@ -2538,6 +2538,7 @@ class Queue {
           const earlyEnds = positiveCues([item.stemBlend?.outCueSec, trim.cueOutSec, boundaryCueSec,
             liveMax && itemDurSec > liveMax ? liveMax : null]);
           item.cueOutSec = earlyEnds.length ? Math.min(...earlyEnds) : undefined;
+          item.gridExitBaselineSec = undefined;
           if (!liveMax && item.track.washoutAuto) {
             delete item.track.washout;
             delete item.track.washoutAuto;
@@ -2559,9 +2560,21 @@ class Queue {
           const washout = item.track.washout && !item.track.washoutAuto;
           const loop = item.track.loop && !item.track.washout;
           const pair = pairTiming && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend);
-          if (!localPath && crossSec != null && !item.stemBlend && !item.track.showFade && durationCap == null && (washout || loop || pair)) {
+          const cutoff = item.cueOutSec != null && (item.cueOutSec === durationCap || item.cueOutSec === boundaryCueSec)
+            ? item.cueOutSec : undefined;
+          const ordinarySeam = crossSec != null && !item.track.showFade && durationCap == null && (washout || loop || pair);
+          if (!localPath && !item.stemBlend && (cutoff != null || ordinarySeam)) {
             const grid = cachedWholeBeatGrid(item.track.id);
-            if (grid) {
+            if (grid && cutoff != null) {
+              const minPlaySec = cutoff === boundaryCueSec ? showBoundary.BOUNDARY_MIN_PLAY_SEC : settings.minTrackSeconds();
+              const seconds = mix.gridEarlyExitSec(grid, cutoff, item.cueInSec ?? 0, minPlaySec);
+              if (seconds != null) {
+                gridTransition = { kind: 'exit', source: grid.source, seconds, baselineSec: cutoff };
+                // Reserve for the earlier end until the mixer reports its actual cue.
+                item.gridExitBaselineSec = cutoff;
+                item.cueOutSec = seconds;
+              }
+            } else if (grid && crossSec != null) {
               const window = {
                 crossSec,
                 cueInSec: item.cueInSec,
@@ -4327,6 +4340,10 @@ class Queue {
       const item = consumed[consumed.length - 1];
       const source = playSource(item);
       this.current = { ...item, startedAt: new Date().toISOString(), source };
+      if (item.gridExitBaselineSec != null && typeof np.cueOutSec === 'number'
+        && (np.cueOutSec === item.cueOutSec || np.cueOutSec === item.gridExitBaselineSec)) {
+        this.current.cueOutSec = np.cueOutSec;
+      }
       // A timed-out intro pre-render is keyed by the queued item. The current
       // item is a spread clone, so carry the lifecycle across that identity
       // hand-off before airIntro tries to reuse it.

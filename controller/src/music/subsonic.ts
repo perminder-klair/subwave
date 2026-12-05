@@ -1014,6 +1014,7 @@ export type GridTransition = {
   | { kind: 'cross' }
   | { kind: 'loop'; barSec: number }
   | { kind: 'washout'; delaySec: number }
+  | { kind: 'exit'; baselineSec: number }
   | { kind: 'chop'; periodSec: number; beatBeforeEndSec: number }
 );
 
@@ -1024,7 +1025,7 @@ export type GridTransition = {
 export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
   // The fragment stays in the mixer. The probe identifies this handoff, and
-  // the grid crossfade is conditional on the downloaded recording's digest.
+  // grid timing is conditional on the downloaded recording's digest.
   const fragments: string[] = [];
   if (resolveProbeId) fragments.push(`subwave_probe=${encodeURIComponent(resolveProbeId)}`);
   if (resolveProbeId && gridTransition) {
@@ -1032,6 +1033,7 @@ export function getStreamUrl(songId, resolveProbeId: string | null = null, gridT
     const fields = [source.sha256, String(source.bytes), seconds.toFixed(3)];
     if (kind === 'loop') fields.push(kind, gridTransition.barSec.toFixed(3));
     if (kind === 'washout') fields.push(kind, gridTransition.delaySec.toFixed(6));
+    if (kind === 'exit') fields.push(kind, String(gridTransition.baselineSec));
     if (kind === 'chop') fields.push(kind, gridTransition.periodSec.toFixed(6), gridTransition.beatBeforeEndSec.toFixed(3));
     fragments.push(`subwave_grid=${fields.join(':')}`);
   }

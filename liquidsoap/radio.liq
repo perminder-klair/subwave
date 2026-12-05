@@ -250,20 +250,32 @@ subhttp_min_bytes = 4096
 subhttp_grid_proofs = ref([])
 no_grid = {kind="", seconds=0., interval=0., beat_before_end=0.}
 
-def verified_grid(m) =
+def verified_grid(m, fname) =
   probe = m["subwave_grid_probe"]
   if probe == "" then
     no_grid
   else
-    fname = m["filename"]
     list.assoc(default=no_grid, "#{probe}:#{fname}", subhttp_grid_proofs())
   end
 end
 
 def verified_grid_cross(m) =
-  grid = verified_grid(m)
+  grid = verified_grid(m, m["filename"])
   if grid.kind == "" or grid.kind == "loop" then grid.seconds else 0. end
 end
+
+# This runs during request resolution, after subhttp has verified the bytes
+# and before the decoder applies its cue. Unmatched requests keep their cue.
+decoder.metadata.add(priority=100, "subwave_grid_exit", fun (~metadata, fname) -> begin
+  grid = verified_grid(metadata, fname)
+  limit = float_of_string(default=0., metadata["liq_cue_out"])
+  if grid.kind == "exit" and limit == grid.interval and grid.seconds > 0.
+    and grid.seconds < limit and limit - grid.seconds <= 0.500001 then
+    [("liq_cue_out", string(grid.seconds))]
+  else
+    []
+  end
+end)
 
 # Per-handoff completion outcomes consumed by the controller over telnet. The
 # probe token rides in a URL fragment (never sent to the origin), so a stale
@@ -304,9 +316,9 @@ def redact_subhttp_uri(uri) =
 end
 
 # Check the actual audio the request will open, within its existing deadline.
-# An unverified proposal leaves the outer liq_cross_duration in charge.
+# An unverified proposal leaves the timing in the request annotations in charge.
 def remember_subhttp_grid(uri, outfile, size, maxtime) =
-  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop|washout):([0-9]+\\.[0-9]{3,6})(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
+  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop|washout|exit):([0-9]+(?:\\.[0-9]+)?)(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
   probe = list.assoc(default="", 1, fields)
   expected = list.assoc(default="", 2, fields)
   budget = min(0.25, maxtime - time() - 0.1)
@@ -938,7 +950,7 @@ def dj_transition(a, b) =
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
-  grid = if washing or looping or chopping then verified_grid(a.metadata) else no_grid end
+  grid = if washing or looping or chopping then verified_grid(a.metadata, a.metadata["filename"]) else no_grid end
   # A shortened buffer (for example after a skip) lacks the source tail the
   # grid described. Allow two mixer frames of buffer rounding.
   grid_covers_buffer = buffered > 0. and abs(buffered - grid.seconds) <= 2. * frame.duration() + 0.001
@@ -2774,7 +2786,8 @@ def on_meta(m) =
       album = album,
       subsonic_id = subsonic_id,
       filename = filename,
-      timestamp = ts
+      timestamp = ts,
+      cueOutSec = float_of_string(default=0., m["liq_cue_out"])
     })
     # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
     # failure as null, so an in-place write blanks now-playing for a tick.

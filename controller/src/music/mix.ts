@@ -403,6 +403,18 @@ export function gridWashoutTiming(grid: GridTimes, opts: GridWindow) {
   return pulse ? { seconds: opts.crossSec, delaySec: washoutSubdivision(pulse.periodSec) } : null;
 }
 
+// Keep early exits close to the existing cutoff and inside source coverage.
+export function gridEarlyExitSec(grid: GridTimes, cueOutSec: number, cueInSec: number, minPlaySec: number) {
+  const limitMs = cueOutSec * 1000;
+  if (limitMs >= grid.durationMs) return null;
+  const after = grid.downbeatsMs.findIndex(ms => ms > limitMs);
+  const beat = after < 0 ? grid.downbeatsMs.at(-1) : grid.downbeatsMs[after - 1];
+  if (beat == null || beat === limitMs || limitMs - beat > 500 || beat / 1000 - cueInSec < minPlaySec) return null;
+  const pulse = stableGridPulse(grid.beatsMs, Math.max(cueInSec * 1000, beat - 2000),
+    Math.min(grid.durationMs, beat + 2000));
+  return pulse && limitMs - beat <= pulse.periodSec * 1000 ? beat / 1000 : null;
+}
+
 // Exit canvas sized by a track's OWN measured ending, so unlike the pair-sized
 // crossSecondsFor it can be stamped at annotation time (#749). null when the
 // ending is unknown, so the caller leaves crossSec unset. `windDownSec` is

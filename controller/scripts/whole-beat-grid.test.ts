@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { downbeatCrossSeconds, gridChopTiming, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
+import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
 
 const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
@@ -141,6 +141,14 @@ test('a measured loop captures one bar and a chop keeps the outgoing phase acros
   assert.equal(gridChopTiming(playbackGrid, { ...trimmed, cueOutSec: 121 }), null);
 });
 
+test('early exits only move earlier within source coverage and the playable floor', () => {
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.7, 4, 90), 112.25);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.25, 4, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.7, 25, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.8, 4, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 121, 4, 90), null);
+});
+
 test('a normal queue handoff sends a conditional grid proposal with the legacy duration intact', async () => {
   const settings = await import('../src/settings.js');
   const { config } = await import('../src/config.js');
@@ -179,6 +187,28 @@ test('a normal queue handoff sends a conditional grid proposal with the legacy d
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
     assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
+    const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
+    db.requireDb().prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?').run(
+      JSON.stringify({ ...playbackGrid, beatsMs: shiftedBeats, downbeatsMs: shiftedBeats.filter((_, i) => i % 4 === 0) }), id);
+    await settings.update({ maxTrackSeconds: 113, maxTrackLengthMode: 'cut' });
+    const capped = await handoff();
+    assert.match(capped, /liq_washout="true"/);
+    assert.match(capped, /liq_cue_out="113"/);
+    assert.match(capped, /:112\.750:exit:113$/);
+    assert.equal(queue.upcoming[0].cueOutSec, 112.75);
+    assert.equal(queue.upcoming[0].gridExitBaselineSec, 113);
+    await settings.update({ maxTrackSeconds: 0 });
+    const resolveBoundaryCut = queue.resolveBoundaryCut;
+    queue.resolveBoundaryCut = () => ({ cueOutSec: 113, overshootSec: 8 });
+    try {
+      const boundary = await handoff({}, 9, { loop: true });
+      assert.match(boundary, /liq_show_fade="true"/);
+      assert.doesNotMatch(boundary, /liq_loop|liq_washout/);
+      assert.match(boundary, /liq_cue_out="113"/);
+      assert.match(boundary, /:112\.750:exit:113$/);
+    } finally {
+      queue.resolveBoundaryCut = resolveBoundaryCut;
+    }
     delete process.env.ANALYZE_DOWNBEATS;
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
