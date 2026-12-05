@@ -750,7 +750,8 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
     if (sfxName) void queue.playSfx(sfxName, { underVoice: true });
-    if (outcome.accepted || outcome.deferred) recordOperatorPress({ action: 'say' });
+    // Accepted only: a say deferred to a boundary that refused it never airs.
+    if (outcome.accepted) recordOperatorPress({ action: 'say' });
     res.json({ ok: true, mode, kind, spoken, sfx: sfxName || null });
   } catch (err) {
     queue.log('error', `/dj/say failed: ${err.message}`);
@@ -860,7 +861,6 @@ router.post('/dj/mode', requireAdmin, validateBody(stationModeBodySchema), async
   try {
     const via = req.get('X-Subwave-Console') ? 'web-admin' : 'api';
     const { changed, view } = await setStationMode(mode, { reason: 'operator', via });
-    if (changed) recordOperatorPress({ action: 'mode', mode: view.mode });
     res.json({ ...view, changed });
   } catch (err) {
     queue.log('error', `/dj/mode failed: ${(err as Error).message}`);

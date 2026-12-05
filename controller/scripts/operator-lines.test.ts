@@ -6,6 +6,7 @@
 //   * each press that lands writes one `role: 'event'`, `kind: 'operator'`
 //     line, in words a public feed can carry, with `meta.action`;
 //   * a refused targeted skip says so, any other refused press says nothing;
+//   * a mode switch writes no line (its change record is admin-only);
 //   * the line names no person, no token and no skill;
 //   * no prompt reads it back (verbatim), so the AI's own context is unchanged;
 //   * it survives a show roll's carry, so a takeover's line outlives its roll;
@@ -154,11 +155,20 @@ test('a targeted skip that arrived too late says nothing was skipped', async () 
   assert.equal(line.text, 'A skip from the operator arrived after that track had ended, so nothing was skipped');
 });
 
-test('a mode switch writes a line; setting the mode it already has writes none', async () => {
+test('a mode switch writes no line: its change record stays off public reads', async () => {
   await post('/dj/mode', { mode: 'manual' });
-  await post('/dj/mode', { mode: 'manual' });
-  const feed = await operatorFeed();
-  assert.deepEqual(feed.map(l => [l.meta.action, l.text]), [['mode', 'Switched to Manual by the operator']]);
+  assert.deepEqual(await operatorFeed(), []);
+});
+
+test('a say deferred to a boundary that refused it writes no line', async () => {
+  const realAnnounce = q.announce;
+  q.announce = async () => ({ accepted: false, deferred: true, completed: Promise.resolve(false) });
+  try {
+    await post('/dj/say', { text: 'Back after the news.', mode: 'raw' });
+  } finally {
+    q.announce = realAnnounce;
+  }
+  assert.deepEqual(await operatorFeed(), []);
 });
 
 test('a say writes the operator line beside the spoken line, and no prompt reads it', async () => {
@@ -185,7 +195,6 @@ test('the words, for every press: no person, no token, no skill', () => {
     lines.operatorLineText({ action: 'takeover-start', show: 'Night Shift' }),
     lines.operatorLineText({ action: 'takeover-start', show: null }),
     lines.operatorLineText({ action: 'takeover-end' }),
-    lines.operatorLineText({ action: 'mode', mode: 'assist' }),
   ];
   assert.deepEqual(texts, [
     'Skipped by the operator',
@@ -197,7 +206,6 @@ test('the words, for every press: no person, no token, no skill', () => {
     'Takeover started by the operator: Night Shift',
     'Takeover started by the operator: Default programming',
     'Takeover ended by the operator, back to the weekly schedule',
-    'Switched to Assist by the operator',
   ]);
 });
 
@@ -236,7 +244,6 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/say'", "action: 'say'"],
     ['dj.ts', "router.post('/dj/segment'", "action: 'segment'"],
     ['dj.ts', "router.post('/dj/skill'", "action: 'skill'"],
-    ['dj.ts', "router.post('/dj/mode'", "action: 'mode'"],
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip'"],
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip-refused'"],
     ['shows.ts', "router.post('/schedule/override'", "action: 'takeover-start'"],

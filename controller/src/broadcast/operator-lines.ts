@@ -6,7 +6,8 @@
 // The rules:
 //   * One line per press that LANDED, written by its route once the station
 //     has taken it: a skip once the mixer skipped, a jingle once it is queued
-//     for the next safe boundary, a say or segment once its line is accepted.
+//     for the next safe boundary, a say or segment once its line is accepted
+//     (a say deferred to a boundary that refused it was not).
 //     A press the station refuses writes nothing, with one exception, the
 //     targeted skip that arrived too late: the operator meant to end a track
 //     and it played on, and that is worth saying.
@@ -27,16 +28,18 @@
 //     line until its buffer reaches the cut, as it does for spoken lines.
 //   * Carried across a show roll like the host's lines (booth-carry.ts), so a
 //     takeover's own line survives the roll it causes.
+//   * No station-mode switch. When and why the mode changed is operator
+//     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
+//     station mode); a public line would publish its change record.
 
 import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
 import type { SkipRefusalReason } from '../schemas/dj.js';
-import type { StationMode } from '../schemas/station-mode.js';
 
 export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
-  'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end', 'mode',
+  'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
@@ -50,8 +53,6 @@ const SEGMENT_LABELS: Record<string, string> = {
   'programme-feature': 'Programme feature',
   'programme-outro': 'Programme outro',
 };
-
-const MODE_LABELS: Record<StationMode, string> = { auto: 'Auto', assist: 'Assist', manual: 'Manual' };
 
 /** Why a targeted skip did not land, in a listener's words. */
 const SKIP_REFUSED_LINES: Record<SkipRefusalReason, string> = {
@@ -77,8 +78,7 @@ export type OperatorPress =
   | { action: 'segment'; type: string }
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
-  | { action: 'takeover-end' }
-  | { action: 'mode'; mode: StationMode };
+  | { action: 'takeover-end' };
 
 /** The line's text. Pure, so the words are pinned in one place. */
 export function operatorLineText(press: OperatorPress): string {
@@ -95,7 +95,6 @@ export function operatorLineText(press: OperatorPress): string {
     case 'skill': return 'Segment run by the operator';
     case 'takeover-start': return `Takeover started by the operator: ${press.show || 'Default programming'}`;
     case 'takeover-end': return 'Takeover ended by the operator, back to the weekly schedule';
-    case 'mode': return `Switched to ${MODE_LABELS[press.mode]} by the operator`;
   }
 }
 
