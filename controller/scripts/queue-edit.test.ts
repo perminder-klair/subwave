@@ -9,11 +9,16 @@
 //  - The one row that has left the mixer's queue cannot move, and nothing goes
 //    ahead of it: Play next lands second and says so; up into it refuses.
 //  - A row the mixer will not give back mid-move leaves the order as it was.
+//    Only the row the mixer takes next is `committed`; one behind it is
+//    `mixer-busy` (seen live: rows four places down refused as committed).
+//  - A row handed over but not yet picked up by the mixer's 1 s poll is
+//    waited for, never read as gone.
 //  - In Auto the AI's own picks keep their places; in Manual any row moves.
 //  - Clear upcoming takes every row it can; the committed head stays, and in
 //    Auto so do listener requests.
 //  - A remove can name its row (`qid`) and its revision; a bare one is as before.
-//  - /state carries the revision and each row's id.
+//  - /state carries the revision and each row's id, and `locked` on a row no
+//    edit can touch.
 //
 // Driven over HTTP against the real dj router, with a fake Liquidsoap that
 // keeps a real dj_queue, so "taken back" means a dj_queue_remove reached it.
@@ -22,7 +27,7 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -69,6 +74,8 @@ delete process.env.ADMIN_USER;
 delete process.env.ADMIN_PASS;
 
 const { queue } = await import('../src/broadcast/queue.js');
+const { config } = await import('../src/config.js');
+const { writeHandoff } = await import('../src/broadcast/queue/voice-io.js');
 const session = await import('../src/broadcast/session.js');
 const mode = await import('../src/broadcast/station-mode.js');
 const policy = await import('../src/broadcast/queue-edit-policy.js');
@@ -270,6 +277,48 @@ test('a row the mixer will not give back mid-move leaves the order as it was', a
   // B and C came back and are sent again, in the old order.
   assert.deepEqual(removes, ['C', 'B']);
   assert.deepEqual(queue.upcoming.map(i => !!i.sent), [true, false, false, false]);
+});
+
+test('a row behind the mixer\'s next one is never committed: it is mixer-busy', async () => {
+  // B is sent but the mixer cannot find it just now; A, ahead of it, is still
+  // queued, so B cannot have left for air.
+  stage([sent('A'), sent('B'), sent('C'), row('D')], { committed: ['B'] });
+  const r = await move('q-D', 'next');
+  assert.equal(r.status, 503, JSON.stringify(r.body));
+  assert.equal(r.body.reason, 'mixer-busy');
+  assert.equal(order(), 'ABCD', 'nothing moved');
+  assert.deepEqual(removes, ['C'], 'C came back and is sent again, in the old order');
+
+  const del = await call('DELETE', `/dj/queue/B?qid=q-B&expectRev=${rev()}`);
+  assert.equal(del.status, 503);
+  assert.equal(del.body.reason, 'mixer-busy');
+
+  const clear = await call('POST', '/dj/queue/clear', { expectRev: rev() });
+  assert.deepEqual(clear.body.kept.map((k: any) => [k.qid, k.reason]), [['q-B', 'mixer-refused']]);
+});
+
+test('a row handed over but not yet picked up by the mixer is waited for, not read as gone', async () => {
+  // The drain marks C sent as it writes next.txt; the mixer reads that file on
+  // a 1 s poll. An edit taking the sender lock in between used to find C
+  // missing and answer `committed` for a row three places down.
+  stage([sent('A'), sent('B'), sent('C'), row('D')], { committed: ['C'] });
+  rmSync(config.liquidsoap.queueFile, { force: true });
+  await writeHandoff(config.liquidsoap.queueFile, 'annotate:subsonic_id="C":/music/c.mp3', { maxWaitMs: 5000 });
+  setTimeout(() => {                                       // the mixer's poll
+    rmSync(config.liquidsoap.queueFile, { force: true });
+    djQueue.push({ rid: 'r-q-C', id: 'C' });
+  }, 400);
+  const r = await move('q-D', 'next');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(order(), 'DABC');
+  assert.deepEqual(removes, ['C', 'B', 'A']);
+  assert.equal(existsSync(config.liquidsoap.queueFile), false);
+});
+
+test('/state marks a row no edit can touch as locked', () => {
+  stage([sent('A', { pauseDelaySec: 12 }), row('B')]);
+  const snap = publicQueueState(queue.snapshot() as any) as any;
+  assert.deepEqual(snap.upcoming.map((u: any) => u.locked), [true, undefined]);
 });
 
 test('a pause-and-talk break ahead of a row keeps it in place', async () => {
