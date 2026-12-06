@@ -26,6 +26,7 @@ type Status = {
     skipped: number;
     failed: number;
     waiting: boolean;
+    paused: boolean;
     device: 'cpu' | 'gpu' | null;
     fallbackReason: string | null;
     error: string | null;
@@ -59,6 +60,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   const { adminFetch, ready } = useLibrary();
   const { data, error, action, running } = useBeatGrids(adminFetch, ready);
   const counts = data?.counts;
+  const paused = running ? data?.job?.paused : data?.paused;
   const coverage = counts?.total ? counts.whole / counts.total * 100 : 0;
   const fill = useRef<HTMLSpanElement>(null);
   useDynamicStyle(fill, { width: `${coverage}%` });
@@ -82,8 +84,9 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
           <Play size={12} /> Backfill
         </Btn>
         {data?.enabled && (
-          <Btn sm disabled={action.isPending} onClick={() => action.mutate({ method: 'PATCH', body: { paused: !data.paused } })}>
-            {data.paused ? 'Resume' : 'Pause'}
+          <Btn sm disabled={action.isPending || data.job?.status === 'cancelling'}
+            onClick={() => action.mutate({ suffix: running ? '/backfill' : '', method: 'PATCH', body: { paused: !paused } })}>
+            {paused ? 'Resume' : 'Pause'}
           </Btn>
         )}
       </span>
@@ -91,7 +94,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
         <p>{help}</p>
         <p>
           {data && !data.enabled ? 'Using Legacy grids. ' : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
-          {data?.enabled && 'Saved grids stay in use when automatic preparation is paused. '}
+          {data?.enabled && (running ? 'Pause lets the current backfill track finish. ' : 'Pause stops automatic preparation. Saved grids stay in use. ')}
           <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'beat-grids')}>
             Manage beat grids in Advanced settings →
           </a>
@@ -106,13 +109,14 @@ export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
   const { data, action } = useBeatGrids(adminFetch, ready);
   return <>
-    <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
+    <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
+      onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
     {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
   </>;
 }
 
-function BeatGridProgress({ job, onCancel, pending }: {
-  job: Status['job'] | undefined; onCancel: () => void; pending: boolean;
+function BeatGridProgress({ job, onPause, onCancel, pending }: {
+  job: Status['job'] | undefined; onPause: (paused: boolean) => void; onCancel: () => void; pending: boolean;
 }) {
   if (!job) return null;
   const running = job.status === 'running' || job.status === 'cancelling';
@@ -120,7 +124,8 @@ function BeatGridProgress({ job, onCancel, pending }: {
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
       <div role="status" className="flex flex-wrap gap-x-2">
-        <b>{job.status === 'running' && job.waiting ? 'Waiting for quiet time or library maintenance' :
+        <b>{job.status === 'running' && job.paused ? (job.waiting ? 'Backfill paused' : 'Pausing after this track') :
+          job.status === 'running' && job.waiting ? 'Waiting for quiet time or library maintenance' :
           job.status === 'cancelling' ? 'Cancelling after this track' :
             job.status === 'running' ? (job.total ? 'Preparing beat grids' : 'Finding eligible tracks') :
               job.status === 'complete' ? 'Beat grid run complete' :
@@ -130,6 +135,11 @@ function BeatGridProgress({ job, onCancel, pending }: {
         {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
         {job.error && <span>{job.error}</span>}
       </div>
+      {job.status === 'running' && (
+        <Btn sm onClick={() => onPause(!job.paused)} disabled={pending}>
+          {job.paused ? 'Resume job' : 'Pause job'}
+        </Btn>
+      )}
       {running && (
         <Btn sm onClick={onCancel} disabled={pending || job.status === 'cancelling'}>
           Cancel job
@@ -211,7 +221,8 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         </div>
       )}
       {(error || action.error) && <p role="alert" className="text-vermilion">{errorMessage(action.error ?? error)}</p>}
-      {!onDone && <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />}
+      {!onDone && <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
+      onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />}
       <div className="flex justify-end gap-2 border-t border-dashed border-separator-strong pt-3">
         {onDone && <Btn onClick={onDone}>Close</Btn>}
         <Btn tone="accent" disabled={!data?.enabled || analysisOff || busy || running || action.isPending}

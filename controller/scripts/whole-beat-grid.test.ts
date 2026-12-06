@@ -316,8 +316,8 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
   }
 });
 
-test('backfill counts legacy coverage, keeps in-flight work on cancel and resumes gaps', async () => {
-  const { beatGridStatus, startBeatGridBackfill, stopBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
+test('backfill pauses between tracks, keeps completed grids and resumes gaps', async () => {
+  const { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
   const settings = await import('../src/settings.js');
   await settings.update({ audio: { beatGridBackgroundPaused: true } });
   const sql = db.requireDb();
@@ -342,18 +342,27 @@ test('backfill counts legacy coverage, keeps in-flight work on cancel and resume
     await entered;
     assert.equal(lastGridDevice, 'gpu');
     assert.equal(startBeatGridBackfill(0, false, () => false), false);
-    assert.equal(stopBeatGridBackfill(), true);
+    assert.equal(pauseBeatGridBackfill(true), true);
   } finally {
     release();
     measureFixture = undefined;
   }
+  for (let i = 0; i < 150 && !beatGridStatus().job?.waiting; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.waiting, true);
+  assert.equal(beatGridStatus().job?.ready, 1);
+  assert.equal(cachedWholeBeatGrid('backfill-second'), null);
+  assert.equal(stopBeatGridBackfill(), true);
   for (let i = 0; i < 100 && beatGridStatus().job?.status === 'cancelling'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'cancelled');
   assert.equal(beatGridStatus().job?.ready, 1);
   for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
   assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
   assert.equal(startBeatGridBackfill(0, false, () => false), true);
-  for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(pauseBeatGridBackfill(true), true);
+  for (let i = 0; i < 25 && !beatGridStatus().job?.waiting; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.waiting, true);
+  assert.equal(pauseBeatGridBackfill(false), true);
+  for (let i = 0; i < 200 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'complete');
   assert.equal(beatGridStatus().job?.total, 1);
   for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);

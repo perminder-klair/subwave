@@ -27,6 +27,7 @@ type Backfill = {
   skipped: number;
   failed: number;
   waiting: boolean;
+  paused: boolean;
   device: 'cpu' | 'gpu' | null;
   fallbackReason: string | null;
   error: string | null;
@@ -74,6 +75,12 @@ export function beatGridStatus() {
   };
 }
 
+export function pauseBeatGridBackfill(paused: boolean) {
+  if (job?.status !== 'running') return false;
+  job.paused = paused;
+  return true;
+}
+
 export function stopBeatGridBackfill() {
   if (job?.status !== 'running') return false;
   job.status = 'cancelling';
@@ -89,7 +96,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
     `NOT coalesce((${currentGrid}) AND json_extract(${validGrid}, '$.status') IN ('ready', 'sparse'), 0)`;
   const run: Backfill = {
     status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0,
-    waiting: false, device: null, fallbackReason: null, error: null,
+    waiting: false, paused: false, device: null, fallbackReason: null, error: null,
   };
   job = run;
   void (async () => {
@@ -122,7 +129,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           const count = enabled ? await probeListenerCount() : null;
           const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
           quiet = decision.state;
-          run.waiting = !decision.proceed || maintenanceRunning();
+          run.waiting = run.paused || !decision.proceed || maintenanceRunning();
           if (run.waiting) { await delay(1500); continue; }
           if (run.status !== 'running') break;
           if (isHeld(id)) { run.skipped++; break; }
