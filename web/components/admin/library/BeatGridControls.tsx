@@ -13,10 +13,10 @@ import { useLibrary } from './LibraryContext';
 const endpoint = '/library/beat-grids';
 const queryKey = ['library', 'beat-grids'] as const;
 const number = new Intl.NumberFormat();
-type Device = 'auto' | 'cpu' | 'gpu';
 type Status = {
   enabled: boolean;
   paused: boolean;
+  pickTimeDevice: 'cpu' | 'gpu';
   counts: { total: number; whole: number; legacy: number } | null;
   job: {
     status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
@@ -142,7 +142,6 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
   const { data, error, action, running } = useBeatGrids(adminFetch, ready);
   const [refresh, setRefresh] = useState(false);
   const [limit, setLimit] = useState(100);
-  const [device, setDevice] = useState<Device>('auto');
   return (
     <div className={`flex flex-col gap-3 text-[12px] text-ink${onDone ? ' p-3 sm:p-5' : ''}`}>
       <p className="text-muted">{help}</p>
@@ -183,22 +182,27 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
             <option value={0}>All eligible tracks</option>
           </select>
         </div>
-        <div className="lib-batch">
-          <label htmlFor="beat-grid-device">Processing device</label>
-          <select id="beat-grid-device" value={device} onChange={e => setDevice(e.target.value as Device)}>
-            <option value="auto">Automatic</option>
-            <option value="cpu">CPU</option>
-            <option value="gpu">CUDA (if available)</option>
-          </select>
-        </div>
       </div>
-      <p className="text-muted">If CUDA is unavailable, the analyzer uses CPU and records why.</p>
+      <p className="text-muted">Library jobs use CUDA when available and fall back to CPU.</p>
+      {chooseMode && data?.enabled && (
+        <div>
+          <div className="lib-batch w-fit">
+            <label htmlFor="beat-grid-pick-device">Pick-time device</label>
+            <select id="beat-grid-pick-device" value={data.pickTimeDevice} disabled={action.isPending}
+              onChange={e => action.mutate({ method: 'PATCH', body: { pickTimeDevice: e.target.value } })}>
+              <option value="cpu">CPU</option>
+              <option value="gpu">CUDA</option>
+            </select>
+          </div>
+          <p className="mt-1 text-muted">Used for automatic grid preparation on queued or airing tracks.</p>
+        </div>
+      )}
       {(error || action.error) && <p role="alert" className="text-vermilion">{errorMessage(action.error ?? error)}</p>}
       {!onDone && <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />}
       <div className="flex justify-end gap-2 border-t border-dashed border-separator-strong pt-3">
         {onDone && <Btn onClick={onDone}>Close</Btn>}
         <Btn tone="accent" disabled={!data?.enabled || analysisOff || busy || running || action.isPending}
-          onClick={() => action.mutate({ suffix: '/backfill', body: { limit, device, refresh } }, { onSuccess: onDone })}>
+          onClick={() => action.mutate({ suffix: '/backfill', body: { limit, refresh } }, { onSuccess: onDone })}>
           <Play size={12} /> {refresh ? 'Re-measure grids' : 'Start backfill'}
         </Btn>
       </div>

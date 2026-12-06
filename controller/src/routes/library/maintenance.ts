@@ -53,27 +53,28 @@ export const router = express.Router();
 router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
 router.patch('/library/beat-grids', requireAdmin, async (req, res) => {
-  const { paused, enabled } = req.body ?? {};
-  if ((paused === undefined && enabled === undefined) ||
+  const { paused, enabled, pickTimeDevice } = req.body ?? {};
+  if ((paused === undefined && enabled === undefined && pickTimeDevice === undefined) ||
+    (pickTimeDevice !== undefined && pickTimeDevice !== 'cpu' && pickTimeDevice !== 'gpu') ||
     (paused !== undefined && typeof paused !== 'boolean') ||
     (enabled !== undefined && typeof enabled !== 'boolean')) {
-    return res.status(400).json({ error: 'Expected a boolean for enabled or paused.' });
+    return res.status(400).json({ error: 'Invalid Beat grids setting.' });
   }
   await settings.update({ audio: {
     ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
     ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
+    ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),
   } });
   return res.json(beatGridStatus());
 });
 
 router.post('/library/beat-grids/backfill', requireAdmin, (req, res) => {
-  const { limit = 100, device = 'auto', refresh = false } = req.body ?? {};
-  if (!Number.isInteger(limit) || limit < 0 || typeof refresh !== 'boolean' ||
-    (device !== 'auto' && device !== 'cpu' && device !== 'gpu')) {
-    return res.status(400).json({ error: 'Invalid beat grid backfill limit or device.' });
+  const { limit = 100, refresh = false } = req.body ?? {};
+  if (!Number.isInteger(limit) || limit < 0 || typeof refresh !== 'boolean') {
+    return res.status(400).json({ error: 'Invalid beat grid backfill limit or mode.' });
   }
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (!startBeatGridBackfill(limit, device, refresh, () => tagger.running)) {
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }
   return res.status(202).json(beatGridStatus());

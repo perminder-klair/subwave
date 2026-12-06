@@ -338,9 +338,10 @@ test('backfill counts legacy coverage, keeps in-flight work on cancel and resume
     return playbackGrid;
   };
   try {
-    assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), true);
+    assert.equal(startBeatGridBackfill(0, false, () => false), true);
     await entered;
-    assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), false);
+    assert.equal(lastGridDevice, 'gpu');
+    assert.equal(startBeatGridBackfill(0, false, () => false), false);
     assert.equal(stopBeatGridBackfill(), true);
   } finally {
     release();
@@ -351,14 +352,14 @@ test('backfill counts legacy coverage, keeps in-flight work on cancel and resume
   assert.equal(beatGridStatus().job?.ready, 1);
   for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
   assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
-  assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), true);
+  assert.equal(startBeatGridBackfill(0, false, () => false), true);
   for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'complete');
   assert.equal(beatGridStatus().job?.total, 1);
   for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);
   assert.equal(beatGridStatus().counts?.whole, 2);
   const before = measured;
-  assert.equal(startBeatGridBackfill(1, 'cpu', true, () => false), true);
+  assert.equal(startBeatGridBackfill(1, true, () => false), true);
   for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'complete');
   assert.equal(measured, before + 1);
@@ -375,6 +376,11 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   db.upsertTrackMeta('opt-in-test', file);
   assert.equal((await prepareWholeBeatGrid('opt-in-test')).outcome, 'measured');
   assert.equal(lastGridOptIn, true);
+  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu' } });
+  await settings.load();
+  db.upsertTrackMeta('opt-in-pick', file);
+  await prepareQueuedWholeBeatGrid([{ id: 'opt-in-pick', duration: 120 }]);
+  assert.equal(lastGridDevice, 'gpu');
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
   await settings.update({ audio: { wholeTrackBeatGrids: false } });
   assert.equal(wholeBeatGridEnabled(), false);

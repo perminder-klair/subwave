@@ -1227,6 +1227,7 @@ export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
   beatGridBackgroundPaused: settingsBoolLike(),
+  beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
   stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),

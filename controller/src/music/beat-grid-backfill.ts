@@ -3,7 +3,6 @@ import { probeListenerCount } from '../broadcast/listeners.js';
 import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
-import type { BeatGridDevice } from './analyzer.js';
 import { isHeld, servedFilter } from './held-rows.js';
 import { getDb, getDbNonce } from './library-db.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
@@ -70,6 +69,7 @@ export function beatGridStatus() {
   }
   return {
     enabled: wholeBeatGridEnabled(), paused: settings.get().audio.beatGridBackgroundPaused,
+    pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
     counts: countsNonce === getDbNonce() ? counts : null, job,
   };
 }
@@ -80,7 +80,7 @@ export function stopBeatGridBackfill() {
   return true;
 }
 
-export function startBeatGridBackfill(limit: number, device: BeatGridDevice, refresh: boolean, maintenanceRunning: () => boolean) {
+export function startBeatGridBackfill(limit: number, refresh: boolean, maintenanceRunning: () => boolean) {
   if (job?.status === 'running' || job?.status === 'cancelling' || maintenanceRunning()) return false;
   const db = getDb();
   if (!db) return false;
@@ -127,7 +127,7 @@ export function startBeatGridBackfill(limit: number, device: BeatGridDevice, ref
           if (run.status !== 'running') break;
           if (isHeld(id)) { run.skipped++; break; }
           const started = performance.now();
-          const result = await prepareWholeBeatGrid(id, device, refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
+          const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
           if (result.outcome === 'conflict' && result.reason === 'A beat grid is already being prepared.') {
             await delay(1500);
             continue;

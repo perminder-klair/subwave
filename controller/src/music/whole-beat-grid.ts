@@ -93,7 +93,7 @@ export async function prepareQueuedWholeBeatGrid(
     logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
     let result: Preparation;
     try {
-      result = await prepareWholeBeatGrid(trackId, 'cpu');
+      result = await prepareWholeBeatGrid(trackId, settings.get().audio.beatGridPickTimeDevice);
     } catch {
       result = { outcome: 'failed', reason: 'Background beat-grid preparation request failed.' };
     }

@@ -654,8 +654,9 @@ recording. Turning the setting off keeps the saved grids for re-use.
 
 On-demand preparation uses CUDA when the CUDA analyzer can run it. The API
 accepts `?device=auto`, `?device=cpu`, or `?device=gpu`. New measurements report
-the device used and the reason for any CPU fallback. Background preparation
-uses CPU on either image.
+the device used and the reason for any CPU fallback. Library backfills and re-measurement use CUDA when available. The **Pick-time
+device** setting controls background grid preparation on queued or airing tracks
+and defaults to CPU.
 
 In DJ mode with pair-aware transitions enabled, a saved grid can start a
 plain crossfade on a nearby outgoing downbeat. It can also capture a measured
