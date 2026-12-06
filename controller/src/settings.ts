@@ -1856,7 +1856,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
   }
   if ('mic' in patch) {
     // `enabled` is a liquidsoap_mic_enabled.txt handoff, read at the mixer's
-    // next start; `maxSeconds` is read live by broadcast/mic.ts.
+    // next start; `maxSeconds` is read live by routes/mic.ts.
     const mc = parseSettingsPatchKey<{ enabled?: boolean; maxSeconds?: number }>('mic', patch.mic);
     next.mic = { ...next.mic };
     if (mc.enabled !== undefined && mc.enabled !== cur.mic.enabled) {

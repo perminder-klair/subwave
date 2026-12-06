@@ -82,6 +82,17 @@ pause_talk_on_air = ref(false)
 # that dies leaves at most one limit of silence. Jingles stay off for the hold.
 mic_hold_on_air = ref(false)
 mic_hold_id = ref("")
+# A hold cancelled where `mic_hold_cancel` could not reach it: its next.txt
+# write not yet polled (the controller's write returns before poll_queue takes
+# it, up to a second), or taken as the next source and out of dj_queue's
+# visible list. Its id is remembered and `on_meta` skips the hold as it airs,
+# so a disarmed mic costs a short gap, never a whole limit of silence
+# (scripts/liquidsoap-mic-hold.py). Kept to the last few ids.
+mic_hold_cancelled = ref([])
+# The skip that ends a cancelled hold, and the id it is for. on_meta clears the
+# id on every new item, so a delayed skip never cuts the track after the hold.
+mic_hold_skip_id = ref("")
+mic_hold_skip = ref(fun () -> ())
 
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
@@ -2716,6 +2727,21 @@ radio = compress(
 radio = metadata.map(update=false, strip=true, fun(_) -> [], radio)
 radio = insert_metadata(radio)
 
+# The delayed skip of a cancelled live mic hold (on_meta): only while that hold
+# is still the item on the music chain, so it never cuts the track after it.
+# Never raises: it runs in a thread.run callback.
+def skip_cancelled_mic_hold(hold) =
+  if mic_hold_skip_id() == hold then
+    mic_hold_skip_id := ""
+    skip_hold = mic_hold_skip()
+    try
+      skip_hold()
+    catch err do
+      log(label="subwave", "cancelled mic hold skip failed (#{err})")
+    end
+  end
+end
+
 def on_meta(m) =
   # Something new reached the music chain: whatever a fade was ending is over.
   # Not while a fade's own skip waits for its seam: that seam resets the gain.
@@ -2727,13 +2753,25 @@ def on_meta(m) =
   subsonic_id = m["subsonic_id"]
   # A live mic's hold is on air until the next item's metadata arrives.
   mic_hold_on_air := false
+  mic_hold_skip_id := ""
   # BEDS — an instrumental the controller pushed into dj_queue for the DJ to
   # talk over BETWEEN songs (broadcast/beds.ts). It rides the music chain but is
   # NOT a song: never reaches now-playing.json, never pushes an ICY title. It
   # carries no title/artist, so it must branch BEFORE the gate below, which
   # would drop it silently — this marker is the only way the controller learns
   # "bed on air, air the link now".
-  if m["subwave_kind"] == "mic-hold" then
+  if m["subwave_kind"] == "mic-hold" and list.mem(m["subwave_mic_id"], mic_hold_cancelled()) then
+    # A hold cancelled while the mixer already held it: not a break. Skipped
+    # once the crossfade into it has run, so the skip lands on the hold itself.
+    hold = m["subwave_mic_id"]
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_cancelled := list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+    mic_hold_skip_id := hold
+    log("on_meta: live mic hold #{hold} was cancelled, skipping it")
+    thread.run(delay=crossfade_duration() + 1., fun () -> skip_cancelled_mic_hold(hold))
+  elsif m["subwave_kind"] == "mic-hold" then
     # LIVE MIC: the music holds while the DJ talks. Not a song: no
     # now-playing.json, no ICY title. The marker is how the controller learns
     # the break has started and opens the mic.
@@ -3188,6 +3226,9 @@ def fade_out_skip() =
   end)
 end
 
+# The cancelled mic hold's skip (on_meta above), as `skip` takes it.
+mic_hold_skip := fun () -> if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+
 server.register(
   "skip",
   description="Skip the currently playing track",
@@ -3328,8 +3369,11 @@ server.register(
 # starts: only the hold named, so a close that races the hold's own end can
 # never skip a song. `mic_hold_cancel <id>` takes a hold not yet on air out of
 # dj_queue, matched on the id in its URI (a pending request may not be resolved
-# yet, so its metadata is not there to read). `mic_status` is what the
-# controller polls while a mic is armed or open.
+# yet, so its metadata is not there to read). One not in that list, still in
+# next.txt or already the next source, is remembered and on_meta skips it as it
+# airs (`DEFERRED`). A hold on air answers `ON_AIR` and is the
+# controller's to end. `mic_status` is what the controller polls while a mic is
+# armed or open.
 server.register(
   "mic_hold_end",
   description="End the live mic hold on air, if it is this one",
@@ -3354,8 +3398,15 @@ server.register(
     hold = string.trim(arg)
     q = dj_queue.queue()
     matches = list.filter(fun(r) -> hold != "" and string.contains(substring="subwave_mic_id=\"#{hold}\"", request.uri(r)), q)
-    if list.length(matches) == 0 then
+    if hold == "" then
       "NOT_FOUND"
+    elsif mic_hold_on_air() and mic_hold_id() == hold then
+      "ON_AIR"
+    elsif list.length(matches) == 0 then
+      kept = list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+      mic_hold_cancelled := list.prefix(8, [hold, ...kept])
+      log("Live mic hold #{hold} not in dj_queue: it is skipped if it reaches air")
+      "DEFERRED"
     else
       list.iter(fun(r) -> dj_queue.remove(r), matches)
       list.iter(fun(r) -> request.destroy(r), matches)

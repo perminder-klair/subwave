@@ -46,12 +46,23 @@ const LIQ_STATION_NAME_PATH = `${STATE_DIR}/liquidsoap_station_name.txt`;
 export const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
 export const LIQ_MIC_PASSWORD_PATH = `${STATE_DIR}/liquidsoap_mic_password.txt`;
 
-/** The mixer's harbor password for the live mic, made on first need. */
-export async function micPassword(): Promise<string> {
+/** The harbor password the mixer was started with, or null when there is none.
+ *  The relay reads it this way: one made here now would not be the one the
+ *  running mixer holds, and the harbor would refuse it. */
+export async function readMicPassword(): Promise<string | null> {
   try {
     const kept = (await readFile(LIQ_MIC_PASSWORD_PATH, 'utf8')).trim();
-    if (kept.length >= 16) return kept;
-  } catch { /* none yet */ }
+    return kept.length >= 16 ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The mixer's harbor password for the live mic, made on first need (written
+ *  with the settings, before the mixer that reads it starts). */
+export async function micPassword(): Promise<string> {
+  const kept = await readMicPassword();
+  if (kept) return kept;
   const made = randomBytes(24).toString('hex');
   // Readable like the other liquidsoap_*.txt files: the mixer runs as its own
   // user. The port it opens is internal to the station's network.

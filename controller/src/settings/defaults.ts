@@ -309,7 +309,7 @@ export const DEFAULTS = {
   // a mode outside Auto runs the clock, so a station that never leaves Auto
   // behaves exactly as before whatever this holds.
   autoReturn: { minutes: AUTO_RETURN_MINUTES_DEFAULT },
-  // Live mic (S20, broadcast/mic.ts): off until the operator turns it on,
+  // Live mic (S20, routes/mic.ts): off until the operator turns it on,
   // which builds the mixer's harbor input at its next restart.
   mic: { enabled: false, maxSeconds: MIC_MAX_SECONDS_DEFAULT },
   // One persona is active at a time; a scheduled show can override who is on air.

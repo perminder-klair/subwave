@@ -1,7 +1,7 @@
 import { prepareEpisodeContext } from './show-preparation.js';
 // Queue class and public singleton; helper implementations live in queue/.
 
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import * as queueEdit from './queue-edit-policy.js';
@@ -54,6 +54,7 @@ import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
 import { micPublic } from './mic-state.js';
+import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS } from './mic-policy.js';
 import { dropBoothText } from './voice-drop.js';
 import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
@@ -811,6 +812,9 @@ class Queue {
       // Older snapshots named the outgoing cue blendStartSec. It was already
       // the stamped cue, so migrate the name without adding another overlap.
       for (const item of [...this.upcoming, this.current, ...this.history]) {
+        // A live mic's hold dies with the controller that armed it
+        // (recoverMicHolds undoes it in the mixer), so no row waits behind one.
+        if (item && 'micHoldAhead' in item) delete item.micHoldAhead;
         const blend = item?.stemBlend;
         if (blend && typeof blend === 'object' && 'blendStartSec' in blend) {
           if (blend.outCueSec == null && typeof blend.blendStartSec === 'number') {
@@ -857,6 +861,7 @@ class Queue {
     // or track transition.
     this.armHandoffGenerationFallback();
     this.recoverPauseTalk();
+    void this.recoverMicHolds();
     if (existsSync(config.queue.recentPlaysFile)) {
       try {
         const arr = JSON.parse(readFileSync(config.queue.recentPlaysFile, 'utf8'));
@@ -4046,16 +4051,17 @@ class Queue {
 
   // The change into `item` is the operator's: its link goes, before or after
   // its render, so the host never talks there (voice-drop.ts).
-  private yieldLinkToDrops(item: QueueItem) {
+  private yieldLinkTo(item: QueueItem, cause: 'drop' | 'mic') {
     if (!item.introScript && !item.introWav) return;
     const wav = this.clearLink(item);
     if (wav) void unlink(wav).catch(() => {});
-    this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's voice drop takes that change`);
+    const taker = cause === 'mic' ? 'live mic' : 'voice drop';
+    this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's ${taker} takes that change`);
   }
 
   // ---------------------------------------------------------------- live mic
   //
-  // The live mic's hold (S20, broadcast/mic.ts): a silent item as long as the
+  // The live mic's hold (S20, routes/mic.ts): a silent item as long as the
   // mic's limit, `subwave_kind="mic-hold"`, queued at the next change. The
   // mixer's on_meta marks it on air (mic-hold-playing.json), the DJ talks over
   // it on the harbor input, and closing the mic ends it (`mic_hold_end`) so the
@@ -4072,6 +4078,7 @@ class Queue {
     { ok: true; before: QueueItem | null } | { ok: false; reason: 'busy' | 'mixer-busy' | 'failed' }
   > {
     if (this._micHold) return { ok: false, reason: 'busy' };
+    await this.sweepMicHoldFiles();
     const path = `${STATE_DIR}/mic-hold/${holdId}.wav`;
     const outcome = await this.withSenderLock(async () => {
       // 8 kHz mono: ten minutes of silence is under 10 MB. The mixer resamples.
@@ -4090,7 +4097,7 @@ class Queue {
       if (target) {
         target.micHoldAhead = holdId;
         // The host does not link into the track after the DJ's break.
-        this.yieldLinkToDrops(target);
+        this.yieldLinkTo(target, 'mic');
         return { ok: true as const, before: target };
       }
       await this.pushMicHold();
@@ -4140,21 +4147,67 @@ class Queue {
     if (!hold || hold.holdId !== holdId) return 'gone';
     this._micHold = null;
     if (hold.before) delete hold.before.micHoldAhead;
-    let result: 'cancelled' | 'ended' | 'gone' = 'cancelled';
     // Asked even when the push is not on record here: a push whose answer was
-    // lost may still be in the mixer, and these two only touch this hold.
-    {
-      const cancelled = (await liquidsoapControl.sendCommand(`mic_hold_cancel ${holdId}`).catch(() => '')).trim();
-      if (cancelled !== 'OK') {
-        const ended = (await liquidsoapControl.sendCommand(`mic_hold_end ${holdId}`).catch(() => '')).trim();
-        result = ended === 'OK' ? 'ended' : 'gone';
-      }
-    }
-    this.log('scheduler', `Live mic hold ${holdId} ${result === 'cancelled' ? 'taken back before the change' : result === 'ended' ? 'ended: the next track starts' : 'already over'}`);
-    // The mixer may still be reading the file for the seam it is crossing.
-    setTimeout(() => void unlink(hold.path).catch(() => {}), 30_000).unref?.();
+    // lost may still be in the mixer, and these commands only touch this hold.
+    const result = await this.undoMicHoldInMixer(holdId, hold.path);
     this.persist();
     return result;
+  }
+
+  // Takes the hold `holdId` out of the mixer: out of dj_queue, skipped as it
+  // airs when the cancel could not reach it there, or ended on air
+  // (mic-policy.ts afterHoldCancel). Its file goes once the mixer is done with it.
+  private async undoMicHoldInMixer(holdId: string, path: string): Promise<'cancelled' | 'ended' | 'gone'> {
+    const cancelAnswer = (await liquidsoapControl.sendCommand(`mic_hold_cancel ${holdId}`).catch(() => '')).trim();
+    const step = afterHoldCancel(cancelAnswer);
+    let result: 'cancelled' | 'ended' | 'gone' = 'cancelled';
+    if (step === 'end') {
+      const ended = (await liquidsoapControl.sendCommand(`mic_hold_end ${holdId}`).catch(() => '')).trim();
+      result = ended === 'OK' ? 'ended' : 'gone';
+    }
+    this.log('scheduler', `Live mic hold ${holdId} ${
+      step === 'deferred' ? 'cancelled: not in dj_queue yet, so the mixer skips it as it reaches air'
+        : result === 'cancelled' ? 'taken back before the change'
+          : result === 'ended' ? 'ended: the next track starts' : 'already over'}`);
+    // The mixer may still be reading the file for the seam it is crossing. A
+    // deferred hold has yet to air, so its file stays for the age sweep.
+    if (step !== 'deferred') setTimeout(() => void unlink(path).catch(() => {}), 30_000).unref?.();
+    return result;
+  }
+
+  // After a controller restart no console holds a mic, so every hold file
+  // left behind is a break nobody will speak in: each is undone in the mixer
+  // (by the id in its name), and files past any change they could wait for
+  // are swept. Only names this module writes (MIC_HOLD_FILE) are touched.
+  async recoverMicHolds(): Promise<void> {
+    const dir = `${STATE_DIR}/mic-hold`;
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return;
+    }
+    const live = this._micHold?.holdId;
+    for (const name of names) {
+      const id = MIC_HOLD_FILE.exec(name)?.[1];
+      if (!id || id === live) continue;
+      await this.undoMicHoldInMixer(id, `${dir}/${name}`).catch(() => {});
+    }
+    await this.sweepMicHoldFiles();
+  }
+
+  // Deletes hold files old enough that no change can still be waiting on one.
+  private async sweepMicHoldFiles(): Promise<void> {
+    const dir = `${STATE_DIR}/mic-hold`;
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const live = this._micHold?.holdId;
+    for (const name of names) {
+      const id = MIC_HOLD_FILE.exec(name)?.[1];
+      if (!id || id === live) continue;
+      const path = `${dir}/${name}`;
+      const age = Date.now() - ((await stat(path).catch(() => null))?.mtimeMs ?? Date.now());
+      if (age > MIC_HOLD_FILE_MAX_AGE_MS) await unlink(path).catch(() => {});
+    }
   }
 
   /** Places a voice drop before the queued row `qid` (voice-drop.ts). A row
@@ -4173,7 +4226,7 @@ class Queue {
       if (refit !== 'ok') return { ok: false as const, reason: refit };
       // The refit awaited the mixer; the row may have left meanwhile.
       if (!this.upcoming.includes(item)) return { ok: false as const, reason: 'not-queued' as const };
-      this.yieldLinkToDrops(item);
+      this.yieldLinkTo(item, 'drop');
       item.drops = [...(item.drops ?? []), drop];
       this.log('scheduler', `operator placed a voice drop before "${item.track?.title}"`);
       this.persist();
@@ -4258,7 +4311,7 @@ class Queue {
         : `${what} removed with it`);
     }
     for (const [to, drops] of incoming) {
-      this.yieldLinkToDrops(to);
+      this.yieldLinkTo(to, 'drop');
       to.drops = [...drops, ...(to.drops ?? [])];
       // Drops passed onto a row whose bed is already in the mixer: a bed sized
       // for its link may be too short for them. The removal may itself hold

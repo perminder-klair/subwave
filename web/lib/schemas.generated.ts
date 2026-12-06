@@ -4241,7 +4241,7 @@ export const autoReturnPatchSchema = settingsBlockOf({
   minutes: autoReturnMinutesSchema,
 });
 
-// The live mic (S20, broadcast/mic.ts). `enabled` builds the mixer's harbor
+// The live mic (S20, routes/mic.ts). `enabled` builds the mixer's harbor
 // input, so it takes a mixer restart and is off by default: a station that
 // never turns it on runs exactly as before. `maxSeconds` is how long a DJ may
 // hold the music for one break; the hold is that long, so the mixer ends a

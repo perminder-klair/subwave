@@ -13,7 +13,14 @@
 //     the station's own password, and the close ends the hold;
 //   * the station closes a mic itself: audio that stops, a hold that ran to
 //     its limit, and a dropped socket, each saying why;
-//   * a close before the change takes the hold out of the mixer's queue.
+//   * a close before the change takes the hold out of the mixer's queue, and
+//     one the mixer already took for prefetch is skipped as it airs, never
+//     left to air as a whole limit of silence;
+//   * a close while the hold is still being armed undoes it, so nothing airs
+//     and the next arm works;
+//   * a console that stops answering pings is closed as `disconnected`;
+//   * a controller restart undoes every hold left behind and frees the row
+//     that waited behind one.
 //
 // Driven over a real WebSocket against the real router, with the mixer's
 // telnet and its harbor faked.
@@ -21,6 +28,7 @@
 // Run: npm test -- live-mic
 
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,8 +36,11 @@ import { after, beforeEach, test } from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { listen } from './test-utils/http.js';
 
-// The mixer's telnet: a hold pending in dj_queue, and the one on air.
-const mixerState = { built: true, pending: new Set<string>(), onAir: '' };
+// The mixer's telnet: a hold pending in dj_queue, one it already took for
+// prefetch (out of dj_queue's visible lists), and the one on air.
+// `deferred` is radio.liq's mic_hold_cancelled: a cancel that found nothing to
+// take out is remembered, and that hold is skipped when it airs.
+const mixerState = { built: true, pending: new Set<string>(), prefetched: new Set<string>(), deferred: new Set<string>(), onAir: '' };
 const commands: string[] = [];
 const mixer = createServer(socket => socket.once('data', (data) => {
   const cmd = data.toString().trim();
@@ -39,7 +50,12 @@ const mixer = createServer(socket => socket.once('data', (data) => {
   if (verb === 'mic_status') {
     answer = JSON.stringify({ enabled: mixerState.built, holdOnAir: mixerState.onAir !== '', holdId: mixerState.onAir });
   } else if (verb === 'mic_hold_cancel') {
-    answer = mixerState.pending.delete(arg) ? 'OK' : 'NOT_FOUND';
+    if (mixerState.onAir === arg) answer = 'ON_AIR';
+    else if (mixerState.pending.delete(arg)) answer = 'OK';
+    else {
+      mixerState.deferred.add(arg);
+      answer = 'DEFERRED';
+    }
   } else if (verb === 'mic_hold_end') {
     answer = mixerState.onAir === arg ? 'OK' : 'NOT_ON_AIR';
     if (answer === 'OK') mixerState.onAir = '';
@@ -82,7 +98,8 @@ const tokens = await import('../src/access/tokens.js');
 const { autoVoiceAllowed } = await import('../src/broadcast/voice-policy.js');
 const { micPassword } = await import('../src/settings/liquidsoap.js');
 const { default: express } = await import('express');
-const { attachMicSocket, router: micRouter, _micSessionForTests } = await import('../src/routes/mic.js');
+const { attachMicSocket, router: micRouter, _micSessionForTests, _setMicTimingForTests } = await import('../src/routes/mic.js');
+const { config } = await import('../src/config.js');
 const { router: publicRouter } = await import('../src/routes/public.js');
 const { WebSocket } = await import('ws');
 
@@ -97,14 +114,16 @@ const handoffs: string[] = [];
 q._writeHandoff = async (_file: string, uri: string) => {
   handoffs.push(uri);
   const id = /subwave_mic_id="([0-9a-f]+)"/.exec(uri)?.[1];
-  if (id) mixerState.pending.add(id);
+  // A hold cancelled before it reached dj_queue never airs as a break.
+  if (id && !mixerState.deferred.has(id)) mixerState.pending.add(id);
 };
 let takenBack: string[] = [];
-q.takeBackForResend = async (r: any) => {
+const takeBackNow = async (r: any) => {
   takenBack.push(r.qid);
   r.sent = false;
   return 'ok';
 };
+q.takeBackForResend = takeBackNow;
 
 const app = express();
 app.use(express.json());
@@ -125,8 +144,8 @@ const micToken = await token(['read', 'air', 'mic']);
 type State = Record<string, any>;
 interface Client { ws: InstanceType<typeof WebSocket>; states: State[]; next(pred: (s: State) => boolean, ms?: number): Promise<State> }
 
-async function connect(bearer: string | null = micToken): Promise<Client> {
-  const ws = new WebSocket(wsUrl, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
+async function connect(bearer: string | null = micToken, { autoPong = true } = {}): Promise<Client> {
+  const ws = new WebSocket(wsUrl, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, autoPong });
   const states: State[] = [];
   const waiters: { pred: (s: State) => boolean; resolve: (s: State) => void }[] = [];
   ws.on('message', (data, binary) => {
@@ -171,12 +190,16 @@ beforeEach(async () => {
   await settings.update({ mic: { enabled: true, maxSeconds: 30 } });
   mixerState.built = true;
   mixerState.pending.clear();
+  mixerState.prefetched.clear();
+  mixerState.deferred.clear();
   mixerState.onAir = '';
+  _setMicTimingForTests(null);
   commands.length = 0;
   handoffs.length = 0;
   harborIn = [];
   harborAnswer = 'HTTP/1.0 200 OK\r\n\r\n';
   takenBack = [];
+  q.takeBackForResend = takeBackNow;
   queue.current = null;
   queue.upcoming = [row('A'), row('B', { introScript: 'Here comes B.' })] as any;
   q._pendingVoice = null;
@@ -191,8 +214,8 @@ after(async () => {
   await removeTempDir(root);
 });
 
-async function client(bearer?: string | null) {
-  const c = await connect(bearer === undefined ? micToken : bearer);
+async function client(bearer?: string | null, opts?: { autoPong?: boolean }) {
+  const c = await connect(bearer === undefined ? micToken : bearer, opts);
   open.push(c);
   return c;
 }
@@ -332,4 +355,116 @@ test('one mic at a time', async () => {
   second.ws.send(JSON.stringify({ type: 'arm' }));
   const busy = await second.next(s => s.state === 'busy');
   assert.equal(busy.by, 'Desk read+air+mic');
+});
+
+const until = async (pred: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
+
+test('a hold the mixer already took is cancelled for its air time, never ended or left to air', async () => {
+  queue.upcoming = [] as any;
+  const c = await client();
+  await arm(c);
+  const holdId = _micSessionForTests()!.holdId;
+  // The mixer popped it for prefetch: out of dj_queue's visible lists.
+  mixerState.pending.delete(holdId);
+  mixerState.prefetched.add(holdId);
+  c.ws.send(JSON.stringify({ type: 'close' }));
+  assert.equal((await c.next(s => s.state === 'closed')).reason, 'closed');
+  assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
+  assert.equal(commands.includes(`mic_hold_end ${holdId}`), false, 'nothing on air to end');
+  assert.equal(queue.micHold(), null);
+  assert.ok(existsSync(join(root, 'mic-hold', `${holdId}.wav`)), 'the file stays for the mixer to play out');
+  assert.equal((await arm(c)).state, 'armed', 'the next arm works');
+});
+
+for (const [label, queued] of [['ahead of a track', true], ['with nothing queued', false]] as const) {
+  test(`a close while the hold is still being armed undoes it (${label})`, async () => {
+    if (!queued) queue.upcoming = [] as any;
+    else item('q-A').sent = true;
+    // The take-back is slow, so the close lands while armMicHold runs.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    q.takeBackForResend = async (r: any) => { await gate; return takeBackNow(r); };
+    if (!queued) {
+      const write = q._writeHandoff;
+      q._writeHandoff = async (...args: any[]) => { await gate; return write(...args); };
+      setTimeout(() => { q._writeHandoff = write; }, 2_000).unref();
+    }
+    const c = await client();
+    c.ws.send(JSON.stringify({ type: 'arm' }));
+    await until(() => _micSessionForTests() !== null);
+    const holdId = _micSessionForTests()!.holdId;
+    c.ws.send(JSON.stringify({ type: 'close' }));
+    assert.equal((await c.next(s => s.state === 'closed')).reason, 'closed');
+    release();
+    await until(() => queue.micHold() === null && commands.includes(`mic_hold_cancel ${holdId}`));
+    assert.equal(mixerState.pending.has(holdId), false, 'no hold left in the mixer');
+    assert.equal(queue.upcoming.some((i: any) => i.micHoldAhead), false, 'no row waits behind a hold');
+    assert.equal(autoVoiceAllowed(), true);
+    q.takeBackForResend = takeBackNow;
+    assert.equal((await arm(c)).state, 'armed', 'the next arm is not refused as busy');
+  });
+}
+
+test('a console that stops answering pings is closed as disconnected', async () => {
+  _setMicTimingForTests({ pingMs: 50, pongDeadlineMs: 300 });
+  const quiet = await client(undefined, { autoPong: false });
+  await arm(quiet);
+  const holdId = _micSessionForTests()!.holdId;
+  await until(() => _micSessionForTests() === null, 2_000);
+  assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
+  assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
+
+  // A console that does answer stays armed past the same deadline.
+  const live = await client();
+  await arm(live);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(_micSessionForTests()?.phase, 'armed');
+});
+
+test('a restart undoes the holds left behind and frees the row that waited behind one', async () => {
+  const dir = join(root, 'mic-hold');
+  mkdirSync(dir, { recursive: true });
+  const fresh = 'aaaaaaaaaaaaaaaa';
+  const stale = 'bbbbbbbbbbbbbbbb';
+  for (const id of [fresh, stale]) writeFileSync(join(dir, `${id}.wav`), 'RIFF');
+  writeFileSync(join(dir, 'notes.wav'), 'not ours');
+  const hourAndMore = (Date.now() - 2 * 60 * 60_000) / 1000;
+  utimesSync(join(dir, `${stale}.wav`), hourAndMore, hourAndMore);
+  utimesSync(join(dir, 'notes.wav'), hourAndMore, hourAndMore);
+  mixerState.pending.add(fresh);
+  mixerState.onAir = stale;
+  const now = new Date().toISOString();
+  writeFileSync(config.queue.file, JSON.stringify({
+    upcoming: [{ ...row('C'), queuedAt: now, micHoldAhead: fresh }, { ...row('D'), queuedAt: now }],
+    current: null,
+    history: [],
+  }));
+  q._micHold = null;
+  queue.recover();
+  assert.equal(item('q-C').micHoldAhead, undefined, 'the row is free to move');
+  await until(() => commands.includes(`mic_hold_end ${stale}`) && commands.includes(`mic_hold_cancel ${fresh}`));
+  assert.equal(mixerState.pending.has(fresh), false, 'the queued hold is taken out');
+  assert.equal(mixerState.onAir, '', 'the hold on air is ended, so the music comes back');
+  await until(() => !existsSync(join(dir, `${stale}.wav`)));
+  assert.ok(existsSync(join(dir, 'notes.wav')), 'a file the controller did not write stays');
+});
+
+test('the relay never invents a password the mixer does not hold', async () => {
+  const { rmSync } = await import('node:fs');
+  const { LIQ_MIC_PASSWORD_PATH } = await import('../src/settings/liquidsoap.js');
+  const c = await client();
+  await arm(c);
+  rmSync(LIQ_MIC_PASSWORD_PATH);
+  mixerState.onAir = _micSessionForTests()!.holdId;
+  await c.next(s => s.state === 'open');
+  c.ws.send(Buffer.from('OggS'));
+  assert.equal((await c.next(s => s.state === 'closed')).reason, 'mixer');
+  assert.equal(existsSync(LIQ_MIC_PASSWORD_PATH), false);
+  await micPassword();
 });

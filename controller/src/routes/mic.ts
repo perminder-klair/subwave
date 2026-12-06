@@ -15,14 +15,17 @@
 //                               (`mic_status`), it answers `open` with `until`
 //   console sends Ogg pages   → relayed into the mixer's harbor input (SOURCE),
 //                               starting with the stream's own headers, so the
-//                               console starts a fresh Ogg stream on `open`
+//                               console starts a fresh Ogg stream on `open`.
+//                               Each page goes as it is made (a page or two of
+//                               20 ms packets): a gap of 300 ms closes the mic
 //   console {type:'close'}    → the hold ends (`mic_hold_end`), the next track
-//                               starts, and the answer is `closed`
+//                               starts, and the answer is `closed`. Before the
+//                               change it disarms: the hold is taken back
 //
 // The station closes a mic by itself, and says why: its limit (the hold ran
 // out), its audio stopped arriving for 300 ms (the spike's watchdog), no audio
-// came within 5 s of opening, the socket dropped, or the mixer refused it. A
-// detector here fires at once: it never waits to be sure (CLAUDE.md, Timing).
+// came within 5 s of opening, the socket dropped or stopped answering pings,
+// or the mixer refused it. The rules are broadcast/mic-policy.ts.
 //
 // One mic at a time. While a mic is armed or open no autonomous talk starts
 // (mic-state.ts, voice-policy.ts) and the track after the break has no link.
@@ -38,26 +41,20 @@ import { scopesMeet } from '../access/scope-policy.js';
 import { verifyToken } from '../access/tokens.js';
 import { MIXER_HOST, sendCommand } from '../broadcast/liquidsoap-control.js';
 import { micPublic, setMicState, type MicState } from '../broadcast/mic-state.js';
+import { micCloseDue, micHoldTurn, MIC_TIMING, type MicCloseReason, type MicTiming } from '../broadcast/mic-policy.js';
 import { recordOperatorPress } from '../broadcast/operator-lines.js';
 import { queue } from '../broadcast/queue.js';
 import { ADMIN_AUTH_REQUIRED, requireAdmin } from '../middleware/auth.js';
 import * as settings from '../settings.js';
-import { micPassword } from '../settings/liquidsoap.js';
+import { readMicPassword } from '../settings/liquidsoap.js';
+import { MIC_MAX_SECONDS_DEFAULT } from '../schemas/settings.js';
+import { envInt } from '../util/env.js';
 
 export const router = express.Router();
 
 /** The mixer's harbor port for the mic (radio.liq MIC_PORT). */
-const MIC_PORT = parseInt(process.env.LIQUIDSOAP_MIC_PORT || '7703', 10);
-const POLL_MS = 250;
-/** Audio that stops for this long closes the mic (the spike: 300 ms closed a
- *  stalled mic in 306 ms, and a Cloudflare round trip never came near it). */
-const STALL_MS = 300;
-/** An open mic that never sends audio closes after this. */
-const FIRST_AUDIO_MS = 5_000;
-/** A mic armed this long without its change coming is withdrawn. */
-const ARMED_MAX_MS = 30 * 60_000;
-
-export type MicCloseReason = 'closed' | 'limit' | 'audio-stopped' | 'no-audio' | 'disconnected' | 'mixer' | 'expired' | 'off';
+const MIC_PORT = envInt('LIQUIDSOAP_MIC_PORT', 7703, { max: 65_535 });
+let timing: MicTiming = MIC_TIMING;
 
 interface Session {
   holdId: string;
@@ -72,6 +69,8 @@ interface Session {
   harborReady: boolean;
   pending: Buffer[];
   lastAudioAt: number;
+  lastPingAt: number;
+  lastPongAt: number;
   timer: NodeJS.Timeout;
   polling: boolean;
 }
@@ -84,7 +83,7 @@ function micView() {
   const mic = settings.get()?.mic;
   return {
     enabled: mic?.enabled === true,
-    limitSec: mic?.maxSeconds ?? 180,
+    limitSec: mic?.maxSeconds ?? MIC_MAX_SECONDS_DEFAULT,
     ...micPublic(),
     ...(s ? { by: s.by.name, before: s.before, limitSecNow: s.limitSec } : {}),
     ...(s?.openedAt ? { until: new Date(s.openedAt + s.limitSec * 1000).toISOString() } : {}),
@@ -124,17 +123,26 @@ async function arm(ws: WebSocket, by: Session['by']) {
   // turned on has none built: refused, with the reason the console shows.
   if (!status?.enabled) return send(ws, { type: 'state', state: 'closed', reason: 'mixer' });
   const holdId = randomBytes(8).toString('hex');
+  const now = Date.now();
   const s: Session = {
-    holdId, ws, by, phase: 'armed', limitSec: mic.maxSeconds, armedAt: Date.now(), openedAt: null,
+    holdId, ws, by, phase: 'armed', limitSec: mic.maxSeconds, armedAt: now, openedAt: null,
     before: null, harbor: null, harborReady: false, pending: [], lastAudioAt: 0,
-    timer: setInterval(() => void tick(), POLL_MS), polling: false,
+    lastPingAt: now, lastPongAt: now,
+    timer: setInterval(() => void tick(), timing.pollMs), polling: false,
   };
   session = s;
   setMicState('armed');
   // An on-air press: the auto-return clock starts again (S19).
   queue.noteOperatorOnAir();
   const armed = await queue.armMicHold(holdId, mic.maxSeconds);
-  if (session !== s) return;
+  if (session !== s) {
+    // Closed, dropped or expired while the hold was being armed: finish() may
+    // have run before armMicHold recorded the hold, and found none to undo.
+    // Undone now, or it airs as a silent break with nobody on the mic and
+    // every later arm is refused as busy. (A no-op when finish() got it.)
+    if (armed.ok) await queue.endMicHold(holdId);
+    return;
+  }
   if (!armed.ok) return finish(s, 'mixer');
   s.before = armed.before?.track?.title ?? null;
   queue.log('scheduler', `live mic armed${by.name ? ` by "${by.name}"` : ''}: on air at the change${s.before ? ` into "${s.before}"` : ''}`);
@@ -157,20 +165,23 @@ async function tick() {
   const s = session;
   if (!s || s.polling) return;
   const now = Date.now();
-  if (s.phase === 'open') {
-    if (!s.harborReady && now - s.openedAt! > FIRST_AUDIO_MS) return finish(s, 'no-audio');
-    if (s.harborReady && now - s.lastAudioAt > STALL_MS) return finish(s, 'audio-stopped');
-  } else if (now - s.armedAt > ARMED_MAX_MS) {
-    return finish(s, 'expired');
+  const due = micCloseDue(s, now, timing);
+  if (due) {
+    if (due === 'disconnected') s.ws.terminate();
+    return finish(s, due);
+  }
+  if (now - s.lastPingAt >= timing.pingMs) {
+    s.lastPingAt = now;
+    try { s.ws.ping(); } catch { /* the close handler finishes it */ }
   }
   s.polling = true;
   const status = await mixerMic();
   s.polling = false;
   if (session !== s || !status) return;
-  const ours = status.holdOnAir && status.holdId === s.holdId;
-  if (s.phase === 'armed' && ours) open(s);
-  // The hold left the air without a close from here: it ran to its limit.
-  else if (s.phase === 'open' && !ours) finish(s, 'limit');
+  // The hold reached air, or left it without a close from here (its limit).
+  const turn = micHoldTurn(s.phase, status, s.holdId);
+  if (turn === 'open') open(s);
+  else if (turn === 'limit') finish(s, 'limit');
 }
 
 function onAudio(s: Session, data: Buffer) {
@@ -186,7 +197,9 @@ function connectHarbor(s: Session) {
   harbor.setNoDelay(true);
   s.harbor = harbor;
   harbor.once('connect', async () => {
-    const password = await micPassword();
+    const password = await readMicPassword();
+    if (session !== s) return;
+    if (!password) return finish(s, 'mixer');
     harbor.write(`SOURCE /mic HTTP/1.0\r\nAuthorization: Basic ${Buffer.from(`source:${password}`).toString('base64')}\r\nContent-Type: audio/ogg\r\n\r\n`);
   });
   harbor.once('data', (answer) => {
@@ -247,6 +260,9 @@ export function attachMicSocket(server: Server) {
 
 function onConnection(ws: WebSocket, by: Session['by']) {
   send(ws, { type: 'state', ...micView() });
+  ws.on('pong', () => {
+    if (session?.ws === ws) session.lastPongAt = Date.now();
+  });
   ws.on('message', (data: RawData, binary: boolean) => {
     if (binary) {
       if (session?.ws === ws) onAudio(session, Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
@@ -269,4 +285,10 @@ function onConnection(ws: WebSocket, by: Session['by']) {
 /** Test seam: the session in hand. */
 export function _micSessionForTests() {
   return session;
+}
+
+/** Test seam: shorter clocks for the heartbeat and the watchdogs. Applies to
+ *  the next arm (its poll interval is set when it starts). */
+export function _setMicTimingForTests(next: Partial<MicTiming> | null) {
+  timing = next ? { ...MIC_TIMING, ...next } : MIC_TIMING;
 }
