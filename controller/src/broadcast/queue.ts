@@ -194,6 +194,7 @@ import {
   type VoiceHandoff,
 } from './queue/voice-io.js';
 import { awaitIntroRender, IntroRenderTracker } from './queue/intro-render.js';
+import { playSource } from './play-source-policy.js';
 import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
@@ -4277,7 +4278,7 @@ class Queue {
           `Dropped ${idx} queue item(s) Liquidsoap played during the downtime`);
       }
       const item = consumed[consumed.length - 1];
-      const source = item.aiPicked ? 'ai' : 'request';
+      const source = playSource(item);
       this.current = { ...item, startedAt: new Date().toISOString(), source };
       // A timed-out intro pre-render is keyed by the queued item. The current
       // item is a spread clone, so carry the lifecycle across that identity
@@ -4409,7 +4410,7 @@ class Queue {
     // `scrobble` already take below. Null when the annotated URI carried no
     // `subsonic_id` — untracked auto-playlist plays, mainly — so consumers must
     // handle its absence. Deliberately NOT folded into `source`: that field
-    // means how the track got queued (auto | ai | request) and existing relays
+    // means how the track got queued (auto | ai | request | operator) and existing relays
     // branch on it.
     const trackPayload = {
       title: this.current.track.title,

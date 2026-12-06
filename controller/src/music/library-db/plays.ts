@@ -21,7 +21,7 @@ interface PlayRecord {
   artist: string | null;
   album: string | null;
   playedAt: string;
-  source: string | null;       // 'ai' | 'request' | 'auto' at write time
+  source: string | null;       // 'ai' | 'request' | 'operator' | 'auto' at write time (play-source-policy.ts); rows before 'operator' say 'request'
   requestedBy: string | null;
   showId: string | null;
   showName: string | null;
