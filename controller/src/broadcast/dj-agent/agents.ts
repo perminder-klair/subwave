@@ -8,6 +8,7 @@ import { buildPickerTools, type PickerScope } from '../../llm/tools.js';
 import { agenticDiscoverySchema, pickSystem, requestSchema, requestSystem } from './schemas.js';
 import { agentDeadline } from './breaker.js';
 import type { Persona } from '../queue/types.js';
+import type { PickNoteLanguage } from './pick-reason-language.js';
 
 // What pickViaSelectionRoute hands the picker each run. `scope` is the whole constraint
 // set as ONE value, passed through to the discovery tools untouched. Do not
@@ -20,6 +21,8 @@ export interface PickerRunArgs {
   // Forecast air time for the pick's link, prompt only — not a discovery
   // constraint, so it stays outside the scope.
   showAt?: Date | null;
+  // The pick's note language, read once by the route (pick-reason-language.ts).
+  noteLanguage?: PickNoteLanguage;
 }
 
 export interface RequestRunArgs {
@@ -50,7 +53,7 @@ export const pickerAgent = defineAgent<PickerRunArgs, PickerExtras>({
   // Discovery deliberately has no Musical Leanings. They are applied exactly
   // once by the constrained final selector after this tool loop has surfaced
   // its real candidate set.
-  buildSystem: ({ showAt, scope, editorial }) => pickSystem(showAt ?? null, !!scope?.playlistTracks?.length, false, { host: null, guest: null, promptValue: null })
+  buildSystem: ({ showAt, scope, editorial, noteLanguage }) => pickSystem(showAt ?? null, !!scope?.playlistTracks?.length, false, { host: null, guest: null, promptValue: null }, null, noteLanguage)
     + (scope.episodeSource ? '\nLead with episodeArtistTracks; choose only the prepared artist catalogue.' : '')
     + (editorial ?? ''),
   buildTools: ({ scope }) => {

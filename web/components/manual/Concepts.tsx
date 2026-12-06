@@ -37,7 +37,7 @@ const DAYPARTS: { period: string; hours: string }[] = [
 export default function Concepts() {
   return (
     <ManualPage
-      eyebrow="MANUAL · 15"
+      eyebrow="MANUAL · 16"
       title="Concepts, explained."
       intro="Seven things that get asked over and over — not because they're broken, but because the name doesn't tell you what's underneath. What each one is, what changes when you move it, and where the control lives."
       current="/manual/concepts"
@@ -223,6 +223,14 @@ export default function Concepts() {
           source while leaving the DJ free to reach outside for a better fit. Anchored
           with <strong>strict</strong>{' '}on makes them the show&rsquo;s entire universe, and
           everything off-playlist is dropped before the DJ ever sees it.
+        </p>
+        <p>
+          A show can also <strong>close listener requests</strong>{' '}while it is on air
+          (the show editor&rsquo;s <em>Close listener requests</em>), for a live set or an
+          album played start to finish. Every player says so before anyone types, and a
+          request sent anyway is turned away with the same line. A listener request taken
+          before the show starts that would air inside it is dropped before it reaches the
+          mixer, and the booth log says so. What you queue yourself still plays.
         </p>
         <p className="text-muted">
           If a show pins playlists that no longer resolve &mdash; deleted and recreated in

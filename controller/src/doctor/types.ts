@@ -30,6 +30,9 @@ export interface Finding {
   detail?: string;
   hint?: string;
   fix?: FixAction;
+  /** True when the operator explicitly dismissed this warning (#2406). Only
+   *  set on `warn` findings; excluded from active warning counts and badges. */
+  dismissed?: boolean;
 }
 
 export interface DoctorSection {

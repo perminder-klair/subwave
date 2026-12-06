@@ -6,6 +6,7 @@ import { detectCompose, isProdEnv } from '../compose.ts';
 import { composeDown } from '../docker.ts';
 import { exitIfCancelled, ok, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { stopWebDev } from '../web-dev.ts';
+import { pauseTunnel } from '../tunnel.ts';
 
 export async function runStopCommand(): Promise<void> {
   const current = detectCompose();
@@ -36,6 +37,10 @@ export async function runStopCommand(): Promise<void> {
     err(`docker compose exited ${code}`);
   } else {
     ok('stack stopped.');
+    // A public address in front of a stopped stack only serves 502s.
+    const tunnel = pauseTunnel();
+    if (tunnel === 'removed') ok('quick tunnel closed.');
+    else if (tunnel === 'stopped') ok('tunnel paused — `subwave start` brings it back.');
   }
 
   // The dev web server lives outside docker, so composeDown missed it. In prod

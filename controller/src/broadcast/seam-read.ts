@@ -1,0 +1,183 @@
+// The admin seam read (GET /dj/seam): what the controller armed for each seam,
+// the shape defined once in schemas/transitions.ts (`seamReadSchema`).
+//
+// A console reads it once a second while a seam is near, so it answers from the
+// queue's memory: the items' own stamped flags, the label the queue already
+// keeps for the seam on air, the queue's own running-order clock, and the four
+// marker files the mixer writes (each a few dozen bytes). It never searches the
+// library and never asks the mixer over telnet.
+//
+// Every label comes from the queue's own precedence (queue/pure.ts
+// nextTransitionLabel, and seamRecordAtPlay for the seam on air) and every drop
+// label from MIX_DROP_REASON_LABELS; this module only projects. A field the
+// controller has not stamped is absent, never zeroed.
+
+import { readFileSync } from 'node:fs';
+import { config } from '../config.js';
+import { MIX_DROP_REASON_LABELS, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
+import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
+import { nextTransitionLabel } from './queue/pure.js';
+import { parseVoiceMarker } from './queue/voice-marker.js';
+import type { QueueItem } from './queue/types.js';
+
+export interface SeamReadInput {
+  nowMs: number;
+  current: QueueItem | null;
+  /** effectiveStartedAtMs(current): the on-air start past any idle pause. */
+  currentStartedAtMs: number | null;
+  /** The label recorded for the seam into `current` when it started, or
+   *  undefined when the queue has none (a restart since it started). */
+  currentSeamLabel: string | null | undefined;
+  upcoming: QueueItem[];
+  /** queue.upcomingTiming(), index-aligned with `upcoming`. */
+  timing: { durationSec: number | null; airsInSec: number | null }[];
+  currentDurationSec: number | null;
+  crossfadeSec: number | null;
+  enabledEffects: readonly TransitionEffect[];
+  markers: SeamMarkers;
+  /** Fade out now (S7): the length a fade would run on this station. */
+  fadeOutSec?: number;
+  /** The fade running now (queue.fadeOnAir), or null. */
+  fade?: FadeState | null;
+}
+
+const num = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+const yes = (v: unknown): true | undefined => (v === true ? true : undefined);
+const tenth = (v: number | null | undefined) => (v == null ? undefined : Math.round(v * 10) / 10);
+
+function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem, 'seamIn'> {
+  const t = item.track;
+  const sent = item.sent === true;
+  const ask = t.transitionAsk;
+  return {
+    id: t.id ?? null,
+    title: t.title ?? null,
+    artist: t.artist ?? null,
+    bpm: num(t.bpm),
+    musicalKey: str(t.musicalKey),
+    gainDb: num(t.gainDb),
+    durationSec: tenth(durationSec),
+    sent,
+    armed: sent
+      ? Object.fromEntries(TRANSITION_EFFECTS.map(k => [k, t[k] === true])) as Record<TransitionEffect, boolean>
+      : null,
+    washoutAuto: yes(t.washoutAuto),
+    washoutDelaySec: num(t.washoutDelay),
+    chopPeriodSec: num(t.chopPeriod),
+    loopBarSec: num(t.loopBar),
+    crossSec: num(t.crossSec),
+    showFade: yes(t.showFade),
+    stemSeam: yes(item.stemSeam),
+    stemBlend: item.stemBlend ? true : undefined,
+    transitionAsk: ask,
+    // applyMixTransition records an ask only on an AI pick (aiPicked).
+    askedBy: ask && item.aiPicked ? 'dj' : undefined,
+    mixDrops: (t.mixDrops ?? []).map(d => ({
+      effect: d.effect,
+      reason: d.reason,
+      label: MIX_DROP_REASON_LABELS[d.reason] ?? d.reason,
+      ...(d.auto ? { auto: true as const } : {}),
+    })),
+    bedded: yes(item.bedded),
+    bedEntrySec: num(item.bedEntrySec),
+    bedDelaySec: num(item.bedDelaySec),
+    pauseDelaySec: num(item.pauseDelaySec),
+    cueInSec: num(item.cueInSec),
+    cueOutSec: num(item.cueOutSec),
+  };
+}
+
+export function buildSeamRead(input: SeamReadInput): SeamRead {
+  const { current, upcoming, timing, nowMs } = input;
+  const enabled = new Set(input.enabledEffects);
+  return {
+    asOf: nowMs,
+    airsAtIs: 'fade-start',
+    crossfadeSec: input.crossfadeSec ?? undefined,
+    switchedOff: TRANSITION_EFFECTS.filter(k => !enabled.has(k)),
+    current: current
+      ? {
+          ...projectItem(current, input.currentDurationSec),
+          startedAt: input.currentStartedAtMs ?? undefined,
+          seamIn: { label: input.currentSeamLabel ?? null, source: 'recorded' },
+        }
+      : null,
+    upcoming: upcoming.map((item, n) => {
+      const prev = n === 0 ? current : upcoming[n - 1];
+      const airsInSec = timing[n]?.airsInSec;
+      return {
+        ...projectItem(item, timing[n]?.durationSec ?? null),
+        airsAt: airsInSec == null ? undefined : Math.round(nowMs + airsInSec * 1000),
+        seamIn: { label: nextTransitionLabel(prev, item), source: 'armed' },
+      };
+    }),
+    markers: input.markers,
+    ...(input.fadeOutSec != null ? { fadeOut: { durationSec: input.fadeOutSec } } : {}),
+    ...(input.fade ? { fade: { ...input.fade } } : {}),
+  };
+}
+
+// ----------------------------------------------------------------- markers
+
+// Liquidsoap's time() is unix SECONDS (float), like every marker in state/.
+const stampMs = (v: unknown): number | undefined => {
+  const sec = Number(v);
+  return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : undefined;
+};
+const basename = (v: unknown) => str(v)?.split('/').pop() || undefined;
+
+function readJson(file: string): Record<string, unknown> | null {
+  try {
+    const m = JSON.parse(readFileSync(file, 'utf8'));
+    return m && typeof m === 'object' ? m : null;
+  } catch {
+    return null; // absent (nothing of this kind has aired) or half-written
+  }
+}
+
+// The latest start of each marker the mixer writes. A file that is absent,
+// unreadable or carries no usable stamp leaves its kind absent.
+export function readSeamMarkers(): SeamMarkers {
+  const out: SeamMarkers = {};
+
+  const j = readJson(config.liquidsoap.jinglePlayingFile);
+  const jAt = stampMs(j?.startedAt);
+  if (j && jAt) {
+    const dur = num(j.durationSec);
+    const queued = num(j.queuedSec);
+    out.jingle = {
+      startedAt: jAt,
+      filename: basename(j.filename),
+      // 0 is the mixer's "unmeasured" (radio.liq jingle_duration).
+      durationSec: dur && dur > 0 ? dur : undefined,
+      queuedSec: queued && queued > 0 ? queued : undefined,
+      placement: j.placement === 'over' ? 'over' : 'between',
+    };
+  }
+
+  const b = readJson(config.liquidsoap.bedPlayingFile);
+  const bAt = stampMs(b?.startedAt);
+  if (b && bAt) out.bed = { startedAt: bAt, filename: basename(b.filename) };
+
+  try {
+    const v = parseVoiceMarker(readFileSync(config.liquidsoap.voicePlayingFile, 'utf8'));
+    if (v) {
+      out.voice = {
+        startedAt: v.airedAt,
+        voiceId: v.voiceId,
+        channel: v.channel ?? undefined,
+        filename: basename(v.filename),
+      };
+    }
+  } catch {
+    // no voice has aired, or a mixer that writes no voice marker
+  }
+
+  const p = readJson(config.liquidsoap.pauseTalkPlayingFile);
+  const pAt = stampMs(p?.startedAt);
+  if (p && pAt) out.pauseTalk = { startedAt: pAt, pauseId: str(p.pauseId), filename: basename(p.filename) };
+
+  return out;
+}

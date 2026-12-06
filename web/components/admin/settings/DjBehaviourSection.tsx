@@ -13,6 +13,7 @@ import {
 } from './shared';
 import { sectionById } from './registry';
 import {
+  AUTO_RETURN_MINUTES_BOUNDS,
   DJ_RECAP_CHARS_BOUNDS,
   DJ_RECAP_LIMIT_BOUNDS,
   DJ_RECAP_MINUTES_BOUNDS,
@@ -56,6 +57,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
   const segmentRuntimeAria = fieldAria('dj-segment-runtime', undefined, { hasDescription: true });
   const linkStyleAria = fieldAria('dj-link-release-year', undefined, { hasDescription: true });
   const pauseTalkAria = settingsFieldAria('pause-talk-min-seconds', fieldErrors.pauseTalkMinSeconds);
+  const autoReturnAria = settingsFieldAria('auto-return-minutes', fieldErrors['autoReturn.minutes']);
   const recapLimitAria = settingsFieldAria('dj-recap-limit', fieldErrors['djBehaviour.recapLimit']);
   const recapMinutesAria = settingsFieldAria('dj-recap-minutes', fieldErrors['djBehaviour.recapMinutes']);
   const recapCharsAria = settingsFieldAria('dj-recap-chars', fieldErrors['djBehaviour.recapChars']);
@@ -66,6 +68,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
     await saveSettings({
       djTalkOnlyBetweenTracks: form.djTalkOnlyBetweenTracks,
       pauseTalkMinSeconds: Number(form.pauseTalkMinSeconds),
+      autoReturn: { minutes: Number(form.autoReturn.minutes) },
       djBehaviour: {
         ...form.djBehaviour,
         recapLimit: Number(form.djBehaviour.recapLimit),
@@ -199,7 +202,28 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
         {form.djBehaviour.extendedSleeveNotes&&<Link href="/admin/notes?tab=config" className="mt-3 inline-block text-[13px] text-primary hover:underline">Open Sleeve Notes Settings →</Link>}
       </Card>
 
-      <Advanced note="the pause-and-talk threshold, prompt memory and banter ducking">
+      <Advanced note="back to Auto, the pause-and-talk threshold, prompt memory, banter ducking and what's coming">
+        <Card title="Back to Auto" sub={`after ${form.autoReturn.minutes} min with nothing of yours queued or playing`}>
+          <div className="field" data-invalid={autoReturnAria.invalid || undefined}>
+            <Label {...autoReturnAria.labelProps}>Minutes before the station goes back to Auto</Label>
+            <Input
+              {...autoReturnAria.controlProps}
+              type="number" min={AUTO_RETURN_MINUTES_BOUNDS.min} max={AUTO_RETURN_MINUTES_BOUNDS.max} step="1"
+              value={form.autoReturn.minutes}
+              onChange={e => setForm(f => ({ ...f, autoReturn: { minutes: e.target.value } }))}
+              className="max-w-[200px]"
+            />
+            <div className="field-hint">
+              In Manual (and Assist, which runs as Manual for now), the clock starts when your last
+              track ends and the fallback playlist takes over: a track of yours queued or still playing
+              holds it, however long. Every on-air press starts it again. When it runs out the station
+              switches itself back to Auto and the DJ picks again. It can't be turned off.{' '}
+              {AUTO_RETURN_MINUTES_BOUNDS.min}&ndash;{AUTO_RETURN_MINUTES_BOUNDS.max}.
+            </div>
+            <SettingsFieldError path="autoReturn.minutes" errors={fieldErrors} {...autoReturnAria.errorProps} />
+          </div>
+        </Card>
+
         <Card title="Pause-and-talk" sub="the length that earns a real pause">
           <div className="field" data-invalid={pauseTalkAria.invalid || undefined}>
             <Label {...pauseTalkAria.labelProps}>Minimum segment length (seconds)</Label>

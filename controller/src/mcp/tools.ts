@@ -10,7 +10,7 @@ import { z } from "zod";
 import { SubwaveError, type RequestStatus, type SubwaveClient } from "./client.js";
 // Zod-only module, so it resolves in the standalone stdio server's build too.
 import { REQUEST_NAME_MAX, REQUEST_TEXT_MAX } from "../schemas/request.js";
-import { skipBodyShape } from "../schemas/dj.js";
+import { DJ_SEGMENT_TYPES, skipBodyShape } from "../schemas/dj.js";
 
 /** Render any value as a text content block. */
 function text(value: unknown): { type: "text"; text: string } {
@@ -622,15 +622,7 @@ export function registerSubwaveTools(
         "segment (weather, news, …), use subwave_run_skill.",
       inputSchema: {
         type: z
-          .enum([
-            "station-id",
-            "hourly",
-            "link",
-            "banter",
-            "programme-intro",
-            "programme-feature",
-            "programme-outro",
-          ])
+          .enum(DJ_SEGMENT_TYPES)
           .describe("Which scripted segment to fire."),
       },
       outputSchema: output({ ok: z.boolean(), type: z.string(), spoken: z.string() }),

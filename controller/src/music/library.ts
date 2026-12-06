@@ -3,6 +3,13 @@
 
 import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
+import { rejectHeld } from './held-rows.js';
+
+// What a library read may offer a pick: not blocked, and served by the music
+// source now (a row a walk kept but did not see is held, held-rows.ts).
+function servable<T>(rows: T[]): T[] {
+  return rejectHeld(blocklist.rejectBlocked(rows) as Array<T & { id?: unknown }>);
+}
 import * as sceneVocab from './scene-vocab.js';
 import { resolveEmbeddingDim } from './embeddings.js';
 import { openingKeyFrom, endingKeyFrom } from './mix.js';
@@ -97,6 +104,7 @@ export function get(songId: string): any {
     // show-filter.trackAllTags (blocklist `tag` rules) resolves these through
     // this projection for Subsonic-sourced rows.
     lastfmTags: t.lastfmTags,
+    discogsTags: t.discogsTags,
     energy: t.energy,
     // music/explicit-policy's fallback for a candidate that carries no tag field.
     explicitStatus: t.explicitStatus,
@@ -197,6 +205,13 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
   };
 }
 
+// The records for a page of ids, in the order asked, less what a pick may not
+// be offered (servable): the Library's Mixes list suggests what to air next,
+// so the never-play list and a walk's hold bind it as they bind a pick.
+export function servableByIds(ids: readonly string[]): db.TrackRecord[] {
+  return loaded ? servable(db.getTracksByIds(ids)) : [];
+}
+
 // Back-compat shim collapsing the DB's split write surfaces (metadata + tags).
 export function set(songId: string, data: any) {
   db.upsertTrackMeta(songId, {
@@ -234,11 +249,12 @@ export function countTagged(): number {
 }
 
 export function candidateFilterTracks() {
-  return loaded ? db.candidateFilterTracks() : [];
+  return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
 export async function* candidateFilterTrackBatches() {
-  if (loaded) yield* db.candidateFilterTrackBatches();
+  if (!loaded) return;
+  for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
 }
 
 // One library row in the same slim shape every pool source hands back, so
@@ -318,7 +334,7 @@ const MOOD_MIN_EXACT = 12;
 export function songsByMood(mood: string | null | undefined): any[] {
   if (!mood || !loaded) return [];
   // Count only airable tracks before deciding whether to widen the mood.
-  const exact = blocklist.rejectBlocked(db.songsByMood(mood));
+  const exact = servable(db.songsByMood(mood));
   if (exact.length >= MOOD_MIN_EXACT) return exact;
 
   const seen = new Set(exact.map(s => s.id));
@@ -328,7 +344,7 @@ export function songsByMood(mood: string | null | undefined): any[] {
   // read an inherited member here and throw on iteration.
   const neighbours = Object.hasOwn(MOOD_NEIGHBOURS, mood) ? MOOD_NEIGHBOURS[mood] : [];
   for (const neighbour of neighbours) {
-    for (const row of blocklist.rejectBlocked(db.songsByMood(neighbour))) {
+    for (const row of servable(db.songsByMood(neighbour))) {
       if (seen.has(row.id)) continue;
       widened.push(row);
       seen.add(row.id);
@@ -411,7 +427,7 @@ export function isBlockedId(id: string): boolean {
 export function songsByEnergy(energy: string | null | undefined): any[] {
   if (!energy || !loaded) return [];
   if (energy !== 'low' && energy !== 'medium' && energy !== 'high') return [];
-  return blocklist.rejectBlocked(db.songsByEnergy(energy).map(slimTrack));
+  return servable(db.songsByEnergy(energy).map(slimTrack));
 }
 
 // KNN over the text embedding space. `seed` is normally a track id, but the
@@ -432,7 +448,7 @@ export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): 
     const t = db.getTrack(hit.id);
     if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
   }
-  return blocklist.rejectBlocked(out);
+  return servable(out);
 }
 
 // Audio KNN over the CLAP vectors — the sonic counterpart to tracksLikeThis,
@@ -452,7 +468,7 @@ export function tracksLikeThisAudio(seed: string, k: number, opts: db.KnnOpts = 
     const t = db.getTrack(hit.id);
     if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
   }
-  return blocklist.rejectBlocked(out);
+  return servable(out);
 }
 
 // The task-prefix mode the text-embedding index was built in — query embeds
@@ -485,7 +501,7 @@ export function tracksByVector(vec: number[] | Float32Array, k: number, opts: db
     const t = db.getTrack(hit.id);
     if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
   }
-  return blocklist.rejectBlocked(out);
+  return servable(out);
 }
 
 // Audio KNN against an externally-computed query vector, for when a sonic
@@ -498,7 +514,7 @@ export function tracksByAudioVector(vec: number[] | Float32Array, k: number, opt
     const t = db.getTrack(hit.id);
     if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
   }
-  return blocklist.rejectBlocked(out);
+  return servable(out);
 }
 
 // Whether the CLAP index covers this track — a cheap existence check (no blob
@@ -621,7 +637,7 @@ export function deepCuts(days: number = DEEP_CUT_DAYS, k = 60): any[] {
   if (!loaded) return [];
   const cutoffIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   try {
-    return blocklist.rejectBlocked(db.deepCutTracks(cutoffIso, k).map(slimTrack));
+    return servable(db.deepCutTracks(cutoffIso, k).map(slimTrack));
   } catch {
     return [];
   }
@@ -754,6 +770,48 @@ export interface FilteredRow {
   loudnessLufs?: number | null;
   paceMean?: number | null;
   instrumental?: boolean | null;
+  // The file's own advisory tag: 'explicit', 'clean', or null for no tag, which
+  // is not "clean" (music/explicit-policy.ts). Always written: a row that
+  // carries the key is judged on it, and this one knows its own column.
+  explicitStatus: db.ExplicitStatus | null;
+}
+
+// One admin Library row from a library record: what Browse lists, and what the
+// album and artist pages list (routes/library/catalogue.ts), so a track reads
+// the same on every tab. It reads only these fields, so a track the mirror has
+// not walked yet (an album page's music-server song) builds the same row.
+export type AdminRowSource = Pick<db.TrackRecord,
+  'id' | 'title' | 'artist' | 'album' | 'year' | 'originalYear' | 'originalYearSource'
+  | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'durationSec' | 'moods'
+  | 'energy' | 'source' | 'taggedAt' | 'bpm' | 'musicalKey' | 'loudnessLufs' | 'pace'
+  | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'
+  | 'explicitStatus'>;
+
+export function adminRow(r: AdminRowSource): FilteredRow {
+  return {
+    id: r.id,
+    title: r.title,
+    artist: r.artist,
+    album: r.album,
+    year: r.year,
+    originalYear: r.originalYear,
+    originalYearSource: r.originalYearSource,
+    isCompilation: r.isCompilation,
+    eraUntrusted: r.eraUntrusted,
+    genres: r.genres,
+    genre: r.genre,
+    duration: r.durationSec,
+    moods: r.moods,
+    energy: r.energy,
+    source: r.source,
+    taggedAt: r.taggedAt,
+    bpm: r.bpm,
+    musicalKey: r.musicalKey,
+    loudnessLufs: r.loudnessLufs,
+    paceMean: paceMeanOf(r.pace),
+    instrumental: isInstrumental(r),
+    explicitStatus: r.explicitStatus ?? null,
+  };
 }
 
 export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRow[]; reindexing?: boolean } {
@@ -763,28 +821,14 @@ export function filter(opts: FilterOpts = {}): { total: number; rows: FilteredRo
     total: res.total,
     // A query search's keys are still being rebuilt (see library-db filter).
     ...(res.reindexing !== undefined && { reindexing: res.reindexing }),
-    rows: res.rows.map(r => ({
-      id: r.id,
-      title: r.title,
-      artist: r.artist,
-      album: r.album,
-      year: r.year,
-      originalYear: r.originalYear,
-      originalYearSource: r.originalYearSource,
-      isCompilation: r.isCompilation,
-      eraUntrusted: r.eraUntrusted,
-      genres: r.genres,
-      genre: r.genre,
-      duration: r.durationSec,
-      moods: r.moods,
-      energy: r.energy,
-      source: r.source,
-      taggedAt: r.taggedAt,
-      bpm: r.bpm,
-      musicalKey: r.musicalKey,
-      loudnessLufs: r.loudnessLufs,
-      paceMean: paceMeanOf(r.pace),
-      instrumental: isInstrumental(r),
-    })),
+    rows: res.rows.map(adminRow),
   };
+}
+
+// Where the tempos fall among the tracks a browse filter names (library-db
+// bpmHistogram), for the range control's histogram. Null before the index is
+// open: no counts is not the same answer as every count at zero.
+export function bpmHistogram(opts: FilterOpts = {}): Record<string, number> | null {
+  if (!loaded) return null;
+  return db.bpmHistogram(opts);
 }

@@ -1,6 +1,6 @@
 {
   "name": "sub-wave-controller",
-  "version": "1.31.0",
+  "version": "1.35.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -57,7 +57,7 @@
     "tsx": "^4.23.15",
     "umap-js": "^1.4.0",
     "yaml": "^2.9.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

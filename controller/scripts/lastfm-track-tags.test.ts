@@ -534,6 +534,127 @@ test('a bad key is an outage, not a library of misses', async () => {
   assert.equal(row('a').lastfmTrackTagsAt, null);
 });
 
+// ---- a key Last.fm refuses ----
+
+// What a key without Pro gets since 1 December 2026, for every method but scrobbling.
+const proRequired: Reply = {
+  status: 403,
+  body: { message: 'Pro Required - The owner of this API key must have an active Pro subscription to call this method', error: 33 },
+};
+
+// The console lines and the panel events a call printed.
+async function captured(run: () => Promise<unknown>) {
+  const lines: string[] = [];
+  const { log, warn } = console;
+  console.log = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  console.warn = (...args: unknown[]) => { lines.push(args.join(' ')); };
+  try {
+    await run();
+  } finally {
+    console.log = log;
+    console.warn = warn;
+  }
+  const events = lines
+    .filter(l => l.startsWith('[event] '))
+    .map(l => JSON.parse(l.slice('[event] '.length)) as { kind: string; text: string });
+  return { lines: lines.filter(l => !l.startsWith('[event] ') && !l.startsWith('[progress] ')), events };
+}
+
+function seedRefusedLibrary(reply: Reply) {
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const artist = `Artist ${i % 4}`;
+    seed(`r${i}`, artist, `Song ${i}`, { tags: ['kept'], vector: true });
+    trackReplies.set(`${artist}|Song ${i}`, reply);
+    artistReplies.set(artist, reply);
+    ids.push(`r${i}`);
+  }
+  return ids;
+}
+
+test('a key Last.fm refuses stops the track pass at its first request, stamps nothing, and says why once', async () => {
+  seedRefusedLibrary(proRequired);
+  const { lines, events } = await captured(() => phaseEnrich([], false));
+  assert.equal(asked.length, 1, `${asked.length} requests with a refused key`);
+  assert.equal(db.idsNeedingLastfmTrackTags().length, 12, 'nothing is stamped');
+  for (let i = 0; i < 12; i++) assert.deepEqual(row(`r${i}`).lastfmTags, ['kept']);
+  assert.deepEqual(db.textVectorDirtyIds(), []);
+  const refused = lines.filter(l => l.includes('Last.fm refused the API key'));
+  assert.deepEqual(refused, [
+    '[tag] Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s '
+      + 'account for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or turn Last.fm tags '
+      + 'off in Settings → Library tagger.',
+  ]);
+  assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), [], 'no line per lookup');
+  assert.equal(events.filter(e => e.kind === 'warning' && e.text.startsWith('Last.fm refused the API key')).length, 1);
+  assert.deepEqual(events.filter(e => e.text.startsWith('Last.fm track tags')), [], 'no tally of a pass that never ran');
+  const summary = events.find(e => e.text.startsWith('Metadata fetched'));
+  assert.equal(summary?.kind, 'warning', 'the step ends on a warning');
+  assert.match(summary!.text, /\(Last\.fm tags skipped, /);
+});
+
+test('a key Last.fm refuses stops the artist lookups too, across the whole pool', async () => {
+  await setTrackTags(false);
+  const ids = seedRefusedLibrary({ status: 403, body: { error: 10, message: 'Invalid API key' } });
+  // Re-enriched, so every row asks for its artist again.
+  const { lines, events } = await captured(() => phaseEnrich(ids, true));
+  assert.equal(asked.length, 1, `${asked.length} requests with a refused key`);
+  assert.equal(artistAsks().length, 1);
+  for (const id of ids) {
+    assert.deepEqual(row(id).lastfmTags, ['kept']);
+    assert.equal(row(id).lastfmTrackTagsAt, null);
+  }
+  assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
+  const refused = events.filter(e => e.text.startsWith('Last.fm refused the API key'));
+  assert.equal(refused.length, 1);
+  assert.equal(refused[0].kind, 'warning');
+  assert.match(refused[0].text, /does not recognise it as a valid API key\. Tags skipped; check the API key in Settings/);
+});
+
+test('a refused key is only a refusal from the first reply on: an answered key asks as before', async () => {
+  const gate = lastfm.createLastfmKeyGate();
+  assert.equal(await gate.admit(), true);
+  let second = false;
+  const waiting = gate.admit().then((ok) => { second = ok; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(second, false, 'held behind the first request');
+  gate.settle(null);
+  await waiting;
+  assert.equal(second, true);
+  assert.equal(await gate.admit(), true, 'open for the rest of the pass');
+  gate.settle('suspended');
+  assert.equal(await gate.admit(), false, 'a later refusal still closes it');
+  assert.equal(gate.refusal, 'suspended');
+});
+
+test('an outage on the first request does not hold the pool back to one', async () => {
+  const gate = lastfm.createLastfmKeyGate();
+  artistReplies.set('A', { status: 503, raw: 'down' });
+  assert.deepEqual(await lastfm.getArtistTopTags('A', { gate }), []);
+  assert.equal(gate.refusal, null);
+  const both = await Promise.all([gate.admit(), gate.admit()]);
+  assert.deepEqual(both, [true, true]);
+});
+
+// The first admitted request holds every other lookup in the pass until it
+// settles, so a throw between admit and the reply must still settle the gate.
+test('a first request that throws before it is sent still lets the waiting lookups go', async () => {
+  artistReplies.set('B', tagReply('Rock'));
+  const within = <T>(p: Promise<T>) => Promise.race([
+    p,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('a waiting lookup hung')), 2000).unref()),
+  ]);
+
+  // Building the request throws: the artist name cannot be made a string.
+  const gate = lastfm.createLastfmKeyGate();
+  const unbuildable = { trim: () => 'Poison', toString: () => { throw new Error('unbuildable'); } } as unknown as string;
+  const first = lastfm.getArtistTopTags(unbuildable, { gate });
+  const waiting = lastfm.getArtistTopTags('B', { gate });
+  await assert.rejects(first, /unbuildable/);
+  assert.deepEqual(await within(waiting), ['rock']);
+  assert.equal(gate.refusal, null);
+});
+
 // A pass ends after six failures in a row, and a failed row stays owed for good.
 // In a fixed order, rows that always fail would end every pass at the same place.
 test('rows Last.fm always refuses cannot keep a pass from the rest of the library', async () => {
@@ -827,6 +948,23 @@ test('retag during a Last.fm failure keeps the list and stays owed', async () =>
   assert.deepEqual(row('a').lastfmTags, ['rock', 'indie']);
   assert.equal(row('a').lastfmTrackTagsAt, null);
   assert.match(embedded.at(-1)!, /Last\.fm: rock, indie/);
+});
+
+test('retag with a key Last.fm refuses sends one request, keeps the list, stamps nothing and says why', async () => {
+  await retagReady();
+  seed('a', 'Act', 'Song', { tags: ['rock', 'indie'] });
+  trackReplies.set('Act|Song', proRequired);
+  artistReplies.set('Act', proRequired);
+  const { lines } = await captured(() => retag('a', 'Act', 'Song'));
+  assert.deepEqual(methods(), ['track.getTopTags']);
+  assert.deepEqual(row('a').lastfmTags, ['rock', 'indie']);
+  assert.equal(row('a').lastfmTrackTagsAt, null);
+  assert.deepEqual(lines.filter(l => l.includes('Last.fm refused')), [
+    '[warn] /library/retag a: Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on '
+      + 'the key owner’s account for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or '
+      + 'turn Last.fm tags off in Settings → Library tagger.',
+  ]);
+  assert.deepEqual(lines.filter(l => l.startsWith('[lastfm]')), []);
 });
 
 test('retag with the setting off is one artist call and no stamp, as it always was', async () => {

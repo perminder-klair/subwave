@@ -13,10 +13,13 @@ import { echoesRecentRequest } from '../../util/request-guard.js';
 import { speechPaceScale } from '../../audio/tts.js';
 import { normalizeForDisplay, normalizeForSpeech, spokenWordScale, stripSpeakerLabel } from '../../audio/speech-text.js';
 import { logEvent } from '../../observability/events.js';
+import { writerSources } from '../../util/script-leak-sources.js';
 import { standInToken } from '../stand-in-policy.js';
 import { introMsOf } from './runs.js';
 import { releaseExtendedSleeveNoteReservation } from '../../sleeve-notes/link-selection.js';
 import { VOCAL_RUNWAY_FLOOR_MS } from '../vocal-runway.js';
+import { previewedShowHandover } from '../../context.js';
+import type { PromptHandover } from '../host-name-guard.js';
 
 export interface GeneratedHostLink {
   link: string | null;
@@ -128,7 +131,13 @@ export function trimLinkToIntro(
   text: string | null | undefined,
   song: any,
   persona: Persona | null = null,
-  queue: { log?: (kind: string, message: string) => void } | null = null,
+  queue: {
+    log?: (kind: string, message: string) => void;
+    withoutScriptLeak?: (text: string, kind: string, opts: { persona?: Persona | null; names?: readonly unknown[] }) => string;
+    withoutWrongHost?: (text: string, kind: string, opts: { persona?: Persona | null; names?: readonly unknown[]; handover?: PromptHandover }) => string;
+  } | null = null,
+  // The nod the link's prompt carried (host-name-guard.ts); undefined reads the live one.
+  handover: PromptHandover | undefined = undefined,
 ): string | null {
   const raw = (text || '').trim();
   if (!raw) return null;
@@ -144,7 +153,21 @@ export function trimLinkToIntro(
     logEvent('speech.standInDropped', { kind: 'link', token });
     return null;
   }
-  const display = normalizeForDisplay(clean);
+  let display = normalizeForDisplay(clean);
+  // A word from another writing system goes here too, before the budget and
+  // before the caller records the line as the pick's `say` (queue.speakable
+  // is the rule's gate; the free-text writer has had its one retry).
+  // A line carrying only look-alike letters comes back mended.
+  if (display && queue?.withoutScriptLeak) {
+    display = queue.withoutScriptLeak(display, 'link', { persona: speaker, names: [song?.title, song?.artist, song?.album, ...writerSources(raw)] });
+    if (!display) return null;
+  }
+  // So does a line naming another station presenter who is not on the air
+  // (queue.withoutWrongHost, util/host-name-policy.ts).
+  if (display && queue?.withoutWrongHost) {
+    display = queue.withoutWrongHost(display, 'link', { persona: speaker, names: [song?.title, song?.artist, song?.album], handover });
+    if (!display) return null;
+  }
   // Non-DJ personas skip the budget but not the cleanup.
   if (!speaker?.djMode) return display || null;
   // A DURATION budget, so it is counted on the words the engine will read.
@@ -164,15 +187,20 @@ export function trimLinkToIntro(
 // was written to speak, present only when a clock was offered; the queue drops
 // the line if the real seam drifts too far from it (#1314).
 //
-// Returns the queue position, or -1 when push() dropped the pick (dedup or
-// blocklist). On -1 neither the ai-pick log nor the durable picks-log record is
+// A pick the AI chose by itself is withdrawn here if the station left Auto
+// while it was being chosen (queue.stationHoldsPicks): this is the last moment
+// before the queue, and every pick path funnels through it. `byOperator` marks
+// a pick an operator asked for (a steer's opening tracks), which no mode holds.
+//
+// Returns the queue position, or -1 when the pick was withdrawn or push()
+// dropped it (dedup or blocklist). On -1 neither the ai-pick log nor the durable picks-log record is
 // written, and callers fall through (agent → pool → auto.m3u).
 export async function enqueuePick(
   queue, song, reason, source,
   link: string | null = null,
   linkPrev: any = null,
   { sweep = false, washout = false, blend = false, dissolve = false, chop = false, loop = false }: { sweep?: boolean; washout?: boolean; blend?: boolean; dissolve?: boolean; chop?: boolean; loop?: boolean } = {},
-  { linkClockAt = null, introPersona = null, hostSpeech = null, sleeveClaimUseId = null, showAt = null, steerKey = null, introByOperator = false }: {
+  { linkClockAt = null, introPersona = null, hostSpeech = null, sleeveClaimUseId = null, showAt = null, steerKey = null, introByOperator = false, byOperator = false }: {
     linkClockAt?: Date | null;
     introPersona?: Persona | null;
     hostSpeech?: HostSpeechStamp | null;
@@ -180,8 +208,13 @@ export async function enqueuePick(
     showAt?: Date | null;
     steerKey?: string | null;
     introByOperator?: boolean;
+    byOperator?: boolean;
   } = {},
 ): Promise<number> {
+  if (!byOperator && queue.stationHoldsPicks?.()) {
+    queue.log('picker', `${song.title} — ${song.artist} not queued: the station left Auto while it was being picked`);
+    return -1;
+  }
   // Single chokepoint for the intro budget: every pick path funnels its link
   // through here, so a new caller can't skip it. Near-idempotent for callers
   // that already trimmed — this pass recomputes spokenWordScale on the kept
@@ -189,7 +222,7 @@ export async function enqueuePick(
   // the session turn may carry the marginally longer reading.
   const introLink = hostSpeech && !session.isHostSpeechCurrent(hostSpeech)
     ? null
-    : dropEchoedLink(trimLinkToIntro(link, song, introPersona, queue), queue);
+    : dropEchoedLink(trimLinkToIntro(link, song, introPersona, queue, showAt ? previewedShowHandover(showAt) : undefined), queue);
   if (!introLink && sleeveClaimUseId) {
     try { releaseExtendedSleeveNoteReservation(sleeveClaimUseId); } catch {}
   }

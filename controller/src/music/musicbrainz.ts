@@ -6,26 +6,41 @@
 // first and needs no fuzzy matching.
 //
 // API etiquette (https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting):
-// keyless, but strictly 1 req/s per client with a descriptive User-Agent, so
-// every call funnels through the module-level throttle chain below. A lookup
+// keyless, but musicbrainz.org allows 1 req/s per client with a descriptive
+// User-Agent, so every call funnels through the module-level throttle chain
+// below (one request at a time, spaced only for musicbrainz.org). A lookup
 // answers found / not-found / error (music/original-year-policy.ts): only a
 // real answer is stamped on the track, so a timeout or an HTTP error is retried
 // later instead of becoming a permanent miss.
+//
+// MUSICBRAINZ_URL points at a MusicBrainz mirror. The 1 req/s limit is
+// MetaBrainz's policy for its own servers, so only a musicbrainz.org host keeps
+// the gap.
 
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
+import { envUrl } from '../util/env.js';
 import { retryWaitMs, yearErrorReason, type OriginalYearOutcome } from './original-year-policy.js';
 
-const MB_API = 'https://musicbrainz.org/ws/2';
+const MB_ROOT = envUrl('MUSICBRAINZ_URL', 'https://musicbrainz.org').replace(/\/+$/, '');
+const MB_API = `${MB_ROOT}/ws/2`;
 // MB asks for app + contact in the UA; version stays coarse so it can't drift
 // from package.json.
 const USER_AGENT = 'subwave/1.0 ( https://github.com/perminder-klair/subwave )';
 const TIMEOUT_MS = 8000;
-const MIN_GAP_MS = 1100; // 1 req/s with a safety margin
+const METABRAINZ_GAP_MS = 1100; // 1 req/s with a safety margin
 const MIN_SCORE = 90;    // Lucene match score floor for search candidates
 const MIN_YEAR = 1900;   // sanity window for a "real" recording year
 
+export function requestGapMs(root: string): number {
+  const host = new URL(root).hostname.replace(/\.$/, '');
+  return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org') ? METABRAINZ_GAP_MS : 0;
+}
+
+export const MIN_GAP_MS = requestGapMs(MB_ROOT);
+
 // Serialise every MB request on one promise chain, spacing request STARTS by
-// MIN_GAP_MS, so a concurrent enrichment pool still emits <=1 req/s.
+// MIN_GAP_MS, so a concurrent enrichment pool still emits <=1 req/s to
+// musicbrainz.org. A mirror's gap is 0: one request at a time, unspaced.
 let gate: Promise<void> = Promise.resolve();
 let lastStart = 0;
 
@@ -229,7 +244,8 @@ async function searchRecordings(query: string): Promise<MbRecording[]> {
   let res = await get();
   // A busy MusicBrainz answers 503: asked once more after its Retry-After,
   // still inside the caller's throttle slot. The retry is a request too, so
-  // the throttle's clock moves to it and the next request keeps the 1 req/s gap.
+  // the throttle's clock moves to it and the next request keeps the gap (1 req/s
+  // on musicbrainz.org, none on a mirror).
   const wait = retryWaitMs(res.status, res.headers.get('retry-after'));
   if (wait != null) {
     await new Promise((r) => setTimeout(r, wait));
