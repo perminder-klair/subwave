@@ -51,6 +51,7 @@
 //     station mode); a public line would publish its change record.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { actorName } from '../access/actor.js';
 import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
 import type { DjSegmentType, SkipRefusalReason } from '../schemas/dj.js';
@@ -152,9 +153,14 @@ export function operatorLineText(press: OperatorPress): string {
  *  must not turn the operator's success into an error. A skip is stamped at
  *  the moment it is written; any other press only with the `airedAt` it is
  *  handed (a spoken press's measured stamp), never an invented one. */
-export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt?: number | null } = {}): void {
+export function recordOperatorPress(press: OperatorPress & { by?: string }, { airedAt }: { airedAt?: number | null } = {}): void {
   try {
     const meta: Record<string, unknown> = { ...VERBATIM_META, action: press.action };
+    // Who sent it: an operator token's name (S6), for the admin booth log. Off
+    // the public turn allowlist (util/public-feed.ts), so no public read names
+    // it; the line's own words never do.
+    const by = press.by ?? actorName();
+    if (by) meta.by = by;
     // A skip, and a fade's start, land at the moment they are written: the
     // mixer acts at the live edge.
     const at = press.action === 'skip' || press.action === 'fade' ? Date.now() : airedAt;
@@ -175,7 +181,7 @@ export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt
 
 // A press that puts speech on air is written when that speech airs, so the
 // line sits beside the spoken one and carries its airedAt.
-type SpokenPress = Extract<OperatorPress, { action: 'say' | 'drop' | 'segment' | 'skill' }>;
+type SpokenPress = Extract<OperatorPress, { action: 'say' | 'drop' | 'segment' | 'skill' }> & { by?: string };
 interface PressScope { press: SpokenPress; claimed: boolean; open: boolean }
 const pressScope = new AsyncLocalStorage<PressScope>();
 
@@ -187,7 +193,10 @@ export const OPERATOR_PRESS_META = 'operatorPress';
  *  the press; the scope closes when `fn` settles, so work it left running
  *  (a fire-and-forget drain) never claims it later. */
 export async function withOperatorPress<T>(press: SpokenPress, fn: () => Promise<T>): Promise<T> {
-  const scope: PressScope = { press, claimed: false, open: true };
+  // Its sender is taken now, inside the request: the line is written when the
+  // speech airs, after the request has gone.
+  const by = press.by ?? actorName();
+  const scope: PressScope = { press: by ? { ...press, by } : press, claimed: false, open: true };
   try {
     return await pressScope.run(scope, fn);
   } finally {

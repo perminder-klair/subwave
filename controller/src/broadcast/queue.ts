@@ -4009,7 +4009,7 @@ class Queue {
         kind: 'dj-speak',
         channel,
         text,
-        meta: { ...VERBATIM_META, [OPERATOR_PRESS_META]: { action: 'drop' } },
+        meta: { ...VERBATIM_META, [OPERATOR_PRESS_META]: { action: 'drop', ...(drop.by ? { by: drop.by } : {}) } },
         persona: null,
       };
       try {

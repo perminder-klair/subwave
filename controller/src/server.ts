@@ -68,6 +68,7 @@ import { router as doctorRoutes } from './routes/doctor.js';
 import { router as connectRoutes } from './routes/connect.js';
 import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
+import { router as accessRoutes } from './routes/access.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
@@ -123,6 +124,7 @@ app.use(startup.middleware);
 // Routes. `requireAdmin` is applied per-route inside the admin modules.
 app.use(publicRoutes);
 app.use(authRoutes);
+app.use(accessRoutes);
 app.use(requestRoutes);
 app.use(settingsRoutes);
 app.use(jingleRoutes);
