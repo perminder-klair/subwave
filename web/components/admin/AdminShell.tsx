@@ -45,8 +45,7 @@ import {
   Activity,
   Music2,
   Cable,
-  Grid3x3,
-} from 'lucide-react';
+  Grid3x3, KeyRound } from 'lucide-react';
 import { useAdminAuth } from '../../lib/adminAuth';
 import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
@@ -220,6 +219,7 @@ const NAV_SECTIONS: NavSection[] = [
           { href: '/admin/connect?tab=endpoints', id: 'connect-endpoints', label: 'API', icon: Braces, tab: 'endpoints' },
           { href: '/admin/connect?tab=mcp', id: 'connect-mcp', label: 'MCP', icon: Boxes, tab: 'mcp' },
           { href: '/admin/connect?tab=webhooks', id: 'connect-webhooks', label: 'Webhooks', icon: Webhook, tab: 'webhooks' },
+          { href: '/admin/connect?tab=access', id: 'connect-access', label: 'Access', icon: KeyRound, tab: 'access' },
         ],
       },
       {

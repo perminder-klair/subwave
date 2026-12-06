@@ -5,6 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
+import { actorName } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
@@ -814,7 +815,8 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
     return res.status(500).json({ error: (err as Error).message });
   }
   if (before) {
-    const placed = await queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec });
+    const by = actorName();
+    const placed = await queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec, ...(by ? { by } : {}) });
     if (!placed.ok) {
       await rm(drop.wavPath, { force: true });
       return res.status(placed.reason === 'mixer-busy' ? 503 : 409).json({ error: DROP_REFUSALS[placed.reason], reason: placed.reason });

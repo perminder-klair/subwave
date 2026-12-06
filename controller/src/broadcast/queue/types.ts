@@ -305,4 +305,6 @@ export interface PlacedDrop {
   id: string;
   wavPath: string;
   durationSec: number;
+  /** The operator token that placed it (S6), for the admin booth log. */
+  by?: string;
 }
