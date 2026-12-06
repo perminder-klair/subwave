@@ -229,6 +229,9 @@ export interface QueueItem {
   // is the moment playback begins at cueInSec.
   cueInSec?: number;
   cueOutSec?: number;
+  // A streamed grid exit reserves the earlier cue until the mixer reports
+  // whether it applied the proposal or used this original cutoff.
+  gridExitBaselineSec?: number;
   // Stem-blend seam (feature: stem-blend transitions). `stemBlend` rides the
   // OUTGOING item: a rendered clip airs after it (written to next.txt right
   // behind its own URI). `stemSeam`/`stemCueInSec` ride the INCOMING item:
@@ -278,6 +281,7 @@ export interface NowPlaying {
   artist?: string | null;
   album?: string | null;
   subsonic_id?: string | null;
+  cueOutSec?: number;
   [k: string]: unknown;
 }
 

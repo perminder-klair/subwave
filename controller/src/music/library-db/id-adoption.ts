@@ -57,7 +57,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   {
     anchor: 'analysis_version',
     cols: ['bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
-      'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'key_ranges_json',
+      'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'grid_provenance_json', 'key_ranges_json',
       'lead_silence_ms', 'analyze_error', 'analyze_failed_at', 'analyze_fail_count',
       // loudness_lufs/peak_db mean whatever loudness_version says, so the
       // stamp and the whole-file figures measured with it travel together.
@@ -252,6 +252,7 @@ export function adoptRotatedIds(
   // not cost a second lookup.
   const moveExternalLyrics = d.prepare('UPDATE OR IGNORE lyrics_external SET track_id = ? WHERE track_id = ?');
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
+  const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -297,6 +298,8 @@ export function adoptRotatedIds(
       dropLyricOffset.run(old);
       moveExternalLyrics.run(neu, old);
       dropExternalLyrics.run(old);
+      // A grid carried with an adopted ID still needs a complete source match.
+      moveBeatGrid.run(neu, old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the

@@ -1,0 +1,174 @@
+// Verify the complete recording before reusing a grid during preparation and
+// before saving new evidence. Playback verifies against the resolved audio.
+import { randomUUID } from 'node:crypto';
+import { logEvent } from '../observability/events.js';
+import * as settings from '../settings.js';
+import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
+import { envStr } from '../util/env.js';
+import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
+import { getDb, getDbNonce, requireDb } from './library-db.js';
+
+type Preparation =
+  | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
+  | { outcome: 'missing' | 'unavailable' | 'conflict' | 'failed'; reason: string };
+
+interface TrackSnapshot {
+  rowId: number;
+  bytes: number | null;
+  path: string | null;
+  revision: string | null;
+  gridJson: string | null;
+}
+
+function snapshot(trackId: string): TrackSnapshot | undefined {
+  return requireDb().prepare(`
+    SELECT t.rowid AS rowId, t.file_size AS bytes, t.file_path AS path,
+           g.revision, g.grid_json AS gridJson
+    FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
+  `).get(trackId) as TrackSnapshot | undefined;
+}
+
+function sameSnapshot(a: TrackSnapshot, b: TrackSnapshot | undefined): boolean {
+  return !!b && a.rowId === b.rowId && a.bytes === b.bytes && a.path === b.path && a.revision === b.revision;
+}
+
+function parseSavedGrid(gridJson: string | null): WholeTrackBeatGrid | null {
+  if (!gridJson) return null;
+  try {
+    const parsed = wholeTrackBeatGridSchema.safeParse(JSON.parse(gridJson));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function wholeBeatGridEnabled(): boolean {
+  return settings.get().audio.wholeTrackBeatGrids
+    ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
+}
+
+function savedGridFor(row: TrackSnapshot | undefined): WholeTrackBeatGrid | null {
+  const grid = parseSavedGrid(row?.gridJson ?? null);
+  return grid && (row?.bytes == null || row.bytes === grid.source.bytes) ? grid : null;
+}
+
+// Candidate only. The mixer compares its raw download to source before use.
+export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTrackBeatGrid | null {
+  if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
+  try {
+    const grid = savedGridFor(snapshot(trackId));
+    return grid?.status === 'ready' ? grid : null;
+  } catch {
+    return null;
+  }
+}
+
+const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
+const sourceChanged: Preparation = { outcome: 'conflict', reason: 'The recording or its library entry changed during preparation. Try again.' };
+let preparing = false;
+const backgroundRetries = new Map<string, { row: TrackSnapshot; dbNonce: string; after: number }>();
+
+// Limit speculative work to ordinary recordings. Explicit preparation still
+// accepts longer tracks. Both paths share the same preparation slot.
+const MAX_BACKGROUND_TRACK_SEC = 15 * 60;
+const MAX_BACKGROUND_TRACK_BYTES = 128 * 1024 * 1024;
+const BACKGROUND_RETRY_MS = 30 * 60_000;
+const MAX_BACKGROUND_RETRIES = 512;
+
+export async function prepareQueuedWholeBeatGrid(
+  tracks: readonly ({ id?: string | null; duration?: number | null } | undefined)[],
+): Promise<void> {
+  if (!wholeBeatGridEnabled() || preparing || !getDb()) return;
+  const dbNonce = getDbNonce();
+  for (const track of tracks) {
+    if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
+    const row = snapshot(track.id);
+    if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
+    const trackId = track.id;
+    const retry = backgroundRetries.get(trackId);
+    if (retry && retry.dbNonce === dbNonce && sameSnapshot(retry.row, row) && Date.now() < retry.after) continue;
+    backgroundRetries.delete(trackId);
+    const startedAt = new Date().toISOString();
+    const started = performance.now();
+    logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
+    let result: Preparation;
+    try {
+      result = await prepareWholeBeatGrid(trackId, settings.get().audio.beatGridPickTimeDevice);
+    } catch {
+      result = { outcome: 'failed', reason: 'Background beat-grid preparation request failed.' };
+    }
+    logEvent('beatGrid.backgroundFinished', {
+      trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
+      outcome: result.outcome,
+      gridStatus: 'grid' in result ? result.grid.status : null,
+      device: 'device' in result ? result.device : null,
+      fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
+      reason: 'reason' in result ? result.reason : null,
+    });
+    if (result.outcome !== 'measured' && result.outcome !== 'reused') {
+      backgroundRetries.set(trackId, { row, dbNonce, after: Date.now() + BACKGROUND_RETRY_MS });
+      if (backgroundRetries.size > MAX_BACKGROUND_RETRIES) {
+        const oldest = backgroundRetries.keys().next().value;
+        if (oldest !== undefined) backgroundRetries.delete(oldest);
+      }
+    }
+    return;
+  }
+}
+
+export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto', refresh = false): Promise<Preparation> {
+  if (!wholeBeatGridEnabled()) {
+    return { outcome: 'unavailable', reason: 'Beat This is off.' };
+  }
+  if (preparing) return { outcome: 'conflict', reason: 'A beat grid is already being prepared.' };
+  const before = snapshot(trackId);
+  if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
+  const dbNonce = getDbNonce();
+  const isCurrent = () => dbNonce === getDbNonce() && sameSnapshot(before, snapshot(trackId));
+  const cached = refresh ? null : savedGridFor(before);
+
+  preparing = true;
+  try {
+    const answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source, device);
+    if (answer?.status === 'unavailable') {
+      return { outcome: 'unavailable', reason: answer.reason ?? 'Beat This is unavailable on the analyzer.' };
+    }
+    if (answer?.status !== 'ok') return { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.' };
+    if (cached && sameSource(cached.source, beatGridSourceSchema.safeParse(answer.data?.beat_grid_source).data)) {
+      return isCurrent() ? { outcome: 'reused', grid: cached } : sourceChanged;
+    }
+
+    const parsed = wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid);
+    if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid whole-track beat grid.' };
+    const grid = parsed.data;
+    if (before.bytes != null && grid.source.bytes !== before.bytes) {
+      return { outcome: 'conflict', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
+    }
+
+    // The downloaded bytes were stable during inference. A second fingerprint
+    // catches a same-sized replacement on the server before the old job saves.
+    const verified = await requestWholeBeatGrid(trackId, 'beat_grid_source');
+    if (verified?.status !== 'ok') return { outcome: 'failed', reason: 'Could not verify the current recording.' };
+    if (!sameSource(grid.source, beatGridSourceSchema.safeParse(verified.data?.beat_grid_source).data)) return sourceChanged;
+
+    const db = requireDb();
+    const gridJson = JSON.stringify(grid);
+    const revision = randomUUID();
+    const savedGrid = db.transaction(() => {
+      if (!isCurrent()) return false;
+      db.prepare(`INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)
+        ON CONFLICT(track_id) DO UPDATE SET revision = excluded.revision, grid_json = excluded.grid_json`)
+        .run(trackId, revision, gridJson);
+      return true;
+    }).immediate();
+    const measuredDevice = answer.data?.beat_grid_device;
+    const fallbackReason = answer.data?.beat_grid_fallback_reason;
+    return savedGrid ? {
+      outcome: 'measured', grid,
+      ...(measuredDevice === 'cpu' || measuredDevice === 'gpu' ? { device: measuredDevice } : {}),
+      ...(typeof fallbackReason === 'string' && fallbackReason ? { fallbackReason } : {}),
+    } : sourceChanged;
+  } finally {
+    preparing = false;
+  }
+}

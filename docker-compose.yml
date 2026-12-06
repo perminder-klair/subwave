@@ -157,6 +157,7 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's `user:`); the controller hands it state/router/config.json and data/.
@@ -427,6 +428,10 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=${ANALYZE_DOWNBEAT_THREADS:-}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
       # as tts-heavy — set once and both sidecars pick it up.
       - HF_TOKEN=${HF_TOKEN:-}

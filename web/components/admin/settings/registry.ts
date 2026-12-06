@@ -205,7 +205,7 @@ export const ADVANCED_CARDS: Partial<Record<SectionId, readonly string[]>> = {
   behaviour: ['pause-and-talk', 'prompt-memory', 'banter', 'extended-sleeve-notes'],
   llm: ['fallback', 'reasoning', 'idle-behaviour', 'daily-token-budget'],
   tts: ['voice-levelling', 'fallback-voice'],
-  library: ['seed-phase', 'propagation', 'enrichment'],
+  library: ['beat-grids', 'seed-phase', 'propagation', 'enrichment'],
   listeners: ['ai-dj-influence'],
   broadcast: [
     'crossfade', 'duck-depth', 'dj-transition-effects', 'max-track-length', 'dead-air-trim',
@@ -322,6 +322,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
 
   // ── library tagger ─────────────────────────────────────────────────────────
   { label: 'Tagger', section: 'library', card: 'Tagger', keywords: 'enabled tagging runs moods genres' },
+  { label: 'Beat grids', section: 'library', card: 'Beat grids', keywords: 'legacy whole track beat this downbeats transition backfill remeasure cpu cuda' },
   { label: 'LLM batch size', section: 'library', card: 'Tagger', keywords: 'batch tracks per call seed' },
   { label: 'Provider', section: 'library', card: 'Embedding server', keywords: `embedding ${EMBEDDING_PROVIDER_IDS.join(' ')} inherit` },
   { label: 'Model', section: 'library', card: 'Embedding server', keywords: 'nomic-embed-text embedding model reindex' },

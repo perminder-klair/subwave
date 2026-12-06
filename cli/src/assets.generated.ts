@@ -166,6 +166,7 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -436,6 +437,10 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
       # as tts-heavy — set once and both sidecars pick it up.
       - HF_TOKEN=\${HF_TOKEN:-}
@@ -601,6 +606,7 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -850,6 +856,10 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -990,6 +1000,7 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -1199,6 +1210,10 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -1735,6 +1750,15 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
+# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! small0 on CPU for the head
+#                         # and tail bar grids and enable explicit whole-track
+#                         # preparation. Included in standard and heavy analyzer
+#                         # and AIO images. Unset keeps the original timing and
+#                         # preserves saved grids. See docs/tts-heavy.md.
+#                         # Opt-in also for licence reasons: code and weights
+#                         # are MIT, but some training audio is copyrighted
+#                         # (CPJKU/beat_this#18, #21); see CREDITS.md
+# ANALYZE_DOWNBEAT_THREADS=2 # onnxruntime threads per analyzer worker
 #
 # Which heavy-TTS engines the tts-heavy sidecar loads. Chatterbox AND PocketTTS
 # are both baked into the image, but each costs RAM + a first-boot weight

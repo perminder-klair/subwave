@@ -11,6 +11,7 @@ import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
+import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
 import * as library from '../music/library.js';
 import * as lyricsSources from '../music/lyrics-sources.js';
 import * as loudness from '../music/loudness.js';
@@ -2127,6 +2128,7 @@ class Queue {
     item.track.crossSec = existing != null ? Math.min(existing, secs) : secs;
     this.log('mix', `pair blend ${item.track.crossSec}s: ${item.track.title} → ${successor.track.title}`
       + (existing != null && existing < secs ? ' (ending canvas kept)' : ''));
+    return { nextIntroMs };
   }
 
   // Walk the upcoming queue and feed unsent items to Liquidsoap one at a time,
@@ -2382,10 +2384,11 @@ class Queue {
         // may have removed the successor, in which case the item just drains
         // with its intrinsic stamps.
         let successor: QueueItem | null = null;
+        let pairTiming: ReturnType<typeof this.applyPairStamps>;
         if (action === 'send-pair') {
           successor = this.upcoming[this.upcoming.indexOf(item) + 1] ?? null;
           if (successor) {
-            this.applyPairStamps(item, successor);
+            pairTiming = this.applyPairStamps(item, successor);
             // Stem-blend seam (feature: stem-blend transitions): with the
             // pair known, try to upgrade this seam to a pre-rendered blend.
             // Cache-hit-only + deadline-raced inside; null → the plain
@@ -2531,9 +2534,11 @@ class Queue {
         const uri = () => {
           const liveMax = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;
           // The annotation and queue clock must resolve the same live cap.
+          const durationCap = capCueOutSec(itemDurSec, liveMax);
           const earlyEnds = positiveCues([item.stemBlend?.outCueSec, trim.cueOutSec, boundaryCueSec,
             liveMax && itemDurSec > liveMax ? liveMax : null]);
           item.cueOutSec = earlyEnds.length ? Math.min(...earlyEnds) : undefined;
+          item.gridExitBaselineSec = undefined;
           if (!liveMax && item.track.washoutAuto) {
             delete item.track.washout;
             delete item.track.washoutAuto;
@@ -2547,11 +2552,56 @@ class Queue {
             localPath = null;
             item.resolveProbeId = randomBytes(8).toString('hex');
           }
+          // The stream resolver verifies the outgoing recording before the
+          // mixer uses any of this timing.
+          let gridTransition: subsonic.GridTransition | undefined;
+          const crossSec = item.track.crossSec;
+          const nextTrack = successor === this.upcoming[this.upcoming.indexOf(item) + 1] ? successor?.track : null;
+          const washout = item.track.washout && !item.track.washoutAuto;
+          const loop = item.track.loop && !item.track.washout;
+          const pair = pairTiming && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend);
+          const cutoff = item.cueOutSec != null && (item.cueOutSec === durationCap || item.cueOutSec === boundaryCueSec)
+            ? item.cueOutSec : undefined;
+          const ordinarySeam = crossSec != null && !item.track.showFade && durationCap == null && (washout || loop || pair);
+          if (!localPath && !item.stemBlend && (cutoff != null || ordinarySeam)) {
+            const grid = cachedWholeBeatGrid(item.track.id);
+            if (grid && cutoff != null) {
+              const minPlaySec = cutoff === boundaryCueSec ? showBoundary.BOUNDARY_MIN_PLAY_SEC : settings.minTrackSeconds();
+              const seconds = mix.gridEarlyExitSec(grid, cutoff, item.cueInSec ?? 0, minPlaySec);
+              if (seconds != null) {
+                gridTransition = { kind: 'exit', source: grid.source, seconds, baselineSec: cutoff };
+                // Reserve for the earlier end until the mixer reports its actual cue.
+                item.gridExitBaselineSec = cutoff;
+                item.cueOutSec = seconds;
+              }
+            } else if (grid && crossSec != null) {
+              const window = {
+                crossSec,
+                cueInSec: item.cueInSec,
+                cueOutSec: item.cueOutSec,
+                maxSec: settings.get()?.crossfadeDuration ?? null,
+              };
+              if (washout) {
+                const timing = mix.gridWashoutTiming(grid, window);
+                if (timing) gridTransition = { kind: 'washout', source: grid.source, ...timing };
+              } else if (loop) {
+                const timing = mix.gridLoopTiming(grid, window);
+                if (timing) gridTransition = { kind: 'loop', source: grid.source, ...timing };
+              } else if (pair && nextTrack.chop) {
+                const timing = mix.gridChopTiming(grid, window);
+                if (timing) gridTransition = { kind: 'chop', source: grid.source, ...timing };
+              } else if (pairTiming) {
+                const seconds = mix.downbeatCrossSeconds(grid, { ...window, nextIntroMs: pairTiming.nextIntroMs });
+                if (seconds != null) gridTransition = { kind: 'cross', seconds, source: grid.source };
+              }
+            }
+          }
           return subsonic.getAnnotatedUri(item.track, {
             localPath,
+            gridTransition,
             // The cap's cue only when this track actually runs past it — a stamp
             // past a short track's end defeats the crossfade (track-floor.ts).
-            maxDurationSec: capCueOutSec(itemDurSec, liveMax),
+            maxDurationSec: durationCap,
             cueOutSec: earlyEnds.length ? Math.min(...earlyEnds) : null,
             cueInSec: item.cueInSec ?? null,
             resolveProbeId: item.resolveProbeId,
@@ -4290,6 +4340,10 @@ class Queue {
       const item = consumed[consumed.length - 1];
       const source = playSource(item);
       this.current = { ...item, startedAt: new Date().toISOString(), source };
+      if (item.gridExitBaselineSec != null && typeof np.cueOutSec === 'number'
+        && (np.cueOutSec === item.cueOutSec || np.cueOutSec === item.gridExitBaselineSec)) {
+        this.current.cueOutSec = np.cueOutSec;
+      }
       // A timed-out intro pre-render is keyed by the queued item. The current
       // item is a spread clone, so carry the lifecycle across that identity
       // hand-off before airIntro tries to reuse it.
@@ -6196,6 +6250,12 @@ class Queue {
     })();
   }
 
+  async maybePrepareQueuedBeatGrid(): Promise<void> {
+    if (!wholeBeatGridEnabled() || settings.get().audio.beatGridBackgroundPaused || !(this.upcoming[0] || this.current)) return;
+    const { tagger } = await import('./tagger.js');
+    if (!tagger.running && !settings.get().audio.beatGridBackgroundPaused) await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
+  }
+
   // Poll now-playing.json every 1.5s and dispatch track changes. Each tick also
   // refreshes the in-memory copy getNowPlaying() serves, so the per-listener
   // /now-playing poll never has to touch the disk.
@@ -6216,6 +6276,7 @@ class Queue {
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
+      void this.maybePrepareQueuedBeatGrid().catch(() => {}); // Optional work stays off the handoff path.
       // Auto-return (S19) rides this tick rather than a timer of its own: the
       // deadline moves with every press and every queue change, and 1.5s is
       // well inside a clock counted in minutes.

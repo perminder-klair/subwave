@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, readdir, unlink } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
+import type { QueueItem } from '../src/broadcast/queue.js';
+
+const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
+process.env.STATE_DIR = state;
+process.env.NAVIDROME_URL = 'http://127.0.0.1:1';
+process.env.NAVIDROME_USER = 'fixture';
+process.env.NAVIDROME_PASS = 'fixture';
+process.env.LIQUIDSOAP_HOST = '127.0.0.1';
+process.env.LIQUIDSOAP_PORT = '1';
+delete process.env.ANALYZE_DOWNBEATS;
+
+const fingerprint = (hex: string) => ({ sha256: hex.repeat(64), bytes: 123, complete: true });
+let current = fingerprint('a');
+let changedDuringMeasurement = false;
+let malformed = false;
+let sparse = false;
+let missingModel = false;
+let measured = 0;
+let facetRequests = 0;
+let lastGridDevice: string | undefined;
+let lastGridOptIn: boolean | undefined;
+let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
+const sidecar = createServer(async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  const send = (value: object) => res.end(JSON.stringify(value));
+  if (req.url === '/health') return send({ ok: true, engines: ['analyze'] });
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const payload = JSON.parse(Buffer.concat(chunks).toString());
+  facetRequests++;
+  const facet = payload.facets[0];
+  if (facet === 'beat_grid') lastGridDevice = payload.beat_grid_device;
+  if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
+  const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
+  if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
+    return answer({ beat_grid_source: current });
+  }
+  if (missingModel) return send({ ok: true, facets: { [facet]: { status: 'unavailable', reason: 'Beat This small0 model unavailable' } } });
+  measured++;
+  if (measureFixture) return answer({ whole_beat_grid: await measureFixture() });
+  const source = current;
+  if (changedDuringMeasurement) current = fingerprint('c');
+  return answer({ whole_beat_grid: {
+    status: sparse ? 'sparse' : 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+    modelSha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf',
+    preprocessingVersion: 1, durationMs: 2000, source,
+    beatsMs: sparse ? [0] : [0, 500, 1000, 1500], downbeatsMs: sparse ? [] : malformed ? [0, 1001] : [0, 1000],
+  } });
+});
+await new Promise<void>(resolve => sidecar.listen(0, '127.0.0.1', resolve));
+process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo).port}`;
+
+const db = await import('../src/music/library-db.js');
+const { canonicalId } = await import('../src/music/id-canonical.js');
+const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+await db.open({ embeddingDim: 8 });
+const file = { title: 'Fixture', artist: 'Fixture', fileSize: 123 };
+const legacy = '1'.repeat(32);
+db.upsertTrackMeta(legacy, file);
+
+test.after(async () => {
+  db.close();
+  sidecar.closeAllConnections();
+  await new Promise<void>(resolve => sidecar.close(() => resolve()));
+  await removeTempDir(state);
+});
+
+test('whole-track preparation respects the opt-in and persists only verified recordings', async () => {
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  await prepareQueuedWholeBeatGrid([{ id: legacy, duration: 120 }]);
+  assert.equal(facetRequests, 0);
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+
+  const first = await prepareWholeBeatGrid(legacy, 'gpu');
+  assert.equal(first.outcome, 'measured');
+  assert.equal(lastGridDevice, 'gpu');
+  delete process.env.ANALYZE_DOWNBEATS;
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  db.close();
+  await db.open({ embeddingDim: 8 });
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  assert.deepEqual(await prepareWholeBeatGrid(legacy), { ...first, outcome: 'reused' });
+  assert.equal(measured, 1);
+
+  current = fingerprint('b'); // Different bytes at the same size and track ID.
+  changedDuringMeasurement = true;
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'conflict');
+  changedDuringMeasurement = false;
+  malformed = true;
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'failed');
+  malformed = false;
+  assert.match(String(db.requireDb().prepare('SELECT grid_json FROM whole_track_beat_grids').pluck().get()), /a{64}/);
+
+  missingModel = true;
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  missingModel = false;
+  sparse = true;
+  const result = await prepareWholeBeatGrid(legacy);
+  assert.equal(result.outcome, 'measured');
+  assert.ok('grid' in result);
+  assert.equal(result.grid.status, 'sparse');
+  const canonical = canonicalId(legacy);
+  db.upsertTrackMeta(canonical, file);
+  assert.equal(db.adoptRotatedIds(new Set([canonical])).map.get(legacy), canonical);
+  assert.deepEqual(await prepareWholeBeatGrid(canonical), { ...result, outcome: 'reused' });
+  const before = facetRequests;
+  await prepareQueuedWholeBeatGrid([{ id: canonical, duration: 120 }]);
+  assert.equal(facetRequests, before);
+  db.clearTrackAudio(canonical);
+  assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids').pluck().get(), 0);
+  sparse = false;
+});
+
+test('background retry cooldown is scoped to the track and its library record', async () => {
+  const failed = { id: 'retry-failed', duration: 120 };
+  const healthy = { id: 'retry-healthy', duration: 120 };
+  db.upsertTrackMeta(failed.id, file);
+  db.upsertTrackMeta(healthy.id, file);
+  missingModel = true;
+  try {
+    await prepareQueuedWholeBeatGrid([failed, healthy]);
+    const requests = facetRequests;
+    await prepareQueuedWholeBeatGrid([failed]);
+    assert.equal(facetRequests, requests);
+    assert.equal((await prepareWholeBeatGrid(failed.id)).outcome, 'unavailable');
+    assert.equal(facetRequests, requests + 1);
+  } finally {
+    missingModel = false;
+  }
+  await prepareQueuedWholeBeatGrid([failed, healthy]);
+  assert.ok(cachedWholeBeatGrid(healthy.id));
+  assert.equal(cachedWholeBeatGrid(failed.id), null);
+  db.requireDb().prepare('UPDATE tracks SET file_path = ? WHERE id = ?').run('updated.flac', failed.id);
+  await prepareQueuedWholeBeatGrid([failed, healthy]);
+  assert.ok(cachedWholeBeatGrid(failed.id));
+});
+
+const beatsMs = Array.from({ length: 242 }, (_, i) => 250 + i * 500);
+const playbackGrid = {
+  status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+  modelSha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf',
+  preprocessingVersion: 1, durationMs: 120850, source: fingerprint('d'),
+  beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0),
+};
+
+test('the pair alignment uses source time across trims and keeps the existing bounds', () => {
+  const opts = { crossSec: 9, maxSec: 10, nextIntroMs: 9500 };
+  assert.equal(downbeatCrossSeconds(playbackGrid, opts), 8.6);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, cueInSec: 4, cueOutSec: 118.85 }), 8.6);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, nextIntroMs: 8500 }), null);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, maxSec: 8.5 }), null);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, crossSec: 6.1, cueOutSec: 120.15 }), null);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, cueOutSec: 121 }), null);
+  assert.equal(downbeatCrossSeconds(playbackGrid, { ...opts, cueInSec: 112 }), null);
+  const irregular = { ...playbackGrid, beatsMs: beatsMs.filter(ms => ms !== 112750) };
+  assert.equal(downbeatCrossSeconds(irregular, opts), null);
+  assert.equal(downbeatCrossSeconds({ ...playbackGrid, downbeatsMs: [110250] }, opts), null);
+});
+
+test('a measured loop captures one bar and a chop keeps the outgoing phase across trims', () => {
+  const trimmed = { crossSec: 9, cueInSec: 4, cueOutSec: 118.85, maxSec: 10 };
+  assert.deepEqual(gridLoopTiming(playbackGrid, trimmed), { seconds: 8.6, barSec: 2 });
+  assert.equal(gridLoopTiming(playbackGrid, { ...trimmed, crossSec: 8 }), null);
+  assert.equal(gridLoopTiming(playbackGrid, { ...trimmed, maxSec: 8 }), null);
+  assert.deepEqual(gridChopTiming(playbackGrid, trimmed), { seconds: 9, periodSec: 0.5, beatBeforeEndSec: 8.6 });
+  assert.deepEqual(gridWashoutTiming(playbackGrid, trimmed), { seconds: 9, delaySec: 0.375 });
+  const gap = { ...playbackGrid, beatsMs: beatsMs.filter(ms => ms !== 112750) };
+  assert.equal(gridChopTiming(gap, trimmed), null);
+  assert.equal(gridWashoutTiming(gap, trimmed), null);
+  assert.equal(gridChopTiming(playbackGrid, { ...trimmed, cueOutSec: 121 }), null);
+});
+
+test('early exits only move earlier within source coverage and the playable floor', () => {
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.7, 4, 90), 112.25);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.25, 4, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.7, 25, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 112.8, 4, 90), null);
+  assert.equal(gridEarlyExitSec(playbackGrid, 121, 4, 90), null);
+});
+
+test('queue handoff runs during grid preparation and reuses the verified grid on a later pick', async () => {
+  const settings = await import('../src/settings.js');
+  const { config } = await import('../src/config.js');
+  const { queue } = await import('../src/broadcast/queue.js');
+  const { tagger } = await import('../src/broadcast/tagger.js');
+  await settings.load();
+  await settings.update({
+    personas: settings.get().personas.map((person, i) => i ? person : { ...person, djMode: true }),
+    crossfadeDuration: 9,
+    transitions: { pairDrain: true, effects: { loop: true, chop: true, washout: true } },
+  });
+  const id = 'grid-playback';
+  db.upsertTrackMeta(id, { ...file, filePath: 'Fixture/Fixture/Fixture.flac' });
+  const pick = (track: QueueItem['track']): QueueItem => ({ track, queuedAt: new Date().toISOString(), sent: false });
+  queue.current = { ...pick({ id: 'on-air', duration: 300 }), startedAt: new Date().toISOString(), sent: true };
+  const setPair = (entry: Partial<QueueItem['track']> = {}, exit: Partial<QueueItem['track']> = {}) => {
+    queue.upcoming = [
+      pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 120, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
+      pick({ id: 'successor', title: 'Incoming', artist: 'Other', bpm: 86, musicalKey: '2B', duration: 200, ...entry }),
+    ];
+  };
+  const handoff = async (entry: Partial<QueueItem['track']> = {}, expectedCross = 9, exit: Partial<QueueItem['track']> = {}) => {
+    setPair(entry, exit);
+    await queue.drainToLiquidsoap();
+    const uri = await readFile(config.liquidsoap.queueFile, 'utf8');
+    await unlink(config.liquidsoap.queueFile);
+    assert.ok(uri.includes(`liq_cross_duration="${expectedCross}"`));
+    return uri;
+  };
+  try {
+    process.env.ANALYZE_DOWNBEATS = 'beat-this';
+    const before = measured;
+    setPair({}, { duration: 901 });
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(measured, before);
+    setPair();
+    tagger.running = true;
+    try {
+      await queue.maybePrepareQueuedBeatGrid();
+      assert.equal(measured, before);
+    } finally {
+      tagger.running = false;
+    }
+    current = playbackGrid.source;
+    let markStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    measureFixture = async () => {
+      markStarted();
+      await blocked;
+      return playbackGrid;
+    };
+    const pending = queue.maybePrepareQueuedBeatGrid();
+    try {
+      await Promise.race([started, pending.then(() => assert.fail('Grid job ended before inference'))]);
+      assert.equal(lastGridDevice, 'cpu');
+      await queue.maybePrepareQueuedBeatGrid();
+      assert.equal((await prepareWholeBeatGrid(id)).outcome, 'conflict');
+      assert.equal(measured, before + 1);
+      assert.doesNotMatch(await handoff(), /subwave_grid=/);
+      assert.equal(cachedWholeBeatGrid(id), null);
+    } finally {
+      release();
+      await pending;
+      measureFixture = undefined;
+    }
+    assert.deepEqual(cachedWholeBeatGrid(id), playbackGrid);
+    await queue.maybePrepareQueuedBeatGrid();
+    assert.equal(measured, before + 1);
+    const verified = await handoff();
+    const probe = verified.match(/subwave_grid_probe="([a-f0-9]{16})"/)?.[1];
+    assert.ok(probe);
+    assert.ok(verified.endsWith(`#subwave_probe=${probe}&subwave_grid=${'d'.repeat(64)}:123:8.600`));
+    assert.match(await handoff({ chop: true }), /:9\.000:chop:0\.500000:8\.600$/);
+    assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
+    assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
+    assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
+    const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
+    db.requireDb().prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?').run(
+      JSON.stringify({ ...playbackGrid, beatsMs: shiftedBeats, downbeatsMs: shiftedBeats.filter((_, i) => i % 4 === 0) }), id);
+    await settings.update({ maxTrackSeconds: 113, maxTrackLengthMode: 'cut' });
+    const capped = await handoff();
+    assert.match(capped, /liq_washout="true"/);
+    assert.match(capped, /liq_cue_out="113"/);
+    assert.match(capped, /:112\.750:exit:113$/);
+    assert.equal(queue.upcoming[0].cueOutSec, 112.75);
+    assert.equal(queue.upcoming[0].gridExitBaselineSec, 113);
+    await settings.update({ maxTrackSeconds: 0 });
+    const resolveBoundaryCut = queue.resolveBoundaryCut;
+    queue.resolveBoundaryCut = () => ({ cueOutSec: 113, overshootSec: 8 });
+    try {
+      const boundary = await handoff({}, 9, { loop: true });
+      assert.match(boundary, /liq_show_fade="true"/);
+      assert.doesNotMatch(boundary, /liq_loop|liq_washout/);
+      assert.match(boundary, /liq_cue_out="113"/);
+      assert.match(boundary, /:112\.750:exit:113$/);
+    } finally {
+      queue.resolveBoundaryCut = resolveBoundaryCut;
+    }
+    delete process.env.ANALYZE_DOWNBEATS;
+    assert.equal(cachedWholeBeatGrid(id), null);
+    assert.doesNotMatch(await handoff(), /subwave_grid/);
+    process.env.ANALYZE_DOWNBEATS = 'beat-this';
+    db.clearTrackAudio(id);
+    assert.equal(cachedWholeBeatGrid(id), null);
+    assert.doesNotMatch(await handoff(), /subwave_grid/);
+    const logs = join(state, 'logs');
+    const days = (await readdir(logs)).filter(name => name.startsWith('events-'));
+    const events = (await Promise.all(days.map(name => readFile(join(logs, name), 'utf8'))))
+      .flatMap(lines => lines.trim().split('\n').map(line => JSON.parse(line)))
+      .filter(event => event.trackId === id && event.type.startsWith('beatGrid.background'));
+    assert.equal(events.length, 2);
+    const start = events.find(event => event.type === 'beatGrid.backgroundStarted');
+    const finish = events.find(event => event.type === 'beatGrid.backgroundFinished');
+    assert.ok(start && finish);
+    assert.equal(finish.startedAt, start.startedAt);
+    assert.equal(finish.outcome, 'measured');
+    assert.equal(finish.gridStatus, 'ready');
+    assert.ok(Number.isInteger(finish.elapsedMs) && finish.elapsedMs > 0);
+  } finally {
+    queue.current = null;
+    queue.upcoming = [];
+    if (queue._persistTimer) clearTimeout(queue._persistTimer);
+    if (queue._recentPlaysTimer) clearTimeout(queue._recentPlaysTimer);
+  }
+});
+
+test('backfill pauses between tracks, keeps completed grids and resumes gaps', async () => {
+  const { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
+  const settings = await import('../src/settings.js');
+  await settings.update({ audio: { beatGridBackgroundPaused: true } });
+  const sql = db.requireDb();
+  sql.prepare('DELETE FROM tracks').run();
+  for (const id of ['backfill-first', 'backfill-second']) db.upsertTrackMeta(id, file);
+  sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[200]', 'backfill-first');
+  sql.prepare('UPDATE tracks SET outro_json = ? WHERE id = ?').run('{"bars":[300]}', 'backfill-first');
+  for (let i = 0; i < 25 && !beatGridStatus().counts; i++) await delay(20);
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1 });
+  assert.equal(beatGridStatus().paused, true);
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  measureFixture = async () => {
+    started();
+    await blocked;
+    return playbackGrid;
+  };
+  try {
+    assert.equal(startBeatGridBackfill(0, false, () => false), true);
+    await entered;
+    assert.equal(lastGridDevice, 'gpu');
+    assert.equal(startBeatGridBackfill(0, false, () => false), false);
+    assert.equal(pauseBeatGridBackfill(true), true);
+  } finally {
+    release();
+    measureFixture = undefined;
+  }
+  for (let i = 0; i < 150 && !beatGridStatus().job?.waiting; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.waiting, true);
+  assert.equal(beatGridStatus().job?.ready, 1);
+  assert.equal(cachedWholeBeatGrid('backfill-second'), null);
+  assert.equal(stopBeatGridBackfill(), true);
+  for (let i = 0; i < 100 && beatGridStatus().job?.status === 'cancelling'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'cancelled');
+  assert.equal(beatGridStatus().job?.ready, 1);
+  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
+  assert.equal(startBeatGridBackfill(0, false, () => false), true);
+  assert.equal(pauseBeatGridBackfill(true), true);
+  for (let i = 0; i < 25 && !beatGridStatus().job?.waiting; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.waiting, true);
+  assert.equal(pauseBeatGridBackfill(false), true);
+  for (let i = 0; i < 200 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'complete');
+  assert.equal(beatGridStatus().job?.total, 1);
+  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);
+  assert.equal(beatGridStatus().counts?.whole, 2);
+  const before = measured;
+  assert.equal(startBeatGridBackfill(1, true, () => false), true);
+  for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'complete');
+  assert.equal(measured, before + 1);
+});
+
+test('station defaults to Legacy and persists an explicit Whole-track choice', async () => {
+  const settings = await import('../src/settings.js');
+  const { wholeBeatGridEnabled } = await import('../src/music/whole-beat-grid.js');
+  delete process.env.ANALYZE_DOWNBEATS;
+  assert.equal(wholeBeatGridEnabled(), false);
+  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  await settings.load();
+  assert.equal(wholeBeatGridEnabled(), true);
+  db.upsertTrackMeta('opt-in-test', file);
+  assert.equal((await prepareWholeBeatGrid('opt-in-test')).outcome, 'measured');
+  assert.equal(lastGridOptIn, true);
+  await settings.update({ audio: { beatGridPickTimeDevice: 'gpu' } });
+  await settings.load();
+  db.upsertTrackMeta('opt-in-pick', file);
+  await prepareQueuedWholeBeatGrid([{ id: 'opt-in-pick', duration: 120 }]);
+  assert.equal(lastGridDevice, 'gpu');
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  assert.equal(wholeBeatGridEnabled(), false);
+  assert.equal(cachedWholeBeatGrid('opt-in-test'), null);
+  assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
+});
