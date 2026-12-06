@@ -2832,8 +2832,9 @@ export type QueueClearBody = z.infer<typeof queueClearBodySchema>;
  *   * `queue-changed`: the queue is not the one `expectRev` was read from.
  *     The answer carries the order now.
  *   * `not-queued`: no upcoming row has that qid (it aired or was removed).
- *   * `committed`: the row has left the mixer's queue on its way to air, or
- *     the move would put a row ahead of one that has. Nothing goes ahead of it.
+ *   * `committed`: the row the mixer takes next has left its queue on its
+ *     way to air, and this edit would move it or put a row ahead of it.
+ *     Only ever that one row: nothing goes ahead of it until it airs.
  *   * `break-armed`: a pause-and-talk break is queued in the mixer ahead of the
  *     row, and the break cannot be taken back with it.
  *   * `ai-pick`: in Auto, the AI's own picks keep their places; the operator's
@@ -2841,14 +2842,17 @@ export type QueueClearBody = z.infer<typeof queueClearBodySchema>;
  *   * `out-of-range`: up from the top, down from the bottom, or an index past
  *     the end.
  *   * `mixer-busy`: the station was handing a track to the mixer for longer
- *     than an edit waits. Nothing moved; try again.
+ *     than an edit waits, or the mixer would not give back a row behind the
+ *     one it takes next just then. Nothing moved; try again in a moment.
  */
 export const QUEUE_EDIT_REFUSALS = [
   'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy',
 ] as const;
 export type QueueEditRefusal = (typeof QUEUE_EDIT_REFUSALS)[number];
 
-/** Why Clear upcoming left a row in place. `break-armed`: a pause-and-talk
+/** Why Clear upcoming left a row in place. `committed`: the row the mixer
+ *  takes next, already on its way to air. `mixer-refused`: a row behind it
+ *  the mixer would not give back just then. `break-armed`: a pause-and-talk
  *  break is in the mixer ahead of it, and its silence cannot be taken back. */
 export const QUEUE_CLEAR_KEPT_REASONS = ['committed', 'listener-request', 'mixer-refused', 'break-armed'] as const;
 export type QueueClearKeptReason = (typeof QUEUE_CLEAR_KEPT_REASONS)[number];
