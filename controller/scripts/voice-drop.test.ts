@@ -19,7 +19,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -35,7 +35,8 @@ delete process.env.ADMIN_PASS;
 const { config } = await import('../src/config.js');
 const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { DROP_MAX_SEC } = await import('../src/broadcast/voice-drop.js');
+const { DROP_MAX_SEC, DROP_MIN_SEC } = await import('../src/broadcast/voice-drop.js');
+const { VOICE_TARGET_LUFS } = await import('../src/audio/clip-level.js');
 const { default: express } = await import('express');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { router: publicRouter } = await import('../src/routes/public.js');
@@ -156,6 +157,44 @@ test('a drop past the longest is refused and leaves nothing', async () => {
   assert.equal(r.status, 400);
   assert.match(r.body.error, /the longest is 88\.5 s/);
   assert.equal(aired.length, 0);
+  assert.equal(drops().length, before);
+});
+
+test('a drop just past the longest names its own length, never the longest', async () => {
+  const r = await upload(tone(DROP_MAX_SEC + 0.3));
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /^the drop is 88\.[89] s; the longest is 88\.5 s$/);
+});
+
+test('a drop under the shortest is refused and leaves nothing', async () => {
+  const before = drops().length;
+  const r = await upload(tone(DROP_MIN_SEC / 2));
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /too short/);
+  assert.equal(aired.length, 0);
+  assert.equal(drops().length, before);
+});
+
+test('a stereo take is levelled to the voice target as the mono clip it airs as', async () => {
+  const r = await upload(tone(3));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const m = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', aired[0].wavPath, '-af', 'ebur128', '-f', 'null', '-']);
+  const lufs = Number(/I:\s*(-?\d+(?:\.\d+)?) LUFS/.exec(m.stderr.toString().slice(m.stderr.toString().lastIndexOf('Summary:')))?.[1]);
+  assert.ok(Math.abs(lufs - VOICE_TARGET_LUFS) < 1, `measured ${lufs} LUFS`);
+});
+
+test('a station that cannot write the drop answers 500, not a refused take', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root writes through a read-only mode');
+  const before = drops().length;
+  chmodSync(config.piper.outDir, 0o500);
+  try {
+    const r = await upload(tone(1));
+    assert.equal(r.status, 500);
+    assert.match(r.body.error, /Permission denied/);
+    assert.equal(aired.length, 0);
+  } finally {
+    chmodSync(config.piper.outDir, 0o755);
+  }
   assert.equal(drops().length, before);
 });
 
