@@ -16,9 +16,16 @@
 // - operator pushes (POST /dj/queue-track, /dj/queue-block): they reach
 //   queue.push() without passing through POST /request, so a closed show never
 //   holds them (manual triggers are exempt from every automatic gate).
+//
+// The refusal only stops new requests. A listener request queued before a
+// closing show starts, or still being matched when it starts, is judged again
+// at the drain (queue.closedShowHolding: by the show it would air in, the clean
+// show's rule) and dropped, with a booth-log line, while the mixer does not
+// have it yet. One the mixer already has plays.
 
 import * as settings from '../settings.js';
 import { REQUESTS_DISABLED } from '../middleware/ratelimit.js';
+import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs } from '../broadcast/show-boundary.js';
 
 // The station-off line, unchanged from the one POST /request always sent.
 export const REQUESTS_CLOSED_MESSAGE = 'Requests are temporarily closed.';
@@ -35,41 +42,68 @@ export function showClosesRequests(show: ShowLike): boolean {
   return show?.closeRequests === true;
 }
 
-/** The listener's line for a show that closes requests: one line of plain
- *  text a client shows as it is. The show name is the operator's own text, so
- *  its inner whitespace (a pasted line break or tab) folds to single spaces. */
-export function showClosedMessage(show: ShowLike): string {
-  const name = typeof show?.name === 'string' ? show.name.replace(/\s+/g, ' ').trim() : '';
-  return name
-    ? `Requests are closed during ${name}. They reopen when the show ends.`
-    : 'Requests are closed during this show. They reopen when it ends.';
+/** Whether any show closes requests at all, so a station with none does no
+ *  work at the drain. */
+export function anyShowClosesRequests(shows: readonly ShowLike[] | null | undefined): boolean {
+  return Array.isArray(shows) && shows.some(showClosesRequests);
 }
 
-export function requestsClosure(input: { disabledByEnv: boolean; stationEnabled: unknown; show: ShowLike }): RequestsClosure {
+/** The listener's line for a show that closes requests: one line of plain
+ *  text a client shows as it is. The show name is the operator's own text, so
+ *  its inner whitespace (a pasted line break or tab) folds to single spaces.
+ *  "They reopen when the show ends" is a promise, so it is made only while the
+ *  show after this one is not known to close them too (`nextShow`: the show at
+ *  the next change, null for default programming, undefined when no change
+ *  falls inside the look-ahead). */
+export function showClosedMessage(show: ShowLike, nextShow?: ShowLike): string {
+  const name = typeof show?.name === 'string' ? show.name.replace(/\s+/g, ' ').trim() : '';
+  const during = name ? `during ${name}` : 'during this show';
+  if (showClosesRequests(nextShow)) {
+    return `Requests are closed ${during}, and the show after it keeps them closed.`;
+  }
+  return name
+    ? `Requests are closed ${during}. They reopen when the show ends.`
+    : `Requests are closed ${during}. They reopen when it ends.`;
+}
+
+export function requestsClosure(input: {
+  disabledByEnv: boolean; stationEnabled: unknown; show: ShowLike; nextShow?: ShowLike;
+}): RequestsClosure {
   if (input.disabledByEnv || input.stationEnabled === false) {
     return { open: false, reason: 'station', message: REQUESTS_CLOSED_MESSAGE };
   }
   if (showClosesRequests(input.show)) {
-    return { open: false, reason: 'show', message: showClosedMessage(input.show) };
+    return { open: false, reason: 'show', message: showClosedMessage(input.show, input.nextShow) };
   }
   return { open: true };
 }
 
 // Judged on the show on air now (schedule or takeover), the one a listener
-// hears, like the clean show's request hold.
-export function requestsClosureNow(): RequestsClosure {
+// hears, like the clean show's request hold. A caller that has already
+// resolved it (GET /state) passes it in rather than resolving it twice. The
+// show after it is looked up only while this one closes requests, so an open
+// station pays nothing for it; the look-ahead is the show boundary's own
+// (at most seven hour marks, plus a takeover's edges).
+export function requestsClosureNow(show: ShowLike = settings.resolveActiveShow()): RequestsClosure {
   const s = settings.get() as { requests?: { enabled?: unknown } } | null;
+  let nextShow: ShowLike;
+  if (showClosesRequests(show)) {
+    const changeMs = nextShowBoundaryMs(Date.now(), BOUNDARY_MAX_HORIZON_SEC);
+    nextShow = changeMs == null ? undefined : settings.resolveActiveShow(new Date(changeMs));
+  }
   return requestsClosure({
     disabledByEnv: REQUESTS_DISABLED,
     stationEnabled: s?.requests?.enabled,
-    show: settings.resolveActiveShow(),
+    show,
+    nextShow,
   });
 }
 
 /** GET /state's `requests` field, an explicit allowlist: whether requests are
  *  open and, when closed, why and the line to show. Nothing else of the show
- *  or the request settings goes out. */
-export type PublicRequestsState = { open: true } | { open: false; reason: 'station' | 'show'; message: string };
+ *  or the request settings goes out. The same shape as the decision itself;
+ *  publicRequestsState() is what keeps it to these keys. */
+export type PublicRequestsState = RequestsClosure;
 
 export function publicRequestsState(c: RequestsClosure): PublicRequestsState {
   return c.open ? { open: true } : { open: false, reason: c.reason, message: c.message };

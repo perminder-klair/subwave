@@ -144,13 +144,17 @@ request line is open **before** a listener types, from `GET /state` →
   `Requests are temporarily closed.` for `station`, and
   `Requests are closed during <show>. They reopen when the show ends.` for
   `show` (`Requests are closed during this show. They reopen when it ends.`
-  for a show with no name). Show the line you are given rather than
-  rebuilding it from `reason`.
+  for a show with no name). When the show after it closes requests too, the
+  `show` line makes no promise to reopen:
+  `Requests are closed during <show>, and the show after it keeps them closed.`
+  Show the line you are given rather than rebuilding it from `reason`.
 - **A missing `requests` field means open.** A controller from before this
   field publishes none, and its `POST /request` still answers for itself.
 - The field follows the clock and the schedule: when a closing show starts or
   ends, by the weekly grid or a takeover, the next `GET /state` says so, with
-  no restart. Players poll `/state` every 5 s, so a client's copy can lag by
+  no restart. A request accepted before a closing show starts that would air
+  inside it is dropped before it airs, though its `GET /request/:id` status
+  still reads as accepted. Players poll `/state` every 5 s, so a client's copy can lag by
   its own poll interval.
 
 `GET /state` and `POST /request` read one decision. Whenever `requests.open`

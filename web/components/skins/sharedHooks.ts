@@ -167,6 +167,12 @@ export function useRequestSlip(copy: RequestSlipCopy): RequestSlip {
     setAck(null);
     setOutcome(null);
   }, [stopPolling]);
+  // Closing clears the slip, so the answer to a request sent before the close
+  // never resurfaces when requests reopen: the form comes back empty. A send
+  // still in flight finishes first, then is cleared.
+  useEffect(() => {
+    if (closedMessage && !sending) reset();
+  }, [closedMessage, sending, reset]);
   // Closed wins over a finished slip too: an answer to an earlier request is
   // stale once the station has closed, and the form must not come back.
   if (closedMessage && !sending) {

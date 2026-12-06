@@ -16,6 +16,7 @@ import * as lyricsSources from '../music/lyrics-sources.js';
 import * as loudness from '../music/loudness.js';
 import { aboveKnownTrackCeiling } from '../music/track-duration.js';
 import { anyCleanShow, heldBackFromShow } from '../music/explicit-policy.js';
+import { anyShowClosesRequests, showClosesRequests } from '../util/requests-open.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as cueLanding from '../music/cue-landing.js';
 import * as libraryMount from '../music/library-mount.js';
@@ -1498,7 +1499,7 @@ class Queue {
         // Marked committed before the await: once this handoff enters the
         // serialized next.txt writer, a host edit must not strip the matching
         // speech and leave an instrumental bed airing naked.
-        const written = await this._writeHandoff(config.liquidsoap.queueFile, beds.bedUri(path, { bedSec, crossSec }), { beforeWrite: () => !this.automaticIneligible(item, true) });
+        const written = await this._writeHandoff(config.liquidsoap.queueFile, beds.bedUri(path, { bedSec, crossSec }), { beforeWrite: () => !this.drainIneligible(item, true) });
         if (written === false) {
           delete item.bedded;
           delete item.bedEntrySec;
@@ -2147,10 +2148,16 @@ class Queue {
     return settings.effectiveTrackLengthLimits(this.selectionShow(item)).selectionMaxSec;
   }
 
-  // An automatic choice the mixer does not have yet. A bed or pause in the mixer
-  // commits the track behind it, and a published seam commits its successor.
+  // A row the mixer does not have yet and nothing has committed. A bed or pause
+  // in the mixer commits the track behind it, and a published seam commits its
+  // successor.
+  private uncommittedUnsent(item: QueueItem, preparing: boolean): boolean {
+    return !item.sent && !item.lengthPolicyCommitted && (preparing || (!item.bedded && item.pauseDelaySec == null));
+  }
+
+  // An automatic choice the mixer does not have yet.
   private droppableAutomatic(item: QueueItem, preparing: boolean): boolean {
-    return !item.requestedBy && !item.sent && !item.lengthPolicyCommitted && (preparing || (!item.bedded && item.pauseDelaySec == null));
+    return !item.requestedBy && this.uncommittedUnsent(item, preparing);
   }
 
   aboveAutomaticCeiling(item: QueueItem, preparing = false): boolean {
@@ -2165,14 +2172,38 @@ class Queue {
   // say this: it is the forecast that has gone stale.
   cleanShowHolding(item: QueueItem, preparing = false) {
     if (!this.droppableAutomatic(item, preparing) || !anyCleanShow(settings.get().shows)) return null;
-    const now = Date.now();
-    const showAt = pickShowDate(now, this.airForecastSec(item), showBoundary.nextShowBoundaryMs(now, 6 * 3600));
-    const show = showAt ? settings.resolveActiveShow(showAt) : this.selectionShow(item);
+    const show = this.showAiringIn(item);
     return heldBackFromShow(item.track, show) ? show : null;
   }
 
-  automaticIneligible(item: QueueItem, preparing = false): boolean {
-    return this.aboveAutomaticCeiling(item, preparing) || this.cleanShowHolding(item, preparing) != null;
+  // The show an unsent row would air in on today's forecast: the pick cycle's
+  // own rule, so the show that owns most of the track's airtime.
+  private showAiringIn(item: QueueItem) {
+    const now = Date.now();
+    const showAt = pickShowDate(now, this.airForecastSec(item), showBoundary.nextShowBoundaryMs(now, 6 * 3600));
+    return showAt ? settings.resolveActiveShow(showAt) : this.selectionShow(item);
+  }
+
+  // The show that closes requests this unsent listener request would air in,
+  // or null. POST /request refuses while one is on air, but a request queued
+  // before it starts, or still being matched when it starts, would otherwise
+  // air inside it, so the drain judges it again on today's forecast, by the
+  // same rule as the clean show's hold. Operator pushes never count, and
+  // neither does a row the mixer already has (util/requests-open.ts).
+  closedShowHolding(item: QueueItem, preparing = false) {
+    if (!queueEdit.isListenerRequest(item) || !this.uncommittedUnsent(item, preparing)) return null;
+    if (!anyShowClosesRequests(settings.get().shows)) return null;
+    const show = this.showAiringIn(item);
+    return showClosesRequests(show) ? show : null;
+  }
+
+  // A row the drain must not hand to the mixer: an automatic pick above the
+  // length ceiling or held by a clean show, or a listener request held by a
+  // show that closes requests. Checked again just before each write.
+  drainIneligible(item: QueueItem, preparing = false): boolean {
+    return this.aboveAutomaticCeiling(item, preparing)
+      || this.cleanShowHolding(item, preparing) != null
+      || this.closedShowHolding(item, preparing) != null;
   }
 
   // A render is only a proposal until the outgoing URI is published. Its
@@ -2213,16 +2244,18 @@ class Queue {
 
   async dropAboveCeiling(item: QueueItem): Promise<boolean> {
     const cleanShow = this.cleanShowHolding(item);
-    if (!cleanShow && !this.aboveAutomaticCeiling(item)) return false;
+    const closedShow = cleanShow ? null : this.closedShowHolding(item);
+    if (!cleanShow && !closedShow && !this.aboveAutomaticCeiling(item)) return false;
     this._lengthDropped.add(item);
     if (cleanShow) this.log('blocked', `${item.track.title} — ${item.track.artist} (unsent automatic pick held back: tagged explicit, clean show "${cleanShow.name}")`);
+    else if (closedShow) this.log('blocked', `${item.track.title} — ${item.track.artist} (listener request for ${item.requestedBy} dropped: it would air during "${closedShow.name}", which closes requests)`);
     else this.log('length-skip', `${item.track.title} — ${item.track.artist} (unsent automatic track above current maximum)`);
     this._introRenders.invalidate(item);
     item.introScript = null;
     const wav = item.introWav;
     item.introWav = null;
     if (wav) await unlink(wav).catch(() => {});
-    await this.removeUpcomingItem(item, cleanShow ? 'clean show' : 'length policy');
+    await this.removeUpcomingItem(item, cleanShow ? 'clean show' : closedShow ? 'requests closed' : 'length policy');
     return true;
   }
 
@@ -2406,7 +2439,7 @@ class Queue {
                   inHeadTrimmed: inTrim.cueInSec != null,
                 },
               );
-              if (blend && this.upcoming.includes(item) && this.upcoming.includes(successor) && !this.automaticIneligible(successor)) {
+              if (blend && this.upcoming.includes(item) && this.upcoming.includes(successor) && !this.drainIneligible(successor)) {
                 const previousBlend = item.stemBlend;
                 // A recovered proposal already stripped this track's exit.
                 // Keep the FIRST snapshot across re-renders; legacy proposals
@@ -2563,9 +2596,9 @@ class Queue {
           written = await writeHandoff(config.liquidsoap.queueFile, uri, {
             maxWaitMs: 5000,
             beforeWrite: () => this.upcoming.includes(item)
-              && !this.automaticIneligible(item)
+              && !this.drainIneligible(item)
               && JSON.stringify(lengthLimits) === JSON.stringify(settings.effectiveTrackLengthLimits())
-              && !(item.stemBlend && successor && (!this.upcoming.includes(successor) || this.automaticIneligible(successor))),
+              && !(item.stemBlend && successor && (!this.upcoming.includes(successor) || this.drainIneligible(successor))),
             onWritten: () => {
               // Publication is the ownership boundary, before another await
               // can change settings or an operator can cancel the seam.
@@ -3443,7 +3476,7 @@ class Queue {
       // the mixer. queue.json's ordinary 500ms debounce is too late here.
       await writePauseTalkCommit(p);
       const uri = `annotate:subwave_kind="pause-talk",subwave_pause_id="${pauseId}",liq_cross_duration="${PAUSE_TALK_EXIT_CROSS_SEC.toFixed(2)}":${path}`;
-      const written = await writeHandoff(config.liquidsoap.queueFile, uri, { maxWaitMs: 5000, beforeWrite: () => !this.automaticIneligible(item) });
+      const written = await writeHandoff(config.liquidsoap.queueFile, uri, { maxWaitMs: 5000, beforeWrite: () => !this.drainIneligible(item) });
       if (!written) throw new Error('automatic track became ineligible');
       item.pauseDelaySec = p.pauseDelaySec;
       this.log('scheduler', `Pause-and-talk break armed for ${p.kind} (${Math.round(voiceWindowMs / 1000)}s voice window)`);

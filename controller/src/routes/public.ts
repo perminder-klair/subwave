@@ -545,7 +545,7 @@ router.get('/state', (req, res) => {
     // listener types one: the decision POST /request refuses on
     // (util/requests-open.ts), as an allowlist of open, reason and the line to
     // show. Absent on an older controller, which players read as open.
-    requests: publicRequestsState(requestsClosureNow()),
+    requests: publicRequestsState(requestsClosureNow(activeShow)),
     // For rendering timestamps in station-local time (#418).
     timezone: getStationTimezone(),
     locale: s.locale,

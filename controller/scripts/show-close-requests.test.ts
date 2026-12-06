@@ -148,6 +148,23 @@ test('policy: a closing show names itself, and an unnamed one still reads', () =
   );
 });
 
+test('policy: "they reopen" is promised only while the next show is not known to close them too', () => {
+  const show = { name: 'Album Night', closeRequests: true };
+  const kept = 'Requests are closed during Album Night, and the show after it keeps them closed.';
+  const reopens = 'Requests are closed during Album Night. They reopen when the show ends.';
+  assert.equal(showClosedMessage(show, { name: 'Late Set', closeRequests: true }), kept);
+  assert.equal(showClosedMessage({}, { closeRequests: true }), 'Requests are closed during this show, and the show after it keeps them closed.');
+  // An open next show, default programming after it, and no change inside the
+  // look-ahead all keep the line it always had.
+  for (const nextShow of [{ name: 'Open', closeRequests: false }, null, undefined]) {
+    assert.equal(showClosedMessage(show, nextShow), reopens, JSON.stringify(nextShow));
+  }
+  assert.deepEqual(
+    requestsClosure({ disabledByEnv: false, stationEnabled: true, show, nextShow: { closeRequests: true } }),
+    { open: false, reason: 'show', message: kept },
+  );
+});
+
 test('policy: the station switch comes first and keeps its own line', () => {
   const show = { name: 'Album Night', closeRequests: true };
   for (const input of [
@@ -287,6 +304,35 @@ test('a scheduled closing show closes requests at its hour and reopens them afte
 
   t.mock.timers.setTime(inShow + HOUR);
   assert.deepEqual((await state()).requests, { open: true }, 'the show has ended');
+  t.mock.timers.reset();
+  await settings.update({ schedule: {} } as never);
+});
+
+test('two closing shows back to back: the first does not promise requests reopen at its end', async (t) => {
+  const { zonedParts } = await import('../src/time.js');
+  const HOUR = 3_600_000;
+  const inShow = Date.UTC(2026, 0, 3, 19, 30);
+  const p = zonedParts(new Date(inShow));
+  const q = zonedParts(new Date(inShow + HOUR));
+  const schedule: (string | null)[][] = Array.from({ length: 7 }, () => Array(24).fill(null));
+  schedule[p.dow][p.hour] = 's_live';
+  schedule[q.dow][q.hour] = 's_next';
+  const shows = (nextCloses: boolean) => [
+    { id: 's_live', name: 'Harbour Session', personaId: host(), closeRequests: true },
+    { id: 's_next', name: 'Late Set', personaId: host(), closeRequests: nextCloses },
+  ];
+  await settings.update({ shows: shows(true), schedule, scheduleOverride: null } as never);
+  t.mock.timers.enable({ apis: ['Date'], now: inShow });
+
+  const kept = 'Requests are closed during Harbour Session, and the show after it keeps them closed.';
+  assert.deepEqual((await state()).requests, { open: false, reason: 'show', message: kept });
+  const res = await ask();
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { success: false, message: kept });
+
+  // The next show reopens them: the line goes back to its promise.
+  await settings.update({ shows: shows(false), schedule } as never);
+  assert.equal((await state()).requests.message, 'Requests are closed during Harbour Session. They reopen when the show ends.');
   t.mock.timers.reset();
   await settings.update({ schedule: {} } as never);
 });
