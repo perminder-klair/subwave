@@ -8,7 +8,7 @@ import { requireAdmin } from '../middleware/auth.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
-import { zipUpload } from '../middleware/upload.js';
+import { audioUpload, zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
 import * as dj from '../llm/dj.js';
 import * as subsonic from '../music/subsonic.js';
@@ -19,6 +19,7 @@ import { runStationId, runHourlyCheck, runLink, runBanter, runProgrammeIntro, ru
 import { skillCatalog, runCapability, effectiveContextFields } from '../skills/_agent.js';
 import * as sfxLib from '../broadcast/sfx.js';
 import { VERBATIM_META } from '../broadcast/prompt-memory.js';
+import { DROP_MAX_BYTES, DropRefused, dropBoothText, dropCapability, importDrop } from '../broadcast/voice-drop.js';
 import { loadSkills, loadedCapabilities, parseFrontmatter, parseTags, SEEDED_KINDS, RESERVED_KINDS, SLUG_RE, readTemplate, listCommunitySkills, readCommunitySkill } from '../skills/loader.js';
 import { communitySkillConfig } from '../community/registry.js';
 import { skillFieldsFrom, type SkillFileParsed, type SkillVoiceSlot } from '../schemas/skill.js';
@@ -776,6 +777,43 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   } catch (err) {
     queue.log('error', `/dj/say failed: ${err.message}`);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Voice drops (broadcast/voice-drop.ts): the operator's own recording, aired
+// like a RAW line. A console reads GET first, and an older station's 404 is
+// its answer that drops aren't taken here.
+router.get('/dj/drop', requireAdmin, async (_req, res) => {
+  res.json(await dropCapability());
+});
+
+// The take arrives as the multipart field `file`. It airs at once over the
+// lowered music, on the voice chain behind any speech already queued.
+router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MAX_BYTES), async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'file is required' });
+  let drop: { wavPath: string; durationSec: number };
+  try {
+    drop = await importDrop(file.buffer, file.originalname);
+  } catch (err) {
+    if (err instanceof DropRefused) return res.status(err.status).json({ error: err.message });
+    queue.log('error', `/dj/drop import failed: ${(err as Error).message}`);
+    return res.status(500).json({ error: (err as Error).message });
+  }
+  try {
+    // The booth line for this press is written when the drop airs, beside it
+    // (operator-lines.ts); a drop that never airs writes none.
+    const outcome = await withOperatorPress({ action: 'drop' }, () =>
+      queue.announce(dropBoothText(drop.durationSec), 'dj-speak', { clip: drop.wavPath, meta: { ...VERBATIM_META } }));
+    if (!outcome.accepted) {
+      await rm(drop.wavPath, { force: true });
+      return res.status(502).json({ error: 'nothing aired, see the booth log' });
+    }
+    res.json({ ok: true, durationSec: drop.durationSec, deferred: outcome.deferred });
+  } catch (err) {
+    await rm(drop.wavPath, { force: true });
+    queue.log('error', `/dj/drop failed: ${(err as Error).message}`);
+    res.status(500).json({ error: (err as Error).message });
   }
 });
 
