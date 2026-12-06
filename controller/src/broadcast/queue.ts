@@ -185,6 +185,7 @@ import {
   clipDurationMs,
   speechDurationMs,
   writeHandoff,
+  handoffsLanded,
   jingleAiredAtMs,
   jingleWaitMs,
   jingleWindow,
@@ -5116,6 +5117,7 @@ class Queue {
     await this.discardUnpublishedBlend(item);
 
     if (item.sent) {
+      await this.sentRowsLanded();
       const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(trackId, this.laterSentCopies(item));
       if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) {
         return { ok: false, reason: 'already-playing' };
@@ -5335,8 +5337,27 @@ class Queue {
   async committedHead(): Promise<QueueItem | null> {
     const head = this.upcoming[0];
     if (!head?.sent) return null;
+    await this.sentRowsLanded();
+    if (this.upcoming[0] !== head) return null;
     const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(head.track?.id || '', this.laterSentCopies(head));
     return rid ? null : head;
+  }
+
+  // A row is `sent` once its handoff is written, up to a poll (1 s) before the
+  // mixer holds it. Asking the mixer about it in that window finds nothing,
+  // which read as "left for air" on a row four places down: an edit took the
+  // sender lock straight after the drain's last write. So every question about
+  // a sent row waits here first for the mixer to have picked up what it was
+  // handed (at most the drain's own 5 s handoff wait).
+  sentRowsLanded(): Promise<void> {
+    return handoffsLanded(config.liquidsoap.queueFile);
+  }
+
+  // Is this the first sent row, the one the mixer takes next? The mixer takes
+  // rows in order, so only it can have left dj_queue for air; a row behind it
+  // the mixer cannot find or give back is a passing state, never committed.
+  isMixerHead(item: QueueItem): boolean {
+    return this.upcoming.find(i => i.sent) === item;
   }
 
   // How many sent rows behind this one carry the same track. The mixer finds a
@@ -5356,8 +5377,10 @@ class Queue {
   // the exit it replaced restored). The link stays: airIntro already drops one
   // whose back-announce no longer matches what played before it (linkPrev).
   // Effects the drain stripped stay stripped. An unsent row only drops an
-  // unpublished blend. Returns why it could not, and then changed nothing.
-  async takeBackForResend(item: QueueItem): Promise<'ok' | 'committed' | 'break-armed'> {
+  // unpublished blend. Returns why it could not, and then changed nothing:
+  // `committed` only for the row the mixer takes next (isMixerHead), and
+  // `mixer-busy` for one behind it the mixer would not give back just now.
+  async takeBackForResend(item: QueueItem): Promise<'ok' | 'committed' | 'break-armed' | 'mixer-busy'> {
     if (!item.sent) {
       await this.discardUnpublishedBlend(item);
       return 'ok';
@@ -5366,8 +5389,13 @@ class Queue {
     // with no id of its own to pull; leaving it would air dead air elsewhere.
     if (queueEdit.breakArmedAhead(item)) return 'break-armed';
     const id = item.track?.id || '';
+    await this.sentRowsLanded();
     const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(id, this.laterSentCopies(item));
-    if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) return 'committed';
+    if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) {
+      if (this.isMixerHead(item)) return 'committed';
+      this.log('error', `the mixer would not give back "${item.track?.title}" (${rid ? 'remove refused' : 'not found in dj_queue'}), though rows ahead of it are still queued`);
+      return 'mixer-busy';
+    }
     // Unsent from here, before the awaits below: the reconcile sweep would
     // otherwise find a confirmed row missing from dj_queue and drop it.
     item.sent = false;
@@ -5422,7 +5450,7 @@ class Queue {
   // row first, and the drain sends them again in the new order. A row the
   // mixer will not give back stops it there: the order stays as it was, and
   // the rows already taken back are sent again in that order.
-  private async applyOrder(order: string[]): Promise<{ ok: true } | { ok: false; reason: 'committed' | 'break-armed' }> {
+  private async applyOrder(order: string[]): Promise<{ ok: true } | { ok: false; reason: 'committed' | 'break-armed' | 'mixer-busy' }> {
     const before = this.upcoming.map(i => this.qidOf(i));
     const k = queueEdit.firstDivergence(before, order);
     if (k < 0) return { ok: true };
@@ -5505,8 +5533,16 @@ class Queue {
         : this.upcoming.find(i => i.track?.id === trackId);
       if (!item) return { ok: false as const, reason: 'not-queued' as const };
       if (queueEdit.breakArmedAhead(item)) return { ok: false as const, reason: 'break-armed' as const };
+      // The mixer's next row before the remove waits for the handoff, or after
+      // it: a track that starts meanwhile makes the row behind it the next one,
+      // and that one can have left dj_queue for air.
+      const wasHead = this.isMixerHead(item);
       const removed = await this.removeUpcomingItem(item);
-      if (!removed.ok) return { ok: false as const, reason: removed.reason === 'already-playing' ? 'committed' as const : 'not-queued' as const };
+      if (!removed.ok) {
+        if (removed.reason !== 'already-playing') return { ok: false as const, reason: 'not-queued' as const };
+        const head = wasHead || this.isMixerHead(item);
+        return { ok: false as const, reason: head ? 'committed' as const : 'mixer-busy' as const };
+      }
       return { ok: true as const, track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null } };
     });
     return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
@@ -5538,9 +5574,14 @@ class Queue {
           kept.push({ qid, reason: 'break-armed' });
           continue;
         }
+        // Asked before and after the handoff wait, as in removeUpcomingChecked.
+        const wasHead = this.isMixerHead(item);
         const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
         if (result.ok) removed++;
-        else kept.push({ qid, reason: result.reason === 'already-playing' ? 'committed' : 'mixer-refused' });
+        else {
+          const head = wasHead || this.isMixerHead(item);
+          kept.push({ qid, reason: result.reason === 'already-playing' && head ? 'committed' : 'mixer-refused' });
+        }
       }
       this.log('scheduler', `operator cleared the queue: ${removed} removed`
         + (kept.length ? `, ${kept.length} kept (${[...new Set(kept.map(k => k.reason))].join(', ')})` : ''));
@@ -6225,6 +6266,12 @@ class Queue {
         : null,
       upcoming: this.upcoming.map((item, n) => ({
         ...mapItem(item),
+        // No edit can move or remove this row (S2): a pause-and-talk break is
+        // in the mixer ahead of it (queue-edit-policy.ts breakArmedAhead), so
+        // a console disables its controls. Absent otherwise. The row the mixer
+        // takes next is not flagged: whether it has left dj_queue is a telnet
+        // read, and an edit that meets it answers `committed`.
+        locked: queueEdit.breakArmedAhead(item) || undefined,
         duration: seconds(timing[n].durationSec),
         airsAt: timing[n].airsInSec == null
           ? undefined

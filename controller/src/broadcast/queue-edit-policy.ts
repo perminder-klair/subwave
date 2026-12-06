@@ -20,7 +20,9 @@
 //     opening tracks) and listener requests move freely, around and past the
 //     AI's picks, which shift by one as a row passes them.
 //   * Nothing goes ahead of a row that has left the mixer's queue on its way
-//     to air (`committed`); Play next lands right after it and says so.
+//     to air (`committed`); Play next lands right after it and says so. Only
+//     the row the mixer takes next can have: it takes rows in order. A row
+//     behind it the mixer will not give back just then is `mixer-busy`.
 //
 // Clear upcoming removes every row that can still come back from the mixer.
 // The one committed row plays. Listener requests stay in Auto, where nobody

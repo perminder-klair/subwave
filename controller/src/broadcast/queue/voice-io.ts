@@ -59,6 +59,14 @@ export async function writeHandoff(path: string, contents: string | (() => strin
   return next;
 }
 
+// Settles once every handoff written to `path` so far has been consumed by
+// Liquidsoap (or its wait timed out). A write returns as soon as the file is
+// on disk, a poll before the mixer holds it, so a reader asking the mixer
+// about what was just handed over waits here first. Never rejects.
+export function handoffsLanded(path: string): Promise<void> {
+  return _handoffChains.get(path) ?? Promise.resolve();
+}
+
 // Serialize spoken playback across both voice channels, holding for the clip duration. The
 // caller returns after its handoff; the next caller waits for playback to finish. #310.
 let _voiceChain: Promise<void> = Promise.resolve();
