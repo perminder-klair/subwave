@@ -28,6 +28,7 @@ let missingModel = false;
 let measured = 0;
 let facetRequests = 0;
 let lastGridDevice: string | undefined;
+let lastGridOptIn: boolean | undefined;
 let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -39,6 +40,7 @@ const sidecar = createServer(async (req, res) => {
   facetRequests++;
   const facet = payload.facets[0];
   if (facet === 'beat_grid') lastGridDevice = payload.beat_grid_device;
+  if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
     return answer({ beat_grid_source: current });
@@ -360,4 +362,22 @@ test('backfill counts legacy coverage, keeps in-flight work on cancel and resume
   for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'complete');
   assert.equal(measured, before + 1);
+});
+
+test('station defaults to Legacy and persists an explicit Whole-track choice', async () => {
+  const settings = await import('../src/settings.js');
+  const { wholeBeatGridEnabled } = await import('../src/music/whole-beat-grid.js');
+  delete process.env.ANALYZE_DOWNBEATS;
+  assert.equal(wholeBeatGridEnabled(), false);
+  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  await settings.load();
+  assert.equal(wholeBeatGridEnabled(), true);
+  db.upsertTrackMeta('opt-in-test', file);
+  assert.equal((await prepareWholeBeatGrid('opt-in-test')).outcome, 'measured');
+  assert.equal(lastGridOptIn, true);
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  assert.equal(wholeBeatGridEnabled(), false);
+  assert.equal(cachedWholeBeatGrid('opt-in-test'), null);
+  assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
 });

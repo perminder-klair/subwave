@@ -11,6 +11,7 @@ import type { Batch, BudgetMode, RescanOpts, TagSteps } from './LibraryTaggingPa
 import { num } from './LibraryTaggingPanel';
 import ScheduledTaggingCard from './library/ScheduledTaggingCard';
 import { BeatGridAdvanced } from './library/BeatGridControls';
+import { useLibrary } from './library/LibraryContext';
 
 type Tab = 'run' | 'rescan' | 'reset';
 
@@ -54,6 +55,11 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'rescan', label: 'Re-scan' },
   { key: 'reset', label: 'Reset' },
 ];
+
+function BeatGridDialogControls({ onDone, analysisOff, busy }: { onDone: () => void; analysisOff: boolean; busy: boolean }) {
+  const { adminFetch, ready } = useLibrary();
+  return <BeatGridAdvanced adminFetch={adminFetch} ready={ready} onDone={onDone} analysisOff={analysisOff} busy={busy} />;
+}
 
 export default function LibraryTaggingModal(p: Props) {
   const [tab, setTab] = useState<Tab>('run');
@@ -166,7 +172,7 @@ export default function LibraryTaggingModal(p: Props) {
   if (p.intent === 'beat-grids') {
     return (
       <Modal open={p.open} onOpenChange={p.onOpenChange} title="Library Tagger · Advanced" width={620}>
-        {p.open && <BeatGridAdvanced onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy} />}
+        {p.open && <BeatGridDialogControls onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy} />}
       </Modal>
     );
   }

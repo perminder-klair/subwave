@@ -1995,9 +1995,9 @@ _downbeat_last_used = time.time()
 _downbeat_release_started = False
 
 
-def get_downbeat_tracker():
+def get_downbeat_tracker(whole_grid_opt_in=False):
     global _downbeat_tracker, _downbeat_failed, _downbeat_last_used
-    if DOWNBEATS is None or _downbeat_failed:
+    if (DOWNBEATS is None and not whole_grid_opt_in) or _downbeat_failed:
         return None
     if _downbeat_tracker is None:
         try:
@@ -4558,7 +4558,8 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
 
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
-    if DOWNBEATS != "beat-this":
+    opt_in = req.get("whole_beat_grid_opt_in") is True
+    if DOWNBEATS != "beat-this" and not opt_in:
         return _unavailable("Beat This is off")
     device = req.get("beat_grid_device", "cpu")
     if device not in ("auto", "cpu", "gpu"):
@@ -4580,7 +4581,7 @@ def whole_beat_grid_facet(librosa, req, name):
         if name == "beat_grid_source" or req.get("beat_grid_source") == source:
             return _ok({"beat_grid_source": source})
 
-        tracker = get_downbeat_tracker()
+        tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
         if tracker is None or tracker.model_sha256 != SMALL0_SHA256:
             return _unavailable("Beat This small0 model unavailable")
         import numpy as np

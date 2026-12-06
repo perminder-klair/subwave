@@ -4,9 +4,10 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Play } from 'lucide-react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
-import { adminJson } from '../../../lib/admin-query';
+import { adminJson, type AdminFetch } from '../../../lib/admin-query';
 import { errorMessage } from '../../../lib/notify';
 import { Btn } from '../ui';
+import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
 
 const endpoint = '/library/beat-grids';
@@ -31,8 +32,7 @@ type Status = {
   } | null;
 };
 
-function useBeatGrids() {
-  const { adminFetch, ready } = useLibrary();
+function useBeatGrids(adminFetch: AdminFetch, ready = true) {
   const client = useQueryClient();
   const status = useQuery({
     queryKey, enabled: ready,
@@ -56,13 +56,12 @@ function useBeatGrids() {
 const help = 'Whole-track grids help transitions land on the beat, even when a track ends early. Legacy grids cover the beginning or end.';
 
 export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced: () => void; busy: boolean; analysisOff: boolean }) {
-  const { data, error, action, running } = useBeatGrids();
+  const { adminFetch, ready } = useLibrary();
+  const { data, error, action, running } = useBeatGrids(adminFetch, ready);
   const counts = data?.counts;
-  const job = data?.job;
   const coverage = counts?.total ? counts.whole / counts.total * 100 : 0;
   const fill = useRef<HTMLSpanElement>(null);
   useDynamicStyle(fill, { width: `${coverage}%` });
-  const finished = job ? job.ready + job.sparse + job.skipped + job.failed : 0;
   return (
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
       <span className="caption flex items-center gap-2"><Activity size={13} /> Beat grids</span>
@@ -91,47 +90,76 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
       <div className="basis-full text-[11px] leading-relaxed text-muted">
         <p>{help}</p>
         <p>
-          {data && !data.enabled ? 'Beat This is off. ' : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
+          {data && !data.enabled ? 'Using Legacy grids. ' : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
           {data?.enabled && 'Saved grids stay in use when automatic preparation is paused. '}
-          <button type="button" className="font-bold text-vermilion underline underline-offset-2" onClick={openAdvanced}>
+          <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'beat-grids')}>
             Manage beat grids in Advanced settings →
-          </button>
+          </a>
         </p>
       </div>
-      {job && (
-        <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-          <div role="status" className="flex flex-wrap gap-x-2">
-            <b>{job.status === 'running' && job.waiting ? 'Waiting for quiet time or library maintenance' :
-              job.status === 'cancelling' ? 'Cancelling after this track' :
-                job.status === 'running' ? (job.total ? 'Preparing beat grids' : 'Finding eligible tracks') :
-                  job.status === 'complete' ? 'Beat grid run complete' :
-                    job.status === 'cancelled' ? 'Beat grid run cancelled' : 'Beat grid run failed'}</b>
-            <span>{finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>
-            {job.device && <span>Last measured on {job.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
-            {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
-            {job.error && <span>{job.error}</span>}
-          </div>
-          {running && (
-            <Btn sm onClick={() => action.mutate({ suffix: '/cancel' })} disabled={action.isPending || job.status === 'cancelling'}>
-              Cancel
-            </Btn>
-          )}
-        </div>
-      )}
+      <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
       {(error || action.error) && <p role="alert" className="basis-full text-[11px] text-vermilion">{errorMessage(action.error ?? error)}</p>}
     </div>
   );
 }
 
-export function BeatGridAdvanced({ onDone, analysisOff, busy }: { onDone: () => void; analysisOff: boolean; busy: boolean }) {
-  const { data, error, action, running } = useBeatGrids();
+function BeatGridProgress({ job, onCancel, pending }: {
+  job: Status['job'] | undefined; onCancel: () => void; pending: boolean;
+}) {
+  if (!job) return null;
+  const running = job.status === 'running' || job.status === 'cancelling';
+  const finished = job.ready + job.sparse + job.skipped + job.failed;
+  return (
+    <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+      <div role="status" className="flex flex-wrap gap-x-2">
+        <b>{job.status === 'running' && job.waiting ? 'Waiting for quiet time or library maintenance' :
+          job.status === 'cancelling' ? 'Cancelling after this track' :
+            job.status === 'running' ? (job.total ? 'Preparing beat grids' : 'Finding eligible tracks') :
+              job.status === 'complete' ? 'Beat grid run complete' :
+                job.status === 'cancelled' ? 'Beat grid run cancelled' : 'Beat grid run failed'}</b>
+        <span>{finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>
+        {job.device && <span>Last measured on {job.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
+        {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
+        {job.error && <span>{job.error}</span>}
+      </div>
+      {running && (
+        <Btn sm onClick={onCancel} disabled={pending || job.status === 'cancelling'}>
+          Cancel
+        </Btn>
+      )}
+    </div>
+  );
+}
+
+export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy, chooseMode = false }: {
+  adminFetch: AdminFetch;
+  ready?: boolean;
+  onDone?: () => void;
+  analysisOff?: boolean;
+  busy: boolean;
+  chooseMode?: boolean;
+}) {
+  const { data, error, action, running } = useBeatGrids(adminFetch, ready);
   const [refresh, setRefresh] = useState(false);
   const [limit, setLimit] = useState(100);
   const [device, setDevice] = useState<Device>('auto');
   return (
-    <div className="flex flex-col gap-3 p-3 text-[12px] text-ink sm:p-5">
+    <div className={`flex flex-col gap-3 text-[12px] text-ink${onDone ? ' p-3 sm:p-5' : ''}`}>
       <p className="text-muted">{help}</p>
-      {data && !data.enabled && <p>Beat This is off. Set <code>ANALYZE_DOWNBEATS=beat-this</code> for the controller and analyzer to enable it.</p>}
+      {chooseMode && data && (
+        <div className="lib-batch self-start">
+          <label htmlFor="beat-grid-style">Grid style</label>
+          <select id="beat-grid-style" value={data.enabled ? 'whole' : 'legacy'} disabled={action.isPending}
+            onChange={e => action.mutate({ method: 'PATCH', body: { enabled: e.target.value === 'whole' } })}>
+            <option value="legacy">Legacy</option>
+            <option value="whole">Whole-track (Beat This)</option>
+          </select>
+        </div>
+      )}
+      {data && !data.enabled && <p>
+        Legacy grids are active. Choose Whole-track to opt in.
+        {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'beat-grids')}>Open Advanced settings</a>.</>}
+      </p>}
       {analysisOff && <p>Start or connect an analyzer before preparing grids.</p>}
       <fieldset className="grid gap-2">
         <legend className="mb-2 font-semibold">Beat grid job</legend>
@@ -166,8 +194,9 @@ export function BeatGridAdvanced({ onDone, analysisOff, busy }: { onDone: () => 
       </div>
       <p className="text-muted">If CUDA is unavailable, the analyzer uses CPU and records why.</p>
       {(error || action.error) && <p role="alert" className="text-vermilion">{errorMessage(action.error ?? error)}</p>}
+      {!onDone && <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />}
       <div className="flex justify-end gap-2 border-t border-dashed border-separator-strong pt-3">
-        <Btn onClick={onDone}>Close</Btn>
+        {onDone && <Btn onClick={onDone}>Close</Btn>}
         <Btn tone="accent" disabled={!data?.enabled || analysisOff || busy || running || action.isPending}
           onClick={() => action.mutate({ suffix: '/backfill', body: { limit, device, refresh } }, { onSuccess: onDone })}>
           <Play size={12} /> {refresh ? 'Re-measure grids' : 'Start backfill'}

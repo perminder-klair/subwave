@@ -811,6 +811,7 @@ class AnalyzeRequest(BaseModel):
     # fingerprint matches the bytes fetched for this track.
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
+    whole_beat_grid_opt_in: bool = False
     # Facet requests only: a tail measured without the vocal/stems facets also
     # carries the outro's vocal ranges (Demucs on the tail window only).
     tail_vocals: bool = False
@@ -881,6 +882,8 @@ async def analyze(req: AnalyzeRequest):
             payload["beat_grid_source"] = req.beat_grid_source
         if facets == ["beat_grid"] and req.beat_grid_device is not None:
             payload["beat_grid_device"] = req.beat_grid_device
+        if facets in (["beat_grid"], ["beat_grid_source"]) and req.whole_beat_grid_opt_in:
+            payload["whole_beat_grid_opt_in"] = True
         if req.tail_vocals:
             payload["tail_vocals"] = True
         if req.stream_url and "url" not in payload:

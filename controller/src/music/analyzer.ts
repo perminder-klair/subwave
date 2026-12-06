@@ -1452,6 +1452,7 @@ export async function requestWholeBeatGrid(
   if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
   const result = await rawFacetRequest({
     url: subsonic.getRawStreamUrl(songId), facets: [facet],
+    whole_beat_grid_opt_in: true,
     ...(facet === 'beat_grid' ? { beat_grid_device: device } : {}),
     ...(cachedSource ? { beat_grid_source: cachedSource } : {}),
   });

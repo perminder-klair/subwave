@@ -631,10 +631,16 @@ lean analyzer — enable the heavy tier with `ANALYZER_HEAVY=1`
 
 ### Real downbeats with Beat This
 
-Set `ANALYZE_DOWNBEATS=beat-this` for the controller and analyzer to enable
-[Beat This!](https://github.com/CPJKU/beat_this). The standard analyzer and AIO
-images include the CPU `small0` model. Beat This measures downbeats alongside
-the existing BPM and key analysis.
+Legacy grids are the default. In **Settings → Library Tagger → Advanced → Beat
+grids**, choose **Whole-track (Beat This)** to opt in to whole-recording
+measurements and use them for transitions. The same panel can prepare or
+re-measure grids. Switching back to Legacy keeps saved whole-track grids for
+later use.
+
+Existing deployments with `ANALYZE_DOWNBEATS=beat-this` stay opted in until an
+operator picks a grid style. On the analyzer, that variable also enables
+[Beat This!](https://github.com/CPJKU/beat_this) for the existing head and tail
+windows. The standard analyzer and AIO images include the CPU `small0` model.
 
 The station prepares missing grids for eligible queued or airing tracks one
 at a time. Playback continues while the analyzer works, and a later play can

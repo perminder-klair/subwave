@@ -2,6 +2,7 @@
 // before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
 import { logEvent } from '../observability/events.js';
+import * as settings from '../settings.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { envStr } from '../util/env.js';
 import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
@@ -42,7 +43,8 @@ function parseSavedGrid(gridJson: string | null): WholeTrackBeatGrid | null {
 }
 
 export function wholeBeatGridEnabled(): boolean {
-  return envStr('ANALYZE_DOWNBEATS', '').toLowerCase() === 'beat-this';
+  return settings.get().audio.wholeTrackBeatGrids
+    ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
 }
 
 function savedGridFor(row: TrackSnapshot | undefined): WholeTrackBeatGrid | null {

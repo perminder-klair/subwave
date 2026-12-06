@@ -53,9 +53,16 @@ export const router = express.Router();
 router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
 router.patch('/library/beat-grids', requireAdmin, async (req, res) => {
-  const paused = req.body?.paused;
-  if (typeof paused !== 'boolean') return res.status(400).json({ error: 'paused must be a boolean' });
-  await settings.update({ audio: { beatGridBackgroundPaused: paused } });
+  const { paused, enabled } = req.body ?? {};
+  if ((paused === undefined && enabled === undefined) ||
+    (paused !== undefined && typeof paused !== 'boolean') ||
+    (enabled !== undefined && typeof enabled !== 'boolean')) {
+    return res.status(400).json({ error: 'Expected a boolean for enabled or paused.' });
+  }
+  await settings.update({ audio: {
+    ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
+    ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
+  } });
   return res.json(beatGridStatus());
 });
 
