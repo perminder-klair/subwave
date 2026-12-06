@@ -52,7 +52,8 @@ import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
-import { claimOperatorPress, recordSpokenPress } from './operator-lines.js';
+import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
+import { dropBoothText } from './voice-drop.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -125,6 +126,7 @@ import type {
   DjLogEntry,
   NowPlaying,
   Persona,
+  PlacedDrop,
   QueueItem,
   RecentPlay,
   Track,
@@ -3846,6 +3848,9 @@ class Queue {
   }
 
   private async publishIntro(item: QueueItem, predecessor: Track | null, { overBed }: { overBed: boolean }) {
+    // The operator's drops take this change in place of the link (placing one
+    // cleared it). A manual press, so no automatic gate asks.
+    if (item?.drops?.length && !item.introAired) return this.airPlacedDrops(item, { overBed });
     // Station voice off (settings.tts.enabled). The generation sites already
     // skip writing intros, so this only catches an item queued BEFORE the
     // switch was flipped — it must not air its script now. Backstop, not the
@@ -3963,6 +3968,92 @@ class Queue {
     } catch (err) {
       this.log('error', `Air intro failed: ${(err as Error).message}`);
     }
+  }
+
+  // The voice drops placed before this track (voice-drop.ts), now it is on
+  // air: each through the voice chain in turn, verbatim, with no TTS trim, and
+  // the operator's line beside each as it airs. Same channel rule as a link.
+  private async airPlacedDrops(item: QueueItem, { overBed }: { overBed: boolean }) {
+    item.introAired = true;
+    this.persist();
+    const channel = voiceChannelFor('dj-speak', { overBed });
+    const targetFile = channel === 'intro' ? config.liquidsoap.introFile : config.liquidsoap.sayFile;
+    for (const drop of item.drops ?? []) {
+      if (!existsSync(drop.wavPath)) {
+        this.log('error', `A voice drop placed before "${item.track?.title}" lost its file, so it did not air`);
+        continue;
+      }
+      const text = dropBoothText(drop.durationSec);
+      const seg: SegmentDesc = {
+        kind: 'dj-speak',
+        channel,
+        text,
+        meta: { ...VERBATIM_META, [OPERATOR_PRESS_META]: { action: 'drop' } },
+        persona: null,
+      };
+      try {
+        const handoff = await this._airVoice(targetFile, drop.wavPath, text, 0, { onQueued: q => this.onQueued(q, seg) });
+        void this.onSpoken(handoff, seg);
+      } catch (err) {
+        this.log('error', `Air voice drop failed: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  // The change into `item` is the operator's: its link goes, before or after
+  // its render, so the host never talks there (voice-drop.ts).
+  private yieldLinkToDrops(item: QueueItem) {
+    if (!item.introScript && !item.introWav) return;
+    this._introRenders.invalidate(item);
+    const wav = item.introWav;
+    item.introScript = null;
+    item.introKind = undefined;
+    item.introWav = null;
+    item.introPersona = null;
+    item.introHostSpeech = null;
+    item.introSessionKey = null;
+    item.linkPrev = null;
+    item.linkClockAt = null;
+    if (wav) void unlink(wav).catch(() => {});
+    this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's voice drop takes that change`);
+  }
+
+  /** Places a voice drop before the queued row `qid` (voice-drop.ts). A row
+   *  whose change has started can't take one. */
+  placeDrop(qid: string, drop: PlacedDrop): { ok: true; item: QueueItem } | { ok: false; reason: 'not-queued' | 'airing' } {
+    const item = this.upcoming.find(i => this.qidOf(i) === qid);
+    if (!item) return { ok: false, reason: 'not-queued' };
+    if (item.introAired) return { ok: false, reason: 'airing' };
+    this.yieldLinkToDrops(item);
+    item.drops = [...(item.drops ?? []), drop];
+    this.log('scheduler', `operator placed a voice drop before "${item.track?.title}"`);
+    this.persist();
+    return { ok: true, item };
+  }
+
+  /** Takes a placed drop out of the queue and deletes its file. */
+  removeDrop(id: string): { ok: true } | { ok: false; reason: 'not-found' | 'airing' } {
+    const item = this.upcoming.find(i => i.drops?.some(d => d.id === id));
+    if (!item) {
+      return this.current?.drops?.some(d => d.id === id) ? { ok: false, reason: 'airing' } : { ok: false, reason: 'not-found' };
+    }
+    if (item.introAired) return { ok: false, reason: 'airing' };
+    const drop = item.drops!.find(d => d.id === id)!;
+    item.drops = item.drops!.filter(d => d.id !== id);
+    if (!item.drops.length) delete item.drops;
+    void unlink(drop.wavPath).catch(() => {});
+    this.log('scheduler', `operator removed a voice drop before "${item.track?.title}"`);
+    this.persist();
+    return { ok: true };
+  }
+
+  /** The placed drops' files the queue still holds, for the sweep. */
+  placedDropFiles(): Set<string> {
+    const files = new Set<string>();
+    for (const item of [...(this.current ? [this.current] : []), ...this.upcoming]) {
+      for (const d of item.drops ?? []) files.add(d.wavPath);
+    }
+    return files;
   }
 
   // Play a pre-rendered sound effect from the library UNDER the DJ voice.
@@ -5160,7 +5251,10 @@ class Queue {
   // past the #619 guard), and `find(i => i.track.id === …)` would then cancel
   // the first copy twice and leave the second queued. Every telnet pull-back and
   // both stem cascades stay here, in one place, for both callers.
-  async removeUpcomingItem(item: QueueItem, reason = 'operator'): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
+  // `dropsFollow`: the voice drops placed before this row pass to the next one
+  // (they are tied to the gap, not the track), or go when there is none. A
+  // clear passes false: what it removes, it removes.
+  async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropsFollow = true }: { dropsFollow?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
     if (!this.upcoming.includes(item)) return { ok: false, reason: 'not-queued' };
     const trackId = item.track?.id || '';
     await this.discardUnpublishedBlend(item);
@@ -5233,6 +5327,18 @@ class Queue {
     }
 
     const idx = this.upcoming.indexOf(item);
+    if (item.drops?.length) {
+      const next = idx === -1 ? undefined : this.upcoming[idx + 1];
+      if (dropsFollow && next && !next.introAired) {
+        this.yieldLinkToDrops(next);
+        next.drops = [...item.drops, ...(next.drops ?? [])];
+        this.log('scheduler', `voice drop${item.drops.length > 1 ? 's' : ''} before "${item.track.title}" now before "${next.track.title}"`);
+      } else {
+        for (const d of item.drops) void unlink(d.wavPath).catch(() => {});
+        this.log('scheduler', `voice drop${item.drops.length > 1 ? 's' : ''} before "${item.track.title}" removed with it`);
+      }
+      delete item.drops;
+    }
     if (idx !== -1) this.upcoming.splice(idx, 1);
     this.log('scheduler', `${reason} removed from queue: ${item.track.title} — ${item.track.artist}`);
     this.persist();
@@ -5625,7 +5731,7 @@ class Queue {
         }
         // Asked before and after the handoff wait, as in removeUpcomingChecked.
         const wasHead = this.isMixerHead(item);
-        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
+        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropsFollow: false });
         if (result.ok) removed++;
         else {
           const head = wasHead || this.isMixerHead(item);
@@ -6321,6 +6427,9 @@ class Queue {
         // takes next is not flagged: whether it has left dj_queue is a telnet
         // read, and an edit that meets it answers `committed`.
         locked: queueEdit.breakArmedAhead(item) || undefined,
+        // The operator's voice drops placed before this row (voice-drop.ts),
+        // in airing order. Absent when none.
+        drops: item.drops?.length ? item.drops.map(d => ({ id: d.id, durationSec: d.durationSec })) : undefined,
         duration: seconds(timing[n].durationSec),
         airsAt: timing[n].airsInSec == null
           ? undefined

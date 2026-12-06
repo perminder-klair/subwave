@@ -183,6 +183,12 @@ export interface QueueItem {
   linkClockAt?: number | null;
   introWav?: string | null;
   introAired?: boolean;
+  // The operator's voice drops placed before this track (voice-drop.ts, S4),
+  // in the order they air. They take the change into this track in place of
+  // its link: publishIntro airs them instead, and placing one clears the
+  // link. A drop is tied to the track after its gap: it moves with it, and
+  // passes to the next track when this one is removed (never on a clear).
+  drops?: PlacedDrop[];
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
   // (broadcast/bed-policy.ts). The bed's own start is what fires airIntro — see
@@ -290,3 +296,10 @@ export interface NowPlaying {
 //   aggressive → uniform 1-3 tracks
 // A DJ-mode persona reads one rung chattier (effectiveFrequency), so it links
 
+/** A voice drop waiting in the queue (broadcast/voice-drop.ts). */
+export interface PlacedDrop {
+  id: string;
+  wavPath: string;
+  durationSec: number;
+  placedAt: string;
+}
