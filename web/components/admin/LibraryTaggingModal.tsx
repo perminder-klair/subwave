@@ -56,9 +56,12 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'reset', label: 'Reset' },
 ];
 
-function BeatGridDialogControls({ onDone, analysisOff, busy }: { onDone: () => void; analysisOff: boolean; busy: boolean }) {
+function BeatGridDialogControls({ onDone, analysisOff, busy, fixedRefresh }: {
+  onDone: () => void; analysisOff: boolean; busy: boolean; fixedRefresh?: boolean;
+}) {
   const { adminFetch, ready } = useLibrary();
-  return <BeatGridAdvanced adminFetch={adminFetch} ready={ready} onDone={onDone} analysisOff={analysisOff} busy={busy} />;
+  return <BeatGridAdvanced adminFetch={adminFetch} ready={ready} onDone={onDone} analysisOff={analysisOff} busy={busy}
+    fixedRefresh={fixedRefresh} />;
 }
 
 export default function LibraryTaggingModal(p: Props) {
@@ -169,6 +172,17 @@ export default function LibraryTaggingModal(p: Props) {
     p.onOpenChange(false);
   };
 
+  const beatGridOptions = (refresh: boolean) => (
+    <details key={refresh ? 'rescan-grids' : 'run-grids'} className="border-t border-dashed border-separator-strong pt-3">
+      <summary className="cursor-pointer text-[11px] font-bold text-ink">Advanced</summary>
+      <p className="mt-2 text-[11px] text-muted">
+        {refresh ? 'Refresh whole-track beat grids for tracks already measured.' : 'Fill gaps in whole-track beat grid coverage.'}
+      </p>
+      <BeatGridDialogControls onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy}
+        fixedRefresh={refresh} />
+    </details>
+  );
+
   if (p.intent === 'beat-grids') {
     return (
       <Modal open={p.open} onOpenChange={p.onOpenChange} title="Library Tagger · Advanced" width={620}>
@@ -259,6 +273,7 @@ export default function LibraryTaggingModal(p: Props) {
                 </div>
               )}
             </div>
+            {beatGridOptions(false)}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-separator-strong pt-3.5">
               <div className="lib-batch">
                 <label htmlFor="modal-batch">Limit</label>
@@ -345,6 +360,7 @@ export default function LibraryTaggingModal(p: Props) {
                 </div>
               )}
             </div>
+            {beatGridOptions(true)}
             <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-dashed border-separator-strong pt-3.5">
               <Btn onClick={() => p.onOpenChange(false)}>Cancel</Btn>
               <Btn tone="accent" disabled={!anyPass || p.busy} onClick={runRescan}>

@@ -131,16 +131,18 @@ function BeatGridProgress({ job, onCancel, pending }: {
   );
 }
 
-export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy, chooseMode = false }: {
+export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy, chooseMode = false, fixedRefresh }: {
   adminFetch: AdminFetch;
   ready?: boolean;
   onDone?: () => void;
   analysisOff?: boolean;
   busy: boolean;
   chooseMode?: boolean;
+  fixedRefresh?: boolean;
 }) {
   const { data, error, action, running } = useBeatGrids(adminFetch, ready);
-  const [refresh, setRefresh] = useState(false);
+  const [selectedRefresh, setRefresh] = useState(false);
+  const refresh = fixedRefresh ?? selectedRefresh;
   const [limit, setLimit] = useState(100);
   return (
     <div className={`flex flex-col gap-3 text-[12px] text-ink${onDone ? ' p-3 sm:p-5' : ''}`}>
@@ -160,7 +162,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'beat-grids')}>Open Advanced settings</a>.</>}
       </p>}
       {analysisOff && <p>Start or connect an analyzer before preparing grids.</p>}
-      <fieldset className="grid gap-2">
+      {fixedRefresh === undefined && <fieldset className="grid gap-2">
         <legend className="mb-2 font-semibold">Beat grid job</legend>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={!refresh} onChange={() => setRefresh(false)} />
@@ -170,7 +172,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={refresh} onChange={() => setRefresh(true)} />
           <span><b>Re-measure beat grids</b><br /><span className="text-muted">Refresh tracks that already have a whole-track result.</span></span>
         </label>
-      </fieldset>
+      </fieldset>}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <div className="lib-batch">
           <label htmlFor="beat-grid-limit">Limit</label>
@@ -203,7 +205,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         {onDone && <Btn onClick={onDone}>Close</Btn>}
         <Btn tone="accent" disabled={!data?.enabled || analysisOff || busy || running || action.isPending}
           onClick={() => action.mutate({ suffix: '/backfill', body: { limit, refresh } }, { onSuccess: onDone })}>
-          <Play size={12} /> {refresh ? 'Re-measure grids' : 'Start backfill'}
+          <Play size={12} /> {refresh ? 'Re-measure beat grids' : 'Prepare beat grids'}
         </Btn>
       </div>
     </div>
