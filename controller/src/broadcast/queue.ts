@@ -2430,7 +2430,7 @@ class Queue {
             if (!force && remaining != null && remaining > Number(settings.get().crossfadeDuration || 10) + 10) break;
             const members = this.upcoming.filter(candidate => candidate.flow?.occurrenceId === item.flow!.occurrenceId);
             const show = settings.resolveActiveShow(new Date(Date.now() + (remaining ?? 0) * 1000));
-            const rejected = item.aiPicked ? this.automaticFlowRejection(item.flow, show, remaining == null ? null : Date.now() + (remaining + this.hiddenDelayBeforeItemAirs(item)) * 1000) : null;
+            const rejected = item.aiPicked ? this.automaticFlowRejection(item.flow, show, remaining == null ? null : Date.now() + (remaining + this.ownHiddenDelaySec(item)) * 1000) : null;
             if (rejected) this.log('picker', `Flow “${item.flow.label}” refused at delivery: ${rejected}`);
             if (rejected || members.length !== item.flow.members.length || item.flow.index !== 0 || !existsSync(item.flow.path)
                 || members.some(member => blocklist.hitOf(member.track))) {
