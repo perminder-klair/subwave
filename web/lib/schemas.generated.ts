@@ -361,9 +361,11 @@ export type FadeBody = SkipBody;
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
  *   * `nothing-on-air`: the station has no track on air it knows of;
+ *   * `blend-queued`: a rendered stem-blend clip waits behind the track, and
+ *     it carries the track's own tail, so a fade would end in it at full level;
  *   * `mixer-too-old`: the mixer has no `fade_out` (an older broadcast image).
  */
-export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'mixer-too-old'] as const;
+export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
 
 // ─── from controller/src/schemas/file-format.ts ──────────────────────────
@@ -7016,6 +7018,28 @@ export const seamMarkersSchema = z.object({
   }).optional(),
 });
 
+/**
+ * Fade out now (S7, `POST /dj/fade`): a fade while it runs, as the answer and
+ * the admin seam read carry it. The one definition of the shape: the queue
+ * keeps it (broadcast/fade-policy.ts `FadeState`) and the seam read passes it on.
+ *   * `startedAt`: epoch ms the mixer started the ramp (the live edge);
+ *   * `next`: what follows the fade. `queued` once the held pick is committed
+ *     in the mixer before the fade ends, `fallback` when nothing is queued or
+ *     the commit did not land in time, `pending` while the commit is still
+ *     being waited on (as skip's `pending`/`committed`).
+ */
+export const FADE_NEXT = ['queued', 'fallback', 'pending'] as const;
+export const fadeStateSchema = z.object({
+  trackId: z.string().nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  startedAt: z.number(),
+  durationSec: z.number(),
+  next: z.enum(FADE_NEXT),
+});
+export type FadeState = z.infer<typeof fadeStateSchema>;
+export type FadeNext = (typeof FADE_NEXT)[number];
+
 export const seamReadSchema = z.object({
   /** When the controller answered. */
   asOf: z.number(),
@@ -7044,15 +7068,8 @@ export const seamReadSchema = z.object({
    *  length a fade would run, so a console can show the control and state it
    *  before the press. Absent on an older station. */
   fadeOut: z.object({ durationSec: z.number() }).optional(),
-  /** The fade running now: the track, when the mixer started the ramp (epoch
-   *  ms, the live edge) and its length. Absent while nothing fades. */
-  fade: z.object({
-    trackId: z.string().nullable(),
-    title: z.string().nullable(),
-    artist: z.string().nullable(),
-    startedAt: z.number(),
-    durationSec: z.number(),
-  }).optional(),
+  /** The fade running now (fadeStateSchema). Absent while nothing fades. */
+  fade: fadeStateSchema.optional(),
 });
 
 export type SeamDrop = z.infer<typeof seamDropSchema>;

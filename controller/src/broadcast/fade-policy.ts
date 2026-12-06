@@ -20,6 +20,23 @@
 // the tail jumps back up. So a track with less left than the fade plus its
 // crossfade plus a second is refused as `ending`: it is about to end anyway.
 // The remaining time is the queue's own estimate; unknown means no refusal.
+//
+// A blend queued. A rendered stem-blend clip rides in dj_queue right behind its
+// outgoing track, and it is that track's own tail mixed into the next one's
+// head. The fade's hard switch lands on the clip, so the faded track would come
+// back at full level in it: refused as `blend-queued`. Taking the clip back
+// instead is not the simple path: it carries the incoming track's id (the mixer
+// finds a row by id), and the outgoing track's cue_out was moved early for it.
+//
+// What follows, said honestly. The held pick is committed while the fade runs
+// (not awaited), so the answer says `pending` while something is queued, and
+// the fade's `next` becomes `queued` once the commit lands before the fade
+// ends, else `fallback`, as skip's `pending`/`committed` does.
+
+import type { FadeNext, FadeState } from '../schemas/transitions.js';
+import type { FadeRefusalReason } from '../schemas/dj.js';
+
+export type { FadeState };
 
 export const FADE_MIN_SEC = 3;
 export const FADE_MAX_SEC = 15;
@@ -40,15 +57,29 @@ export function fadeTooLate(input: { remainingSec: number | null; fadeSec: numbe
   return input.remainingSec <= input.fadeSec + cross + FADE_MARGIN_SEC;
 }
 
-/** While a fade runs, what the queue remembers of it. */
-export interface FadeState {
-  trackId: string | null;
-  title: string | null;
-  artist: string | null;
-  /** Epoch ms the mixer started the ramp (the controller's clock at the
-   *  answer; the mixer is at the live edge). */
-  startedAt: number;
-  durationSec: number;
+/** Why the track on air cannot be faded, or null: a stem-blend clip queued
+ *  behind it (`blendQueued`), then too late (`fadeTooLate`). */
+export function fadeRefusal(input: {
+  remainingSec: number | null;
+  fadeSec: number;
+  crossSec: number;
+  blendQueued: boolean;
+}): Extract<FadeRefusalReason, 'ending' | 'blend-queued'> | null {
+  if (input.blendQueued) return 'blend-queued';
+  if (fadeTooLate(input)) return 'ending';
+  return null;
+}
+
+/** What the answer says follows, before the commit has been waited on. */
+export function fadeNextAtPress(upcomingCount: number): FadeNext {
+  return upcomingCount > 0 ? 'pending' : 'fallback';
+}
+
+/** What follows once the commit wait settles (queue.commitBeforeSkip):
+ *  `queued` only when the pick landed in the mixer before the fade's own skip,
+ *  `committedAt` and `fadeEndsAt` in epoch ms. */
+export function fadeNextAfterCommit(prep: { committed: boolean }, committedAt: number, fadeEndsAt: number): FadeNext {
+  return prep.committed && committedAt <= fadeEndsAt ? 'queued' : 'fallback';
 }
 
 /** Is a fade still running at `nowMs`? A little slack past its end covers the

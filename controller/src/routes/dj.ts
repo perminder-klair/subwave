@@ -913,8 +913,10 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
 // music to silence over the station's fade length, then skips, so the next
 // queued track (else the fallback) starts as the fade ends. Body: { expectId? },
 // which makes it targeted, as for skip.
-// 200 { ok, fade: { trackId, title, artist, startedAt, durationSec }, next:
-// 'queued' | 'fallback' }. While it runs, GET /dj/seam carries `fade`; every
+// 200 { ok, fade: { trackId, title, artist, startedAt, durationSec, next }, next:
+// 'pending' | 'fallback' }: `pending` while the held pick is still being
+// committed (the press never waits for it), and the seam read's `fade.next`
+// then says `queued` or `fallback`. While it runs, GET /dj/seam carries `fade`; every
 // seam read carries `fadeOut.durationSec`, which is how a console knows the
 // station has this. Admin only; a token will need the `air` scope (S6).
 const FADE_REFUSAL_MESSAGES: Record<FadeRefusalReason, string> = {
@@ -922,6 +924,7 @@ const FADE_REFUSAL_MESSAGES: Record<FadeRefusalReason, string> = {
   ending: 'that track ends on its own sooner than a fade would — nothing faded',
   'already-fading': 'a fade is already running',
   'nothing-on-air': 'the station has no track on air it knows of — nothing faded',
+  'blend-queued': 'a stem blend is queued behind this track, and it would bring the track back after the fade — nothing faded',
   'mixer-too-old': 'the mixer has no fade: rebuild the broadcast image (docker compose up -d --build broadcast)',
 };
 

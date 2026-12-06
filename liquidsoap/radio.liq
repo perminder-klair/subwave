@@ -1911,10 +1911,12 @@ music = amplify(override="liq_amplify", 1., music)
 # with the incoming track alone and puts the gain back to 1, on the streaming
 # thread, at the seam itself. Nothing else is built for that seam.
 #
-# Every new item on music_meta (on_meta), unless that skip is still pending, and
-# idle_on cancel a fade in progress, and the generation stops a delayed skip
-# from cutting the track after the one it was meant for (an operator skip
-# mid-fade, a pause). If no seam follows the skip (nothing ready), a safety net
+# An operator skip while a fade runs is that same hard switch (fade_out_skip,
+# beside the `skip` command), never a crossfade that brings the faded track
+# back up. Every new item on music_meta (on_meta), unless that skip is still
+# pending, and idle_on cancel a fade in progress, and the generation stops a
+# delayed skip from cutting the track after the one it was meant for (an
+# operator skip mid-fade, a pause). If no seam follows the skip (nothing ready), a safety net
 # puts the gain back after 3 s, so the dead-air guard below is never muted. The
 # controller refuses a fade that would still be running when the track's own
 # crossfade starts, so a natural next track never cancels the ramp half-way.
@@ -3082,13 +3084,46 @@ server.register(
 # Skip the current track: .skip() on the final source propagates down the chain
 # and force-ends the track, after which cross runs the normal dj_transition into
 # the next one (dj_queue item, else auto).
+# Fade out now: the skip that ends a fade, the fade's own or an operator skip
+# while one runs. A hard switch, never a crossfade: it raises
+# `fade_out_skip_pending`, so the seam it causes (fade_out_transition) takes the
+# incoming track alone and resets the gain there. An ordinary crossfade would
+# air the faded track's buffered tail, and the gain jumps back to 1 when the
+# next item starts (on_meta), so the faded track came back at full level for
+# the length of the crossfade. It bumps the generation, so a fade's delayed
+# skip still waiting stands down, and the safety net puts the gain back if no
+# seam follows (nothing ready), so the dead-air guard is never muted.
+def fade_out_skip() =
+  fade_out_gen := fade_out_gen() + 1
+  gen = fade_out_gen()
+  fade_out_skip_pending := true
+  try
+    radio.skip()
+  catch err do
+    log(label="subwave", "fade_out skip failed (#{err})")
+  end
+  thread.run(delay=3., fun () -> begin
+    if fade_out_skip_pending() and fade_out_gen() == gen then
+      log(label="subwave", "fade_out: no seam followed the skip, gain restored")
+      cancel_fade_out()
+    end
+  end)
+end
+
 server.register(
   "skip",
   description="Skip the currently playing track",
   usage="skip",
   fun(_) -> begin
-    log("Skip requested via server command")
-    radio.skip()
+    if fade_out_start() >= 0. then
+      # Mid-fade: a hard switch too (fade_out_skip above), never a crossfade
+      # that brings the faded track back up.
+      log("Skip requested via server command during a fade: hard switch")
+      fade_out_skip()
+    else
+      log("Skip requested via server command")
+      radio.skip()
+    end
     "OK"
   end
 )
@@ -3114,19 +3149,7 @@ server.register(
       thread.run(delay=d, fun () -> begin
         if fade_out_gen() == gen then
           # The gain stays at 0: the seam this skip causes resets it.
-          fade_out_skip_pending := true
-          try
-            radio.skip()
-          catch err do
-            log(label="subwave", "fade_out skip failed (#{err})")
-          end
-          # No seam came (nothing ready to play): never leave the bus muted.
-          thread.run(delay=3., fun () -> begin
-            if fade_out_skip_pending() and fade_out_gen() == gen then
-              log(label="subwave", "fade_out: no seam followed the skip, gain restored")
-              cancel_fade_out()
-            end
-          end)
+          fade_out_skip()
         end
       end)
       "OK"

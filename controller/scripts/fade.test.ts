@@ -5,14 +5,18 @@
 //  - The fade's length is the station's crossfade, held to 3–15 s, and the
 //    answer says it, with when the fade started.
 //  - A targeted fade is refused with skip's reasons once its track has gone,
-//    and a track already inside the fade plus its own crossfade is refused as
-//    `ending`; neither reaches the mixer.
+//    a track already inside the fade plus its own crossfade is refused as
+//    `ending`, and one with a stem-blend clip queued behind it (the clip is its
+//    own tail) as `blend-queued`; none reaches the mixer.
+//  - What follows is `pending` until the held pick's commit settles, then
+//    `queued` or `fallback` on the seam read's fade, as skip's answer says.
 //  - One fade at a time; a mixer without `fade_out` answers 503.
 //  - While it runs, GET /dj/seam carries it; every seam read advertises the
 //    length; a new track or an idle pause ends it.
 //  - The press resets auto-return and writes its booth line.
 //  - radio.liq: the gain rides the music bus into the first duck as a track
-//    amplify, the ramp's command exists, and a new item or idle_on cancels it.
+//    amplify, the ramp's command exists, a new item or idle_on cancels it, and
+//    an operator skip mid-fade is the same hard switch as the fade's own.
 //
 // Driven over HTTP against the real dj router, with a fake mixer on the telnet
 // port, as targeted-skip.test.ts does.
@@ -59,7 +63,8 @@ await settings.load();
 const q = queue as any;
 q.persist = () => {};
 q.drainToLiquidsoap = async () => {};
-q.commitBeforeSkip = async () => ({ pending: false, committed: false, waitedMs: 0 });
+const noCommit = async () => ({ pending: false, committed: false, waitedMs: 0 });
+q.commitBeforeSkip = noCommit;
 
 const app = express();
 app.use(express.json());
@@ -100,6 +105,7 @@ beforeEach(async () => {
   commands.length = 0;
   fadeReply = 'OK';
   q._fade = null;
+  q.commitBeforeSkip = noCommit;
   queue.upcoming = [];
   for (const f of [config.liquidsoap.nowPlayingFile, config.liquidsoap.jinglePlayingFile, config.liquidsoap.bedPlayingFile, config.liquidsoap.pauseTalkPlayingFile]) {
     rmSync(f, { force: true });
@@ -119,6 +125,17 @@ test('the length is the station crossfade, held to 3–15 s', () => {
   assert.equal(policy.fadeSecFor('junk'), 3);
 });
 
+test('a queued stem blend refuses before the clock does; what follows, said honestly', () => {
+  assert.equal(policy.fadeRefusal({ remainingSec: 200, fadeSec: 10, crossSec: 10, blendQueued: true }), 'blend-queued');
+  assert.equal(policy.fadeRefusal({ remainingSec: 15, fadeSec: 10, crossSec: 10, blendQueued: false }), 'ending');
+  assert.equal(policy.fadeRefusal({ remainingSec: 200, fadeSec: 10, crossSec: 10, blendQueued: false }), null);
+  assert.equal(policy.fadeNextAtPress(0), 'fallback');
+  assert.equal(policy.fadeNextAtPress(2), 'pending');
+  assert.equal(policy.fadeNextAfterCommit({ committed: true }, 1_000, 2_000), 'queued');
+  assert.equal(policy.fadeNextAfterCommit({ committed: true }, 3_000, 2_000), 'fallback', 'landed after the fade\'s own skip');
+  assert.equal(policy.fadeNextAfterCommit({ committed: false }, 1_000, 2_000), 'fallback');
+});
+
 test('too late: inside the fade plus the track\'s own crossfade; unknown never is', () => {
   assert.equal(policy.fadeTooLate({ remainingSec: 21, fadeSec: 10, crossSec: 10 }), true);
   assert.equal(policy.fadeTooLate({ remainingSec: 21.5, fadeSec: 10, crossSec: 10 }), false);
@@ -131,6 +148,7 @@ test('too late: inside the fade plus the track\'s own crossfade; unknown never i
 test('a fade asks the mixer, says its length and start, and shows on the seam read', async () => {
   onAir('A');
   queue.upcoming = [{ track: { id: 'B', title: 'Song B', artist: 'Artist' }, requestedBy: 'studio', operator: true } as any];
+  q.commitBeforeSkip = async () => ({ pending: true, committed: true, waitedMs: 0 });
   const before = Date.now();
   const r = await fade({ expectId: 'A' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -139,11 +157,14 @@ test('a fade asks the mixer, says its length and start, and shows on the seam re
   assert.equal(r.body.fade.title, 'Song A');
   assert.equal(r.body.fade.durationSec, 10);
   assert.ok(r.body.fade.startedAt >= before);
-  assert.equal(r.body.next, 'queued');
+  // Something is queued, but its commit has not been waited on: not yet known.
+  assert.equal(r.body.next, 'pending');
+  assert.equal(r.body.fade.next, 'pending');
 
   const seam = seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
   assert.deepEqual(seam.fadeOut, { durationSec: 10 });
-  assert.deepEqual(seam.fade, r.body.fade);
+  // The same fade, its commit since landed.
+  assert.deepEqual(seam.fade, { ...r.body.fade, next: 'queued' });
 
   // The booth line, at the moment it landed.
   const line = session.getSession()!.messages.find(m => m.kind === 'operator')!;
@@ -162,6 +183,39 @@ test('with nothing queued the fallback follows, and the answer says so', async (
   const r = await fade();
   assert.equal(r.status, 200);
   assert.equal(r.body.next, 'fallback');
+});
+
+test('next stays pending until the commit lands, then says what followed', async () => {
+  onAir('A');
+  queue.upcoming = [{ track: { id: 'B', title: 'Song B', artist: 'Artist' }, requestedBy: 'studio', operator: true } as any];
+  let settle!: (prep: { pending: boolean; committed: boolean; waitedMs: number }) => void;
+  q.commitBeforeSkip = () => new Promise(resolve => { settle = resolve; });
+  const r = await fade();
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.next, 'pending', 'the press does not wait for the commit');
+  assert.equal(queue.fadeOnAir()!.next, 'pending');
+  settle({ pending: true, committed: true, waitedMs: 400 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(seamReadSchema.parse(queue.seamRead()).fade!.next, 'queued');
+
+  // A commit that never lands leaves the fallback to follow.
+  q._fade = null;
+  q.commitBeforeSkip = async () => ({ pending: true, committed: false, waitedMs: 20_000 });
+  const again = await fade();
+  assert.equal(again.body.next, 'pending');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queue.fadeOnAir()!.next, 'fallback');
+});
+
+test('a stem-blend clip queued behind the track refuses the fade', async () => {
+  onAir('A');
+  (queue.current as any).stemBlend = { clipPath: '/tmp/A-B.wav' };
+  queue.upcoming = [{ track: { id: 'B', title: 'Song B', artist: 'Artist' }, stemSeam: true, sent: true } as any];
+  const r = await fade({ expectId: 'A' });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.reason, 'blend-queued');
+  assert.ok(!commands.some(c => c.startsWith('fade_out')), 'nothing reached the mixer');
+  assert.equal(queue.fadeOnAir(), null);
 });
 
 test('a targeted fade whose track has gone fades nothing', async () => {
@@ -196,15 +250,17 @@ test('a mixer without fade_out answers 503, and one already fading 409', async (
 
 test('the fade is gone from the seam read once it ends, a new track starts or the room empties', async () => {
   onAir('A');
-  q._fade = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now() - 60_000, durationSec: 10 };
+  const over = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now() - 60_000, durationSec: 10, next: 'queued' };
+  q._fade = over;
   assert.equal(queue.fadeOnAir(), null, 'long over');
   assert.equal(seamReadSchema.parse(queue.seamRead()).fade, undefined);
+  assert.equal(q._fade, over, 'a read changes nothing');
 
-  q._fade = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now(), durationSec: 10 };
+  q._fade = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now(), durationSec: 10, next: 'queued' };
   queue.noteIdlePauseStart();
   assert.equal(queue.fadeOnAir(), null, 'idle_on cancels the ramp, so the queue forgets it');
 
-  q._fade = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now(), durationSec: 10 };
+  q._fade = { trackId: 'A', title: 'Song A', artist: 'Artist', startedAt: Date.now(), durationSec: 10, next: 'queued' };
   q.lastSeenKey = null;
   queue.onTrackStarted({ title: 'Song C', artist: 'Artist', subsonic_id: 'C', timestamp: Math.floor(Date.now() / 1000) } as any);
   assert.equal(queue.fadeOnAir(), null, 'a new track ends it');
@@ -217,14 +273,22 @@ test('radio.liq: the ramp on the music bus, its command, and what cancels it', (
   assert.match(liq, /server\.register\(\s*"fade_out",/);
   // The delayed skip only for the fade it belongs to, and it leaves the gain
   // at 0 for the seam to reset.
-  assert.match(liq, /if fade_out_gen\(\) == gen then\s+#[^\n]*\n\s+fade_out_skip_pending := true\s+try\s+radio\.skip\(\)/);
+  assert.match(liq, /if fade_out_gen\(\) == gen then\s+#[^\n]*\n\s+fade_out_skip\(\)/);
+  // The skip that ends a fade: a new generation (a delayed skip still waiting
+  // stands down), the pending flag for the hard switch, then the skip.
+  const skipFn = liq.slice(liq.indexOf('def fade_out_skip() ='), liq.indexOf('def fade_out_skip() =') + 700);
+  assert.match(skipFn, /^def fade_out_skip\(\) =\s+fade_out_gen := fade_out_gen\(\) \+ 1\s+gen = fade_out_gen\(\)\s+fade_out_skip_pending := true\s+try\s+radio\.skip\(\)/);
+  // An operator skip while a fade runs takes the same hard switch, never a
+  // crossfade that brings the faded track back up once on_meta resets the gain.
+  const skipCmd = liq.slice(liq.indexOf('"skip",'), liq.indexOf('"fade_out",'));
+  assert.match(skipCmd, /if fade_out_start\(\) >= 0\. then[\s\S]{0,400}?\n\s+fade_out_skip\(\)\s+else[\s\S]{0,120}?radio\.skip\(\)/);
   // That seam is a hard switch: the incoming track alone, with no tail of the
   // faded one (measured live: a crossfade there brought the tail back at full
   // level, because the bus gain is downstream of cross).
   assert.match(liq, /def fade_out_transition\(a, b\) =\s+if fade_out_skip_pending\(\) then[\s\S]{0,200}?fade_out_start := -1\.[\s\S]{0,120}?\(b\.source : source\)\s+else\s+dj_transition\(a, b\)/);
   assert.match(liq, /persist_override=true,\n[^\n]*\n\s+fade_out_transition,\n\s+music\n\)/);
   // A safety net restores the gain when no seam follows the skip.
-  assert.match(liq, /if fade_out_skip_pending\(\) and fade_out_gen\(\) == gen then[\s\S]{0,160}?cancel_fade_out\(\)/);
+  assert.match(skipFn, /if fade_out_skip_pending\(\) and fade_out_gen\(\) == gen then[\s\S]{0,160}?cancel_fade_out\(\)/);
   // Every new item and idle_on cancel it.
   const onMeta = liq.slice(liq.indexOf('def on_meta(m) ='), liq.indexOf('def on_meta(m) =') + 300);
   assert.match(onMeta, /fade_out_on_new_item\(\)/);

@@ -183,7 +183,9 @@ export type FadeBody = SkipBody;
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
  *   * `nothing-on-air`: the station has no track on air it knows of;
+ *   * `blend-queued`: a rendered stem-blend clip waits behind the track, and
+ *     it carries the track's own tail, so a fade would end in it at full level;
  *   * `mixer-too-old`: the mixer has no `fade_out` (an older broadcast image).
  */
-export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'mixer-too-old'] as const;
+export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
