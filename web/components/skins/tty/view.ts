@@ -142,7 +142,9 @@ export interface TtyModel {
     /** "sig 42ms · good", or null. */
     signal: string | null;
   };
-  request: { open: boolean; prompt: string; ack: string | null; sending: boolean };
+  /** `closed`: the ack is the station's "requests are closed" line, which
+   *  wraps rather than being cut, since it is all the box says. */
+  request: { open: boolean; prompt: string; ack: string | null; sending: boolean; closed: boolean };
   /** A scroll region's first row, or null for its resting place. */
   scroll: Record<ScrollId, number | null>;
   hover: TargetId | null;
@@ -247,9 +249,12 @@ function spans(f: Frame, x: number, y: number, parts: Span[], right: number): nu
 }
 
 /** A ruled window with its title set into the top border; returns its
- *  inside. `right` items sit in the border's right end. */
+ *  inside. `right` items sit in the border's right end, when they fit, and
+ *  `placed` is told the column each one starts at, so a target over one is
+ *  laid from where it was drawn. */
 function pane(
   f: Frame, r: Rect, title: string, hint: string | null, right: Span[] = [],
+  placed?: (starts: number[]) => void,
 ): Rect {
   drawBox(f.cells, r, { border: 'single', style: f.styles.style(S.line) });
   let x = r.x + 2;
@@ -267,6 +272,10 @@ function pane(
     text(f, rx - 1, r.y, ' ', S.ink);
     spans(f, rx, r.y, right, rx + rightW);
     text(f, rx + rightW, r.y, ' ', S.ink);
+    const starts: number[] = [];
+    let at = rx;
+    for (const [str] of right) { starts.push(at); at += widthOf(str); }
+    placed?.(starts);
   }
   return inset(r, 1);
 }
@@ -381,18 +390,50 @@ function keyBar(f: Frame, m: TtyModel, mo: TtyMotion, r: Rect, out: Target[], me
 
 /* ── the request prompt ─────────────────────────────────────────────── */
 
+const REQ_CLOSE = '[ESC] CLOSE';
+/** The narrowest a wrapped closed line may be beside the prompt before it
+ *  takes rows of its own under it. */
+const ACK_MIN_COLS = 24;
+
+/** Where the request prompt's answer goes: one cut line beside the prompt,
+ *  or, for a closed line, wrapped beside it, or on rows of its own under it
+ *  when beside it would be too narrow. `inner` is the box's inside. */
+function ackPlacement(m: TtyModel, inner: Rect): { x: number; y: number; lines: string[] } | null {
+  const ack = m.request.ack;
+  if (!ack) return null;
+  const promptW = widthOf(fit(`${m.request.prompt} `, inner.columns));
+  const besideW = inner.columns - promptW - REQ_CLOSE.length - 2;
+  if (!m.request.closed) return { x: inner.x + promptW, y: inner.y, lines: [fit(ack, besideW)] };
+  if (besideW >= ACK_MIN_COLS) {
+    const lines = wrap(ack, besideW);
+    if (lines.length <= 2) return { x: inner.x + promptW, y: inner.y, lines };
+  }
+  return { x: inner.x, y: inner.y + 1, lines: wrap(ack, Math.max(1, inner.columns)) };
+}
+
+/** The request box's height at `columns`: two rows inside, more for a closed
+ *  line that wraps past them. */
+function requestRows(m: TtyModel, columns: number): number {
+  const inner = inset({ x: 0, y: 0, columns, rows: 4 }, [1, 2]);
+  const ack = ackPlacement(m, inner);
+  const used = ack ? ack.y - inner.y + ack.lines.length : 2;
+  return Math.max(2, used) + 2;
+}
+
 function requestPrompt(f: Frame, m: TtyModel, r: Rect, out: Target[]): TtyLayout['request'] {
   drawBox(f.cells, r, { border: 'single', style: f.styles.style(S.accent) });
   const inner = inset(r, [1, 2]);
   const end = inner.x + inner.columns;
   const y = inner.y;
   const x = text(f, inner.x, y, fit(`${m.request.prompt} `, inner.columns), S.accentBold);
-  if (m.request.ack) {
-    const close = '[ESC] CLOSE';
-    const cx = end - close.length;
-    text(f, x, y, fit(m.request.ack, cx - x - 2), S.ink);
-    text(f, cx, y, close, textKey(m, 'req-close'));
-    out.push({ id: 'req-close', rect: { x: cx, y, columns: close.length, rows: 1 }, label: 'Close' });
+  const ack = ackPlacement(m, inner);
+  if (ack) {
+    const cx = end - REQ_CLOSE.length;
+    ack.lines.forEach((line, i) => {
+      if (ack.y + i < inner.y + inner.rows) text(f, ack.x, ack.y + i, line, S.ink);
+    });
+    text(f, cx, y, REQ_CLOSE, textKey(m, 'req-close'));
+    out.push({ id: 'req-close', rect: { x: cx, y, columns: REQ_CLOSE.length, rows: 1 }, label: 'Close' });
     return null;
   }
   const status = m.request.sending ? 'sending…' : blinkOn(m) ? '▊' : ' ';
@@ -607,10 +648,8 @@ function nowPlaying(f: Frame, m: TtyModel, mo: TtyMotion, r: Rect, layout: TtyLa
   if (scoped && rows >= 4) {
     const box = { x: body.x, y: top, columns: body.columns, rows };
     const next = '[V] NEXT';
-    const inside = pane(f, box, `scope · ${m.instrument}`, m.playing ? null : 'idle', [[next, textKey(m, 'scope')]]);
-    out.push({
-      id: 'scope', rect: { x: box.x + box.columns - 3 - next.length, y: box.y, columns: next.length, rows: 1 },
-      label: 'Next scope',
+    const inside = pane(f, box, `scope · ${m.instrument}`, m.playing ? null : 'idle', [[next, textKey(m, 'scope')]], ([x]) => {
+      out.push({ id: 'scope', rect: { x: x!, y: box.y, columns: next.length, rows: 1 }, label: 'Next scope' });
     });
     layout.scope = { x: inside.x + 1, y: inside.y, columns: Math.max(1, inside.columns - 2), rows: inside.rows };
     if (m.instrument === 'spectrum') drawSpectrum(f, layout.scope, m.signal);
@@ -749,7 +788,7 @@ export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
   const footer: Target[] = [];
   let footRows: number;
   if (m.request.open) {
-    footRows = 4;
+    footRows = requestRows(m, r.columns);
   } else {
     footRows = keyBar(f, m, mo, { x: r.x, y: 0, columns: r.columns, rows: 0 }, footer, true) + 1;
   }
@@ -758,10 +797,10 @@ export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
 
   if (m.focus) {
     const right: Span[] = [['[', textKey(m, 'scene-prev')], [' scene ', S.muted], [']', textKey(m, 'scene-next')]];
-    const inner = pane(f, main, m.scene.file, m.scene.hint, right);
-    const rx = main.x + main.columns - 3 - 9;
-    out.push({ id: 'scene-prev', rect: { x: rx, y: main.y, columns: 1, rows: 1 }, label: 'Previous scene' });
-    out.push({ id: 'scene-next', rect: { x: rx + 8, y: main.y, columns: 1, rows: 1 }, label: 'Next scene' });
+    const inner = pane(f, main, m.scene.file, m.scene.hint, right, ([prev, , next]) => {
+      out.push({ id: 'scene-prev', rect: { x: prev!, y: main.y, columns: 1, rows: 1 }, label: 'Previous scene' });
+      out.push({ id: 'scene-next', rect: { x: next!, y: main.y, columns: 1, rows: 1 }, label: 'Next scene' });
+    });
     layout.scene = inner;
   } else if (main.rows >= 6) {
     const narrow = r.columns < 70;
@@ -790,7 +829,7 @@ export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
   }
 
   if (m.request.open) {
-    layout.request = requestPrompt(f, m, { x: r.x, y: footY, columns: r.columns, rows: 4 }, out);
+    layout.request = requestPrompt(f, m, { x: r.x, y: footY, columns: r.columns, rows: footRows }, out);
   } else {
     for (let x = r.x; x < r.x + r.columns; x++) setCell(f.cells, x, footY, 0x2500, f.styles.style(S.line));
     keyBar(f, m, mo, { x: r.x, y: footY + 1, columns: r.columns, rows: footRows - 1 }, out);

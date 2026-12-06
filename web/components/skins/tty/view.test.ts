@@ -77,7 +77,7 @@ test('a phone stacks the panes and drops what does not fit', () => {
 });
 
 test('the request prompt replaces the key bar and leaves its fields blank', () => {
-  const open = { open: true, prompt: 'listener@subwave:~$ req', ack: null, sending: false };
+  const open = { open: true, prompt: 'listener@subwave:~$ req', ack: null, sending: false, closed: false };
   const { screen, text, layout } = render({ request: open });
   assert.ok(text.includes('listener@subwave:~$ req'));
   assert.ok(text.includes('--from'));
@@ -90,6 +90,24 @@ test('the request prompt replaces the key bar and leaves its fields blank', () =
   assert.equal(acked.layout.request, null);
   assert.ok(acked.text.includes('request received'));
   assert.ok(ids(acked.layout).includes('req-close'));
+});
+
+test('a closed line wraps whole, on a phone too, and the box grows for it', () => {
+  const line = 'Requests are closed during Night Shift. They reopen when the show ends.';
+  const closed = { open: true, prompt: 'listener@subwave:~$ req', ack: line, sending: false, closed: true };
+  const words = line.split(' ');
+  for (const columns of [140, 56]) {
+    const { screen, layout } = render({ request: closed }, columns, 40);
+    const close = layout.targets.find(t => t.id === 'req-close');
+    assert.ok(close, 'the box has its close key');
+    // The box: from the close key's row to the foot of the screen.
+    const box = screen.slice(close.rect.y).join(' ').replace(/[│└┘─\s]+/g, ' ');
+    for (const w of words) assert.ok(box.includes(w), `${columns} cols lost ${JSON.stringify(w)}`);
+    assert.ok(!box.includes('…'), `${columns} cols cut the line`);
+  }
+  // An ordinary answer still keeps to one row.
+  const sent = render({ request: { ...closed, ack: 'request received — the DJ is on it.', closed: false } }, 56, 40);
+  assert.ok(sent.text.includes('request'));
 });
 
 test('the boot screen covers everything and takes one press', () => {

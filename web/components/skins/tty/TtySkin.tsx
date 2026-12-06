@@ -18,7 +18,7 @@
 // the station gate's `inert` all work as on any other skin, and the canvas
 // is aria-hidden, with the same facts kept as text beside it.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Frame } from 'tui';
 import {
   usePlayerActions,
@@ -76,8 +76,9 @@ const SCENE_ORDER: readonly ScenePick[] = ['auto', ...SCENES.map(s => s.id)];
  *  air. */
 const ttyFont = (w: number): number => (w < 520 ? 11 : w < 1000 ? 12 : 13);
 const LINE_HEIGHT = 1.3;
-/** Rows a wheel notch scrolls. */
+/** Rows a wheel notch, or an arrow key on a focused log, scrolls. */
 const WHEEL_ROWS = 3;
+const SCROLL_NAMES: Record<ScrollId, string> = { booth: 'Booth log', history: 'Recently played' };
 
 const EMPTY_LAYOUT: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, scene: null, request: null };
 
@@ -102,13 +103,32 @@ function layoutKey(l: TtyLayout): string {
 /** Places an overlay element on a cell rect: the rect goes on it as CSS
  *  variables (`--x`… in cells), and CELL turns them into pixels with the
  *  overlay's `--cw`/`--ch`. Inline styles are off-limits (issue #50). */
-const onCells = (r: { x: number; y: number; columns: number; rows: number }) => (el: HTMLElement | null) => {
+const onCells = (r: Rect) => (el: HTMLElement | null) => {
   if (!el) return;
   el.style.setProperty('--x', String(r.x));
   el.style.setProperty('--y', String(r.y));
   el.style.setProperty('--w', String(r.columns));
   el.style.setProperty('--h', String(r.rows));
 };
+/** Rect → a stable callback ref, so a render that keeps an element's rect
+ *  hands React the same ref and it isn't detached and re-attached. `also`
+ *  must itself be stable; `tag` keeps two such refs on one rect apart. */
+function useCellRefs() {
+  const cache = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  return (r: Rect, also?: (el: HTMLElement | null) => void, tag = ''): ((el: HTMLElement | null) => void) => {
+    const key = `${tag}:${r.x},${r.y},${r.columns},${r.rows}`;
+    let ref = cache.current.get(key);
+    if (!ref) {
+      if (cache.current.size > 256) cache.current.clear();
+      const place = onCells(r);
+      ref = also ? el => { also(el); place(el); } : place;
+      cache.current.set(key, ref);
+    }
+    return ref;
+  };
+}
+type Rect = { x: number; y: number; columns: number; rows: number };
+
 const CELL = 'absolute top-[calc(var(--y)*var(--ch))] left-[calc(var(--x)*var(--cw))] h-[calc(var(--h)*var(--ch))] w-[calc(var(--w)*var(--cw))]';
 
 /** The overlay's own box and cell size, from the painter's layout. */
@@ -316,6 +336,7 @@ export default function TtySkin(_props: SkinProps) {
       prompt: `listener@${stationName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'subwave'}:~$ req`,
       ack: slip.ack ?? null,
       sending: slip.sending,
+      closed: slip.closed,
     },
     scroll,
     hover,
@@ -427,7 +448,24 @@ export default function TtySkin(_props: SkinProps) {
     if (e.key === 'Enter') void slip.send();
     if (e.key === 'Escape') setReqOpen(false);
   };
-  const fieldClass = cn(CELL, 'm-0 min-w-0 border-0 bg-transparent p-0 font-mono [font-size:inherit] [line-height:inherit] text-ink outline-none placeholder:text-muted');
+  const fieldClass = cn(CELL, 'v3-focus m-0 min-w-0 border-0 bg-transparent p-0 font-mono [font-size:inherit] [line-height:inherit] text-ink outline-none placeholder:text-muted');
+  const cellRef = useCellRefs();
+  const gridRef = useMemo(() => (grid ? onGrid(grid) : undefined), [grid]);
+  const keepReqField = useCallback((el: HTMLElement | null) => { reqField.current = el as HTMLInputElement | null; }, []);
+
+  // A focused log scrolls from the keyboard. Its keys stop here, so the
+  // arrows don't also reach the volume shortcut on window.
+  const onScrollKey = (id: ScrollId, rows: number) => (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const page = Math.max(1, rows - 1);
+    const by: Record<string, number> = {
+      ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page, Home: -Infinity, End: Infinity,
+    };
+    const step = by[e.key];
+    if (step === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scrollBy(id, Number.isFinite(step) ? step : step < 0 ? -1e6 : 1e6);
+  };
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-bg p-3 font-mono text-ink sm:p-6">
@@ -437,7 +475,7 @@ export default function TtySkin(_props: SkinProps) {
           fontSize={ttyFont}
           fps={20}
           still={calm}
-          stillAt={4}
+          stillAt={focus ? 7.3 : 4}
           frame={still}
           lineHeight={LINE_HEIGHT}
           glow
@@ -447,15 +485,18 @@ export default function TtySkin(_props: SkinProps) {
 
         {grid && !covered && (
           <div
-            ref={onGrid(grid)}
+            ref={gridRef}
             className="absolute top-(--gy) left-(--gx) h-(--gh) w-(--gw) text-(length:--fs) leading-(--ch)"
           >
             {layout.scrolls.map(s => (
               <div
                 key={s.id}
-                ref={onCells(s.rect)}
-                aria-hidden="true"
-                className={cn(CELL, 'touch-none')}
+                ref={cellRef(s.rect)}
+                role="region"
+                tabIndex={0}
+                aria-label={`${SCROLL_NAMES[s.id]}: the arrow keys scroll it`}
+                onKeyDown={onScrollKey(s.id, s.rows)}
+                className={cn(CELL, 'v3-focus touch-none')}
                 onWheel={e => scrollBy(s.id, Math.sign(e.deltaY) * WHEEL_ROWS)}
                 onPointerDown={e => { drag.current = { id: s.id, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
                 onPointerMove={e => {
@@ -470,7 +511,7 @@ export default function TtySkin(_props: SkinProps) {
             ))}
 
             {layout.cover && rawCover && coverUrl && (
-              <img ref={onCells(layout.cover)} src={coverUrl} alt="" className={cn(CELL, 'object-cover')} />
+              <img ref={cellRef(layout.cover)} src={coverUrl} alt="" className={cn(CELL, 'object-cover')} />
             )}
 
             {layout.targets.filter(t => t.id !== 'boot').map((t, i) => (
@@ -484,13 +525,13 @@ export default function TtySkin(_props: SkinProps) {
                 onClick={actions[t.id]}
                 onPointerEnter={() => setHover(t.id)}
                 onPointerLeave={() => setHover(h => (h === t.id ? null : h))}
-                ref={onCells(t.rect)}
+                ref={cellRef(t.rect)}
                 className={cn(CELL, 'v3-focus cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default')}
               />
             ))}
 
             {layout.theme && (
-              <div ref={onCells(layout.theme)} className={cn(CELL, 'flex items-center justify-end')}>
+              <div ref={cellRef(layout.theme)} className={cn(CELL, 'flex items-center justify-end')}>
                 <ThemeSwitcher />
               </div>
             )}
@@ -498,7 +539,7 @@ export default function TtySkin(_props: SkinProps) {
             {layout.request && (
               <>
                 <input
-                  ref={el => { reqField.current = el; onCells(layout.request!.text)(el); }}
+                  ref={cellRef(layout.request.text, keepReqField, 'req')}
                   value={slip.text}
                   onChange={e => slip.setText(e.target.value)}
                   onKeyDown={onFieldKey}
@@ -507,7 +548,7 @@ export default function TtySkin(_props: SkinProps) {
                   className={fieldClass}
                 />
                 <input
-                  ref={onCells(layout.request.name)}
+                  ref={cellRef(layout.request.name)}
                   value={slip.name}
                   onChange={e => slip.setName(e.target.value)}
                   onKeyDown={onFieldKey}
@@ -523,13 +564,43 @@ export default function TtySkin(_props: SkinProps) {
 
         <div className="sr-only">
           <p>
+            {stationName}{showName ? `, ${showName}` : ''}, with {djName}.
+            {base.context ? ` ${base.context}.` : ''}
+            {listenerCount != null ? ` ${listenerCount} listening.` : ''}
+          </p>
+          <p>
             {offline
               ? 'Off air.'
               : `Now playing: ${nowPlaying?.title ?? 'unknown'}${nowPlaying?.artist ? ` by ${nowPlaying.artist}` : ''}.`}
+            {!offline && nowPlaying?.duration ? ` ${fmtTime(elapsed)} of ${fmtTime(nowPlaying.duration)}.` : ''}
             {caption ? ` ${caption.who} on the mic: ${caption.text}` : ''}
           </p>
           {upNext?.title && <p>Up next: {upNext.title}{upNext.artist ? ` by ${upNext.artist}` : ''}.</p>}
           {slip.ack && <p role="status">{slip.ack}</p>}
+          {!focus && base.booth.length > 0 && (
+            <>
+              <h2>Booth log</h2>
+              <ul>
+                {base.booth.map((line, i) => (
+                  <li key={i}>
+                    {line.boundary
+                      ? line.text
+                      : `${line.time} ${line.kind === 'voice' ? `${line.speaker}: “${line.text}”` : line.text}`}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!focus && base.history.length > 0 && (
+            <>
+              <h2>Recently played</h2>
+              <ul>
+                {base.history.map((h, i) => (
+                  <li key={i}>{h.time} {h.title}{h.artist ? ` by ${h.artist}` : ''}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       </div>
 

@@ -23,7 +23,7 @@ export function fixtureModel(over: Partial<TtyModel> = {}): TtyModel {
       tuneLabel: 'tuned ●', tunePressed: true, tuneDisabled: false, tuneName: 'Stop listening', muted: false,
       like: { available: true, liked: false, count: 3, pending: false }, volume: 0.6, listeners: 4, signal: 'sig 42ms · good',
     },
-    request: { open: false, prompt: 'listener@subwave:~$ req', ack: null, sending: false },
+    request: { open: false, prompt: 'listener@subwave:~$ req', ack: null, sending: false, closed: false },
     scroll: { booth: null, history: null },
     hover: null,
     ...over,
