@@ -568,7 +568,13 @@ export function measuredClipDurationMs(path: string): number | null {
 // continuation line skips its lead-in, so budgeting every line at this figure
 // over-estimates such an exchange, the safe direction.
 export function speechDurationMs(wavPath: string, text: string): number {
-  return clipDurationMs(wavPath, text) + VOICE_LEADIN_MS + VOICE_TAIL_MS;
+  return paddedSpeechMs(clipDurationMs(wavPath, text));
+}
+
+/** A clip of known length as the voice chain holds it: plus its lead-in and
+ *  duck tail, as speechDurationMs counts a rendered one. */
+export function paddedSpeechMs(clipMs: number): number {
+  return clipMs + VOICE_LEADIN_MS + VOICE_TAIL_MS;
 }
 
 // ~140 wpm, deliberately on the slow side so we over-, never under-estimate

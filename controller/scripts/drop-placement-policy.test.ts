@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropFates, dropsFollow, placementRefusal } from '../src/broadcast/drop-placement-policy.js';
+import { bedRefitNeeded, dropFates, dropsFollow, placementRefusal } from '../src/broadcast/drop-placement-policy.js';
 
 type Row = { name: string; drops?: string[]; introAired?: boolean };
 const row = (name: string, extra: Partial<Row> = {}): Row => ({ name, ...extra });
@@ -50,4 +50,16 @@ test('a drop is placed only before a queued row whose change has not started', (
   assert.equal(placementRefusal(undefined), 'not-queued');
   assert.equal(placementRefusal({ introAired: true }), 'airing');
   assert.equal(placementRefusal({}), null);
+});
+
+test('a queued bed is refitted only when the drops outlast it or leave it bare', () => {
+  const sentBed = { bedded: true, sent: true, bedVoiceMs: 5_000 };
+  assert.equal(bedRefitNeeded(sentBed, 4_000), false, 'fits: kept, the extra is instrumental');
+  assert.equal(bedRefitNeeded(sentBed, 5_000), false);
+  assert.equal(bedRefitNeeded(sentBed, 6_000), true, 'would run into the song');
+  assert.equal(bedRefitNeeded(sentBed, 0), true, 'nothing left to carry');
+  assert.equal(bedRefitNeeded({ bedded: true, sent: true }, 1_000), true, 'an unrecorded size is never trusted');
+  assert.equal(bedRefitNeeded({ sent: true }, 60_000), false, 'no bed queued');
+  assert.equal(bedRefitNeeded({ bedded: true, sent: false, bedVoiceMs: 0 }, 60_000), false, 'not sent: its drain sizes it');
+  assert.equal(bedRefitNeeded({ ...sentBed, introAired: true }, 60_000), false, 'its change has started');
 });

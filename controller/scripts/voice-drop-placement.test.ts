@@ -13,6 +13,10 @@
 //   * a row the queue drops by itself (a push the mixer never resolved) passes
 //     its drop on too, rather than losing it (drop-placement-policy.ts);
 //   * DELETE /dj/drop/:id takes it out; a row that is gone or airing refuses;
+//   * a bed is sized for the drops when the row drains, and a row whose bed is
+//     already queued and no longer fits its drops (placed, taken back, passed
+//     on) is taken back from the mixer, with every sent row behind it, so the
+//     drain sends it again with a bed that fits;
 //   * the sweep deletes only an hour-old file no queued track holds.
 //
 // Driven over HTTP against the real router with the mixer faked, as
@@ -55,6 +59,11 @@ q.runPickCycle = () => {};
 q.handOverToCoast = () => {};
 q._considerIdRotationRecovery = async () => {};
 const realAirVoice = q._airVoice;
+const realTakeBack = q.takeBackForResend;
+let takenBack: string[] = [];
+let takeBackAnswer = 'ok';
+const settings = await import('../src/settings.js');
+const { paddedSpeechMs } = await import('../src/broadcast/queue/voice-io.js');
 let aired: { wavPath: string; text: string; gainDb: number }[] = [];
 
 const app = express();
@@ -65,6 +74,7 @@ const http = await listen(app);
 
 after(async () => {
   q._airVoice = realAirVoice;
+  q.takeBackForResend = realTakeBack;
   await http.close();
   await new Promise<void>((resolve, reject) => mixer.close(err => err ? reject(err) : resolve()));
   await new Promise(resolve => setTimeout(resolve, 1_100));
@@ -105,6 +115,16 @@ const context = () => ({
 
 beforeEach(() => {
   aired = [];
+  takenBack = [];
+  takeBackAnswer = 'ok';
+  q.takeBackForResend = async (r: any) => {
+    if (takeBackAnswer !== 'ok') return takeBackAnswer;
+    takenBack.push(r.qid);
+    r.sent = false;
+    delete r.bedded;
+    delete r.bedVoiceMs;
+    return 'ok';
+  };
   queue.senderBusy = false;
   queue.current = null;
   queue.upcoming = [
@@ -215,4 +235,77 @@ test('the sweep deletes only an hour-old file no queued track holds', async () =
   assert.equal(await sweepPlacedDrops(new Set([held])), 1);
   assert.equal(existsSync(old), false);
   assert.ok(existsSync(held) && existsSync(fresh) && existsSync(other));
+});
+
+// A row whose bed is already in the mixer, sized for `voiceMs` of speech.
+function bedded(qid: string, voiceMs: number) {
+  for (const r of queue.upcoming as any[]) r.sent = true;
+  Object.assign(item(qid), { bedded: true, bedVoiceMs: voiceMs });
+}
+
+test('a row drained with drops gets a bed sized for them', async () => {
+  await settings.update({ beds: { enabled: true } });
+  q._bedCatalog = async () => [{ name: 'bed-1', durationSec: 600 }];
+  q._bedGetPath = async () => '/beds/bed-1.mp3';
+  const writes: string[] = [];
+  q._writeHandoff = async (_file: string, uri: string) => { writes.push(uri); return true; };
+  try {
+    const placed = (await place('q-A')).body.placed;
+    const a = item('q-A');
+    await q.maybePushBed(a);
+    assert.equal(a.bedded, true, 'the drops took a bed');
+    assert.equal(a.bedVoiceMs, paddedSpeechMs(Math.round(placed.durationSec * 1000)));
+    assert.equal(writes.length, 1);
+  } finally {
+    await settings.update({ beds: { enabled: false } });
+  }
+});
+
+test('a drop that outlasts the bed already queued takes the row and those behind it back', async () => {
+  bedded('q-B', 1_000);
+  const r = await place('q-B');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(takenBack, ['q-C', 'q-B'], 'last first, from the row to the end');
+  assert.equal(item('q-B').bedded, undefined);
+  assert.equal(item('q-A').sent, true, 'a row ahead stays in the mixer');
+});
+
+test('a drop the queued bed holds leaves the mixer alone', async () => {
+  bedded('q-B', 60_000);
+  assert.equal((await place('q-B')).status, 200);
+  assert.deepEqual(takenBack, []);
+  assert.equal(item('q-B').bedded, true);
+});
+
+test('a bed the mixer has already taken refuses the drop, and nothing changes', async () => {
+  bedded('q-B', 1_000);
+  takeBackAnswer = 'committed';
+  const fs = await import('node:fs');
+  const files = existsSync(PLACED_DIR) ? fs.readdirSync(PLACED_DIR).length : 0;
+  const r = await place('q-B');
+  assert.equal(r.status, 409);
+  assert.equal(r.body.reason, 'airing');
+  assert.equal(item('q-B').drops, undefined);
+  assert.equal(item('q-B').introScript, 'Here comes B.', 'the link stays');
+  assert.equal(fs.readdirSync(PLACED_DIR).length, files, 'nothing left behind');
+});
+
+test('taking back the last drop on a bedded row takes the row back, so its bed never airs bare', async () => {
+  bedded('q-B', 60_000);
+  const placed = (await place('q-B')).body.placed;
+  assert.deepEqual(takenBack, []);
+  const res = await fetch(`${http.url}/dj/drop/${placed.id}`, { method: 'DELETE' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(takenBack, ['q-C', 'q-B']);
+});
+
+test('drops passed onto a row with a short bed queued take that row back', async () => {
+  await place('q-A');
+  bedded('q-B', 1_000);
+  // A is sent now too; the remove itself goes through the faked mixer.
+  item('q-A').sent = false;
+  assert.equal((await queue.removeUpcomingItem(item('q-A'))).ok, true);
+  for (let i = 0; i < 40 && !takenBack.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.deepEqual(takenBack, ['q-C', 'q-B']);
+  assert.equal(item('q-B').drops.length, 1);
 });

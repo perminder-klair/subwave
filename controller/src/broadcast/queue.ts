@@ -54,7 +54,7 @@ import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
 import { dropBoothText } from './voice-drop.js';
-import { dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
+import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -189,6 +189,7 @@ import {
   measuredClipDurationMs,
   clipDurationMs,
   speechDurationMs,
+  paddedSpeechMs,
   writeHandoff,
   handoffsLanded,
   jingleAiredAtMs,
@@ -211,6 +212,17 @@ import * as autoReturn from './auto-return-policy.js';
 
 // A queue row's id (S2): short, opaque, unique enough within one queue.
 const newQid = () => randomBytes(6).toString('hex');
+
+// Placed voice drops as the voice chain holds them, back to back, each padded
+// like any clip; their lengths were measured when they came in (voice-drop.ts).
+function dropsVoiceMs(drops: readonly PlacedDrop[]): number {
+  return drops.reduce((sum, d) => sum + paddedSpeechMs(Math.round(d.durationSec * 1000)), 0);
+}
+
+// The same drops, in the same order: what a bed was sized for still holds.
+function sameDrops(now: readonly PlacedDrop[] | undefined, then: readonly PlacedDrop[]): boolean {
+  return !!now && now.length === then.length && now.every((d, i) => d.id === then[i].id);
+}
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -1419,16 +1431,25 @@ class Queue {
     // `requestedBy` is the discriminator rather than introKind, because every
     // request path pushes 'dj-speak' and so does the studio's own bare push
     // (which carries no script and falls out one line down).
-    const reason: bedPolicy.BedReason = item.requestedBy ? 'request' : 'link';
-    if (reason === 'request') {
-      if (!cfg.requestIntros) return;
-    } else if (item.introKind !== 'link') {
-      // An unrequested 'dj-speak' intro — nothing routes here today, and it
-      // has no listener whose opening bars are being protected.
-      return;
+    //
+    // A row the operator placed voice drops on (voice-drop.ts) beds for them
+    // instead: placing one cleared its link. By the request rule when a
+    // listener asked and request bedding is on, else by the link rule (do they
+    // outlast the song's opening?). Their lengths were measured on import.
+    const drops = item.drops?.length ? [...item.drops] : null;
+    const reason: bedPolicy.BedReason = item.requestedBy && (!drops || cfg.requestIntros) ? 'request' : 'link';
+    if (item.introAired) return;
+    if (!drops) {
+      if (reason === 'request') {
+        if (!cfg.requestIntros) return;
+      } else if (item.introKind !== 'link') {
+        // An unrequested 'dj-speak' intro — nothing routes here today, and it
+        // has no listener whose opening bars are being protected.
+        return;
+      }
+      if (!item.introWav || !item.introScript) return;
     }
-    if (!item.introWav || !item.introScript || item.introAired) return;
-    const speechIdentity = introSpeechIdentity(item);
+    const speechIdentity = drops ? null : introSpeechIdentity(item);
 
     // Whatever plays right before this item is what the bed crosses in under —
     // the item just ahead in the (FIFO) queue, else the track on air now.
@@ -1439,10 +1460,10 @@ class Queue {
     // no longer holds (shouldDropStaleLink) — and by then the bed is committed
     // and airs naked. The predecessor is final once this item drains (later
     // pushes append behind it), so evaluate the same drop here first.
-    if (shouldDropStaleLink(item, predecessor)) return;
+    if (!drops && shouldDropStaleLink(item, predecessor)) return;
 
     try {
-      const voiceMs = speechDurationMs(item.introWav, item.introScript);
+      const voiceMs = drops ? dropsVoiceMs(drops) : speechDurationMs(item.introWav!, item.introScript!);
       // The ramp budget is a property of the INCOMING track: how long may the
       // DJ talk before trampling its vocal? Resolved through vocal-runway,
       // which owns both halves of the answer — the three-state read of
@@ -1473,8 +1494,8 @@ class Queue {
       const pick = bedPolicy.pickBed(allowed, bedSec, this._lastBed, Math.random());
       if (!pick) {
         this.log('beds', show?.allowedBeds?.length
-          ? `show "${show.name}" allows no bed long enough for a ${bedSec}s link — talking over "${item.track?.title}" instead`
-          : `no bed long enough for a ${bedSec}s link — talking over "${item.track?.title}" instead`);
+          ? `show "${show.name}" allows no bed long enough for a ${bedSec}s ${drops ? 'voice drop' : 'link'} — talking over "${item.track?.title}" instead`
+          : `no bed long enough for a ${bedSec}s ${drops ? 'voice drop' : 'link'} — talking over "${item.track?.title}" instead`);
         return;
       }
       const path = await this._bedGetPath(pick.name);
@@ -1483,8 +1504,10 @@ class Queue {
       // the exact speech that justified this bed immediately before accepting a
       // music-timeline commitment. A same-show A -> B -> A toggle is stale by
       // revision even when the visible author id returned to A.
-      if (!introSpeechUnchanged(item, speechIdentity)
-          || (speechIdentity.hostSpeech && !session.isHostSpeechCurrent(speechIdentity.hostSpeech))) return;
+      if (drops
+        ? !sameDrops(item.drops, drops)
+        : (!introSpeechUnchanged(item, speechIdentity!)
+          || (speechIdentity!.hostSpeech && !session.isHostSpeechCurrent(speechIdentity!.hostSpeech)))) return;
 
       const previousBed = this._lastBed;
       item.bedded = true;
@@ -1496,6 +1519,7 @@ class Queue {
       // back. Recorded because the bed never enters `upcoming`, and a forecast
       // that walks the queue therefore cannot see it (#1574).
       item.bedDelaySec = Math.max(0, Math.round((bedSec - entryCrossSec - crossSec) * 100) / 100);
+      item.bedVoiceMs = voiceMs;
       this._lastBed = pick.name;
       try {
         // Marked committed before the await: once this handoff enters the
@@ -1506,6 +1530,7 @@ class Queue {
           delete item.bedded;
           delete item.bedEntrySec;
           delete item.bedDelaySec;
+          delete item.bedVoiceMs;
           if (this._lastBed === pick.name) this._lastBed = previousBed;
           return;
         }
@@ -1513,6 +1538,7 @@ class Queue {
         delete item.bedded;
         delete item.bedEntrySec;
         delete item.bedDelaySec;
+        delete item.bedVoiceMs;
         if (this._lastBed === pick.name) this._lastBed = previousBed;
         this.invalidateObsoleteHostSpeech();
         throw err;
@@ -4022,32 +4048,81 @@ class Queue {
   }
 
   /** Places a voice drop before the queued row `qid` (voice-drop.ts). A row
-   *  whose change has started can't take one. */
-  placeDrop(qid: string, drop: PlacedDrop): { ok: true; item: QueueItem } | { ok: false; reason: 'not-queued' | 'airing' } {
-    const item = this.upcoming.find(i => this.qidOf(i) === qid);
-    const refused = placementRefusal(item);
-    if (refused || !item) return { ok: false, reason: refused ?? 'not-queued' };
-    this.yieldLinkToDrops(item);
-    item.drops = [...(item.drops ?? []), drop];
-    this.log('scheduler', `operator placed a voice drop before "${item.track?.title}"`);
-    this.persist();
-    return { ok: true, item };
+   *  whose change has started can't take one. Under the drain's sender lock,
+   *  so a bed is never being sized for the row while its drops change. */
+  async placeDrop(qid: string, drop: PlacedDrop): Promise<
+    | { ok: true; item: QueueItem }
+    | { ok: false; reason: 'not-queued' | 'airing' | 'break-armed' | 'mixer-busy' }
+  > {
+    const outcome = await this.withSenderLock(async () => {
+      const item = this.upcoming.find(i => this.qidOf(i) === qid);
+      const refused = placementRefusal(item);
+      if (refused || !item) return { ok: false as const, reason: refused ?? 'not-queued' as const };
+      const drops = [...(item.drops ?? []), drop];
+      const refit = await this.refitBedForDrops(item, drops);
+      if (refit !== 'ok') return { ok: false as const, reason: refit };
+      // The refit awaited the mixer; the row may have left meanwhile.
+      if (!this.upcoming.includes(item)) return { ok: false as const, reason: 'not-queued' as const };
+      this.yieldLinkToDrops(item);
+      item.drops = [...(item.drops ?? []), drop];
+      this.log('scheduler', `operator placed a voice drop before "${item.track?.title}"`);
+      this.persist();
+      return { ok: true as const, item };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
   }
 
-  /** Takes a placed drop out of the queue and deletes its file. */
-  removeDrop(id: string): { ok: true } | { ok: false; reason: 'not-queued' | 'airing' } {
-    const item = this.upcoming.find(i => i.drops?.some(d => d.id === id));
-    if (!item) {
-      return this.current?.drops?.some(d => d.id === id) ? { ok: false, reason: 'airing' } : { ok: false, reason: 'not-queued' };
+  /** Takes a placed drop out of the queue and deletes its file. Under the
+   *  sender lock, as placing one is. */
+  async removeDrop(id: string): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'airing' | 'break-armed' | 'mixer-busy' }> {
+    const holder = () => this.upcoming.find(i => i.drops?.some(d => d.id === id));
+    const outcome = await this.withSenderLock(async () => {
+      const item = holder();
+      if (!item) {
+        return this.current?.drops?.some(d => d.id === id)
+          ? { ok: false as const, reason: 'airing' as const }
+          : { ok: false as const, reason: 'not-queued' as const };
+      }
+      if (item.introAired) return { ok: false as const, reason: 'airing' as const };
+      const refit = await this.refitBedForDrops(item, item.drops!.filter(d => d.id !== id));
+      if (refit !== 'ok') return { ok: false as const, reason: refit };
+      // The refit awaited the mixer: the drop may have aired or moved on since.
+      const now = holder();
+      if (!now) return { ok: false as const, reason: 'not-queued' as const };
+      if (now.introAired) return { ok: false as const, reason: 'airing' as const };
+      const drop = now.drops!.find(d => d.id === id)!;
+      now.drops = now.drops!.filter(d => d.id !== id);
+      if (!now.drops.length) delete now.drops;
+      void unlink(drop.wavPath).catch(() => {});
+      this.log('scheduler', `operator removed a voice drop before "${now.track?.title}"`);
+      this.persist();
+      return { ok: true as const };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
+  }
+
+  // The bed queued ahead of `item` was sized for the speech it held when it was
+  // sent. When its drops are about to become `drops` and that bed no longer
+  // fits them (drop-placement-policy.ts bedRefitNeeded), take the row back from
+  // the mixer, with every sent row behind it (the mixer queue is FIFO), so the
+  // drain sends it again with a bed sized for them: drops that outlast the bed
+  // would run on into the song, and a bed with nothing to carry airs bare.
+  // Call under the sender lock. A row the mixer has already taken is past
+  // helping (`airing`); the take-back reports any other refusal as it is.
+  private async refitBedForDrops(item: QueueItem, drops: readonly PlacedDrop[]): Promise<'ok' | 'airing' | 'break-armed' | 'mixer-busy'> {
+    if (!bedRefitNeeded(item, dropsVoiceMs(drops))) return 'ok';
+    const at = this.upcoming.indexOf(item);
+    if (at < 0) return 'ok';
+    for (const row of this.upcoming.slice(at).filter(i => i.sent).reverse()) {
+      const result = await this.takeBackForResend(row);
+      if (result !== 'ok') {
+        this.persist();
+        return result === 'committed' ? 'airing' : result;
+      }
     }
-    if (item.introAired) return { ok: false, reason: 'airing' };
-    const drop = item.drops!.find(d => d.id === id)!;
-    item.drops = item.drops!.filter(d => d.id !== id);
-    if (!item.drops.length) delete item.drops;
-    void unlink(drop.wavPath).catch(() => {});
-    this.log('scheduler', `operator removed a voice drop before "${item.track?.title}"`);
+    this.log('beds', `took "${item.track?.title}" back from the mixer to send again: the bed queued ahead of it no longer fits its voice drops`);
     this.persist();
-    return { ok: true };
+    return 'ok';
   }
 
   // Rows in `before` that have left `upcoming` hand their drops on, or take
@@ -4075,6 +4150,17 @@ class Queue {
     for (const [to, drops] of incoming) {
       this.yieldLinkToDrops(to);
       to.drops = [...drops, ...(to.drops ?? [])];
+      // Drops passed onto a row whose bed is already in the mixer: a bed sized
+      // for its link may be too short for them. The removal may itself hold
+      // the sender lock, so the refit waits its turn rather than run inside.
+      if (bedRefitNeeded(to, dropsVoiceMs(to.drops))) {
+        void this.withSenderLock(async () => {
+          if (!this.upcoming.includes(to) || !to.drops?.length) return 'ok';
+          return this.refitBedForDrops(to, to.drops);
+        }, 60_000).then(result => {
+          if (result !== 'ok') this.log('beds', `the bed queued ahead of "${to.track?.title}" may be too short for the voice drops passed to it (${result}): they may run on into the song`);
+        }, err => this.log('error', `Bed refit failed: ${(err as Error).message}`));
+      }
     }
   }
 
@@ -5620,6 +5706,7 @@ class Queue {
     delete item.bedded;
     delete item.bedEntrySec;
     delete item.bedDelaySec;
+    delete item.bedVoiceMs;
     delete item.stemSeam;
     delete item.stemCueInSec;
     delete item.cueInSec;

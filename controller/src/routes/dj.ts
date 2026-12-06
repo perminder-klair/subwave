@@ -787,6 +787,16 @@ router.get('/dj/drop', requireAdmin, async (_req, res) => {
   res.json(await dropCapability());
 });
 
+// Why a placed drop's change can't take it (place or take back). A row whose
+// bed is already queued is taken back and sent again when its drops no longer
+// fit that bed (queue.refitBedForDrops), which a queue edit's refusals can stop.
+const DROP_REFUSALS = {
+  'not-queued': 'that track is no longer queued',
+  airing: 'that track has started, so its change has passed',
+  'break-armed': 'a pause-and-talk break is armed in the queue behind that track, so its bed cannot be resized',
+  'mixer-busy': 'the mixer is busy; try again',
+} as const;
+
 // The take arrives as the multipart field `file`. Without `before` it airs at
 // once over the lowered music, on the voice chain behind any speech already
 // queued. With `before` (a queued row's qid, as GET /state names it) it waits
@@ -804,13 +814,10 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
     return res.status(500).json({ error: (err as Error).message });
   }
   if (before) {
-    const placed = queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec });
+    const placed = await queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec });
     if (!placed.ok) {
       await rm(drop.wavPath, { force: true });
-      return res.status(409).json({
-        error: placed.reason === 'airing' ? 'that track has started, so its change has passed' : 'that track is no longer queued',
-        reason: placed.reason,
-      });
+      return res.status(placed.reason === 'mixer-busy' ? 503 : 409).json({ error: DROP_REFUSALS[placed.reason], reason: placed.reason });
     }
     const id = placed.item.drops!.at(-1)!.id;
     return res.json({ ok: true, placed: { id, before, durationSec: drop.durationSec } });
@@ -835,11 +842,11 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
 // Takes a placed drop back out of the queue, before its change starts. Both
 // refusals are 409, as a queue edit's are: `airing` once its change has
 // started, `not-queued` once it aired, went with its row, or never was.
-router.delete('/dj/drop/:id', requireAdmin, operatorOnAir, (req, res) => {
-  const removed = queue.removeDrop(req.params.id);
+router.delete('/dj/drop/:id', requireAdmin, operatorOnAir, async (req, res) => {
+  const removed = await queue.removeDrop(req.params.id);
   if (removed.ok) return res.json({ ok: true });
-  res.status(409).json({
-    error: removed.reason === 'airing' ? 'the drop is on air' : 'that drop is no longer in the queue',
+  res.status(removed.reason === 'mixer-busy' ? 503 : 409).json({
+    error: removed.reason === 'not-queued' ? 'that drop is no longer in the queue' : DROP_REFUSALS[removed.reason],
     reason: removed.reason,
   });
 });

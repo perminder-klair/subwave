@@ -68,6 +68,23 @@ export function dropFates<T extends DropHolder>(
   return fates;
 }
 
+/** Whether a row's queued bed must be taken back, with the row and every sent
+ *  row behind it, so the drain sends it again with a bed sized for its drops.
+ *  A bed is sized for the speech the row held when it was sent (`bedVoiceMs`);
+ *  drops that outlast it would run on into the song, and a bed with nothing
+ *  left to carry would air bare. A longer bed than the drops need is kept: its
+ *  extra is instrumental before the song, never talk over it. A row not yet
+ *  sent gets its bed at its own drain, and one whose change has started is
+ *  past helping. A bed with no recorded size is never trusted to fit. */
+export function bedRefitNeeded(
+  row: { bedded?: boolean; sent?: boolean; introAired?: boolean; bedVoiceMs?: number },
+  dropsVoiceMs: number,
+): boolean {
+  if (!row.bedded || !row.sent || row.introAired) return false;
+  if (!(dropsVoiceMs > 0)) return true;
+  return !(typeof row.bedVoiceMs === 'number' && Number.isFinite(row.bedVoiceMs) && dropsVoiceMs <= row.bedVoiceMs);
+}
+
 /** Whether a drop can be placed before `item` (undefined: no such row). */
 export function placementRefusal(item: DropHolder | undefined): 'not-queued' | 'airing' | null {
   if (!item) return 'not-queued';
