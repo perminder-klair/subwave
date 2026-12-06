@@ -16,7 +16,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
-import { PAIR_CODE_LENGTH, TOKEN_SCOPES, type TokenScope } from '../schemas/access.js';
+import { PAIR_CODE_LENGTH, TOKEN_SCOPES, type TokenScope, type TokenView, type TokensRead } from '../schemas/access.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 
 export const TOKENS_FILE = join(STATE_DIR, 'tokens.json');
@@ -30,15 +30,6 @@ interface StoredToken {
   name: string;
   scopes: TokenScope[];
   hash: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-}
-
-/** A token as every read shows it: never its secret or hash. */
-export interface TokenView {
-  id: string;
-  name: string;
-  scopes: TokenScope[];
   createdAt: string;
   lastUsedAt: string | null;
 }
@@ -60,8 +51,16 @@ function load(): StoredToken[] {
   return tokens!;
 }
 
+// Saves run one after another, each writing the list as it stands when its turn
+// comes. Two in flight at once can rename out of order, so a last-used save
+// begun before a revoke could land after it and put the revoked row back on
+// disk, alive again at the next restart.
+let saving: Promise<void> = Promise.resolve();
+
 function save(): Promise<void> {
-  return writeFileAtomic(TOKENS_FILE, JSON.stringify({ tokens: load() }, null, 2));
+  const next = saving.then(() => writeFileAtomic(TOKENS_FILE, JSON.stringify({ tokens: load() }, null, 2)));
+  saving = next.catch(() => {});
+  return next;
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -124,7 +123,7 @@ export function createPairCode(scopes: readonly TokenScope[], now = Date.now()) 
 }
 
 /** The live code's scopes and expiry, never the code itself; null when none. */
-export function pairCodeStatus(now = Date.now()) {
+export function pairCodeStatus(now = Date.now()): TokensRead['pairCode'] {
   if (!pairCode || pairCode.expiresAt <= now) return null;
   return { scopes: pairCode.scopes, expiresAt: new Date(pairCode.expiresAt).toISOString(), triesLeft: PAIR_CODE_TRIES - pairCode.tries };
 }
@@ -159,7 +158,16 @@ export async function redeemPairCode(code: string, name: string, now = Date.now(
   const id = randomBytes(8).toString('hex');
   const secret = randomBytes(24).toString('base64url');
   const row: StoredToken = { id, name, scopes, hash: sha256(secret), createdAt: new Date(now).toISOString(), lastUsedAt: null };
-  load().push(row);
-  await save();
+  const list = load();
+  list.push(row);
+  try {
+    await save();
+  } catch (err) {
+    // The secret never reaches the device, so a row kept now would be a paired
+    // device that can never sign in.
+    const at = list.indexOf(row);
+    if (at >= 0) list.splice(at, 1);
+    throw err;
+  }
   return { ok: true, token: `swt_${id}_${secret}`, view: view(row) };
 }

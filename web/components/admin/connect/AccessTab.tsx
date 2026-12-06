@@ -11,7 +11,7 @@
 // password, so this tab is the only place either happens.
 
 import { useEffect, useState } from 'react';
-import { TOKEN_SCOPES } from '@/lib/schemas.generated';
+import { TOKEN_SCOPES, type TokenScope, type TokenView, type TokensRead } from '@/lib/schemas.generated';
 import { adminJson, useAdminMutation, useAdminQuery } from '@/lib/admin-query';
 import { useAdminAuth } from '@/lib/adminAuth';
 import { notify } from '@/lib/notify';
@@ -21,28 +21,13 @@ import { ErrorState } from '@/components/ui/error-state';
 import { V3AlertDialog } from '@/components/ui/alert-dialog';
 import { Btn, Card, Eyebrow, Pill } from '../ui';
 
-type Scope = (typeof TOKEN_SCOPES)[number];
-
-interface TokenView {
-  id: string;
-  name: string;
-  scopes: Scope[];
-  createdAt: string;
-  lastUsedAt: string | null;
-}
-
-interface AccessRead {
-  tokens: TokenView[];
-  pairCode: { scopes: Scope[]; expiresAt: string; triesLeft: number } | null;
-}
-
 export const accessKeys = {
   all: ['access'] as const,
   tokens: () => ['access', 'tokens'] as const,
 };
 
 /** What each scope lets a device do, in the operator's words. */
-const SCOPE_WORDS: Record<Scope, string> = {
+const SCOPE_WORDS: Record<TokenScope, string> = {
   read: 'See the queue, the library and what is on air',
   air: 'Queue, say, drops, jingles, skip, fade, the mode',
   shows: 'Take over a show, edit the schedule',
@@ -51,7 +36,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
   admin: 'Everything else: settings, library, skills',
 };
 
-const DEFAULT_SCOPES: Scope[] = ['read', 'air'];
+const DEFAULT_SCOPES: TokenScope[] = ['read', 'air'];
 
 function when(iso: string | null): string {
   if (!iso) return 'never';
@@ -61,15 +46,15 @@ function when(iso: string | null): string {
 
 export default function AccessTab() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
-  const read = useAdminQuery<AccessRead>({
+  const read = useAdminQuery<TokensRead>({
     key: accessKeys.tokens(),
     adminFetch,
     enabled: hydrated && !needsAuth,
-    request: (fetcher, signal) => adminJson<AccessRead>(fetcher, '/tokens', undefined, signal),
+    request: (fetcher, signal) => adminJson<TokensRead>(fetcher, '/tokens', undefined, signal),
     // The code's status and last-used times move without this tab doing anything.
     refetchInterval: 5_000,
   });
-  const [scopes, setScopes] = useState<Scope[]>(DEFAULT_SCOPES);
+  const [scopes, setScopes] = useState<TokenScope[]>(DEFAULT_SCOPES);
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [revoking, setRevoking] = useState<TokenView | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -79,7 +64,7 @@ export default function AccessTab() {
     return () => clearInterval(timer);
   }, [code]);
 
-  const makeCode = useAdminMutation<{ code: string; expiresAt: string }, Scope[]>({
+  const makeCode = useAdminMutation<{ code: string; expiresAt: string }, TokenScope[]>({
     adminFetch,
     request: (vars, fetcher) => adminJson(fetcher, '/tokens/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scopes: vars }) }),
     onDone: async (made, _vars, client) => {
@@ -109,7 +94,7 @@ export default function AccessTab() {
   const live = read.data?.pairCode;
   const shown = code && live && Date.parse(code.expiresAt) > now ? code : null;
   const left = shown ? Math.max(0, Math.round((Date.parse(shown.expiresAt) - now) / 1000)) : 0;
-  const toggle = (s: Scope) => setScopes(prev => (prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]));
+  const toggle = (s: TokenScope) => setScopes(prev => (prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]));
 
   return (
     <div className="grid gap-4">

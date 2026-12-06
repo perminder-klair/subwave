@@ -26,13 +26,15 @@ export type RouteNeed = TokenScope | 'token';
 const STREAM = new Set(['POST /restart-mixer', 'POST /stream-stop', 'POST /stream-start']);
 
 /** Reads that need `admin`: settings and secrets, backups, debug and logs, the
- *  station list, webhooks, integrations, skill code and persona bundles. */
+ *  station list, webhooks, integrations, skill code, persona bundles, and the
+ *  listeners' own connections (address, user agent, country). */
 const SENSITIVE_READ = [
   /^\/settings(\/|$)/,
   /^\/backup(\/|$)/,
   /^\/debug(\/|$)/,
   /^\/sessions$/,
   /^\/requests$/,
+  /^\/listeners\/connections$/,
   /^\/doctor(\/|$)/,
   /^\/system$/,
   /^\/stations(\/|$)/,

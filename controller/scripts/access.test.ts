@@ -10,7 +10,8 @@
 //   * only the password manages tokens, never a token, even one with admin;
 //   * the stored file holds no secret;
 //   * wrong tokens strike their own bucket: they lock out tokens, never the
-//     password;
+//     password, and never a valid token behind the same address;
+//   * the Bearer scheme is case-insensitive;
 //   * a token's press names it in the booth line's meta, which no public read
 //     carries.
 //
@@ -88,7 +89,7 @@ test('each kind of route needs its scope, and anything unknown needs admin', () 
   assert.equal(need('GET', '/schedule/next-change'), 'read');
   assert.equal(need('POST', '/restart-mixer'), 'stream');
   assert.equal(need('POST', '/stream-stop'), 'stream');
-  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export'])
+  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export', '/listeners/connections'])
     assert.equal(need('GET', sensitive), 'admin', sensitive);
   assert.equal(need('POST', '/settings'), 'admin');
   assert.equal(need('POST', '/a/route/added/later'), 'admin');
@@ -169,6 +170,19 @@ test('wrong tokens lock out tokens, never the password', async () => {
   for (let i = 0; i < 10; i++) await call('GET', '/tokens/me', `Bearer swt_${'0'.repeat(16)}_${String(i).padStart(32, 'x')}`);
   assert.equal((await call('GET', '/tokens/me', 'Bearer swt_nope')).status, 429, 'the token bucket is locked');
   assert.equal((await call('GET', '/tokens/me', PASSWORD)).status, 200, 'the password is not');
+});
+
+test('a valid token passes while its address is locked by a bad one', async () => {
+  const good = await pair(['read']);
+  for (let i = 0; i < 10; i++) await call('GET', '/tokens/me', `Bearer swt_${'0'.repeat(16)}_${String(i).padStart(32, 'x')}`);
+  assert.equal((await call('GET', '/tokens/me', 'Bearer swt_nope')).status, 429, 'the bad app is locked');
+  assert.equal((await call('GET', '/tokens/me', `Bearer ${good.token}`)).status, 200, 'the good one is not');
+});
+
+test('the Bearer scheme is case-insensitive', async () => {
+  const t = await pair(['read']);
+  assert.equal((await call('GET', '/tokens/me', `bearer ${t.token}`)).status, 200);
+  assert.equal((await call('GET', '/tokens/me', `BEARER ${t.token}`)).status, 200);
 });
 
 test('a token press names it in the booth meta, which no public read carries', () => {

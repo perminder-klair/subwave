@@ -25,7 +25,22 @@ export type PairCodeBody = z.infer<typeof pairCodeBodySchema>;
 
 /** POST /pair: a console trades the code for its token, naming itself. */
 export const pairBodySchema = z.object({
-  code: z.string().trim().regex(/^\d{6}$/, 'the code is six digits'),
+  code: z.string().trim().regex(new RegExp(`^\\d{${PAIR_CODE_LENGTH}}$`), `the code is ${PAIR_CODE_LENGTH} digits`),
   name: z.string().trim().min(1, 'name this device').max(60, 'at most 60 characters'),
 });
 export type PairBody = z.infer<typeof pairBodySchema>;
+
+/** A token as every read shows it: never its secret or hash. */
+export interface TokenView {
+  id: string;
+  name: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** GET /tokens: the paired tokens and the live code's status (never the code). */
+export interface TokensRead {
+  tokens: TokenView[];
+  pairCode: { scopes: TokenScope[]; expiresAt: string; triesLeft: number } | null;
+}

@@ -160,17 +160,13 @@ function authenticateAdmin(req, res, next, challenge = true) {
   // An operator token (S6) is checked against its own counter, so an app
   // holding a revoked or mistyped token can never lock the password out of the
   // web console, nor the console's typos lock out a paired app.
-  const bearer = header.startsWith('Bearer ');
-  const key = `${bearer ? 'bearer:' : ''}${device ? `device:${device}` : `ip:${clientIp(req)}`}`;
-  const rec = LOCKOUT_ENABLED ? authStrikes.get(key) : undefined;
+  // The scheme name is case-insensitive (RFC 7235).
+  const bearer = /^bearer /i.test(header);
 
-  if (rec && rec.lockedUntil > now) {
-    const retryAfter = Math.ceil((rec.lockedUntil - now) / 1000);
-    res.setHeader('Retry-After', String(retryAfter));
-    // `code` tells this lock from an admin route's own 429.
-    return res.status(429).json({ error: 'too many failed attempts, try again later', code: 'admin_locked' });
-  }
-
+  // A valid token is answered before the lock. Its secret is 192 random bits,
+  // so the lock never stood between a guesser and a token; checked after it,
+  // one bad app behind an address (most apps send no device cookie) would lock
+  // out every good one there for 15 minutes.
   if (bearer) {
     const token = verifyToken(header.slice(7).trim());
     if (token) {
@@ -183,6 +179,17 @@ function authenticateAdmin(req, res, next, challenge = true) {
       return runAs({ kind: 'token', id: token.id, name: token.name, scopes: token.scopes }, next);
     }
   }
+
+  const key = `${bearer ? 'bearer:' : ''}${device ? `device:${device}` : `ip:${clientIp(req)}`}`;
+  const rec = LOCKOUT_ENABLED ? authStrikes.get(key) : undefined;
+
+  if (rec && rec.lockedUntil > now) {
+    const retryAfter = Math.ceil((rec.lockedUntil - now) / 1000);
+    res.setHeader('Retry-After', String(retryAfter));
+    // `code` tells this lock from an admin route's own 429.
+    return res.status(429).json({ error: 'too many failed attempts, try again later', code: 'admin_locked' });
+  }
+
   if (header.startsWith('Basic ')) {
     try {
       // First colon only: per RFC 7617 the password may contain colons.
@@ -217,9 +224,10 @@ function authenticateAdmin(req, res, next, challenge = true) {
       entry.failures = [];
     }
     authStrikes.set(key, entry, now);
-    // Only on a console form's own check (requireAdminUi), and only for the guess
-    // this 401 refuses: a request with no password learns nothing of the count.
-    if (!challenge && remaining <= ATTEMPTS_WARN_AT) res.setHeader(ATTEMPTS_REMAINING_HEADER, String(remaining));
+    // Only on a console form's own check (requireAdminUi), and only for the
+    // password guess this 401 refuses: a request with no password, a token
+    // included, learns nothing of the count.
+    if (!challenge && !bearer && remaining <= ATTEMPTS_WARN_AT) res.setHeader(ATTEMPTS_REMAINING_HEADER, String(remaining));
   }
 
   // An app with a token never wants the password dialog.

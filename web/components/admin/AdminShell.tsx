@@ -45,7 +45,9 @@ import {
   Activity,
   Music2,
   Cable,
-  Grid3x3, KeyRound } from 'lucide-react';
+  Grid3x3,
+  KeyRound,
+} from 'lucide-react';
 import { useAdminAuth } from '../../lib/adminAuth';
 import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
