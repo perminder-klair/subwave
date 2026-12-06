@@ -104,7 +104,9 @@ const res = spawnSync(
   {
     cwd: webRoot,
     stdio: 'inherit',
-    env: { ...process.env, TSX_TSCONFIG_PATH: join(webRoot, 'tsconfig.json') },
+    // tsconfig.test.json is tsconfig.json plus the one `paths` entry that lets a
+    // CommonJS test load an import-only package (its own comment says which).
+    env: { ...process.env, TSX_TSCONFIG_PATH: join(webRoot, 'tsconfig.test.json') },
   },
 );
 process.exit(res.status ?? 1);
