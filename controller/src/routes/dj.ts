@@ -19,7 +19,7 @@ import { runStationId, runHourlyCheck, runLink, runBanter, runProgrammeIntro, ru
 import { skillCatalog, runCapability, effectiveContextFields } from '../skills/_agent.js';
 import * as sfxLib from '../broadcast/sfx.js';
 import { VERBATIM_META } from '../broadcast/prompt-memory.js';
-import { DROP_MAX_BYTES, DropRefused, dropBoothText, dropCapability, importDrop } from '../broadcast/voice-drop.js';
+import { DROP_MAX_BYTES, DropRefused, dropBoothText, dropCapability, importDrop, newDropId, PLACED_DIR } from '../broadcast/voice-drop.js';
 import { loadSkills, loadedCapabilities, parseFrontmatter, parseTags, SEEDED_KINDS, RESERVED_KINDS, SLUG_RE, readTemplate, listCommunitySkills, readCommunitySkill } from '../skills/loader.js';
 import { communitySkillConfig } from '../community/registry.js';
 import { skillFieldsFrom, type SkillFileParsed, type SkillVoiceSlot } from '../schemas/skill.js';
@@ -787,18 +787,40 @@ router.get('/dj/drop', requireAdmin, async (_req, res) => {
   res.json(await dropCapability());
 });
 
-// The take arrives as the multipart field `file`. It airs at once over the
-// lowered music, on the voice chain behind any speech already queued.
+// Why a placed drop's change can't take it (place or take back). A row whose
+// bed is already queued is taken back and sent again when its drops no longer
+// fit that bed (queue.refitBedForDrops), which a queue edit's refusals can stop.
+const DROP_REFUSALS = {
+  'not-queued': 'that track is no longer queued',
+  airing: 'that track has started, so its change has passed',
+  'break-armed': 'a pause-and-talk break is armed in the queue behind that track, so its bed cannot be resized',
+  'mixer-busy': 'the mixer is busy; try again',
+} as const;
+
+// The take arrives as the multipart field `file`. Without `before` it airs at
+// once over the lowered music, on the voice chain behind any speech already
+// queued. With `before` (a queued row's qid, as GET /state names it) it waits
+// in the queue and airs at the change into that track, in place of its link.
 router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MAX_BYTES), async (req, res) => {
   const file = req.file;
   if (!file) return res.status(400).json({ error: 'file is required' });
+  const before = typeof req.body?.before === 'string' ? req.body.before.trim() : '';
   let drop: { wavPath: string; durationSec: number };
   try {
-    drop = await importDrop(file.buffer, file.originalname);
+    drop = await importDrop(file.buffer, file.originalname, before ? { dir: PLACED_DIR } : {});
   } catch (err) {
     if (err instanceof DropRefused) return res.status(err.status).json({ error: err.message });
     queue.log('error', `/dj/drop import failed: ${(err as Error).message}`);
     return res.status(500).json({ error: (err as Error).message });
+  }
+  if (before) {
+    const placed = await queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec });
+    if (!placed.ok) {
+      await rm(drop.wavPath, { force: true });
+      return res.status(placed.reason === 'mixer-busy' ? 503 : 409).json({ error: DROP_REFUSALS[placed.reason], reason: placed.reason });
+    }
+    const id = placed.item.drops!.at(-1)!.id;
+    return res.json({ ok: true, placed: { id, before, durationSec: drop.durationSec } });
   }
   try {
     // The booth line for this press is written when the drop airs, beside it
@@ -815,6 +837,18 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
     queue.log('error', `/dj/drop failed: ${(err as Error).message}`);
     res.status(500).json({ error: (err as Error).message });
   }
+});
+
+// Takes a placed drop back out of the queue, before its change starts. Both
+// refusals are 409, as a queue edit's are: `airing` once its change has
+// started, `not-queued` once it aired, went with its row, or never was.
+router.delete('/dj/drop/:id', requireAdmin, operatorOnAir, async (req, res) => {
+  const removed = await queue.removeDrop(req.params.id);
+  if (removed.ok) return res.json({ ok: true });
+  res.status(removed.reason === 'mixer-busy' ? 503 : 409).json({
+    error: removed.reason === 'not-queued' ? 'that drop is no longer in the queue' : DROP_REFUSALS[removed.reason],
+    reason: removed.reason,
+  });
 });
 
 // Fire a voice segment on demand. Keyed on the one list (schemas/dj.ts

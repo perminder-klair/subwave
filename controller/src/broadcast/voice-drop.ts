@@ -8,13 +8,16 @@
 // verbatim and no prompt reads it back. Its booth text says only that a drop
 // aired: nothing transcribes it (that is S22).
 //
-// Drops are written beside the TTS clips in `config.piper.outDir`, so the
-// hourly voice sweep removes them like any other spoken clip.
+// A drop aired now is written beside the TTS clips in `config.piper.outDir`,
+// so the hourly voice sweep removes it like any other spoken clip. A drop
+// PLACED in the queue can wait longer than that sweep's hour, so it lives in
+// its own folder, `PLACED_DIR`: it is deleted when it is removed, and
+// `sweepPlacedDrops` deletes only an hour-old file no queued track holds.
 
 import crypto from 'node:crypto';
-import { unlink } from 'node:fs/promises';
+import { readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { config } from '../config.js';
+import { config, STATE_DIR } from '../config.js';
 import { VOICE_TARGET_LUFS } from '../audio/clip-level.js';
 import { ACCEPTED_AUDIO_EXTS, extOf, hasFfmpeg, isAcceptedAudio, probeDurationSec, transcodeAudio } from '../audio/audio-import.js';
 import { VOICE_CLIP_MAX_MS } from './queue/voice-io.js';
@@ -28,6 +31,12 @@ export const DROP_MIN_SEC = 0.3;
 /** 88.5 s of 48 kHz stereo 16-bit WAV is about 17 MB. */
 export const DROP_MAX_BYTES = 20 * 1024 * 1024;
 const DROP_SAMPLE_RATE = 44_100;
+/** Where placed drops wait for their change. Under the state dir, which the
+ * mixer mounts too. */
+export const PLACED_DIR = path.join(STATE_DIR, 'voice-drops');
+/** A placed drop's file no queued track holds is kept this long first, so a
+ * drop being placed right now is never swept from under its own write. */
+const PLACED_SWEEP_AGE_MS = 60 * 60 * 1000;
 
 /** A drop the station turned down: `status` is the HTTP answer. */
 export class DropRefused extends Error {
@@ -49,13 +58,17 @@ export async function dropCapability() {
 
 /** Levels an upload into a mono WAV the mixer reads, and measures it. Throws
  * `DropRefused` for anything that is not a drop; nothing is left behind. */
-export async function importDrop(buffer: Buffer, originalName: string): Promise<{ wavPath: string; durationSec: number }> {
+export async function importDrop(
+  buffer: Buffer,
+  originalName: string,
+  { dir = config.piper.outDir }: { dir?: string } = {},
+): Promise<{ wavPath: string; durationSec: number }> {
   if (!buffer?.length) throw new DropRefused(400, 'the drop is empty');
   if (!isAcceptedAudio(originalName)) {
     throw new DropRefused(400, `a drop must be ${ACCEPTED_AUDIO_EXTS.join(', ')}${extOf(originalName) ? `, not .${extOf(originalName)}` : ''}`);
   }
   if (!(await hasFfmpeg())) throw new DropRefused(503, 'this station needs ffmpeg to take voice drops');
-  const wavPath = path.join(config.piper.outDir, `drop-${crypto.randomBytes(6).toString('hex')}.wav`);
+  const wavPath = path.join(dir, `drop-${crypto.randomBytes(6).toString('hex')}.wav`);
   try {
     // A microphone's own level is anyone's guess, so it is levelled to where
     // voice levelling (clip-level.ts) puts a rendered voice: a drop airs at
@@ -97,4 +110,32 @@ function stationFault(err: unknown): boolean {
 export function dropBoothText(durationSec: number): string {
   const s = Math.round(durationSec);
   return `Voice drop (${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')})`;
+}
+
+/** A new id for a placed drop. */
+export function newDropId(): string {
+  return crypto.randomBytes(6).toString('hex');
+}
+
+/** Deletes placed-drop files no queued track holds, once they are an hour
+ *  old. Returns how many went. */
+export async function sweepPlacedDrops(held: ReadonlySet<string>, nowMs = Date.now()): Promise<number> {
+  let names: string[];
+  try {
+    names = await readdir(PLACED_DIR);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!/^drop-[0-9a-f]+\.wav$/.test(name)) continue;
+    const file = path.join(PLACED_DIR, name);
+    if (held.has(file)) continue;
+    try {
+      if (nowMs - (await stat(file)).mtimeMs < PLACED_SWEEP_AGE_MS) continue;
+      await unlink(file);
+      removed++;
+    } catch { /* gone already */ }
+  }
+  return removed;
 }
