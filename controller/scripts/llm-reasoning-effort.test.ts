@@ -8,6 +8,9 @@
 //      announced exception (#2357): a native-Anthropic manual-thinking Claude
 //      leg with reasoning on and no forced tool sends the fixed
 //      MANUAL_THINKING_DEFAULT_BUDGET (1,024) instead of the SDK's medium;
+//      and a second (#2450): a Gemini id behind a hosted OpenAI-compatible
+//      proxy with reasoning off sends 'none' ('low' for a generation that
+//      cannot stop thinking) where it sent nothing;
 //   2. a leg that can't express a level sends exactly that too, whatever level
 //      is saved;
 //   3. each offered provider's level reaches the wire, in the SDK's own field;
@@ -40,9 +43,9 @@ const { setCache } = await import('../src/settings/store.js');
 const { languageModel } = await import('../src/llm/internal/provider/registry.js');
 const { primaryLeg, fallbackLeg } = await import('../src/llm/internal/provider/legs.js');
 const { planLlmSwap } = await import('../src/settings/llm-swap.js');
-const { llmCallOptions, reasoningFor, anthropicThinkingBudget } = await import('../src/llm/internal/provider/capabilities.js');
+const { llmCallOptions, reasoningFor, anthropicThinkingBudget, thinkingMandatoryGeminiModel, operatorSetsReasoning } = await import('../src/llm/internal/provider/capabilities.js');
 const {
-  REASONING_EFFORTS, reasoningEffortOffered, manualThinkingClaudeModel, manualThinkingDefaultBudget,
+  REASONING_EFFORTS, reasoningEffortOffered, geminiModelId, manualThinkingClaudeModel, manualThinkingDefaultBudget,
   MANUAL_THINKING_DEFAULT_BUDGET,
 } = await import('../src/schemas/reasoning.js');
 const { openaiCompatibleGateway } = await import('../src/schemas/providers.js');
@@ -64,25 +67,32 @@ const rowCfg = (r: any[], extra: Record<string, unknown> = {}) => ({
 const lowersDefaultBudget = (r: any[]) =>
   r[0] === 'anthropic' && manualThinkingClaudeModel(r[2]) && r[3] === 1 && r[4] === 0;
 const DEFAULT_BUDGET_OUT = { reasoning: undefined, providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } } } };
+const hostedGeminiOff = (r: any[]) =>
+  r[0] === 'openai-compatible' && r[1] === 'hosted' && geminiModelId(r[2]) && r[3] === 0;
 
-test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357 carve-out', () => {
+test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357 and hosted-Gemini carve-outs', () => {
   assert.ok(BASELINE.rows.length > 1000, 'the fixture covers the grid');
   assert.equal(MANUAL_THINKING_DEFAULT_BUDGET, 1024);
   let carved = 0;
+  let geminiOffCarved = 0;
   for (const r of BASELINE.rows) {
     const carve = lowersDefaultBudget(r);
+    const geminiOff = hostedGeminiOff(r);
     if (carve) {
       carved++;
       // What Default used to send there: the SDK's medium, 30% of the model max.
       assert.equal(ser(BASELINE.outputs[r[5]]), ser({ reasoning: 'medium' }), `${r.slice(0, 5).join(' | ')} was medium`);
     }
-    const want = ser(carve ? DEFAULT_BUDGET_OUT : BASELINE.outputs[r[5]]);
+    if (geminiOff) geminiOffCarved++;
+    const geminiOffOut = { reasoning: thinkingMandatoryGeminiModel(r[2]) ? 'low' : 'none' };
+    const want = ser(carve ? DEFAULT_BUDGET_OUT : geminiOff ? geminiOffOut : BASELINE.outputs[r[5]]);
     for (const extra of [{}, { reasoningEffort: 'default' }, { reasoningEffort: 'ultra' }, { reasoningEffort: 3 }]) {
       const got = ser(llmCallOptions(rowCfg(r, extra), { forceNoThink: r[4] === 1 }));
       assert.equal(got, want, `${r.slice(0, 5).join(' | ')} with ${JSON.stringify(extra)}`);
     }
   }
   assert.ok(carved > 0, 'the grid has manual-thinking Claude rows');
+  assert.ok(geminiOffCarved > 0, 'the grid has hosted Gemini reasoning-off rows');
 });
 
 test('#2357: Default lowers only native manual-thinking Claude; adaptive ids, proxies, gateways and forced calls are unchanged', () => {
@@ -132,10 +142,14 @@ test('the picker predicate: offered and hidden legs', () => {
     { provider: 'openrouter', model: 'qwen/qwen3-235b' }, { provider: 'gateway', model: 'openai/gpt-5' },
     { provider: 'requesty', model: 'anthropic/claude-sonnet-4-5' },
     { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'claude-sonnet-4-5' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'gemini-2.5-flash' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'google/gemini-4-hydrogen' },
   ];
   const no = [
     { provider: 'ollama', model: 'gpt-oss:20b' }, { provider: 'locca', model: 'qwen3' },
     { provider: 'openai-compatible', compatibleMode: 'local', model: 'claude-sonnet-4-5' },
+    { provider: 'openai-compatible', compatibleMode: 'local', model: 'gemini-2.5-flash' },
+    { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'gemma-3-27b-it' },
     { provider: 'openai-compatible', compatibleMode: 'hosted', model: 'Qwen/Qwen3.6-35B-A3B-FP8' },
     { provider: 'openai-compatible', compatibleMode: 'auto', model: 'claude-sonnet-4-5' },
     { provider: 'google', model: 'gemma-3-27b-it' }, { provider: 'gateway', model: 'google/gemma-3-27b' },
@@ -267,6 +281,73 @@ test('rule 3: each offered provider sends the level in its own field', async () 
   w = await wireBody(on({ provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'claude-sonnet-4-5' }));
   assert.equal(w.body.reasoning_effort, 'low', 'hosted Claude proxy');
   assert.equal(w.body.thinking, undefined, 'never a budget through a proxy');
+
+  w = await wireBody(on({ provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemini-4-hydrogen' }));
+  assert.equal(w.body.reasoning_effort, 'low', 'hosted Gemini proxy');
+  w = await wireBody({ apiKey: 'k', reasoning: false, provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemini-4-hydrogen' });
+  assert.equal(w.body.reasoning_effort, 'none', 'hosted Gemini proxy reasoning off');
+  w = await wireBody({ apiKey: 'k', reasoning: false, provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1', model: 'gemma-3-27b-it' });
+  assert.equal(w.body.reasoning_effort, undefined, 'hosted Gemma proxy omits reasoning_effort');
+});
+
+test('#2450: a hosted Gemini that cannot stop thinking gets the low floor, never none', async () => {
+  for (const id of ['gemini-2.5-pro', 'gemini-2.5-pro-preview-06-05', 'google/gemini-3-pro-preview', 'vertex_ai/gemini-3.1-pro-preview', 'gemini-2-5-pro']) {
+    assert.ok(thinkingMandatoryGeminiModel(id), id);
+  }
+  for (const id of ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemma-3-27b-it', 'claude-sonnet-4-5', 'gemini-2.5-flash-lite']) {
+    assert.ok(!thinkingMandatoryGeminiModel(id), id);
+  }
+  const hosted = { apiKey: 'k', provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1' };
+  for (const model of ['gemini-2.5-pro', 'gemini-3-pro-preview', 'gemini-3.1-pro-preview']) {
+    for (const forceNoThink of [false, true]) {
+      const w = await wireBody({ ...hosted, reasoning: false, model }, forceNoThink);
+      assert.equal(w.body.reasoning_effort, 'low', `${model} off${forceNoThink ? ', forced' : ''}`);
+    }
+    assert.equal((await wireBody({ ...hosted, reasoning: true, model })).body.reasoning_effort, undefined, `${model} on, Default`);
+    assert.equal((await wireBody({ ...hosted, reasoning: true, reasoningEffort: 'high', model })).body.reasoning_effort, 'high', `${model} on, High`);
+  }
+  // A Gemini that can switch thinking off still gets 'none'.
+  assert.equal((await wireBody({ ...hosted, reasoning: false, model: 'gemini-3-flash-preview' })).body.reasoning_effort, 'none');
+  // The floor is the hosted proxy's: the native google provider is unchanged.
+  assert.equal(reasoningFor({ provider: 'google', model: 'gemini-2.5-pro', reasoning: false }), 'none');
+});
+
+test('#2450: Request parameters that set the thinking win over the level on a hosted leg', async () => {
+  const hosted = { apiKey: 'k', provider: 'openai-compatible', compatibleMode: 'hosted', baseUrl: 'https://proxy.example/v1' };
+  const rows = (o: Record<string, string>) => Object.entries(o).map(([key, value]) => ({ key, value }));
+
+  // reasoning_effort set by the operator reaches the wire as theirs, either state.
+  for (const reasoning of [false, true]) {
+    const cfg = { ...hosted, reasoning, reasoningEffort: 'high', model: 'gemini-4-hydrogen', bodyParams: rows({ reasoning_effort: 'minimal' }) };
+    assert.equal(operatorSetsReasoning(cfg), true);
+    assert.equal(reasoningFor(cfg), undefined);
+    assert.equal((await wireBody(cfg)).body.reasoning_effort, 'minimal', `reasoning ${reasoning}`);
+  }
+
+  // extra_body.thinking_config (LiteLLM's spelling for Gemini), top-level or under google: no reasoning_effort beside it.
+  for (const extra of ['{"thinking_config":{"thinking_budget":0}}', '{"google":{"thinking_config":{"thinking_budget":128}}}']) {
+    const cfg = { ...hosted, reasoning: false, model: 'gemini-2.5-pro', bodyParams: rows({ extra_body: extra }) };
+    const w = await wireBody(cfg);
+    assert.equal(w.body.reasoning_effort, undefined, extra);
+    assert.deepEqual(w.body.extra_body, JSON.parse(extra));
+  }
+  // A top-level thinking_config, and the same rule for a proxied Claude.
+  assert.equal(reasoningFor({ ...hosted, reasoning: false, model: 'gemini-2.5-flash', bodyParams: rows({ thinking_config: '{"thinking_budget":0}' }) }), undefined);
+  const claude = { ...hosted, reasoning: false, model: 'claude-sonnet-4-5', bodyParams: rows({ reasoning_effort: 'low' }) };
+  assert.equal((await wireBody(claude)).body.reasoning_effort, 'low', 'proxied Claude keeps the operator field');
+
+  // A forced call reads the no-think client's list: an override there wins on forced calls only.
+  const forced = { ...hosted, reasoning: true, model: 'gemini-4-hydrogen', toolCallBodyParams: rows({ reasoning_effort: 'low' }) };
+  assert.equal((await wireBody(forced, true)).body.reasoning_effort, 'low', 'forced: the override');
+  assert.equal(operatorSetsReasoning(forced, false), false, 'unforced: no operator field');
+
+  // Unrelated fields don't stand the level down.
+  const other = { ...hosted, reasoning: false, model: 'gemini-4-hydrogen', bodyParams: rows({ temperature: '0.7', extra_body: '{"safety_settings":[]}' }) };
+  assert.equal(operatorSetsReasoning(other), false);
+  assert.equal((await wireBody(other)).body.reasoning_effort, 'none');
+
+  // Only hosted legs: a native provider never reads Request parameters.
+  assert.equal(reasoningFor({ provider: 'google', model: 'gemini-2.5-flash', reasoning: false, bodyParams: rows({ reasoning_effort: 'low' }) }), 'none');
 });
 
 test('rule 4 on the wire: manual Claude budgets, and forced calls switch thinking off', async () => {

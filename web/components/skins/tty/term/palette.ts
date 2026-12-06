@@ -6,7 +6,12 @@
 //
 // Ramps are mixed in OKLab so their steps read as even. The xterm 6×6×6 cube
 // follows them for content that brings its own colour (the cover art), which
-// is the one palette a real terminal would have used for it.
+// is the one palette a real terminal would have used for it. Two exact tokens
+// close the table: PAPER (the background, for inverse and filled labels) and
+// ACCENT (the accent itself, matte: the hot ramp's step that equals it
+// blooms). That makes 256 entries, so every index is also a colour tui's
+// cells can carry (`fg: 254`), and the console face names ramps the same way
+// the scenes do.
 
 import { fromOklab, lightness, mix, toOklab, type Rgb, type ThemeRgb } from '@/lib/theme-rgb';
 
@@ -21,7 +26,17 @@ export const HOT_STEPS = 12;
 export const COOL = HOT + HOT_STEPS;
 export const COOL_STEPS = 10;
 export const CUBE = COOL + COOL_STEPS;
-export const PALETTE_SIZE = CUBE + 216;
+/** The theme's background, exactly: the ink of an inverted or filled cell. */
+export const PAPER = CUBE + 216;
+/** The theme's accent, exactly, and never blooming. */
+export const ACCENT = PAPER + 1;
+export const PALETTE_SIZE = ACCENT + 1;
+
+/** Set on a cell's ink index for a bold glyph. Above every palette index, so
+ *  `ink & INK_MASK` is always the colour. */
+export const BOLD_BIT = 0x100;
+export const INK_MASK = 0xff;
+export const bold = (i: number): number => i | BOLD_BIT;
 
 const step = (base: number, steps: number, v: number): number =>
   base + Math.max(0, Math.min(steps - 1, Math.round(v * (steps - 1))));
@@ -37,7 +52,8 @@ export const cool = (v: number): number => step(COOL, COOL_STEPS, v);
 
 /** The upper reaches of the two light ramps bloom (AsciiCanvas's glow
  *  layer); everything else is matte. */
-export function glows(i: number): boolean {
+export function glows(k: number): boolean {
+  const i = k & INK_MASK;
   return (i >= HOT + 7 && i < HOT + HOT_STEPS) || (i >= COOL + 6 && i < COOL + COOL_STEPS);
 }
 
@@ -94,5 +110,6 @@ export function buildPalette(t: ThemeRgb): string[] {
       for (let b = 0; b < 6; b++) out.push(hex([CUBE_LEVELS[r]!, CUBE_LEVELS[g]!, CUBE_LEVELS[b]!]));
     }
   }
+  out.push(hex(t.bg), hex(t.accent));
   return out;
 }

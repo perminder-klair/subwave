@@ -27,28 +27,28 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
     const offset = parseIntSafe(q.offset, 0);
     const yearFrom = parseIntSafe(q.yearFrom, null);
     const yearTo = parseIntSafe(q.yearTo, null);
+    const wantsTempos = q.byBpm === '1' || q.byBpm === 'true';
     // The search box speaks the query language (music/search-query). Text that
     // is not a valid query is searched as plain text, and the reason rides along
     // for the box to show.
     const search = typeof q.q === 'string' && q.q.trim() ? compileSearch(q.q) : null;
 
-    const result = library.filter({
+    const filters: library.FilterOpts = {
       moods,
       energy: typeof q.energy === 'string' && q.energy ? q.energy : null,
       genre: typeof q.genre === 'string' && q.genre ? q.genre : null,
       vocal,
       yearFrom,
       yearTo,
-      query: search?.query ?? null,
-      sort,
-      limit,
-      offset,
-    });
+    };
+    const result = library.filter({ ...filters, query: search?.query ?? null, sort, limit, offset });
     // Drop station-archive rows an old tagger may have written into the index (#273).
     const cleanRows = result.rows.filter((row) => !subsonic.isStationArchive(row));
     const removed = result.rows.length - cleanRows.length;
-    // Blocked rows stay listed, annotated so the UI can mark and unblock them.
-    result.rows = blocklist.annotate(cleanRows);
+    // Blocked rows stay listed, annotated so the UI can mark and unblock them,
+    // and every row says how well liked it is (0 and false when not).
+    await likes.load();
+    result.rows = likes.annotate(blocklist.annotate(cleanRows));
     result.total = Math.max(0, result.total - removed);
     const stats = library.stats();
     res.json({
@@ -68,6 +68,14 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
         byMood: stats.byMood,
         byEnergy: stats.byEnergy,
         byGenre: stats.byGenre,
+        // Only when asked for (`byBpm=1`): it is one more pass over the matches
+        // on the controller's one thread, and the console's own pages never draw
+        // it. Unlike its neighbours, which count the whole library, it follows
+        // the request: the tempos of the tracks these filters and this search
+        // find, with the search's own tempo term taken out (search-query
+        // `anyTempo`), so the histogram behind a BPM range shows what the range
+        // narrows.
+        ...(wantsTempos && { byBpm: library.bpmHistogram({ ...filters, query: search?.anyTempo ?? null }) }),
         updatedAt: stats.updatedAt,
       },
     });
@@ -125,6 +133,7 @@ router.get('/library/liked', requireAdmin, async (req, res) => {
         musicalKey: rec?.musicalKey ?? null,
         loudnessLufs: rec?.loudnessLufs ?? null,
         instrumental: isInstrumental(rec),
+        explicitStatus: rec?.explicitStatus ?? null,
         likeCount: entry.count,
         likedByOperator: entry.operator,
         lastLikedAt: entry.lastLikedAt,
@@ -195,11 +204,26 @@ router.get('/library/search-sound', requireAdmin, async (req, res) => {
         musicalKey: t.musicalKey ?? null,
         loudnessLufs: t.loudnessLufs ?? null,
         instrumental: isInstrumental(t),
+        explicitStatus: t.explicitStatus ?? null,
         similarity: typeof t._similarity === 'number' ? t._similarity : null,
       }));
-    res.json({ results: blocklist.annotate(results) });
+    await likes.load();
+    res.json({ results: likes.annotate(blocklist.annotate(results)) });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// One track's file (path, format, size, bitrate), read when the operator opens
+// its editor: the path is what tells duplicate copies apart.
+router.get('/library/track/:id/file', requireAdmin, (req, res) => {
+  try {
+    const file = db.trackFile(String(req.params.id));
+    if (!file) return res.status(404).json({ error: 'this track is not in the library' });
+    res.json(file);
+  } catch (err) {
+    console.error('[library] track file read failed:', err.message);
+    res.status(500).json({ error: 'Could not read the track file' });
   }
 });
 

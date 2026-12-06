@@ -66,6 +66,7 @@ import { deleteBlockEntry, reconcileBlockCaches } from './library/block-actions'
 import type { BlockEntry, BlockType } from './library/types';
 import { deadlineFallbacks, djLatencyMs, failedCallsNote } from './dash/latency-gauge';
 import { BoothTurnText, SegmentButton, SortableTh, ToggleRow, classTone } from './dash/bits';
+import { modeChangedBy, modeNote, modeOptions } from './dash/mode';
 import type {
   ActResponse,
   ConnectionsState,
@@ -95,6 +96,7 @@ import {
   fetchHealthStats,
   fetchNowPlayingFile,
   fetchRequests,
+  fetchStationMode,
   fetchSteer,
   fetchSuggestions,
   removeQueuedRow,
@@ -168,6 +170,18 @@ export default function DashPanel() {
   });
 
   const status = statusQuery.data ?? null;
+  // The public /state carries the mode alone. Who changed it and when, and the
+  // auto-return clock (S19), are on the admin read, fetched again whenever the
+  // mode moves (the key holds it) and polled outside Auto, where every press
+  // moves the clock's deadline.
+  const liveMode = status?.queue?.mode?.mode;
+  const liveRunsAs = status?.queue?.mode?.runsAs;
+  const modeQuery = useAdminQuery({
+    key: dashKeys.mode(liveMode ?? 'auto'), adminFetch, enabled: ready && !!liveMode, staleTime: 0,
+    refetchInterval: () => (liveRunsAs && liveRunsAs !== 'auto' ? 3_000 : false),
+    request: fetchStationMode,
+  });
+  const modeRecord = modeQuery.data?.mode === liveMode ? modeQuery.data : null;
   const err = statusQuery.error ? errorMessage(statusQuery.error) : null;
   const conns = connectionsQuery.data ?? null;
   const proxyHint = trustedProxyHint(conns?.trustedProxies);
@@ -840,18 +854,42 @@ export default function DashPanel() {
 
           <Card title="Broadcast">
             <div className="grid gap-2.5">
+              {q.mode && (
+                <div className="grid gap-1.5 border-b border-dashed border-separator-strong pb-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[12px] font-bold">Mode</div>
+                    {/* Filled from the station's answer, never on press: the
+                        poll after the write moves it. */}
+                    <Seg
+                      aria-label="Station mode"
+                      value={q.mode.mode}
+                      options={modeOptions(q.mode)}
+                      onChange={next => {
+                        if (busy || next === q.mode?.mode) return;
+                        void act('mode', '/dj/mode', { mode: next }, `${next} mode`);
+                      }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-muted">
+                    {modeNote(q.mode, modeRecord?.autoReturn)}
+                    {modeRecord?.changedAt && (
+                      <> · {modeChangedBy(modeRecord)} at {fmtClockMinute(modeRecord.changedAt, tz, locale)}</>
+                    )}
+                  </div>
+                </div>
+              )}
               <ToggleRow
                 label="Auto-pick"
-                desc="picks next track when queue runs dry"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'picks next track when queue runs dry'}
                 on={!!q.autoPick}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick')}
               />
               <ToggleRow
                 label="Auto-link"
-                desc="DJ talks between auto-played tracks"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'DJ talks between auto-played tracks'}
                 on={!!q.autoLink}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link')}
               />
               <div className="flex items-center justify-between border-t border-dashed border-separator-strong pt-2">

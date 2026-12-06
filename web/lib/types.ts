@@ -191,6 +191,9 @@ export interface QueueEntry {
   /** Upcoming rows: the forecast start, live-edge like `startedAt`. Absent
    *  when the on-air clock or any length ahead is unknown. */
   airsAt?: string;
+  /** Upcoming rows: no queue edit can move or remove this row (a pause-and-
+   *  talk break is in the mixer ahead of it). Absent otherwise. */
+  locked?: boolean;
   [key: string]: unknown;
 }
 
@@ -221,6 +224,10 @@ export interface RequestResult {
  *  not part of this public read; older controllers still send it. */
 export interface StationState {
   upcoming: QueueEntry[];
+  /** What `upcoming[].airsAt` means: 'fade-start' is the instant the item's
+   *  fade in begins, with each seam's overlap already taken off. Absent on an
+   *  older controller, whose airsAt is the previous item's end. */
+  airsAtIs?: 'fade-start';
   history: QueueEntry[];
   timezone?: string;
   locale?: StationLocale;
@@ -229,6 +236,11 @@ export interface StationState {
   ui?: { boothBuddy?: boolean; skin?: string; tuneInOverlay?: boolean };
   /** Whether the operator has the Lyrics panel on. Absent on an older controller. */
   lyrics?: { enabled?: boolean };
+  /** Whether listener requests are open now (the station switch, or a show on
+   *  air that closes them). `reason` says which, `message` is the line to show
+   *  instead of the form. Absent on an older controller = open
+   *  (lib/requestsOpen.ts). */
+  requests?: { open?: boolean; reason?: 'station' | 'show'; message?: string };
   /** Private-station flags (#478) — booleans only, never credentials.
    *  `privatePlayer` swaps the player pages for a "private station" screen;
    *  `listenerAuth` means the mounts demand the shared listener password

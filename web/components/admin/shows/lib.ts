@@ -47,6 +47,8 @@ export function hydrateShow(s: Partial<Show>): Show {
     excludedPlaylistIds: Array.isArray(m.excludedPlaylistIds) ? m.excludedPlaylistIds : [],
     excludeExplicit: m.excludeExplicit ?? false,
     excludedAlbumKinds: Array.isArray(m.excludedAlbumKinds) ? m.excludedAlbumKinds : [],
+    // Only an explicit true closes, as on the controller (util/requests-open.ts).
+    closeRequests: m.closeRequests === true,
     programme: m.programme ?? false,
     segmentSkill: m.segmentSkill ?? '',
     preparationSkill: m.preparationSkill ?? '',
@@ -132,6 +134,7 @@ export function showPayload(s: Show) {
     // No conditional: unlike Strict it needs no other filter to act on.
     excludeExplicit: s.excludeExplicit === true,
     excludedAlbumKinds: s.excludedAlbumKinds || [],
+    closeRequests: s.closeRequests === true,
     programme: s.programme ?? false,
     // A skill pin only means something in programme mode.
     segmentSkill: s.programme ? (s.segmentSkill || '') : '',
@@ -185,6 +188,7 @@ export function showFacets(s: Show): ShowFacet[] {
   const nEx = s.excludedPlaylistIds?.length ?? 0;
   if (nEx) facets.push({ key: 'excluded', label: `${nEx} excluded` });
   if (s.excludeExplicit) facets.push({ key: 'clean', label: 'clean', accent: true });
+  if (s.closeRequests) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
   const nKinds = s.excludedAlbumKinds?.length ?? 0;
   if (nKinds) facets.push({ key: 'excluded-kinds', label: nKinds === 1 && s.excludedAlbumKinds[0] === 'dj-mix' ? 'no DJ mixes' : `${nKinds} album kind${nKinds > 1 ? 's' : ''} left out` });
   if (s.maxTrackSeconds != null) {

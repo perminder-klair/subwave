@@ -1,0 +1,60 @@
+{
+  "anthropic": {
+    "id": "anthropic",
+    "env": ["ANTHROPIC_API_KEY"],
+    "npm": "@ai-sdk/anthropic",
+    "name": "Anthropic",
+    "models": {
+      "claude-haiku-5-5": {
+        "id": "claude-haiku-5-5",
+        "name": "Claude Haiku 5.5",
+        "family": "claude-haiku",
+        "limit": { "context": 1000000, "output": 128000 },
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cache_read": 0.01,
+          "cache_write": 0.125,
+          "tiers": [{ "input": 0.5, "output": 2.5, "tier": { "type": "context", "size": 100000 } }]
+        }
+      },
+      "claude-sonnet-4-5": {
+        "id": "claude-sonnet-4-5",
+        "cost": { "input": 2, "output": 10 }
+      },
+      "claude-unpriced": { "id": "claude-unpriced" },
+      "claude-garbled": { "id": "claude-garbled", "cost": { "input": "1", "output": 5 } }
+    }
+  },
+  "openai": {
+    "id": "openai",
+    "models": {
+      "gpt-6-luna": { "id": "gpt-6-luna", "cost": { "input": 0.2, "output": 1 } },
+      "gpt-5.4-mini": { "id": "gpt-5.4-mini", "cost": { "input": 0.4, "output": 1.6 } }
+    }
+  },
+  "openrouter": {
+    "id": "openrouter",
+    "models": {
+      "anthropic/claude-sonnet-4.5": { "id": "anthropic/claude-sonnet-4.5", "cost": { "input": 3, "output": 15 } },
+      "meta-llama/llama-4-scout:free": { "id": "meta-llama/llama-4-scout:free", "cost": { "input": 0, "output": 0 } },
+      "openai/gpt-5.5": { "id": "openai/gpt-5.5", "cost": { "input": 1, "output": 1 } },
+      "openai/gpt-5-5": { "id": "openai/gpt-5-5", "cost": { "input": 5, "output": 5 } }
+    }
+  },
+  "requesty": {
+    "id": "requesty",
+    "models": {
+      "claude-haiku-5-5": { "id": "claude-haiku-5-5", "cost": { "input": 0.3, "output": 1.5 } },
+      "claude-haiku-5-5@eu": { "id": "claude-haiku-5-5@eu", "cost": { "input": 0.4, "output": 2 } }
+    }
+  },
+  "vercel": {
+    "id": "vercel",
+    "models": {
+      "anthropic/claude-haiku-5.5": { "id": "anthropic/claude-haiku-5.5", "cost": { "input": 0.2, "output": 1 } }
+    }
+  },
+  "empty-provider": { "id": "empty-provider", "models": {} },
+  "broken-provider": "not an object"
+}
