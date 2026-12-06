@@ -2997,8 +2997,10 @@ class Queue {
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
-      // A clip made elsewhere carries none of this station's TTS trims: a drop
-      // was levelled when it came in.
+      // A clip made elsewhere takes no engine or persona trim: a drop was
+      // levelled (loudnorm) when it came in. Voice levelling (clip-level.ts)
+      // leaves it alone too, since only tts.speak() measures a clip and an
+      // unmeasured one trims 0, so it airs at the level it was imported at.
       const handoff = await this._airVoice(targetFile, wavPath, safeText, clip ? 0 : voiceGainDb(kind, persona), {
         onQueued: q => this.onQueued(q, seg),
       });

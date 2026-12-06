@@ -16,15 +16,15 @@ import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
 import { ACCEPTED_AUDIO_EXTS, extOf, hasFfmpeg, isAcceptedAudio, probeDurationSec, transcodeAudio } from '../audio/audio-import.js';
-import { VOICE_HOLD_MAX_MS } from './queue/voice-io.js';
+import { VOICE_CLIP_MAX_MS } from './queue/voice-io.js';
 
-/** The longest drop. A clip holds the voice chain for at most
- * VOICE_HOLD_MAX_MS, so a longer one would have the next speech start over
- * its end. */
-export const DROP_MAX_SEC = VOICE_HOLD_MAX_MS / 1000;
+/** The longest drop, 88.5 s. The voice chain holds for the clip plus its
+ * lead-in and tail, at most VOICE_HOLD_MAX_MS (90 s), so a longer drop would
+ * have the next speech start over its end. */
+export const DROP_MAX_SEC = VOICE_CLIP_MAX_MS / 1000;
 /** Shorter than this is a slip of the button, not a drop. */
 export const DROP_MIN_SEC = 0.3;
-/** 90 s of 48 kHz stereo 16-bit WAV is about 17 MB. */
+/** 88.5 s of 48 kHz stereo 16-bit WAV is about 17 MB. */
 export const DROP_MAX_BYTES = 20 * 1024 * 1024;
 const DROP_SAMPLE_RATE = 44_100;
 

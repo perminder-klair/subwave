@@ -112,8 +112,8 @@ test('a console can read that drops are taken here, and the longest', async () =
   assert.equal(res.status, 200);
   const body = await res.json() as any;
   assert.equal(body.available, true);
-  assert.equal(body.maxSec, 90);
-  assert.equal(DROP_MAX_SEC, 90);
+  assert.equal(body.maxSec, 88.5);
+  assert.equal(DROP_MAX_SEC, 88.5);
   assert.ok(body.formats.includes('wav') && body.formats.includes('m4a'));
 });
 
@@ -154,7 +154,7 @@ test('a drop past the longest is refused and leaves nothing', async () => {
   const before = drops().length;
   const r = await upload(tone(DROP_MAX_SEC + 3));
   assert.equal(r.status, 400);
-  assert.match(r.body.error, /the longest is 90 s/);
+  assert.match(r.body.error, /the longest is 88\.5 s/);
   assert.equal(aired.length, 0);
   assert.equal(drops().length, before);
 });
