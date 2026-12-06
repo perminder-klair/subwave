@@ -607,12 +607,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 saveSettings={saveSettings} fieldErrors={fieldErrors}
               />
             )}
-            {djBrainEnabled && activeSection === 'brain' && (
-              <BrainSection
-                data={data} form={form} setForm={updateForm} busy={busy}
-                saveSettings={saveSettings} fieldErrors={fieldErrors} adminFetch={adminFetch} refresh={refresh}
-              />
-            )}
             {!hosted && activeSection === 'llm' && data.llm && (
               <LlmSection
                 data={data} form={form} setForm={updateForm} busy={busy}

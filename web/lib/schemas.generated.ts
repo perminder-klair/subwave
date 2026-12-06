@@ -6733,6 +6733,7 @@ export type ResearchGapSnapshot = z.infer<typeof researchGapSnapshotSchema>;
 export const seriesCheckSchema = z.object({
   input: z.string().trim().min(1, 'Paste a MusicBrainz Series URL or MBID').max(500),
 });
+
 // ─── from controller/src/schemas/station-mode.ts ─────────────────────────
 
 // The station mode (subwave-pro#25): who drives the air. `auto` is the station

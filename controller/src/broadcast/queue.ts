@@ -3019,6 +3019,9 @@ class Queue {
       noClockClaim = false,
       sleeveClaimUseId = null,
       speechDeadline = null,
+      names = [],
+      credits = [],
+      clip = null,
     }: {
       persona?: Persona | null;
       meta?: TurnMeta;
