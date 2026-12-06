@@ -54,6 +54,7 @@ import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
 import { dropBoothText } from './voice-drop.js';
+import { dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -631,15 +632,7 @@ class Queue {
     for (const item of this.upcoming) {
       if (item.sent || item.confirmedInLiquidsoap || item.introAired || item.bedded) continue;
       if (!shouldDropObsoleteHostSpeech(item, live)) continue;
-      this._introRenders.invalidate(item);
-      item.introScript = null;
-      item.introKind = undefined;
-      item.introWav = null;
-      item.introPersona = null;
-      item.introHostSpeech = null;
-      item.introSessionKey = null;
-      item.linkPrev = null;
-      item.linkClockAt = null;
+      this.clearLink(item);
       dropped += 1;
     }
     if (this._pendingVoice?.hostSpeech
@@ -1290,7 +1283,9 @@ class Queue {
     const keep = this.upcoming.filter(i => i.sent || !blocklist.isBlocked(i.track));
     const dropped = this.upcoming.length - keep.length;
     if (dropped > 0) {
+      const before = this.upcoming;
       this.upcoming = keep;
+      this.settleRemovedDrops(before, 'blocked');
       this.log('blocked', `purged ${dropped} upcoming track${dropped === 1 ? '' : 's'} now blocked by the never-play blocklist`);
       this.persist();
     }
@@ -4000,12 +3995,12 @@ class Queue {
     }
   }
 
-  // The change into `item` is the operator's: its link goes, before or after
-  // its render, so the host never talks there (voice-drop.ts).
-  private yieldLinkToDrops(item: QueueItem) {
-    if (!item.introScript && !item.introWav) return;
+  // Takes an unaired link off a row, before or after its render: the render
+  // in flight is invalidated, and the old WAV path returned for the caller to
+  // keep or delete. The row itself stays where it is.
+  private clearLink(item: QueueItem): string | null {
     this._introRenders.invalidate(item);
-    const wav = item.introWav;
+    const wav = item.introWav ?? null;
     item.introScript = null;
     item.introKind = undefined;
     item.introWav = null;
@@ -4014,6 +4009,14 @@ class Queue {
     item.introSessionKey = null;
     item.linkPrev = null;
     item.linkClockAt = null;
+    return wav;
+  }
+
+  // The change into `item` is the operator's: its link goes, before or after
+  // its render, so the host never talks there (voice-drop.ts).
+  private yieldLinkToDrops(item: QueueItem) {
+    if (!item.introScript && !item.introWav) return;
+    const wav = this.clearLink(item);
     if (wav) void unlink(wav).catch(() => {});
     this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's voice drop takes that change`);
   }
@@ -4022,8 +4025,8 @@ class Queue {
    *  whose change has started can't take one. */
   placeDrop(qid: string, drop: PlacedDrop): { ok: true; item: QueueItem } | { ok: false; reason: 'not-queued' | 'airing' } {
     const item = this.upcoming.find(i => this.qidOf(i) === qid);
-    if (!item) return { ok: false, reason: 'not-queued' };
-    if (item.introAired) return { ok: false, reason: 'airing' };
+    const refused = placementRefusal(item);
+    if (refused || !item) return { ok: false, reason: refused ?? 'not-queued' };
     this.yieldLinkToDrops(item);
     item.drops = [...(item.drops ?? []), drop];
     this.log('scheduler', `operator placed a voice drop before "${item.track?.title}"`);
@@ -4032,10 +4035,10 @@ class Queue {
   }
 
   /** Takes a placed drop out of the queue and deletes its file. */
-  removeDrop(id: string): { ok: true } | { ok: false; reason: 'not-found' | 'airing' } {
+  removeDrop(id: string): { ok: true } | { ok: false; reason: 'not-queued' | 'airing' } {
     const item = this.upcoming.find(i => i.drops?.some(d => d.id === id));
     if (!item) {
-      return this.current?.drops?.some(d => d.id === id) ? { ok: false, reason: 'airing' } : { ok: false, reason: 'not-found' };
+      return this.current?.drops?.some(d => d.id === id) ? { ok: false, reason: 'airing' } : { ok: false, reason: 'not-queued' };
     }
     if (item.introAired) return { ok: false, reason: 'airing' };
     const drop = item.drops!.find(d => d.id === id)!;
@@ -4045,6 +4048,34 @@ class Queue {
     this.log('scheduler', `operator removed a voice drop before "${item.track?.title}"`);
     this.persist();
     return { ok: true };
+  }
+
+  // Rows in `before` that have left `upcoming` hand their drops on, or take
+  // them with them (drop-placement-policy.ts). Every path that takes a row out
+  // of the queue calls this after the removal and before its persist, so no
+  // removal loses a drop without a decision and a log line.
+  private settleRemovedDrops(before: readonly QueueItem[], cause: DropRemovalCause) {
+    const fates = dropFates(before, this.upcoming, cause);
+    if (!fates.length) return;
+    const incoming = new Map<QueueItem, PlacedDrop[]>();
+    for (const { from, to } of fates) {
+      const drops = from.drops ?? [];
+      delete from.drops;
+      const what = `voice drop${drops.length > 1 ? 's' : ''} before "${from.track?.title}"`;
+      if (to) {
+        incoming.set(to, [...(incoming.get(to) ?? []), ...drops]);
+        this.log('scheduler', `${what} now before "${to.track?.title}"`);
+        continue;
+      }
+      for (const d of drops) void unlink(d.wavPath).catch(() => {});
+      this.log('scheduler', cause === 'played-unseen'
+        ? `${what} did not air: that track played while the controller did not see it start, so its change has passed`
+        : `${what} removed with it`);
+    }
+    for (const [to, drops] of incoming) {
+      this.yieldLinkToDrops(to);
+      to.drops = [...drops, ...(to.drops ?? [])];
+    }
   }
 
   /** The placed drops' files the queue still holds, for the sweep. */
@@ -4414,6 +4445,9 @@ class Queue {
       // after a controller restart that missed their transitions. Splicing them
       // here keeps recovered zombies from lingering in "Up next" forever.
       const consumed = this.upcoming.splice(0, idx + 1);
+      // The rows ahead of the match played unseen: their drops' changes have
+      // passed. The match's own drops ride on to `current` and air below.
+      this.settleRemovedDrops(consumed.slice(0, -1), 'played-unseen');
       if (idx > 0) {
         this.log('scheduler',
           `Dropped ${idx} queue item(s) Liquidsoap played during the downtime`);
@@ -5042,7 +5076,9 @@ class Queue {
   onPushResolveFailed(item: QueueItem) {
     const idx = this.upcoming.indexOf(item);
     if (idx < 0) return;  // raced with a cancel/air between verdict and action
+    const before = [...this.upcoming];
     this.upcoming.splice(idx, 1);
+    this.settleRemovedDrops(before, 'push-failed');
     if (item.resolveProbeId) recordPlaybackFailure({
       attemptId: item.resolveProbeId,
       sourceTrackId: item.track?.id,
@@ -5125,7 +5161,9 @@ class Queue {
         this._emptyDjQueueStreak++;
         if (this._emptyDjQueueStreak >= EMPTY_DJ_QUEUE_CLEAR_THRESHOLD) {
           const cleared = sentItems.length;
+          const before = this.upcoming;
           this.upcoming = this.upcoming.filter(i => !i.sent);
+          this.settleRemovedDrops(before, 'mixer-lost');
           this._emptyDjQueueStreak = 0;
           this.log('scheduler',
             `Cleared ${cleared} stale queue item(s) — dj_queue reported empty for ${EMPTY_DJ_QUEUE_CLEAR_THRESHOLD} consecutive checks (Liquidsoap restarted or queue desynced)`);
@@ -5146,6 +5184,7 @@ class Queue {
 
       // Pass 2: drop only items that were confirmed-present and are now gone.
       const beforeCount = this.upcoming.length;
+      const beforeRows = this.upcoming;
       this.upcoming = this.upcoming.filter(item => {
         if (!item.sent) return true;
         if (!item.confirmedInLiquidsoap) return true;  // grace period — keep
@@ -5155,6 +5194,7 @@ class Queue {
       });
 
       const droppedCount = beforeCount - this.upcoming.length;
+      this.settleRemovedDrops(beforeRows, 'played-unseen');
       if (droppedCount > 0) {
         this.log('scheduler',
           `Reconciled with Liquidsoap dj_queue: dropped ${droppedCount} stale queue item(s) not present in Liquidsoap`);
@@ -5251,10 +5291,10 @@ class Queue {
   // past the #619 guard), and `find(i => i.track.id === …)` would then cancel
   // the first copy twice and leave the second queued. Every telnet pull-back and
   // both stem cascades stay here, in one place, for both callers.
-  // `dropsFollow`: the voice drops placed before this row pass to the next one
-  // (they are tied to the gap, not the track), or go when there is none. A
-  // clear passes false: what it removes, it removes.
-  async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropsFollow = true }: { dropsFollow?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
+  // `dropCause`: what becomes of the voice drops placed before this row
+  // (drop-placement-policy.ts). An operator removal passes them to the next
+  // row; a clear passes 'clear': what it removes, it removes.
+  async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropCause = 'operator' }: { dropCause?: DropRemovalCause } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
     if (!this.upcoming.includes(item)) return { ok: false, reason: 'not-queued' };
     const trackId = item.track?.id || '';
     await this.discardUnpublishedBlend(item);
@@ -5327,19 +5367,10 @@ class Queue {
     }
 
     const idx = this.upcoming.indexOf(item);
-    if (item.drops?.length) {
-      const next = idx === -1 ? undefined : this.upcoming[idx + 1];
-      if (dropsFollow && next && !next.introAired) {
-        this.yieldLinkToDrops(next);
-        next.drops = [...item.drops, ...(next.drops ?? [])];
-        this.log('scheduler', `voice drop${item.drops.length > 1 ? 's' : ''} before "${item.track.title}" now before "${next.track.title}"`);
-      } else {
-        for (const d of item.drops) void unlink(d.wavPath).catch(() => {});
-        this.log('scheduler', `voice drop${item.drops.length > 1 ? 's' : ''} before "${item.track.title}" removed with it`);
-      }
-      delete item.drops;
-    }
+    const before = [...this.upcoming];
     if (idx !== -1) this.upcoming.splice(idx, 1);
+    // A row an await above already took out settled its own drops there.
+    this.settleRemovedDrops(idx !== -1 ? before : [], dropCause);
     this.log('scheduler', `${reason} removed from queue: ${item.track.title} — ${item.track.artist}`);
     this.persist();
     return { ok: true };
@@ -5731,7 +5762,7 @@ class Queue {
         }
         // Asked before and after the handoff wait, as in removeUpcomingChecked.
         const wasHead = this.isMixerHead(item);
-        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropsFollow: false });
+        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropCause: 'clear' });
         if (result.ok) removed++;
         else {
           const head = wasHead || this.isMixerHead(item);

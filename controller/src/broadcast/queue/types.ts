@@ -187,7 +187,7 @@ export interface QueueItem {
   // in the order they air. They take the change into this track in place of
   // its link: publishIntro airs them instead, and placing one clears the
   // link. A drop is tied to the track after its gap: it moves with it, and
-  // passes to the next track when this one is removed (never on a clear).
+  // where it goes when this row leaves the queue is drop-placement-policy.ts.
   drops?: PlacedDrop[];
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
@@ -301,5 +301,4 @@ export interface PlacedDrop {
   id: string;
   wavPath: string;
   durationSec: number;
-  placedAt: string;
 }

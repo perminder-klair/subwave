@@ -1,0 +1,76 @@
+// Placed voice drops (S4, getsubwave/subwave-pro#56): where a drop goes when
+// the row it waits on leaves the queue. Every decision is here; queue.ts moves
+// the drops and deletes the files.
+//
+// A drop is tied to the gap, not the track: it airs at the change into the row
+// it was placed before. So when that row leaves without airing, the gap is
+// still there and the drop passes to the next row still queued (which gives
+// up its link, as on placing). It goes, file and all, when:
+//   * there is no next row, or the next row's change has already started;
+//   * the operator cleared the queue (what a clear removes, it removes);
+//   * the row was played while the controller could not see it (rows the
+//     mixer consumed during a restart, or a confirmed row that left dj_queue):
+//     its change has passed, and airing the drop a track later would put it in
+//     a gap nobody chose.
+//
+// Every path that takes a row out of `upcoming` asks here, so no removal can
+// lose a drop without a decision and a booth-log line.
+
+/** Why a row left the queue, as far as its drops care. */
+export type DropRemovalCause =
+  /** The operator removed the row (`removeUpcomingItem`). */
+  | 'operator'
+  /** Clear upcoming. */
+  | 'clear'
+  /** The mixer never resolved the push (`onPushResolveFailed`). */
+  | 'push-failed'
+  /** A new never-play rule caught it (`purgeBlocked`). */
+  | 'blocked'
+  /** The mixer lost its queue (dj_queue read empty for several checks). */
+  | 'mixer-lost'
+  /** The mixer played it while the controller did not see it start. */
+  | 'played-unseen';
+
+/** Whether a removed row's drops pass to the next row. */
+export function dropsFollow(cause: DropRemovalCause): boolean {
+  return cause === 'operator' || cause === 'push-failed' || cause === 'blocked' || cause === 'mixer-lost';
+}
+
+interface DropHolder {
+  drops?: readonly unknown[];
+  introAired?: boolean;
+}
+
+/** One removed row's drops: `to` is the row they pass to, `null` to delete. */
+export interface DropFate<T> {
+  from: T;
+  to: T | null;
+}
+
+/** For each row in `before` that holds drops and is not in `after`, where its
+ *  drops go: the first row after it in `before` still in `after`, when the
+ *  cause lets drops follow and that row's change has not started; else
+ *  nowhere. Returned in `before` order, so drops from consecutive removed rows
+ *  keep their airing order. */
+export function dropFates<T extends DropHolder>(
+  before: readonly T[],
+  after: readonly T[],
+  cause: DropRemovalCause,
+): DropFate<T>[] {
+  const kept = new Set(after);
+  const follow = dropsFollow(cause);
+  const fates: DropFate<T>[] = [];
+  before.forEach((item, i) => {
+    if (kept.has(item) || !item.drops?.length) return;
+    const next = follow ? before.slice(i + 1).find(r => kept.has(r)) : undefined;
+    fates.push({ from: item, to: next && !next.introAired ? next : null });
+  });
+  return fates;
+}
+
+/** Whether a drop can be placed before `item` (undefined: no such row). */
+export function placementRefusal(item: DropHolder | undefined): 'not-queued' | 'airing' | null {
+  if (!item) return 'not-queued';
+  if (item.introAired) return 'airing';
+  return null;
+}

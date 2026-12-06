@@ -804,7 +804,7 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
     return res.status(500).json({ error: (err as Error).message });
   }
   if (before) {
-    const placed = queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec, placedAt: new Date().toISOString() });
+    const placed = queue.placeDrop(before, { id: newDropId(), wavPath: drop.wavPath, durationSec: drop.durationSec });
     if (!placed.ok) {
       await rm(drop.wavPath, { force: true });
       return res.status(409).json({
@@ -832,12 +832,16 @@ router.post('/dj/drop', requireAdmin, operatorOnAir, audioUpload('file', DROP_MA
   }
 });
 
-// Takes a placed drop back out of the queue, before its change starts.
+// Takes a placed drop back out of the queue, before its change starts. Both
+// refusals are 409, as a queue edit's are: `airing` once its change has
+// started, `not-queued` once it aired, went with its row, or never was.
 router.delete('/dj/drop/:id', requireAdmin, operatorOnAir, (req, res) => {
   const removed = queue.removeDrop(req.params.id);
   if (removed.ok) return res.json({ ok: true });
-  if (removed.reason === 'airing') return res.status(409).json({ error: 'the drop is on air', reason: 'airing' });
-  res.status(404).json({ error: 'no such drop in the queue', reason: 'not-found' });
+  res.status(409).json({
+    error: removed.reason === 'airing' ? 'the drop is on air' : 'that drop is no longer in the queue',
+    reason: removed.reason,
+  });
 });
 
 // Fire a voice segment on demand. Keyed on the one list (schemas/dj.ts

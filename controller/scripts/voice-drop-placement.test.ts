@@ -10,6 +10,8 @@
 //     with the operator's line beside it, and the link does not;
 //   * it is tied to the gap: removing its track passes it to the next one,
 //     removing the last track deletes it, and a clear deletes it;
+//   * a row the queue drops by itself (a push the mixer never resolved) passes
+//     its drop on too, rather than losing it (drop-placement-policy.ts);
 //   * DELETE /dj/drop/:id takes it out; a row that is gone or airing refuses;
 //   * the sweep deletes only an hour-old file no queued track holds.
 //
@@ -51,6 +53,7 @@ q.persist = () => {};
 q.drainToLiquidsoap = async () => {};
 q.runPickCycle = () => {};
 q.handOverToCoast = () => {};
+q._considerIdRotationRecovery = async () => {};
 const realAirVoice = q._airVoice;
 let aired: { wavPath: string; text: string; gainDb: number }[] = [];
 
@@ -160,6 +163,16 @@ test('removing its track passes the drop to the next one; removing the last dele
   assert.equal(existsSync(file), false, 'no track after it: the drop goes');
 });
 
+test('a push the mixer never resolved passes its drop to the next row, not loses it', async () => {
+  const placed = (await place('q-B')).body.placed;
+  const file = item('q-B').drops[0].wavPath;
+  queue.onPushResolveFailed(item('q-B'));
+  assert.equal(item('q-B'), undefined);
+  assert.deepEqual((await rowOf('q-C')).drops.map((d: any) => d.id), [placed.id]);
+  assert.equal(item('q-C').introScript, null, 'C gives its change to the drop');
+  assert.ok(existsSync(file), 'the file waits with it');
+});
+
 test('a clear deletes the drops on the rows it removes', async () => {
   await place('q-A');
   const file = item('q-A').drops[0].wavPath;
@@ -179,7 +192,9 @@ test('DELETE takes a placed drop out and deletes it; a row that is gone refuses 
   assert.equal((await rowOf('q-C')).drops, undefined);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(existsSync(file), false);
-  assert.equal((await fetch(`${http.url}/dj/drop/${placed.id}`, { method: 'DELETE' })).status, 404);
+  const again = await fetch(`${http.url}/dj/drop/${placed.id}`, { method: 'DELETE' });
+  assert.equal(again.status, 409);
+  assert.equal(((await again.json()) as any).reason, 'not-queued');
 
   const before = existsSync(PLACED_DIR) ? (await import('node:fs')).readdirSync(PLACED_DIR).length : 0;
   const gone = await place('q-nope');
