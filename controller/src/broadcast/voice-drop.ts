@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
+import { VOICE_TARGET_LUFS } from '../audio/clip-level.js';
 import { ACCEPTED_AUDIO_EXTS, extOf, hasFfmpeg, isAcceptedAudio, probeDurationSec, transcodeAudio } from '../audio/audio-import.js';
 import { VOICE_CLIP_MAX_MS } from './queue/voice-io.js';
 
@@ -56,10 +57,18 @@ export async function importDrop(buffer: Buffer, originalName: string): Promise<
   if (!(await hasFfmpeg())) throw new DropRefused(503, 'this station needs ffmpeg to take voice drops');
   const wavPath = path.join(config.piper.outDir, `drop-${crypto.randomBytes(6).toString('hex')}.wav`);
   try {
-    // Levelled like a jingle: a microphone's own level is anyone's guess.
-    await transcodeAudio(buffer, { outPath: wavPath, format: 'wav', loudnorm: true, sampleRate: DROP_SAMPLE_RATE, channels: 1 });
-  } catch {
+    // A microphone's own level is anyone's guess, so it is levelled to where
+    // voice levelling (clip-level.ts) puts a rendered voice: a drop airs at
+    // gain 0 and levelling never measures it, so this is the level it airs at.
+    await transcodeAudio(buffer, {
+      outPath: wavPath, format: 'wav', loudnorm: true, loudnormLufs: VOICE_TARGET_LUFS,
+      sampleRate: DROP_SAMPLE_RATE, channels: 1,
+    });
+  } catch (err) {
     await unlink(wavPath).catch(() => {});
+    // A system error is the station's, not the take's: it goes to the route
+    // as a 500. Only ffmpeg refusing the bytes is a 400.
+    if (stationFault(err)) throw err;
     throw new DropRefused(400, 'the drop could not be read as audio');
   }
   const durationSec = await probeDurationSec(wavPath);
@@ -68,13 +77,20 @@ export async function importDrop(buffer: Buffer, originalName: string): Promise<
     : durationSec < DROP_MIN_SEC
       ? 'the drop is too short to air'
       : durationSec > DROP_MAX_SEC
-        ? `the drop is ${Math.round(durationSec)} s; the longest is ${DROP_MAX_SEC} s`
+        ? `the drop is ${Math.ceil(durationSec * 10) / 10} s; the longest is ${DROP_MAX_SEC} s`
         : null;
   if (refusal) {
     await unlink(wavPath).catch(() => {});
     throw new DropRefused(400, refusal);
   }
   return { wavPath, durationSec: durationSec! };
+}
+
+// Node's own errors carry a code (the temp file's write, ffmpeg not there to
+// spawn); ffmpeg reports a failed write of its output only in its stderr.
+const STATION_FAULT_RE = /No space left on device|Permission denied|Read-only file system|Disk quota exceeded/i;
+function stationFault(err: unknown): boolean {
+  return Boolean((err as NodeJS.ErrnoException)?.code) || STATION_FAULT_RE.test((err as Error)?.message ?? '');
 }
 
 /** What the booth shows for a drop: that it aired and how long, never words. */
