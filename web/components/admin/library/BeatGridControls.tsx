@@ -97,10 +97,18 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
           </a>
         </p>
       </div>
-      <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
       {(error || action.error) && <p role="alert" className="basis-full text-[11px] text-vermilion">{errorMessage(action.error ?? error)}</p>}
     </div>
   );
+}
+
+export function BeatGridLibraryJob() {
+  const { adminFetch, ready } = useLibrary();
+  const { data, action } = useBeatGrids(adminFetch, ready);
+  return <>
+    <BeatGridProgress job={data?.job} onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
+    {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
+  </>;
 }
 
 function BeatGridProgress({ job, onCancel, pending }: {
@@ -124,7 +132,7 @@ function BeatGridProgress({ job, onCancel, pending }: {
       </div>
       {running && (
         <Btn sm onClick={onCancel} disabled={pending || job.status === 'cancelling'}>
-          Cancel
+          Cancel job
         </Btn>
       )}
     </div>
@@ -146,7 +154,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
   const [limit, setLimit] = useState(100);
   return (
     <div className={`flex flex-col gap-3 text-[12px] text-ink${onDone ? ' p-3 sm:p-5' : ''}`}>
-      <p className="text-muted">{help}</p>
+      {fixedRefresh === undefined && <p className="text-muted">{help}</p>}
       {chooseMode && data && (
         <div className="lib-batch self-start">
           <label htmlFor="beat-grid-style">Grid style</label>
@@ -161,7 +169,10 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         Legacy grids are active. Choose Whole-track to opt in.
         {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'beat-grids')}>Open Advanced settings</a>.</>}
       </p>}
-      {analysisOff && <p>Start or connect an analyzer before preparing grids.</p>}
+      {analysisOff && <p>
+        Start or connect the analyzer, then reopen Library Tagger.{' '}
+        <a className="font-bold text-vermilion underline" href="/manual/analysis">Analyzer setup help</a>
+      </p>}
       {fixedRefresh === undefined && <fieldset className="grid gap-2">
         <legend className="mb-2 font-semibold">Beat grid job</legend>
         <label className="flex items-start gap-2">
@@ -175,12 +186,12 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       </fieldset>}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <div className="lib-batch">
-          <label htmlFor="beat-grid-limit">Limit</label>
+          <label htmlFor="beat-grid-limit">Tracks to process</label>
           <select id="beat-grid-limit" value={limit} onChange={e => setLimit(Number(e.target.value))}>
-            <option value={100}>Next 100</option>
-            <option value={500}>Next 500</option>
-            <option value={5000}>Next 5,000</option>
-            <option value={10000}>Next 10,000</option>
+            <option value={100}>Up to 100</option>
+            <option value={500}>Up to 500</option>
+            <option value={5000}>Up to 5,000</option>
+            <option value={10000}>Up to 10,000</option>
             <option value={0}>All eligible tracks</option>
           </select>
         </div>
