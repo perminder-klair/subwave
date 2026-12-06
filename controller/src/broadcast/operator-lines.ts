@@ -59,7 +59,7 @@ import type { DjSegmentType, SkipRefusalReason } from '../schemas/dj.js';
 export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
-  'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'drop', 'segment', 'skill', 'takeover-start', 'takeover-end',
+  'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'drop', 'mic', 'segment', 'skill', 'takeover-start', 'takeover-end',
   'play-next', 'move', 'remove', 'clear', 'fade', 'queue',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -104,6 +104,7 @@ export type OperatorPress =
   | { action: 'sfx'; name: string }
   | { action: 'say' }
   | { action: 'drop' }
+  | { action: 'mic' }
   | { action: 'segment'; type: DjSegmentType }
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
@@ -129,6 +130,7 @@ export function operatorLineText(press: OperatorPress): string {
     case 'sfx': return press.name ? `Sound effect played by the operator: ${press.name}` : 'Sound effect played by the operator';
     case 'say': return 'A line put on air by the operator';
     case 'drop': return 'A voice drop put on air by the operator';
+    case 'mic': return 'The operator went live on the mic';
     // The fallback guards only a press restored from disk (a held clip's meta)
     // naming a type a later release removed; the type system covers the rest.
     case 'segment': return `${SEGMENT_LABELS[press.type] ?? 'Segment'} fired by the operator`;

@@ -562,7 +562,7 @@ test('the converted keys are exactly the ones with schemas', () => {
     'djBehaviour', 'djHouseRules', 'djPrompt', 'djPrompts', 'djSpeakClock',
     'djTalkOnlyBetweenTracks', 'ducking', 'fadeAtShowEnd', 'festivals',
     'handover', 'jinglePlacement', 'jingleRatio', 'jingleRotate', 'likes',
-    'locale', 'loudness', 'lyrics', 'maxTrackLengthMode', 'maxTrackSeconds', 'moodSchedule', 'moods',
+    'locale', 'loudness', 'lyrics', 'maxTrackLengthMode', 'maxTrackSeconds', 'mic', 'moodSchedule', 'moods',
     'musicSource',
     'pauseTalkMinSeconds', 'personas',
     'picker',

@@ -51,6 +51,7 @@ starve_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/starve")
 voice_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/voice")
 intro_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/intro")
 jingle_overlay_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle-overlay")
+mic_hold_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/mic-hold")
 
 # MUSIC STARVE GUARD (#1300 bug 7) — the latch only; its tick is registered far
 # below, after idle_mode exists. Declared here because the jingles gate reads it
@@ -72,6 +73,15 @@ bed_on_air = ref(false)
 # on voice_queue. Keep jingles unavailable across BOTH halves; voice_until then
 # carries the gate from the first spoken sample through its tail.
 pause_talk_on_air = ref(false)
+
+# LIVE MIC (S20) — a DJ live between tracks. The controller queues a silent
+# `subwave_kind="mic-hold"` item as long as the mic's limit, the same shape as
+# a pause-talk silence, and the DJ's voice joins from input.harbor (below) as
+# its own duck layer. Closing the mic skips the hold (`mic_hold_end`), so the
+# next track starts; a hold nobody ends runs out on its own, so a controller
+# that dies leaves at most one limit of silence. Jingles stay off for the hold.
+mic_hold_on_air = ref(false)
+mic_hold_id = ref("")
 
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
@@ -201,6 +211,23 @@ if file.exists("#{state_dir}/liquidsoap_opus_enabled.txt") then
 end
 
 opus_bitrate := burst_bitrate("SUBWAVE_OPUS_BITRATE", "liquidsoap_opus_bitrate.txt", 96)
+
+# Opt IN to the live mic (S20): builds input.harbor on MIC_PORT, inside the
+# station's network only (no compose file publishes it), with the password the
+# controller writes. Off, or with no password, nothing listens.
+MIC_PORT = 7703
+mic_enabled = ref(false)
+mic_password = ref("")
+if file.exists("#{state_dir}/liquidsoap_mic_enabled.txt") then
+  mic_enabled := (string.trim(file.contents("#{state_dir}/liquidsoap_mic_enabled.txt")) == "true")
+end
+if file.exists("#{state_dir}/liquidsoap_mic_password.txt") then
+  mic_password := string.trim(file.contents("#{state_dir}/liquidsoap_mic_password.txt"))
+end
+if mic_enabled() and string.length(mic_password()) < 16 then
+  log("live mic: enabled but no password file, so it stays off")
+  mic_enabled := false
+end
 
 # Opt IN to the AAC-LC mount — for external players that decode AAC but not
 # Opus. No resample.
@@ -1745,7 +1772,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not jingle_now_on_air() and
+      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -1779,7 +1806,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -1984,7 +2011,7 @@ intro_queue = request.queue(id="intro_queue")
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
   stream_on() and not idle_mode() and not music_starved() and
-  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and
+  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
 
@@ -2499,6 +2526,36 @@ radio = smooth_add_track(
   normal=radio,
   special=sfx_bed
 )
+# LIVE MIC (S20) on top: the DJ's own voice from input.harbor, through the
+# same mic_chain as the host's clips. The controller connects only while a
+# mic hold is on air, so between breaks the layer is silent and the music is
+# never ducked by it. Built only when the mic is enabled. A small buffer: the
+# spike (getsubwave/desktop#25) measured no dropouts at 0.1 s locally, so
+# 0.25 s leaves room for a real network's jitter; a source that runs dry is
+# simply unready, so a stalled mic never stops the streaming thread.
+radio =
+  if mic_enabled() then
+    live_mic = input.harbor(
+      "mic",
+      port=MIC_PORT,
+      user="source",
+      password=mic_password(),
+      buffer=0.25,
+      max=1.25,
+      timeout=2.
+    )
+    live_mic.on_connect(synchronous=false, fun (_) -> log("live mic: connected"))
+    live_mic.on_disconnect(synchronous=false, fun () -> log("live mic: disconnected"))
+    smooth_add_track(
+      duration=0.3,
+      p={duck_voice()},
+      clock=music_bus,
+      normal=radio,
+      special=mic_chain(live_mic)
+    )
+  else
+    radio
+  end
 radio = source(bus_tracks.{audio = radio})
 
 # Neither the jingle rotate nor the emergency dead-air fallback can sit here —
@@ -2668,13 +2725,34 @@ def on_meta(m) =
   album = m["album"]
   filename = m["filename"]
   subsonic_id = m["subsonic_id"]
+  # A live mic's hold is on air until the next item's metadata arrives.
+  mic_hold_on_air := false
   # BEDS — an instrumental the controller pushed into dj_queue for the DJ to
   # talk over BETWEEN songs (broadcast/beds.ts). It rides the music chain but is
   # NOT a song: never reaches now-playing.json, never pushes an ICY title. It
   # carries no title/artist, so it must branch BEFORE the gate below, which
   # would drop it silently — this marker is the only way the controller learns
   # "bed on air, air the link now".
-  if m["subwave_kind"] == "pause-talk" then
+  if m["subwave_kind"] == "mic-hold" then
+    # LIVE MIC: the music holds while the DJ talks. Not a song: no
+    # now-playing.json, no ICY title. The marker is how the controller learns
+    # the break has started and opens the mic.
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_on_air := true
+    mic_hold_id := m["subwave_mic_id"]
+    log("on_meta: live mic hold started (#{mic_hold_id()})")
+    file.write(
+      data=json.stringify(compact=true, {
+        holdId = m["subwave_mic_id"],
+        startedAt = time()
+      }),
+      atomic=true,
+      temp_dir=mic_hold_tmp_dir,
+      "#{state_dir}/mic-hold-playing.json"
+    )
+  elsif m["subwave_kind"] == "pause-talk" then
     jingle_now_on_air := false
     bed_on_air := false
     pause_talk_on_air := true
@@ -3244,4 +3322,56 @@ server.register(
       "OK"
     end
   end
+)
+
+# LIVE MIC (S20). `mic_hold_end <id>` ends the hold on air, so the next track
+# starts: only the hold named, so a close that races the hold's own end can
+# never skip a song. `mic_hold_cancel <id>` takes a hold not yet on air out of
+# dj_queue, matched on the id in its URI (a pending request may not be resolved
+# yet, so its metadata is not there to read). `mic_status` is what the
+# controller polls while a mic is armed or open.
+server.register(
+  "mic_hold_end",
+  description="End the live mic hold on air, if it is this one",
+  usage="mic_hold_end <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    if mic_hold_on_air() and mic_hold_id() == hold then
+      log("Live mic hold #{hold} ended via server command")
+      if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+      "OK"
+    else
+      "NOT_ON_AIR"
+    end
+  end
+)
+
+server.register(
+  "mic_hold_cancel",
+  description="Take a live mic hold not yet on air out of dj_queue",
+  usage="mic_hold_cancel <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    q = dj_queue.queue()
+    matches = list.filter(fun(r) -> hold != "" and string.contains(substring="subwave_mic_id=\"#{hold}\"", request.uri(r)), q)
+    if list.length(matches) == 0 then
+      "NOT_FOUND"
+    else
+      list.iter(fun(r) -> dj_queue.remove(r), matches)
+      list.iter(fun(r) -> request.destroy(r), matches)
+      log("Live mic hold #{hold} taken out of dj_queue via server command")
+      "OK"
+    end
+  end
+)
+
+server.register(
+  "mic_status",
+  description="Live mic: whether it is built and which hold is on air",
+  usage="mic_status",
+  fun(_) -> json.stringify(compact=true, {
+    enabled = mic_enabled(),
+    holdOnAir = mic_hold_on_air(),
+    holdId = mic_hold_id()
+  })
 )

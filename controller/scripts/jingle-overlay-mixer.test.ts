@@ -70,6 +70,7 @@ function mixerScope(gates: Record<string, boolean>) {
     stream_on: () => !gates.offAir, idle_mode: () => !!gates.idle,
     music_starved: () => !!gates.starved, music_meta: 'music',
     bed_on_air: () => !!gates.bed, pause_talk_on_air: () => !!gates.pauseTalk,
+    mic_hold_on_air: () => !!gates.micHold,
     jingle_now_on_air: () => !!gates.manualJingle,
     source: { is_ready: () => !gates.unready, remaining: (q: { remaining: () => number }) => q.remaining() },
     voice_queue: { queue: () => gates.voiceQueued ? ['voice'] : [], remaining: () => gates.voicePlaying ? 10 : 0 },
@@ -80,7 +81,7 @@ function mixerScope(gates: Record<string, boolean>) {
     time: () => 100, voice_until: () => gates.voiceDeadline ? 200 : 0,
   };
 }
-const AIRING = ['offAir', 'idle', 'starved', 'unready', 'bed', 'pauseTalk', 'voicePlaying', 'voiceQueued'];
+const AIRING = ['offAir', 'idle', 'starved', 'unready', 'bed', 'pauseTalk', 'micHold', 'voicePlaying', 'voiceQueued'];
 const BOUNDARY_ONLY = ['manualJingle', 'jingleQueued', 'say.txt', 'intro.txt', 'jingle-now.txt'];
 
 test('live overlay safety rechecks paused music and competing voice every frame, with no file I/O', () => {

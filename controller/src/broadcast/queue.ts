@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import * as queueEdit from './queue-edit-policy.js';
 import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
 import { basename } from 'node:path';
-import { config } from '../config.js';
+import { config, STATE_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
@@ -53,6 +53,7 @@ import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
+import { micPublic } from './mic-state.js';
 import { dropBoothText } from './voice-drop.js';
 import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
@@ -81,6 +82,7 @@ import {
 import {
   PAUSE_TALK_ARM_MAX_AGE_MS,
   PAUSE_TALK_EXIT_CROSS_SEC,
+  micHoldCrossAllowanceSec,
   PAUSE_TALK_MARKER_POLL_MS,
   PAUSE_TALK_RECOVERY_AMBIGUITY_MS,
   pauseTalkArmExpired,
@@ -543,6 +545,8 @@ class Queue {
   _fade: fadePolicy.FadeState | null = null;
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
+  // The live mic's hold, while one is armed or on air (armMicHold).
+  _micHold: { holdId: string; path: string; before: QueueItem | null; pushed: boolean } | null = null;
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
   _handoffGenerationTimer: NodeJS.Timeout | null = null;
   _lengthDropped = new WeakSet<QueueItem>();
@@ -2402,8 +2406,10 @@ class Queue {
         // Revalidate before linked handoffs. Once a bed/silence is published
         // the item is committed; boundary forecasting must count its delay.
         if (await this.dropAboveCeiling(item)) continue;
-        const pauseTalkInserted = await this.maybePushPauseTalk(item);
-        if (!pauseTalkInserted) await this.maybePushBed(item);
+        // A live mic hold owns this seam outright: no pause-talk break, no bed.
+        const micHoldInserted = await this.maybePushMicHold(item);
+        const pauseTalkInserted = !micHoldInserted && await this.maybePushPauseTalk(item);
+        if (!micHoldInserted && !pauseTalkInserted) await this.maybePushBed(item);
         if (await this.dropAboveCeiling(item)) continue;
 
         const lengthLimits = settings.effectiveTrackLengthLimits();
@@ -4045,6 +4051,110 @@ class Queue {
     const wav = this.clearLink(item);
     if (wav) void unlink(wav).catch(() => {});
     this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's voice drop takes that change`);
+  }
+
+  // ---------------------------------------------------------------- live mic
+  //
+  // The live mic's hold (S20, broadcast/mic.ts): a silent item as long as the
+  // mic's limit, `subwave_kind="mic-hold"`, queued at the next change. The
+  // mixer's on_meta marks it on air (mic-hold-playing.json), the DJ talks over
+  // it on the harbor input, and closing the mic ends it (`mic_hold_end`) so the
+  // next track starts. Nobody ending it, it runs out by itself.
+  //
+  // The next change, not one later: a track the mixer already holds is taken
+  // back (takeBackForResend, as Play next does) so the hold goes ahead of it.
+  // The one the mixer has committed to stays, and the hold follows it. With
+  // nothing queued the hold goes to the mixer at once, ahead of the coast.
+
+  /** Arms the hold `holdId` for the next change. Returns the track it goes
+   *  before (null: whatever plays next from the coast). */
+  async armMicHold(holdId: string, limitSec: number): Promise<
+    { ok: true; before: QueueItem | null } | { ok: false; reason: 'busy' | 'mixer-busy' | 'failed' }
+  > {
+    if (this._micHold) return { ok: false, reason: 'busy' };
+    const path = `${STATE_DIR}/mic-hold/${holdId}.wav`;
+    const outcome = await this.withSenderLock(async () => {
+      // 8 kHz mono: ten minutes of silence is under 10 MB. The mixer resamples.
+      // Longer than the limit by the crossfades at either end, which overlap
+      // the hold, so the DJ gets the whole limit on air.
+      await writeSilentWav(path, (limitSec + micHoldCrossAllowanceSec(Number(settings.get()?.crossfadeDuration ?? 0))) * 1000, 8_000);
+      let target = this.upcoming.find(i => !i.sent) ?? null;
+      const head = this.upcoming[0];
+      if (head?.sent) {
+        const back = await this.takeBackForResend(head);
+        target = back === 'ok' ? head : (this.upcoming.find(i => !i.sent) ?? null);
+      }
+      // Scheduled talk held for this change would air over or after the DJ.
+      if (this._pendingVoice) this.dropPendingVoice('the operator\'s live mic takes this change');
+      this._micHold = { holdId, path, before: target, pushed: false };
+      if (target) {
+        target.micHoldAhead = holdId;
+        // The host does not link into the track after the DJ's break.
+        this.yieldLinkToDrops(target);
+        return { ok: true as const, before: target };
+      }
+      await this.pushMicHold();
+      return { ok: true as const, before: null };
+    });
+    if (outcome === 'mixer-busy') {
+      await unlink(path).catch(() => {});
+      return { ok: false, reason: 'mixer-busy' };
+    }
+    if (outcome.ok && outcome.before) void this.drainToLiquidsoap();
+    this.persist();
+    return outcome;
+  }
+
+  // The hold's handoff to dj_queue.
+  private async pushMicHold() {
+    const hold = this._micHold;
+    if (!hold || hold.pushed) return;
+    const uri = `annotate:subwave_kind="mic-hold",subwave_mic_id="${hold.holdId}",liq_cross_duration="${PAUSE_TALK_EXIT_CROSS_SEC.toFixed(2)}":${hold.path}`;
+    await this._writeHandoff(config.liquidsoap.queueFile, uri, { maxWaitMs: 5000 });
+    hold.pushed = true;
+    this.log('scheduler', `Live mic hold ${hold.holdId} queued${hold.before ? ` ahead of "${hold.before.track?.title}"` : ''}`);
+  }
+
+  // Drain hook: the hold goes to the mixer just ahead of the track it precedes.
+  async maybePushMicHold(item: QueueItem): Promise<boolean> {
+    const hold = this._micHold;
+    if (!hold || hold.pushed || hold.before !== item) return false;
+    try {
+      await this.pushMicHold();
+      return true;
+    } catch (err) {
+      this.log('error', `Live mic hold could not reach the mixer: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** The hold armed now, if any. */
+  micHold(): { holdId: string; pushed: boolean; before: QueueItem | null } | null {
+    return this._micHold ? { holdId: this._micHold.holdId, pushed: this._micHold.pushed, before: this._micHold.before } : null;
+  }
+
+  /** Undoes the hold: taken out of the mixer's queue when it is there, ended
+   *  when it is already on air. The file goes once the mixer is done with it. */
+  async endMicHold(holdId: string): Promise<'cancelled' | 'ended' | 'gone'> {
+    const hold = this._micHold;
+    if (!hold || hold.holdId !== holdId) return 'gone';
+    this._micHold = null;
+    if (hold.before) delete hold.before.micHoldAhead;
+    let result: 'cancelled' | 'ended' | 'gone' = 'cancelled';
+    // Asked even when the push is not on record here: a push whose answer was
+    // lost may still be in the mixer, and these two only touch this hold.
+    {
+      const cancelled = (await liquidsoapControl.sendCommand(`mic_hold_cancel ${holdId}`).catch(() => '')).trim();
+      if (cancelled !== 'OK') {
+        const ended = (await liquidsoapControl.sendCommand(`mic_hold_end ${holdId}`).catch(() => '')).trim();
+        result = ended === 'OK' ? 'ended' : 'gone';
+      }
+    }
+    this.log('scheduler', `Live mic hold ${holdId} ${result === 'cancelled' ? 'taken back before the change' : result === 'ended' ? 'ended: the next track starts' : 'already over'}`);
+    // The mixer may still be reading the file for the seam it is crossing.
+    setTimeout(() => void unlink(hold.path).catch(() => {}), 30_000).unref?.();
+    this.persist();
+    return result;
   }
 
   /** Places a voice drop before the queued row `qid` (voice-drop.ts). A row
@@ -6574,6 +6684,7 @@ class Queue {
       // Who drives the air (station-mode.ts). This snapshot is the public
       // GET /state, so the change record stays on the admin GET /dj/mode.
       mode: stationModePublic(),
+      mic: micPublic(),
       pickerBusy: this.pickerBusy,
     };
   }

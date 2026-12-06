@@ -4241,6 +4241,24 @@ export const autoReturnPatchSchema = settingsBlockOf({
   minutes: autoReturnMinutesSchema,
 });
 
+// The live mic (S20, broadcast/mic.ts). `enabled` builds the mixer's harbor
+// input, so it takes a mixer restart and is off by default: a station that
+// never turns it on runs exactly as before. `maxSeconds` is how long a DJ may
+// hold the music for one break; the hold is that long, so the mixer ends a
+// break nobody closes by itself. It can change, never turn off.
+export const MIC_MAX_SECONDS_BOUNDS: SettingsNumericBound = { min: 30, max: 600 };
+export const MIC_MAX_SECONDS_DEFAULT = 180;
+
+export const micMaxSecondsSchema = settingsIntLike(
+  MIC_MAX_SECONDS_BOUNDS,
+  `mic.maxSeconds must be int in [${MIC_MAX_SECONDS_BOUNDS.min}, ${MIC_MAX_SECONDS_BOUNDS.max}]`,
+);
+
+export const micPatchSchema = settingsBlockOf({
+  enabled: settingsBoolLike(),
+  maxSeconds: micMaxSecondsSchema,
+});
+
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
 // rather than six flat keys beside pairDrain/stemBlends: those two are drain
 // SCHEDULING, these are which gestures may air, and one operator turning off

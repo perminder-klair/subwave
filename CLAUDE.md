@@ -66,6 +66,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - `bed-playing.json`: an instrumental bed started. Beds never reach `now-playing.json`, so this is the only signal that airs the link over one.
 - `voice-playing.json`: a spoken clip started, which is what makes air-time stamps real (#1382).
 - `pause-talk-playing.json` → `pause-talk-voice-accepted.json` → `pause-talk-voice-started.json`: the ordered pause-and-talk handshake that makes a controller-only restart exactly-once.
+- `mic-hold-playing.json`: a live mic's hold reached air (S20). The controller polls `mic_status` for it, the file is for diagnosis.
 - `music-starved.json`: the dead-air guard's state, with a heartbeat. Surfaced as `musicStarved` on `GET /state`.
 
 **Controller → browsers** is HTTP: `web/hooks/useStationFeed.ts` polls `/now-playing`, `/state` and `/session` every 5 s. **Browsers → Icecast** is a direct `<audio>` on `/stream.mp3`, which must always be served (Sonos, hardware radios, cars, older Safari); `web/CLAUDE.md` has the Opus upgrade rules.
@@ -101,6 +102,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - **The other is a per-skill `cron:` timer** (`scheduler.speakSkillCron`). With `djTalkOnlyBetweenTracks` on it claims the one boundary before generating, and a fire that finds it taken stands down until its next cron tick; off, it speaks at once, outside any talk-air scope (`broadcast.md`).
 - **A rendered segment is placed, not trimmed**: the lever at a boundary is which boundary it takes (`broadcast/vocal-runway.ts`).
 - **A pause-and-talk break is silence on the music timeline.** The voice still goes through `say.txt`.
+- **A live mic break is a hold on the music timeline too** (`routes/mic.ts`, S20): a silent item as long as the mic's limit, ended by `mic_hold_end` when the DJ closes. The voice reaches the mixer's harbor through the controller only, from a token with the `mic` scope, never the admin password. The station closes a mic itself when its audio stops for 300 ms, and the hold ends at its limit even with the controller gone.
 - **A show handoff is prepared for the confirmed final outgoing track**, never by look-ahead alone (`show-boundary-handoffs.md`).
 - **The mixer's jingle list is the on-air show's, and becomes the incoming show's at the confirmed final outgoing track**, so the stinger at the seam between them is the incoming show's; the roll only re-applies it. Between stingers `jingles.reload` replaces the mixer's playlist, because a reload in place airs the old list's prepared clip first (`show-boundary-handoffs.md`, #2367).
 - **A programme plan waits for its episode preparation to settle** (`preparationSettled`), and the greeting uses a plan's angle only while the occurrence and subject it was written from still match (`preparedPlanAngle`); before then it names only a subject the skill already chose (`preparationOpening`). A plan whose tool failed for good is kept honest by its no-subject brief (`NO_SUBJECT_LINE`), so every beat trusts its angle alike (`broadcast.md`, #2321).

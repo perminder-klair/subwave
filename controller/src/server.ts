@@ -69,6 +69,7 @@ import { router as connectRoutes } from './routes/connect.js';
 import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
 import { router as accessRoutes } from './routes/access.js';
+import { attachMicSocket, router as micRoutes } from './routes/mic.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
@@ -125,6 +126,7 @@ app.use(startup.middleware);
 app.use(publicRoutes);
 app.use(authRoutes);
 app.use(accessRoutes);
+app.use(micRoutes);
 app.use(requestRoutes);
 app.use(settingsRoutes);
 app.use(jingleRoutes);
@@ -163,7 +165,7 @@ app.use(httpErrorHandler);
 
 // There is no manual skip — Liquidsoap controls pacing.
 
-app.listen(config.server.port, async (err?: Error) => {
+const httpServer = app.listen(config.server.port, async (err?: Error) => {
   if (err) {
     console.error('[startup] HTTP listen failed:', err.message);
     process.exit(1);
@@ -425,3 +427,6 @@ app.listen(config.server.port, async (err?: Error) => {
   startup.markReady();
   console.log('[startup] Controller ready');
 });
+
+// The live mic's WebSocket (S20, routes/mic.ts) upgrades on the same port.
+attachMicSocket(httpServer);

@@ -4,6 +4,7 @@
 
 import * as settings from '../settings.js';
 import { aiOnAir } from './station-mode.js';
+import { micBusy } from './mic-state.js';
 
 // Absent/non-boolean reads as ON, so an upgrade changes nothing.
 export function voiceEnabled(): boolean {
@@ -11,9 +12,11 @@ export function voiceEnabled(): boolean {
 }
 
 // May an AUTONOMOUS talk moment start? Manual runners must NOT call this.
-// Both the station mode and the voice switch must allow it.
+// Both the station mode and the voice switch must allow it, and no DJ's live
+// mic may be armed or open (S20): the host never talks over, or right into,
+// a person on the mic.
 export function autoVoiceAllowed(): boolean {
-  return aiOnAir() && voiceEnabled();
+  return aiOnAir() && voiceEnabled() && !micBusy();
 }
 
 // May a track's own line (its link or request intro) air? The station switch
