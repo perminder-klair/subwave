@@ -189,6 +189,10 @@ export interface QueueItem {
   // link. A drop is tied to the track after its gap: it moves with it, and
   // where it goes when this row leaves the queue is drop-placement-policy.ts.
   drops?: PlacedDrop[];
+  // A live mic hold (routes/mic.ts, S20) is queued ahead of this track: the
+  // music holds there while the DJ talks. Its id; set when the mic is armed
+  // for the change into this track, cleared when the break ends or is undone.
+  micHoldAhead?: string;
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
   // (broadcast/bed-policy.ts). The bed's own start is what fires airIntro — see

@@ -20,6 +20,8 @@ import {
   HANDOVER_OFFSET_BOUNDS,
   AUTO_RETURN_MINUTES_BOUNDS,
   AUTO_RETURN_MINUTES_DEFAULT,
+  MIC_MAX_SECONDS_BOUNDS,
+  MIC_MAX_SECONDS_DEFAULT,
   JINGLE_RATIO_BOUNDS,
   LOUDNESS_MAX_BOOST_DB_BOUNDS,
   LOUDNESS_TARGET_LUFS_BOUNDS,
@@ -307,6 +309,9 @@ export const DEFAULTS = {
   // a mode outside Auto runs the clock, so a station that never leaves Auto
   // behaves exactly as before whatever this holds.
   autoReturn: { minutes: AUTO_RETURN_MINUTES_DEFAULT },
+  // Live mic (S20, routes/mic.ts): off until the operator turns it on,
+  // which builds the mixer's harbor input at its next restart.
+  mic: { enabled: false, maxSeconds: MIC_MAX_SECONDS_DEFAULT },
   // One persona is active at a time; a scheduled show can override who is on air.
   personas: SEED_PERSONAS,
   activePersonaId: SEED_PERSONAS[0].id,
@@ -940,6 +945,7 @@ export const BOUNDS = {
   duckingIntro: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   handoverOffsetMinutes: { ...HANDOVER_OFFSET_BOUNDS, type: 'int' },
   autoReturnMinutes: { ...AUTO_RETURN_MINUTES_BOUNDS, type: 'int' },
+  micMaxSeconds: { ...MIC_MAX_SECONDS_BOUNDS, type: 'int' },
   bedsThresholdSec: { ...BEDS_THRESHOLD_SEC_BOUNDS, type: 'float' },
   bedsCrossSec: { ...BEDS_CROSS_SEC_BOUNDS, type: 'float' },
   bedsTailSec: { ...BEDS_TAIL_SEC_BOUNDS, type: 'float' },
