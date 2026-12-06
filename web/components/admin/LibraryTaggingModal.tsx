@@ -10,6 +10,7 @@ import { cn } from '../../lib/cn';
 import type { Batch, BudgetMode, RescanOpts, TagSteps } from './LibraryTaggingPanel';
 import { num } from './LibraryTaggingPanel';
 import ScheduledTaggingCard from './library/ScheduledTaggingCard';
+import { BeatGridAdvanced } from './library/BeatGridControls';
 
 type Tab = 'run' | 'rescan' | 'reset';
 
@@ -40,7 +41,7 @@ interface Props {
   llmLabel: string | null;
   embedLabel: string | null;
   // When set, the modal opens straight to the matching tab/selection.
-  intent: 'reembed' | null;
+  intent: 'reembed' | 'beat-grids' | null;
   onStart: (steps?: TagSteps) => void;
   onReconcile: () => void;
   onRescan: (opts: RescanOpts) => void;
@@ -161,6 +162,14 @@ export default function LibraryTaggingModal(p: Props) {
     clearPasses();
     p.onOpenChange(false);
   };
+
+  if (p.intent === 'beat-grids') {
+    return (
+      <Modal open={p.open} onOpenChange={p.onOpenChange} title="Library Tagger · Advanced" width={620}>
+        {p.open && <BeatGridAdvanced onDone={() => p.onOpenChange(false)} analysisOff={p.analysisOff} busy={p.busy} />}
+      </Modal>
+    );
+  }
 
   return (
     <Modal open={p.open} onOpenChange={p.onOpenChange} title="Tagging" width={620}>

@@ -6251,9 +6251,9 @@ class Queue {
   }
 
   async maybePrepareQueuedBeatGrid(): Promise<void> {
-    if (!wholeBeatGridEnabled() || !(this.upcoming[0] || this.current)) return;
+    if (!wholeBeatGridEnabled() || settings.get().audio.beatGridBackgroundPaused || !(this.upcoming[0] || this.current)) return;
     const { tagger } = await import('./tagger.js');
-    if (!tagger.running) await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
+    if (!tagger.running && !settings.get().audio.beatGridBackgroundPaused) await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
   }
 
   // Poll now-playing.json every 1.5s and dispatch track changes. Each tick also

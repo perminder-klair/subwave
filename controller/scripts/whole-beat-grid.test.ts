@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
@@ -311,4 +312,52 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     if (queue._persistTimer) clearTimeout(queue._persistTimer);
     if (queue._recentPlaysTimer) clearTimeout(queue._recentPlaysTimer);
   }
+});
+
+test('backfill counts legacy coverage, keeps in-flight work on cancel and resumes gaps', async () => {
+  const { beatGridStatus, startBeatGridBackfill, stopBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
+  const settings = await import('../src/settings.js');
+  await settings.update({ audio: { beatGridBackgroundPaused: true } });
+  const sql = db.requireDb();
+  sql.prepare('DELETE FROM tracks').run();
+  for (const id of ['backfill-first', 'backfill-second']) db.upsertTrackMeta(id, file);
+  sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[200]', 'backfill-first');
+  sql.prepare('UPDATE tracks SET outro_json = ? WHERE id = ?').run('{"bars":[300]}', 'backfill-first');
+  for (let i = 0; i < 25 && !beatGridStatus().counts; i++) await delay(20);
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1 });
+  assert.equal(beatGridStatus().paused, true);
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  measureFixture = async () => {
+    started();
+    await blocked;
+    return playbackGrid;
+  };
+  try {
+    assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), true);
+    await entered;
+    assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), false);
+    assert.equal(stopBeatGridBackfill(), true);
+  } finally {
+    release();
+    measureFixture = undefined;
+  }
+  for (let i = 0; i < 100 && beatGridStatus().job?.status === 'cancelling'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'cancelled');
+  assert.equal(beatGridStatus().job?.ready, 1);
+  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
+  assert.equal(startBeatGridBackfill(0, 'cpu', false, () => false), true);
+  for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'complete');
+  assert.equal(beatGridStatus().job?.total, 1);
+  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);
+  assert.equal(beatGridStatus().counts?.whole, 2);
+  const before = measured;
+  assert.equal(startBeatGridBackfill(1, 'cpu', true, () => false), true);
+  for (let i = 0; i < 120 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'complete');
+  assert.equal(measured, before + 1);
 });

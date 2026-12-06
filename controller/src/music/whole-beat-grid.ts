@@ -114,7 +114,7 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
-export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto'): Promise<Preparation> {
+export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto', refresh = false): Promise<Preparation> {
   if (!wholeBeatGridEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
@@ -123,7 +123,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
   if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
   const dbNonce = getDbNonce();
   const isCurrent = () => dbNonce === getDbNonce() && sameSnapshot(before, snapshot(trackId));
-  const cached = savedGridFor(before);
+  const cached = refresh ? null : savedGridFor(before);
 
   preparing = true;
   try {
