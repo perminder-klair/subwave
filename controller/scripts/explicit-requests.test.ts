@@ -26,6 +26,7 @@ const settings = await import('../src/settings.js');
 const { router } = await import('../src/routes/request.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { queue } = await import('../src/broadcast/queue.js');
+const session = await import('../src/broadcast/session.js');
 const requestLog = await import('../src/broadcast/request-log.js');
 const { requestAgent } = await import('../src/broadcast/dj-agent/agents.js');
 const { runRequest } = await import('../src/broadcast/dj-agent.js');
@@ -309,7 +310,11 @@ test('an operator block with tagged tracks on a clean show keeps them all', asyn
     throw new Error('offline');
   });
   await onAir({ excludeExplicit: true });
+  session.start({ at: new Date().toISOString(), time: { period: 'day', vibe: 'day', mood: 'calm' }, weather: null, festival: null, dominantMood: 'calm', activeShow: null } as any);
   const res = await admin('/dj/queue-block', { kind: 'album', id: 'alb' });
   assert.equal(res.status, 200, await res.clone().text());
   assert.deepEqual(queue.upcoming.map((i: any) => i.track.id), ['tagged', 'other']);
+  // The block writes one booth line, with its label and how many queued.
+  const lines = session.getSession()!.messages.filter((m: any) => m.kind === 'operator');
+  assert.deepEqual(lines.map((m: any) => [m.meta.action, m.text, m.meta.tracks]), [['queue', `Queued by the operator: "${queue.upcoming[0].block!.label}", 2 tracks`, 2]]);
 });
