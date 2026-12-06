@@ -112,6 +112,31 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(facetRequests, before);
   db.clearTrackAudio(canonical);
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids').pluck().get(), 0);
+  sparse = false;
+});
+
+test('background retry cooldown is scoped to the track and its library record', async () => {
+  const failed = { id: 'retry-failed', duration: 120 };
+  const healthy = { id: 'retry-healthy', duration: 120 };
+  db.upsertTrackMeta(failed.id, file);
+  db.upsertTrackMeta(healthy.id, file);
+  missingModel = true;
+  try {
+    await prepareQueuedWholeBeatGrid([failed, healthy]);
+    const requests = facetRequests;
+    await prepareQueuedWholeBeatGrid([failed]);
+    assert.equal(facetRequests, requests);
+    assert.equal((await prepareWholeBeatGrid(failed.id)).outcome, 'unavailable');
+    assert.equal(facetRequests, requests + 1);
+  } finally {
+    missingModel = false;
+  }
+  await prepareQueuedWholeBeatGrid([failed, healthy]);
+  assert.ok(cachedWholeBeatGrid(healthy.id));
+  assert.equal(cachedWholeBeatGrid(failed.id), null);
+  db.requireDb().prepare('UPDATE tracks SET file_path = ? WHERE id = ?').run('updated.flac', failed.id);
+  await prepareQueuedWholeBeatGrid([failed, healthy]);
+  assert.ok(cachedWholeBeatGrid(failed.id));
 });
 
 const beatsMs = Array.from({ length: 242 }, (_, i) => 250 + i * 500);

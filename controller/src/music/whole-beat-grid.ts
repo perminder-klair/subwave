@@ -64,45 +64,51 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
 const sourceChanged: Preparation = { outcome: 'conflict', reason: 'The recording or its library entry changed during preparation. Try again.' };
 let preparing = false;
-let retryBackgroundAfter = 0;
+const backgroundRetries = new Map<string, { row: TrackSnapshot; dbNonce: string; after: number }>();
 
 // Limit speculative work to ordinary recordings. Explicit preparation still
 // accepts longer tracks. Both paths share the same preparation slot.
 const MAX_BACKGROUND_TRACK_SEC = 15 * 60;
 const MAX_BACKGROUND_TRACK_BYTES = 128 * 1024 * 1024;
-const BACKGROUND_RETRY_MS = 60_000;
+const BACKGROUND_RETRY_MS = 30 * 60_000;
+const MAX_BACKGROUND_RETRIES = 512;
 
 export async function prepareQueuedWholeBeatGrid(
   tracks: readonly ({ id?: string | null; duration?: number | null } | undefined)[],
 ): Promise<void> {
-  if (!wholeBeatGridEnabled() || preparing || !getDb() || Date.now() < retryBackgroundAfter) return;
-  try {
-    for (const track of tracks) {
-      if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
-      const row = snapshot(track.id);
-      if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
-      const trackId = track.id;
-      const startedAt = new Date().toISOString();
-      const started = performance.now();
-      logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
-      let result: Preparation | undefined;
-      try {
-        result = await prepareWholeBeatGrid(trackId);
-      } finally {
-        logEvent('beatGrid.backgroundFinished', {
-          trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
-          outcome: result?.outcome ?? 'failed',
-          gridStatus: result && 'grid' in result ? result.grid.status : null,
-          reason: result && 'reason' in result ? result.reason : null,
-        });
-      }
-      if (result.outcome !== 'measured' && result.outcome !== 'reused') {
-        retryBackgroundAfter = Date.now() + BACKGROUND_RETRY_MS;
-      }
-      return;
+  if (!wholeBeatGridEnabled() || preparing || !getDb()) return;
+  const dbNonce = getDbNonce();
+  for (const track of tracks) {
+    if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
+    const row = snapshot(track.id);
+    if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
+    const trackId = track.id;
+    const retry = backgroundRetries.get(trackId);
+    if (retry && retry.dbNonce === dbNonce && sameSnapshot(retry.row, row) && Date.now() < retry.after) continue;
+    backgroundRetries.delete(trackId);
+    const startedAt = new Date().toISOString();
+    const started = performance.now();
+    logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
+    let result: Preparation;
+    try {
+      result = await prepareWholeBeatGrid(trackId);
+    } catch {
+      result = { outcome: 'failed', reason: 'Background beat-grid preparation request failed.' };
     }
-  } catch {
-    retryBackgroundAfter = Date.now() + BACKGROUND_RETRY_MS;
+    logEvent('beatGrid.backgroundFinished', {
+      trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
+      outcome: result.outcome,
+      gridStatus: 'grid' in result ? result.grid.status : null,
+      reason: 'reason' in result ? result.reason : null,
+    });
+    if (result.outcome !== 'measured' && result.outcome !== 'reused') {
+      backgroundRetries.set(trackId, { row, dbNonce, after: Date.now() + BACKGROUND_RETRY_MS });
+      if (backgroundRetries.size > MAX_BACKGROUND_RETRIES) {
+        const oldest = backgroundRetries.keys().next().value;
+        if (oldest !== undefined) backgroundRetries.delete(oldest);
+      }
+    }
+    return;
   }
 }
 
@@ -131,7 +137,9 @@ export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation
     const parsed = wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid);
     if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid whole-track beat grid.' };
     const grid = parsed.data;
-    if (before.bytes != null && grid.source.bytes !== before.bytes) return sourceChanged;
+    if (before.bytes != null && grid.source.bytes !== before.bytes) {
+      return { outcome: 'conflict', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
+    }
 
     // The downloaded bytes were stable during inference. A second fingerprint
     // catches a same-sized replacement on the server before the old job saves.
