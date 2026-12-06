@@ -111,6 +111,63 @@ Failed attempts on a station-gated read are rate-limited per IP (20 per 15
 minutes) in their **own** counter — spending them cannot lock a listener out of
 the player's password box, which has a separate one.
 
+## Listener requests
+
+`POST /request` takes a listener's free-text request (see the Connect page for
+the receipt and `GET /request/:id` polling). A client can tell whether the
+request line is open **before** a listener types, from `GET /state` →
+`requests`. This field is a public contract:
+
+```json
+{ "requests": { "open": true } }
+```
+
+```json
+{
+  "requests": {
+    "open": false,
+    "reason": "show",
+    "message": "Requests are closed during Harbour Session. They reopen when the show ends."
+  }
+}
+```
+
+- `open: true` carries nothing else. `open: false` always carries `reason`
+  and `message`, and nothing else.
+- `reason` is `"station"` (the operator turned requests off for the station:
+  **Settings → Station → Listener requests**, or `REQUESTS_DISABLED`) or
+  `"show"` (the show on air, by schedule or takeover, has **Close listener
+  requests** on). The station switch wins when both apply.
+- `message` is the line to show in place of the request form: one line of
+  plain text, never markup, ready to show as it is. Render it as text, not
+  HTML, since it can carry the operator's show name. The lines are
+  `Requests are temporarily closed.` for `station`, and
+  `Requests are closed during <show>. They reopen when the show ends.` for
+  `show` (`Requests are closed during this show. They reopen when it ends.`
+  for a show with no name). When the show after it closes requests too, the
+  `show` line makes no promise to reopen:
+  `Requests are closed during <show>, and the show after it keeps them closed.`
+  Show the line you are given rather than rebuilding it from `reason`.
+- **A missing `requests` field means open.** A controller from before this
+  field publishes none, and its `POST /request` still answers for itself.
+- The field follows the clock and the schedule: when a closing show starts or
+  ends, by the weekly grid or a takeover, the next `GET /state` says so, with
+  no restart. A request accepted before a closing show starts that would air
+  inside it is dropped before it airs, though its `GET /request/:id` status
+  still reads as accepted. Players poll `/state` every 5 s, so a client's copy can lag by
+  its own poll interval.
+
+`GET /state` and `POST /request` read one decision. Whenever `requests.open`
+is `false`, `POST /request` answers `503 { "success": false, "message" }` with
+the same `message`, before it looks anything up. The reverse does **not** make
+every request succeed: `POST /request` can still answer `503` while `/state`
+says open, when nobody is tuned in (the DJ is on autopilot and the request
+line reopens the moment someone listens). That pause is left out of
+`requests` on purpose: the client asking is often the first listener, and
+showing them a closed line would be wrong the moment they tune in. Handle a
+`503` from `POST /request` by showing its `message`, whatever `/state` said.
+The usual `400` and `429` answers apply as well.
+
 ## Lyrics
 
 `GET /lyrics/current` serves lyrics to listener-facing players and custom

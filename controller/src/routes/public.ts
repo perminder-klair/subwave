@@ -24,6 +24,7 @@ import { advertisedMounts } from '../setup/hosted.js';
 import { clockDisplay, getStationTimezone, zonedParts } from '../time.js';
 import { composeBoothFeed } from '../broadcast/booth-carry.js';
 import { publicQueueState, publicSessionTurn } from '../util/public-feed.js';
+import { publicRequestsState, requestsClosureNow } from '../util/requests-open.js';
 import { listThemesAnnotated, DEFAULT_THEME_ID } from '../themes.js';
 import { listCommunitySkills } from '../skills/loader.js';
 import { listCommunityPersonas } from '../personas/community.js';
@@ -540,6 +541,11 @@ router.get('/state', (req, res) => {
     },
     // Whether a skin offers the Lyrics panel; GET /lyrics/current refuses when off.
     lyrics: { enabled: s?.lyrics?.enabled === true },
+    // Whether listener requests are open now, so a player can say so before a
+    // listener types one: the decision POST /request refuses on
+    // (util/requests-open.ts), as an allowlist of open, reason and the line to
+    // show. Absent on an older controller, which players read as open.
+    requests: publicRequestsState(requestsClosureNow(activeShow)),
     // For rendering timestamps in station-local time (#418).
     timezone: getStationTimezone(),
     locale: s.locale,

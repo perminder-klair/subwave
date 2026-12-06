@@ -544,11 +544,13 @@ export default function TtySkin(_props: SkinProps) {
 
         {reqOpen ? (
           <div className="flex flex-none flex-col gap-1.5 border border-[var(--accent)] bg-[var(--field)] px-4 py-2.5 text-[12px]">
-            <div className="flex items-baseline gap-3">
+            <div className={cn('flex items-baseline gap-3', slip.closed && 'flex-wrap')}>
               <span className="font-bold text-[var(--accent)] select-none">listener@{stationName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'subwave'}:~$ req</span>
               {slip.ack ? (
                 <>
-                  <span className="min-w-0 flex-1 truncate">{slip.ack}</span>
+                  {/* A closed line wraps, onto its own row on a phone: it is the
+                      only thing the box says, and one line cuts it to a word. */}
+                  <span className={cn('flex-1', slip.closed ? 'min-w-[16rem]' : 'min-w-0 truncate')}>{slip.ack}</span>
                   <button
                     type="button"
                     className="v3-focus cursor-pointer border-0 bg-transparent p-0 tracking-[0.1em] text-muted uppercase hover:text-ink"
