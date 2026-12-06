@@ -1,8 +1,10 @@
 // How a queued track got on air: the `source` stamped on the play when it
 // starts, and carried everywhere a play is recorded (the booth `play` line's
 // meta, /state's current and history, the event log's track.play, library.db
-// plays, the track.play webhook). Untracked fallback plays are 'auto', set
-// where they are seen (queue.onTrackStarted), never here.
+// plays, the track.play webhook). A push the mixer never resolved is recorded
+// as a playback failure (queue.onPushResolveFailed) with the source it would
+// have aired with, from the same rule. Untracked fallback plays are 'auto',
+// set where they are seen (queue.onTrackStarted), never here.
 //
 //   'ai'        the AI's own pick (aiPicked), a steer's opening tracks included.
 //   'operator'  a track or block the operator queued (POST /dj/queue-track,

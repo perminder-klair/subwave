@@ -3,7 +3,9 @@
 // 'request', on every record of the play that carries a source: the booth
 // `play` line, /state's current and history, and the event log's track.play.
 // `requestedBy: 'studio'` stays on it, so a client that reads requestedBy
-// first sees what it saw before.
+// first sees what it saw before. A push the mixer never resolved is recorded
+// as a playback failure with the source it would have aired with, by the same
+// rule.
 //
 // Run: npm test -- play-source
 
@@ -20,9 +22,14 @@ const { playSource } = await import('../src/broadcast/play-source-policy.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const session = await import('../src/broadcast/session.js');
 const { publicQueueState } = await import('../src/util/public-feed.js');
+const { readPlaybackFailures } = await import('../src/observability/playback-failures.js');
 
 const q = queue as any;
 q.persist = () => {};
+// Its timer would otherwise fire after `after()` has removed the temp dir.
+q.persistRecentPlays = () => {};
+q._considerIdRotationRecovery = async () => {};
+queue.autoPick = false;
 q.drainToLiquidsoap = async () => {};
 q.runPickCycle = () => {};
 q.handOverToCoast = () => {};
@@ -75,4 +82,30 @@ test('a listener request and the AI\'s pick air as before', async () => {
   // B is history now, and keeps the source it aired with.
   const state = publicQueueState(queue.snapshot() as any) as any;
   assert.equal(state.history.find((h: any) => h.subsonic_id === 'B')?.source, 'request');
+});
+
+test('a push the mixer never resolved is recorded with the source it would have aired with', async () => {
+  // Every shape a queued row takes, and a bare one that names no origin: the
+  // failure record and the play agree on each.
+  const shapes: Array<[string, Record<string, unknown>]> = [
+    ['fail-ai', { requestedBy: null, aiPicked: true }],
+    ['fail-operator', { requestedBy: 'studio', operator: true }],
+    ['fail-request', { requestedBy: 'Jas', operator: false }],
+    ['fail-bare', { requestedBy: null }],
+  ];
+  for (const [probe, shape] of shapes) {
+    const item = { track: { id: probe, title: `Song ${probe}`, artist: 'Artist' }, resolveProbeId: probe, sent: true, ...shape };
+    q.upcoming = [item];
+    q.onPushResolveFailed(item);
+  }
+  let failures: Array<{ attemptId: string; source: string }> = [];
+  for (let i = 0; i < 50; i++) {
+    failures = (await readPlaybackFailures({ stationDir: root })).failures;
+    if (failures.length === shapes.length) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const recorded = Object.fromEntries(failures.map(f => [f.attemptId, f.source]));
+  assert.deepEqual(recorded, Object.fromEntries(shapes.map(([probe, shape]) => [probe, playSource(shape)])));
+  assert.equal(recorded['fail-operator'], 'operator');
+  assert.equal(recorded['fail-bare'], 'request', 'a row that names no origin is not the AI\'s');
 });

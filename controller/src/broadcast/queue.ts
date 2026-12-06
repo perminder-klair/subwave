@@ -4906,7 +4906,8 @@ class Queue {
       attemptId: item.resolveProbeId,
       sourceTrackId: item.track?.id,
       title: item.track?.title, artist: item.track?.artist, album: item.track?.album,
-      source: item.operator ? 'operator' : item.requestedBy ? 'request' : 'ai',
+      // The source the track would have aired with, by the same rule.
+      source: playSource(item),
     });
     this._resolveFailStreak++;
     this.persist();
