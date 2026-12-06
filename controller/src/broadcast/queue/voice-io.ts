@@ -85,6 +85,10 @@ export const HANDOFF_TO_AIR_MS = 250 + VOICE_LEADIN_MS;
 // Cap a single hold so a wildly-wrong duration estimate (or a clip that never
 // really aired) can't wedge the voice channel for minutes.
 export const VOICE_HOLD_MAX_MS = 90_000;
+// The longest clip the hold still covers whole: the hold is the clip plus the
+// lead-in before it and the tail after, capped at VOICE_HOLD_MAX_MS, so a clip
+// past this has the next speech start over its end.
+export const VOICE_CLIP_MAX_MS = VOICE_HOLD_MAX_MS - VOICE_LEADIN_MS - VOICE_TAIL_MS;
 // How long an overlay ID's start marker may take after its handoff: the mixer's
 // 0.5 s poll, the lead-in, the marker poller's own 0.5 s, and slack for a busy
 // host. Past it the mixer has refused the ID. A start later than this only

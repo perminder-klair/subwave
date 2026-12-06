@@ -1,0 +1,84 @@
+// A voice drop: the operator's own recording, aired through the voice path a
+// typed line takes (S4, getsubwave/subwave-pro#56). The console records on its
+// own machine and uploads the take; the station levels it and hands it to
+// `queue.announce` as an already-rendered clip, so it ducks the music, waits
+// its turn on the voice chain and is logged exactly like a RAW `/dj/say`.
+//
+// The words are the operator's, never a model's, so the clip is stamped
+// verbatim and no prompt reads it back. Its booth text says only that a drop
+// aired: nothing transcribes it (that is S22).
+//
+// Drops are written beside the TTS clips in `config.piper.outDir`, so the
+// hourly voice sweep removes them like any other spoken clip.
+
+import crypto from 'node:crypto';
+import { unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { config } from '../config.js';
+import { ACCEPTED_AUDIO_EXTS, extOf, hasFfmpeg, isAcceptedAudio, probeDurationSec, transcodeAudio } from '../audio/audio-import.js';
+import { VOICE_CLIP_MAX_MS } from './queue/voice-io.js';
+
+/** The longest drop, 88.5 s. The voice chain holds for the clip plus its
+ * lead-in and tail, at most VOICE_HOLD_MAX_MS (90 s), so a longer drop would
+ * have the next speech start over its end. */
+export const DROP_MAX_SEC = VOICE_CLIP_MAX_MS / 1000;
+/** Shorter than this is a slip of the button, not a drop. */
+export const DROP_MIN_SEC = 0.3;
+/** 88.5 s of 48 kHz stereo 16-bit WAV is about 17 MB. */
+export const DROP_MAX_BYTES = 20 * 1024 * 1024;
+const DROP_SAMPLE_RATE = 44_100;
+
+/** A drop the station turned down: `status` is the HTTP answer. */
+export class DropRefused extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** What a console reads before it offers drops (`GET /dj/drop`). */
+export async function dropCapability() {
+  const ffmpeg = await hasFfmpeg();
+  return {
+    available: ffmpeg,
+    maxSec: DROP_MAX_SEC,
+    formats: [...ACCEPTED_AUDIO_EXTS],
+    ...(ffmpeg ? {} : { reason: 'this station needs ffmpeg to take voice drops' }),
+  };
+}
+
+/** Levels an upload into a mono WAV the mixer reads, and measures it. Throws
+ * `DropRefused` for anything that is not a drop; nothing is left behind. */
+export async function importDrop(buffer: Buffer, originalName: string): Promise<{ wavPath: string; durationSec: number }> {
+  if (!buffer?.length) throw new DropRefused(400, 'the drop is empty');
+  if (!isAcceptedAudio(originalName)) {
+    throw new DropRefused(400, `a drop must be ${ACCEPTED_AUDIO_EXTS.join(', ')}${extOf(originalName) ? `, not .${extOf(originalName)}` : ''}`);
+  }
+  if (!(await hasFfmpeg())) throw new DropRefused(503, 'this station needs ffmpeg to take voice drops');
+  const wavPath = path.join(config.piper.outDir, `drop-${crypto.randomBytes(6).toString('hex')}.wav`);
+  try {
+    // Levelled like a jingle: a microphone's own level is anyone's guess.
+    await transcodeAudio(buffer, { outPath: wavPath, format: 'wav', loudnorm: true, sampleRate: DROP_SAMPLE_RATE, channels: 1 });
+  } catch {
+    await unlink(wavPath).catch(() => {});
+    throw new DropRefused(400, 'the drop could not be read as audio');
+  }
+  const durationSec = await probeDurationSec(wavPath);
+  const refusal = durationSec == null
+    ? 'the length of the drop could not be measured'
+    : durationSec < DROP_MIN_SEC
+      ? 'the drop is too short to air'
+      : durationSec > DROP_MAX_SEC
+        ? `the drop is ${Math.round(durationSec)} s; the longest is ${DROP_MAX_SEC} s`
+        : null;
+  if (refusal) {
+    await unlink(wavPath).catch(() => {});
+    throw new DropRefused(400, refusal);
+  }
+  return { wavPath, durationSec: durationSec! };
+}
+
+/** What the booth shows for a drop: that it aired and how long, never words. */
+export function dropBoothText(durationSec: number): string {
+  const s = Math.round(durationSec);
+  return `Voice drop (${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')})`;
+}

@@ -343,6 +343,7 @@ test('every manual on-air route records its press', () => {
     ['jingles.ts', "router.post('/jingles/:filename/play'", "action: 'jingle'"],
     ['sfx.ts', "router.post('/sfx/:name/play'", "action: 'sfx'"],
     ['dj.ts', "router.post('/dj/say'", "action: 'say'"],
+    ['dj.ts', "router.post('/dj/drop'", "action: 'drop'"],
     ['dj.ts', "router.post('/dj/segment'", "action: 'segment'"],
     ['dj.ts', "router.post('/dj/skill'", "action: 'skill'"],
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip'"],
