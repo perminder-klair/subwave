@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, unlink } from 'node:fs/promises';
+import { readFile, readdir, unlink } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -263,6 +263,19 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     db.clearTrackAudio(id);
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
+    const logs = join(state, 'logs');
+    const days = (await readdir(logs)).filter(name => name.startsWith('events-'));
+    const events = (await Promise.all(days.map(name => readFile(join(logs, name), 'utf8'))))
+      .flatMap(lines => lines.trim().split('\n').map(line => JSON.parse(line)))
+      .filter(event => event.trackId === id && event.type.startsWith('beatGrid.background'));
+    assert.equal(events.length, 2);
+    const start = events.find(event => event.type === 'beatGrid.backgroundStarted');
+    const finish = events.find(event => event.type === 'beatGrid.backgroundFinished');
+    assert.ok(start && finish);
+    assert.equal(finish.startedAt, start.startedAt);
+    assert.equal(finish.outcome, 'measured');
+    assert.equal(finish.gridStatus, 'ready');
+    assert.ok(Number.isInteger(finish.elapsedMs) && finish.elapsedMs > 0);
   } finally {
     queue.current = null;
     queue.upcoming = [];

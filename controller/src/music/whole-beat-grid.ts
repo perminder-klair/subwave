@@ -1,6 +1,7 @@
 // Verify the complete recording before reusing a grid during preparation and
 // before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
+import { logEvent } from '../observability/events.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { envStr } from '../util/env.js';
 import { requestWholeBeatGrid } from './analyzer.js';
@@ -80,7 +81,21 @@ export async function prepareQueuedWholeBeatGrid(
       if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
       const row = snapshot(track.id);
       if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
-      const result = await prepareWholeBeatGrid(track.id);
+      const trackId = track.id;
+      const startedAt = new Date().toISOString();
+      const started = performance.now();
+      logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
+      let result: Preparation | undefined;
+      try {
+        result = await prepareWholeBeatGrid(trackId);
+      } finally {
+        logEvent('beatGrid.backgroundFinished', {
+          trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
+          outcome: result?.outcome ?? 'failed',
+          gridStatus: result && 'grid' in result ? result.grid.status : null,
+          reason: result && 'reason' in result ? result.reason : null,
+        });
+      }
       if (result.outcome !== 'measured' && result.outcome !== 'reused') {
         retryBackgroundAfter = Date.now() + BACKGROUND_RETRY_MS;
       }
