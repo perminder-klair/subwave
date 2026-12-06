@@ -190,6 +190,9 @@ export interface QueueEntry {
   /** Upcoming rows: the forecast start, live-edge like `startedAt`. Absent
    *  when the on-air clock or any length ahead is unknown. */
   airsAt?: string;
+  /** Upcoming rows: no queue edit can move or remove this row (a pause-and-
+   *  talk break is in the mixer ahead of it). Absent otherwise. */
+  locked?: boolean;
   [key: string]: unknown;
 }
 

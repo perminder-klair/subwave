@@ -975,7 +975,7 @@ const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
   'break-armed': 'a pause-and-talk break is queued ahead of that track, so it cannot move',
   'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
   'out-of-range': 'there is no place there to move it to',
-  'mixer-busy': 'the station was busy handing a track to the mixer, so nothing moved: try again',
+  'mixer-busy': 'the mixer was busy with the queue just then, so nothing moved: try again in a moment',
 };
 
 /** The order as it is now: the revision and the upcoming rows of GET /state. */
