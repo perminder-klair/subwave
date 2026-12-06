@@ -5531,10 +5531,14 @@ class Queue {
         : this.upcoming.find(i => i.track?.id === trackId);
       if (!item) return { ok: false as const, reason: 'not-queued' as const };
       if (queueEdit.breakArmedAhead(item)) return { ok: false as const, reason: 'break-armed' as const };
-      const head = this.isMixerHead(item);
+      // The mixer's next row before the remove waits for the handoff, or after
+      // it: a track that starts meanwhile makes the row behind it the next one,
+      // and that one can have left dj_queue for air.
+      const wasHead = this.isMixerHead(item);
       const removed = await this.removeUpcomingItem(item);
       if (!removed.ok) {
         if (removed.reason !== 'already-playing') return { ok: false as const, reason: 'not-queued' as const };
+        const head = wasHead || this.isMixerHead(item);
         return { ok: false as const, reason: head ? 'committed' as const : 'mixer-busy' as const };
       }
       return { ok: true as const, track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null } };
@@ -5568,10 +5572,14 @@ class Queue {
           kept.push({ qid, reason: 'break-armed' });
           continue;
         }
-        const head = this.isMixerHead(item);
+        // Asked before and after the handoff wait, as in removeUpcomingChecked.
+        const wasHead = this.isMixerHead(item);
         const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
         if (result.ok) removed++;
-        else kept.push({ qid, reason: result.reason === 'already-playing' && head ? 'committed' : 'mixer-refused' });
+        else {
+          const head = wasHead || this.isMixerHead(item);
+          kept.push({ qid, reason: result.reason === 'already-playing' && head ? 'committed' : 'mixer-refused' });
+        }
       }
       this.log('scheduler', `operator cleared the queue: ${removed} removed`
         + (kept.length ? `, ${kept.length} kept (${[...new Set(kept.map(k => k.reason))].join(', ')})` : ''));

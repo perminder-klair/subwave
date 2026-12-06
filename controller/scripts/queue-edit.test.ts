@@ -315,6 +315,33 @@ test('a row handed over but not yet picked up by the mixer is waited for, not re
   assert.equal(existsSync(config.liquidsoap.queueFile), false);
 });
 
+test('a row that becomes the mixer\'s next one during the handoff wait is committed, not mixer-busy', async () => {
+  // B sits behind A and has left dj_queue. While the edit waits for the mixer
+  // to pick up next.txt, A starts: B is now the row the mixer takes next.
+  const holdHandoffWhileAStarts = async () => {
+    rmSync(config.liquidsoap.queueFile, { force: true });
+    await writeHandoff(config.liquidsoap.queueFile, 'annotate:subsonic_id="X":/music/x.mp3', { maxWaitMs: 5000 });
+    setTimeout(() => {                                     // the mixer's poll, then A on air
+      rmSync(config.liquidsoap.queueFile, { force: true });
+      queue.upcoming = queue.upcoming.filter(i => i.track?.id !== 'A');
+      djQueue = djQueue.filter(r => r.id !== 'A');
+    }, 300);
+  };
+
+  stage([sent('A'), sent('B'), row('C')], { committed: ['B'] });
+  await holdHandoffWhileAStarts();
+  const del = await call('DELETE', `/dj/queue/B?qid=q-B&expectRev=${rev()}`);
+  assert.equal(del.status, 409, JSON.stringify(del.body));
+  assert.equal(del.body.reason, 'committed');
+  assert.equal(order(), 'BC', 'B stays and plays');
+
+  stage([sent('A'), sent('B')], { committed: ['B'] });
+  await holdHandoffWhileAStarts();
+  const clear = await call('POST', '/dj/queue/clear', { expectRev: rev() });
+  assert.equal(clear.status, 200, JSON.stringify(clear.body));
+  assert.deepEqual(clear.body.kept.find((k: { qid: string }) => k.qid === 'q-B')?.reason, 'committed');
+});
+
 test('/state marks a row no edit can touch as locked', () => {
   stage([sent('A', { pauseDelaySec: 12 }), row('B')]);
   const snap = publicQueueState(queue.snapshot() as any) as any;
