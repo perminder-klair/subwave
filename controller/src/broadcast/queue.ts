@@ -2909,11 +2909,14 @@ class Queue {
   //
   // `opts.persona` overrides the on-air persona for THIS clip. `opts.meta`
   // merges into the session turn, e.g. tagging a handoff with its speaker.
+  // `opts.clip` is audio already made (an operator's voice drop,
+  // voice-drop.ts): it airs in place of a render of `text`, which is then only
+  // what the booth shows.
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [] }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[] } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [], clip = null }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[]; clip?: string | null } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -2947,7 +2950,7 @@ class Queue {
     const inFlight = currentTalkAir() === 'immediate';
     if (inFlight) this._talkInFlight++;
     try {
-      const wavPath = await this._speak(safeText, { kind, persona });
+      const wavPath = clip ?? await this._speak(safeText, { kind, persona });
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
@@ -2994,7 +2997,9 @@ class Queue {
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
-      const handoff = await this._airVoice(targetFile, wavPath, safeText, voiceGainDb(kind, persona), {
+      // A clip made elsewhere carries none of this station's TTS trims: a drop
+      // was levelled when it came in.
+      const handoff = await this._airVoice(targetFile, wavPath, safeText, clip ? 0 : voiceGainDb(kind, persona), {
         onQueued: q => this.onQueued(q, seg),
       });
       // Bookkeeping runs when the words reach the stream, not at handoff
