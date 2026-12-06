@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useController } from 'react-hook-form';
 import { useZodForm, fieldAria } from '@/lib/form';
@@ -35,6 +35,16 @@ import { LocationPicker } from '../LocationPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
+import { SourceFields } from '../admin/music/SourceFields';
+import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { SourcePicker } from '../admin/music/SourcePicker';
+import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
+import {
+  DJ_BRAIN_BASE_URL,
+  DJ_BRAIN_CHAT_MODEL,
+  DJ_BRAIN_SIGNUP_URL,
+  isDjBrainUrl,
+} from '@/lib/djBrain';
 
 // Presentation primitives kept local to the wizard, so a screen most operators
 // see once doesn't drag in the full admin UI library.
@@ -90,7 +100,148 @@ const navidromeStepSchema = z.object({
   pass: z.string(),
 });
 
+// Step 1 is "where is your music?" (#692): the same source cards as Admin →
+// Music source. Navidrome is the direct connection (the form below); the rest
+// are served by the SUB/WAVE music router. The demo library needs no setup, so
+// a newcomer without a server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
+  const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
+  const [routerError, setRouterError] = useState<string | null>(null);
+  // Follows the wizard's music mode, which opens on what the station plays
+  // from once that loads, until the operator picks a card.
+  const [chosen, setChosen] = useState<SourceChoice | null>(null);
+  const choice: SourceChoice = chosen ?? (w.data.music.mode === 'router' ? w.data.music.sources[0]?.plugin || DIRECT_NAVIDROME : DIRECT_NAVIDROME);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const r = await w.auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        const j = (await r.json().catch(() => ({}))) as { router?: { plugins: MusicPluginInfo[] } | null; routerError?: string | null };
+        if (!live) return;
+        if (j.router) setPlugins(j.router.plugins);
+        else setRouterError(j.routerError || `controller returned HTTP ${r.status}`);
+      } catch (err: unknown) {
+        if (live) setRouterError(err instanceof Error ? err.message : 'could not reach the controller');
+      }
+    })();
+    return () => { live = false; };
+  }, [w.auth]);
+
+  const loading = !plugins && !routerError;
+  const options = sourceOptions(plugins, routerError).map((o) => (loading && o.id !== DIRECT_NAVIDROME ? { ...o, disabled: 'checking the music router…' } : o));
+  const plugin = plugins?.find((p) => p.name === choice);
+
+  return (
+    <div>
+      <StepHeader
+        title="Where is your music?"
+        blurb="Pick the library the AI DJ plays from. No server ready? Start with the demo library and connect yours later in Admin → Music source."
+      />
+      <div className="mb-6">
+        <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
+      </div>
+      {choice === DIRECT_NAVIDROME ? (
+        <NavidromeForm w={w} />
+      ) : plugin ? (
+        <RouterSourceForm key={plugin.name} w={w} plugin={plugin} />
+      ) : routerError ? (
+        <V3Alert tone="error" title="music router unreachable">
+          {routerError}. Start it with <code>docker compose up -d router</code> and come back, or connect Navidrome instead.
+        </V3Alert>
+      ) : (
+        <p className="text-sm text-muted">Loading sources…</p>
+      )}
+    </div>
+  );
+}
+
+function LicensingNote() {
+  return (
+    <V3Alert title="Music licensing">
+      Owning these files covers your own private listening, not{' '}
+      <em>public</em> broadcast. If anyone but you can hear the stream,
+      you&apos;re publicly performing copyrighted works and need the
+      relevant licences (PRS&nbsp;+&nbsp;PPL in the UK,
+      ASCAP/BMI&nbsp;+&nbsp;SoundExchange in the US) — or broadcast only
+      content you&apos;re cleared to use (your own, Creative Commons,
+      royalty-free, public domain). You are the broadcaster and are
+      responsible for clearing these rights. Not legal advice.
+    </V3Alert>
+  );
+}
+
+function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
+  const saved = w.data.music.sources[0];
+  const [source, setSource] = useState<DraftSource>(() => (saved?.plugin === plugin.name ? saved : blankSource(plugin)));
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
+  const missing = missingFields(source, plugin);
+  const demo = plugin.name === 'mock';
+
+  const onTest = async () => {
+    setTesting(true);
+    setTest({ ok: null });
+    try {
+      const r = await w.auth.adminFetch('/settings/music-source/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ plugin: source.plugin, config: source.config }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const j = (await r.json().catch(() => ({}))) as RouterTestResult;
+      setTest(j.ok
+        ? { ok: true, msg: j.stats ? `${j.stats.songs.toLocaleString()} songs, ${j.stats.albums.toLocaleString()} albums` : 'connected' }
+        : { ok: false, msg: j.error || j.state });
+    } catch (err: unknown) {
+      setTest({ ok: false, msg: err instanceof Error ? err.message : 'test failed' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const onNext = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (missing.length) return;
+    w.patch({ music: { ...w.data.music, mode: 'router', sources: [source], label: demo ? 'Demo library' : plugin.label } });
+    w.next();
+  };
+
+  return (
+    <form onSubmit={onNext} noValidate>
+      <div className="grid gap-4">
+        {demo ? (
+          <p className="text-sm leading-relaxed text-muted">
+            The demo library is generated tones, not music: enough to hear the DJ, the jingles and the mixer working.
+            Connect your real library any time from Admin → Music source.
+          </p>
+        ) : (
+          <SourceFields
+            plugin={plugin}
+            source={source}
+            idPrefix="wizard-src"
+            onChange={(config) => {
+              setSource({ ...source, config });
+              setTest({ ok: null });
+            }}
+          />
+        )}
+        {!demo && (
+          <div>
+            <Button type="button" variant="solid" onClick={onTest} disabled={testing || missing.length > 0}>
+              {testing ? 'Testing…' : 'Test connection'}
+            </Button>
+            <TestPill result={test} />
+          </div>
+        )}
+        {!demo && <LicensingNote />}
+        <NextButton disabled={missing.length > 0} />
+      </div>
+    </form>
+  );
+}
+
+function NavidromeForm({ w }: { w: WizardController }) {
   const [busy, setBusy] = useState(false);
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
@@ -116,6 +267,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
     // to overwrite, never the whole object.
     w.patch({
       navidrome: vals,
+      music: { ...w.data.music, mode: 'navidrome', label: '' },
       // Commit clears the pill only when the committed values differ from what
       // was last tested.
       ...(testedRef.current !== JSON.stringify(vals) ? { navidromeTest: { ok: null } } : {}),
@@ -125,10 +277,6 @@ export function NavidromeStep({ w }: { w: WizardController }) {
 
   return (
     <form onSubmit={onNext} noValidate>
-      <StepHeader
-        title="Connect Navidrome"
-        blurb="SUB/WAVE plays from your Subsonic-compatible music library. Point it at your Navidrome and the AI DJ takes over."
-      />
       <div className="grid gap-3">
         <TextField
           control={form.control}
@@ -162,16 +310,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
           </Button>
           <TestPill result={stale ? { ok: null } : w.data.navidromeTest} />
         </div>
-        <V3Alert title="Music licensing">
-          Owning these files covers your own private listening, not{' '}
-          <em>public</em> broadcast. If anyone but you can hear the stream,
-          you&apos;re publicly performing copyrighted works and need the
-          relevant licences (PRS&nbsp;+&nbsp;PPL in the UK,
-          ASCAP/BMI&nbsp;+&nbsp;SoundExchange in the US) — or broadcast only
-          content you&apos;re cleared to use (your own, Creative Commons,
-          royalty-free, public domain). You are the broadcaster and are
-          responsible for clearing these rights. Not legal advice.
-        </V3Alert>
+        <LicensingNote />
         <NextButton disabled={!form.formState.isValid} />
       </div>
     </form>
@@ -195,14 +334,13 @@ const llmStepSchema = z.object({
 });
 
 // The hosted DJ Brain is a preset over the openai-compatible provider, not a
-// provider of its own: one click fills base URL + model and everything
-// downstream is the ordinary compat path.
-const DJ_BRAIN_BASE_URL = 'https://my.getsubwave.com/v1';
-const DJ_BRAIN_MODEL = 'dj-brain';
-const DJ_BRAIN_SIGNUP_URL = 'https://my.getsubwave.com/brain';
+// provider of its own (lib/djBrain.ts): one click fills base URL + model, and
+// moving on asks the brain whether the key's plan includes the studio voice,
+// which the save then wires from the same key.
 
 export function LlmStep({ w }: { w: WizardController }) {
   const [busy, setBusy] = useState(false);
+  const [brainCheck, setBrainCheck] = useState<{ ok: boolean; msg: string } | null>(null);
   const form = useZodForm(llmStepSchema, {
     provider: w.data.llm.provider,
     model: w.data.llm.model,
@@ -218,13 +356,13 @@ export function LlmStep({ w }: { w: WizardController }) {
   const isOllama = provider === 'ollama';
   const isLocca = provider === 'locca';
   const isCustom = provider === 'openai-compatible';
-  const isDjBrain = isCustom && baseUrl.trim() === DJ_BRAIN_BASE_URL;
+  const isDjBrain = isCustom && isDjBrainUrl(baseUrl);
 
   const providerField = useController({ control, name: 'provider' });
   const useDjBrain = () => {
     form.setValue('provider', 'openai-compatible', { shouldValidate: true });
     form.setValue('baseUrl', DJ_BRAIN_BASE_URL, { shouldValidate: true });
-    form.setValue('model', DJ_BRAIN_MODEL, { shouldValidate: true });
+    form.setValue('model', DJ_BRAIN_CHAT_MODEL, { shouldValidate: true });
     form.setValue('ollamaUrl', '', { shouldValidate: true });
   };
   const modelField = useController({ control, name: 'model' });
@@ -247,9 +385,11 @@ export function LlmStep({ w }: { w: WizardController }) {
 
   // Enabled for the keyless-discoverable providers; cloud providers need their
   // key saved on the box first, so they fall back to free-typing the model id.
+  // Never for the brain: it serves one fixed model id, and its key-gated list
+  // would only read as "Discovery failed" before the key is saved.
   const discoveryEnabled =
     isOllama || isLocca ||
-    (isCustom && !!baseUrl.trim()) ||
+    (isCustom && !!baseUrl.trim() && !isDjBrain) ||
     provider === 'openrouter';
   const discovery = useModelDiscovery({
     provider,
@@ -267,10 +407,21 @@ export function LlmStep({ w }: { w: WizardController }) {
   });
   const serverProviders = settingsQuery.data?.llm?.providers;
 
-  const onNext = form.handleSubmit(vals => {
+  const onNext = form.handleSubmit(async vals => {
     const v = vals as unknown as WizardData['llm'];
+    let djBrainVoice = false;
+    if (v.provider === 'openai-compatible' && isDjBrainUrl(v.baseUrl)) {
+      // The brain can't work without a key it accepts, so a refusal stays here.
+      setBusy(true);
+      const c = await w.checkDjBrain(v.baseUrl, v.apiKey);
+      setBusy(false);
+      setBrainCheck({ ok: c.ok, msg: c.message });
+      if (!c.ok) return;
+      djBrainVoice = c.voice;
+    }
     w.patch({
       llm: v,
+      djBrainVoice,
       ...(testedRef.current !== JSON.stringify(liveValues) ? { llmTest: { ok: null } } : {}),
     });
     w.next();
@@ -287,7 +438,7 @@ export function LlmStep({ w }: { w: WizardController }) {
           <div className="grid gap-0.5">
             <span className={WIZARD_LABEL_CLASS}>No model to run?</span>
             <span className="text-sm text-ink">
-              SUB/WAVE DJ Brain is a hosted brain for this station — one key, from £5/month.{' '}
+              SUB/WAVE DJ Brain is a hosted brain for this station, with the studio voice on Brain Studio. One key, from $6/month.{' '}
               <a href={DJ_BRAIN_SIGNUP_URL} target="_blank" rel="noreferrer" className="underline">Get a key</a>
               {isDjBrain ? ', then paste it below.' : '.'}
             </span>
@@ -340,7 +491,7 @@ export function LlmStep({ w }: { w: WizardController }) {
             type="password"
             autoComplete="off"
             description={isDjBrain
-              ? 'Your DJ Brain access token from my.getsubwave.com/brain — stored in settings.json'
+              ? 'Your DJ Brain key from my.getsubwave.com/brain. On Brain Studio it wires the studio voice too. Stored in settings.json'
               : isCustom
                 ? 'Optional for most self-hosted servers — stored in settings.json'
                 : 'Stored in state/secrets.env (mode 0600), not in settings.json'}
@@ -399,7 +550,10 @@ export function LlmStep({ w }: { w: WizardController }) {
           </Button>
           <TestPill result={stale ? { ok: null } : w.data.llmTest} />
         </div>
-        <NextButton disabled={!form.formState.isValid} />
+        {isDjBrain && brainCheck && !brainCheck.ok && (
+          <p role="alert" className="text-sm text-destructive">{brainCheck.msg}</p>
+        )}
+        <NextButton disabled={busy || !form.formState.isValid} />
       </div>
     </form>
   );
@@ -454,6 +608,31 @@ export function TtsStep({ w }: { w: WizardController }) {
     w.next();
   });
 
+  const brainLlm = w.data.llm.provider === 'openai-compatible' && isDjBrainUrl(w.data.llm.baseUrl);
+  if (brainLlm && w.data.djBrainVoice) {
+    return (
+      <div>
+        <StepHeader
+          title="Voice: the DJ Brain studio voice"
+          blurb="Your Brain Studio key includes the studio voice, so the DJ will speak with it. Nothing to set up here."
+        />
+        <div className="grid gap-3">
+          <p className="text-sm text-muted">
+            When the month&apos;s studio hours are spent, the DJ drops to a plainer voice until
+            the month resets, unless you turn on extra voice hours at my.getsubwave.com/brain.
+            Fine-tune it later under Admin → Settings → TTS voice.
+          </p>
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" type="button" onClick={() => w.patch({ djBrainVoice: false })}>
+              Use a different voice instead
+            </Button>
+            <Button variant="solid" type="button" onClick={w.next}>Next →</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={onNext} noValidate>
       <StepHeader
@@ -461,6 +640,12 @@ export function TtsStep({ w }: { w: WizardController }) {
         blurb="Piper is the default — fast, local, decent. Kokoro is slower but more natural. Cloud routes through OpenAI, ElevenLabs, or Fish Audio."
       />
       <div className="grid gap-3">
+        {brainLlm && (
+          <V3Alert title="Your DJ Brain plan is brain only">
+            The DJ speaks with this station&apos;s own voice. Pick one below; Piper works out of
+            the box. Brain Studio adds the studio voice from the same key.
+          </V3Alert>
+        )}
         <SelectField
           control={form.control}
           name="defaultEngine"
@@ -662,12 +847,16 @@ export function ReviewStep({
     }
   };
   const rows: Array<[string, string]> = [
-    ['Navidrome', w.data.navidrome.url ? `${w.data.navidrome.user} @ ${w.data.navidrome.url}` : '— skipped —'],
+    w.data.music.mode === 'router'
+      ? ['Music', w.data.music.label || w.data.music.sources[0]?.plugin || '—']
+      : ['Navidrome', w.data.navidrome.url ? `${w.data.navidrome.user} @ ${w.data.navidrome.url}` : '— skipped —'],
     ...(w.hosted
       ? [['DJ & voice', 'Managed by SUB/WAVE Cloud'] as [string, string]]
       : [
         ['LLM', `${w.data.llm.provider} · ${w.data.llm.model}`] as [string, string],
-        ['TTS', w.data.tts.defaultEngine + (w.data.tts.cloud.enabled ? ` (+ ${w.data.tts.cloud.provider})` : '')] as [string, string],
+        ['TTS', w.data.djBrainVoice && isDjBrainUrl(w.data.llm.baseUrl)
+          ? 'DJ Brain studio voice'
+          : w.data.tts.defaultEngine + (w.data.tts.cloud.enabled ? ` (+ ${w.data.tts.cloud.provider})` : '')] as [string, string],
       ]),
     ['Station', `${w.data.dj.stationName} — ${w.data.dj.locationName}`],
   ];

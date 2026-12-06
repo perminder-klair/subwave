@@ -36,8 +36,9 @@ test('no 0.7 pre-scale on the sfx_queue survives', () => {
 
 test('the SFX smooth_add keeps its light p={0.7} duck', () => {
   // Scope to the one smooth_add whose special is sfx_bed, so edits to the
-  // voice/intro layers or the dissolve wash cannot trip this.
-  const calls = [...liq.matchAll(/smooth_add\(([^)]*)\)/g)].map((m) => m[1]);
+  // voice/intro layers or the dissolve wash cannot trip this. The ducks are
+  // `smooth_add_track`, the stdlib smooth_add with `normal` on tracks.
+  const calls = [...liq.matchAll(/smooth_add(?:_track)?\(([^)]*)\)/g)].map((m) => m[1]);
   const sfx = calls.filter((args) => /special\s*=\s*sfx_bed\b/.test(args));
   assert.equal(sfx.length, 1, 'exactly one smooth_add mixes sfx_bed');
   assert.match(sfx[0], /\bp\s*=\s*\{\s*0\.7\s*\}/);

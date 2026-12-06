@@ -21,6 +21,28 @@ export function getStateDir(): string { return resolve(getSubwaveHome(), 'state'
 export function getSetupConfigPath(): string { return resolve(getStateDir(), 'setup-config.json'); }
 export function getLegacyControllerEnv(): string { return resolve(getSubwaveHome(), 'controller', '.env'); }
 
+// An install is a home with a .env; the legacy controller/.env counts too.
+// False when no home resolves.
+export function haveEnvFile(): boolean {
+  try { return existsSync(getRootEnv()) || existsSync(getLegacyControllerEnv()); }
+  catch { return false; }
+}
+
+// Reads `--name value` or `--name=value` and takes both out of `args`, so what
+// is left are the positionals and bare switches.
+export function takeFlag(args: string[], name: string): string | undefined {
+  const i = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+  if (i < 0) return undefined;
+  const a = args[i] as string;
+  if (a.includes('=')) {
+    args.splice(i, 1);
+    return a.slice(a.indexOf('=') + 1);
+  }
+  const v = args[i + 1];
+  args.splice(i, v === undefined ? 1 : 2);
+  return v;
+}
+
 export function have(bin: string): boolean {
   // We only ship where `which` exists (macOS, Linux, WSL).
   return spawnSync('which', [bin], { stdio: 'ignore' }).status === 0;
@@ -252,6 +274,18 @@ export function writeEnvFile(
   let content = out.join('\n');
   if (!content.endsWith('\n')) content += '\n';
   writeFileSync(path, content);
+}
+
+// Deletes every assignment of `keys` from a .env file. Multi-line values are
+// not a concern here: the keys this is for hold single-line tokens and URLs.
+export function removeEnvKeys(path: string, keys: string[]): void {
+  if (!existsSync(path)) return;
+  const drop = new Set(keys);
+  const lines = readFileSync(path, 'utf8').split('\n').filter((line) => {
+    const m = line.match(/^(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=/);
+    return !(m && drop.has(m[1] as string));
+  });
+  writeFileSync(path, lines.join('\n').replace(/\n+$/, '') + '\n');
 }
 
 // Read the wizard overlay to pre-fill setup prompts. The controller owns writes.

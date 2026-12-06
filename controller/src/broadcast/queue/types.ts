@@ -81,6 +81,12 @@ export interface MixDrop {
 // source added.
 export interface QueueItem {
   track: Track;
+  // The row's own id (S2 queue editing): what an edit addresses, since a track
+  // id is not unique in the queue (a block may carry one track twice), and what
+  // the queue revision hashes (queue-edit-policy.ts). Stamped by push();
+  // a row recovered from a queue.json written before it is given one on first
+  // read (queue.qidOf). Persisted with the row.
+  qid?: string;
   requestedBy?: string | null;
   // This item was queued by the OPERATOR, not by a listener. It exists because
   // `requestedBy` cannot answer that question: the studio queue pushes
@@ -93,9 +99,18 @@ export interface QueueItem {
   // line, with nothing in the refusal naming the cause.
   //
   // So the origin gets its own field rather than overloading that one, and the
-  // two questions stay separable. Read ONLY by `pendingListenerRequests()`;
-  // nothing on the air path may branch on it, or the exemptions above quietly
-  // acquire a second discriminator that can disagree with the first.
+  // two questions stay separable. It answers "who queued this?" and nothing
+  // else. Its readers:
+  //   - `queue.pendingListenerRequests()`: an operator push is not a listener
+  //     waiting in line;
+  //   - `queue-edit-policy.ts`: an operator row is neither a listener's
+  //     request nor the AI's own pick, so Auto lets it move;
+  //   - `auto-return-policy.ts` `isDjTrack()`: an operator row holds the desk;
+  //   - `play-source-policy.ts` `playSource()`: the play's `source` and the
+  //     playback-failure record's say 'operator'.
+  // None of those is an air-path exemption. Those exemptions read
+  // `requestedBy`, never this field, or they quietly acquire a second
+  // discriminator that can disagree with the first.
   //
   // ABSENT means "not known to be an operator push", which is what an item
   // recovered from a `queue.json` written before this field reads as — i.e.
@@ -130,6 +145,11 @@ export interface QueueItem {
   // Persist the one-label pass so retries/recovery cannot eat a second label
   // that belongs to the spoken text. Absent on legacy queue snapshots.
   introLabelChecked?: boolean;
+  // push() judged this script for another writing system (script-leak-policy)
+  // against the names its writer was handed, which a later render cannot see
+  // (they are not persisted). A render keeps it. Absent on legacy snapshots,
+  // which are judged on the station's names.
+  introScriptChecked?: boolean;
   introKind?: string;
   // Who WROTE introScript. Carried on the item because the line is rendered in
   // drainToLiquidsoap and aired in airIntro, both later than generation and
@@ -163,6 +183,12 @@ export interface QueueItem {
   linkClockAt?: number | null;
   introWav?: string | null;
   introAired?: boolean;
+  // The operator's voice drops placed before this track (voice-drop.ts, S4),
+  // in the order they air. They take the change into this track in place of
+  // its link: publishIntro airs them instead, and placing one clears the
+  // link. A drop is tied to the track after its gap: it moves with it, and
+  // where it goes when this row leaves the queue is drop-placement-policy.ts.
+  drops?: PlacedDrop[];
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
   // (broadcast/bed-policy.ts). The bed's own start is what fires airIntro — see
@@ -181,6 +207,10 @@ export interface QueueItem {
   // `upcoming` entry, so nothing that forecasts an air time from the queue can
   // see it — this is how the show-boundary cut (#1574) accounts for it.
   bedDelaySec?: number;
+  // The speech the queued bed was sized for (ms, padded as speechDurationMs
+  // counts it), so a change to the row's voice drops can tell whether the bed
+  // still holds them (drop-placement-policy.ts bedRefitNeeded).
+  bedVoiceMs?: number;
   // Seconds a pause-and-talk silence pushes this item back after subtracting
   // the two crossfades it overlaps. Like bedDelaySec, the silent request goes
   // straight to next.txt and is otherwise invisible to queue forecasts.
@@ -195,6 +225,14 @@ export interface QueueItem {
   transitionSfx?: string;
   startedAt?: string;
   endedAt?: string;
+  // Total ms this track spent frozen in completed idle pauses (#2403). Kept
+  // beside `startedAt` rather than mutating it so show-change detection,
+  // jingle-seam lookups, and play history keep the original air start time.
+  pausedMs?: number;
+  // ISO timestamp when an active idle pause froze this track (#2403). Cleared
+  // on resume and persisted in queue.json so a controller restart mid-pause
+  // keeps the pause origin.
+  pausedAt?: string | null;
   source?: string;
   // Effective cue points stamped at drain time. The pair-drain deadline math
   // uses cueOutSec - cueInSec: both are absolute file offsets, while startedAt
@@ -262,3 +300,11 @@ export interface NowPlaying {
 //   aggressive → uniform 1-3 tracks
 // A DJ-mode persona reads one rung chattier (effectiveFrequency), so it links
 
+/** A voice drop waiting in the queue (broadcast/voice-drop.ts). */
+export interface PlacedDrop {
+  id: string;
+  wavPath: string;
+  durationSec: number;
+  /** The operator token that placed it (S6), for the admin booth log. */
+  by?: string;
+}

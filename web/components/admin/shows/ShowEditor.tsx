@@ -843,6 +843,12 @@ export function ShowEditor({
             label="Clean show"
             description="Keeps tracks tagged explicit off air during this show, listener requests included. Only tracks tagged explicit in your files are held back: an untagged track still plays, so this is only as good as your tags, and they are only read when you run Reconcile with Navidrome on the Library page. Anything you queue yourself still plays. If nothing else is left the station keeps playing rather than go silent, and the booth log says so."
           />
+          <SwitchField
+            control={control}
+            name={path('closeRequests')}
+            label="Close listener requests"
+            description="No listener requests while this show is on air, for a live set or an album played start to finish. Players say requests are closed before anyone types one, and a request sent anyway is turned away with the same line. A request taken before the show starts that would air inside it is dropped, and the booth log says so. They reopen when the show ends. Anything you queue yourself still plays."
+          />
         </ShowEditorSection>
 
         <ShowEditorSection

@@ -36,6 +36,7 @@ import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
+import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -220,6 +221,26 @@ function weatherRun() {
   };
 }
 
+// What one run was handed to write from, as text: the situation it was briefed
+// with and every tool result it got. queue.announce() hands these to the speech
+// gate as the line's `names`, so a name the skill's data carries in another
+// script (a headline, an artist fact) airs, and only a word the model slipped
+// in from another writing system is dropped (util/script-leak-policy.ts). The
+// agent path's counterpart of what djText remembers for a free-text writer.
+function runSources(...briefs: unknown[]) {
+  const texts: string[] = [];
+  const add = (value: unknown) => {
+    if (value == null) return;
+    if (typeof value === 'string') { if (value) texts.push(value); return; }
+    try {
+      const json = JSON.stringify(value);
+      if (json) texts.push(json);
+    } catch { /* an unserialisable result names nothing */ }
+  };
+  for (const brief of briefs) add(brief);
+  return { texts, add, onData: (_kind: string, data: unknown) => add(data) };
+}
+
 // Minimum gap between ANY two segments, by station frequency. Infinity for
 // silent: the auto tick never airs (forced runs bypass this).
 function frequencyFloorMs(freq: string) {
@@ -398,9 +419,13 @@ export const directorAgent = defineAgent({
 
 // The situation handed to the agent as its single user turn: what is on air plus
 // queue.getDjRecap(), never the track-pick session history.
-export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[] } = {}) {
+// `date` is the situation's date detail (broadcast/date-policy.ts): a prompt
+// written for one skill asks skillDateDetail(cap); the director, offering
+// many, gets the weekday, and a date-subject skill's tool data carries the
+// date instead (segment-tools.ts withSkillDate).
+export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, date }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; date?: DateDetail } = {}) {
   const lines = ['The current moment:'];
-  const ctxLines = buildContextLines(ctx, { contextFields, steer: true });
+  const ctxLines = buildContextLines(ctx, { contextFields, steer: true, date });
   if (ctxLines.length) lines.push(...ctxLines);
   const cur = queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
@@ -428,7 +453,7 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
 
 function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { forced?: boolean; brief?: string | null } = {}) {
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity });
+  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
   if (brief) situation += `\n\n${brief}`;
@@ -507,7 +532,7 @@ async function deadlinedSegmentObject(args: Record<string, unknown>) {
 // usable or the skill permits free generation — one djObject call. Returns the
 // same shape agenticTick consumes from the agent, seg null for silence. Unusable
 // data is silence with no model call at all.
-async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData }) {
+async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief = (_brief: string) => {} }) {
   const cap = chooseCapability(caps, ctx);
   if (!cap) return { seg: null, exchange: null, reason: 'nothing fresh to say' };
   if (cap.cohosts || cap.notebook) {
@@ -541,9 +566,11 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData 
   }
   lastUnavailable.delete(cap.kind);
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
+  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
+  onBrief(situation);
   const out = await deadlinedSegmentObject({
     system: simpleSystem(speaker, cap, freq, sfxCatalog),
-    prompt: buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity }) + dataBlock(data),
+    prompt: situation + dataBlock(data),
     schema: simpleSegmentSchema(),
     temperature: 0.9,
     kind: 'generateSegment',
@@ -587,6 +614,11 @@ export async function agenticTick(ctx) {
   if (caps.length === 1 && caps[0].kind === 'weather' && !weatherIsNews(ctx)) return;
 
   const weather = weatherRun();
+  const sources = runSources();
+  const onData = (kind: string, data: unknown) => {
+    weather.onData(kind, data);
+    sources.onData(kind, data);
+  };
   tickBusy = true;
   try {
     // Empty catalogue when SFX are disabled — the agent is never offered effects.
@@ -597,15 +629,17 @@ export async function agenticTick(ctx) {
     let silentReason: string | undefined;
     let skippedBeforeLlm: string | undefined;
     if (settings.get().llm?.segmentRuntime === 'direct') {
-      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData: weather.onData }));
+      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief: sources.add }));
     } else {
       // Brief the agent with aired curiosity so a pool-exhausted fallback
       // doesn't repeat itself (#577).
       const recentCuriosity = caps.some(c => c.kind === 'curiosity') ? recentAiredCuriosity() : undefined;
+      const situation = buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity });
+      sources.add(situation);
       const { object } = await directorAgent.run({
-        messages: [{ role: 'user', content: buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity }) }],
+        messages: [{ role: 'user', content: situation }],
         persona: speaker, caps, freq, sfxCatalog,
-        ctx, segmentState, onData: weather.onData,
+        ctx, segmentState, onData,
       });
       // `air: false` is the explicit silence signal; a missing segment despite
       // air=true degrades to silence rather than erroring.
@@ -683,6 +717,7 @@ export async function agenticTick(ctx) {
       pauseTalkEligible: true,
       sfx: selectedSfx,
       hostSpeech,
+      names: sources.texts,
     });
     if (!delivery.accepted) {
       // A stand-in means the skill had nothing to say: back off like the
@@ -901,8 +936,9 @@ export async function runCapability(
   // Empty catalogue when SFX are disabled — the agent is never offered effects.
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity })
+  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) })
     + (brief ? `\n\n${brief}` : '');
+  const sources = runSources(situation);
 
   // Whether this skill may stand down at all: decided once, applied identically
   // to both paths below.
@@ -922,6 +958,7 @@ export async function runCapability(
     // was to be about what the fetch didn't return, so there is no model call.
     const data = await fetchSegmentData(cap, ctx, segmentState, { speakerPersonaId: speaker?.id });
     weather.onData(cap.kind, data);
+    sources.add(data);
     const blocked = standDownReason(cap, data);
     if (blocked) return standDown(blocked);
     object = await deadlinedSegmentObject({
@@ -947,6 +984,7 @@ export async function runCapability(
       ctx, segmentState,
       onData: (kind: string, data: unknown) => {
         weather.onData(kind, data);
+        sources.add(data);
         const why = standDownReason(cap, data as never);
         if (why) blocked = why; else usableSeen = true;
       },
@@ -991,12 +1029,14 @@ export async function runCapability(
         pauseTalkEligible,
         sfx: selectedSfx,
         hostSpeech: speechOwner.hostSpeech,
+        names: sources.texts,
       }
     : {
         ...(voiced.overridden ? { persona: voiced.persona } : {}),
         pauseTalkEligible,
         sfx: selectedSfx,
         meta: lookAheadSourceMeta(ctx, cap.kind),
+        names: sources.texts,
       });
   if (!delivery.accepted) {
     if (delivery.reason === 'stand-in') {
@@ -1006,6 +1046,15 @@ export async function runCapability(
       // just written one.
       lastUnavailable.set(cap.kind, Date.now());
       return standDown('the DJ wrote a stand-in, not a line, so nothing aired');
+    }
+    // A stray word from another writing system is one bad draft, not a skill
+    // with nothing to say: no backoff, so the next run may air.
+    if (delivery.reason === 'script-leak') {
+      return standDown('the DJ\'s line slipped into another writing system, so nothing aired');
+    }
+    // So is a line naming another presenter who is not on the air.
+    if (delivery.reason === 'wrong-host') {
+      return standDown('the DJ\'s line named another presenter who is not on the air, so nothing aired');
     }
     const reason = 'the station could not queue the rendered segment';
     queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);

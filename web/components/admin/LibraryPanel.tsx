@@ -111,6 +111,8 @@ function LibraryBody() {
         onStop={tag.stopTagger}
         onRescan={tag.rescanTagger}
         onReconcile={tag.reconcile}
+        onConfirmPrune={tag.confirmPrune}
+        pruning={tag.pruning}
         onCountLibrary={tag.countLibrary}
         onOpenTab={setTab}
         musicServerUrl={tag.musicServerUrl}
@@ -122,6 +124,7 @@ function LibraryBody() {
         onToggleAudio={tag.toggleAudio}
         onAnalyzeAudio={tag.analyzeAudio}
         vocalEnabled={tag.vocalEnabled}
+        discogsTagsOn={tag.discogsTagsOn}
         onToggleVocal={tag.toggleVocal}
         onVocalBackfill={tag.vocalBackfill}
         quietEnabled={tag.quietEnabled}

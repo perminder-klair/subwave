@@ -27,7 +27,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/cn';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale } from '@/lib/format';
-import { useStationClient } from '@/lib/stationClient';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 import {
   contextLine,
   entryTime,
@@ -215,7 +215,6 @@ function Deck({
 }
 
 export default function PlatterSkin(_props: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, state, session,
     trackStartedAt, timezone, locale,
@@ -231,6 +230,8 @@ export default function PlatterSkin(_props: SkinProps) {
   const ratio = progressRatio(elapsed, nowPlaying?.duration);
   const voice = lastVoiceLine(session.messages);
   const upNext = (state.upcoming ?? []).slice(0, 2);
+  const coverSrc = useCoverSrc(nowPlaying?.subsonic_id);
+  const nextCoverSrc = useCoverSrc(upNext[0]?.subsonic_id);
   const history = (state.history ?? []).slice(0, 24);
   const stationLocale = normalizeStationLocale(locale);
   const playing = tunedIn && status === 'playing' && !offline;
@@ -355,9 +356,9 @@ export default function PlatterSkin(_props: SkinProps) {
       elapsed={offline ? '--:--' : fmtTime(elapsed)}
       duration={nowPlaying?.duration && !offline ? fmtTime(nowPlaying.duration) : 'live'}
       facts={offline ? [] : [...meta.facts.filter(f => f.endsWith('BPM')), ...meta.facts.filter(f => !f.endsWith('BPM'))]}
-      coverUrl={nowPlaying?.subsonic_id && !offline ? client.coverUrl(nowPlaying.subsonic_id) : null}
+      coverUrl={offline ? null : coverSrc}
       next={next && !offline
-        ? { title: next.title ?? '—', artist: next.artist ?? '', coverUrl: next.subsonic_id ? client.coverUrl(next.subsonic_id) : null }
+        ? { title: next.title ?? '—', artist: next.artist ?? '', coverUrl: nextCoverSrc }
         : null}
       label={offline
         ? `${stationName} turntable — off air`
@@ -446,7 +447,7 @@ export default function PlatterSkin(_props: SkinProps) {
             <div className={cn('pointer-events-none absolute inset-0 overflow-hidden', styles.wash)} aria-hidden="true">
               <img
                 key={nowPlaying.subsonic_id}
-                src={client.coverUrl(nowPlaying.subsonic_id)}
+                src={coverSrc ?? undefined}
                 alt=""
                 className="absolute inset-0 size-full scale-110 object-cover opacity-40 blur-3xl saturate-150"
               />
@@ -588,7 +589,7 @@ export default function PlatterSkin(_props: SkinProps) {
                 <AnimatePresence mode="popLayout" initial={false}>
                   <m.img
                     key={nowPlaying.subsonic_id}
-                    src={client.coverUrl(nowPlaying.subsonic_id)}
+                    src={coverSrc ?? undefined}
                     alt=""
                     {...sleeveSwap}
                     className="absolute inset-0 h-full w-full object-cover"
@@ -722,13 +723,15 @@ export default function PlatterSkin(_props: SkinProps) {
             {slip.ack ? (
               <div className="flex flex-col gap-2">
                 <div className="text-[13px] leading-relaxed italic">{slip.ack}</div>
-                <button
-                  type="button"
-                  onClick={slip.reset}
-                  className="v3-focus cursor-pointer self-start border-0 bg-transparent p-0 font-mono text-[10px] font-bold tracking-[0.14em] text-muted uppercase hover:text-ink"
-                >
-                  new slip
-                </button>
+                {!slip.closed && (
+                  <button
+                    type="button"
+                    onClick={slip.reset}
+                    className="v3-focus cursor-pointer self-start border-0 bg-transparent p-0 font-mono text-[10px] font-bold tracking-[0.14em] text-muted uppercase hover:text-ink"
+                  >
+                    new slip
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex flex-col gap-2">

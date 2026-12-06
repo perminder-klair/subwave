@@ -136,6 +136,7 @@ import {
   normalizeDjPrompts,
   normalizeDuckDepth,
   normalizeHandoverOffsetMinutes,
+  normalizeAutoReturnMinutes,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -715,6 +716,10 @@ export async function load() {
         stored.handover?.offsetMinutes, DEFAULTS.handover.offsetMinutes,
       ),
     },
+    // Repaired like the handover offset: a hand-edited 0 must not read as off.
+    autoReturn: {
+      minutes: normalizeAutoReturnMinutes(stored.autoReturn?.minutes, DEFAULTS.autoReturn.minutes),
+    },
     station:
       typeof stored.station === 'string' && stored.station.trim()
         ? stored.station.trim().slice(0, 80)
@@ -1248,6 +1253,10 @@ export async function load() {
           typeof stored.embedding?.enrichment?.lastfmTrackTags === 'boolean'
             ? stored.embedding.enrichment.lastfmTrackTags
             : DEFAULTS.embedding.enrichment.lastfmTrackTags,
+        discogsTags:
+          typeof stored.embedding?.enrichment?.discogsTags === 'boolean'
+            ? stored.embedding.enrichment.discogsTags
+            : DEFAULTS.embedding.enrichment.discogsTags,
         lyrics:
           typeof stored.embedding?.enrichment?.lyrics === 'boolean'
             ? stored.embedding.enrichment.lyrics
@@ -1845,6 +1854,11 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // at each programme tick, not handed to liquidsoap as a startup file.
     const hv = parseSettingsPatchKey<{ offsetMinutes?: number }>('handover', patch.handover);
     if (hv.offsetMinutes !== undefined) next.handover.offsetMinutes = hv.offsetMinutes;
+  }
+  if ('autoReturn' in patch) {
+    // No restart: broadcast/auto-return-policy.ts reads it on every tick.
+    const ar = parseSettingsPatchKey<{ minutes?: number }>('autoReturn', patch.autoReturn);
+    if (ar.minutes !== undefined) next.autoReturn = { ...next.autoReturn, minutes: ar.minutes };
   }
   // Show-boundary fade (#1574). Read live by the drain (it stamps liq_cue_out
   // on the next pick that would cross a show change), so no restart and no
@@ -2508,6 +2522,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.lastfmTrackTags !== undefined) {
         next.embedding.enrichment.lastfmTrackTags = !!en.lastfmTrackTags;
+      }
+      if (en.discogsTags !== undefined) {
+        next.embedding.enrichment.discogsTags = !!en.discogsTags;
       }
       if (en.lyrics !== undefined) {
         next.embedding.enrichment.lyrics = !!en.lyrics;

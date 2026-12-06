@@ -6,6 +6,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
+import { useCoverThumb } from '../../../hooks/useCoverThumb';
 import { cn } from '../../../lib/cn';
 import { IconBtn, energyBgClass, energyLabel } from './bits';
 import type { DraftTrack } from './types';
@@ -26,6 +27,9 @@ export function TrackRow({
   const {
     attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging,
   } = useSortable({ id });
+  // A failed cover asks again a bounded number of times, then shows a letter
+  // (hooks/useCoverThumb.ts).
+  const cover = useCoverThumb(t.id ? `${API}/cover/${encodeURIComponent(t.id)}` : null);
 
   // dnd-kit owns the node ref; useDynamicStyle needs one of its own, because
   // inline `style={...}` is lint-forbidden here (#50).
@@ -66,12 +70,21 @@ export function TrackRow({
         <GripVertical className="size-4" />
       </button>
       <div className="text-right font-mono text-xs text-muted">{i + 1}</div>
-      <img
-        src={`${API}/cover/${encodeURIComponent(t.id)}`}
-        alt=""
-        loading="lazy"
-        className="size-11 border border-ink bg-ink-soft object-cover"
-      />
+      {cover.src ? (
+        <img
+          key={cover.src}
+          src={cover.src}
+          alt=""
+          loading="lazy"
+          onLoad={cover.onLoad}
+          onError={cover.onError}
+          className="size-11 border border-ink bg-ink-soft object-cover"
+        />
+      ) : (
+        <span aria-hidden className="grid size-11 place-items-center border border-ink bg-ink-soft font-mono text-xs text-muted">
+          {(t.album || t.title || t.artist || '?').trim()[0]?.toUpperCase() || '?'}
+        </span>
+      )}
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-semibold">{t.title}</span>

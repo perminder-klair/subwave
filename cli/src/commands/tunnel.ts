@@ -1,0 +1,250 @@
+// `subwave tunnel` — put a home-hosted station on the public internet through a
+// Cloudflare Tunnel, with no router or firewall change. Two shapes:
+//
+//   quick  a throwaway https://….trycloudflare.com address, no account. It
+//          changes on every start, so it is for trying things, not for listing.
+//   named  the operator's own hostname, from a tunnel they created in the
+//          Cloudflare dashboard. Survives reboots; this is the one to list.
+//
+// The docker work is in ../tunnel.ts. This file is prompts and output only.
+
+import { detectCompose } from '../compose.ts';
+import { dockerDaemonOk } from '../docker.ts';
+import { exitIfCancelled, ok, warn, err, info, muted, header, p, pc, pauseForEnter } from '../ui.ts';
+import {
+  extractTunnelToken,
+  findQuickTunnelUrl,
+  forgetTunnel,
+  normalizePublicUrl,
+  readSavedTunnel,
+  readTunnelStatus,
+  removeTunnelContainer,
+  saveTunnel,
+  startTunnelContainer,
+  tunnelConnected,
+  tunnelLogTail,
+  tunnelRejected,
+  tunnelUpstream,
+  waitForTunnel,
+  ENV_TUNNEL_TOKEN,
+  TUNNEL_CONTAINER,
+  type TunnelStatus,
+} from '../tunnel.ts';
+
+export const TUNNEL_USAGE =
+  'Usage: subwave tunnel [status [--json] | start [--quick | --token <token> --url <https://host>] | stop [--forget]]\n';
+
+const DIRECTORY_URL = 'https://www.getsubwave.com/stations';
+const DASHBOARD_HINT =
+  'Cloudflare dashboard → Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared)';
+
+export interface TunnelStartOpts {
+  quick?: boolean;
+  token?: string;
+  url?: string;
+}
+
+export async function runTunnelStatus(opts: { json?: boolean } = {}): Promise<void> {
+  const status = readTunnelStatus();
+  if (opts.json) {
+    process.stdout.write(JSON.stringify(status) + '\n');
+    return;
+  }
+  header('Tunnel');
+  printStatus(status);
+  await pauseForEnter();
+}
+
+function printStatus(s: TunnelStatus): void {
+  if (!s.mode) {
+    info('no tunnel — the station is only reachable on this machine and network.');
+    if (s.saved) muted(`a named tunnel${s.savedUrl ? ` for ${s.savedUrl}` : ''} is saved; \`subwave tunnel start\` brings it back.`);
+    return;
+  }
+  if (!s.running) {
+    warn(`${s.mode} tunnel is stopped.`);
+    return;
+  }
+  if (s.url) ok(`${s.mode} tunnel up — ${pc.bold(s.url)}`);
+  else warn(`${s.mode} tunnel is starting — no public address yet.`);
+}
+
+export async function runTunnelStop(opts: { forget?: boolean } = {}): Promise<void> {
+  header('Stopping tunnel');
+  if (removeTunnelContainer()) ok('tunnel stopped — the station is private again.');
+  else info('no tunnel was running.');
+  if (opts.forget) {
+    if (forgetTunnel()) muted(`saved tunnel removed from .env (${ENV_TUNNEL_TOKEN}).`);
+    else muted('no saved tunnel to forget.');
+  }
+  await pauseForEnter();
+}
+
+// Returns false when nothing was started, so the one-shot caller can exit 1.
+export async function runTunnelStart(opts: TunnelStartOpts = {}): Promise<boolean> {
+  if (!dockerDaemonOk()) {
+    err('docker is not reachable — start the docker daemon first.');
+    return false;
+  }
+  const compose = detectCompose();
+  if (compose.env === 'down') {
+    err('the station is not running — `subwave start` first.');
+    return false;
+  }
+  if (compose.env !== 'prod') {
+    err(`\`subwave tunnel\` needs the bundled Caddy edge, and this is a ${compose.env} stack.`);
+    muted('For your own proxy, see docs/reverse-proxy.md → Cloudflare Tunnel.');
+    return false;
+  }
+
+  if (opts.quick) return startQuick();
+
+  // Flags first, then the environment (so a token never has to sit in argv),
+  // then what an earlier run saved.
+  const rawToken = opts.token ?? process.env[ENV_TUNNEL_TOKEN];
+  if (rawToken !== undefined || opts.url !== undefined) {
+    const saved = readSavedTunnel();
+    const token = rawToken !== undefined ? extractTunnelToken(rawToken) : saved?.token ?? null;
+    const url = opts.url !== undefined ? normalizePublicUrl(opts.url) : saved?.url ?? null;
+    if (!token) {
+      err('that does not look like a Cloudflare tunnel token.');
+      return false;
+    }
+    if (!url) {
+      err('--url must be the bare public address, for example https://radio.example.com');
+      return false;
+    }
+    return startNamed(token, url);
+  }
+
+  const saved = readSavedTunnel();
+  if (saved?.url) return startNamed(saved.token, saved.url);
+
+  if (!process.stdin.isTTY) {
+    err('nothing to start: no saved tunnel, and no --quick or --token.');
+    process.stderr.write(TUNNEL_USAGE);
+    return false;
+  }
+  return startInteractive();
+}
+
+async function startInteractive(): Promise<boolean> {
+  const mode = exitIfCancelled(await p.select<'quick' | 'named'>({
+    message: 'How should the station go public?',
+    options: [
+      { value: 'quick', label: 'Quick tunnel', hint: 'temporary trycloudflare.com address, no account' },
+      { value: 'named', label: 'My own domain', hint: 'permanent address; needs a domain on Cloudflare' },
+    ],
+  }));
+  if (mode === 'quick') return startQuick();
+
+  console.log();
+  info('Create the tunnel in Cloudflare first:');
+  muted(`1. ${DASHBOARD_HINT}`);
+  muted(`2. Add a public hostname for it, with the service set to ${pc.bold(tunnelUpstream())}`);
+  muted('3. Copy the install command it shows — the token is the long word at the end.');
+  console.log();
+
+  const token = exitIfCancelled(await p.password({
+    message: 'Tunnel token (or the whole install command)',
+    validate: (v) => (extractTunnelToken(v ?? '') ? undefined : 'That does not look like a tunnel token.'),
+  }));
+  const url = exitIfCancelled(await p.text({
+    message: 'Public address you gave the tunnel',
+    placeholder: 'https://radio.example.com',
+    validate: (v) => (normalizePublicUrl(v ?? '') ? undefined : 'Enter a bare https address, e.g. https://radio.example.com'),
+  }));
+  return startNamed(extractTunnelToken(token) as string, normalizePublicUrl(url) as string);
+}
+
+async function startQuick(): Promise<boolean> {
+  header('Starting quick tunnel');
+  const started = startTunnelContainer('quick');
+  if (!started.ok) {
+    err(`docker refused: ${started.error}`);
+    return false;
+  }
+  muted('waiting for Cloudflare to hand out an address…');
+  const { value: url, died } = await waitForTunnel(findQuickTunnelUrl, 45_000);
+  if (!url) {
+    err(died ? 'cloudflared exited before it got an address.' : 'no address after 45 s.');
+    muted(`\`docker logs ${TUNNEL_CONTAINER}\` has the reason; \`subwave tunnel stop\` clears it.`);
+    return false;
+  }
+  readTunnelStatus(); // remembers the address for later status calls
+  ok(`on the internet at ${pc.bold(url)}`);
+  muted('This address is temporary: it changes every time the tunnel starts, and stops with it.');
+  muted('For a permanent address you can list, run `subwave tunnel start` again with your own domain.');
+  printExposure();
+  return true;
+}
+
+async function startNamed(token: string, url: string): Promise<boolean> {
+  header('Starting tunnel');
+  const started = startTunnelContainer('named', { token, publicUrl: url });
+  if (!started.ok) {
+    err(`docker refused: ${started.error}`);
+    return false;
+  }
+  muted('waiting for the tunnel to connect…');
+  const { value: outcome, died } = await waitForTunnel<'connected' | 'rejected'>(
+    (l) => (tunnelConnected(l) ? 'connected' : tunnelRejected(l) ? 'rejected' : null),
+    45_000,
+  );
+  if (outcome !== 'connected') {
+    // A tunnel that never connected would retry forever under `unless-stopped`
+    // (a bad token never exits cloudflared), so it goes, and the token is only
+    // saved once Cloudflare has taken it.
+    const tail = tunnelLogTail();
+    removeTunnelContainer();
+    err(
+      outcome === 'rejected' ? 'Cloudflare rejected the tunnel token. Nothing was saved.'
+      : died ? 'cloudflared exited before it connected. Nothing was saved.'
+      : 'no connection after 45 s. Nothing was saved; check the network and try again.',
+    );
+    for (const line of tail) muted(`  ${line}`);
+    return false;
+  }
+  saveTunnel(token, url);
+  ok(`on the internet at ${pc.bold(url)}`);
+  muted(`The tunnel's public hostname must point at ${tunnelUpstream()} in the Cloudflare dashboard.`);
+  muted('It restarts with docker, so the station is public again after a reboot.');
+  printExposure();
+  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
+  info(`To appear in the station directory, submit ${url} at ${DIRECTORY_URL}`);
+  return true;
+}
+
+function printExposure(): void {
+  warn('Everything on the station is now public, including /admin behind your admin password.');
+  muted('`subwave tunnel stop` makes it private again.');
+  // Through the tunnel every listener reaches the controller from one Docker
+  // address, so per-IP request limits and the password throttle are shared.
+  muted(`Set ${pc.bold('TRUST_CF_CONNECTING_IP=1')} in .env and \`subwave restart\`, so per-listener limits see real listener IPs.`);
+  muted('Leave it unset if the station port is also open to a network you don\'t trust (docs/deployment.md).');
+}
+
+// Bare `subwave tunnel`, and the menu entry: show what is up, then offer the
+// one thing that makes sense next.
+export async function runTunnelCommand(): Promise<void> {
+  header('Tunnel');
+  const status = readTunnelStatus();
+  printStatus(status);
+  if (!process.stdin.isTTY) return;
+  console.log();
+
+  if (status.mode) {
+    const stop = exitIfCancelled(await p.confirm({
+      message: 'Stop the tunnel and make the station private?',
+      initialValue: false,
+    }));
+    if (stop) await runTunnelStop();
+    return;
+  }
+  const go = exitIfCancelled(await p.confirm({
+    message: 'Put the station on the public internet?',
+    initialValue: true,
+  }));
+  if (go) await runTunnelStart();
+  await pauseForEnter();
+}

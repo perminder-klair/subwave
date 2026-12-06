@@ -77,6 +77,19 @@ export interface BrowseResponse {
 
 export interface UntaggedResponse { rows: Track[]; nextCursor: string | null }
 
+// GET /dj/recent?albums=N&offset=M (controller music/recent-albums.ts): whole
+// albums, newest first. Each header owns `trackCount` rows from `firstTrackId`.
+export interface RecentAlbumHead {
+  id: string;
+  name: string | null;
+  artist: string | null;
+  year: number | null;
+  addedAt: string | null;
+  trackCount: number;
+  firstTrackId: string;
+}
+export interface RecentPage { rows: Track[]; albums: RecentAlbumHead[]; nextOffset: number | null }
+
 // Never-play blocklist (GET /library/blocklist). name/artist/album are display
 // snapshots taken at block time, so rendering needs no Navidrome re-lookup.
 export type BlockType = 'track' | 'album' | 'artist';
@@ -163,7 +176,7 @@ export interface PlayEntry {
   artist: string | null;
   album: string | null;
   playedAt: string;
-  source: string | null;       // 'ai' | 'request' | 'auto'
+  source: string | null;       // 'ai' | 'request' | 'operator' | 'auto'
   requestedBy: string | null;
   showId: string | null;
   showName: string | null;
@@ -191,7 +204,12 @@ export interface SettingsResponse {
     // Cost-preview attribution (#1162): seed calls bill to the chat LLM, embedding
     // calls to the embedding provider (blank = follows the LLM provider).
     llm?: { provider?: string; model?: string };
-    embedding?: { provider?: string; model?: string };
+    embedding?: {
+      provider?: string;
+      model?: string;
+      // Tags from Discogs: the Run tab offers a whole-library lookup while on.
+      enrichment?: { discogsTags?: boolean };
+    };
   };
   // Absent on an old controller → treated as 'normal'.
   budget?: { mode: BudgetMode };

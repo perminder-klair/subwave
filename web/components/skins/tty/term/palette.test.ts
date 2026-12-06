@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  COOL, CUBE, HOT, INK, PALETTE_SIZE, buildPalette, coldLight, cool, cube, glows, hot, ink,
+  ACCENT, COOL, CUBE, HOT, INK, PALETTE_SIZE, PAPER, buildPalette, coldLight, cool, cube, glows, hot, ink,
   isDarkTheme, lightness, mix, toOklab, type Rgb, type ThemeRgb,
 } from './palette';
 
@@ -73,4 +73,13 @@ test('dark and light are told apart by the background', () => {
   assert.equal(isDarkTheme(DARK), true);
   assert.equal(isDarkTheme(LIGHT), false);
   assert.ok(lightness(DARK.bg) < lightness(LIGHT.bg));
+});
+
+test('the table is tui-sized and closes on the exact paper and accent', () => {
+  // Every index must also be a colour a tui cell can carry (0–255).
+  assert.equal(PALETTE_SIZE, 256);
+  const p = buildPalette(DARK);
+  assert.deepEqual(hexRgb(p[PAPER]!), DARK.bg);
+  assert.deepEqual(hexRgb(p[ACCENT]!), DARK.accent);
+  assert.equal(glows(ACCENT), false, 'the matte accent never blooms');
 });

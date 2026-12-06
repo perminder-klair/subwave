@@ -20,9 +20,12 @@ import { doctorPageMood } from './doctor-mood';
 import {
   doctorKeys,
   finishReport,
+  useDoctorDismissMutation,
   useDoctorFixMutation,
   useDoctorLastQuery,
+  useDoctorRestoreMutation,
   useDoctorReviewMutation,
+  type DoctorFinding,
   type DoctorFixAction,
   type DoctorFixId,
   type DoctorLast,
@@ -50,9 +53,20 @@ const HQ_ISSUES_NEW = 'https://github.com/perminder-klair/subwave/issues/new';
 // silently truncates — stay well under and fall back to the clipboard.
 const HQ_URL_LIMIT = 7000;
 
+// One dismissal names one exact warning (section, label and detail), matching
+// the controller's key, so two warnings sharing a label are told apart.
+function dismissalKey(section: string, label: string, detail?: string): string {
+  return JSON.stringify([section, label, detail ?? '']);
+}
+
 function tallyCounts(sections: DoctorSection[]): DoctorReport['counts'] {
   const c = { ok: 0, warn: 0, fail: 0, skip: 0 };
-  for (const s of sections) for (const f of s.findings) c[f.status]++;
+  for (const s of sections) {
+    for (const f of s.findings) {
+      if (f.dismissed) continue;
+      c[f.status]++;
+    }
+  }
   return c;
 }
 
@@ -77,18 +91,32 @@ export default function DoctorPanel() {
   const [running, setRunning] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [busyFix, setBusyFix] = useState<string | null>(null);
+  const [busyDismiss, setBusyDismiss] = useState<string | null>(null);
+  const [showDismissed, setShowDismissed] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const ready = hydrated && !needsAuth;
   const lastQuery = useDoctorLastQuery(adminFetch, ready);
   const reviewMutation = useDoctorReviewMutation(adminFetch);
   const fixMutation = useDoctorFixMutation(adminFetch);
+  const dismissMutation = useDoctorDismissMutation(adminFetch);
+  const restoreMutation = useDoctorRestoreMutation(adminFetch);
   const cached = lastQuery.data ?? { report: null, review: null };
   const [inFlightReport, setInFlightReport] = useState<DoctorReport | null>(null);
   const report = inFlightReport ?? cached.report;
   const review = cached.review;
   // Suppresses the intro hero flashing before a cached report loads in.
   const hydrating = lastQuery.isPending;
+
+  const dismissedFindings = useMemo(() => {
+    const out: Array<{ section: string; finding: DoctorFinding }> = [];
+    report?.sections.forEach((sec) => {
+      sec.findings.forEach((f) => {
+        if (f.dismissed) out.push({ section: sec.name, finding: f });
+      });
+    });
+    return out;
+  }, [report]);
 
   // Fix actions present in the current report. A fixId not in this map is never
   // surfaced as a button.
@@ -222,6 +250,30 @@ export default function DoctorPanel() {
       notify.err(`${fix.label}: ${errorMessage(e)}`);
     } finally {
       setBusyFix(null);
+    }
+  };
+
+  const dismissFinding = async (section: string, label: string, detail?: string) => {
+    setBusyDismiss(dismissalKey(section, label, detail));
+    try {
+      await dismissMutation.mutateAsync({ section, label, detail });
+      notify.ok(`dismissed warning: ${label}`);
+    } catch (e) {
+      notify.err(`dismiss failed: ${errorMessage(e)}`);
+    } finally {
+      setBusyDismiss(null);
+    }
+  };
+
+  const restoreFinding = async (section?: string, label?: string, detail?: string) => {
+    setBusyDismiss(section && label ? dismissalKey(section, label, detail) : '__all__');
+    try {
+      await restoreMutation.mutateAsync(section && label ? { section, label, detail } : {});
+      notify.ok(label ? `restored warning: ${label}` : 'restored all dismissed warnings');
+    } catch (e) {
+      notify.err(`restore failed: ${errorMessage(e)}`);
+    } finally {
+      setBusyDismiss(null);
     }
   };
 
@@ -488,8 +540,9 @@ export default function DoctorPanel() {
         <Card className="mt-6" title="The rundown" sub={running ? 'running the levels…' : 'section by section'}>
           <div className="flex flex-col divide-y divide-[color:var(--separator-strong)]">
             {report.sections.map((sec) => {
-              const fails = sec.findings.filter((f) => f.status === 'fail').length;
-              const warns = sec.findings.filter((f) => f.status === 'warn').length;
+              const visibleFindings = sec.findings.filter((f) => !f.dismissed);
+              const fails = visibleFindings.filter((f) => f.status === 'fail').length;
+              const warns = visibleFindings.filter((f) => f.status === 'warn').length;
               return (
                 <Task key={sec.name} id={sectionAnchor(sec.name)} defaultOpen className="scroll-mt-20 py-2.5 first:pt-0 last:pb-0">
                   <TaskTrigger title={sec.name}>
@@ -508,30 +561,92 @@ export default function DoctorPanel() {
                     </div>
                   </TaskTrigger>
                   <TaskContent>
-                    {sec.findings.map((f, i) => (
-                      <TaskItem
-                        key={`${sec.name}-${f.label}-${i}`}
-                        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[14px] text-ink"
-                      >
-                        <StatusPill status={f.status} />
-                        <span className="font-bold">{f.label}</span>
-                        {f.detail && (
-                          <span className="min-w-0 font-mono text-[12px] break-words text-muted">{f.detail}</span>
-                        )}
-                        {f.fix && (
-                          <span className="ml-auto">
-                            <Btn sm onClick={() => runFix(f.fix as DoctorFixAction)} disabled={busyFix === f.fix.id}>
-                              {busyFix === f.fix.id ? '…' : f.fix.label}
-                            </Btn>
-                          </span>
-                        )}
-                        {f.hint && <p className="w-full text-[12px] leading-[1.5] break-words text-muted">{f.hint}</p>}
-                      </TaskItem>
-                    ))}
+                    {visibleFindings.map((f, i) => {
+                      const dismissKey = dismissalKey(sec.name, f.label, f.detail);
+                      return (
+                        <TaskItem
+                          key={`${sec.name}-${f.label}-${i}`}
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[14px] text-ink"
+                        >
+                          <StatusPill status={f.status} />
+                          <span className="font-bold">{f.label}</span>
+                          {f.detail && (
+                            <span className="min-w-0 font-mono text-[12px] break-words text-muted">{f.detail}</span>
+                          )}
+                          {(f.fix || (f.status === 'warn' && !running)) && (
+                            <span className="ml-auto flex items-center gap-2">
+                              {f.fix && (
+                                <Btn sm onClick={() => runFix(f.fix as DoctorFixAction)} disabled={busyFix === f.fix.id}>
+                                  {busyFix === f.fix.id ? '…' : f.fix.label}
+                                </Btn>
+                              )}
+                              {f.status === 'warn' && !running && (
+                                <Btn
+                                  sm
+                                  onClick={() => dismissFinding(sec.name, f.label, f.detail)}
+                                  disabled={busyDismiss === dismissKey}
+                                  title="Hide this warning from the active report and health badge"
+                                >
+                                  {busyDismiss === dismissKey ? '…' : 'Dismiss'}
+                                </Btn>
+                              )}
+                            </span>
+                          )}
+                          {f.hint && <p className="w-full text-[12px] leading-[1.5] break-words text-muted">{f.hint}</p>}
+                        </TaskItem>
+                      );
+                    })}
                   </TaskContent>
                 </Task>
               );
             })}
+            {dismissedFindings.length > 0 && !running && (
+              <div className="pt-3">
+                <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                  <span>
+                    {dismissedFindings.length} dismissed {dismissedFindings.length === 1 ? 'warning' : 'warnings'}
+                  </span>
+                  <Btn sm onClick={() => setShowDismissed((v) => !v)}>
+                    {showDismissed ? 'Hide dismissed' : 'Show dismissed'}
+                  </Btn>
+                  <Btn
+                    sm
+                    onClick={() => restoreFinding()}
+                    disabled={busyDismiss === '__all__'}
+                  >
+                    {busyDismiss === '__all__' ? '…' : 'Restore all'}
+                  </Btn>
+                </div>
+                {showDismissed && (
+                  <ul className="mt-2.5 flex flex-col gap-2">
+                    {dismissedFindings.map(({ section, finding }, i) => {
+                      const key = dismissalKey(section, finding.label, finding.detail);
+                      return (
+                        <li
+                          key={`${key}-${i}`}
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted"
+                        >
+                          <span className="text-[10px] font-bold tracking-[0.14em] uppercase">{section}</span>
+                          <span className="font-bold text-ink">{finding.label}</span>
+                          {finding.detail && (
+                            <span className="min-w-0 font-mono text-[12px] break-words">{finding.detail}</span>
+                          )}
+                          <span className="ml-auto">
+                            <Btn
+                              sm
+                              onClick={() => restoreFinding(section, finding.label, finding.detail)}
+                              disabled={busyDismiss === key}
+                            >
+                              {busyDismiss === key ? '…' : 'Restore'}
+                            </Btn>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
             {pendingSections.map((name, i) => (
               <div key={name} className="flex items-center py-2.5 last:pb-0">
                 <Shimmer
@@ -593,7 +708,8 @@ function toMarkdown(report: DoctorReport, review: DoctorReview | null): string {
     lines.push('| --- | --- | --- |');
     for (const f of sec.findings) {
       const detail = [f.detail, f.hint].filter((x): x is string => Boolean(x)).map(esc).join(' — ');
-      lines.push(`| ${f.status} | ${esc(f.label)} | ${detail} |`);
+      const status = f.dismissed ? `${f.status} (dismissed)` : f.status;
+      lines.push(`| ${status} | ${esc(f.label)} | ${detail} |`);
     }
   }
   if (review?.available) {

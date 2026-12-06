@@ -10,11 +10,12 @@ import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
 import * as settings from '../settings.js';
 import { logEvent } from '../observability/events.js';
 import type { getFullContext } from '../context.js';
-import { promptMemoryEntries, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
+import { HOST_CHANGE_META, heldByHostChange, promptMemoryEntries, promptMemoryText, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
 import { snapshotBoothCarry, type BoothCarry } from './booth-carry.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs, showKeyAt, showRunContinues, showTakeoverStartedAt } from './show-boundary.js';
 import type { Persona } from './queue/types.js';
 import { leaningsBlindPickReason } from './dj-agent/leanings-review.js';
+import { pickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Type-only import, erased at runtime, so no cycle with context.ts.
 export type SessionContext = Awaited<ReturnType<typeof getFullContext>> & { episodeOccurrenceId?: string | null };
@@ -231,7 +232,9 @@ function sessionIdentity(s: Session, { mood = true }: { mood?: boolean } = {}): 
   const parts = [
     s.kind === 'show'
       ? `the show "${s.show?.name}"`
-      : `a ${s.scenario?.period || ''} block`,
+      // Never the internal period key: this line heads the pick and request
+      // agents' windows, and "a early-morning block" put "early" on air (#2410).
+      : 'an autonomous block',
   ];
   if (s.persona?.name) parts.push(`hosted as ${s.persona.name}`);
   if (mood && s.scenario?.mood) parts.push(`mood ${s.scenario.mood}`);
@@ -300,6 +303,9 @@ export function refreshHost(at: Date = new Date()): boolean {
     role: 'event',
     kind: 'scenario',
     text: `Host changed from ${previousName || 'the default DJ'} to ${persona?.name || 'the default DJ'} while the show continues.`,
+    // The prompt-memory boundary (prompt-memory.ts heldByHostChange): the
+    // previous host's lines stay here and in the booth, never in a prompt.
+    meta: { [HOST_CHANGE_META]: true, fromPersonaId: previousId, toPersonaId: nextId, hostRevision: s.hostRevision },
   });
   logEvent('session.host-refresh', {
     sessionId: s.id, key: s.key, previousPersonaId: previousId, personaId: nextId,
@@ -903,11 +909,18 @@ export function windowMessages() {
     });
   }
   const recent = _session.messages.slice(-WINDOW_TURNS);
+  // A pick note that names a preference is replaced in the language this
+  // session's notes are written in (pick-reason-language.ts): its own
+  // persona's, never English copy among a Greek host's notes.
+  const sessionPersonaId = _session.persona?.id;
+  const noteLanguage = pickNoteLanguage((sessionPersonaId && settings.resolvePersonaById(sessionPersonaId)) || settings.getEffectivePersona());
   // The current ask the agent should respond to; older pick events are filtered.
   let lastPickEventIdx = -1;
   for (let i = recent.length - 1; i >= 0; i--) {
     if (recent[i].role === 'event' && recent[i].kind === 'pick') { lastPickEventIdx = i; break; }
   }
+  // Lines a previous host aired before a mid-show host change (prompt-memory.ts).
+  const held = heldByHostChange(recent, sessionPersonaId ?? null);
   const keepRationaleIdx = new Set<number>();
   for (let i = recent.length - 1, kept = 0; i >= 0 && kept < RATIONALE_WINDOW; i--) {
     if (recent[i].role === 'dj' && recent[i].kind === 'pick') { keepRationaleIdx.add(i); kept++; }
@@ -919,6 +932,7 @@ export function windowMessages() {
     if (m.kind === 'play') continue;       // redundant — current track is in the pick event
     if (m.kind === 'sfx') continue;        // audio-production cue, not conversation — bare effect name reads as spoken
     if (withheldFromPrompts(m)) continue;  // aired verbatim, never written by a model
+    if (held(i)) continue;                 // a previous host's line, before a host change
     if (m.role === 'event' && m.kind === 'pick' && i !== lastPickEventIdx) continue;  // old pick asks
     if (m.role === 'dj' && m.kind === 'pick' && !keepRationaleIdx.has(i)) continue;   // stale pick rationales
     const role = (m.role === 'dj' || m.role === 'segment') ? 'assistant' : 'user';
@@ -936,8 +950,13 @@ export function windowMessages() {
     // Keep the operator's original reason on disk, but remove preference prose
     // from model history, including sessions written before this guard existed.
     const promptText = m.role === 'dj' && m.kind === 'pick'
-      ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist })
-      : m.text;
+      ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage, m.meta?.usedMusicalLeanings === true)
+      // Aired lines replay as the model's OWN turns: a date only the hourly
+      // check is handed goes (prompt-memory.ts promptMemoryText).
+      : m.role === 'segment' ? promptMemoryText(m.text) : m.text;
+    // A line whose every sentence stated the date strips to nothing: no turn,
+    // rather than an empty assistant message a provider may reject.
+    if (!promptText.trim()) continue;
     const text = m.meta?.promptSuffix ? `${promptText}${m.meta.promptSuffix}` : promptText;
     const content = (m.role === 'dj' && m.kind === 'pick')
       ? `(pick note to self — not aired) ${text}`

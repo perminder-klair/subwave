@@ -69,8 +69,10 @@ import { router as doctorRoutes } from './routes/doctor.js';
 import { router as connectRoutes } from './routes/connect.js';
 import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
+import { router as accessRoutes } from './routes/access.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
-import { loadNavidromeConfig } from './setup/config.js';
+import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
+import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
 
@@ -123,6 +125,7 @@ app.use(startup.middleware);
 // Routes. `requireAdmin` is applied per-route inside the admin modules.
 app.use(publicRoutes);
 app.use(authRoutes);
+app.use(accessRoutes);
 app.use(requestRoutes);
 app.use(settingsRoutes);
 app.use(jingleRoutes);
@@ -199,6 +202,16 @@ app.listen(config.server.port, async (err?: Error) => {
     }
   } catch (err: any) {
     console.error('[secrets] load failed:', err.message);
+  }
+
+  // The music router's config.json — its credentials and this station's
+  // source selection (#692). Written before the connection load below, which
+  // reads the credentials back in router mode. The router idles in navidrome
+  // mode, so on a default install this only provisions its credentials.
+  try {
+    await writeRouterConfig(readSelection(await loadSetupConfig()));
+  } catch (err: any) {
+    console.error('[music-source] router config write failed:', err.message);
   }
 
   // Load the active station connection using the shared precedence policy.
@@ -290,6 +303,12 @@ app.listen(config.server.port, async (err?: Error) => {
     console.error('[kokoro] shared server probe start failed:', err.message);
   }
 
+  void import('./llm-pricing.js')
+    .then(({ loadLlmPricing }) => loadLlmPricing(config.llmPricing))
+    .catch((err: unknown) => {
+      console.error('[llm-pricing] loading cached prices failed:', err instanceof Error ? err.message : err);
+    });
+
   // Resume today's LLM token tally from the durable event log. Must run ONCE and
   // before any new model call records, or it double-counts.
   try {
@@ -351,8 +370,10 @@ app.listen(config.server.port, async (err?: Error) => {
   // Terminate a tagger/analyzer child orphaned by a restart: it is detached and
   // keeps running, so a second Start would double-write the library DB.
   try {
-    const { recoverFromRestart } = await import('./broadcast/tagger.js');
+    const { recoverFromRestart, resumeSourceSwitchAtBoot } = await import('./broadcast/tagger.js');
     recoverFromRestart();
+    // A music-source switch whose carry-across walk never finished (#692).
+    resumeSourceSwitchAtBoot();
   } catch (err: any) {
     console.error('[tagger] restart recovery failed:', err.message);
   }
@@ -379,6 +400,10 @@ app.listen(config.server.port, async (err?: Error) => {
       drop: (stale, { skip }) => queue.dropProgrammeFromEarlierShow(stale, skip ? skipTrack : null),
       log: line => queue.log('scheduler', line),
     });
+  }, {
+    onPause: () => queue.noteIdlePauseStart(),
+    onPauseEnd: (pausedMs) => queue.noteIdlePauseEnd(pausedMs),
+    onLiveBoot: () => queue.clearStaleIdlePause(),
   });
   startAudienceMonitor().catch(err => console.error('[audience] init failed:', err.message));
   // Up front so the sync readers see data from the first pick.

@@ -3068,7 +3068,8 @@ header.bs-masthead-lift {
     gap: 8px;
     margin: clamp(18px, 3vw, 28px) 0 0;
 }
-.bs-manual-figure img {
+.bs-manual-figure img,
+.bs-manual-figure video {
     display: block;
     width: 100%;
     height: auto;
@@ -4430,6 +4431,32 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     background: var(--ink-soft); color: var(--muted);
 }
 .admin-root .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* The cover is the row's play button (library/TrackTable.tsx PreviewButton). */
+.admin-root .lib-play { position: relative; display: block; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+.admin-root .lib-play:disabled { cursor: default; }
+.admin-root .lib-play-icon {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--on-accent); background: color-mix(in oklab, var(--accent) 72%, transparent);
+    opacity: 0; transition: opacity 0.12s;
+}
+.admin-root .lib-play:hover .lib-play-icon,
+.admin-root .lib-play:focus-visible .lib-play-icon,
+.admin-root .lib-play-on .lib-play-icon { opacity: 1; }
+.admin-root .lib-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* No hover on touch: a quiet badge says the cover plays. */
+@media (hover: none) {
+    .admin-root .lib-play:not(.lib-play-on) .lib-play-icon {
+        opacity: 1; inset: auto 0 0 auto; width: 22px; height: 22px;
+    }
+}
+/* The preview's progress bar, under its row. */
+.admin-root .lib-preview {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 16px 10px; border-bottom: 1px dashed var(--separator-strong);
+    background: var(--ink-soft);
+}
+.admin-root .lib-preview-time { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
+.admin-root .lib-preview-time:first-child { text-align: right; }
 .admin-root .lib-title { font-size: 13px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-root .lib-artist { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 /* album — third line of the title cell */
@@ -4455,6 +4482,27 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     color: var(--danger);
     border: 1px solid color-mix(in oklab, var(--danger) 40%, transparent);
     background: color-mix(in oklab, var(--danger) 12%, transparent);
+}
+/* Blocked tab: the entry's kind, one theme colour each so a track, an album
+   and an artist entry tell apart at a glance. The counts line's own palette
+   (.lib-count--*): never play is accent-2, so a track entry takes it; an
+   album the accent; an artist the ink. One width for all three, so the
+   titles line up whatever the kind. */
+.admin-root .lib-ktag { font-weight: 600; min-width: 52px; justify-content: center; }
+.admin-root .lib-ktag-track {
+    color: var(--accent-2);
+    border-color: color-mix(in oklab, var(--accent-2) 50%, transparent);
+    background: color-mix(in oklab, var(--accent-2) 12%, transparent);
+}
+.admin-root .lib-ktag-album {
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 50%, transparent);
+    background: color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.admin-root .lib-ktag-artist {
+    color: var(--ink);
+    border-color: color-mix(in oklab, var(--ink) 45%, transparent);
+    background: color-mix(in oklab, var(--ink) 8%, transparent);
 }
 /* "needs tags" marker — icon-only chip (tooltip carries the words) */
 .admin-root .lib-needs {
@@ -5164,138 +5212,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     text-decoration: underline;
     text-decoration-thickness: 1.5px;
     text-underline-offset: 2px;
-}
-
-/* Community-app card (/apps) — the station-grid column with optional
-   submitter-supplied art (screenshot plate, square icon); the card is laid out
-   so a missing one leaves no gap. Reuses .bs-stations-grid for layout. */
-.bs-app-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-/* Fixed ratio so a run of cards keeps a straight baseline whatever the submitter
-   uploaded, and a slow or dead image host can't reflow the grid. */
-.bs-app-plate {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 16 / 10;
-    overflow: hidden;
-    border: 1px solid var(--separator-strong);
-    background: var(--separator-strong);
-}
-.bs-app-plate-img {
-    object-fit: cover;
-}
-.bs-app-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-}
-.bs-app-icon {
-    flex: none;
-    width: 44px;
-    height: 44px;
-    object-fit: cover;
-    border: 1px solid var(--separator-strong);
-}
-.bs-app-headtext {
-    min-width: 0;
-}
-.bs-app-name {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: clamp(19px, 2vw, 24px);
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    line-height: 1.05;
-}
-.bs-app-name-link {
-    color: inherit;
-    text-decoration: none;
-    transition: color 120ms;
-}
-.bs-app-name-link:hover,
-.bs-app-name-link:focus-visible {
-    color: var(--accent);
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
-    text-underline-offset: 3px;
-}
-.bs-app-type {
-    display: block;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-app-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    margin: 2px 0 0;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-}
-.bs-app-get {
-    font-weight: 700;
-    color: var(--accent);
-}
-.bs-app-source {
-    color: var(--muted);
-}
-.bs-app-get:hover,
-.bs-app-source:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
-
-/* AppTypeFilter sets data-filter for server-rendered cards. CSS needs one rule per type because it
-   cannot compare two attributes. */
-.bs-apps-filter {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 0 0 clamp(18px, 3vw, 28px);
-}
-.bs-apps-chip {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--muted);
-    border: 1px solid var(--separator-strong);
-    padding: 6px 12px;
-    background: none;
-    cursor: pointer;
-    transition:
-        color 0.2s,
-        border-color 0.2s;
-}
-.bs-apps-chip:hover {
-    color: var(--ink);
-    border-color: var(--ink);
-}
-.bs-apps-chip[aria-pressed='true'] {
-    color: var(--bg);
-    background: var(--ink);
-    border-color: var(--ink);
-}
-.bs-apps-filterwrap[data-filter='mobile'] .bs-app-card:not([data-type='mobile']),
-.bs-apps-filterwrap[data-filter='web'] .bs-app-card:not([data-type='web']),
-.bs-apps-filterwrap[data-filter='desktop'] .bs-app-card:not([data-type='desktop']),
-.bs-apps-filterwrap[data-filter='terminal'] .bs-app-card:not([data-type='terminal']),
-.bs-apps-filterwrap[data-filter='bot'] .bs-app-card:not([data-type='bot']),
-.bs-apps-filterwrap[data-filter='skin'] .bs-app-card:not([data-type='skin']),
-.bs-apps-filterwrap[data-filter='integration'] .bs-app-card:not([data-type='integration']) {
-    display: none;
 }
 
 /* Live strip — ON AIR + current track, or Offline / Checking. */

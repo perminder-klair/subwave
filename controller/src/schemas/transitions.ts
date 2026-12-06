@@ -5,6 +5,12 @@
 //
 // Codes are STORED, so they are append-only: renaming one orphans every row
 // already written under it. Retire a code by leaving it here unused.
+//
+// Also the admin seam read's shape (GET /dj/seam), below the labels: it lives
+// here because a mirrored schema module may import nothing but zod, and its drop
+// reasons are this file's.
+import { z } from 'zod';
+
 export const MIX_DROP_REASONS = [
   'dj-mode-off',     // the on-air persona left DJ mode between pick and drain
   'switched-off',    // the operator switched this effect off (transitions.effects)
@@ -36,3 +42,175 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'pause-talk': 'Pause-and-talk break',
   'jingle-seam': 'Jingle in between',
 };
+
+// ---------------------------------------------------------------------------
+// The admin seam read (GET /dj/seam): what the controller ARMED for each seam,
+// read from the queue's memory, for a console that draws the station mixing
+// each join. Admin only, never part of a public allowlist.
+//
+// It is the controller's view, never a mixer measurement: a mixer older than
+// the controller can still differ. `seamIn.source` says which record a label
+// is: `armed` for a seam still to come (queue/pure.ts nextTransitionLabel),
+// `recorded` for the seam into the track on air (seamRecordAtPlay, the same
+// value written to plays.transition_* when it started). Labels and drop
+// reasons are the controller's own; a client never works out precedence.
+//
+// Times are epoch ms on the station clock (live edge: listeners hear them
+// stream.bufferSeconds later). Lengths are seconds. A value the controller has
+// not measured or stamped is ABSENT, never zero.
+
+// Restated from schemas/settings.ts TRANSITION_EFFECTS (a mirrored module
+// imports nothing but zod). Pinned equal by seam-read.test.ts.
+export const SEAM_EFFECTS = ['sweep', 'washout', 'blend', 'dissolve', 'chop', 'loop'] as const;
+
+const seamEffectSchema = z.enum(SEAM_EFFECTS);
+
+export const seamDropSchema = z.object({
+  effect: seamEffectSchema,
+  reason: z.enum(MIX_DROP_REASONS),
+  /** MIX_DROP_REASON_LABELS[reason]. */
+  label: z.string(),
+  /** The length-cap washout the controller armed itself (washoutAuto). */
+  auto: z.literal(true).optional(),
+});
+
+export const seamInSchema = z.object({
+  /** "Washout + Sweep", "Stem blend", "After jingle"…; null when the
+   *  controller has no label (an unsent pick, or no song before it). */
+  label: z.string().nullable(),
+  source: z.enum(['armed', 'recorded']),
+});
+
+export const seamItemSchema = z.object({
+  id: z.string().nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  bpm: z.number().optional(),
+  musicalKey: z.string().optional(),
+  gainDb: z.number().optional(),
+  /** The playable span, after both cues: the queue's own duration ladder. */
+  durationSec: z.number().optional(),
+  /** Handed over to the mixer. Never "playable": resolution is the probe's. */
+  sent: z.boolean(),
+  /** The six gestures as armed on this track: entry gestures (sweep, blend,
+   *  dissolve, chop) for the seam into it, exit gestures (washout, loop) for
+   *  the seam out of it. Null until sent: before its drain a flag is the
+   *  picker's proposal, which vetoes may strip and drain policy may add to. */
+  armed: z.record(seamEffectSchema, z.boolean()).nullable(),
+  washoutAuto: z.literal(true).optional(),
+  /** The washout's delay tap (mix.washoutDelayFor). */
+  washoutDelaySec: z.number().optional(),
+  /** The chop gate's period (mix.chopPeriodFor). */
+  chopPeriodSec: z.number().optional(),
+  /** One bar of this track's tempo, for its exit loop (mix.loopBarFor). */
+  loopBarSec: z.number().optional(),
+  /** This track's own exit cross; absent means the mixer's crossfade. */
+  crossSec: z.number().optional(),
+  /** Cued out at a show change: its exit is a plain fade, every gesture down. */
+  showFade: z.literal(true).optional(),
+  /** The seam INTO this track is a pre-rendered stem blend. */
+  stemSeam: z.literal(true).optional(),
+  /** A rendered stem clip airs right after this track. */
+  stemBlend: z.literal(true).optional(),
+  /** The DJ's ask on this pick before any strip (plays.transition_ask). */
+  transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
+  /** Who asked. Only the AI DJ's picks carry an ask today. */
+  askedBy: z.literal('dj').optional(),
+  mixDrops: z.array(seamDropSchema),
+  /** A bed was pushed ahead of this track; its link airs over the bed. */
+  bedded: z.literal(true).optional(),
+  bedEntrySec: z.number().optional(),
+  bedDelaySec: z.number().optional(),
+  pauseDelaySec: z.number().optional(),
+  cueInSec: z.number().optional(),
+  cueOutSec: z.number().optional(),
+  /** The seam into this track. */
+  seamIn: seamInSchema,
+});
+
+export const seamMarkersSchema = z.object({
+  /** jingle-playing.json. `placement: 'over'` is an ID over the music, not a
+   *  jingle between two songs. */
+  jingle: z.object({
+    startedAt: z.number(),
+    filename: z.string().optional(),
+    durationSec: z.number().optional(),
+    /** How long it waited behind a jingle fed just before it. */
+    queuedSec: z.number().optional(),
+    placement: z.enum(['between', 'over']),
+  }).optional(),
+  /** bed-playing.json. */
+  bed: z.object({ startedAt: z.number(), filename: z.string().optional() }).optional(),
+  /** voice-playing.json: the latest spoken clip. */
+  voice: z.object({
+    startedAt: z.number(),
+    voiceId: z.string(),
+    channel: z.enum(['say', 'intro']).optional(),
+    filename: z.string().optional(),
+  }).optional(),
+  /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
+  pauseTalk: z.object({
+    startedAt: z.number(),
+    pauseId: z.string().optional(),
+    filename: z.string().optional(),
+  }).optional(),
+});
+
+/**
+ * Fade out now (S7, `POST /dj/fade`): a fade while it runs, as the answer and
+ * the admin seam read carry it. The one definition of the shape: the queue
+ * keeps it (broadcast/fade-policy.ts `FadeState`) and the seam read passes it on.
+ *   * `startedAt`: epoch ms the mixer started the ramp (the live edge);
+ *   * `next`: what follows the fade. `queued` once the held pick is committed
+ *     in the mixer before the fade ends, `fallback` when nothing is queued or
+ *     the commit did not land in time, `pending` while the commit is still
+ *     being waited on (as skip's `pending`/`committed`).
+ */
+export const FADE_NEXT = ['queued', 'fallback', 'pending'] as const;
+export const fadeStateSchema = z.object({
+  trackId: z.string().nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  startedAt: z.number(),
+  durationSec: z.number(),
+  next: z.enum(FADE_NEXT),
+});
+export type FadeState = z.infer<typeof fadeStateSchema>;
+export type FadeNext = (typeof FADE_NEXT)[number];
+
+export const seamReadSchema = z.object({
+  /** When the controller answered. */
+  asOf: z.number(),
+  /** What `upcoming[].airsAt` (and /state's) means: 'fade-start' is the
+   *  instant the item's fade in begins, the same instant later stamped as its
+   *  startedAt, with each seam's overlap already taken off. Absent on a
+   *  station from before that, whose airsAt is the previous item's end. */
+  airsAtIs: z.literal('fade-start').optional(),
+  /** The saved station crossfade, for a seam with no crossSec of its own. The
+   *  mixer reads it at startup, so a change since needs /restart-mixer. */
+  crossfadeSec: z.number().optional(),
+  /** Gestures the operator switched off (transitions.effects). */
+  switchedOff: z.array(seamEffectSchema),
+  current: seamItemSchema.extend({
+    /** Air start, shifted past idle pauses as /state's is. */
+    startedAt: z.number().optional(),
+  }).nullable(),
+  upcoming: z.array(seamItemSchema.extend({
+    /** The forecast fade-start (see airsAtIs), the same clock as /state's. */
+    airsAt: z.number().optional(),
+  })),
+  /** The latest start stamp of each marker, on the mixer's clock. A marker
+   *  file is never deleted, so a stamp can be old: compare it with asOf. */
+  markers: seamMarkersSchema,
+  /** Fade out now (S7): present on a station that has POST /dj/fade, with the
+   *  length a fade would run, so a console can show the control and state it
+   *  before the press. Absent on an older station. */
+  fadeOut: z.object({ durationSec: z.number() }).optional(),
+  /** The fade running now (fadeStateSchema). Absent while nothing fades. */
+  fade: fadeStateSchema.optional(),
+});
+
+export type SeamDrop = z.infer<typeof seamDropSchema>;
+export type SeamItem = z.infer<typeof seamItemSchema>;
+export type SeamMarkers = z.infer<typeof seamMarkersSchema>;
+export type SeamRead = z.infer<typeof seamReadSchema>;

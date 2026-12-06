@@ -309,6 +309,9 @@ function resolveShowShape(show, s, date?: Date, occurrence?: { source: 'schedule
     // A clean show: read off the RESOLVED show by music/explicit-policy.ts, so a
     // missing line here is the #779 no-op again.
     excludeExplicit: show.excludeExplicit === true,
+    // Requests closed while the show is on air: read off the RESOLVED show by
+    // util/requests-open.ts, so a missing line here is the #779 no-op again.
+    closeRequests: show.closeRequests === true,
     // Album kinds left out (Library → Era): read off the RESOLVED show by the
     // same resolveExcludedPlaylistIds, so omitting it here would be the #779
     // no-op on every pick path.
