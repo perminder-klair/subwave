@@ -249,6 +249,7 @@ test('the words, for every press: no person, no token, no skill', () => {
     lines.operatorLineText({ action: 'remove', track: null }),
     lines.operatorLineText({ action: 'clear', removed: 4 }),
     lines.operatorLineText({ action: 'clear', removed: 1 }),
+    lines.operatorLineText({ action: 'fade', track: { title: 'Wild Thoughts', artist: 'DJ Khaled' } }),
     lines.operatorLineText({ action: 'queue', track: { title: 'Lovely Day', artist: 'Bill Withers' } }),
     lines.operatorLineText({ action: 'queue', track: { title: 'Akela', artist: null } }),
     lines.operatorLineText({ action: 'queue', block: { label: 'Blue Lines — Massive Attack', size: 9 } }),
@@ -270,6 +271,7 @@ test('the words, for every press: no person, no token, no skill', () => {
     'Removed from the queue by the operator',
     'Queue cleared by the operator: 4 tracks removed',
     'Queue cleared by the operator: 1 track removed',
+    'Faded out by the operator: "Wild Thoughts" by DJ Khaled',
     'Queued by the operator: "Lovely Day" by Bill Withers',
     'Queued by the operator: "Akela"',
     'Queued by the operator: "Blue Lines — Massive Attack", 9 tracks',
@@ -351,6 +353,7 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/queue/move'", "action: 'move'"],
     ['dj.ts', "router.post('/dj/queue/clear'", "action: 'clear'"],
     ['dj.ts', "router.delete('/dj/queue/:trackId'", "action: 'remove'"],
+    ['dj.ts', "router.post('/dj/fade'", "action: 'fade'"],
     ['dj.ts', "router.post('/dj/queue-track'", "action: 'queue'"],
     ['dj.ts', "'/dj/queue-block'", "action: 'queue'"],
   ];

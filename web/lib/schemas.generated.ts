@@ -346,6 +346,28 @@ export const skipBodySchema = z.preprocess(
 
 export type SkipBody = z.infer<typeof skipBodySchema>;
 
+/**
+ * Fade out now (S7), `POST /dj/fade`: the skip's body, so `expectId` makes it
+ * a targeted fade refused once that track has gone. No length: the station
+ * decides it (broadcast/fade-policy.ts) and the answer reports it.
+ */
+export const fadeBodySchema = skipBodySchema;
+export type FadeBody = SkipBody;
+
+/**
+ * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
+ * four, and
+ *   * `ending`: the track ends on its own sooner than a fade would (it is
+ *     inside the fade plus its own crossfade);
+ *   * `already-fading`: a fade is running;
+ *   * `nothing-on-air`: the station has no track on air it knows of;
+ *   * `blend-queued`: a rendered stem-blend clip waits behind the track, and
+ *     it carries the track's own tail, so a fade would end in it at full level;
+ *   * `mixer-too-old`: the mixer has no `fade_out` (an older broadcast image).
+ */
+export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
+export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
+
 // ─── from controller/src/schemas/file-format.ts ──────────────────────────
 
 // The playing file's own format on the Dash (GET /now-playing/file).
@@ -7000,6 +7022,28 @@ export const seamMarkersSchema = z.object({
   }).optional(),
 });
 
+/**
+ * Fade out now (S7, `POST /dj/fade`): a fade while it runs, as the answer and
+ * the admin seam read carry it. The one definition of the shape: the queue
+ * keeps it (broadcast/fade-policy.ts `FadeState`) and the seam read passes it on.
+ *   * `startedAt`: epoch ms the mixer started the ramp (the live edge);
+ *   * `next`: what follows the fade. `queued` once the held pick is committed
+ *     in the mixer before the fade ends, `fallback` when nothing is queued or
+ *     the commit did not land in time, `pending` while the commit is still
+ *     being waited on (as skip's `pending`/`committed`).
+ */
+export const FADE_NEXT = ['queued', 'fallback', 'pending'] as const;
+export const fadeStateSchema = z.object({
+  trackId: z.string().nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  startedAt: z.number(),
+  durationSec: z.number(),
+  next: z.enum(FADE_NEXT),
+});
+export type FadeState = z.infer<typeof fadeStateSchema>;
+export type FadeNext = (typeof FADE_NEXT)[number];
+
 export const seamReadSchema = z.object({
   /** When the controller answered. */
   asOf: z.number(),
@@ -7024,6 +7068,12 @@ export const seamReadSchema = z.object({
   /** The latest start stamp of each marker, on the mixer's clock. A marker
    *  file is never deleted, so a stamp can be old: compare it with asOf. */
   markers: seamMarkersSchema,
+  /** Fade out now (S7): present on a station that has POST /dj/fade, with the
+   *  length a fade would run, so a console can show the control and state it
+   *  before the press. Absent on an older station. */
+  fadeOut: z.object({ durationSec: z.number() }).optional(),
+  /** The fade running now (fadeStateSchema). Absent while nothing fades. */
+  fade: fadeStateSchema.optional(),
 });
 
 export type SeamDrop = z.infer<typeof seamDropSchema>;

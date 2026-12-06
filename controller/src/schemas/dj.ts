@@ -167,3 +167,25 @@ export const skipBodySchema = z.preprocess(
 );
 
 export type SkipBody = z.infer<typeof skipBodySchema>;
+
+/**
+ * Fade out now (S7), `POST /dj/fade`: the skip's body, so `expectId` makes it
+ * a targeted fade refused once that track has gone. No length: the station
+ * decides it (broadcast/fade-policy.ts) and the answer reports it.
+ */
+export const fadeBodySchema = skipBodySchema;
+export type FadeBody = SkipBody;
+
+/**
+ * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
+ * four, and
+ *   * `ending`: the track ends on its own sooner than a fade would (it is
+ *     inside the fade plus its own crossfade);
+ *   * `already-fading`: a fade is running;
+ *   * `nothing-on-air`: the station has no track on air it knows of;
+ *   * `blend-queued`: a rendered stem-blend clip waits behind the track, and
+ *     it carries the track's own tail, so a fade would end in it at full level;
+ *   * `mixer-too-old`: the mixer has no `fade_out` (an older broadcast image).
+ */
+export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
+export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];

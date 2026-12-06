@@ -291,6 +291,7 @@ test('every on-air write route carries the reset, and no read does', () => {
     'DELETE /dj/queue/block/:blockId',
     'DELETE /schedule/override',
     'DELETE /steer',
+    'POST /dj/fade',
     'POST /dj/mode',
     'POST /dj/queue-block',
     'POST /dj/queue-track',

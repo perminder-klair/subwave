@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
-import { MIX_DROP_REASON_LABELS, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
+import { MIX_DROP_REASON_LABELS, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { nextTransitionLabel } from './queue/pure.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
@@ -35,6 +35,10 @@ export interface SeamReadInput {
   crossfadeSec: number | null;
   enabledEffects: readonly TransitionEffect[];
   markers: SeamMarkers;
+  /** Fade out now (S7): the length a fade would run on this station. */
+  fadeOutSec?: number;
+  /** The fade running now (queue.fadeOnAir), or null. */
+  fade?: FadeState | null;
 }
 
 const num = (v: unknown): number | undefined =>
@@ -110,6 +114,8 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       };
     }),
     markers: input.markers,
+    ...(input.fadeOutSec != null ? { fadeOut: { durationSec: input.fadeOutSec } } : {}),
+    ...(input.fade ? { fade: { ...input.fade } } : {}),
   };
 }
 

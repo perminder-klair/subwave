@@ -177,4 +177,5 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - A scheduled job deletes only files it wrote itself, matched on an anchored name (`backup/pure.ts`).
 - Operator curation outranks listener signal: an operator heart skips the `topLiked` cutoff and survives the trim.
 - **An operator's on-air press writes one booth line** (`broadcast/operator-lines.ts`): `role: 'event'`, `kind: 'operator'`, stamped verbatim so no prompt reads it, in public words with no person, token or skill name (`broadcast.md`).
+- **Fade out now ramps the music bus in the mixer, then the mixer skips** (`fade_out`, `broadcast/fade-policy.ts`): the controller only asks and refuses a fade still running when the track's own crossfade starts (`broadcast.md`).
 - Listeners never get a skip. `POST /dj/skip` is admin-only, and listener remote controls omit it.

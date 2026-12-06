@@ -116,7 +116,8 @@ import {
   SKIP_ORDERED_MARKERS,
   SKIP_POLL_INTERVAL_MS,
 } from './skip-policy.js';
-import type { SkipRefusalReason } from '../schemas/dj.js';
+import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
+import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import * as pickStems from './pick-stems.js';
 import type {
@@ -522,6 +523,8 @@ class Queue {
   // Auto-return (S19): the clock's state. Every rule is auto-return-policy.ts.
   _autoReturn: autoReturn.AutoReturnClock = autoReturn.STOPPED_CLOCK;
   _autoReturnFiring = false;
+  // Fade out now (S7): the fade running, or null (fade-policy.ts FadeState).
+  _fade: fadePolicy.FadeState | null = null;
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
@@ -1904,6 +1907,9 @@ class Queue {
   // pause origin is already stamped (recovered from queue.json across a
   // restart mid-pause), keep it so downtime stays excluded from elapsed time.
   noteIdlePauseStart(nowMs = Date.now()) {
+    // The mixer's idle_on cancels a fade in progress (radio.liq): the frozen
+    // track resumes whole, so the fade is over here too.
+    this._fade = null;
     if (!this.current || this.current.pausedAt) return;
     this.current.pausedAt = new Date(nowMs).toISOString();
     this.persist();
@@ -4268,6 +4274,9 @@ class Queue {
     // airPendingVoice used above, so the two always agree on the incoming item.
     const idx = this.matchUpcomingIndex(np);
 
+    // A new track on air: whatever a fade was ending is over (the mixer's own
+    // on_meta has already cancelled its ramp).
+    this._fade = null;
     if (idx >= 0) {
       // Drop everything ahead of the match too: the queue is strictly FIFO, so
       // `idx > 0` means Liquidsoap already consumed those items — only possible
@@ -6320,7 +6329,75 @@ class Queue {
       crossfadeSec: Number.isFinite(crossfade) && crossfade >= 0 ? crossfade : null,
       enabledEffects: settings.enabledEffects(s),
       markers: readSeamMarkers(),
+      fadeOutSec: fadePolicy.fadeSecFor(s?.crossfadeDuration),
+      fade: this.fadeOnAir(nowMs),
     });
+  }
+
+  // ── Fade out now (S7; rules in fade-policy.ts, the ramp in radio.liq) ──
+
+  // The fade running now, or null. A read only: one past its end (the mixer
+  // skipped, the watcher has seen the next track or will) reads as null and is
+  // replaced by the next press; onTrackStarted and an idle pause clear it.
+  fadeOnAir(nowMs = Date.now()): fadePolicy.FadeState | null {
+    return fadePolicy.fadeRunning(this._fade, nowMs) ? this._fade : null;
+  }
+
+  // End the track on air with a fade. `expectId` makes it targeted, refused
+  // with skip's reasons once that track has gone. The mixer ramps and skips;
+  // meanwhile the held pick is committed, as a skip does (#1300), so what
+  // follows is the queue's next track rather than a fallback fill. The press
+  // never waits for that commit: `next` is `pending` until it settles, then the
+  // fade's own `next` (on the seam read) says what followed.
+  async fadeOutNow(expectId: string | null = null): Promise<
+    | { ok: true; fade: fadePolicy.FadeState; next: fadePolicy.FadeState['next'] }
+    | { ok: false; reason: FadeRefusalReason; onAirId?: string | null }
+  > {
+    if (this.fadeOnAir()) return { ok: false, reason: 'already-fading' };
+    if (expectId) {
+      const refusal = await this.skipTargetRefusal(expectId);
+      if (refusal) return { ok: false, reason: refusal.reason, onAirId: refusal.onAirId };
+    }
+    const cur = this.current;
+    if (!cur?.track) return { ok: false, reason: 'nothing-on-air' };
+    const s = settings.get();
+    const fadeSec = fadePolicy.fadeSecFor(s?.crossfadeDuration);
+    const crossSec = Number(cur.track.crossSec ?? s?.crossfadeDuration) || 0;
+    const refusal = fadePolicy.fadeRefusal({
+      remainingSec: this.remainingSecOnAir(),
+      fadeSec,
+      crossSec,
+      // The on-air item's clip is still ahead while it plays (pendingClipPaths).
+      blendQueued: !!cur.stemBlend?.clipPath,
+    });
+    if (refusal) return { ok: false, reason: refusal };
+    const answer = await liquidsoapControl.fadeOutTrack(fadeSec);
+    if (answer === 'busy') return { ok: false, reason: 'already-fading' };
+    if (answer === 'unsupported') return { ok: false, reason: 'mixer-too-old' };
+    if (answer !== 'ok') throw new Error('the mixer refused the fade');
+    const fade: fadePolicy.FadeState = {
+      trackId: cur.track.id ?? null,
+      title: cur.track.title ?? null,
+      artist: cur.track.artist ?? null,
+      startedAt: Date.now(),
+      durationSec: fadeSec,
+      next: fadePolicy.fadeNextAtPress(this.upcoming.length),
+    };
+    this._fade = fade;
+    this.log('scheduler', `fading out "${cur.track.title}" over ${fadeSec}s (operator)`);
+    const result = { ok: true as const, fade: { ...fade }, next: fade.next };
+    if (fade.next === 'pending') {
+      void this.commitBeforeSkip().then(
+        prep => {
+          fade.next = fadePolicy.fadeNextAfterCommit(prep, Date.now(), fade.startedAt + fade.durationSec * 1000);
+        },
+        (err: Error) => {
+          fade.next = 'fallback';
+          this.log('error', `fade: could not commit the next track: ${err.message}`);
+        },
+      );
+    }
+    return result;
   }
 
   // Now-playing as Liquidsoap last reported it. Served from the watcher's

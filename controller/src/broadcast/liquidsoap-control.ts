@@ -124,6 +124,18 @@ export async function skipTrack() {
   return sendCommand('skip', 2000);
 }
 
+// Fade out now (S7, radio.liq `fade_out`): ramp the music to silence over
+// `seconds`, then the mixer skips the track itself. 'busy' while a fade runs;
+// 'unsupported' from a mixer older than the command, which answers
+// "ERROR: unknown command"; 'error' for anything else it says.
+export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'unsupported' | 'error'> {
+  const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
+  if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
+  if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
+  return 'error';
+}
+
 // What a skip would air next from dj_queue. 'unknown' covers a telnet failure
 // and an older radio.liq without the command, so the commit-then-skip wait
 // degrades to its grace path rather than throwing mid-skip.
