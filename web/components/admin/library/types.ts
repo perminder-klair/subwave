@@ -176,7 +176,7 @@ export interface PlayEntry {
   artist: string | null;
   album: string | null;
   playedAt: string;
-  source: string | null;       // 'ai' | 'request' | 'auto'
+  source: string | null;       // 'ai' | 'request' | 'operator' | 'auto'
   requestedBy: string | null;
   showId: string | null;
   showName: string | null;

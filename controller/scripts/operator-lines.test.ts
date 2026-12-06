@@ -250,6 +250,10 @@ test('the words, for every press: no person, no token, no skill', () => {
     lines.operatorLineText({ action: 'clear', removed: 4 }),
     lines.operatorLineText({ action: 'clear', removed: 1 }),
     lines.operatorLineText({ action: 'fade', track: { title: 'Wild Thoughts', artist: 'DJ Khaled' } }),
+    lines.operatorLineText({ action: 'queue', track: { title: 'Lovely Day', artist: 'Bill Withers' } }),
+    lines.operatorLineText({ action: 'queue', track: { title: 'Akela', artist: null } }),
+    lines.operatorLineText({ action: 'queue', block: { label: 'Blue Lines — Massive Attack', size: 9 } }),
+    lines.operatorLineText({ action: 'queue', block: { label: 'Late Night', size: 1 } }),
   ];
   assert.deepEqual(texts, [
     'Skipped by the operator',
@@ -268,7 +272,29 @@ test('the words, for every press: no person, no token, no skill', () => {
     'Queue cleared by the operator: 4 tracks removed',
     'Queue cleared by the operator: 1 track removed',
     'Faded out by the operator: "Wild Thoughts" by DJ Khaled',
+    'Queued by the operator: "Lovely Day" by Bill Withers',
+    'Queued by the operator: "Akela"',
+    'Queued by the operator: "Blue Lines — Massive Attack", 9 tracks',
+    'Queued by the operator: "Late Night", 1 track',
   ]);
+});
+
+test('queueing a track writes its line, naming no one', async () => {
+  const r = await post('/dj/queue-track', { id: 'ld', title: 'Lovely Day', artist: 'Bill Withers' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const feed = await operatorFeed();
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].text, 'Queued by the operator: "Lovely Day" by Bill Withers');
+  assert.equal(feed[0].meta.action, 'queue');
+  assert.equal(feed[0].meta.title, 'Lovely Day');
+  assert.doesNotMatch(JSON.stringify(feed[0]), /studio/, 'no requester, no person');
+  // Verbatim, so no prompt reads it back.
+  const turn = session.getSession()!.messages.find(m => m.kind === 'operator')!;
+  assert.equal(turn.meta.verbatim, true);
+  // A refused body writes nothing.
+  assert.equal((await post('/dj/queue-track', { title: 'No id' })).status, 400);
+  assert.equal((await operatorFeed()).length, 1);
+  queue.upcoming = [];
 });
 
 test('every segment type has its own label, and the route takes only the list', async () => {
@@ -328,6 +354,8 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/queue/clear'", "action: 'clear'"],
     ['dj.ts', "router.delete('/dj/queue/:trackId'", "action: 'remove'"],
     ['dj.ts', "router.post('/dj/fade'", "action: 'fade'"],
+    ['dj.ts', "router.post('/dj/queue-track'", "action: 'queue'"],
+    ['dj.ts', "'/dj/queue-block'", "action: 'queue'"],
   ];
   for (const [file, route, call] of expect) {
     assert.ok(handler(read(file), route).includes(call), `${route} records ${call}`);

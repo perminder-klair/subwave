@@ -1019,7 +1019,7 @@ const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
   'break-armed': 'a pause-and-talk break is queued ahead of that track, so it cannot move',
   'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
   'out-of-range': 'there is no place there to move it to',
-  'mixer-busy': 'the station was busy handing a track to the mixer, so nothing moved: try again',
+  'mixer-busy': 'the mixer was busy with the queue just then, so nothing moved: try again in a moment',
 };
 
 /** The order as it is now: the revision and the upcoming rows of GET /state. */
@@ -1244,6 +1244,8 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
       // The blocklist is absolute: even manual queueing is refused.
       return res.status(409).json({ error: 'track is on the never-play blocklist — unblock it first (Library → Blocked)' });
     }
+    // Once push() took it: the booth says what the operator queued.
+    if (queuePosition >= 0) recordOperatorPress({ action: 'queue', track: { title: track.title, artist: track.artist || null } });
     res.json({
       ok: true,
       track: { title: track.title, artist: track.artist || null },
@@ -1429,6 +1431,7 @@ router.post(
           if (item.block?.id === blockId) item.block.size = queued;
         }
       }
+      recordOperatorPress({ action: 'queue', block: { label, size: queued } });
 
       // Does the block run past the next show change? WARN ONLY (#1622 FR 4):
       // cutting it would contradict "an explicit operator action always fires",

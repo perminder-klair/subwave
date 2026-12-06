@@ -99,9 +99,18 @@ export interface QueueItem {
   // line, with nothing in the refusal naming the cause.
   //
   // So the origin gets its own field rather than overloading that one, and the
-  // two questions stay separable. Read ONLY by `pendingListenerRequests()`;
-  // nothing on the air path may branch on it, or the exemptions above quietly
-  // acquire a second discriminator that can disagree with the first.
+  // two questions stay separable. It answers "who queued this?" and nothing
+  // else. Its readers:
+  //   - `queue.pendingListenerRequests()`: an operator push is not a listener
+  //     waiting in line;
+  //   - `queue-edit-policy.ts`: an operator row is neither a listener's
+  //     request nor the AI's own pick, so Auto lets it move;
+  //   - `auto-return-policy.ts` `isDjTrack()`: an operator row holds the desk;
+  //   - `play-source-policy.ts` `playSource()`: the play's `source` and the
+  //     playback-failure record's say 'operator'.
+  // None of those is an air-path exemption. Those exemptions read
+  // `requestedBy`, never this field, or they quietly acquire a second
+  // discriminator that can disagree with the first.
   //
   // ABSENT means "not known to be an operator push", which is what an item
   // recovered from a `queue.json` written before this field reads as — i.e.

@@ -41,6 +41,11 @@
 //     names the track it moved or removed, which the public /state queue
 //     already lists, and a clear only its count. Written once the edit landed;
 //     a refused or stale edit writes nothing.
+//   * Queueing (POST /dj/queue-track, POST /dj/queue-block): "Queued by the
+//     operator" with the track, or a block's label and how many tracks of it
+//     queued, which the public /state queue already lists (`block.label`).
+//     Written once push() took it; a track the never-play list refused, or a
+//     block it refused whole, writes nothing.
 //   * No station-mode switch. When and why the mode changed is operator
 //     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
 //     station mode); a public line would publish its change record.
@@ -54,7 +59,7 @@ export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'segment', 'skill', 'takeover-start', 'takeover-end',
-  'play-next', 'move', 'remove', 'clear', 'fade',
+  'play-next', 'move', 'remove', 'clear', 'fade', 'queue',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
@@ -105,7 +110,8 @@ export type OperatorPress =
   | { action: 'move'; direction: 'up' | 'down'; track?: TrackName | null }
   | { action: 'remove'; track?: TrackName | null }
   | { action: 'clear'; removed: number }
-  | { action: 'fade'; track?: TrackName | null };
+  | { action: 'fade'; track?: TrackName | null }
+  | { action: 'queue'; track?: TrackName | null; block?: { label: string; size: number } | null };
 
 type TrackName = { title?: string | null; artist?: string | null };
 
@@ -131,6 +137,11 @@ export function operatorLineText(press: OperatorPress): string {
     case 'remove': return withTrack('Removed from the queue by the operator', press.track);
     case 'fade': return withTrack('Faded out by the operator', press.track);
     case 'clear': return `Queue cleared by the operator: ${press.removed} track${press.removed === 1 ? '' : 's'} removed`;
+    case 'queue': {
+      const block = press.block;
+      if (block?.label?.trim()) return `Queued by the operator: "${block.label.trim()}", ${block.size} track${block.size === 1 ? '' : 's'}`;
+      return withTrack('Queued by the operator', press.track);
+    }
   }
 }
 
@@ -146,9 +157,13 @@ export function recordOperatorPress(press: OperatorPress, { airedAt }: { airedAt
     // mixer acts at the live edge.
     const at = press.action === 'skip' || press.action === 'fade' ? Date.now() : airedAt;
     if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
-    if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove') {
+    if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove' || press.action === 'queue') {
       if (press.track?.title) meta.title = press.track.title;
       if (press.track?.artist) meta.artist = press.track.artist;
+    }
+    if (press.action === 'queue' && press.block) {
+      meta.label = press.block.label;
+      meta.tracks = press.block.size;
     }
     session.appendTurn({ role: 'event', kind: OPERATOR_TURN_KIND, text: operatorLineText(press), meta });
   } catch (err) {
