@@ -84,12 +84,29 @@ async function onAir(show: Record<string, unknown>) {
   } as never);
 }
 
+// Each ask comes from its own address, so the per-IP cooldown between two
+// accepted requests never stands in for the answer under test.
+let askFrom = 0;
 const ask = (text = 'something by The Fixture Band') => realFetch(`${base}/request`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json' },
+  headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${++askFrom}` },
   body: JSON.stringify({ text, name: 'Robin' }),
 });
 const state = async () => (await (await realFetch(`${base}/state`)).json()) as Record<string, any>;
+
+// Let an accepted request's background resolution settle before the next test
+// moves settings.
+async function settled(requestId: string) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const r = await (await realFetch(`${base}/request/${requestId}`)).json() as { status: string };
+    if (r.status !== 'pending') return;
+    if (Date.now() > deadline) throw new Error('request never settled');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+const REQUESTS_OPEN = { enabled: true, maxPending: 20, onePendingPerIp: false, globalHourlyCap: 10000 };
 
 beforeEach(async () => {
   queue.senderBusy = true;
@@ -101,7 +118,7 @@ beforeEach(async () => {
       provider: 'openai-compatible', model: 'fixture-model', compatibleMode: 'local',
       baseUrl: 'http://127.0.0.1:9/v1', fallback: { enabled: false }, requestMatching: 'direct',
     },
-    requests: { enabled: true, maxPending: 20, onePendingPerIp: false, globalHourlyCap: 10000 },
+    requests: REQUESTS_OPEN,
     scheduleOverride: null,
   } as never);
 });
@@ -123,6 +140,12 @@ test('policy: a closing show names itself, and an unnamed one still reads', () =
   );
   assert.equal(showClosedMessage({ name: '   ' }), 'Requests are closed during this show. They reopen when it ends.');
   assert.equal(showClosedMessage({}), 'Requests are closed during this show. They reopen when it ends.');
+  // One line of plain text a client shows as it is: a line break or tab in the
+  // operator's show name folds to a space.
+  assert.equal(
+    showClosedMessage({ name: 'Album\n\tNight' }),
+    'Requests are closed during Album Night. They reopen when the show ends.',
+  );
 });
 
 test('policy: the station switch comes first and keeps its own line', () => {
@@ -208,6 +231,66 @@ test('GET /state publishes the same decision, and nothing else of the show', asy
   assert.deepEqual((await state()).requests, { open: true });
 });
 
+// A player (the web skins, the desktop app's "line closed" slip) shows /state's
+// answer before anyone types, so both routes must give one answer at any
+// moment, line included. The zero-listener pause is the one deliberate
+// difference and is out of /state on purpose (util/requests-open.ts).
+test('GET /state and POST /request agree, line included, in every state', async (t) => {
+  stubNetwork(t);
+  const cases: Array<[string, () => Promise<void>]> = [
+    ['station off', async () => { await onAir({ closeRequests: true }); await settings.update({ requests: { enabled: false } } as never); }],
+    ['closing show', async () => { await onAir({ closeRequests: true }); }],
+    ['open show', async () => { await onAir({ closeRequests: false }); }],
+    ['no show', async () => { await settings.update({ scheduleOverride: null } as never); }],
+  ];
+  for (const [label, arrange] of cases) {
+    await settings.update({ requests: REQUESTS_OPEN } as never);
+    await arrange();
+    const published = (await state()).requests;
+    const res = await ask();
+    if (published.open === false) {
+      assert.equal(res.status, 503, label);
+      assert.deepEqual(await res.json(), { success: false, message: published.message }, label);
+    } else {
+      assert.deepEqual(published, { open: true }, label);
+      assert.equal(res.status, 202, `${label}: ${await res.clone().text()}`);
+      await settled(((await res.json()) as { requestId: string }).requestId);
+    }
+  }
+});
+
+// No restart, no settings write: a closing show on the weekly grid closes the
+// line when its hour starts and opens it again when its hour ends, on the next
+// read. Only Date is mocked, so the server's own timers still run.
+test('a scheduled closing show closes requests at its hour and reopens them after, on the next read', async (t) => {
+  const { zonedParts } = await import('../src/time.js');
+  const HOUR = 3_600_000;
+  const inShow = Date.UTC(2026, 0, 3, 19, 30); // a January Saturday: no DST edge an hour either side
+  const p = zonedParts(new Date(inShow));
+  const schedule: (string | null)[][] = Array.from({ length: 7 }, () => Array(24).fill(null));
+  schedule[p.dow][p.hour] = 's_live';
+  await settings.update({
+    shows: [{ id: 's_live', name: 'Harbour Session', personaId: host(), closeRequests: true }],
+    schedule,
+    scheduleOverride: null,
+  } as never);
+
+  const closed = { open: false, reason: 'show', message: 'Requests are closed during Harbour Session. They reopen when the show ends.' };
+  t.mock.timers.enable({ apis: ['Date'], now: inShow - HOUR });
+  assert.deepEqual((await state()).requests, { open: true }, 'the hour before the show');
+
+  t.mock.timers.setTime(inShow);
+  assert.deepEqual((await state()).requests, closed, 'the show has started');
+  const res = await ask();
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { success: false, message: closed.message });
+
+  t.mock.timers.setTime(inShow + HOUR);
+  assert.deepEqual((await state()).requests, { open: true }, 'the show has ended');
+  t.mock.timers.reset();
+  await settings.update({ schedule: {} } as never);
+});
+
 test('station switch off: the old 503 and line, on POST and in /state, whatever the show', async () => {
   await onAir({ closeRequests: true });
   await settings.update({ requests: { enabled: false } } as never);
@@ -224,14 +307,7 @@ test('a show without the switch takes requests as before', async (t) => {
   const res = await ask();
   assert.equal(res.status, 202, await res.clone().text());
   const { requestId } = await res.json() as { requestId: string };
-  // Let the background resolution settle before the next test moves settings.
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    const r = await (await realFetch(`${base}/request/${requestId}`)).json() as { status: string };
-    if (r.status !== 'pending') break;
-    if (Date.now() > deadline) throw new Error('request never settled');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await settled(requestId);
 });
 
 test('an operator push on a closing show still queues', async (t) => {

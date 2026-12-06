@@ -35,9 +35,11 @@ export function showClosesRequests(show: ShowLike): boolean {
   return show?.closeRequests === true;
 }
 
-/** The listener's line for a show that closes requests. */
+/** The listener's line for a show that closes requests: one line of plain
+ *  text a client shows as it is. The show name is the operator's own text, so
+ *  its inner whitespace (a pasted line break or tab) folds to single spaces. */
 export function showClosedMessage(show: ShowLike): string {
-  const name = typeof show?.name === 'string' ? show.name.trim() : '';
+  const name = typeof show?.name === 'string' ? show.name.replace(/\s+/g, ' ').trim() : '';
   return name
     ? `Requests are closed during ${name}. They reopen when the show ends.`
     : 'Requests are closed during this show. They reopen when it ends.';
