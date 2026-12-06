@@ -52,8 +52,12 @@ export const router = express.Router();
 // Explicit whole-recording preparation. Uses the installed analyzer and a
 // single in-flight grid request, independent of the normal tagging pass.
 router.post('/library/track/:id/beat-grid', requireAdmin, async (req, res) => {
+  const device = req.query.device ?? 'auto';
+  if (device !== 'auto' && device !== 'cpu' && device !== 'gpu') {
+    return res.status(400).json({ error: 'device must be auto, cpu or gpu' });
+  }
   try {
-    const result = await prepareWholeBeatGrid(String(req.params.id));
+    const result = await prepareWholeBeatGrid(String(req.params.id), device);
     const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
     return res.status(status[result.outcome]).json(result);
   } catch {

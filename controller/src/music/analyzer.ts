@@ -310,6 +310,8 @@ interface WorkerMessage {
   facets?: Record<string, WorkerFacetAnswer>;
   whole_beat_grid?: unknown;
   beat_grid_source?: unknown;
+  beat_grid_device?: 'cpu' | 'gpu';
+  beat_grid_fallback_reason?: string | null;
   source?: Record<string, unknown>;
   // Capabilities advertised at ready but lost when the model was asked to load.
   // Rides on EVERY message: the failure it exists for answers ok=true with the
@@ -1439,14 +1441,18 @@ async function facetRequest(body: Record<string, unknown>, deadlineMs?: number):
   return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
 }
 
+export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
+
 export async function requestWholeBeatGrid(
   songId: string,
   facet: 'beat_grid' | 'beat_grid_source',
   cachedSource?: BeatGridSource,
+  device: BeatGridDevice = 'cpu',
 ): Promise<WorkerFacetAnswer | undefined> {
   if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
   const result = await rawFacetRequest({
     url: subsonic.getRawStreamUrl(songId), facets: [facet],
+    ...(facet === 'beat_grid' ? { beat_grid_device: device } : {}),
     ...(cachedSource ? { beat_grid_source: cachedSource } : {}),
   });
   return result.facets?.[facet];

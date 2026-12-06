@@ -1987,6 +1987,8 @@ def get_vocal_detector(force=False):
 # analysis, and stamping _heavy_last_used would keep CLAP/Demucs resident on
 # any station with steady analysis traffic, the exact #1204 failure.
 _downbeat_tracker = None
+_downbeat_gpu_tracker = None
+_downbeat_gpu_last_used = 0
 _downbeat_failed = False
 _downbeat_infer_logged = False
 _downbeat_last_used = time.time()
@@ -2023,10 +2025,7 @@ def get_downbeat_tracker():
 
 
 def _downbeat_idle_seconds():
-    """The tracker is CPU-only (onnxruntime's CPU provider), so it takes the
-    CPU window. Deliberately not _idle_unload_seconds(): that resolves the
-    torch device, and importing torch to time out a torch-free model would add
-    hundreds of MB to a worker that otherwise never loads it."""
+    """The CPU tracker keeps its own idle window without resolving torch."""
     if _IDLE_UNLOAD_ENV:
         try:
             return float(_IDLE_UNLOAD_ENV)
@@ -2054,11 +2053,13 @@ def _release_downbeat_tracker(idle_s):
 
 
 def _downbeat_release_loop(idle_s):
+    global _downbeat_gpu_tracker
+    gpu_idle_s = idle_s if _IDLE_UNLOAD_ENV else IDLE_UNLOAD_CUDA_S
     while True:
         time.sleep(30)
-        if _downbeat_tracker is None or time.time() - _downbeat_last_used < idle_s:
-            continue
         with _model_lock:
+            if time.time() - _downbeat_gpu_last_used >= gpu_idle_s:
+                _downbeat_gpu_tracker = None
             if time.time() - _downbeat_last_used >= idle_s:
                 _release_downbeat_tracker(idle_s)
 
@@ -4532,12 +4533,39 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     return {name: out[name] for name in FACET_NAMES if name in out}
 
 
+def track_whole_grid(cpu_tracker, audio, librosa, device):
+    """Use a separate CUDA session so CPU picks never inherit its provider."""
+    global _downbeat_gpu_tracker, _downbeat_gpu_last_used
+    fallback_reason = None
+    if device == "gpu" or (device == "auto" and os.environ.get("ANALYZE_DEVICE", "").strip().lower() != "cpu"):
+        try:
+            gpu_tracker = _downbeat_gpu_tracker
+            if gpu_tracker is None:
+                gpu_tracker = DownbeatTracker(BEAT_THIS_MODEL, DOWNBEAT_THREADS, device="gpu")
+                gpu_tracker.load()
+                if gpu_tracker.model_sha256 != cpu_tracker.model_sha256:
+                    raise RuntimeError("Beat This model changed while loading CUDA")
+                _downbeat_gpu_tracker = gpu_tracker
+            beats, downbeats = gpu_tracker.track(audio, BT_SR, librosa)
+            _downbeat_gpu_last_used = time.time()
+            return beats, downbeats, "gpu", None
+        except Exception as exc:  # noqa: BLE001 — explicitly report CPU fallback
+            _downbeat_gpu_tracker = None
+            fallback_reason = str(exc)[:400] or type(exc).__name__
+    beats, downbeats = cpu_tracker.track(audio, BT_SR, librosa)
+    return beats, downbeats, "cpu", fallback_reason
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     if DOWNBEATS != "beat-this":
         return _unavailable("Beat This is off")
+    device = req.get("beat_grid_device", "cpu")
+    if device not in ("auto", "cpu", "gpu"):
+        return _failed("beat_grid_device must be auto, cpu or gpu")
     owned = False
     path = None
+    started = time.monotonic()
     try:
         if req.get("path") and req.get("complete") is True:
             path = req["path"]
@@ -4557,6 +4585,7 @@ def whole_beat_grid_facet(librosa, req, name):
             return _unavailable("Beat This small0 model unavailable")
         import numpy as np
 
+        decode_started = time.monotonic()
         pcm = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
              "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"],
@@ -4569,14 +4598,20 @@ def whole_beat_grid_facet(librosa, req, name):
             return _failed("no decodable audio")
         if decoded_short_of(probe_audio_format(path).duration_ms, duration_ms):
             return _failed("the recording decoded short of its header duration")
-        beats, downbeats = tracker.track(audio, BT_SR, librosa)
+        grid_started = time.monotonic()
+        beats, downbeats, measured_device, fallback_reason = track_whole_grid(tracker, audio, librosa, device)
+        grid_finished = time.monotonic()
         # The tracker allows one frame of endpoint rounding. Store only
         # markers within the measured portion of the decoded recording.
         beats_ms = [round(float(t) * 1000) for t in beats if t <= duration_s]
         downbeats_ms = [round(float(t) * 1000) for t in downbeats if t <= duration_s]
         if not owned and source != source_fingerprint(path, True):
             return _failed("recording changed during measurement")
-        return _ok({"whole_beat_grid": {
+        return _ok({"beat_grid_device": measured_device, "beat_grid_fallback_reason": fallback_reason,
+                    "beat_grid_timings": {"decodeMs": round((grid_started - decode_started) * 1000),
+                                          "gridMs": round((grid_finished - grid_started) * 1000),
+                                          "totalMs": round((time.monotonic() - started) * 1000)},
+                    "whole_beat_grid": {
             "status": "ready" if len(beats_ms) >= 4 and len(downbeats_ms) >= 2 else "sparse",
             "version": 1, "backend": "beat-this-onnx", "model": "small0", "modelSha256": SMALL0_SHA256,
             "preprocessingVersion": PREPROCESSING_VERSION,

@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { logEvent } from '../observability/events.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { envStr } from '../util/env.js';
-import { requestWholeBeatGrid } from './analyzer.js';
+import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { getDb, getDbNonce, requireDb } from './library-db.js';
 
 type Preparation =
-  | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid }
+  | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
   | { outcome: 'missing' | 'unavailable' | 'conflict' | 'failed'; reason: string };
 
 interface TrackSnapshot {
@@ -91,7 +91,7 @@ export async function prepareQueuedWholeBeatGrid(
     logEvent('beatGrid.backgroundStarted', { trackId, startedAt });
     let result: Preparation;
     try {
-      result = await prepareWholeBeatGrid(trackId);
+      result = await prepareWholeBeatGrid(trackId, 'cpu');
     } catch {
       result = { outcome: 'failed', reason: 'Background beat-grid preparation request failed.' };
     }
@@ -99,6 +99,8 @@ export async function prepareQueuedWholeBeatGrid(
       trackId, startedAt, elapsedMs: Math.round(performance.now() - started),
       outcome: result.outcome,
       gridStatus: 'grid' in result ? result.grid.status : null,
+      device: 'device' in result ? result.device : null,
+      fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
       reason: 'reason' in result ? result.reason : null,
     });
     if (result.outcome !== 'measured' && result.outcome !== 'reused') {
@@ -112,7 +114,7 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
-export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation> {
+export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto'): Promise<Preparation> {
   if (!wholeBeatGridEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
@@ -125,7 +127,7 @@ export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation
 
   preparing = true;
   try {
-    const answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source);
+    const answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source, device);
     if (answer?.status === 'unavailable') {
       return { outcome: 'unavailable', reason: answer.reason ?? 'Beat This is unavailable on the analyzer.' };
     }
@@ -157,7 +159,13 @@ export async function prepareWholeBeatGrid(trackId: string): Promise<Preparation
         .run(trackId, revision, gridJson);
       return true;
     }).immediate();
-    return savedGrid ? { outcome: 'measured', grid } : sourceChanged;
+    const measuredDevice = answer.data?.beat_grid_device;
+    const fallbackReason = answer.data?.beat_grid_fallback_reason;
+    return savedGrid ? {
+      outcome: 'measured', grid,
+      ...(measuredDevice === 'cpu' || measuredDevice === 'gpu' ? { device: measuredDevice } : {}),
+      ...(typeof fallbackReason === 'string' && fallbackReason ? { fallbackReason } : {}),
+    } : sourceChanged;
   } finally {
     preparing = false;
   }

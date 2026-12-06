@@ -64,8 +64,17 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
     fi && \
     python3 -m venv /opt/analyzer/venv && \
     /opt/analyzer/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/analyzer/venv/bin/pip install --no-cache-dir librosa==0.11.0 soundfile==0.14.0 pyloudnorm==0.2.0 onnxruntime==1.27.0 && \
-    /opt/analyzer/venv/bin/python -c "import onnxruntime" && \
+    /opt/analyzer/venv/bin/pip install --no-cache-dir librosa==0.11.0 soundfile==0.14.0 pyloudnorm==0.2.0 && \
+    if [ "$WITH_CUDA" = "1" ] && [ "$TORCH_CUDA" = "cu128" ]; then \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir flatbuffers packaging protobuf && \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir --no-deps \
+        --index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/ \
+        onnxruntime-gpu==1.27.0; \
+    elif [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir onnxruntime-gpu==1.20.2; \
+    else \
+      /opt/analyzer/venv/bin/pip install --no-cache-dir onnxruntime==1.27.0; \
+    fi && \
     if [ "$WITH_CLAP" = "1" ]; then \
       /opt/analyzer/venv/bin/pip install --no-cache-dir \
         --index-url "$TORCH_INDEX" \
@@ -82,6 +91,11 @@ RUN TORCH_INDEX="https://download.pytorch.org/whl/cpu" && \
         --extra-index-url https://pypi.org/simple \
         torch==$TORCH_VER torchaudio==$TORCH_VER demucs==4.0.1 && \
       /opt/analyzer/venv/bin/python -c "import torch, torchaudio, demucs" ; \
+    fi && \
+    if [ "$WITH_CUDA" = "1" ]; then \
+      /opt/analyzer/venv/bin/python -c "import torch; torch.cuda.is_available(); import onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()"; \
+    else \
+      /opt/analyzer/venv/bin/python -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"; \
     fi && \
     find /opt/analyzer/venv -depth -type d -name __pycache__ -exec rm -rf {} +
 

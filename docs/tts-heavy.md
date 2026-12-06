@@ -646,6 +646,11 @@ reads the complete recording and saves beats and downbeats in the library DB.
 The response says whether it measured a new grid or reused one for the same
 recording. Turning the setting off keeps the saved grids for re-use.
 
+On-demand preparation uses CUDA when the CUDA analyzer can run it. The API
+accepts `?device=auto`, `?device=cpu`, or `?device=gpu`. New measurements report
+the device used and the reason for any CPU fallback. Background preparation
+uses CPU on either image.
+
 In DJ mode with pair-aware transitions enabled, a saved grid can start a
 plain crossfade on a nearby outgoing downbeat. It can also capture a measured
 bar for an exit loop, align the chop gate, or time the washout echo to the

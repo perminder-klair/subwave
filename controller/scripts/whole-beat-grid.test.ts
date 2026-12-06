@@ -26,6 +26,7 @@ let sparse = false;
 let missingModel = false;
 let measured = 0;
 let facetRequests = 0;
+let lastGridDevice: string | undefined;
 let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -36,6 +37,7 @@ const sidecar = createServer(async (req, res) => {
   const payload = JSON.parse(Buffer.concat(chunks).toString());
   facetRequests++;
   const facet = payload.facets[0];
+  if (facet === 'beat_grid') lastGridDevice = payload.beat_grid_device;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
     return answer({ beat_grid_source: current });
@@ -76,8 +78,9 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(facetRequests, 0);
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
 
-  const first = await prepareWholeBeatGrid(legacy);
+  const first = await prepareWholeBeatGrid(legacy, 'gpu');
   assert.equal(first.outcome, 'measured');
+  assert.equal(lastGridDevice, 'gpu');
   delete process.env.ANALYZE_DOWNBEATS;
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   db.close();
@@ -238,6 +241,7 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     const pending = queue.maybePrepareQueuedBeatGrid();
     try {
       await Promise.race([started, pending.then(() => assert.fail('Grid job ended before inference'))]);
+      assert.equal(lastGridDevice, 'cpu');
       await queue.maybePrepareQueuedBeatGrid();
       assert.equal((await prepareWholeBeatGrid(id)).outcome, 'conflict');
       assert.equal(measured, before + 1);

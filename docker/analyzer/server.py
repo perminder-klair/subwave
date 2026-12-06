@@ -23,7 +23,7 @@ import math
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -810,6 +810,7 @@ class AnalyzeRequest(BaseModel):
     # Beat-grid requests can reuse a current result when its complete source
     # fingerprint matches the bytes fetched for this track.
     beat_grid_source: dict[str, Any] | None = None
+    beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     # Facet requests only: a tail measured without the vocal/stems facets also
     # carries the outro's vocal ranges (Demucs on the tail window only).
     tail_vocals: bool = False
@@ -878,6 +879,8 @@ async def analyze(req: AnalyzeRequest):
         payload["facets"] = facets
         if facets == ["beat_grid"] and req.beat_grid_source is not None:
             payload["beat_grid_source"] = req.beat_grid_source
+        if facets == ["beat_grid"] and req.beat_grid_device is not None:
+            payload["beat_grid_device"] = req.beat_grid_device
         if req.tail_vocals:
             payload["tail_vocals"] = True
         if req.stream_url and "url" not in payload:

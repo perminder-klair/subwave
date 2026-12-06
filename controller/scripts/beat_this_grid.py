@@ -103,15 +103,25 @@ def bt_beats_downbeats(beat_logits, down_logits):
 
 
 class DownbeatTracker:
-    def __init__(self, model_path, threads):
+    def __init__(self, model_path, threads, device="cpu"):
         self.model_path = model_path
         self.threads = threads
         self.session = None
         self.input_name = None
         self._fb = None
         self.model_sha256 = None
+        self.device = device
 
     def load(self):
+        # CUDA wheels link against PyTorch's bundled libraries at import time.
+        from importlib import metadata
+        try:
+            metadata.version("onnxruntime-gpu")
+        except metadata.PackageNotFoundError:
+            pass
+        else:
+            import torch
+            torch.cuda.is_available()
         import onnxruntime as ort
 
         if not os.path.isfile(self.model_path):
@@ -121,9 +131,18 @@ class DownbeatTracker:
         so = ort.SessionOptions()
         so.intra_op_num_threads = self.threads
         so.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(
-            self.model_path, so, providers=["CPUExecutionProvider"]
-        )
+        providers = ["CPUExecutionProvider"]
+        if self.device == "gpu":
+            if "CUDAExecutionProvider" not in ort.get_available_providers():
+                raise RuntimeError("CUDAExecutionProvider is unavailable")
+            preload = getattr(ort, "preload_dlls", None)
+            if callable(preload):
+                preload()
+            providers.insert(0, "CUDAExecutionProvider")
+        self.session = ort.InferenceSession(self.model_path, so, providers=providers)
+        if self.device == "gpu" and "CUDAExecutionProvider" not in self.session.get_providers():
+            raise RuntimeError("CUDAExecutionProvider could not initialize")
+        self.session.disable_fallback()
         self.input_name = self.session.get_inputs()[0].name
 
     def logmel(self, y, librosa):
