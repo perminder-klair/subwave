@@ -668,6 +668,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
     measured_at TEXT
   )`);
   ensureWholeTrackBeatGridColumns(d);
+  deleteOrphanWholeBeatGridsOnce(d);
   return effectiveDim;
 }
 
@@ -686,6 +687,19 @@ function ensureWholeTrackBeatGridColumns(d: Database.Database): void {
     encoding_version = 0
     WHERE grid_blob IS NULL AND status IS NULL AND json_valid(grid_json)`);
   d.exec('CREATE INDEX IF NOT EXISTS idx_whole_track_beat_grids_status ON whole_track_beat_grids(status, source_bytes)');
+}
+
+function deleteOrphanWholeBeatGridsOnce(d: Database.Database): void {
+  // Old prune/adoption paths could leave grid rows because foreign_keys is off.
+  const version = () => (d.pragma('user_version', { simple: true }) as number) || 0;
+  if (version() >= 38) return;
+  d.transaction(() => {
+    if (version() >= 38) return;
+    const removed = d.prepare(`DELETE FROM whole_track_beat_grids
+      WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = whole_track_beat_grids.track_id)`).run().changes;
+    d.pragma('user_version = 38');
+    if (removed) console.log(`[library-db] removed ${removed} orphan whole-track beat grid row(s)`);
+  }).immediate();
 }
 
 // Drop the album-tag original years that only echo the release year (#1418).
