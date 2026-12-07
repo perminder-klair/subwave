@@ -26,7 +26,9 @@ import {
 } from './analyze-capability.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { sweepKeepLastFromDisk } from '../broadcast/pick-stems.js';
-import { planAcoustics, type AcousticsPlan, type WorkRequest } from './acoustics-plan.js';
+import {
+  planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type WorkRequest,
+} from './acoustics-plan.js';
 import { servedFilter } from './held-rows.js';
 
 // Status events for the panel, mirrored to the `[analyze] …` console line.
@@ -180,6 +182,8 @@ export interface AnalyzeStats {
   // The opt-in whole-file backfill that followed the pass (absent when it
   // did not run).
   wholeFile?: { analyzed: number; failed: number; scope: number };
+  // The automatic tail retake that followed (absent when it planned nothing).
+  tailRetake?: { analyzed: number; failed: number; scope: number };
 }
 
 // Provenance label stamped into audio_embedding_meta; the worker owns the model.
@@ -259,6 +263,54 @@ export function wholeFileSkipNotice(capability: boolean | null): string {
       '(rebuild the analyzer), or one whose workers were still starting; skipped this run, asked again next run';
 }
 
+// The automatic tail retake (#2482): `tail` ('needs') over every track whose
+// stored edges can place the window (acoustics-plan placeableTailIds), the same
+// planning `--facets tail` does. A tail read before its edges existed, or from
+// a capped download, is stored one version below and was left for the command
+// line; the Library promised the next run would take it. null when there is
+// nothing to take or no analyzer that can: it needs the facet protocol (an
+// older one would run a full analysis per track) and one that knows placed
+// tails, which reports the tail curve either way (an analyzer that predates
+// placement would answer from the file's end again, and the tail would stay
+// due every run). A placed tail held only for its curve is planned on a
+// positive curve answer alone (`no-curve`), as on the command line.
+export async function tailRetakePlan(limit?: number): Promise<AcousticsPlan | null> {
+  const state = db.loadFacetState(TAIL_RETAKE_FACETS);
+  const ids = placeableTailIds(db.allTrackIdsOrdered(), state);
+  if (ids.length === 0) return null;
+  const plan = (tailLoudnessCurve: boolean | null) => planAcoustics({
+    ids,
+    facets: ['tail'],
+    where: { kind: 'needs' },
+    state,
+    capabilities: { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve },
+    limit,
+  });
+  // Asked first with the curve answer already known, else as if the analyzer
+  // could add it, so a library with nothing due never wakes the local worker
+  // to find out.
+  if (plan(analyzer.tailLoudnessCurveAvailable() ?? true).items.length === 0) return null;
+  if (!(await analyzer.isAvailable().catch(() => false))) return null;
+  if ((await analyzer.facetsAvailable().catch(() => null)) !== true) return null;
+  const curve = analyzer.tailLoudnessCurveAvailable();
+  if (curve == null) return null;
+  const real = plan(curve);
+  return real.items.length ? real : null;
+}
+
+async function runTailRetake(limit: number | undefined): Promise<AnalyzeStats['tailRetake'] | null> {
+  try {
+    const plan = await tailRetakePlan(limit);
+    if (!plan) return null;
+    logEvent('info', `Tail re-measure now the edges can place it: ${plan.items.length.toLocaleString('en-GB')} tracks`);
+    const res = await runAnalysisPassOnce({ plan });
+    return { analyzed: res.analyzed, failed: res.failed, scope: res.scope };
+  } catch (err) {
+    logEvent('warning', `Tail re-measure failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
 // A tail measurement is stored (outro or trailing silence), whichever window
 // it came from.
 function hasMeasuredTail(t: { outro?: unknown; tailSilenceMs?: number | null } | null): boolean {
@@ -272,11 +324,11 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   // places each track's tail window from its stored edges
   // (analyzer.tailWindowFor), so the tracks it is about to analyse get theirs
   // FIRST: measured after it, a new track's edges arrive too late, its tail is
-  // read off the end of the file, stored one version below, and nothing in the
-  // run goes back to it. Only those tracks go first: the rest of the backfill
-  // (library-wide when the lane is first switched on, or after a loudness
-  // version bump) still runs after the regular pass, so it never holds a new
-  // track's bpm/key back for hours. A failing slice costs its own figures,
+  // read off the end of the file and stored one version below, for the tail
+  // retake at the end of the run to read a second time. Only those tracks go
+  // first: the rest of the backfill (library-wide when the lane is first
+  // switched on, or after a loudness version bump) still runs after the
+  // regular pass, so it never holds a new track's bpm/key back for hours. A failing slice costs its own figures,
   // never the regular pass.
   const lead = await runWholeFileBackfill({
     limit: opts.limit, ids: db.needsAnalysisIds(opts.limit), label: 'for the tracks about to be analysed', noticeSkip: false,
@@ -287,13 +339,20 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   const rest = stats.available
     ? await runWholeFileBackfill({ limit: opts.limit, ids: undefined, label: '', noticeSkip: true })
     : null;
-  if (!lead && !rest) return stats;
-  const wholeFile = {
-    analyzed: (lead?.analyzed ?? 0) + (rest?.analyzed ?? 0),
-    failed: (lead?.failed ?? 0) + (rest?.failed ?? 0),
-    scope: (lead?.scope ?? 0) + (rest?.scope ?? 0),
-  };
-  return { ...stats, wholeFile };
+  // Last, so it sees the edges both slices just measured. Not gated on the
+  // whole-file switch: it reads only edges already stored, whichever run
+  // measured them (#2482).
+  const tailRetake = stats.available ? await runTailRetake(opts.limit) : null;
+  const out: AnalyzeStats = { ...stats };
+  if (lead || rest) {
+    out.wholeFile = {
+      analyzed: (lead?.analyzed ?? 0) + (rest?.analyzed ?? 0),
+      failed: (lead?.failed ?? 0) + (rest?.failed ?? 0),
+      scope: (lead?.scope ?? 0) + (rest?.scope ?? 0),
+    };
+  }
+  if (tailRetake) out.tailRetake = tailRetake;
+  return out;
 }
 
 // One slice of the whole-file backfill. `ids` limits it to those tracks

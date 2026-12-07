@@ -144,8 +144,10 @@ test('the needs-you sum adds analysis failures, settled unmeasurable facets (not
   // A settled "no source knows the year" is no file problem; a lookup that errored is counted on its own.
   ins.run('y', 'year', 'unmeasurable', db.FACET_VERSIONS.year);
   ins.run('x', 'year', 'failed', db.FACET_VERSIONS.year);
-  // A tail read before its edges existed: stored one version below, due again.
+  // A tail read before its edges existed: stored one version below, due again,
+  // and the edges now measured, so the next run's tail retake takes it.
   ins.run('z', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
+  ins.run('z', 'edges', 'ok', db.FACET_VERSIONS.edges);
   const a = ov.computeOverview(NOW).attention;
   assert.equal(a.analysisFailed, 1);
   assert.equal(a.unmeasurable, 1, 'one track, however many facets; a year not found is the Era tab\'s');
@@ -162,7 +164,8 @@ test('the needs-you sum adds analysis failures, settled unmeasurable facets (not
   const lines = ov.exportAttentionCsv(d()).trimEnd().split('\r\n');
   assert.equal(lines[0].split(',')[0], 'issue');
   const body = lines.slice(1);
-  assert.equal(body.length, a.unmeasurable + a.remeasure + a.yearFailed + a.analysisFailed + a.damaged);
+  assert.equal(a.remeasureManual, 0);
+  assert.equal(body.length, a.unmeasurable + a.remeasure + a.remeasureManual + a.yearFailed + a.analysisFailed + a.damaged);
   assert.deepEqual(body.map(l => l.split(',')[0]), ['analysis-gave-up', 'damaged-decode', 'damaged-decode', 're-measure', 'unreadable', 'year-lookup-failed']);
   assert.match(body.find(l => l.includes(',wrecked,'))!, /true peak \+87\.7 dBTP, loudness 10\.0 LUFS \(loudness wrong: airs too quiet\)/);
   assert.match(body.find(l => l.includes(',clicks,'))!, /\(loudness OK; may click on air\)/);
@@ -181,8 +184,61 @@ test('only re-measures due is all clear: the tile is not raised for what a run t
   d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES ('z', 'tail', 'unmeasurable', ?, 1, '2026-10-27')`)
     .run(db.FACET_VERSIONS.tail - 1);
   const a = ov.computeOverview(NOW).attention;
-  assert.equal(a.remeasure, 1);
+  assert.equal(a.remeasure + a.remeasureManual, 1);
   assert.equal(a.total, 0);
+});
+
+test('"to re-measure" is what the next run takes by itself; the rest waits for the operator, and neither is summed (#2482)', () => {
+  const lane = config.analyzer as { wholeFile: boolean };
+  const was = lane.wholeFile;
+  for (const id of ['placed', 'bare', 'spent', 'stale']) track(id);
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES (?, ?, ?, ?, ?, '2026-10-27')`);
+  // Due tails: one the stored edges can place, one with no edges at all.
+  ins.run('placed', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, 0);
+  ins.run('placed', 'edges', 'ok', db.FACET_VERSIONS.edges, 0);
+  ins.run('bare', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, 0);
+  // Out of retries: the analysis-gave-up count's, never a re-measure.
+  ins.run('spent', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, db.MAX_ANALYSIS_FAILURES);
+  ins.run('spent', 'edges', 'ok', db.FACET_VERSIONS.edges, db.MAX_ANALYSIS_FAILURES);
+  // Another facet's stale row: no run takes it by itself.
+  ins.run('stale', 'vocal', 'unmeasurable', db.FACET_VERSIONS.vocal - 1, 0);
+  try {
+    lane.wholeFile = false;
+    const off = ov.computeOverview(NOW).attention;
+    assert.equal(off.remeasure, 1, 'only the placeable tail: the run\'s retake plans exactly those');
+    assert.equal(off.remeasureManual, 2, 'a tail with no edges while the lane is off, and the stale vocal row');
+    assert.equal(off.total, off.eraAlbums + off.unmeasurable + off.yearFailed + off.analysisFailed + off.damaged);
+    const csv = ov.exportAttentionCsv(d()).trimEnd().split('\r\n').slice(1);
+    const issue = (id: string) => csv.filter(l => l.includes(`,${id},`)).map(l => l.split(',')[0]);
+    assert.deepEqual(issue('placed'), ['re-measure']);
+    assert.deepEqual(issue('bare'), ['re-measure-by-hand']);
+    assert.deepEqual(issue('stale'), ['re-measure-by-hand']);
+    assert.ok(!issue('spent').some(i => i.startsWith('re-measure')));
+    // With the whole-file lane on, the same run measures the edges first.
+    lane.wholeFile = true;
+    const on = ov.computeOverview(NOW).attention;
+    assert.equal(on.remeasure, 2);
+    assert.equal(on.remeasureManual, 1);
+  } finally {
+    lane.wholeFile = was;
+  }
+});
+
+test('the re-measure count and the tail retake read one placeable rule', async () => {
+  const P = await import('../src/music/acoustics-plan.js');
+  for (const id of ['e-ok', 'e-unmeasurable', 'e-none']) track(id);
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES (?, ?, ?, ?, 0, '2026-10-27')`);
+  for (const id of ['e-ok', 'e-unmeasurable', 'e-none']) ins.run(id, 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
+  ins.run('e-ok', 'edges', 'ok', db.FACET_VERSIONS.edges);
+  ins.run('e-unmeasurable', 'edges', 'unmeasurable', db.FACET_VERSIONS.edges);
+  const ids = ['e-ok', 'e-unmeasurable', 'e-none'];
+  const js = P.placeableTailIds(ids, db.loadFacetState(P.TAIL_RETAKE_FACETS));
+  const sql = (d().prepare(`SELECT s.track_id AS id FROM track_facet_status s WHERE s.facet = 'tail' AND ${P.sqlTailPlaceable('s.')} ORDER BY s.track_id`)
+    .all() as Array<{ id: string }>).map(r => r.id);
+  assert.deepEqual(js, ['e-ok']);
+  assert.deepEqual(sql, js);
 });
 
 test('a mood or tag rule answers from the row pass: no per-row track lookup', async () => {

@@ -15,6 +15,7 @@ import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
 import { config } from '../config.js';
 import { countEraToReview, csvField } from './era-review.js';
+import { sqlTailPlaceable } from './acoustics-plan.js';
 import { effectiveMinTrackSec, effectiveTrackLengthLimits, resolveActiveShow } from '../settings.js';
 
 const MIN_RECOUNT_MS = 60_000;
@@ -44,8 +45,16 @@ export interface LibraryOverview {
   lengthLimits: { show: string | null; minSec: number | null; maxSec: number | null; within: number } | null;
   /** Distinct canAir tracks in the play history. */
   aired: { windowDays: number; recent: number; ever: number; never: number; since: string | null };
-  /** What only the operator can settle (`total`), and the re-measures a run takes on its own (`remeasure`, outside `total`). */
-  attention: { eraAlbums: number; unmeasurable: number; remeasure: number; yearFailed: number; analysisFailed: number; damaged: number; total: number };
+  /**
+   * What only the operator can settle (`total`), the re-measures a run takes on
+   * its own (`remeasure`), and the ones no run takes until the operator acts
+   * (`remeasureManual`: a tail with no edges to place it while whole-file
+   * analysis is off, or another facet's stale row); both outside `total`.
+   */
+  attention: {
+    eraAlbums: number; unmeasurable: number; remeasure: number; remeasureManual: number;
+    yearFailed: number; analysisFailed: number; damaged: number; total: number;
+  };
   computedAt: string;
 }
 
@@ -234,8 +243,20 @@ const currentVersionSql = (p = '') =>
 // of both; only a lookup that errored is counted, on its own.
 const unreadableSql = (p = '') =>
   `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version >= ${currentVersionSql(p)}`;
-const remeasureSql = (p = '') =>
-  `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version < ${currentVersionSql(p)}`;
+// A measurement still due splits on whether a run takes it by itself, read off
+// the planner's own rule (#2482). A tail is retaken automatically once its
+// edges can place the window (acoustics-plan sqlTailPlaceable); with the
+// whole-file lane on, the same run measures those edges first. Anything else
+// (a tail with no edges while the lane is off, a stale row of another facet)
+// waits for the operator. A row out of retries is the analysis-gave-up count's.
+// `p` is required: the placeable check is a correlated subquery.
+const dueSql = (p: string) =>
+  `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version < ${currentVersionSql(p)}` +
+  ` AND ${p}attempts < ${Number(db.MAX_ANALYSIS_FAILURES)}`;
+const retakenSql = (p: string) =>
+  `(${p}facet = 'tail' AND ${config.analyzer.wholeFile ? '1' : sqlTailPlaceable(p)})`;
+const remeasureSql = (p: string) => `${dueSql(p)} AND ${retakenSql(p)}`;
+const remeasureManualSql = (p: string) => `${dueSql(p)} AND NOT ${retakenSql(p)}`;
 const yearFailedSql = (p = '') => `${p}status = 'failed' AND ${p}facet = 'year'`;
 
 /**
@@ -245,8 +266,12 @@ const yearFailedSql = (p = '') => `${p}status = 'failed' AND ${p}facet = 'year'`
  *   unreadable          the analyzer measured nothing for these facets (a
  *                       silent, corrupt or unusual file); detail = facet: reason
  *   re-measure          a measurement still due, not a bad file (a tail read
- *                       before its edges existed, a capped download): the
- *                       next facet run for it takes it again
+ *                       before its edges existed, a capped download) that
+ *                       the next analysis run takes by itself
+ *   re-measure-by-hand  a measurement still due that no run takes until the
+ *                       operator acts: a tail with no edges to place it while
+ *                       whole-file analysis is off, or another facet's stale
+ *                       row (`npm run analyze -- --facets <facet>`)
  *   year-lookup-failed  the original-year lookup errored (not "not found")
  *   analysis-gave-up    analysis failed MAX_ANALYSIS_FAILURES times in a row
  *   damaged-decode      the file decodes into bursts far over full scale
@@ -271,6 +296,13 @@ export function exportAttentionCsv(d = db.requireDb()): string {
               group_concat(s.facet || ': ' || COALESCE(s.unmeasurable_reason, s.reason, 'not measured'), '; ') AS detail, ${cols}
          FROM track_facet_status s JOIN tracks t ON t.id = s.track_id
         WHERE ${remeasureSql('s.')}
+        GROUP BY t.id`,
+    ).all() as Row[]),
+    ...(d.prepare(
+      `SELECT 're-measure-by-hand' AS issue,
+              group_concat(s.facet || ': ' || COALESCE(s.unmeasurable_reason, s.reason, 'not measured'), '; ') AS detail, ${cols}
+         FROM track_facet_status s JOIN tracks t ON t.id = s.track_id
+        WHERE ${remeasureManualSql('s.')}
         GROUP BY t.id`,
     ).all() as Row[]),
     ...(d.prepare(
@@ -311,7 +343,10 @@ function readAttention(eraAlbums: number): LibraryOverview['attention'] {
     `SELECT COUNT(DISTINCT track_id) AS n FROM track_facet_status WHERE ${unreadableSql()}`,
   ).get() as { n: number }).n);
   const remeasure = safeCount(() => (d.prepare(
-    `SELECT COUNT(DISTINCT track_id) AS n FROM track_facet_status WHERE ${remeasureSql()}`,
+    `SELECT COUNT(DISTINCT s.track_id) AS n FROM track_facet_status s WHERE ${remeasureSql('s.')}`,
+  ).get() as { n: number }).n);
+  const remeasureManual = safeCount(() => (d.prepare(
+    `SELECT COUNT(DISTINCT s.track_id) AS n FROM track_facet_status s WHERE ${remeasureManualSql('s.')}`,
   ).get() as { n: number }).n);
   const yearFailed = safeCount(() => (d.prepare(
     `SELECT COUNT(*) AS n FROM track_facet_status WHERE ${yearFailedSql()}`,
@@ -320,8 +355,13 @@ function readAttention(eraAlbums: number): LibraryOverview['attention'] {
   const damaged = safeCount(() => db.damagedDecodeCount());
   // `remeasure` is shown but left out of `total`: the next run takes those
   // tracks again and the operator has nothing to do, so a healthy library
-  // between runs is not flagged.
-  return { eraAlbums, unmeasurable, remeasure, yearFailed, analysisFailed, damaged, total: eraAlbums + unmeasurable + yearFailed + analysisFailed + damaged };
+  // between runs is not flagged. `remeasureManual` is shown and left out too:
+  // with whole-file analysis off (the default) every capped download's tail
+  // is one, which is the lane's choice, not a file to open.
+  return {
+    eraAlbums, unmeasurable, remeasure, remeasureManual, yearFailed, analysisFailed, damaged,
+    total: eraAlbums + unmeasurable + yearFailed + analysisFailed + damaged,
+  };
 }
 
 function activeLimits(): { show: string | null; minSec: number | null; maxSec: number | null } {

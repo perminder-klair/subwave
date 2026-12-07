@@ -547,10 +547,15 @@ function localRequestRaw(req: object, timeoutMs = config.analyzer.requestTimeout
 // module lists in sync with analyze_worker.py), in a throwaway `python -c` so
 // the doctor can answer without booting the resident worker. Fills only
 // still-null flags: a booted worker's ready line is authoritative.
+// `whole_file` and `loudness_curve` are the worker's own ffmpeg test: without
+// them the whole-file slice planned before the regular pass started the worker
+// saw "unknown" and planned nothing, so a new track's tail was read before its
+// edges existed (#2482).
 const LOCAL_CAPABILITY_PROBE = [
-  'import importlib.util as u, json',
+  'import importlib.util as u, json, shutil',
   'h = lambda *m: all(u.find_spec(x) is not None for x in m)',
-  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers")}))',
+  'f = shutil.which("ffmpeg") is not None',
+  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers"), "whole_file": f, "loudness_curve": f}))',
 ].join('\n');
 
 let _localProbe: Promise<void> | null = null;
@@ -566,13 +571,17 @@ function probeLocalCapabilities(): Promise<void> {
     p.on('close', () => {
       clearTimeout(timer);
       try {
-        const caps = JSON.parse(out.trim()) as { audio?: boolean; vocal?: boolean; text?: boolean };
+        const caps = JSON.parse(out.trim()) as {
+          audio?: boolean; vocal?: boolean; text?: boolean; whole_file?: boolean; loudness_curve?: boolean;
+        };
         if (_localAudioCapable === null && typeof caps.audio === 'boolean') _localAudioCapable = caps.audio;
         if (_localVocalCapable === null && typeof caps.vocal === 'boolean') _localVocalCapable = caps.vocal;
         // The worker ships with the controller, so tail-vocal is version-matched
         // to vocal.
         if (_localTailVocalCapable === null && typeof caps.vocal === 'boolean') _localTailVocalCapable = caps.vocal;
         if (_localTextCapable === null && typeof caps.text === 'boolean') _localTextCapable = caps.text;
+        if (_localWholeFileCapable === null && typeof caps.whole_file === 'boolean') _localWholeFileCapable = caps.whole_file;
+        if (_localLoudnessCurveCapable === null && typeof caps.loudness_curve === 'boolean') _localLoudnessCurveCapable = caps.loudness_curve;
       } catch {
         _localProbe = null; // bad/empty output — stay unknown, allow retry
       }

@@ -638,7 +638,13 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
 6. **Capability is a version signal**: `whole_file_capable` on the worker's
    ready line, `analyze_whole_file_capable` on the sidecar's `/health`. A
    backend known to lack it gets the facets skipped as `no-whole-file`, never
-   planned into a pass that can only write a window figure.
+   planned into a pass that can only write a window figure. The local backend
+   answers before its worker starts too: the throwaway capability probe
+   (`analyzer.ts` `LOCAL_CAPABILITY_PROBE`) runs the worker's own ffmpeg test
+   and reports `whole_file` and `loudness_curve`, filling only flags still
+   unknown, so the slice planned before the regular pass is not skipped as
+   "not said" on the local backend. Without it a new track's tail was read
+   before its edges on every local run (#2482).
 7. **They run when asked**, through the planner (`npm run analyze -- --facets
    loudness,edges`, `--where`, `--ids`), plus an opt-in backfill:
    `ANALYZE_WHOLE_FILE=1` makes every regular analysis run carry the same plan
@@ -649,7 +655,9 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    placed from fresh edges on its one read (the tail facet, below), then, after
    the regular pass, for the rest of the library, so a library-wide backfill
    never holds a new track's bpm and key back. A slice that throws is logged
-   and skipped, never fatal to the regular pass. Off by default, so an upgrade is
+   and skipped, never fatal to the regular pass. Every regular run then ends
+   with the tail retake (the tail facet, rule 6), which places the tails those
+   edges now allow. Off by default, so an upgrade is
    byte-identical: a first library pass reads every file once. Requests carrying
    them get `ANALYZE_WHOLE_FILE_TIMEOUT_MS` (960 s, 90-7260 s), 60 s above the
    analyzer's own `ANALYZE_WHOLE_FILE_TIMEOUT_S` (900 s, 30-7200 s) so the
@@ -831,9 +839,25 @@ once edges exist. Six rules:
    reads the same as no tail evidence in the verdict, so the row turns
    head-only for the vocal backfill. A tail measured with its vocals replaces
    whatever was kept.
-6. **Without edges the tail is today's end-of-file window, stamped v1**, so
-   `npm run analyze -- --facets edges` first and then `--facets tail` re-reads
-   exactly the tracks the tolerance does not cover. `tail_version` follows the
+6. **Without edges the tail is today's end-of-file window, stamped v1**, and
+   every regular analysis run retakes it once the edges can place it (#2482):
+   after the pass and the whole-file slices, `analyze.ts` `tailRetakePlan`
+   plans `tail` (`needs`) over the tracks whose edges row is measured ok
+   (`acoustics-plan.ts` `placeableTailIds`/`tailPlaceable`, the same rule as
+   `tailWithVocal`), bounded by the run's limit, through the same planner as
+   `--facets tail`, so a held `no-curve` tail still waits for a curve-capable
+   analyzer. It reads only stored edges, so it runs whether or not the
+   whole-file switch is on. It needs an analyzer that speaks the facet protocol
+   (an older one would run a full analysis per track) and knows placed tails
+   (it reports the tail curve, true or false); otherwise it plans nothing. A
+   library with nothing due never wakes the local worker for it. The Library's
+   "to re-measure" count is exactly what it takes (`library-overview.ts`
+   `remeasure`, through `sqlTailPlaceable`, or every due tail when the switch is
+   on, since the same run measures the edges first); the rest of the due rows (a
+   tail with no edges while the switch is off, a stale row of another facet)
+   are `remeasureManual`, shown with what the operator can do and never summed
+   into "Needs you". `npm run analyze -- --facets edges` then `--facets tail`
+   still does it by hand. `tail_version` follows the
    outro it describes through an id adoption, and is added by name
    (`schema.ts` `ensureNamedColumns`), with no migration step.
 

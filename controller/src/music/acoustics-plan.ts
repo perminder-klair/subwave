@@ -184,10 +184,36 @@ const FULL_PASS: readonly Facet[] = ['head', 'loudness', 'tail'];
 // A tail due only for its loudness curve already sits on the placed window,
 // so it is taken along only when the analyzer can add the curve.
 function tailWithVocal(state: TrackFacets, now: number, capabilities: PlanCapabilities): boolean {
-  if (state.get('edges')?.status !== 'ok') return false;
+  if (!tailPlaceable(state)) return false;
   const tail = state.get('tail');
   if (tailCurveHeld(tail, capabilities)) return false;
   return matchesWhere(tail, 'tail', { kind: 'needs' }, now);
+}
+
+// Can the stored edges place this track's tail window? An edges row measured
+// ok; without one the window is the file's end and a tail read there stays due.
+// The one rule for "placeable": tailWithVocal, the automatic tail retake
+// (placeableTailIds) and the Library's re-measure count (sqlTailPlaceable)
+// all read it.
+export function tailPlaceable(state: TrackFacets): boolean {
+  return state.get('edges')?.status === 'ok';
+}
+
+// SQL twin of tailPlaceable over track_facet_status, for an outer row aliased
+// `p` (e.g. 's.'): the track's edges row is measured ok. The alias is required:
+// unqualified, `track_id` inside the subquery would name its own row.
+export const sqlTailPlaceable = (p: string): string =>
+  `EXISTS (SELECT 1 FROM track_facet_status pe WHERE pe.track_id = ${p}track_id AND pe.facet = 'edges' AND pe.status = 'ok')`;
+
+// The automatic tail retake (#2482): the regular run plans `tail` ('needs')
+// over these ids, so a tail read off the file's end before its edges existed
+// (or from a capped download) is taken again once the edges can place it.
+// Tracks without placeable edges are left out: their window would be the
+// file's end again, and the tail would stay due.
+export const TAIL_RETAKE_FACETS: readonly Facet[] = ['tail', 'edges'];
+export function placeableTailIds(ids: readonly string[], state: ReadonlyMap<string, TrackFacets>): string[] {
+  const empty: TrackFacets = new Map();
+  return ids.filter((id) => tailPlaceable(state.get(id) ?? empty));
 }
 
 // A placed tail stored without the loudness curve (`no-curve`, one version

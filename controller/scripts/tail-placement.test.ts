@@ -20,7 +20,8 @@
 //     (`no-curve`) only on an analyzer that says it can add the curve
 //     (`tailLoudnessCurve`), and a vocal item takes it along only then;
 //   - an unmeasurable tail without edges stays one version below, so it is
-//     retried once edges can place it;
+//     retried once edges can place it, and a regular run's tail retake
+//     retries it by itself, in the same run that measured the edges (#2482);
 //   - measuring edges promotes an existing tail the tolerance covers, live
 //     (not only on a whole-table re-derive), so the remaining edges backfill
 //     does not plan every short-silence track for a tail re-read;
@@ -53,13 +54,19 @@ let curveAnswer = true;
 const CURVE = { startMs: 190_000, stepMs: 500, lufs: [-120, -150, -300] };
 // How long the stub takes over a flat answer (the request deadline tests).
 let flatDelayMs = 0;
+// What /health says about the whole-file facets: null models an analyzer that
+// has not said yet (a local worker not started, a sidecar pool still starting),
+// which `saysWholeFileOnFlat` turns true once a regular (flat) request lands.
+let wholeFileHealth: boolean | null = true;
+let saysWholeFileOnFlat = false;
 
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({
       ok: true, engines: ['analyze'], analyze_audio_capable: false, analyze_vocal_capable: false,
-      analyze_facets_capable: true, analyze_whole_file_capable: true,
+      analyze_facets_capable: true,
+      ...(wholeFileHealth == null ? {} : { analyze_whole_file_capable: wholeFileHealth }),
       analyze_tail_loudness_curve_capable: curveAnswer,
     }));
     return;
@@ -72,6 +79,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
       requests.push(r);
       const tw = r.tail_window as { end_ms: number; duration_ms: number } | undefined;
       if (!r.facets) {
+        if (saysWholeFileOnFlat) wholeFileHealth = true;
         // A regular (flat) analysis: the whole flat answer.
         const end = tw && placedAnswer ? tw.end_ms : 214_000;
         setTimeout(() => {
@@ -932,7 +940,7 @@ test('a regular run measures the edges first, so a NEW track\'s tail is placed o
   // A track the walk just added: no analysis, no edges. With the whole-file
   // backfill on, the run must measure its edges BEFORE the regular pass reads
   // its tail; the other way round the tail is read off the end of the file,
-  // stored one version below, and nothing in the run goes back to it.
+  // stored one version below, and read a second time by the run's tail retake.
   db.upsertTrackMeta('fresh1', { title: 'fresh1', artist: 'A', album: 'B', duration: 214 });
   assert.equal(db.getTrack('fresh1')?.decodedDurationMs ?? null, null);
   // An already-analysed track that only lacks the whole-file facets: the rest
@@ -1081,7 +1089,7 @@ test('a vocal-off --re-analyze places the tail and keeps the track sung (#2255)'
 // scope, or the vocal/CLAP/stem widenings) and that has no edges yet gets an
 // end-of-file tail in that pass. It is stored v1, so it is not lost: the next
 // tail pass places it.
-test('a track the pass reaches without edges keeps an end-of-file tail at v1, and the next tail pass places it', async () => {
+test('a track the pass reaches without edges is read off the file\'s end, and the same run places it once the edges are measured', async () => {
   track('gap1');
   assert.equal(db.getTrack('gap1')?.decodedDurationMs ?? null, null, 'fixture: analysed, no edges yet');
   (config.analyzer as { wholeFile: boolean }).wholeFile = true;
@@ -1094,17 +1102,94 @@ test('a track the pass reaches without edges keeps an end-of-file tail at v1, an
   const mine = (q: Record<string, unknown>) => JSON.stringify(q).includes('gap1');
   const flatAt = requests.findIndex((q) => mine(q) && !q.facets);
   const edgesAt = requests.findIndex((q) => mine(q) && Array.isArray(q.facets) && (q.facets as string[]).includes('edges'));
+  const tailAt = requests.findIndex((q) => mine(q) && Array.isArray(q.facets) && (q.facets as string[]).includes('tail'));
   assert.ok(flatAt >= 0 && edgesAt > flatAt, `the tail read (${flatAt}) came before its edges (${edgesAt})`);
   assert.equal(requests[flatAt].tail_window, undefined, 'read off the end of the file');
-  assert.equal(tailVersionCol('gap1'), null);
-  assert.deepEqual([tailRow('gap1')?.status, tailRow('gap1')?.version], ['ok', 1], 'stored one version below');
-  assert.ok(db.facetNeedsIds('tail').includes('gap1'), 'due for the next tail pass');
-  const p = plan(['gap1']);
-  assert.deepEqual(p.items.map(i => i.facets), [['tail']]);
-  requests.length = 0;
-  await runAnalysisPass({ plan: p, vocalBackfill: false });
-  assert.deepEqual(requests[0].tail_window, { end_ms: 194_000, duration_ms: 214_000 });
+  // The run's tail retake (#2482), not a later `--facets tail`.
+  assert.ok(tailAt > edgesAt, `the retake (${tailAt}) follows the edges (${edgesAt})`);
+  assert.deepEqual(requests[tailAt].tail_window, { end_ms: 194_000, duration_ms: 214_000 });
   assert.equal(tailVersionCol('gap1'), 3);
   assert.ok(!db.facetNeedsIds('tail').includes('gap1'));
+  consistent();
+});
+
+test('a NEW track whose tail was read before its edges ends the same run at tail v3, with nothing left to re-measure (#2482)', async () => {
+  // The reporter's run: the slice planned before the regular pass found the
+  // analyzer not yet saying it can measure edges, so it planned nothing; the
+  // regular pass read the new track's tail off the end of the file; the slice
+  // after it measured the edges. The run's tail retake then places the tail.
+  db.upsertTrackMeta('fresh2', { title: 'fresh2', artist: 'A', album: 'B', duration: 214 });
+  (config.analyzer as { wholeFile: boolean }).wholeFile = true;
+  wholeFileHealth = null;
+  saysWholeFileOnFlat = true;
+  try {
+    // The analyzer has not said yet (the stub's /health drops the key).
+    await analyzer.refreshCapabilities();
+    assert.equal(analyzer.wholeFileAvailable(), null, 'fixture');
+    requests.length = 0;
+    const stats = await runAnalysisPass({ vocalBackfill: false, audioBackfill: false });
+    assert.ok(stats.tailRetake && stats.tailRetake.analyzed >= 1, JSON.stringify(stats));
+  } finally {
+    (config.analyzer as { wholeFile: boolean }).wholeFile = false;
+    wholeFileHealth = true;
+    saysWholeFileOnFlat = false;
+  }
+  const mine = (q: Record<string, unknown>) => JSON.stringify(q).includes('fresh2');
+  const has = (q: Record<string, unknown>, f: string) => Array.isArray(q.facets) && (q.facets as string[]).includes(f);
+  const flatAt = requests.findIndex((q) => mine(q) && !q.facets);
+  const edgesAt = requests.findIndex((q) => mine(q) && has(q, 'edges'));
+  const retakeAt = requests.findIndex((q) => mine(q) && has(q, 'tail'));
+  assert.ok(flatAt >= 0 && edgesAt > flatAt, `fixture: the tail read (${flatAt}) came before its edges (${edgesAt})`);
+  assert.equal(requests[flatAt].tail_window, undefined, 'fixture: read off the end of the file');
+  assert.ok(retakeAt > edgesAt, `the retake (${retakeAt}) follows the edges (${edgesAt})`);
+  assert.deepEqual(requests[retakeAt].facets, ['tail']);
+  assert.deepEqual(requests[retakeAt].tail_window, { end_ms: 194_000, duration_ms: 214_000 });
+  assert.equal(tailVersionCol('fresh2'), 3);
+  assert.deepEqual([tailRow('fresh2')?.status, tailRow('fresh2')?.version], ['ok', 3]);
+  assert.ok(!db.facetNeedsIds('tail').includes('fresh2'), 'no tail left due');
+  const due = sql(`SELECT COUNT(*) AS n FROM track_facet_status WHERE track_id = 'fresh2' AND facet <> 'year' AND status = 'unmeasurable'`)
+    .get() as { n: number };
+  assert.equal(due.n, 0, 'no re-measure row');
+  consistent();
+
+  // The next run has nothing to retake, and asks nothing for it.
+  requests.length = 0;
+  const again = await runAnalysisPass({ vocalBackfill: false, audioBackfill: false });
+  assert.equal(again.tailRetake, undefined);
+  assert.ok(!requests.some(mine), JSON.stringify(requests));
+});
+
+test('the tail retake plans only tracks whose edges place the window, and only on an analyzer that places tails', async () => {
+  // Due tails: one placeable (edges measured), one without edges.
+  track('rt-edges');
+  writeTail('rt-edges');
+  writeEdges('rt-edges', 20_000);
+  track('rt-noedges');
+  writeTail('rt-noedges');
+  const { tailRetakePlan } = await import('../src/music/analyze.js');
+  const p = await tailRetakePlan();
+  assert.ok(p, 'planned');
+  const ids = p!.items.map((i) => i.id);
+  assert.ok(ids.includes('rt-edges'));
+  assert.ok(!ids.includes('rt-noedges'), 'without edges the window would be the file\'s end again');
+  assert.ok(p!.items.every((i) => i.facets.length === 1 && i.facets[0] === 'tail'));
+  // Bounded by the run's limit.
+  assert.equal((await tailRetakePlan(1))?.items.length, 1);
+  // A placed tail held only for its curve waits for a curve-capable analyzer.
+  curveAnswer = false;
+  try {
+    await analyzer.refreshCapabilities();
+    track('rt-nocurve');
+    writeEdges('rt-nocurve', 20_000);
+    writeTail('rt-nocurve', 2);
+    assert.equal(tailRow('rt-nocurve')?.reason, 'no-curve', 'fixture');
+    const held = await tailRetakePlan();
+    assert.ok(!(held?.items ?? []).some((i) => i.id === 'rt-nocurve'));
+  } finally {
+    curveAnswer = true;
+    await analyzer.refreshCapabilities();
+  }
+  // Settled again so later tests start clean.
+  await runAnalysisPass({ plan: p!, vocalBackfill: false });
   consistent();
 });
