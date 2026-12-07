@@ -253,6 +253,7 @@ export function adoptRotatedIds(
   const moveExternalLyrics = d.prepare('UPDATE OR IGNORE lyrics_external SET track_id = ? WHERE track_id = ?');
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
+  const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -300,6 +301,9 @@ export function adoptRotatedIds(
       dropExternalLyrics.run(old);
       // A grid carried with an adopted ID still needs a complete source match.
       moveBeatGrid.run(neu, old);
+      // If the new ID already had a grid, it wins; don't leave the old one
+      // orphaned when the old track row is removed (foreign keys are off).
+      dropBeatGrid.run(old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the
