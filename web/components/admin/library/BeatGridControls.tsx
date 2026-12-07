@@ -54,7 +54,7 @@ function useBeatGrids(adminFetch: AdminFetch, ready = true) {
   return { ...status, action, running: phase === 'running' || phase === 'cancelling' };
 }
 
-const help = 'Whole-track grids help transitions land on the beat, even when a track ends early. Legacy grids cover the beginning or end.';
+const help = 'Whole-track grids help transitions land on the beat, even when a track ends early. Legacy grids cover the beginning or end. When the mixer plays a track from the local MUSIC_LIBRARY_PATH mount, grid-based timing is skipped.';
 
 export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced: () => void; busy: boolean; analysisOff: boolean }) {
   const { adminFetch, ready } = useLibrary();
