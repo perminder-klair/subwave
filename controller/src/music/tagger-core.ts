@@ -8,24 +8,39 @@ import { djObject } from '../llm/sdk.js';
 import { songGenres } from './subsonic.js';
 import type { TaggerAcoustics } from './sound-line.js';
 import { formatEvidence } from './tagger-evidence.js';
-
-export const TAG_ENERGIES = ['low', 'medium', 'high'] as const;
+import { MANUAL_TAG_ENERGIES } from '../schemas/library.js';
 
 // The schema is the contract on a native structured-output leg, so it says what
 // the prompts say: both fields required and energy one of three, never null
 // (#2488). A nullable, defaulted energy told the model null was a valid answer,
-// and one model returned it for every track while naming moods. The preprocess
-// forgives case and padding only ("Medium "), so that slip doesn't fail a whole
-// batch; anything else fails the parse, and the batch salvages per track. An
-// omitted `moods` still parses as [] (the old default), so a "can't tell"
-// answer that leaves it out stays untaggable (#2283) rather than failing.
-export const TagSchema = z.object({
-  moods: z.preprocess(v => (v === undefined ? [] : v), z.array(z.string())),
-  energy: z.preprocess(
-    v => (typeof v === 'string' ? v.trim().toLowerCase() : v),
-    z.enum(TAG_ENERGIES),
-  ),
+// and one model returned it for every track while naming moods.
+//
+// One TOP-LEVEL preprocess (the placement modelTolerant and clipText use) keeps
+// the wire schema strict and repairs only what is not a real miss:
+//   - energy: case and padding are forgiven ("Medium ");
+//   - moods: omitted parses as [] (the old default);
+//   - a "can't tell" answer (no moods) with no usable energy gets "medium", the
+//     prompts' own can't-tell answer, so it still reaches recordTagAnswer as
+//     untaggable and is remembered (#2283) instead of failing the batch on a
+//     forced-tool leg, where the arguments are not held to the schema.
+// An answer that names moods but no valid energy still fails the parse, and the
+// batch salvages per track.
+const TagShape = z.object({
+  moods: z.array(z.string()),
+  energy: z.enum(MANUAL_TAG_ENERGIES),
 });
+
+function repairTagAnswer(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  if (out.moods === undefined) out.moods = [];
+  if (typeof out.energy === 'string') out.energy = out.energy.trim().toLowerCase();
+  const cantTell = Array.isArray(out.moods) && out.moods.length === 0;
+  if (cantTell && !(MANUAL_TAG_ENERGIES as readonly unknown[]).includes(out.energy)) out.energy = 'medium';
+  return out;
+}
+
+export const TagSchema = z.preprocess(repairTagAnswer, TagShape);
 
 export const BatchTagSchema = z.object({
   results: z.array(TagSchema),
@@ -118,7 +133,7 @@ export interface TagResult {
   moods: string[];
   // null only when the answer named none of the three. recordTagAnswer never
   // stores that as a tag (#2488).
-  energy: (typeof TAG_ENERGIES)[number] | null;
+  energy: (typeof MANUAL_TAG_ENERGIES)[number] | null;
   // True when the model named moods and none were in the vocabulary, so an
   // empty `moods` was a miss rather than its "can't tell" answer (#2283).
   offVocab?: boolean;
@@ -130,7 +145,7 @@ export function sanitizeTag(parsed: { moods?: unknown; energy?: unknown }): TagR
     ? (parsed.moods as unknown[]).filter((m): m is string => typeof m === 'string' && m.trim() !== '')
     : [];
   const moods = named.filter(m => vocab.includes(m)).slice(0, 3);
-  const energy = (TAG_ENERGIES as readonly unknown[]).includes(parsed.energy)
+  const energy = (MANUAL_TAG_ENERGIES as readonly unknown[]).includes(parsed.energy)
     ? (parsed.energy as TagResult['energy'])
     : null;
   return named.length > 0 && moods.length === 0 ? { moods, energy, offVocab: true } : { moods, energy };
