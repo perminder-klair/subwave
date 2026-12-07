@@ -83,15 +83,17 @@ export async function runUpdateCommand(): Promise<void> {
     ['compose', ...composeFileArgs(compose.file), 'up', '-d', '--remove-orphans'],
     home,
   );
+  // A recreated Caddy leaves the tunnel in its old namespace, and an `up` that
+  // failed partway may already have recreated it, so this runs either way.
   if (upCode !== 0) {
     err(`docker compose up exited ${upCode}`);
+    if (compose.env === 'prod') reportTunnelRepair();
     process.exitCode = 1;
     await pauseForEnter();
     return;
   }
 
   console.log();
-  // A recreated Caddy leaves the tunnel in its old namespace.
   if (compose.env === 'prod') reportTunnelRepair();
   // Services were recreated, but on whatever images were already local.
   if (pullFailed) {

@@ -11,7 +11,10 @@
 // Caddy's current one. When Caddy is recreated or restarted, the tunnel is left
 // in a dead one (still "running", answering nothing) until it is recreated, so
 // every command that can do that to Caddy ends with repairTunnel(), and status
-// reports a tunnel that needs it (tunnelLink()).
+// reports a tunnel that needs it (tunnelLink()). The same join makes a reboot
+// a race: docker starts restart-policy containers in parallel and never
+// retries one that failed, so a tunnel started before Caddy stays down until
+// the next `subwave` command repairs it; status and doctor fail it meanwhile.
 //
 // A tunnel from before #2462 sits on the default bridge and comes in through
 // the host port. It still works, as it did, but every listener shares one
@@ -34,6 +37,7 @@ export const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
 // listener (docker/Caddyfile). Both sides of the namespace share.
 export const CADDY_CONTAINER = 'sub-wave-caddy';
 export const TUNNEL_EDGE_PORT = 8080;
+export const TUNNEL_METRICS = '127.0.0.1:20241';
 export const ENV_TUNNEL_TOKEN = 'SUBWAVE_TUNNEL_TOKEN';
 export const ENV_TUNNEL_URL = 'SUBWAVE_TUNNEL_URL';
 
@@ -175,35 +179,47 @@ export function reachesTunnelEdge(service: string): boolean {
     && u.port === String(TUNNEL_EDGE_PORT);
 }
 
-// What is wrong with a running tunnel's link to Caddy, and the fix, or null
-// when nothing is. One wording for `tunnel status`, `status` and `doctor`.
+// What is wrong with a tunnel, and the fix, or null when it is up and
+// attached. The one wording for `tunnel status`, `status` and `doctor`.
+// `failing` means the public address answers nothing and nobody chose that:
+// doctor fails it. A tunnel stopped by hand, or a pre-#2462 one still
+// running, only warns.
 export function tunnelLinkAdvice(s: TunnelStatus): { problem: string; fix: string; failing: boolean } | null {
   if (!s.mode) return null;
+  const restart = s.mode === 'named'
+    ? 'Run `subwave tunnel start` to bring it back (same address).'
+    : 'Run `subwave tunnel start --quick` for a new address: a quick tunnel\'s address can\'t be kept.';
+  const legacyFix = s.mode === 'named'
+    ? `In the Cloudflare dashboard, point the tunnel's public hostname at ${tunnelUpstream()}, then run \`subwave tunnel start\`.`
+    : 'Run `subwave tunnel start --quick` to replace it (the address changes).';
   if (!s.running) {
-    if (!s.startFailed || s.link !== 'detached') return null;
+    // Whatever the link: Caddy keeps its id across a reboot, so a tunnel that
+    // docker started before Caddy at boot ("cannot join network of a non
+    // running container") still reads attached, and docker never retries it.
+    if (s.startFailed) {
+      return {
+        problem: `${s.mode} tunnel is down — docker could not start it (at boot it can start before Caddy, and docker doesn't retry), so the public address answers nothing.`,
+        fix: s.link === 'legacy' ? legacyFix : restart,
+        failing: true,
+      };
+    }
     return {
-      problem: `${s.mode} tunnel is down — docker could not start it, because the Caddy it was joined to is gone.`,
-      fix: s.mode === 'named'
-        ? 'Run `subwave tunnel start` to reattach it (same address).'
-        : 'Run `subwave tunnel start --quick` for a new address.',
-      failing: true,
+      problem: `${s.mode} tunnel is stopped.`,
+      fix: s.link === 'legacy' ? legacyFix : restart,
+      failing: false,
     };
   }
   if (s.link === 'detached') {
     return {
       problem: `${s.mode} tunnel lost the Caddy edge — Caddy was recreated or restarted under it, so it serves nothing.`,
-      fix: s.mode === 'named'
-        ? 'Run `subwave tunnel start` to reattach it (same address).'
-        : 'Run `subwave tunnel start --quick` for a new address: a quick tunnel\'s address can\'t be kept.',
+      fix: restart,
       failing: true,
     };
   }
   if (s.link === 'legacy') {
     return {
       problem: `${s.mode} tunnel comes in through the host port, so every public listener shares one address for request limits and the password throttle.`,
-      fix: s.mode === 'named'
-        ? `In the Cloudflare dashboard, point the tunnel's public hostname at ${tunnelUpstream()}, then run \`subwave tunnel start\`.`
-        : 'Run `subwave tunnel start --quick` to replace it (the address changes).',
+      fix: legacyFix,
       failing: false,
     };
   }
@@ -219,17 +235,21 @@ export function tunnelRunArgs(mode: TunnelMode, upstream: string, publicUrl: str
     '--network', `container:${CADDY_CONTAINER}`,
     '--label', `${LABEL_MODE}=${mode}`,
   ];
+  // cloudflared binds its metrics server to 0.0.0.0 in a container. In
+  // Caddy's namespace that is caddy:20241 to every container on the compose
+  // network, so it stays on loopback.
+  const tunnel = ['tunnel', '--no-autoupdate', '--metrics', TUNNEL_METRICS];
   if (mode === 'quick') {
     // No restart policy: a quick tunnel gets a new address on every start, so
     // one that came back by itself would be public at a URL nobody was shown.
-    return [...base, TUNNEL_IMAGE, 'tunnel', '--no-autoupdate', '--url', upstream];
+    return [...base, TUNNEL_IMAGE, ...tunnel, '--url', upstream];
   }
   return [
     ...base,
     '--restart', 'unless-stopped',
     '--label', `${LABEL_URL}=${publicUrl ?? ''}`,
     '-e', 'TUNNEL_TOKEN',
-    TUNNEL_IMAGE, 'tunnel', '--no-autoupdate', 'run',
+    TUNNEL_IMAGE, ...tunnel, 'run',
   ];
 }
 

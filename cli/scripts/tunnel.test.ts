@@ -32,6 +32,16 @@ test('the tunnel runs in Caddy\'s namespace and dials its loopback listener', ()
     assert.ok(!args.includes('--add-host'), `${mode}: no --add-host`);
   }
   assert.equal(tunnelUpstream(), 'http://127.0.0.1:8080');
+  // cloudflared's metrics default to 0.0.0.0 in a container, which in Caddy's
+  // namespace is caddy:20241 to the whole compose network.
+  for (const mode of ['quick', 'named'] as const) {
+    const args = tunnelRunArgs(mode, tunnelUpstream(), 'https://radio.example.com');
+    const at = args.indexOf('--metrics');
+    assert.notEqual(at, -1, `${mode}: --metrics is set`);
+    assert.equal(args[at + 1], '127.0.0.1:20241');
+    // A `tunnel` flag, so it goes before the subcommand (`run`) or `--url`.
+    assert.ok(at > args.indexOf('tunnel') && at < args.lastIndexOf(mode === 'named' ? 'run' : '--url'));
+  }
   const quick = tunnelRunArgs('quick', tunnelUpstream(), null);
   assert.equal(quick[quick.indexOf('--url') + 1], 'http://127.0.0.1:8080');
 });
@@ -121,9 +131,8 @@ const status = (over: Partial<TunnelStatus>): TunnelStatus => ({
   mode: 'named', running: true, url: 'https://radio.example.com', saved: true, savedUrl: null, link: 'attached', startFailed: false, ...over,
 });
 
-test('advice: an attached or stopped tunnel needs none; detached fails, legacy warns', () => {
+test('advice: an attached running tunnel needs none; detached fails, legacy warns', () => {
   assert.equal(tunnelLinkAdvice(status({})), null);
-  assert.equal(tunnelLinkAdvice(status({ running: false, link: 'detached' })), null);
   assert.equal(tunnelLinkAdvice(status({ mode: null, link: null })), null);
 
   const named = tunnelLinkAdvice(status({ link: 'detached' }));
@@ -137,12 +146,35 @@ test('advice: an attached or stopped tunnel needs none; detached fails, legacy w
   assert.ok(legacy!.fix.includes('http://127.0.0.1:8080'), 'names the dashboard address to set');
 });
 
-test('advice: a tunnel docker failed to start against a gone Caddy fails; one stopped by hand needs none', () => {
-  // Measured: a restart of a tunnel whose Caddy was recreated leaves it exited
-  // with State.Error "No such container: <old caddy id>".
-  const failed = tunnelLinkAdvice(status({ running: false, link: 'detached', startFailed: true }));
-  assert.equal(failed?.failing, true);
-  assert.match(failed!.fix, /subwave tunnel start`/);
-  assert.equal(tunnelLinkAdvice(status({ running: false, link: 'detached', startFailed: false })), null);
-  assert.equal(tunnelLinkAdvice(status({ running: false, link: 'attached', startFailed: true })), null);
+test('advice: a tunnel docker failed to start fails, whatever its link', () => {
+  // Measured: after Caddy was recreated, a restart of the tunnel leaves it
+  // exited with State.Error "No such container: <old caddy id>" (detached).
+  // At boot docker starts both in parallel, and a tunnel that loses the race
+  // fails with "cannot join network of a non running container" and is never
+  // retried; Caddy keeps its id across the reboot, so it reads attached.
+  for (const link of ['detached', 'attached'] as const) {
+    const failed = tunnelLinkAdvice(status({ running: false, link, startFailed: true }));
+    assert.equal(failed?.failing, true, link);
+    assert.match(failed!.problem, /could not start/, link);
+    assert.match(failed!.fix, /subwave tunnel start`/, link);
+  }
+  const quick = tunnelLinkAdvice(status({ mode: 'quick', running: false, link: 'attached', startFailed: true }));
+  assert.equal(quick?.failing, true);
+  assert.match(quick!.fix, /--quick/);
+  // A legacy tunnel's fix moves it, since `tunnel start` makes the new shape.
+  const legacy = tunnelLinkAdvice(status({ running: false, link: 'legacy', startFailed: true }));
+  assert.equal(legacy?.failing, true);
+  assert.ok(legacy!.fix.includes('http://127.0.0.1:8080'));
+});
+
+test('advice: a tunnel stopped by hand warns with the way back, in the same words everywhere', () => {
+  for (const link of ['detached', 'attached'] as const) {
+    const stopped = tunnelLinkAdvice(status({ running: false, link, startFailed: false }));
+    assert.equal(stopped?.failing, false, link);
+    assert.equal(stopped?.problem, 'named tunnel is stopped.');
+    assert.match(stopped!.fix, /subwave tunnel start`/);
+  }
+  const quick = tunnelLinkAdvice(status({ mode: 'quick', running: false, link: 'attached' }));
+  assert.equal(quick?.failing, false);
+  assert.match(quick!.fix, /--quick/);
 });

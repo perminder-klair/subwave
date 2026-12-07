@@ -4,7 +4,8 @@
 //   quick  a throwaway https://….trycloudflare.com address, no account. It
 //          changes on every start, so it is for trying things, not for listing.
 //   named  the operator's own hostname, from a tunnel they created in the
-//          Cloudflare dashboard. Survives reboots; this is the one to list.
+//          Cloudflare dashboard. Saved, and put back by the CLI; this is the
+//          one to list.
 //
 // The docker work is in ../tunnel.ts. This file is prompts and output only.
 
@@ -68,12 +69,8 @@ export function printTunnelStatus(s: TunnelStatus): void {
   }
   const advice = tunnelLinkAdvice(s);
   if (advice) {
-    warn(advice.problem);
+    (advice.failing ? err : warn)(advice.problem);
     muted(advice.fix);
-    return;
-  }
-  if (!s.running) {
-    warn(`${s.mode} tunnel is stopped.`);
     return;
   }
   if (s.url) ok(`${s.mode} tunnel up — ${pc.bold(s.url)}`);
@@ -225,7 +222,7 @@ async function startNamed(token: string, url: string): Promise<boolean> {
   saveTunnel(token, url);
   ok(`on the internet at ${pc.bold(url)}`);
   await checkIngress();
-  muted('It restarts with docker, so the station is public again after a reboot.');
+  muted('After a reboot docker may start it before Caddy, and then it stays down: `subwave status` shows it, and any `subwave start`, `restart`, `update` or `tunnel start` brings it back.');
   printExposure();
   muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
   info(`To appear in the station directory, submit ${url} at ${DIRECTORY_URL}`);

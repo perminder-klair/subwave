@@ -83,18 +83,14 @@ function checkHost(): Finding[] {
   return out;
 }
 
-// Only when a tunnel container exists. A detached one fails: its public
-// address answers nothing. A pre-#2462 one only warns: it works, with every
-// listener on one address.
+// Only when a tunnel container exists. tunnelLinkAdvice() says what is wrong
+// and whether it fails: a detached tunnel, or one docker failed to start (a
+// reboot that started it before Caddy), answers nothing at its public address.
 function checkTunnel(): Finding[] {
   const s = readTunnelStatus();
   if (!s.mode) return [];
   const advice = tunnelLinkAdvice(s);
   if (advice) return [{ label: `${s.mode} tunnel`, status: advice.failing ? 'fail' : 'warn', detail: advice.problem, hint: advice.fix }];
-  if (!s.running) {
-    const hint = s.mode === 'named' ? 'Run `subwave tunnel start` to bring it back.' : 'Run `subwave tunnel start --quick` for a new one.';
-    return [{ label: `${s.mode} tunnel`, status: 'warn', detail: 'stopped', hint }];
-  }
   return [{ label: `${s.mode} tunnel`, status: 'ok', detail: s.url ?? 'up, no public address yet' }];
 }
 

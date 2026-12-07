@@ -462,7 +462,13 @@ the address to `.env` (`SUBWAVE_TUNNEL_TOKEN`, `SUBWAVE_TUNNEL_URL`). A token
 Cloudflare refuses is reported and nothing is saved. Once it connects, the CLI
 reads back the service Cloudflare gave the hostname and warns if it isn't
 `http://127.0.0.1:8080`; a dashboard edit applies within seconds. The container
-runs with `--restart unless-stopped`, so the tunnel comes back after a reboot.
+runs with `--restart unless-stopped`, but that does not bring it back after
+every reboot: Docker starts containers in parallel at boot, and a tunnel that
+starts before Caddy fails ("cannot join network of a non running container")
+and is never retried. Until something repairs it the public address answers
+nothing; `subwave status` and `subwave doctor` report it as down, and the next
+`subwave start`, `restart`, `update` or `subwave tunnel start` brings it back
+at the same address.
 `subwave stop` pauses it and `subwave start` resumes it, so the public address
 never serves 502s in front of a stopped stack. A quick tunnel is closed by
 `subwave stop` instead, since its address can't be kept.
@@ -480,7 +486,11 @@ A tunnel started by an older CLI still comes in through the host port, at
 shares one address (below). `subwave status` points it out. To move it, set the
 hostname's service to `http://127.0.0.1:8080` in the dashboard, then run
 `subwave tunnel start`; with an older CLI, run `subwave update` first so Caddy
-has the tunnel listener.
+has the tunnel listener. If that tunnel also routes other hostnames (other
+services on your network), check them first: in Caddy's namespace the tunnel
+can no longer reach `host.docker.internal` or the default bridge, so those
+routes stop answering, and `subwave tunnel start` warns about each one. Give
+them a tunnel of their own.
 
 Once either kind of tunnel is up:
 
