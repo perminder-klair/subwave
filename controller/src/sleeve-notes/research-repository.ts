@@ -1996,16 +1996,19 @@ export function researchStoreSummary(): ResearchStoreSummary {
 
 export function researchStoreSummaryInDatabase(db: Database.Database): ResearchStoreSummary {
   const count = (sql: string) => (db.prepare(sql).get() as { count: number }).count;
+  const claims = db.prepare(`SELECT COUNT(*) AS retainedClaims,
+    COUNT(*) FILTER (WHERE category <> 'credits') AS airtimeClaims,
+    COUNT(*) FILTER (WHERE category NOT IN ('credits', 'musical-connections')) AS storyClaims,
+    COUNT(*) FILTER (WHERE category = 'musical-connections') AS connectionClaims,
+    COUNT(*) FILTER (WHERE category = 'credits') AS creditClaims
+    FROM sleeve_claims WHERE enabled = 1`).get() as Pick<ResearchStoreSummary,
+      'retainedClaims' | 'airtimeClaims' | 'storyClaims' | 'connectionClaims' | 'creditClaims'>;
   return {
     localAttachments: count('SELECT COUNT(*) AS count FROM sleeve_local_attachments'),
     encounters: count('SELECT COUNT(*) AS count FROM sleeve_encounters'),
     pendingMatches: count(`SELECT COUNT(*) AS count FROM sleeve_research_jobs
       WHERE provider = 'musicbrainz' AND capability = 'match' AND state IN ('queued', 'retry-at')`),
-    retainedClaims: count('SELECT COUNT(*) AS count FROM sleeve_claims WHERE enabled = 1'),
-    airtimeClaims: count("SELECT COUNT(*) AS count FROM sleeve_claims WHERE enabled = 1 AND category <> 'credits'"),
-    storyClaims: count("SELECT COUNT(*) AS count FROM sleeve_claims WHERE enabled = 1 AND category NOT IN ('credits', 'musical-connections')"),
-    connectionClaims: count("SELECT COUNT(*) AS count FROM sleeve_claims WHERE enabled = 1 AND category = 'musical-connections'"),
-    creditClaims: count("SELECT COUNT(*) AS count FROM sleeve_claims WHERE enabled = 1 AND category = 'credits'"),
+    ...claims,
     recycleBinPending: count("SELECT COUNT(*) AS count FROM sleeve_moderation_candidates WHERE status = 'pending'")
       + (db.prepare("SELECT 1 FROM sqlite_master WHERE name='sleeve_airing_reviews'").get()
         ? count("SELECT COUNT(*) AS count FROM sleeve_airing_reviews WHERE state IN ('queued','running','ready')") : 0),
