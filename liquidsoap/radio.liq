@@ -319,20 +319,35 @@ end
 # An unverified proposal leaves the timing in the request annotations in charge.
 def remember_subhttp_grid(uri, outfile, size, maxtime) =
   fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop|washout|exit):([0-9]+(?:\\.[0-9]+)?)(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
-  probe = list.assoc(default="", 1, fields)
+  probe = subhttp_probe_id(uri)
+  supplied_probe = list.assoc(default="", 1, fields)
   expected = list.assoc(default="", 2, fields)
   budget = min(0.25, maxtime - time() - 0.1)
-  if probe != "" and string(size) == list.assoc(default="", 3, fields) and budget > 0. then
-    ret = process.run(timeout=budget, "timeout --signal=KILL #{budget}s sha256sum -- #{process.quote(outfile)}")
-    digest = list.hd(default="", string.split(separator=" ", ret.stdout))
-    if ret.status == "exit" and ret.status.code == 0 and digest == expected then
-      grid = {
-        seconds=float_of_string(default=0., list.assoc(default="", 4, fields)),
-        kind=list.assoc(default="", 5, fields),
-        interval=float_of_string(default=0., list.assoc(default="", 6, fields)),
-        beat_before_end=float_of_string(default=0., list.assoc(default="", 7, fields))
-      }
-      subhttp_grid_proofs := [("#{probe}:#{outfile}", grid), ...list.slice(length=127, subhttp_grid_proofs())]
+  if probe != "" then
+    if supplied_probe == "" or supplied_probe != probe or expected == "" then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof miss: malformed handoff metadata")
+    elsif string(size) != list.assoc(default="", 3, fields) then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof miss: downloaded size changed")
+    elsif budget <= 0. then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof skipped: no hash-check time remained")
+    else
+      ret = process.run(timeout=budget, "timeout --signal=KILL #{budget}s sha256sum -- #{process.quote(outfile)}")
+      digest = list.hd(default="", string.split(separator=" ", ret.stdout))
+      if ret.status == "exit" and ret.status.code == 0 and digest == expected then
+        grid = {
+          seconds=float_of_string(default=0., list.assoc(default="", 4, fields)),
+          kind=list.assoc(default="", 5, fields),
+          interval=float_of_string(default=0., list.assoc(default="", 6, fields)),
+          beat_before_end=float_of_string(default=0., list.assoc(default="", 7, fields))
+        }
+        subhttp_grid_proofs := [("#{probe}:#{outfile}", grid), ...list.slice(length=127, subhttp_grid_proofs())]
+      elsif ret.status != "exit" then
+        log(label="protocol.subhttp", level=2, "whole-track grid proof timed out: status=#{ret.status}")
+      elsif ret.status.code != 0 then
+        log(label="protocol.subhttp", level=2, "whole-track grid proof failed: hash command exited #{ret.status.code}")
+      else
+        log(label="protocol.subhttp", level=2, "whole-track grid proof miss: downloaded audio hash changed")
+      end
     end
   end
 end
