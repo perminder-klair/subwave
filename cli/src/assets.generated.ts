@@ -167,6 +167,7 @@ services:
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -441,6 +442,7 @@ services:
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
       # as tts-heavy — set once and both sidecars pick it up.
       - HF_TOKEN=\${HF_TOKEN:-}
@@ -607,6 +609,7 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -860,6 +863,7 @@ services:
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -1001,6 +1005,7 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -1214,6 +1219,7 @@ services:
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
       - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -1758,6 +1764,10 @@ SITE_URL=
 #                         # Opt-in also for licence reasons: code and weights
 #                         # are MIT, but some training audio is copyrighted
 #                         # (CPJKU/beat_this#18, #21); see CREDITS.md
+# BEAT_THIS_MODEL=/opt/analyzer/models/beat_this-small0.onnx
+#                         # optional model path inside the analyzer container;
+#                         # final0 is supported when its pinned ONNX export is
+#                         # bind-mounted there. small0 is shipped and default.
 # ANALYZE_DOWNBEAT_THREADS=2 # onnxruntime threads per analyzer worker
 #
 # Which heavy-TTS engines the tts-heavy sidecar loads. Chatterbox AND PocketTTS

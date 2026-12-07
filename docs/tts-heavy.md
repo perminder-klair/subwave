@@ -641,6 +641,30 @@ Existing deployments with `ANALYZE_DOWNBEATS=beat-this` stay opted in until an
 operator picks a grid style. On the analyzer, that variable also enables
 [Beat This!](https://github.com/CPJKU/beat_this) for the existing head and tail
 windows. The standard analyzer and AIO images include the CPU `small0` model.
+Whole-track records accept the pinned `small0` and `final0` exports. `small0`
+is the default. `final0` is not baked into the common images: its ONNX export
+is about 82 MB, versus 9.6 MB for `small0`. The analyzer can use it when the
+file is mounted into the container and `BEAT_THIS_MODEL` points to it. The
+CUDA analyzer runs that ONNX export through its CUDA provider; the recorded
+model and checksum identify which export produced each grid.
+
+For example, add this to a local Compose override after placing the pinned
+`final0` ONNX file at `/srv/models/beat_this-final0.onnx` on the host:
+
+```yaml
+services:
+  analyzer:
+    environment:
+      - BEAT_THIS_MODEL=/models/beat_this-final0.onnx
+    volumes:
+      - /srv/models/beat_this-final0.onnx:/models/beat_this-final0.onnx:ro
+```
+
+The `final0` export can be rebuilt with `tools/beat-this/export.py`; its pinned
+ONNX checksum is `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
+The CPU ONNX runtime adds 53 MiB to the analyzer venv on amd64 and 46 MiB on
+arm64; the shipped `small0` model is 9.6 MB. These are the measured runtime
+and model deltas, independent of the rest of the image.
 
 The station prepares missing grids for eligible queued or airing tracks one
 at a time. Playback continues while the analyzer works, and a later play can

@@ -533,6 +533,12 @@ def t_flat_route_hashes_only_a_learned_grid():
     with_state(run, None)
 
 
+def t_model_registry_accepts_both_pinned_exports():
+    assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
+    assert grid.model_name_for_sha256(grid.FINAL0_SHA256) == "final0"
+    assert grid.model_name_for_sha256("0" * 64) is None
+
+
 test("flag values: unset/empty/off are off, beat-this is on, silently", t_flag_values)
 test("an unknown ANALYZE_DOWNBEATS value is off and says so", t_unknown_value_is_off_and_says_so)
 test("flag off: today's grid exactly, no tracker constructed", t_off_is_todays_grid_and_loads_nothing)
@@ -550,6 +556,7 @@ test("invalid timestamp output is rejected; absent evidence stays unknown", t_in
 test("facet windows share one source fingerprint and preserve unknown/capped identity", t_facet_provenance_binds_source_once)
 test("source fingerprint is captured before an owned download is deleted", t_source_fingerprint_survives_owned_cleanup)
 test("the flat route hashes the source only for a learned grid, and still cleans up", t_flat_route_hashes_only_a_learned_grid)
+test("pinned Beat This model hashes retain their model identity", t_model_registry_accepts_both_pinned_exports)
 test("real model: bars land on a synthetic band's downbeats", t_real_model_finds_band_downbeats)
 
 if failures:

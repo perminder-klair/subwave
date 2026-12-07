@@ -5,7 +5,7 @@ import { z } from 'zod';
 export const beatGridProvenanceSchema = z.object({
   version: z.literal(1),
   backend: z.literal('beat-this-onnx'),
-  model: z.enum(['small0', 'custom']),
+  model: z.enum(['small0', 'final0', 'custom']),
   modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
   preprocessingVersion: z.literal(1),
   windowStartMs: z.number().int().nonnegative(),
@@ -37,12 +37,18 @@ export const beatGridSourceSchema = z.object({
 
 export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
 
+export const beatThisModelSha256 = {
+  small0: ['5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'],
+  final0: ['6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965'],
+} as const;
+export const beatThisModelSchema = z.enum(['small0', 'final0']);
+
 export const wholeTrackBeatGridSchema = z.object({
   status: z.enum(['ready', 'sparse']),
   version: z.literal(1),
   backend: z.literal('beat-this-onnx'),
-  model: z.literal('small0'),
-  modelSha256: z.literal('5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'),
+  model: beatThisModelSchema,
+  modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
   preprocessingVersion: z.literal(1),
   durationMs: z.number().int().positive(),
   beatsMs: z.array(z.number().int().nonnegative()),
@@ -51,7 +57,9 @@ export const wholeTrackBeatGridSchema = z.object({
 }).refine(grid => {
   const beats = new Set(grid.beatsMs);
   const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
-  return ready === (grid.status === 'ready')
+  const pinnedHashes: readonly string[] = beatThisModelSha256[grid.model];
+  return pinnedHashes.includes(grid.modelSha256)
+    && ready === (grid.status === 'ready')
     && [grid.beatsMs, grid.downbeatsMs].every(times =>
       times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
     && grid.downbeatsMs.every(time => beats.has(time));

@@ -55,7 +55,9 @@ import time
 import urllib.request
 import warnings
 
-from beat_this_grid import BT_SR, DownbeatTracker, PREPROCESSING_VERSION, SMALL0_SHA256, grid_evidence
+from beat_this_grid import (
+    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_name_for_sha256,
+)
 
 # 40s is enough for stable BPM (beat_track) / key (chroma); intro detection
 # only needs the first ~20-30s. Env-overridable; the window is shared by
@@ -2105,7 +2107,7 @@ def measure_bar_grid(y, sr, librosa, beat_frames, offset_s=0.0):
                     reference = []
                 provenance = {
                     "version": 1, "backend": "beat-this-onnx",
-                    "model": "small0" if tracker.model_sha256 == SMALL0_SHA256 else "custom",
+                    "model": model_name_for_sha256(tracker.model_sha256) or "custom",
                     "modelSha256": tracker.model_sha256,
                     "preprocessingVersion": PREPROCESSING_VERSION,
                     "windowStartMs": int(round(offset_s * 1000)),
@@ -4582,8 +4584,9 @@ def whole_beat_grid_facet(librosa, req, name):
             return _ok({"beat_grid_source": source})
 
         tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
-        if tracker is None or tracker.model_sha256 != SMALL0_SHA256:
-            return _unavailable("Beat This small0 model unavailable")
+        model = model_name_for_sha256(tracker.model_sha256) if tracker else None
+        if tracker is None or model is None:
+            return _unavailable("A supported Beat This model is unavailable")
         import numpy as np
 
         decode_started = time.monotonic()
@@ -4614,7 +4617,7 @@ def whole_beat_grid_facet(librosa, req, name):
                                           "totalMs": round((time.monotonic() - started) * 1000)},
                     "whole_beat_grid": {
             "status": "ready" if len(beats_ms) >= 4 and len(downbeats_ms) >= 2 else "sparse",
-            "version": 1, "backend": "beat-this-onnx", "model": "small0", "modelSha256": SMALL0_SHA256,
+            "version": 1, "backend": "beat-this-onnx", "model": model, "modelSha256": tracker.model_sha256,
             "preprocessingVersion": PREPROCESSING_VERSION,
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
         }})

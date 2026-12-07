@@ -23,6 +23,7 @@ a station or in an image build.
 | What | Pin |
 | --- | --- |
 | Shipped model | `small0` ONNX, release `beat-this-small0-v1`, `https://github.com/perminder-klair/subwave/releases/download/beat-this-small0-v1/beat_this-small0.onnx`, sha256 `5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf` |
+| Optional model | `final0` ONNX, 82,236,463 bytes, sha256 `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`; mount it into the analyzer and set `BEAT_THIS_MODEL` |
 | beat_this | v1.1.0, commit `ad7974846029835307ba19a3d5cefbf40b243041` |
 | `small0` checkpoint | `https://f0k.de/pubs/2024_ismir/beat_this-small0.ckpt`, sha256 `6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b` |
 | `final0` checkpoint | `https://f0k.de/pubs/2024_ismir/beat_this-final0.ckpt`, sha256 `8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331` |

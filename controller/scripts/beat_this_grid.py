@@ -10,6 +10,12 @@ import os
 
 PREPROCESSING_VERSION = 1
 SMALL0_SHA256 = "5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf"
+FINAL0_SHA256 = "6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965"
+MODEL_SHA256 = {"small0": (SMALL0_SHA256,), "final0": (FINAL0_SHA256,)}
+
+
+def model_name_for_sha256(sha256):
+    return next((name for name, digests in MODEL_SHA256.items() if sha256 in digests), None)
 
 BT_SR = 22050
 BT_N_FFT = 1024

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
+import { beatThisModelSha256, wholeTrackBeatGridSchema } from '../src/schemas/beat-grid.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
 
 const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
@@ -73,6 +74,17 @@ test.after(async () => {
   sidecar.closeAllConnections();
   await new Promise<void>(resolve => sidecar.close(() => resolve()));
   await removeTempDir(state);
+});
+
+test('whole-track grids accept registered final0 exports and reject mismatched pins', () => {
+  const grid = {
+    status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'final0',
+    modelSha256: beatThisModelSha256.final0[0], preprocessingVersion: 1,
+    durationMs: 2000, beatsMs: [0, 500, 1000, 1500], downbeatsMs: [0, 1000],
+    source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
+  };
+  assert.equal(wholeTrackBeatGridSchema.safeParse(grid).success, true);
+  assert.equal(wholeTrackBeatGridSchema.safeParse({ ...grid, modelSha256: beatThisModelSha256.small0[0] }).success, false);
 });
 
 test('whole-track preparation respects the opt-in and persists only verified recordings', async () => {
