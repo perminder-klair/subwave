@@ -137,6 +137,7 @@ import {
   normalizeDuckDepth,
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
+  normalizeMicMaxSeconds,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -716,6 +717,11 @@ export async function load() {
     // Repaired like the handover offset: a hand-edited 0 must not read as off.
     autoReturn: {
       minutes: normalizeAutoReturnMinutes(stored.autoReturn?.minutes, DEFAULTS.autoReturn.minutes),
+    },
+    // Only a literal true turns the live mic on: a hand edit must not open it.
+    mic: {
+      enabled: stored.mic?.enabled === true,
+      maxSeconds: normalizeMicMaxSeconds(stored.mic?.maxSeconds, DEFAULTS.mic.maxSeconds),
     },
     station:
       typeof stored.station === 'string' && stored.station.trim()
@@ -1850,6 +1856,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // at each programme tick, not handed to liquidsoap as a startup file.
     const hv = parseSettingsPatchKey<{ offsetMinutes?: number }>('handover', patch.handover);
     if (hv.offsetMinutes !== undefined) next.handover.offsetMinutes = hv.offsetMinutes;
+  }
+  if ('mic' in patch) {
+    // `enabled` is a liquidsoap_mic_enabled.txt handoff, read at the mixer's
+    // next start; `maxSeconds` is read live by routes/mic.ts.
+    const mc = parseSettingsPatchKey<{ enabled?: boolean; maxSeconds?: number }>('mic', patch.mic);
+    next.mic = { ...next.mic };
+    if (mc.enabled !== undefined && mc.enabled !== cur.mic.enabled) {
+      next.mic.enabled = mc.enabled;
+      restart = true;
+    }
+    if (mc.maxSeconds !== undefined) next.mic.maxSeconds = mc.maxSeconds;
   }
   if ('autoReturn' in patch) {
     // No restart: broadcast/auto-return-policy.ts reads it on every tick.

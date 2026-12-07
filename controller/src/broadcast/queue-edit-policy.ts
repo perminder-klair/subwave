@@ -132,8 +132,9 @@ export function settleOrder(planned: readonly string[], now: readonly string[]):
  * no id to take back, so the row stays where it is (a move refuses it, a
  * clear and a checked remove keep it). Only a sent row can have one.
  */
-export function breakArmedAhead(row: { sent?: boolean; pauseDelaySec?: number | null }): boolean {
-  return !!row.sent && row.pauseDelaySec != null;
+export function breakArmedAhead(row: { sent?: boolean; pauseDelaySec?: number | null; micHoldAhead?: string }): boolean {
+  // A live mic hold (S20) is the same: a silence in dj_queue ahead of the row.
+  return !!row.sent && (row.pauseDelaySec != null || !!row.micHoldAhead);
 }
 
 /** The first index at which two orders differ, or -1 when they are equal. */

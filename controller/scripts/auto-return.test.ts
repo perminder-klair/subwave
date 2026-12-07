@@ -287,10 +287,12 @@ test('every on-air write route carries the reset, and no read does', () => {
   const all = [djRouter, jinglesRouter, sfxRouter, steerRouter, showsRouter].flatMap(routes);
   const resetting = all.filter((r) => r.resets).map((r) => r.key).sort();
   assert.deepEqual(resetting, [
+    'DELETE /dj/drop/:id',
     'DELETE /dj/queue/:trackId',
     'DELETE /dj/queue/block/:blockId',
     'DELETE /schedule/override',
     'DELETE /steer',
+    'POST /dj/drop',
     'POST /dj/fade',
     'POST /dj/mode',
     'POST /dj/queue-block',

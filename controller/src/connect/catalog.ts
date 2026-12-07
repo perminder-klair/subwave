@@ -186,6 +186,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'upcoming items carry `airsAt`, a live-edge forecast of when they start. Both are ' +
           'absent when the station cannot measure them. ' +
           'Polled by the web player every 5s alongside /now-playing. ' +
+          '`requests` says whether listener requests are open now: `{ open: true }`, or ' +
+          '`{ open: false, reason: "station" | "show", message }` with the plain-text line to show ' +
+          'in place of the request form; absent on an older controller, which means open ' +
+          '(docs/api.md, Listener requests). ' +
           'The DJ booth log is operator diagnostics and is not part of this read.',
         auth: 'none',
         responseExample: {
@@ -198,6 +202,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           autoPick: true,
           autoLink: true,
           theme: { active: 'midnight' },
+          requests: { open: true },
           timezone: 'Europe/London',
         },
       },
@@ -376,7 +381,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'Submit a free-text request ("something slower", "play some Bowie"). ' +
           'Returns a 202 receipt with a requestId immediately; the booth resolves ' +
           'it asynchronously. Poll GET /request/:id for the result. Rate-limited ' +
-          'and paused when nobody is listening.',
+          'and paused when nobody is listening. 503 { success: false, message } while ' +
+          'requests are closed (the line GET /state → requests publishes) or nobody is ' +
+          'listening (left out of /state on purpose); show its message.',
         auth: 'none',
         mutatesAir: true,
         bodyExample: { text: 'something slower than this', name: 'alex' },

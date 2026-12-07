@@ -183,6 +183,16 @@ export interface QueueItem {
   linkClockAt?: number | null;
   introWav?: string | null;
   introAired?: boolean;
+  // The operator's voice drops placed before this track (voice-drop.ts, S4),
+  // in the order they air. They take the change into this track in place of
+  // its link: publishIntro airs them instead, and placing one clears the
+  // link. A drop is tied to the track after its gap: it moves with it, and
+  // where it goes when this row leaves the queue is drop-placement-policy.ts.
+  drops?: PlacedDrop[];
+  // A live mic hold (routes/mic.ts, S20) is queued ahead of this track: the
+  // music holds there while the DJ talks. Its id; set when the mic is armed
+  // for the change into this track, cleared when the break ends or is undone.
+  micHoldAhead?: string;
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
   // (broadcast/bed-policy.ts). The bed's own start is what fires airIntro — see
@@ -201,6 +211,10 @@ export interface QueueItem {
   // `upcoming` entry, so nothing that forecasts an air time from the queue can
   // see it — this is how the show-boundary cut (#1574) accounts for it.
   bedDelaySec?: number;
+  // The speech the queued bed was sized for (ms, padded as speechDurationMs
+  // counts it), so a change to the row's voice drops can tell whether the bed
+  // still holds them (drop-placement-policy.ts bedRefitNeeded).
+  bedVoiceMs?: number;
   // Seconds a pause-and-talk silence pushes this item back after subtracting
   // the two crossfades it overlaps. Like bedDelaySec, the silent request goes
   // straight to next.txt and is otherwise invisible to queue forecasts.
@@ -294,3 +308,11 @@ export interface NowPlaying {
 //   aggressive → uniform 1-3 tracks
 // A DJ-mode persona reads one rung chattier (effectiveFrequency), so it links
 
+/** A voice drop waiting in the queue (broadcast/voice-drop.ts). */
+export interface PlacedDrop {
+  id: string;
+  wavPath: string;
+  durationSec: number;
+  /** The operator token that placed it (S6), for the admin booth log. */
+  by?: string;
+}

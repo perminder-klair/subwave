@@ -32,6 +32,7 @@ import { resolveShowIds } from '../schemas/show-server.js';
 import {
   DUCK_DEPTH_BOUNDS,
   AUTO_RETURN_MINUTES_BOUNDS,
+  MIC_MAX_SECONDS_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
   HANDOVER_OFFSET_STEP_MINUTES,
   SETTINGS_BACKUP_CADENCES,
@@ -163,6 +164,17 @@ export function normalizeAutoReturnMinutes(raw: unknown, fallback: number): numb
     && Number.isInteger(raw)
     && raw >= AUTO_RETURN_MINUTES_BOUNDS.min
     && raw <= AUTO_RETURN_MINUTES_BOUNDS.max
+    ? raw
+    : fallback;
+}
+
+// The stored live mic limit (S20), repaired like the auto-return minutes: a
+// value outside the bounds falls back to the default.
+export function normalizeMicMaxSeconds(raw: unknown, fallback: number): number {
+  return typeof raw === 'number'
+    && Number.isInteger(raw)
+    && raw >= MIC_MAX_SECONDS_BOUNDS.min
+    && raw <= MIC_MAX_SECONDS_BOUNDS.max
     ? raw
     : fallback;
 }

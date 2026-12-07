@@ -343,6 +343,7 @@ test('every manual on-air route records its press', () => {
     ['jingles.ts', "router.post('/jingles/:filename/play'", "action: 'jingle'"],
     ['sfx.ts', "router.post('/sfx/:name/play'", "action: 'sfx'"],
     ['dj.ts', "router.post('/dj/say'", "action: 'say'"],
+    ['dj.ts', "router.post('/dj/drop'", "action: 'drop'"],
     ['dj.ts', "router.post('/dj/segment'", "action: 'segment'"],
     ['dj.ts', "router.post('/dj/skill'", "action: 'skill'"],
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip'"],
@@ -356,6 +357,8 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/fade'", "action: 'fade'"],
     ['dj.ts', "router.post('/dj/queue-track'", "action: 'queue'"],
     ['dj.ts', "'/dj/queue-block'", "action: 'queue'"],
+    // The live mic records its press when the mic opens on air, not at a route.
+    ['mic.ts', 'function open(', "action: 'mic'"],
   ];
   for (const [file, route, call] of expect) {
     assert.ok(handler(read(file), route).includes(call), `${route} records ${call}`);

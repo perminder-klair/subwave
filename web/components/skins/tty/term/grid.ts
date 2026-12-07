@@ -1,5 +1,6 @@
-// The character grid every TTY drawing writes into: one code point and one
-// palette index per cell. Pure — no DOM — so scenes, instruments and the
+// The character grid every TTY drawing writes into: one code point, one
+// palette index (with palette.ts's bold bit) and an optional paper colour
+// per cell. Pure — no DOM — so scenes, instruments and the
 // cover can be built and tested in Node; AsciiCanvas is the only painter.
 //
 // Coordinates are cells and may be fractional or off the grid: writes round
@@ -92,12 +93,17 @@ export class Grid {
   readonly rows: number;
   readonly chars: Uint32Array;
   readonly ink: Uint16Array;
+  /** A cell's background: 0 for none (the canvas shows the page through),
+   *  else a palette index plus one. Drawings leave it alone; the console
+   *  face's filled labels and inverse cells are what set it. */
+  readonly paper: Uint16Array;
 
   constructor(cols: number, rows: number) {
     this.cols = Math.max(0, Math.floor(cols));
     this.rows = Math.max(0, Math.floor(rows));
     this.chars = new Uint32Array(this.cols * this.rows).fill(SPACE);
     this.ink = new Uint16Array(this.cols * this.rows);
+    this.paper = new Uint16Array(this.cols * this.rows);
   }
 
   /** On the grid — and false for NaN, which a drawing's maths can produce. */
@@ -108,6 +114,29 @@ export class Grid {
   clear(): void {
     this.chars.fill(SPACE);
     this.ink.fill(0);
+    this.paper.fill(0);
+  }
+
+  /** `src` laid over this grid with its top-left at (x, y), clipped to both:
+   *  every cell it covers, blank ones too, so it replaces what was there. A
+   *  wide glyph cut in half at the clip edge is blanked rather than left
+   *  orphaned. */
+  blit(src: Grid, x: number, y: number): void {
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    const c0 = Math.max(0, -x0);
+    const c1 = Math.min(src.cols, this.cols - x0);
+    if (c1 <= c0) return;
+    for (let r = Math.max(0, -y0); r < src.rows && y0 + r < this.rows; r++) {
+      const from = r * src.cols;
+      const to = (y0 + r) * this.cols + x0;
+      this.chars.set(src.chars.subarray(from + c0, from + c1), to + c0);
+      this.ink.set(src.ink.subarray(from + c0, from + c1), to + c0);
+      this.paper.set(src.paper.subarray(from + c0, from + c1), to + c0);
+      if (src.chars[from + c0] === WIDE_TAIL) this.chars[to + c0] = SPACE;
+      const last = to + c1 - 1;
+      if (c1 < src.cols && src.chars[from + c1] === WIDE_TAIL) this.chars[last] = SPACE;
+    }
   }
 
   /** Code point at a cell, or SPACE off the grid. */

@@ -28,7 +28,7 @@ Every split-service proxy must apply these rules in this order:
 | `/api/listener-auth` and anything starting with it | none | none | Return 404 or otherwise deny it before the general API rule. Match it as a case-insensitive prefix: the controller also answers `/listener-auth/` and any case variant, so an exact-path rule leaves those routed. Icecast calls this password callback over the private Compose network; it must not be public. |
 | `/stream*` | Icecast on `:7702` | unchanged | Disable response buffering, caching, and compression. Match the prefix so optional Opus, FLAC, and AAC mounts work without another proxy edit. Drop `WWW-Authenticate` from the response for a client that can't answer it, and only then: see [The stream's 401 challenge](#the-streams-401-challenge). |
 | `/listen.pls`, `/listen.m3u` | Controller on `:7701` | unchanged | These tune-in files are controller routes, not Icecast routes. |
-| `/api/*` | Controller on `:7701` | strip `/api` | `/api/health` must reach the controller as `/health`. Keep streaming responses such as diagnosis events unbuffered. Pass error responses through unchanged, with no custom error pages (nginx `proxy_intercept_errors`, a Traefik `errors` middleware): the web player and the app read the controller's own `/api/station-auth` answers to tell a right or wrong station password from a proxy's 401 or login page. |
+| `/api/*` | Controller on `:7701` | strip `/api` | `/api/health` must reach the controller as `/health`. Keep streaming responses such as diagnosis events unbuffered. Pass WebSocket upgrades through: the live mic (`/api/dj/mic`) is one (Caddy and Traefik do this by themselves; nginx needs `proxy_http_version 1.1` and the `Upgrade`/`Connection` headers). Pass error responses through unchanged, with no custom error pages (nginx `proxy_intercept_errors`, a Traefik `errors` middleware): the web player and the app read the controller's own `/api/station-auth` answers to tell a right or wrong station password from a proxy's 401 or login page. |
 | everything else | Web on `:7700` | unchanged | Player, admin, onboarding, manual, and static assets. |
 
 The examples use the default ports and a proxy on the same host. Replace
@@ -174,6 +174,12 @@ location /api/ {
     proxy_pass http://127.0.0.1:7701/;
     proxy_buffering off;
     proxy_read_timeout 1h;
+    # The live mic is a WebSocket (/api/dj/mic): pass the upgrade through.
+    # $http_connection carries the client's own header, so plain requests
+    # keep theirs.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
 }
 
 location / {
@@ -270,6 +276,12 @@ location /api/ {
     proxy_pass http://SUBWAVE_HOST:7701/;
     proxy_buffering off;
     proxy_read_timeout 1h;
+    # The live mic is a WebSocket (/api/dj/mic): pass the upgrade through.
+    # $http_connection carries the client's own header, so plain requests
+    # keep theirs.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
 }
 ```
 

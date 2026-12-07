@@ -473,6 +473,11 @@ function showObjectSchema(ctx: ShowSchemaContext) {
           .max(SHOW_DESCRIPTION_MAX, `description must be 0-${SHOW_DESCRIPTION_MAX} chars`)
           .default(''),
       ),
+      // Listener requests closed while this show is on air (a live set, an
+      // album played start to finish). Off by default, and off is requests as
+      // they always were. The decision is util/requests-open.ts; operator
+      // pushes never pass through it. Declared last for the key order.
+      closeRequests: showBool(),
     })
     // Needs two fields at once, so it cannot live on guestPersonaIds.
     .check((c) => {

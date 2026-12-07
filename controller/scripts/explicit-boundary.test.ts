@@ -144,7 +144,7 @@ test('with no clean show anywhere the check never reads the library', async () =
   const q = stage({ flag: false });
   await enqueue(q, TAGGED);
   q.airForecastSec = () => assert.fail('a forecast was worked out for a station with no clean show');
-  assert.equal(q.automaticIneligible(q.upcoming[0]), false);
+  assert.equal(q.drainIneligible(q.upcoming[0]), false);
 });
 
 test('a dropped pick takes its link with it', async () => {
