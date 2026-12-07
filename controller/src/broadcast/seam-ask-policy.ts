@@ -19,7 +19,13 @@
 //     operator's side on them (`overlayOperatorAsk`) just after it records the
 //     DJ's ask, so the seam record keeps what the DJ asked for, the anti-streak
 //     ledger counts the DJ's choice only, and clearing the ask (`null`) brings
-//     the DJ's back with nothing to restore.
+//     the DJ's back with nothing to restore. The overlay runs once per track:
+//     it keeps the DJ's flags beside it (`track.djGestures`), which take the
+//     same strips as the track's ahead of the ledger, so the ledger reads the
+//     DJ's choice as it would with no ask; and a row a queue edit takes back
+//     and the drain resends is not overlaid again, so what its first pass
+//     stripped stays stripped. Kept flags also mark the track handed over
+//     across a restart, which forgets which rows the drain reached.
 //   * The same validation as the DJ's: a press is refused with the drain's own
 //     strip code when the drain would take the gesture back (DJ mode off,
 //     switched off, no predecessor, a stem-blend or show-change seam, the
@@ -34,9 +40,9 @@
 //     station's, not an ask, so an exit `normal` on a capped track still airs it.
 
 import type { SeamAskRefusal, SeamAskSide, SeamOperatorAsk } from '../schemas/transitions.js';
-import type { TransitionEffect } from '../settings/vocab.js';
+import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { ENTRY_EFFECTS } from './queue/pure.js';
-import type { Track } from './queue/types.js';
+import type { DjGestures, Track } from './queue/types.js';
 
 type EntryEffect = (typeof ENTRY_EFFECTS)[number];
 export type SeamAskEffect = TransitionEffect | 'normal';
@@ -121,10 +127,21 @@ export function nextOperatorAsk(
 /** At the drain, before any strip: put the operator's side in place of the
  *  DJ's on the track's flags. A side the operator did not ask about is left
  *  as the DJ armed it. The length cap's auto-washout is armed after this, by
- *  the drain, so it is never an ask either way. */
-export function overlayOperatorAsk(track: Track): void {
-  const ask = track.operatorAsk as SeamOperatorAsk | undefined;
-  if (!ask) return;
+ *  the drain, so it is never an ask either way.
+ *
+ *  Once per track. The DJ's own flags are kept as `track.djGestures` and
+ *  returned, for the drain to strip as it strips the track's, so the ledger
+ *  reads the DJ's choice where it would without an ask. A later pass (a row a
+ *  queue edit took back and the drain resends) finds them kept, overlays
+ *  nothing and returns them, so a gesture the first pass stripped stays
+ *  stripped, as the DJ's does. Null with no ask. */
+export function overlayOperatorAsk(track: Track): DjGestures | null {
+  if (track.djGestures) return track.djGestures;
+  const ask = track.operatorAsk;
+  if (!ask) return null;
+  const dj: DjGestures = {};
+  for (const k of [...TRANSITION_EFFECTS, 'washoutAuto'] as const) if (track[k]) dj[k] = true;
+  track.djGestures = dj;
   if (ask.entry) {
     for (const k of ENTRY_EFFECTS) delete track[k];
     if (ask.entry !== 'normal') track[ask.entry] = true;
@@ -135,6 +152,7 @@ export function overlayOperatorAsk(track: Track): void {
     delete track.loop;
     if (ask.exit !== 'normal') track[ask.exit] = true;
   }
+  return dj;
 }
 
 /** Whether the operator's ask owns the side `effect` sits on, which exempts

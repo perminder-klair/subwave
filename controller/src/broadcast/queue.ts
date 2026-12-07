@@ -127,6 +127,7 @@ import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import * as pickStems from './pick-stems.js';
 import type {
+  DjGestures,
   DjLogEntry,
   NowPlaying,
   Persona,
@@ -1604,17 +1605,19 @@ class Queue {
       const ask = transitionAskOf(item.track);
       if (ask) item.track.transitionAsk = ask;
     }
-    // Where the operator asked, the model's choice for the anti-streak ledger
-    // is read now, before the ask replaces it: the ledger rations the model's
-    // habit. Without an ask it is read below, after the seam strips, as before.
-    const djChoice = item.track.operatorAsk ? transitionAskOf(item.track) : undefined;
     // The operator's ask (#2511, seam-ask-policy.ts) takes its side's place on
     // the DJ's flags, after the DJ's ask is recorded and before every strip
-    // below, which judge it as they judge the DJ's.
-    seamAsk.overlayOperatorAsk(item.track);
+    // below, which judge it as they judge the DJ's. Once: a resent row keeps
+    // what its first pass stripped. `djFlags` is the DJ's own flags, kept
+    // beside the track: every strip ahead of the anti-streak ledger takes them
+    // too (`stripDj`), so the ledger counts the model's choice exactly as it
+    // would without an ask. Null without one.
+    const djFlags = seamAsk.overlayOperatorAsk(item.track);
+    const stripDj = (kind: TransitionEffect) => { if (djFlags) delete djFlags[kind]; };
     // Persona flipped out of DJ mode between the pick and the drain: the
     // effects gate below never runs, so make sure no flag survives to annotate.
     if (!persona?.djMode) {
+      TRANSITION_EFFECTS.forEach(stripDj);
       if (item.track.sweep || item.track.washout || item.track.blend || item.track.dissolve || item.track.chop || item.track.loop) this.stripEffect(item.track, 'dj mode off', 'dj-mode-off');
       return;
     }
@@ -1629,7 +1632,9 @@ class Queue {
     // sweep shapes ENTRY and washout EXIT, so one pick can legitimately carry
     // both and switching off the sweep must not take the washout with it.
     for (const kind of TRANSITION_EFFECTS) {
-      if (item.track[kind] && !settings.effectEnabled(kind)) {
+      if (settings.effectEnabled(kind)) continue;
+      stripDj(kind);
+      if (item.track[kind]) {
         this.noteDrop(item.track, kind, 'switched-off');
         delete item.track[kind];
         this.log('mix', `${kind} dropped (switched off in settings)`);
@@ -1650,6 +1655,7 @@ class Queue {
     if (!prevTrack) {
       // Nothing on-air to validate against (first track after boot) — an
       // effect on a cold start would garnish silence; drop it.
+      TRANSITION_EFFECTS.forEach(stripDj);
       if (item.track.sweep || item.track.washout || item.track.blend || item.track.dissolve || item.track.chop || item.track.loop) this.stripEffect(item.track, 'no predecessor', 'no-predecessor');
       return;
     }
@@ -1694,13 +1700,14 @@ class Queue {
     // Re-run wherever a later strip takes away what kept it off (a variety-
     // stripped washout or loop, a loop with no tempo): the cap's echo-out is
     // not a choice those strips ration.
-    const armCapWashout = () => {
-      if (cappedExit && !item.track.washout && !item.track.loop && settings.effectEnabled('washout')) {
-        item.track.washout = true;
-        item.track.washoutAuto = true;
+    const armCapWashout = (t: DjGestures = item.track) => {
+      if (cappedExit && !t.washout && !t.loop && settings.effectEnabled('washout')) {
+        t.washout = true;
+        t.washoutAuto = true;
       }
     };
     armCapWashout();
+    if (djFlags) armCapWashout(djFlags);
 
     // Ending-aware exit canvas (feature: outro analysis). The pair-sized
     // feature-1 value above can't be applied (#749), but a track's measured
@@ -1754,6 +1761,7 @@ class Queue {
     // which is still a live seam.
     if (item.stemSeam) {
       for (const k of ['sweep', 'blend', 'dissolve', 'chop'] as const) {
+        stripDj(k);
         if (item.track[k]) {
           this.noteDrop(item.track, k, 'stem-seam');
           delete item.track[k];
@@ -1772,6 +1780,7 @@ class Queue {
     // applyBoundaryStamps, with or without pair-drain.
     if (prevTrack.showFade) {
       for (const k of ['sweep', 'blend', 'dissolve', 'chop'] as const) {
+        stripDj(k);
         if (item.track[k]) {
           this.noteDrop(item.track, k, 'show-boundary');
           delete item.track[k];
@@ -1797,15 +1806,22 @@ class Queue {
     // Targeted, like the switch strip: only the counted ask goes. The blanket
     // stripEffect() also took the cap's auto-washout off a capped pick whose
     // ask was the third sweep, and the forced cut aired bare.
-    // An operator ask on the choice's side is exempt: it already replaced the
+    // Under an operator ask the choice is read off the DJ's own flags, stripped
+    // above as the track's were, and this strip and the vetoes below take them
+    // too, so a resent row's ledger reads what it would with no ask. An
+    // operator ask on the choice's side is exempt: it already replaced the
     // model's choice there, and a manual press skips the automatic gates.
-    const choice = djChoice !== undefined ? djChoice : transitionAskOf(item.track);
+    const choice = transitionAskOf(djFlags ?? item.track);
     const last2 = this._recentEffects.slice(-2);
-    if (choice && choice !== 'normal' && !seamAsk.operatorOwnsSide(item.track, choice)
-      && last2.length >= 2 && last2.every(k => k === choice)) {
-      this.noteDrop(item.track, choice, 'variety');
-      delete item.track[choice];
-      this.log('mix', `${choice} dropped (variety — third ${choice} in a row)`);
+    const streak = choice && choice !== 'normal' && last2.length >= 2 && last2.every(k => k === choice) ? choice : null;
+    if (streak && djFlags) {
+      stripDj(streak);
+      armCapWashout(djFlags);
+    }
+    if (streak && !seamAsk.operatorOwnsSide(item.track, streak)) {
+      this.noteDrop(item.track, streak, 'variety');
+      delete item.track[streak];
+      this.log('mix', `${streak} dropped (variety — third ${streak} in a row)`);
       armCapWashout();
     }
     if (choice) {
@@ -1820,8 +1836,10 @@ class Queue {
     // The yield and pair-fit vetoes are seam-ask-policy.ts entryVeto, which the
     // operator's press reads too, so it refuses what this would strip.
     const vetoEntry = (kind: 'sweep' | 'blend' | 'dissolve' | 'chop', pairFitWhy: string) => {
+      const fits = () => mix.effectAllowedFor(kind, cur, next);
+      if (djFlags?.[kind] && seamAsk.entryVeto(kind, prevTrack, fits)) stripDj(kind);
       if (!item.track[kind]) return;
-      const veto = seamAsk.entryVeto(kind, prevTrack, () => mix.effectAllowedFor(kind, cur, next));
+      const veto = seamAsk.entryVeto(kind, prevTrack, fits);
       if (!veto) return;
       this.noteDrop(item.track, kind, veto);
       delete item.track[kind];
@@ -1866,6 +1884,10 @@ class Queue {
     // loop needs the track's measured BPM — an arbitrary-length loop of an
     // unmeasured track is noise, not craft (editorial otherwise, like the
     // washout — the variety ledger rations it).
+    if (djFlags?.loop && seamAsk.exitVeto('loop', next.bpm)) {
+      stripDj('loop');
+      armCapWashout(djFlags);
+    }
     if (item.track.loop && seamAsk.exitVeto('loop', next.bpm)) {
       this.noteDrop(item.track, 'loop', 'no-tempo');
       delete item.track.loop;
@@ -6777,7 +6799,8 @@ class Queue {
       next: item ? {
         id: item.track?.id ?? null,
         sent: item.sent === true,
-        drained: this._mixApplied.has(item),
+        // djGestures outlives a restart, which empties _mixApplied.
+        drained: this._mixApplied.has(item) || item.track.djGestures != null,
         stemSeam: item.stemSeam === true,
       } : null,
       prev,

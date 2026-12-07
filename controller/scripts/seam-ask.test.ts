@@ -263,6 +263,50 @@ test('the drain judges the ask again: a pair that changed since the press is a r
   assert.deepEqual(item.track.mixDrops, [{ effect: 'sweep', reason: 'pair-fit' }]);
 });
 
+test('a resent row keeps what its first pass stripped, as the DJ\'s does', async () => {
+  const resend = (operatorAsk?: Record<string, string>) => {
+    const item = stage({ sweep: true }, { onAir: { loop: true } });
+    if (operatorAsk) item.track.operatorAsk = operatorAsk;
+    queue.applyMixTransition(item as never);
+    assert.equal(item.track.sweep, undefined, 'the first pass yields to the loop');
+    // A queue edit takes the row back and moves it behind a plain track: the
+    // drain runs it again, against a neighbour with no loop.
+    q.current.track = { id: 'moved', title: 'Moved', artist: 'C', duration: 300 };
+    queue.applyMixTransition(item as never);
+    return { track: item.track, ledger: [...q._recentEffects] };
+  };
+  const { track: dj, ledger: djLedger } = resend();
+  const { track: op, ledger: opLedger } = resend({ entry: 'sweep' });
+  assert.equal(op.sweep, dj.sweep, 'the operator\'s stripped sweep is not armed again');
+  assert.equal(op.sweep, undefined);
+  assert.deepEqual(op.mixDrops, [{ effect: 'sweep', reason: 'yields-to-exit' }]);
+  assert.deepEqual(opLedger, djLedger, 'the ledger counts the resend as it would with no ask');
+  assert.deepEqual(djLedger, ['sweep', 'normal']);
+});
+
+test('under an ask the ledger counts the DJ\'s choice after the same strips', async () => {
+  const ledgerAfter = (operatorAsk?: Record<string, string>) => {
+    const item = stage({ sweep: true });
+    item.stemSeam = true;
+    if (operatorAsk) item.track.operatorAsk = operatorAsk;
+    queue.applyMixTransition(item as never);
+    return [...q._recentEffects];
+  };
+  const dj = ledgerAfter();
+  assert.deepEqual(ledgerAfter({ exit: 'normal' }), dj, 'a stem-seam strip of the DJ\'s sweep counts alike with an ask');
+  assert.deepEqual(dj, ['normal']);
+});
+
+test('a row the drain reached before a restart is still handed over', async () => {
+  const item = stage({ sweep: true });
+  item.track.operatorAsk = { entry: 'chop' };
+  queue.applyMixTransition(item as never);
+  q._mixApplied = new WeakSet(); // a restart forgets which rows the drain reached
+  const res = await ask({ expectId: 'next', effect: 'blend' });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.reason, 'handed-over');
+});
+
 // --- the record of the press -------------------------------------------------------
 
 test('a press writes its booth line; a refusal writes none', async () => {

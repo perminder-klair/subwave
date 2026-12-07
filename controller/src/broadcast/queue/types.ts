@@ -9,6 +9,9 @@ import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 import type { MixDropReason, SeamOperatorAsk } from '../../schemas/transitions.js';
 
+/** A track's transition-effect flags alone, as transitionAskOf reads them. */
+export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
+
 // A persona as it flows through the queue's voice path — only `id`/`name`/
 // `djMode` are read here; the rest rides through to tts.speak()/voiceGainDb().
 export interface Persona {
@@ -70,6 +73,12 @@ export interface Track {
   // it on the DJ's flags. Kept after, for the seam read and the play event.
   // Never annotated to Liquidsoap.
   operatorAsk?: SeamOperatorAsk;
+  // The DJ's own gesture flags under an operator ask, kept by the drain's one
+  // overlay (seam-ask-policy.ts overlayOperatorAsk) and put through the same
+  // strips as the track's, so the anti-streak ledger reads the DJ's choice as
+  // it would without an ask. Its presence marks the overlay as done: a resent
+  // row is never overlaid again. Never annotated to Liquidsoap.
+  djGestures?: DjGestures;
   [k: string]: unknown;
 }
 
