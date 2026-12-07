@@ -1,8 +1,9 @@
 import { librarySourceKey } from './local-identity.js';
 import { runResearchDatabaseWork } from './db.js';
 import { enqueueNextGeniusLibrarySeed, librarySeedRecording, associateCachedLibrarySeed } from './genius-seeding.js';
-import { cachedGeniusSong, expandGeniusSamples, registerGeniusTraversal,
+import { cachedGeniusSong,
   traversalHasSource, traversalRecording, geniusTraversalArtistAllowed, knownGeniusSongId, associateCachedGeniusSong } from './genius-traversal.js';
+import { expandGeniusSamplesInBackground, persistGeniusResultInBackground } from './genius-persistence.js';
 import * as settings from '../settings.js';
 import { GeniusProvider, GeniusRequestError } from './genius.js';
 import { geniusAccessToken } from './genius-token.js';
@@ -92,7 +93,7 @@ export class GeniusResearchWorker {
     const timeout = setTimeout(() => controller.abort(), job.subjectType === 'release' ? 180_000 : 45_000);
     try {
       if (job.capability === 'expand-samples') {
-        if (expandGeniusSamples(job.subjectId)) repository.finishResearchJob(job.id, 'complete');
+        if (await expandGeniusSamplesInBackground(job.subjectId)) repository.finishResearchJob(job.id, 'complete');
         else repository.requeueResearchJob(job.id);
         return true;
       }
@@ -150,9 +151,7 @@ export class GeniusResearchWorker {
           const reused = cached && localTrackId && (job.capability === 'library-seed'
             ? associateCachedLibrarySeed(localTrackId, result.identity.providerId)
             : associateCachedGeniusSong(localTrackId, result.identity.providerId));
-          if (!reused) repository.retainGeniusResult(recording, result);
-          // Shared cached sources already have a durable expansion job.
-          if (!reused) registerGeniusTraversal(recording, result);
+          if (!reused) await persistGeniusResultInBackground(recording, result);
         }
       }
       repository.finishResearchJob(job.id, 'complete');

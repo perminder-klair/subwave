@@ -11,8 +11,9 @@ const { open, close } = await import('../src/sleeve-notes/db.js');
 const { retainGeniusResult, admitLocalEncounter } = await import('../src/sleeve-notes/research-repository.js');
 const { cachedGeniusSong, knownGeniusSongId, associateCachedGeniusSong, registerGeniusTraversal,
   expandGeniusSamples, traversalRecording, traversalHasSource } = await import('../src/sleeve-notes/genius-traversal.js');
+const { persistGeniusResultInBackground, expandGeniusSamplesInBackground, stopGeniusPersistenceWorker } = await import('../src/sleeve-notes/genius-persistence.js');
 const db = open();
-after(async () => { close(); await removeTempDir(root); });
+after(async () => { stopGeniusPersistenceWorker(); close(); await removeTempDir(root); });
 const now = new Date().toISOString();
 db.prepare('INSERT INTO sleeve_connection_artist_population VALUES (1,?)').run(now);
 db.prepare(`INSERT INTO sleeve_connection_library_artists VALUES ('known','Known Band','known band')`).run();
@@ -135,6 +136,18 @@ test('repeated long sample branches reuse one artist rather than one artist per 
  const artists=db.prepare(`SELECT COUNT(DISTINCT r.artist_id) n FROM sleeve_genius_traversal t
   JOIN sleeve_recordings r ON r.id=t.recording_id WHERE CAST(t.song_id AS INTEGER) BETWEEN 88000 AND 88045`).get() as {n:number};
  assert.equal(artists.n,1);
+});
+
+test('large Genius results persist and expand in an isolated writer process', async () => {
+  db.prepare('INSERT INTO sleeve_artists(id,name,created_at,updated_at) VALUES (?,?,?,?)').run('writer-artist', 'Known Band', now, now);
+  db.prepare(`INSERT INTO sleeve_recordings(id,title,artist_id,match_state,created_at,updated_at)
+    VALUES ('async-genius','Async Song','writer-artist','matched',?,?)`).run(now, now);
+  const recording = { id: 'async-genius', title: 'Async Song', artist: 'Known Band' };
+  await persistGeniusResultInBackground(recording, result('70000', Array.from({ length: 45 }, (_, i) => relationship(String(70001 + i)))));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sleeve_claims WHERE entity_id=?').get(recording.id)!.n, 45);
+  assert.equal(db.prepare('SELECT next_relationship AS n FROM sleeve_genius_traversal WHERE song_id=?').get('70000')!.n, 0);
+  assert.equal(await expandGeniusSamplesInBackground(recording.id), false);
+  assert.equal(db.prepare('SELECT next_relationship AS n FROM sleeve_genius_traversal WHERE song_id=?').get('70000')!.n, 20);
 });
 
 test('expansion resumes from the durable cursor after database reopen', () => {

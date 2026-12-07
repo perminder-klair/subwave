@@ -913,21 +913,36 @@ function relationshipClaim(recording: RecordingForGenius, relationship: Provider
 }
 
 /** Store only the provider adapter's lyrics-free allowlist. */
-export function retainGeniusResult(recording: RecordingForGenius, result: SleeveProviderResult): void {
-  const sourceDocumentId = retainSourceDocument({ entityType: 'recording', entityId: recording.id, provider: 'genius',
+function geniusSourceDocument(recording: RecordingForGenius, result: SleeveProviderResult): string {
+  return retainSourceDocument({ entityType: 'recording', entityId: recording.id, provider: 'genius',
     sourceUrl: result.identity.canonicalUrl, revisionId: null, contentKind: 'structured-json',
     // Retrieval time belongs to retrieved_at, not the content hash. Keeping it
     // in the JSON makes identical Genius responses look like new source data.
     content: JSON.stringify({ identity: result.identity, credits: result.credits,
       relationships: result.relationships, attribution: result.attribution }), attribution: result.attribution });
-  const candidates: ResearchCandidate[] = [
+}
+
+function geniusCandidates(recording: RecordingForGenius, result: SleeveProviderResult): ResearchCandidate[] {
+  return [
     ...result.credits.map((credit): ResearchCandidate => ({ category: 'credits',
       topic: `${credit.role}: ${credit.names.join(', ')}`.slice(0, 100),
       wording: `${recording.title} is credited to ${credit.names.join(', ')} for ${credit.role.toLowerCase()}.`, evidence: JSON.stringify(credit) })),
     ...result.relationships.map((relationship) => relationshipClaim(recording, relationship))
       .filter((candidate): candidate is ResearchCandidate => candidate !== null),
   ];
+}
+
+export function retainGeniusResult(recording: RecordingForGenius, result: SleeveProviderResult): void {
+  const sourceDocumentId = geniusSourceDocument(recording, result);
+  const candidates = geniusCandidates(recording, result);
   retainResearchClaims({ entityType: 'recording', entityId: recording.id, sourceDocumentId, candidates });
+}
+
+/** Persist large Genius responses in short transactions so other SQLite writers can take turns. */
+export async function retainGeniusResultInBatches(recording: RecordingForGenius, result: SleeveProviderResult): Promise<void> {
+  const sourceDocumentId = geniusSourceDocument(recording, result);
+  await retainResearchClaimsInBatches({ entityType: 'recording', entityId: recording.id,
+    sourceDocumentId, candidates: geniusCandidates(recording, result) });
 }
 
 export type ProviderRequestOutcome = 'ready' | 'no-match' | 'failed' | 'rate-limited';
@@ -1053,7 +1068,29 @@ export function retainResearchClaims(input: {
 }): void {
   const db = open();
   const now = new Date().toISOString();
-  const insert = db.prepare(`INSERT INTO sleeve_claims (id, entity_type, entity_id, category, topic,
+  const insert = claimInsert(db);
+  db.transaction(() => retainResearchClaimBatch(input, input.candidates, now, insert))();
+}
+
+const GENIUS_CLAIM_BATCH_SIZE = 20;
+export async function retainResearchClaimsInBatches(input: {
+  entityType: 'artist' | 'recording' | 'release' | 'release-group';
+  entityId: string;
+  sourceDocumentId: string;
+  candidates: readonly ResearchCandidate[];
+}): Promise<void> {
+  const db = open();
+  const now = new Date().toISOString();
+  const insert = claimInsert(db);
+  for (let offset = 0; offset < input.candidates.length; offset += GENIUS_CLAIM_BATCH_SIZE) {
+    const batch = input.candidates.slice(offset, offset + GENIUS_CLAIM_BATCH_SIZE);
+    db.transaction(() => retainResearchClaimBatch(input, batch, now, insert))();
+    if (offset + batch.length < input.candidates.length) await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
+function claimInsert(db: Database.Database) {
+  return db.prepare(`INSERT INTO sleeve_claims (id, entity_type, entity_id, category, topic,
     wording, short_wording, source_document_id, evidence, airtime_scope, matching_release_title,
     matching_track_title, extraction_rank, extraction_section, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1065,18 +1102,23 @@ export function retainResearchClaims(input: {
       matching_track_title = excluded.matching_track_title, extraction_rank = excluded.extraction_rank,
       extraction_section = excluded.extraction_section, enabled = 1, updated_at = excluded.updated_at
       WHERE sleeve_claims.operator_state = 'auto'`);
-  const transaction = db.transaction(() => {
-    for (const candidate of input.candidates) {
-      if (handledCandidate(input.sourceDocumentId, candidate)
-        || suppressedTopic(input.entityType, input.entityId, candidate)) continue;
-      const result = insert.run(randomUUID(), input.entityType, input.entityId, candidate.category, candidate.topic,
-        candidate.wording, candidate.shortWording ?? '', input.sourceDocumentId, candidate.evidence,
-        candidate.airtimeScope ?? 'general', candidate.matchingReleaseTitle ?? null,
-        candidate.matchingTrackTitle ?? null, candidate.extractionRank ?? null, candidate.extractionSection ?? null, now, now);
-      if (result.changes) markCandidateRetained(input.sourceDocumentId, candidate);
-    }
-  });
-  transaction();
+}
+
+function retainResearchClaimBatch(input: {
+  entityType: 'artist' | 'recording' | 'release' | 'release-group';
+  entityId: string;
+  sourceDocumentId: string;
+}, candidates: readonly ResearchCandidate[], now: string,
+insert: ReturnType<typeof claimInsert>): void {
+  for (const candidate of candidates) {
+    if (handledCandidate(input.sourceDocumentId, candidate)
+      || suppressedTopic(input.entityType, input.entityId, candidate)) continue;
+    const result = insert.run(randomUUID(), input.entityType, input.entityId, candidate.category, candidate.topic,
+      candidate.wording, candidate.shortWording ?? '', input.sourceDocumentId, candidate.evidence,
+      candidate.airtimeScope ?? 'general', candidate.matchingReleaseTitle ?? null,
+      candidate.matchingTrackTitle ?? null, candidate.extractionRank ?? null, candidate.extractionSection ?? null, now, now);
+    if (result.changes) markCandidateRetained(input.sourceDocumentId, candidate);
+  }
 }
 
 export function replaceAutomaticWikipediaClaimsInDatabase(db: Database.Database, input: {
