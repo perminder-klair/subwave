@@ -22,7 +22,7 @@ const { generateHourlyTime, generateIntro, generateAdLib, generateSaySuggestions
 const { buildSituation } = await import('../src/skills/_agent.js');
 const { buildSegmentTools, fetchSegmentData, withSkillDate } = await import('../src/llm/internal/tools/segment-tools.js');
 const { englishDateLine } = await import('../src/llm/internal/prompts/context.js');
-const { dateDetailFor, skillDateDetail, skillWantsFullDate } = await import('../src/broadcast/date-policy.js');
+const { dateDetailFor, fullDateText, skillDateDetail, skillWantsFullDate } = await import('../src/broadcast/date-policy.js');
 const { findDatePhrases, stripDateSentences } = await import('../src/broadcast/date-phrases.js');
 const { HOURLY_CHECK_STRIPPED, promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
 const { queue } = await import('../src/broadcast/queue.js');
@@ -113,6 +113,17 @@ test('the hourly time check prompt carries the full date, the station year inclu
   assert.match(hourly, /^Day: Monday, 30 November 2026 \(autumn\)$/m);
 });
 
+test('the prompt line and a skill\'s today are one full-date string', () => {
+  assert.equal(fullDateText(moment().date), 'Monday, 30 November 2026');
+  assert.equal(englishDateLine(moment().date, 'full'), `Day: ${fullDateText(moment().date)} (autumn)`);
+  assert.equal(withSkillDate({ kind: 'curiosity', config: {} }, moment(), { items: [] }).today, fullDateText(moment().date));
+  // Missing the day or month: no full date, and the line falls back to the weekday.
+  const { dayOfMonth: _d, ...noDay } = moment().date;
+  assert.equal(fullDateText(noDay), null);
+  assert.equal(englishDateLine(noDay, 'full'), 'Day: Monday (autumn)');
+  assert.equal('today' in withSkillDate({ kind: 'curiosity', config: {} }, { date: noDay }, { items: [] }), false);
+});
+
 test('the full date line takes the year from the station-zone day, and a context without one keeps day and month', () => {
   // 31 December at the station while the host clock is already in the new year.
   const eve = { ...moment().date, iso: '2026-12-31', dayLabel: 'Thursday', dayOfMonth: 31, monthLabel: 'December', season: 'winter' };
@@ -185,10 +196,18 @@ test('a recent "on this day" item is placed in the past, never the future (#2503
   assert.equal('yearsAgo' in dated.items[2], false);
 });
 
-test('album-anniversary gains yearsAgo from the station year; a tool\'s own today and count are kept', () => {
-  const anniversary = withSkillDate({ kind: 'album-anniversary', config: {} }, moment(), { available: true, album: 'A', artist: 'B', years: 25, releasedYear: 2001 });
-  assert.equal(anniversary.yearsAgo, 25);
-  assert.equal(anniversary.today, 'Monday, 30 November 2026');
+test('album-anniversary keeps its own years and gets no second count; a tool\'s own today and count are kept', () => {
+  // A seeded copy counting from the host clock (UTC already in 2027, the
+  // station still on 31 December 2026): its `years` is the count, and a
+  // `yearsAgo` from the station year beside it would disagree.
+  const eve = { ...moment(), date: { ...moment().date, iso: '2026-12-31', dayLabel: 'Thursday', dayOfMonth: 31, monthLabel: 'December', season: 'winter' } };
+  const anniversary = withSkillDate({ kind: 'album-anniversary', config: {} }, eve, { available: true, album: 'A', artist: 'B', years: 25, releasedYear: 2002 });
+  assert.equal('yearsAgo' in anniversary, false);
+  assert.equal(anniversary.years, 25);
+  assert.equal(anniversary.today, 'Thursday, 31 December 2026');
+  // A result with a release year and no count of its own gets one.
+  const bare = withSkillDate({ kind: 'album-anniversary', config: {} }, moment(), { available: true, releasedYear: 2001 });
+  assert.equal(bare.yearsAgo, 25);
   const own = withSkillDate({ kind: 'curiosity', config: {} }, moment(), { today: '2026-11-30', items: [{ year: 2000, yearsAgo: 26 }] });
   assert.equal(own.today, '2026-11-30');
   assert.equal(own.items[0].yearsAgo, 26);

@@ -36,8 +36,13 @@
 //
 // The weekday-only writers are not given the year, deliberately: a year in
 // every context block would be a fact a model says on air, which is the
-// problem this module exists to stop. Their prompts hold no dated source data
-// to place, and a date-subject skill's data brings the year with it.
+// problem this module exists to stop. That leaves a known gap: some of their
+// prompts do carry dated source data with no station year to place it
+// against, namely a news feed item's `published` day (skills/feed.ts) in the
+// director's and the news skill's prompts, and the `Release year:` Sleeve
+// Note on links (prompts/sleeve-notes.ts). A model guessing its training year
+// can misread those the same way. Closing it (a `today` for any skill whose
+// data is dated, or a relative "1 day ago" form) is a follow-up, not done here.
 
 import { declaredBool } from '../skills/abstain-policy.js';
 
@@ -71,6 +76,19 @@ export function skillDateDetail(cap: DatedSkill | null | undefined): DateDetail 
   return skillWantsFullDate(cap) ? 'full' : 'weekday';
 }
 
+/**
+ * The full date as prompts state it, "Monday, 7 December 2026": the context
+ * block's full `Day:` line and a date-subject skill's `today` (segment-tools.ts
+ * withSkillDate) both build it here, so the two never drift apart. The year is
+ * left off when the context has no station-zone `iso` day; null when the day,
+ * month or weekday is missing.
+ */
+export function fullDateText(date: { dayLabel?: unknown; dayOfMonth?: unknown; monthLabel?: unknown; iso?: unknown } | null | undefined): string | null {
+  if (!date?.dayLabel || !date?.monthLabel || !date?.dayOfMonth) return null;
+  const year = stationYear(date);
+  return `${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel}${year != null ? ` ${year}` : ''}`;
+}
+
 /** The station's year, from the date context's station-zone `iso` day, or null. */
 export function stationYear(date: { iso?: unknown } | null | undefined): number | null {
   const m = /^(\d{4})-\d{2}-\d{2}$/.exec(String(date?.iso ?? ''));
@@ -89,7 +107,10 @@ function yearsBefore(year: unknown, now: number): number | null {
  * from the station's year: curiosity's `items[].year`, album-anniversary's
  * `releasedYear`. Keyed by kind, like DATE_SUBJECT_SKILLS, because state/skills
  * keeps the tool.mjs a station first booted with. A count the tool already
- * gave is kept; anything else is returned as it came.
+ * gave is kept, and so is album-anniversary's own `years`, which is that
+ * count: a second one could disagree with it around New Year (a seeded copy
+ * counts from the host clock), so none is added beside it. Anything else is
+ * returned as it came.
  */
 export function withYearsAgo(cap: DatedSkill | null | undefined, data: any, now: number | null): any {
   if (now == null || !data || typeof data !== 'object' || Array.isArray(data)) return data;
@@ -105,7 +126,7 @@ export function withYearsAgo(cap: DatedSkill | null | undefined, data: any, now:
     });
     return changed ? { ...data, items } : data;
   }
-  if (kind === 'album-anniversary' && !('yearsAgo' in data)) {
+  if (kind === 'album-anniversary' && !('yearsAgo' in data) && !('years' in data)) {
     const ago = yearsBefore(data.releasedYear, now);
     return ago == null ? data : { ...data, yearsAgo: ago };
   }

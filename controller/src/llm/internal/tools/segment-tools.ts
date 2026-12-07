@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
 import { spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
-import { skillWantsFullDate, stationYear, withYearsAgo } from '../../../broadcast/date-policy.js';
+import { fullDateText, skillWantsFullDate, stationYear, withYearsAgo } from '../../../broadcast/date-policy.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
 // `{ error }` degradation. The forced segment path needs it because the AGENT
@@ -83,13 +83,8 @@ export function buildSegmentTools(
 export function withSkillDate(cap: any, ctx: any, data: any): any {
   if (!skillWantsFullDate(cap)) return data;
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) return data;
-  const date = ctx?.date;
-  const year = stationYear(date);
-  let out = data;
-  if (!('today' in data) && date?.dayLabel && date?.monthLabel && date?.dayOfMonth) {
-    out = { ...out, today: `${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel}${year != null ? ` ${year}` : ''}` };
-  }
-  return withYearsAgo(cap, out, year);
+  const today = 'today' in data ? null : fullDateText(ctx?.date);
+  return withYearsAgo(cap, today ? { ...data, today } : data, stationYear(ctx?.date));
 }
 
 // Direct-call variant for the non-agentic segment path (pool mode, where the

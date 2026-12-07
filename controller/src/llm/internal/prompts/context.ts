@@ -8,7 +8,7 @@ import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { spokenContext } from '../../../settings.js';
-import { dateDetailFor, stationYear, type DateDetail } from '../../../broadcast/date-policy.js';
+import { dateDetailFor, fullDateText, type DateDetail } from '../../../broadcast/date-policy.js';
 
 // Narrative angles per call type. One is picked at random and injected into the
 // user prompt as "Tone for this segment:" so consecutive generations don't fall
@@ -144,12 +144,12 @@ export function steerLine(context: any): string {
 
 // The context block's day line: the weekday and the season, plus the day,
 // month and year for a prompt given the full date (broadcast/date-policy.ts).
-// The year is the station's (`iso` is station-zone), and a context without one
-// keeps the day and month alone.
+// The full date is date-policy.ts fullDateText, the same words a date-subject
+// skill's `today` carries; a context missing the day or month gets the
+// weekday line.
 export function englishDateLine(date: any, detail: DateDetail): string {
-  if (detail !== 'full') return `Day: ${date.dayLabel} (${date.season})`;
-  const year = stationYear(date);
-  return `Day: ${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel}${year != null ? ` ${year}` : ''} (${date.season})`;
+  const full = detail === 'full' ? fullDateText(date) : null;
+  return full ? `Day: ${full} (${date.season})` : `Day: ${date.dayLabel} (${date.season})`;
 }
 
 export function buildContextLines(
