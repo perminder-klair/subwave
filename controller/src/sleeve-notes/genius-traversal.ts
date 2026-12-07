@@ -15,25 +15,25 @@ export function geniusTraversalArtistAllowed(artist: string | null): boolean {
 
 export function cachedGeniusSong(recording: RecordingForGenius): SleeveProviderResult | null {
   const artistNames=connectionArtistNames(open());
-  const saved = open().prepare(`SELECT content FROM sleeve_source_documents WHERE provider='genius'
+  const saved = open().prepare(`SELECT content, retrieved_at AS retrievedAt FROM sleeve_source_documents WHERE provider='genius'
     AND entity_type='recording' AND entity_id=? ORDER BY retrieved_at DESC,id DESC LIMIT 1`)
-    .get(recording.id) as { content: string } | undefined;
+    .get(recording.id) as { content: string; retrievedAt: string } | undefined;
   if (saved) {
     try {
-      const result = JSON.parse(saved.content) as SleeveProviderResult;
+      const result = { ...JSON.parse(saved.content), retrievedAt: saved.retrievedAt } as SleeveProviderResult;
       if (result.identity && Array.isArray(result.relationships) && Array.isArray(result.credits)
         && connectionNameKey(result.identity.title) === connectionNameKey(recording.title)
         && artistNames.key(result.identity.artist) === artistNames.key(recording.artist)) return result;
     } catch { /* Malformed retained metadata cannot supply a cache hit. */ }
   }
-  const rows = open().prepare(`SELECT source.content FROM sleeve_genius_traversal frontier
+  const rows = open().prepare(`SELECT source.content, source.retrieved_at AS retrievedAt FROM sleeve_genius_traversal frontier
     LEFT JOIN sleeve_source_documents source ON source.id = frontier.source_document_id
     WHERE frontier.title_key = ?`)
-    .all(connectionNameKey(recording.title)) as Array<{ content: string | null }>;
+    .all(connectionNameKey(recording.title)) as Array<{ content: string | null; retrievedAt: string | null }>;
   const names=connectionArtistNames(open());
   const matching=rows.filter(row=>{try{return names.key(JSON.parse(row.content??'null')?.identity?.artist)===names.key(recording.artist);}catch{return false;}});
   if (matching.length !== 1 || !matching[0]?.content) return null; // Same-name versions do not establish identity.
-  try { return JSON.parse(matching[0].content) as SleeveProviderResult; }
+  try { return { ...JSON.parse(matching[0].content), retrievedAt: matching[0].retrievedAt ?? '' } as SleeveProviderResult; }
   catch { return null; }
 }
 

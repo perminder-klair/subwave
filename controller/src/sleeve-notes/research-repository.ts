@@ -916,7 +916,10 @@ function relationshipClaim(recording: RecordingForGenius, relationship: Provider
 export function retainGeniusResult(recording: RecordingForGenius, result: SleeveProviderResult): void {
   const sourceDocumentId = retainSourceDocument({ entityType: 'recording', entityId: recording.id, provider: 'genius',
     sourceUrl: result.identity.canonicalUrl, revisionId: null, contentKind: 'structured-json',
-    content: JSON.stringify(result), attribution: result.attribution });
+    // Retrieval time belongs to retrieved_at, not the content hash. Keeping it
+    // in the JSON makes identical Genius responses look like new source data.
+    content: JSON.stringify({ identity: result.identity, credits: result.credits,
+      relationships: result.relationships, attribution: result.attribution }), attribution: result.attribution });
   const candidates: ResearchCandidate[] = [
     ...result.credits.map((credit): ResearchCandidate => ({ category: 'credits',
       topic: `${credit.role}: ${credit.names.join(', ')}`.slice(0, 100),
