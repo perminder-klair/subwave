@@ -1,5 +1,6 @@
-// Which prompts see the full calendar date (day of the month and the month)
-// and which see only the weekday. One decision, made here for every writer.
+// Which prompts see the full calendar date (day of the month, the month and
+// the year) and which see only the weekday. One decision, made here for every
+// writer.
 //
 // Models say whatever the prompt hands them. With "Day: Monday, 30 November"
 // in every context block, a Greek station aired the full date in 12 links and
@@ -25,8 +26,18 @@
 // Tool data keeps its own dates (a feed item's `published` day, the weather
 // forecast's days): those are facts the skill fetched, not this block.
 //
-// The year was never in the block, so "full" here is weekday, day and month,
-// byte-identical to the block every writer had before.
+// "Full" is weekday, day, month and year (#2503). The year was left out at
+// first, and a model then dated an "on this day" item from 2025 against its
+// own training year and stood down, calling it a fact "from the future". A
+// writer with the full date is handed the year, and a date-subject skill's
+// tool data carries it too (`today`, plus `yearsAgo` on each dated item, from
+// the station's date: stationYear / withYearsAgo below), so the model never
+// does the arithmetic against a year it guessed.
+//
+// The weekday-only writers are not given the year, deliberately: a year in
+// every context block would be a fact a model says on air, which is the
+// problem this module exists to stop. Their prompts hold no dated source data
+// to place, and a date-subject skill's data brings the year with it.
 
 import { declaredBool } from '../skills/abstain-policy.js';
 
@@ -58,4 +69,45 @@ export function skillWantsFullDate(cap: DatedSkill | null | undefined): boolean 
 /** The date detail of a prompt written for one skill. */
 export function skillDateDetail(cap: DatedSkill | null | undefined): DateDetail {
   return skillWantsFullDate(cap) ? 'full' : 'weekday';
+}
+
+/** The station's year, from the date context's station-zone `iso` day, or null. */
+export function stationYear(date: { iso?: unknown } | null | undefined): number | null {
+  const m = /^(\d{4})-\d{2}-\d{2}$/.exec(String(date?.iso ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
+// How long ago a past year was, from the station's year; null for a year that
+// is not a whole number, or one after the station's (never a negative count).
+function yearsBefore(year: unknown, now: number): number | null {
+  const y = typeof year === 'string' && /^\d{1,4}$/.test(year.trim()) ? Number(year) : year;
+  return typeof y === 'number' && Number.isInteger(y) && y <= now ? now - y : null;
+}
+
+/**
+ * A date-subject skill's result with `yearsAgo` beside each year it reports,
+ * from the station's year: curiosity's `items[].year`, album-anniversary's
+ * `releasedYear`. Keyed by kind, like DATE_SUBJECT_SKILLS, because state/skills
+ * keeps the tool.mjs a station first booted with. A count the tool already
+ * gave is kept; anything else is returned as it came.
+ */
+export function withYearsAgo(cap: DatedSkill | null | undefined, data: any, now: number | null): any {
+  if (now == null || !data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const kind = String(cap?.kind ?? '');
+  if (kind === 'curiosity' && Array.isArray(data.items)) {
+    let changed = false;
+    const items = data.items.map((item: any) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || 'yearsAgo' in item) return item;
+      const ago = yearsBefore(item.year, now);
+      if (ago == null) return item;
+      changed = true;
+      return { ...item, yearsAgo: ago };
+    });
+    return changed ? { ...data, items } : data;
+  }
+  if (kind === 'album-anniversary' && !('yearsAgo' in data)) {
+    const ago = yearsBefore(data.releasedYear, now);
+    return ago == null ? data : { ...data, yearsAgo: ago };
+  }
+  return data;
 }
