@@ -588,15 +588,17 @@ export function OverviewView({
         <p className="mt-1 text-xs text-muted">{enabled && status.collectionPaused ? 'Collection is paused. Saved Sparks remain available to the DJ.' : enabled && readout?.researchPausedByBudget ? 'Paused by the station token budget. Saved jobs will resume when allowance is available.' : enabled ? 'Research runs when broadcast activity allows.' : 'Saved stories remain available to browse.'}</p></div>
       <div className="flex flex-wrap items-end gap-5 text-sm">
         <div>
-          <p className="mb-1 text-xs text-muted">Saved knowledge</p>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <div className="mb-1 flex items-center gap-1.5">
+            <p className="text-xs text-muted">Saved knowledge</p>
+            <Btn sm aria-label="Refresh Library connections count" title="Refresh now. This count also updates hourly."
+              disabled={libraryConnectionsFetching} onClick={onRefreshLibraryConnections} className="size-6 px-0">
+              <RefreshCw aria-hidden="true" className={`size-3.5 ${libraryConnectionsFetching ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+            </Btn>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link href="/admin/notes?tab=stories&category=stories-only" title="Saved anecdotes and background about the music. Track relevance and cooldowns determine what the DJ can use now.">{readout?.storyClaims?.toLocaleString() ?? '—'} Stories</Link>
             <span className="inline-flex items-center gap-1">
               <Link href="/admin/notes?tab=connections" title="Unique sample and cover relationships between recordings matched to your current library. Each relationship is counted once, including when saved from both directions.">{readout?.libraryConnections?.toLocaleString() ?? '—'} Library connections</Link>
-              <Btn sm aria-label="Refresh Library connections count" title="Refresh now. This count also updates hourly."
-                disabled={libraryConnectionsFetching} onClick={onRefreshLibraryConnections} className="size-7 px-0">
-                <RefreshCw aria-hidden="true" className={`size-3.5 ${libraryConnectionsFetching ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-              </Btn>
             </span>
             <Link href="/admin/notes?tab=connections" title="Saved writer, producer and performer details. Credits provide context and are not standalone DJ stories.">{readout?.creditClaims?.toLocaleString() ?? '—'} Credits</Link>
           </div>
