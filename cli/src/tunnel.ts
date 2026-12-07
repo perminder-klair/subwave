@@ -1,8 +1,24 @@
 // Cloudflare Tunnel plumbing for `subwave tunnel` and `subwave status --json`.
 // The tunnel is one `cloudflared` container outside the compose project, so
 // `docker compose down` never trips over it and it needs no compose overlay.
-// It reaches the bundled Caddy edge through the host port, which is why only
-// the `prod` shape can be tunnelled: `prod-byo` and `dev` have no single edge.
+// Only the `prod` shape can be tunnelled: `prod-byo` and `dev` have no edge.
+//
+// The container runs inside Caddy's network namespace and reaches the edge's
+// loopback-only tunnel listener (docker/Caddyfile, 127.0.0.1:8080). Nothing
+// outside that namespace can reach the listener, so it can trust the
+// CF-Connecting-IP cloudflared hands it, and each public listener keeps their
+// own address for every per-IP limit (#2462). The cost: the namespace is
+// Caddy's current one. When Caddy is recreated or restarted, the tunnel is left
+// in a dead one (still "running", answering nothing) until it is recreated, so
+// every command that can do that to Caddy ends with repairTunnel(), and status
+// reports a tunnel that needs it (tunnelLink()).
+//
+// A tunnel from before #2462 sits on the default bridge and comes in through
+// the host port. It still works, as it did, but every listener shares one
+// address, and its named hostname in the Cloudflare dashboard points at
+// host.docker.internal, which the new shape can't reach. So it is never moved
+// to the new shape behind the operator's back: status says how, and a
+// `subwave tunnel start` does it.
 //
 // Nothing here prints. The pure helpers at the top take no docker at all.
 
@@ -10,11 +26,14 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { configPath } from './config.ts';
-import { webBaseFor } from './compose.ts';
 import { getRootEnv, readEnvValue, removeEnvKeys, writeEnvFile } from './util.ts';
 
 export const TUNNEL_CONTAINER = 'sub-wave-tunnel';
 export const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
+// The bundled edge (docker-compose.yml `container_name`), and its tunnel
+// listener (docker/Caddyfile). Both sides of the namespace share.
+export const CADDY_CONTAINER = 'sub-wave-caddy';
+export const TUNNEL_EDGE_PORT = 8080;
 export const ENV_TUNNEL_TOKEN = 'SUBWAVE_TUNNEL_TOKEN';
 export const ENV_TUNNEL_URL = 'SUBWAVE_TUNNEL_URL';
 
@@ -23,12 +42,29 @@ const LABEL_URL = 'com.getsubwave.tunnel.url';
 
 export type TunnelMode = 'quick' | 'named';
 
+// How the tunnel container reaches the edge.
+//   attached  in Caddy's current network namespace: the tunnel works.
+//   detached  in a namespace Caddy no longer has (Caddy was recreated or
+//             restarted after it), or Caddy is not running: it serves nothing.
+//   legacy    on the default bridge, through the host port (before #2462).
+export type TunnelLink = 'attached' | 'detached' | 'legacy';
+
 export interface TunnelStatus {
   mode: TunnelMode | null; // null when no tunnel container exists
   running: boolean;
   url: string | null;      // public https origin, once known
   saved: boolean;          // a named tunnel is remembered in .env
   savedUrl: string | null;
+  link: TunnelLink | null; // null when no tunnel container exists
+  // Stopped because docker could not start it, not by anyone's hand: its
+  // restart policy (or a restart) tried to join a Caddy that is gone.
+  startFailed: boolean;
+}
+
+export interface ContainerFacts {
+  id: string;
+  running: boolean;
+  startedAt: string | null; // docker's State.StartedAt
 }
 
 // ---- pure helpers ---------------------------------------------------------
@@ -89,13 +125,98 @@ export function tunnelRejected(logs: string): boolean {
   return (logs.match(/Register tunnel error from server side|Unauthorized: Invalid tunnel secret/gi) ?? []).length >= 3;
 }
 
+// The one rule for whether a tunnel container still reaches the edge. A
+// container joined to another's namespace keeps the namespace it joined, and a
+// restart, not only a recreate, gives Caddy a new one (measured: the tunnel
+// stays Running and gets connection refused). So the tunnel is attached only
+// when it joined this Caddy, by id, and (while running) started no earlier
+// than Caddy did. A stopped tunnel joins the current namespace when it starts,
+// so only the id matters for it.
+export function tunnelLink(
+  networkMode: string,
+  tunnel: Pick<ContainerFacts, 'running' | 'startedAt'>,
+  caddy: ContainerFacts | null,
+): TunnelLink {
+  if (!networkMode.startsWith('container:')) return 'legacy';
+  if (!caddy || !caddy.running) return 'detached';
+  if (networkMode !== `container:${caddy.id}`) return 'detached';
+  if (!tunnel.running) return 'attached';
+  const t = Date.parse(tunnel.startedAt ?? '');
+  const c = Date.parse(caddy.startedAt ?? '');
+  if (Number.isNaN(t) || Number.isNaN(c)) return 'detached';
+  return t >= c ? 'attached' : 'detached';
+}
+
+// The services a remotely managed (named) tunnel's public hostnames point at,
+// from the last configuration cloudflared logged, or null before it has
+// logged one. cloudflared prints it as escaped JSON:
+//   INF Updated to new configuration config="{\"ingress\":[{\"hostname\":…,\"service\":\"http://…\"},…]}" version=3
+// The catch-all `http_status:404` rule is not a service.
+export function tunnelIngressServices(logs: string): string[] | null {
+  const lines = logs.split('\n').filter((l) => /Updated to new configuration/.test(l));
+  const last = lines.at(-1);
+  if (!last) return null;
+  const out: string[] = [];
+  for (const m of last.matchAll(/\\?"service\\?"\s*:\s*\\?"([^"\\]+)/g)) {
+    if (!m[1].startsWith('http_status:')) out.push(m[1]);
+  }
+  return out;
+}
+
+// Whether a dashboard service address reaches the tunnel listener from inside
+// Caddy's namespace. `localhost` counts: Caddy's /etc/hosts also maps it to
+// ::1, which the listener doesn't bind, but cloudflared falls back to
+// 127.0.0.1.
+export function reachesTunnelEdge(service: string): boolean {
+  let u: URL;
+  try { u = new URL(service); } catch { return false; }
+  return u.protocol === 'http:'
+    && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+    && u.port === String(TUNNEL_EDGE_PORT);
+}
+
+// What is wrong with a running tunnel's link to Caddy, and the fix, or null
+// when nothing is. One wording for `tunnel status`, `status` and `doctor`.
+export function tunnelLinkAdvice(s: TunnelStatus): { problem: string; fix: string; failing: boolean } | null {
+  if (!s.mode) return null;
+  if (!s.running) {
+    if (!s.startFailed || s.link !== 'detached') return null;
+    return {
+      problem: `${s.mode} tunnel is down — docker could not start it, because the Caddy it was joined to is gone.`,
+      fix: s.mode === 'named'
+        ? 'Run `subwave tunnel start` to reattach it (same address).'
+        : 'Run `subwave tunnel start --quick` for a new address.',
+      failing: true,
+    };
+  }
+  if (s.link === 'detached') {
+    return {
+      problem: `${s.mode} tunnel lost the Caddy edge — Caddy was recreated or restarted under it, so it serves nothing.`,
+      fix: s.mode === 'named'
+        ? 'Run `subwave tunnel start` to reattach it (same address).'
+        : 'Run `subwave tunnel start --quick` for a new address: a quick tunnel\'s address can\'t be kept.',
+      failing: true,
+    };
+  }
+  if (s.link === 'legacy') {
+    return {
+      problem: `${s.mode} tunnel comes in through the host port, so every public listener shares one address for request limits and the password throttle.`,
+      fix: s.mode === 'named'
+        ? `In the Cloudflare dashboard, point the tunnel's public hostname at ${tunnelUpstream()}, then run \`subwave tunnel start\`.`
+        : 'Run `subwave tunnel start --quick` to replace it (the address changes).',
+      failing: false,
+    };
+  }
+  return null;
+}
+
 // `docker run` argv. The named token travels as an environment variable the
 // caller sets on the docker client, never as an argument a process list shows.
 export function tunnelRunArgs(mode: TunnelMode, upstream: string, publicUrl: string | null): string[] {
   const base = [
     'run', '-d',
     '--name', TUNNEL_CONTAINER,
-    '--add-host', 'host.docker.internal:host-gateway',
+    '--network', `container:${CADDY_CONTAINER}`,
     '--label', `${LABEL_MODE}=${mode}`,
   ];
   if (mode === 'quick') {
@@ -112,10 +233,10 @@ export function tunnelRunArgs(mode: TunnelMode, upstream: string, publicUrl: str
   ];
 }
 
-// The Caddy edge as the tunnel container sees it.
+// The Caddy edge as the tunnel container sees it: the loopback-only tunnel
+// listener in the namespace they share. Fixed, whatever CADDY_PORT is.
 export function tunnelUpstream(): string {
-  const port = new URL(webBaseFor('prod')).port || '80';
-  return `http://host.docker.internal:${port}`;
+  return `http://127.0.0.1:${TUNNEL_EDGE_PORT}`;
 }
 
 // ---- saved named tunnel (.env) --------------------------------------------
@@ -169,11 +290,46 @@ function writeCachedUrl(containerId: string, url: string): void {
 interface Inspected {
   id: string;
   running: boolean;
+  startedAt: string | null;
   // A container docker keeps restarting still reports Running, so a
   // crash loop shows up only here.
   crashing: boolean;
   mode: TunnelMode | null;
   labelUrl: string | null;
+  networkMode: string;
+  // docker's State.Error: set when a start failed (for a joined container,
+  // "No such container: <caddy id>"), empty after a stop by hand.
+  startFailed: boolean;
+}
+
+function inspectCaddy(): ContainerFacts | null {
+  const r = spawnSync('docker', ['inspect', '--format', '{{json .}}', CADDY_CONTAINER], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  if (r.status !== 0 || !r.stdout.trim()) return null;
+  try {
+    const c = JSON.parse(r.stdout) as { Id?: string; State?: { Running?: boolean; StartedAt?: string } };
+    return { id: c.Id ?? '', running: c.State?.Running === true, startedAt: c.State?.StartedAt ?? null };
+  } catch {
+    return null;
+  }
+}
+
+function linkOf(c: Inspected): TunnelLink {
+  return tunnelLink(c.networkMode, c, c.networkMode.startsWith('container:') ? inspectCaddy() : null);
+}
+
+// Whether Caddy serves the tunnel listener. A caddy image from before #2462,
+// or a Caddyfile mounted over the bundled one, doesn't, and a tunnel pointed
+// at it would answer nothing.
+export function caddyServesTunnelEdge(): boolean {
+  const r = spawnSync(
+    'docker',
+    ['exec', CADDY_CONTAINER, 'nc', '-z', '127.0.0.1', String(TUNNEL_EDGE_PORT)],
+    { stdio: 'ignore', timeout: 5000 },
+  );
+  return r.status === 0;
 }
 
 function inspectTunnel(): Inspected | null {
@@ -185,18 +341,22 @@ function inspectTunnel(): Inspected | null {
   try {
     const c = JSON.parse(r.stdout) as {
       Id?: string;
-      State?: { Running?: boolean; Restarting?: boolean };
+      State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; Error?: string };
       RestartCount?: number;
       Config?: { Labels?: Record<string, string> };
+      HostConfig?: { NetworkMode?: string };
     };
     const labels = c.Config?.Labels ?? {};
     const mode = labels[LABEL_MODE];
     return {
       id: c.Id ?? '',
       running: c.State?.Running === true,
+      startedAt: c.State?.StartedAt ?? null,
       crashing: c.State?.Restarting === true || (c.RestartCount ?? 0) > 0,
       mode: mode === 'quick' || mode === 'named' ? mode : null,
       labelUrl: normalizePublicUrl(labels[LABEL_URL] ?? ''),
+      networkMode: c.HostConfig?.NetworkMode ?? '',
+      startFailed: c.State?.Running !== true && Boolean(c.State?.Error),
     };
   } catch {
     return null;
@@ -212,8 +372,10 @@ export function readTunnelStatus(): TunnelStatus {
   const saved = readSavedTunnel();
   const base = { saved: saved !== null, savedUrl: saved?.url ?? null };
   const c = inspectTunnel();
-  if (!c || !c.mode) return { mode: null, running: false, url: null, ...base };
-  if (c.mode === 'named') return { mode: 'named', running: c.running, url: c.labelUrl, ...base };
+  if (!c || !c.mode) return { mode: null, running: false, url: null, link: null, startFailed: false, ...base };
+  const link = linkOf(c);
+  const startFailed = c.startFailed;
+  if (c.mode === 'named') return { mode: 'named', running: c.running, url: c.labelUrl, link, startFailed, ...base };
 
   let url = readCachedUrl(c.id);
   if (!url && c.running) {
@@ -221,7 +383,7 @@ export function readTunnelStatus(): TunnelStatus {
     if (url) writeCachedUrl(c.id, url);
   }
   // A stopped quick tunnel's address is gone for good.
-  return { mode: 'quick', running: c.running, url: c.running ? url : null, ...base };
+  return { mode: 'quick', running: c.running, url: c.running ? url : null, link, startFailed, ...base };
 }
 
 export function removeTunnelContainer(): boolean {
@@ -245,11 +407,56 @@ export function pauseTunnel(): 'removed' | 'stopped' | null {
   return 'stopped';
 }
 
-export function resumeTunnel(): string | null {
+// What repairTunnel() did.
+//   reattached  a named tunnel was recreated in Caddy's current namespace
+//   resumed     a stopped one was started again (a pre-#2462 one, in its old shape)
+//   closed      a quick tunnel that had lost the edge was removed: its address
+//               can't be kept, so `subwave tunnel start --quick` gets a new one
+//   failed      it needed recreating and docker refused (`error`), or the token
+//               it needs is no longer saved in .env
+export type TunnelRepair =
+  | { kind: 'reattached' | 'resumed'; url: string | null }
+  | { kind: 'closed' }
+  | { kind: 'failed'; error: string };
+
+// Brings the tunnel back to Caddy after anything that may have recreated or
+// restarted Caddy: `subwave start`, `restart`, `update`. Null when there was
+// nothing to do: no tunnel, or one still attached and running, or a legacy one
+// still running.
+//
+// `resume` is `subwave start`'s: it also starts a named tunnel `subwave stop`
+// paused. Otherwise a stopped tunnel was stopped by someone, and stays so,
+// unless docker stopped it by failing to start it (`startFailed`): a restart
+// policy that met a Caddy recreated since leaves the tunnel exited, not by
+// anyone's hand.
+export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | null {
   const c = inspectTunnel();
-  if (!c || c.mode !== 'named' || c.running) return null;
-  const r = spawnSync('docker', ['start', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
-  return r.status === 0 ? (c.labelUrl ?? '') : null;
+  if (!c || !c.mode) return null;
+  if (!c.running && !((opts.resume || c.startFailed) && c.mode === 'named')) return null;
+  const link = linkOf(c);
+  if (link === 'attached' && c.running) return null;
+
+  if (link === 'legacy') {
+    if (c.running) return null;
+    const r = spawnSync('docker', ['start', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
+    return r.status === 0 ? { kind: 'resumed', url: c.labelUrl } : { kind: 'failed', error: 'docker start failed' };
+  }
+
+  if (c.mode === 'quick') {
+    removeTunnelContainer();
+    return { kind: 'closed' };
+  }
+
+  // Recreated, not restarted: a restart keeps the container's join to Caddy by
+  // id, and a recreated Caddy has a new one.
+  const saved = readSavedTunnel();
+  if (!saved) {
+    removeTunnelContainer();
+    return { kind: 'failed', error: `no tunnel token saved in .env (${ENV_TUNNEL_TOKEN})` };
+  }
+  const url = c.labelUrl ?? saved.url;
+  const started = startTunnelContainer('named', { token: saved.token, publicUrl: url });
+  return started.ok ? { kind: 'reattached', url } : { kind: 'failed', error: started.error ?? 'docker run failed' };
 }
 
 // Starts the container and returns once docker has accepted it. `error` is

@@ -12,6 +12,7 @@ import { loadConfig } from '../config.ts';
 import { resolveSubwaveHome } from '../home.ts';
 import { CLI_VERSION } from '../assets.ts';
 import { readTunnelStatus, type TunnelStatus } from '../tunnel.ts';
+import { printTunnelStatus } from './tunnel.ts';
 
 export async function runStatusCommand(): Promise<void> {
   const compose = detectCompose();
@@ -43,6 +44,15 @@ export async function runStatusCommand(): Promise<void> {
       ok(`web (dev) — ${pc.dim(detail)}`);
     } else {
       err(`web (dev) — ${pc.dim(`:7700 held by ${holder.command} (pid ${holder.pid})`)}`);
+    }
+  }
+
+  // Only a tunnel that exists: a stopped or cut-off one is worth a line here.
+  if (compose.env === 'prod') {
+    const tunnel = readTunnelStatus();
+    if (tunnel.mode) {
+      header('Tunnel');
+      printTunnelStatus(tunnel);
     }
   }
 

@@ -12,6 +12,7 @@ import { detectCompose } from '../compose.ts';
 import { dockerDaemonOk } from '../docker.ts';
 import { exitIfCancelled, ok, warn, err, info, muted, header, p, pc, pauseForEnter } from '../ui.ts';
 import {
+  caddyServesTunnelEdge,
   extractTunnelToken,
   findQuickTunnelUrl,
   forgetTunnel,
@@ -22,10 +23,14 @@ import {
   saveTunnel,
   startTunnelContainer,
   tunnelConnected,
+  tunnelIngressServices,
   tunnelLogTail,
   tunnelRejected,
   tunnelUpstream,
+  reachesTunnelEdge,
   waitForTunnel,
+  repairTunnel,
+  tunnelLinkAdvice,
   ENV_TUNNEL_TOKEN,
   TUNNEL_CONTAINER,
   type TunnelStatus,
@@ -51,14 +56,20 @@ export async function runTunnelStatus(opts: { json?: boolean } = {}): Promise<vo
     return;
   }
   header('Tunnel');
-  printStatus(status);
+  printTunnelStatus(status);
   await pauseForEnter();
 }
 
-function printStatus(s: TunnelStatus): void {
+export function printTunnelStatus(s: TunnelStatus): void {
   if (!s.mode) {
     info('no tunnel — the station is only reachable on this machine and network.');
     if (s.saved) muted(`a named tunnel${s.savedUrl ? ` for ${s.savedUrl}` : ''} is saved; \`subwave tunnel start\` brings it back.`);
+    return;
+  }
+  const advice = tunnelLinkAdvice(s);
+  if (advice) {
+    warn(advice.problem);
+    muted(advice.fix);
     return;
   }
   if (!s.running) {
@@ -94,6 +105,12 @@ export async function runTunnelStart(opts: TunnelStartOpts = {}): Promise<boolea
   if (compose.env !== 'prod') {
     err(`\`subwave tunnel\` needs the bundled Caddy edge, and this is a ${compose.env} stack.`);
     muted('For your own proxy, see docs/reverse-proxy.md → Cloudflare Tunnel.');
+    return false;
+  }
+  if (!caddyServesTunnelEdge()) {
+    err(`the Caddy edge has no tunnel listener on ${tunnelUpstream()}.`);
+    muted('Its image predates it, or a Caddyfile of your own is mounted over the bundled one.');
+    muted('Run `subwave update` (or add the tunnel listener from docker/Caddyfile to yours), then try again.');
     return false;
   }
 
@@ -207,7 +224,7 @@ async function startNamed(token: string, url: string): Promise<boolean> {
   }
   saveTunnel(token, url);
   ok(`on the internet at ${pc.bold(url)}`);
-  muted(`The tunnel's public hostname must point at ${tunnelUpstream()} in the Cloudflare dashboard.`);
+  await checkIngress();
   muted('It restarts with docker, so the station is public again after a reboot.');
   printExposure();
   muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
@@ -215,13 +232,47 @@ async function startNamed(token: string, url: string): Promise<boolean> {
   return true;
 }
 
+// A named tunnel's hostnames are set in the Cloudflare dashboard, which the CLI
+// can't see except through what cloudflared logs once it connects. One made
+// before #2462 points at host.docker.internal, which the tunnel can't reach
+// from Caddy's namespace, so the station would answer 502 at its public
+// address. cloudflared applies a dashboard edit live, so this warns and leaves
+// the tunnel running. Silent when the configuration never shows up in time.
+async function checkIngress(): Promise<void> {
+  const { value: services } = await waitForTunnel(tunnelIngressServices, 10_000);
+  const upstream = tunnelUpstream();
+  if (!services) {
+    muted(`The tunnel's public hostname must point at ${upstream} in the Cloudflare dashboard.`);
+    return;
+  }
+  const wrong = services.filter((sv) => !reachesTunnelEdge(sv));
+  if (services.length > 0 && wrong.length === 0) return;
+  warn(services.length === 0
+    ? 'the tunnel has no public hostname yet, so the address answers nothing.'
+    : `the tunnel's public hostname points at ${wrong.join(', ')}, which it can't reach.`);
+  muted(`In the Cloudflare dashboard, set its service to ${pc.bold(upstream)}. It applies within seconds, no restart needed.`);
+}
+
 function printExposure(): void {
   warn('Everything on the station is now public, including /admin behind your admin password.');
   muted('`subwave tunnel stop` makes it private again.');
-  // Through the tunnel every listener reaches the controller from one Docker
-  // address, so per-IP request limits and the password throttle are shared.
-  muted(`Set ${pc.bold('TRUST_CF_CONNECTING_IP=1')} in .env and \`subwave restart\`, so per-listener limits see real listener IPs.`);
-  muted('Leave it unset if the station port is also open to a network you don\'t trust (docs/deployment.md).');
+}
+
+// After `subwave start`, `restart` or `update`: anything that can recreate or
+// restart Caddy also cuts the tunnel off from it, so put it back, and say so.
+// Silent when there was nothing to do.
+export function reportTunnelRepair(opts: { resume?: boolean } = {}): void {
+  const r = repairTunnel(opts);
+  if (!r) return;
+  if (r.kind === 'reattached' || r.kind === 'resumed') {
+    ok(`tunnel back up${r.url ? ` — ${pc.bold(r.url)}` : ''}`);
+  } else if (r.kind === 'closed') {
+    warn('quick tunnel closed — it lost the Caddy edge, and its address can\'t be kept.');
+    muted('`subwave tunnel start --quick` opens a new one.');
+  } else if (r.kind === 'failed') {
+    warn(`tunnel could not be brought back: ${r.error}`);
+    muted('`subwave tunnel start` sets it up again.');
+  }
 }
 
 // Bare `subwave tunnel`, and the menu entry: show what is up, then offer the
@@ -229,7 +280,7 @@ function printExposure(): void {
 export async function runTunnelCommand(): Promise<void> {
   header('Tunnel');
   const status = readTunnelStatus();
-  printStatus(status);
+  printTunnelStatus(status);
   if (!process.stdin.isTTY) return;
   console.log();
 

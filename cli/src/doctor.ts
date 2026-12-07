@@ -11,6 +11,7 @@ import { getLegacyControllerEnv, getRootEnv, parseEnvFile, getStateDir, getSubwa
 import { whoHolds7700, readWebDevPid, getWebDevLog, isWebDevCommand } from './web-dev.ts';
 import { isCloneMode } from './home.ts';
 import { resolveInstallMode, detectDrift, hasDrift } from './compose-sync.ts';
+import { readTunnelStatus, tunnelLinkAdvice } from './tunnel.ts';
 
 export type Status = 'ok' | 'warn' | 'fail' | 'skip';
 
@@ -44,6 +45,10 @@ export async function runDoctor(): Promise<DoctorReport> {
   if (compose.env === 'dev') {
     sections.push({ name: 'Web (dev)', findings: await checkWebDev() });
   }
+  if (compose.env === 'prod') {
+    const tunnel = checkTunnel();
+    if (tunnel.length > 0) sections.push({ name: 'Tunnel', findings: tunnel });
+  }
   sections.push({ name: 'State', findings: checkState() });
   sections.push({ name: 'Content', findings: checkContent() });
   sections.push({ name: 'Logs', findings: checkLogs(compose) });
@@ -76,6 +81,21 @@ function checkHost(): Finding[] {
   });
 
   return out;
+}
+
+// Only when a tunnel container exists. A detached one fails: its public
+// address answers nothing. A pre-#2462 one only warns: it works, with every
+// listener on one address.
+function checkTunnel(): Finding[] {
+  const s = readTunnelStatus();
+  if (!s.mode) return [];
+  const advice = tunnelLinkAdvice(s);
+  if (advice) return [{ label: `${s.mode} tunnel`, status: advice.failing ? 'fail' : 'warn', detail: advice.problem, hint: advice.fix }];
+  if (!s.running) {
+    const hint = s.mode === 'named' ? 'Run `subwave tunnel start` to bring it back.' : 'Run `subwave tunnel start --quick` for a new one.';
+    return [{ label: `${s.mode} tunnel`, status: 'warn', detail: 'stopped', hint }];
+  }
+  return [{ label: `${s.mode} tunnel`, status: 'ok', detail: s.url ?? 'up, no public address yet' }];
 }
 
 function checkCompose(compose: ComposeStatus): Finding[] {

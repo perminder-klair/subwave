@@ -1430,11 +1430,14 @@ SITE_URL=
 # identity every per-IP limit keys on: the request cooldown and hourly caps,
 # the admin brute-force lockout, the station-password throttle, and like dedup.
 #
-# Leave it unset unless Cloudflare (proxied DNS or a tunnel) is the ONLY way
-# traffic reaches this stack. Unset, the controller uses X-Forwarded-For, which
-# the bundled Caddy only passes through for peers in its trusted_proxies list
-# and otherwise replaces with the real peer — sound on its own. CF-Connecting-IP
-# gets no such filtering, so trusting it when anyone can reach the origin
+# Not needed for \`subwave tunnel\`: Caddy's tunnel listener already hands the
+# controller each listener's address. Unset, the controller uses
+# X-Forwarded-For, which the bundled Caddy only passes through for peers in its
+# trusted_proxies list and otherwise replaces with the real peer — sound on its
+# own. The bundled Caddy also drops CF-Connecting-IP from any other peer, so
+# with it in front this is safe for proxied DNS. Behind any other proxy, leave
+# it unset unless Cloudflare is the ONLY way traffic reaches this stack or the
+# proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
 
