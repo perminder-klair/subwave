@@ -82,6 +82,14 @@ export interface ProviderCapabilities {
   //   'openai-models'  — GET <chat base url>/models (llama.cpp, vLLM, LM Studio)
   // Absent = a hosted provider with no cheap probe, assumed reachable.
   reachabilityProbe?: 'ollama-version' | 'openai-models';
+  // True when a done-tool run on this leg should declare every tool on every
+  // step, in one fixed order, and enforce the commit point on the model's
+  // answer (strategy/commit-gate-policy.ts) instead of narrowing activeTools
+  // per step (#2483). A local llama.cpp runner then reuses the cached prompt
+  // prefix from one call to the next; with the list changing per step it could
+  // reuse only the system text. Absent → the pinned gate. Read through
+  // declaresStableToolList, never directly.
+  stableToolList?: (leg: { model: string; baseUrl: string }) => boolean;
 }
 
 // Floor is the historical global value and what every forced-tool provider keeps.
@@ -169,6 +177,11 @@ const CAPS: Record<string, ProviderCapabilities> = {
     // models that only accept a boolean.
     reasoningLevel: ({ reasoning }) => (reasoning ? undefined : 'none'),
     reachabilityProbe: 'ollama-version',
+    // Ollama is sent no tool_choice, so the commit gate is enforced on the
+    // answer. Local models only: a cloud model (a `:cloud`/`-cloud` tag, or
+    // ollama.com as the host) runs on hardware whose cache we don't drive, and
+    // the cloud models are the ones that ignore everything but activeTools.
+    stableToolList: ({ model, baseUrl }) => !ollamaCloudLeg(model, baseUrl),
   },
   openai: {
     objectStrategy: 'native',
@@ -192,6 +205,12 @@ const CAPS: Record<string, ProviderCapabilities> = {
     embeddingEndpoint: 'configured',
     reachabilityProbe: 'openai-models',
   },
+  // No stableToolList for openai-compatible or locca (#2483): they are sent
+  // tool_choice, so pinning `done` through a named tool_choice would keep the
+  // list whole on the commit step, but llama.cpp parses a named tool_choice
+  // only since ggml-org/llama.cpp#31564 (2026-11-25) and an older build
+  // answers it with a 400 ("Invalid tool_choice"). They keep the pinned gate.
+  //
   // locca is the self-hosted llama.cpp transport (same builder as
   // openai-compatible, its own default base URL), so it is probed like one.
   locca: {
@@ -367,6 +386,27 @@ function capabilitiesForCfg(cfg: any): ProviderCapabilities {
     return HOSTED_COMPAT_CAPS;
   }
   return capabilitiesFor(cfg?.provider);
+}
+
+// An Ollama leg that runs on Ollama's cloud: a cloud model tag (`glm-4.6:cloud`,
+// `gpt-oss:120b-cloud`) pulled through a local daemon, or ollama.com itself as
+// the host. Wider than appliedNumCtx's `:cloud` test on purpose: this one fails
+// toward the historical pinned gate.
+function ollamaCloudLeg(model: string, baseUrl: string): boolean {
+  if (/[:-]cloud$/i.test(model)) return true;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'ollama.com' || host.endsWith('.ollama.com');
+  } catch {
+    return false;
+  }
+}
+
+// Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in
+// the leg's cfg, so the primary and the fallback decide independently.
+export function declaresStableToolList(cfg: any): boolean {
+  const rule = capabilitiesForCfg(cfg).stableToolList;
+  return typeof rule === 'function' && rule({ model: String(cfg?.model || ''), baseUrl: String(cfg?.baseUrl || '') });
 }
 
 // True when the active provider needs the tool-call structured-output path.

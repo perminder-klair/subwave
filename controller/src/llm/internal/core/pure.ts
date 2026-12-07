@@ -43,6 +43,7 @@ export interface TokenUsage {
 // provider-varying `input`/`args` and `output`/`result` aliases stay `unknown`.
 export interface ToolCallLike {
   toolName?: string;
+  toolCallId?: string;
   input?: unknown;
   args?: unknown;
 }

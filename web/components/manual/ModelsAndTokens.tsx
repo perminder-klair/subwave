@@ -51,6 +51,17 @@ export default function ModelsAndTokens() {
           </li>
         </ul>
         <p>
+          Running a sliding-window model such as <strong>Gemma</strong> on llama.cpp
+          yourself (locca, or OpenAI-compatible in Local mode)? Start{' '}
+          <code>llama-server</code> with <code>--swa-full</code>. By default llama.cpp
+          keeps only the sliding window&rsquo;s worth of its cache, so a DJ call that
+          shares its system prompt with the last one still re-reads the whole prompt;
+          with <code>--swa-full</code> it reuses the shared part, at the cost of more
+          memory for the cache. Ollama doesn&rsquo;t expose the flag, but on a local
+          Ollama model the DJ already keeps each call&rsquo;s tool list identical so
+          its cache can be reused.
+        </p>
+        <p>
           For <strong>Atlas Cloud</strong>, choose OpenAI-compatible in Admin &rarr; LLM,
           press <strong>Use Atlas Cloud</strong>, enter a Bearer token and choose a
           model from its catalog. For <strong>Azure OpenAI v1</strong>, press
