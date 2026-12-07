@@ -658,9 +658,34 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   d.exec(`CREATE TABLE IF NOT EXISTS whole_track_beat_grids (
     track_id TEXT NOT NULL PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
     revision TEXT NOT NULL,
-    grid_json TEXT NOT NULL
+    grid_json TEXT NOT NULL,
+    grid_blob BLOB,
+    encoding_version INTEGER,
+    status TEXT,
+    source_bytes INTEGER,
+    model TEXT,
+    model_sha256 TEXT,
+    measured_at TEXT
   )`);
+  ensureWholeTrackBeatGridColumns(d);
   return effectiveDim;
+}
+
+function ensureWholeTrackBeatGridColumns(d: Database.Database): void {
+  const wanted: Array<[string, string]> = [
+    ['grid_blob', 'BLOB'], ['encoding_version', 'INTEGER'], ['status', 'TEXT'],
+    ['source_bytes', 'INTEGER'], ['model', 'TEXT'], ['model_sha256', 'TEXT'], ['measured_at', 'TEXT'],
+  ];
+  const have = new Set((d.pragma('table_info(whole_track_beat_grids)') as Array<{ name: string }>).map(c => c.name));
+  for (const [name, type] of wanted) if (!have.has(name)) runDdl(d, `ALTER TABLE whole_track_beat_grids ADD COLUMN ${name} ${type}`);
+  d.exec(`UPDATE whole_track_beat_grids SET
+    status = CASE WHEN json_valid(grid_json) THEN json_extract(grid_json, '$.status') END,
+    source_bytes = CASE WHEN json_valid(grid_json) THEN json_extract(grid_json, '$.source.bytes') END,
+    model = CASE WHEN json_valid(grid_json) THEN json_extract(grid_json, '$.model') END,
+    model_sha256 = CASE WHEN json_valid(grid_json) THEN json_extract(grid_json, '$.modelSha256') END,
+    encoding_version = 0
+    WHERE grid_blob IS NULL AND status IS NULL AND json_valid(grid_json)`);
+  d.exec('CREATE INDEX IF NOT EXISTS idx_whole_track_beat_grids_status ON whole_track_beat_grids(status, source_bytes)');
 }
 
 // Drop the album-tag original years that only echo the release year (#1418).

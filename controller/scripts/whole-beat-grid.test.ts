@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { inflateRawSync } from 'node:zlib';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import { beatThisModelSha256, wholeTrackBeatGridSchema } from '../src/schemas/beat-grid.js';
@@ -63,7 +64,7 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 
 const db = await import('../src/music/library-db.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
-const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { cachedWholeBeatGrid, compactLegacyWholeBeatGridRows, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
 await db.open({ embeddingDim: 8 });
 const file = { title: 'Fixture', artist: 'Fixture', fileSize: 123 };
 const legacy = '1'.repeat(32);
@@ -103,6 +104,31 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
   assert.deepEqual(await prepareWholeBeatGrid(legacy), { ...first, outcome: 'reused' });
   assert.equal(measured, 1);
+  const record = db.requireDb().prepare(`SELECT grid_json, grid_blob, encoding_version, status, source_bytes,
+      model, model_sha256, measured_at FROM whole_track_beat_grids WHERE track_id = ?`).get(legacy) as {
+        grid_json: string; grid_blob: Buffer; encoding_version: number; status: string; source_bytes: number;
+        model: string; model_sha256: string; measured_at: string;
+      };
+  assert.equal(record.grid_json, '{}');
+  assert.equal(record.encoding_version, 1);
+  assert.equal(record.status, 'ready');
+  assert.equal(record.source_bytes, 123);
+  assert.equal(record.model, 'small0');
+  assert.match(record.model_sha256, /^[a-f0-9]{64}$/);
+  assert.ok(record.measured_at);
+  assert.equal(JSON.parse(inflateRawSync(record.grid_blob).toString()).source.sha256, 'a'.repeat(64));
+
+  // A legacy row remains readable, then compacts without changing its grid.
+  const rowId = db.requireDb().prepare('SELECT rowid FROM tracks WHERE id = ?').pluck().get(legacy) as number;
+  db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0
+    WHERE track_id = ?`).run(JSON.stringify(first.grid), legacy);
+  assert.deepEqual(cachedWholeBeatGrid(legacy), first.grid);
+  compactLegacyWholeBeatGridRows(rowId - 1, rowId);
+  const compacted = db.requireDb().prepare('SELECT grid_json, encoding_version FROM whole_track_beat_grids WHERE track_id = ?').get(legacy) as {
+    grid_json: string; encoding_version: number;
+  };
+  assert.deepEqual(compacted, { grid_json: '{}', encoding_version: 1 });
+  assert.deepEqual(cachedWholeBeatGrid(legacy), first.grid);
 
   current = fingerprint('b'); // Different bytes at the same size and track ID.
   changedDuringMeasurement = true;
@@ -111,7 +137,7 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   malformed = true;
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'failed');
   malformed = false;
-  assert.match(String(db.requireDb().prepare('SELECT grid_json FROM whole_track_beat_grids').pluck().get()), /a{64}/);
+  assert.equal(db.requireDb().prepare('SELECT grid_json FROM whole_track_beat_grids WHERE track_id = ?').pluck().get(legacy), '{}');
 
   missingModel = true;
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
@@ -279,7 +305,8 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
     assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
     const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
-    db.requireDb().prepare('UPDATE whole_track_beat_grids SET grid_json = ? WHERE track_id = ?').run(
+    db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0
+      WHERE track_id = ?`).run(
       JSON.stringify({ ...playbackGrid, beatsMs: shiftedBeats, downbeatsMs: shiftedBeats.filter((_, i) => i % 4 === 0) }), id);
     await settings.update({ maxTrackSeconds: 113, maxTrackLengthMode: 'cut' });
     const capped = await handoff();
