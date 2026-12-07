@@ -14,6 +14,7 @@ import {
 import { sectionById } from './registry';
 import {
   AUTO_RETURN_MINUTES_BOUNDS,
+  MIC_MAX_SECONDS_BOUNDS,
   DJ_RECAP_CHARS_BOUNDS,
   DJ_RECAP_LIMIT_BOUNDS,
   DJ_RECAP_MINUTES_BOUNDS,
@@ -58,6 +59,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
   const linkStyleAria = fieldAria('dj-link-release-year', undefined, { hasDescription: true });
   const pauseTalkAria = settingsFieldAria('pause-talk-min-seconds', fieldErrors.pauseTalkMinSeconds);
   const autoReturnAria = settingsFieldAria('auto-return-minutes', fieldErrors['autoReturn.minutes']);
+  const micLimitAria = settingsFieldAria('mic-max-seconds', fieldErrors['mic.maxSeconds']);
   const recapLimitAria = settingsFieldAria('dj-recap-limit', fieldErrors['djBehaviour.recapLimit']);
   const recapMinutesAria = settingsFieldAria('dj-recap-minutes', fieldErrors['djBehaviour.recapMinutes']);
   const recapCharsAria = settingsFieldAria('dj-recap-chars', fieldErrors['djBehaviour.recapChars']);
@@ -69,6 +71,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
       djTalkOnlyBetweenTracks: form.djTalkOnlyBetweenTracks,
       pauseTalkMinSeconds: Number(form.pauseTalkMinSeconds),
       autoReturn: { minutes: Number(form.autoReturn.minutes) },
+      mic: { enabled: form.mic.enabled, maxSeconds: Number(form.mic.maxSeconds) },
       djBehaviour: {
         ...form.djBehaviour,
         recapLimit: Number(form.djBehaviour.recapLimit),
@@ -200,6 +203,35 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
         <p className="mt-1 text-[13px] text-muted">Background research, flagged-item reviews and on-air segments make extra LLM calls and consume tokens. With a paid LLM Provider, this can increase costs. Allow roughly 2,000 additional tokens per track played for background research. Actual usage varies; reviews and on-air segments add further usage. Research may continue without listeners if your station allows it.</p>
         <p className="mt-3 text-xs text-muted">Turning this off hides the feature and stops its processing. Saved research is retained for next time.</p>
         {form.djBehaviour.extendedSleeveNotes&&<Link href="/admin/notes?tab=config" className="mt-3 inline-block text-[13px] text-primary hover:underline">Open Sleeve Notes Settings →</Link>}
+      </Card>
+      <Card title="Live mic" sub={form.mic.enabled ? `on · up to ${Math.round(Number(form.mic.maxSeconds) / 6) / 10} min a break` : 'off'}>
+        <CueRow
+          id="mic-enabled"
+          label="Let a paired console go live on the mic"
+          hint={<>
+            A DJ at the desktop console talks between tracks: the music holds at the next change while
+            they speak, and the next track starts when they close the mic. Only a device paired with
+            the <b>mic</b> scope can, never the admin password. The host doesn&apos;t talk while a mic is
+            armed or open. Turning it on or off restarts the mixer.
+          </>}
+          on={form.mic.enabled}
+          onChange={enabled => setForm(f => ({ ...f, mic: { ...f.mic, enabled } }))}
+        />
+        <div className="field mt-4" data-invalid={micLimitAria.invalid || undefined}>
+          <Label {...micLimitAria.labelProps}>Longest break (seconds)</Label>
+          <Input
+            {...micLimitAria.controlProps}
+            type="number" min={MIC_MAX_SECONDS_BOUNDS.min} max={MIC_MAX_SECONDS_BOUNDS.max} step="1"
+            value={form.mic.maxSeconds}
+            onChange={e => setForm(f => ({ ...f, mic: { ...f.mic, maxSeconds: e.target.value } }))}
+            className="max-w-[200px]"
+          />
+          <div className="field-hint">
+            The music comes back by itself at this limit, even if the mic is still open or the console
+            has gone. It can&apos;t be turned off. {MIC_MAX_SECONDS_BOUNDS.min}&ndash;{MIC_MAX_SECONDS_BOUNDS.max}.
+          </div>
+          <SettingsFieldError path="mic.maxSeconds" errors={fieldErrors} {...micLimitAria.errorProps} />
+        </div>
       </Card>
 
       <Advanced note="back to Auto, the pause-and-talk threshold, prompt memory, banter ducking and what's coming">
