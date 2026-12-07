@@ -62,7 +62,7 @@ import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
 import { programmeShowKey } from './resume-show.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
-import type { MixDropReason, SeamRead } from '../schemas/transitions.js';
+import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transitions.js';
 import { buildSeamRead, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
@@ -127,6 +127,7 @@ import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import * as pickStems from './pick-stems.js';
 import type {
+  DjGestures,
   DjLogEntry,
   NowPlaying,
   Persona,
@@ -212,6 +213,7 @@ import { picksAllowed } from './dj-budget.js';
 import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
 import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
 import * as autoReturn from './auto-return-policy.js';
+import * as seamAsk from './seam-ask-policy.js';
 
 // A queue row's id (S2): short, opaque, unique enough within one queue.
 const newQid = () => randomBytes(6).toString('hex');
@@ -1603,9 +1605,19 @@ class Queue {
       const ask = transitionAskOf(item.track);
       if (ask) item.track.transitionAsk = ask;
     }
+    // The operator's ask (#2511, seam-ask-policy.ts) takes its side's place on
+    // the DJ's flags, after the DJ's ask is recorded and before every strip
+    // below, which judge it as they judge the DJ's. Once: a resent row keeps
+    // what its first pass stripped. `djFlags` is the DJ's own flags, kept
+    // beside the track: every strip ahead of the anti-streak ledger takes them
+    // too (`stripDj`), so the ledger counts the model's choice exactly as it
+    // would without an ask. Null without one.
+    const djFlags = seamAsk.overlayOperatorAsk(item.track);
+    const stripDj = (kind: TransitionEffect) => { if (djFlags) delete djFlags[kind]; };
     // Persona flipped out of DJ mode between the pick and the drain: the
     // effects gate below never runs, so make sure no flag survives to annotate.
     if (!persona?.djMode) {
+      TRANSITION_EFFECTS.forEach(stripDj);
       if (item.track.sweep || item.track.washout || item.track.blend || item.track.dissolve || item.track.chop || item.track.loop) this.stripEffect(item.track, 'dj mode off', 'dj-mode-off');
       return;
     }
@@ -1620,7 +1632,9 @@ class Queue {
     // sweep shapes ENTRY and washout EXIT, so one pick can legitimately carry
     // both and switching off the sweep must not take the washout with it.
     for (const kind of TRANSITION_EFFECTS) {
-      if (item.track[kind] && !settings.effectEnabled(kind)) {
+      if (settings.effectEnabled(kind)) continue;
+      stripDj(kind);
+      if (item.track[kind]) {
         this.noteDrop(item.track, kind, 'switched-off');
         delete item.track[kind];
         this.log('mix', `${kind} dropped (switched off in settings)`);
@@ -1641,6 +1655,7 @@ class Queue {
     if (!prevTrack) {
       // Nothing on-air to validate against (first track after boot) — an
       // effect on a cold start would garnish silence; drop it.
+      TRANSITION_EFFECTS.forEach(stripDj);
       if (item.track.sweep || item.track.washout || item.track.blend || item.track.dissolve || item.track.chop || item.track.loop) this.stripEffect(item.track, 'no predecessor', 'no-predecessor');
       return;
     }
@@ -1685,13 +1700,14 @@ class Queue {
     // Re-run wherever a later strip takes away what kept it off (a variety-
     // stripped washout or loop, a loop with no tempo): the cap's echo-out is
     // not a choice those strips ration.
-    const armCapWashout = () => {
-      if (cappedExit && !item.track.washout && !item.track.loop && settings.effectEnabled('washout')) {
-        item.track.washout = true;
-        item.track.washoutAuto = true;
+    const armCapWashout = (t: DjGestures = item.track) => {
+      if (cappedExit && !t.washout && !t.loop && settings.effectEnabled('washout')) {
+        t.washout = true;
+        t.washoutAuto = true;
       }
     };
     armCapWashout();
+    if (djFlags) armCapWashout(djFlags);
 
     // Ending-aware exit canvas (feature: outro analysis). The pair-sized
     // feature-1 value above can't be applied (#749), but a track's measured
@@ -1745,6 +1761,7 @@ class Queue {
     // which is still a live seam.
     if (item.stemSeam) {
       for (const k of ['sweep', 'blend', 'dissolve', 'chop'] as const) {
+        stripDj(k);
         if (item.track[k]) {
           this.noteDrop(item.track, k, 'stem-seam');
           delete item.track[k];
@@ -1763,6 +1780,7 @@ class Queue {
     // applyBoundaryStamps, with or without pair-drain.
     if (prevTrack.showFade) {
       for (const k of ['sweep', 'blend', 'dissolve', 'chop'] as const) {
+        stripDj(k);
         if (item.track[k]) {
           this.noteDrop(item.track, k, 'show-boundary');
           delete item.track[k];
@@ -1788,12 +1806,22 @@ class Queue {
     // Targeted, like the switch strip: only the counted ask goes. The blanket
     // stripEffect() also took the cap's auto-washout off a capped pick whose
     // ask was the third sweep, and the forced cut aired bare.
-    const choice = transitionAskOf(item.track);
+    // Under an operator ask the choice is read off the DJ's own flags, stripped
+    // above as the track's were, and this strip and the vetoes below take them
+    // too, so a resent row's ledger reads what it would with no ask. An
+    // operator ask on the choice's side is exempt: it already replaced the
+    // model's choice there, and a manual press skips the automatic gates.
+    const choice = transitionAskOf(djFlags ?? item.track);
     const last2 = this._recentEffects.slice(-2);
-    if (choice && choice !== 'normal' && last2.length >= 2 && last2.every(k => k === choice)) {
-      this.noteDrop(item.track, choice, 'variety');
-      delete item.track[choice];
-      this.log('mix', `${choice} dropped (variety — third ${choice} in a row)`);
+    const streak = choice && choice !== 'normal' && last2.length >= 2 && last2.every(k => k === choice) ? choice : null;
+    if (streak && djFlags) {
+      stripDj(streak);
+      armCapWashout(djFlags);
+    }
+    if (streak && !seamAsk.operatorOwnsSide(item.track, streak)) {
+      this.noteDrop(item.track, streak, 'variety');
+      delete item.track[streak];
+      this.log('mix', `${streak} dropped (variety — third ${streak} in a row)`);
       armCapWashout();
     }
     if (choice) {
@@ -1805,30 +1833,26 @@ class Queue {
     // they all yield to it (radio.liq enforces the same precedence; stripping
     // here keeps the pick log honest). Loops are FIFO-armed on their own
     // applyMixTransition pass, so prevTrack.loop is already validated.
-    if (item.track.sweep && prevTrack.loop) {
-      this.noteDrop(item.track, 'sweep', 'yields-to-exit');
-      delete item.track.sweep;
-      this.log('mix', 'sweep dropped (previous track already exits through a loop)');
-    }
-    if (item.track.sweep && !mix.effectAllowedFor('sweep', cur, next)) {
-      this.noteDrop(item.track, 'sweep', 'pair-fit');
-      delete item.track.sweep;
-      this.log('mix', 'sweep dropped (tracks too compatible — beat-blend beats a sweep)');
-    }
+    // The yield and pair-fit vetoes are seam-ask-policy.ts entryVeto, which the
+    // operator's press reads too, so it refuses what this would strip.
+    const vetoEntry = (kind: 'sweep' | 'blend' | 'dissolve' | 'chop', pairFitWhy: string) => {
+      const fits = () => mix.effectAllowedFor(kind, cur, next);
+      if (djFlags?.[kind] && seamAsk.entryVeto(kind, prevTrack, fits)) stripDj(kind);
+      if (!item.track[kind]) return;
+      const veto = seamAsk.entryVeto(kind, prevTrack, fits);
+      if (!veto) return;
+      this.noteDrop(item.track, kind, veto);
+      delete item.track[kind];
+      this.log('mix', veto === 'pair-fit'
+        ? `${kind} dropped (${pairFitWhy})`
+        : `${kind} dropped (previous track already exits through a ${(kind === 'dissolve' || kind === 'chop') && prevTrack.washout ? 'washout' : 'loop'})`);
+    };
+    vetoEntry('sweep', 'tracks too compatible — beat-blend beats a sweep');
     if (item.track.sweep) this.log('mix', `sweep armed → ${item.track.title}`);
     // blend is the sweep's mirror (entry-side, flagged on the incoming pick):
     // it only makes sense between COMPATIBLE tracks — the handover exposes a
     // clash rather than hiding it.
-    if (item.track.blend && prevTrack.loop) {
-      this.noteDrop(item.track, 'blend', 'yields-to-exit');
-      delete item.track.blend;
-      this.log('mix', 'blend dropped (previous track already exits through a loop)');
-    }
-    if (item.track.blend && !mix.effectAllowedFor('blend', cur, next)) {
-      this.noteDrop(item.track, 'blend', 'pair-fit');
-      delete item.track.blend;
-      this.log('mix', 'blend dropped (tracks clash — a handover needs a compatible pair)');
-    }
+    vetoEntry('blend', 'tracks clash — a handover needs a compatible pair');
     if (item.track.blend) this.log('mix', `blend armed → ${item.track.title}`);
     // dissolve (reverb wash) — blend's mirror: beatless ambience only earns
     // its place across a measurable clash. Also yields to a washout already
@@ -1836,16 +1860,7 @@ class Queue {
     // ending (echo tail vs ambient wash), and the washout may carry the
     // length-cap auto-arm. radio.liq enforces the same precedence as a
     // belt-and-braces guard; stripping here keeps the pick log honest.
-    if (item.track.dissolve && (prevTrack.washout || prevTrack.loop)) {
-      this.noteDrop(item.track, 'dissolve', 'yields-to-exit');
-      delete item.track.dissolve;
-      this.log('mix', `dissolve dropped (previous track already exits through a ${prevTrack.washout ? 'washout' : 'loop'})`);
-    }
-    if (item.track.dissolve && !mix.effectAllowedFor('dissolve', cur, next)) {
-      this.noteDrop(item.track, 'dissolve', 'pair-fit');
-      delete item.track.dissolve;
-      this.log('mix', 'dissolve dropped (tracks too compatible — a blend keeps the groove a wash would kill)');
-    }
+    vetoEntry('dissolve', 'tracks too compatible — a blend keeps the groove a wash would kill');
     if (item.track.dissolve) this.log('mix', `dissolve armed → ${item.track.title}`);
     // chop (crossfader cut) — the percussive clash move: the outgoing track is
     // gated rhythmically on its own beat, stabs thinning out as this pick rises
@@ -1855,16 +1870,7 @@ class Queue {
     // annotation has already been sent by the time this runs. Yields to a
     // washout riding the previous track's exit, same reasoning as the
     // dissolve: both gestures shape the same outgoing ending.
-    if (item.track.chop && (prevTrack.washout || prevTrack.loop)) {
-      this.noteDrop(item.track, 'chop', 'yields-to-exit');
-      delete item.track.chop;
-      this.log('mix', `chop dropped (previous track already exits through a ${prevTrack.washout ? 'washout' : 'loop'})`);
-    }
-    if (item.track.chop && !mix.effectAllowedFor('chop', cur, next)) {
-      this.noteDrop(item.track, 'chop', 'pair-fit');
-      delete item.track.chop;
-      this.log('mix', 'chop dropped (tracks too compatible — a beat-blend beats a cut)');
-    }
+    vetoEntry('chop', 'tracks too compatible — a beat-blend beats a cut');
     if (item.track.chop) {
       item.track.chopPeriod = mix.chopPeriodFor(cur.bpm);
       this.log('mix', `chop armed: ${item.track.chopPeriod}s gate → ${item.track.title}`);
@@ -1878,7 +1884,11 @@ class Queue {
     // loop needs the track's measured BPM — an arbitrary-length loop of an
     // unmeasured track is noise, not craft (editorial otherwise, like the
     // washout — the variety ledger rations it).
-    if (item.track.loop && !(next.bpm && next.bpm > 0)) {
+    if (djFlags?.loop && seamAsk.exitVeto('loop', next.bpm)) {
+      stripDj('loop');
+      armCapWashout(djFlags);
+    }
+    if (item.track.loop && seamAsk.exitVeto('loop', next.bpm)) {
       this.noteDrop(item.track, 'loop', 'no-tempo');
       delete item.track.loop;
       this.log('mix', 'loop dropped (no measured tempo — a loop needs a bar length)');
@@ -4808,6 +4818,9 @@ class Queue {
       transition: seam.label,
       transitionAsk,
       transitionDrops,
+      // The operator's ask on this track (#2511), when one rode it; its side
+      // replaced the DJ's ask above. Event only: the plays row keeps the DJ's.
+      ...(this.current.track.operatorAsk ? { transitionOperatorAsk: this.current.track.operatorAsk } : {}),
     });
 
     // Durable play history (library.db `plays`) — backs the admin Library
@@ -6763,6 +6776,47 @@ class Queue {
       fadeOutSec: fadePolicy.fadeSecFor(s?.crossfadeDuration),
       fade: this.fadeOnAir(nowMs),
     });
+  }
+
+  // ── The operator's transition ask (#2511; rules in seam-ask-policy.ts) ──
+
+  // Set or clear the operator's ask on one side of the next track. Synchronous
+  // from the read to the write, so no drain can reach the track in between:
+  // the drain marks a track in _mixApplied before it reads a flag.
+  askSeam(
+    expectId: string,
+    effect: seamAsk.SeamAskEffect | null,
+    side: 'entry' | 'exit' | undefined,
+    by: string | null,
+  ): { ok: true; item: QueueItem; side: 'entry' | 'exit' } | { ok: false; reason: SeamAskRefusal } {
+    const item = this.upcoming[0] ?? null;
+    const prev = this.current?.track ?? null;
+    const resolvedSide = seamAsk.askSide(effect, side);
+    const gesture = effect && effect !== 'normal' ? effect : null;
+    const reason = seamAsk.seamAskRefusal({
+      expectId,
+      effect,
+      next: item ? {
+        id: item.track?.id ?? null,
+        sent: item.sent === true,
+        // djGestures outlives a restart, which empties _mixApplied.
+        drained: this._mixApplied.has(item) || item.track.djGestures != null,
+        stemSeam: item.stemSeam === true,
+      } : null,
+      prev,
+      djMode: settings.getEffectivePersona()?.djMode === true,
+      enabled: gesture ? settings.effectEnabled(gesture) : true,
+      fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prev), this.mixAnalysisFor(item.track)),
+      bpm: item ? this.mixAnalysisFor(item.track).bpm : null,
+    });
+    if (reason) return { ok: false, reason };
+    const ask = seamAsk.nextOperatorAsk(item!.track.operatorAsk, resolvedSide, effect, by);
+    if (ask) item!.track.operatorAsk = ask;
+    else delete item!.track.operatorAsk;
+    this.persist();
+    const what = effect == null ? 'cleared (back to the DJ\'s)' : effect;
+    this.log('mix', `operator ${resolvedSide} ask ${what} → "${item!.track.title}"`, { by, side: resolvedSide, effect });
+    return { ok: true, item: item!, side: resolvedSide };
   }
 
   // ── Fade out now (S7; rules in fade-policy.ts, the ramp in radio.liq) ──

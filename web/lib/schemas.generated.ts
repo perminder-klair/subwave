@@ -7002,6 +7002,68 @@ export const SEAM_EFFECTS = ['sweep', 'washout', 'blend', 'dissolve', 'chop', 'l
 
 const seamEffectSchema = z.enum(SEAM_EFFECTS);
 
+// Which side of a track each gesture shapes: an ENTRY gesture the seam into
+// it, an EXIT gesture the seam out of it (its own end). Restated from
+// broadcast/queue/pure.ts ENTRY_EFFECTS for the same reason as SEAM_EFFECTS;
+// pinned equal by seam-ask.test.ts.
+export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as const;
+export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
+export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
+export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
+export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
+export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
+
+/** The operator's ask on one track, one per side (POST /dj/seam/ask).
+ *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
+ *  gesture on that side off. Absent side: the DJ's ask stands. */
+export const seamOperatorAskSchema = z.object({
+  entry: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]).optional(),
+  exit: z.union([z.enum(SEAM_EXIT_EFFECTS), z.literal('normal')]).optional(),
+  /** Who asked: an operator token's name (S6). Absent for the password. */
+  by: z.string().optional(),
+});
+export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
+
+/** Who decides one side of a track's seams: the AI DJ or an operator. */
+export const SEAM_ASKERS = ['dj', 'operator'] as const;
+export type SeamAsker = (typeof SEAM_ASKERS)[number];
+export const seamAskedBySchema = z.object({
+  entry: z.enum(SEAM_ASKERS).optional(),
+  exit: z.enum(SEAM_ASKERS).optional(),
+});
+export type SeamAskedBy = z.infer<typeof seamAskedBySchema>;
+
+/**
+ * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on the
+ * next track. The ask lands on that track, as the seam read's `armed` does: an
+ * entry gesture (sweep, blend, dissolve, chop) shapes the seam INTO it, an exit
+ * gesture (washout, loop) the seam OUT of it. The gesture names its own side;
+ * `normal` (a plain crossfade) and `null` (clear the operator's ask, back to
+ * the DJ's) name none, so they take `side`, default `entry`. A `side` that
+ * contradicts the gesture is refused.
+ */
+export const seamAskBodySchema = z.object({
+  expectId: z.string().trim().min(1).max(200),
+  effect: z.union([seamEffectSchema, z.literal('normal')]).nullable(),
+  side: z.enum(SEAM_ASK_SIDES).optional(),
+}).refine(
+  b => b.side == null || b.effect == null || b.effect === 'normal'
+    || (b.side === 'entry') === (SEAM_ENTRY_EFFECTS as readonly string[]).includes(b.effect),
+  { message: 'side does not match the effect: sweep, blend, dissolve and chop are entry gestures, washout and loop exit ones', path: ['side'] },
+);
+export type SeamAskBody = z.infer<typeof seamAskBodySchema>;
+
+/** Why an operator ask changed nothing (the `reason` of its 409): the target
+ *  guard's two, then the drain's own strip codes for a gesture it would take
+ *  back, in its words (MIX_DROP_REASON_LABELS). */
+export const SEAM_ASK_REFUSALS = [
+  'track-changed', // expectId is no longer the next track
+  'handed-over',   // the drain has reached it: its stamp is written
+  'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
+  'yields-to-exit', 'pair-fit', 'no-tempo',
+] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
+export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
+
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
   reason: z.enum(MIX_DROP_REASONS),
@@ -7051,8 +7113,14 @@ export const seamItemSchema = z.object({
   stemBlend: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
-  /** Who asked. Only the AI DJ's picks carry an ask today. */
-  askedBy: z.literal('dj').optional(),
+  /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
+   *  `operator` on a side an operator ask holds, else `dj` on an AI pick
+   *  whose `transitionAsk` is recorded (the DJ chose that side, a plain
+   *  crossfade included). A side neither decided is absent; so is the whole
+   *  field when neither side was. */
+  askedBy: seamAskedBySchema.optional(),
+  /** The operator's ask on this track (POST /dj/seam/ask), per side. */
+  operatorAsk: seamOperatorAskSchema.optional(),
   mixDrops: z.array(seamDropSchema),
   /** A bed was pushed ahead of this track; its link airs over the bed. */
   bedded: z.literal(true).optional(),
