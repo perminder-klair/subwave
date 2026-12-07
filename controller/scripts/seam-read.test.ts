@@ -98,7 +98,7 @@ test('the seam into each queued item is nextTransitionLabel for that pair', () =
   assert.deepEqual(g.seamIn, { label: 'Washout + Sweep', source: 'armed' });
   assert.equal(g.airsAt, NOW + 12_000);
   assert.equal(g.transitionAsk, 'sweep');
-  assert.equal(g.askedBy, 'dj');
+  assert.deepEqual(g.askedBy, { entry: 'dj', exit: 'dj' }, 'the DJ decided both sides of its pick');
   assert.deepEqual(g.armed, { sweep: true, washout: false, blend: false, dissolve: false, chop: false, loop: false });
 
   // Unsent: the picker's proposal, never a label or an armed set.

@@ -1034,8 +1034,8 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
 // stands (null once neither side holds one). 409 { error, reason } when it
 // changed nothing: `track-changed`, `handed-over`, or the drain's own strip
 // code for a gesture it would take back. The seam read (GET /dj/seam) carries
-// the ask as `operatorAsk` with `askedBy: 'operator'`. Admin only; a token
-// needs the `air` scope (S6).
+// the ask as `operatorAsk`, and `askedBy` credits each side on its own.
+// Admin only; a token needs the `air` scope (S6).
 const SEAM_ASK_TARGET_MESSAGES = {
   'track-changed': 'that track is no longer the next one — nothing changed',
   'handed-over': 'that track has already been handed to the mixer, so its seam is set — nothing changed',

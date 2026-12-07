@@ -11,8 +11,8 @@
 //  - At the drain the operator's side replaces the DJ's flags, while the seam
 //    record and the anti-streak ledger keep the DJ's ask, and the variety strip
 //    never takes the operator's gesture. Clearing the ask brings the DJ's back.
-//  - The seam read credits it (`askedBy: 'operator'`, `operatorAsk`), and the
-//    press resets auto-return and writes its booth line.
+//  - The seam read credits it per side (`askedBy.entry`/`.exit`, `operatorAsk`),
+//    and the press resets auto-return and writes its booth line.
 //
 // Run: npm test -- seam-ask
 
@@ -142,7 +142,7 @@ test('a press lands on the next track, and the seam read credits the operator', 
   assert.deepEqual(exit.body.operatorAsk, { entry: 'sweep', exit: 'washout' });
 
   const seam = schemas.seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
-  assert.equal(seam.upcoming[0].askedBy, 'operator');
+  assert.deepEqual(seam.upcoming[0].askedBy, { entry: 'operator', exit: 'operator' });
   assert.deepEqual(seam.upcoming[0].operatorAsk, { entry: 'sweep', exit: 'washout' });
 
   const cleared = await ask({ expectId: 'next', effect: null });
@@ -152,7 +152,25 @@ test('a press lands on the next track, and the seam read credits the operator', 
   assert.equal(item.track.operatorAsk, undefined, 'both sides cleared: back to the DJ\'s');
   const after = schemas.seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
   assert.equal(after.upcoming[0].operatorAsk, undefined);
-  assert.notEqual(after.upcoming[0].askedBy, 'operator');
+  assert.equal(after.upcoming[0].askedBy, undefined, 'an undrained pick has no recorded ask to credit');
+});
+
+test('the seam read credits each side on its own', () => {
+  assert.deepEqual(policy.askedBySide({ exit: 'loop' }, true), { entry: 'dj', exit: 'operator' },
+    'an exit ask leaves the DJ\'s entry the DJ\'s');
+  assert.deepEqual(policy.askedBySide({ entry: 'normal' }, true), { entry: 'operator', exit: 'dj' });
+  assert.deepEqual(policy.askedBySide({ exit: 'washout' }, false), { exit: 'operator' },
+    'no DJ credit on a side nobody chose');
+  assert.equal(policy.askedBySide(undefined, false), null);
+});
+
+test('a drained DJ pick with an operator exit ask reads as split credit', async () => {
+  const item = stage({ sweep: true });
+  item.track.operatorAsk = { exit: 'washout' };
+  queue.applyMixTransition(item as never);
+  const seam = schemas.seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
+  assert.deepEqual(seam.upcoming[0].askedBy, { entry: 'dj', exit: 'operator' });
+  assert.equal(seam.upcoming[0].transitionAsk, 'sweep');
 });
 
 test('a moved queue, a handed-over track and a drained one change nothing', async () => {

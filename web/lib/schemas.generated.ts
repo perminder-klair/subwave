@@ -7024,6 +7024,15 @@ export const seamOperatorAskSchema = z.object({
 });
 export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
 
+/** Who decides one side of a track's seams: the AI DJ or an operator. */
+export const SEAM_ASKERS = ['dj', 'operator'] as const;
+export type SeamAsker = (typeof SEAM_ASKERS)[number];
+export const seamAskedBySchema = z.object({
+  entry: z.enum(SEAM_ASKERS).optional(),
+  exit: z.enum(SEAM_ASKERS).optional(),
+});
+export type SeamAskedBy = z.infer<typeof seamAskedBySchema>;
+
 /**
  * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on the
  * next track. The ask lands on that track, as the seam read's `armed` does: an
@@ -7104,10 +7113,12 @@ export const seamItemSchema = z.object({
   stemBlend: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
-  /** Who asked for this track's gestures: `operator` while an operator ask
-   *  rides it (it outranks the DJ's on its side), else `dj` beside an AI
-   *  pick's `transitionAsk`. */
-  askedBy: z.enum(['dj', 'operator']).optional(),
+  /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
+   *  `operator` on a side an operator ask holds, else `dj` on an AI pick
+   *  whose `transitionAsk` is recorded (the DJ chose that side, a plain
+   *  crossfade included). A side neither decided is absent; so is the whole
+   *  field when neither side was. */
+  askedBy: seamAskedBySchema.optional(),
   /** The operator's ask on this track (POST /dj/seam/ask), per side. */
   operatorAsk: seamOperatorAskSchema.optional(),
   mixDrops: z.array(seamDropSchema),

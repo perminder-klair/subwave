@@ -19,6 +19,7 @@ import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js'
 import { nextTransitionLabel } from './queue/pure.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
 import type { QueueItem } from './queue/types.js';
+import { askedBySide } from './seam-ask-policy.js';
 
 export interface SeamReadInput {
   nowMs: number;
@@ -72,9 +73,10 @@ function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem
     stemSeam: yes(item.stemSeam),
     stemBlend: item.stemBlend ? true : undefined,
     transitionAsk: ask,
-    // An operator ask outranks the DJ's on its side (seam-ask-policy.ts).
-    // applyMixTransition records the DJ's ask only on an AI pick (aiPicked).
-    askedBy: t.operatorAsk ? 'operator' : ask && item.aiPicked ? 'dj' : undefined,
+    // Per side: an operator ask outranks the DJ's on its own side only
+    // (seam-ask-policy.ts askedBySide). applyMixTransition records the DJ's
+    // ask only on an AI pick (aiPicked).
+    askedBy: askedBySide(t.operatorAsk, !!ask && item.aiPicked === true) ?? undefined,
     operatorAsk: t.operatorAsk ? { ...t.operatorAsk } : undefined,
     mixDrops: (t.mixDrops ?? []).map(d => ({
       effect: d.effect,

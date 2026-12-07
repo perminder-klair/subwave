@@ -39,7 +39,7 @@
 //     gesture off. It needs no validation. The length cap's own echo-out is the
 //     station's, not an ask, so an exit `normal` on a capped track still airs it.
 
-import type { SeamAskRefusal, SeamAskSide, SeamOperatorAsk } from '../schemas/transitions.js';
+import type { SeamAskedBy, SeamAskRefusal, SeamAskSide, SeamOperatorAsk } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { ENTRY_EFFECTS } from './queue/pure.js';
 import type { DjGestures, Track } from './queue/types.js';
@@ -153,6 +153,19 @@ export function overlayOperatorAsk(track: Track): DjGestures | null {
     if (ask.exit !== 'normal') track[ask.exit] = true;
   }
   return dj;
+}
+
+/** Who decides each side of a track, for the seam read: the operator on a
+ *  side their ask holds; else the DJ, when it decided this pick's seams
+ *  (`djDecided`: an AI pick whose ask the drain recorded), whatever it chose
+ *  there, a plain crossfade included. Null when neither side was decided. */
+export function askedBySide(operatorAsk: SeamOperatorAsk | undefined, djDecided: boolean): SeamAskedBy | null {
+  const out: SeamAskedBy = {};
+  for (const side of ['entry', 'exit'] as const) {
+    if (operatorAsk?.[side]) out[side] = 'operator';
+    else if (djDecided) out[side] = 'dj';
+  }
+  return out.entry || out.exit ? out : null;
 }
 
 /** Whether the operator's ask owns the side `effect` sits on, which exempts
