@@ -55,6 +55,24 @@ test('sample traversal crosses missing songs of library artists, stops at outsid
   assert.equal(cachedGeniusSong({ id: 'another-copy', title: 'Song 1001', artist: 'Known Band' })?.identity.providerId, '1001');
 });
 
+test('identical Genius metadata reuses its source when retrieval time changes', () => {
+  const recording = { id: 'stable-genius', title: 'Stable Song', artist: 'Known Band' };
+  const data: SleeveProviderResult = {
+    identity: { providerId: '9900', title: recording.title, artist: recording.artist, canonicalUrl: 'https://genius.com/9900' },
+    credits: [{ role: 'Writer', names: ['Writer One'] }, { role: 'Producer', names: ['Producer One'] }],
+    relationships: [relationship('9901', 'Known Band', 'cover_of')],
+    attribution: 'Genius', retrievedAt: now,
+  };
+  retainGeniusResult(recording, data);
+  const revision = db.prepare('SELECT facts FROM sleeve_connection_revisions WHERE id=1').get()!.facts;
+  data.retrievedAt = new Date(Date.now() + 60_000).toISOString();
+  retainGeniusResult(recording, data);
+
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sleeve_source_documents WHERE provider='genius' AND entity_id=?").get(recording.id)!.n, 1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM sleeve_claims WHERE entity_id=?').get(recording.id)!.n, 3);
+  assert.equal(db.prepare('SELECT facts FROM sleeve_connection_revisions WHERE id=1').get()!.facts, revision);
+});
+
 test('a durable cursor bounds expansion and repeated targets create one job', () => {
   const relations = Array.from({ length: 45 }, (_, i) => relationship(String(2001 + i)));
   relations.push(relationship('2001'));
