@@ -9,9 +9,22 @@ import { songGenres } from './subsonic.js';
 import type { TaggerAcoustics } from './sound-line.js';
 import { formatEvidence } from './tagger-evidence.js';
 
+export const TAG_ENERGIES = ['low', 'medium', 'high'] as const;
+
+// The schema is the contract on a native structured-output leg, so it says what
+// the prompts say: both fields required and energy one of three, never null
+// (#2488). A nullable, defaulted energy told the model null was a valid answer,
+// and one model returned it for every track while naming moods. The preprocess
+// forgives case and padding only ("Medium "), so that slip doesn't fail a whole
+// batch; anything else fails the parse, and the batch salvages per track. An
+// omitted `moods` still parses as [] (the old default), so a "can't tell"
+// answer that leaves it out stays untaggable (#2283) rather than failing.
 export const TagSchema = z.object({
-  moods: z.array(z.string()).default([]),
-  energy: z.string().nullable().default(null),
+  moods: z.preprocess(v => (v === undefined ? [] : v), z.array(z.string())),
+  energy: z.preprocess(
+    v => (typeof v === 'string' ? v.trim().toLowerCase() : v),
+    z.enum(TAG_ENERGIES),
+  ),
 });
 
 export const BatchTagSchema = z.object({
@@ -103,7 +116,9 @@ export interface TaggableSong {
 
 export interface TagResult {
   moods: string[];
-  energy: 'low' | 'medium' | 'high' | null;
+  // null only when the answer named none of the three. recordTagAnswer never
+  // stores that as a tag (#2488).
+  energy: (typeof TAG_ENERGIES)[number] | null;
   // True when the model named moods and none were in the vocabulary, so an
   // empty `moods` was a miss rather than its "can't tell" answer (#2283).
   offVocab?: boolean;
@@ -115,8 +130,8 @@ export function sanitizeTag(parsed: { moods?: unknown; energy?: unknown }): TagR
     ? (parsed.moods as unknown[]).filter((m): m is string => typeof m === 'string' && m.trim() !== '')
     : [];
   const moods = named.filter(m => vocab.includes(m)).slice(0, 3);
-  const energy = ['low', 'medium', 'high'].includes(parsed.energy as string)
-    ? (parsed.energy as 'low' | 'medium' | 'high')
+  const energy = (TAG_ENERGIES as readonly unknown[]).includes(parsed.energy)
+    ? (parsed.energy as TagResult['energy'])
     : null;
   return named.length > 0 && moods.length === 0 ? { moods, energy, offVocab: true } : { moods, energy };
 }
