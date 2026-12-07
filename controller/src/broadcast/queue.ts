@@ -120,6 +120,7 @@ import {
 import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
 import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
+import { gridTransitionPolicy } from './grid-transition-policy.js';
 import * as pickStems from './pick-stems.js';
 import type {
   DjLogEntry,
@@ -2565,34 +2566,30 @@ class Queue {
           const ordinarySeam = crossSec != null && !item.track.showFade && durationCap == null && (washout || loop || pair);
           if (!localPath && !item.stemBlend && (cutoff != null || ordinarySeam)) {
             const grid = cachedWholeBeatGrid(item.track.id);
-            if (grid && cutoff != null) {
-              const minPlaySec = cutoff === boundaryCueSec ? showBoundary.BOUNDARY_MIN_PLAY_SEC : settings.minTrackSeconds();
-              const seconds = mix.gridEarlyExitSec(grid, cutoff, item.cueInSec ?? 0, minPlaySec);
-              if (seconds != null) {
-                gridTransition = { kind: 'exit', source: grid.source, seconds, baselineSec: cutoff };
-                // Reserve for the earlier end until the mixer reports its actual cue.
-                item.gridExitBaselineSec = cutoff;
-                item.cueOutSec = seconds;
-              }
-            } else if (grid && crossSec != null) {
-              const window = {
+            if (grid) {
+              const decision = gridTransitionPolicy(grid, {
+                cutoff,
+                minPlaySec: cutoff == null ? undefined : cutoff === boundaryCueSec
+                  ? showBoundary.BOUNDARY_MIN_PLAY_SEC : settings.minTrackSeconds(),
+                window: crossSec == null ? undefined : {
                 crossSec,
                 cueInSec: item.cueInSec,
                 cueOutSec: item.cueOutSec,
                 maxSec: settings.get()?.crossfadeDuration ?? null,
-              };
-              if (washout) {
-                const timing = mix.gridWashoutTiming(grid, window);
-                if (timing) gridTransition = { kind: 'washout', source: grid.source, ...timing };
-              } else if (loop) {
-                const timing = mix.gridLoopTiming(grid, window);
-                if (timing) gridTransition = { kind: 'loop', source: grid.source, ...timing };
-              } else if (pair && nextTrack.chop) {
-                const timing = mix.gridChopTiming(grid, window);
-                if (timing) gridTransition = { kind: 'chop', source: grid.source, ...timing };
-              } else if (pairTiming) {
-                const seconds = mix.downbeatCrossSeconds(grid, { ...window, nextIntroMs: pairTiming.nextIntroMs });
-                if (seconds != null) gridTransition = { kind: 'cross', seconds, source: grid.source };
+                },
+                washout,
+                loop,
+                chopPair: !!(pair && nextTrack?.chop),
+                hasPair: !!pairTiming,
+                nextIntroMs: pairTiming?.nextIntroMs,
+              });
+              if (decision) {
+                gridTransition = decision.transition;
+                if (decision.baselineSec != null) {
+                  // Reserve for the earlier end until the mixer reports its actual cue.
+                  item.gridExitBaselineSec = decision.baselineSec;
+                  item.cueOutSec = decision.transition.seconds;
+                }
               }
             }
           }
