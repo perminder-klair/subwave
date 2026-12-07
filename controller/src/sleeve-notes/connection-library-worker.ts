@@ -18,6 +18,7 @@ const PASS_INTERVAL_MS = 30_000;
 const SWEEP_INTERVAL_MS = 15 * 60_000;
 const MATCH_INTERVAL_MS = 5 * 60_000;
 const RETRY_INTERVAL_MS = 10 * 60_000;
+const GENIUS_MATCH_BACKLOG_LIMIT = 25;
 interface Catalogue {
   getAlbumList: typeof subsonic.getAlbumList;
   getAlbumWithSongs: typeof subsonic.getAlbumWithSongs;
@@ -40,6 +41,16 @@ export class ConnectionLibraryWorker {
 
   private async reconcileIfChanged(db: Database.Database, nowMs: number): Promise<void> {
     if (!this.quietGate.isQuiet() || nowMs < this.matchRunAfter || connectionRevision(db, 'facts') === this.lastFactsRevision) return;
+    const dueGeniusJobs = db.prepare(`SELECT
+      (SELECT COUNT(*) FROM sleeve_research_jobs WHERE provider='genius' AND state='running') +
+      (SELECT COUNT(*) FROM sleeve_research_jobs WHERE provider='genius' AND state IN ('queued','retry-at')
+        AND (run_after IS NULL OR run_after <= ?)) AS count`).get(new Date(nowMs).toISOString()) as { count: number };
+    if (dueGeniusJobs.count > GENIUS_MATCH_BACKLOG_LIMIT) {
+      // A full connection pass scans every Genius identity and claim. Let a
+      // substantial provider backlog drain before rebuilding this derived index.
+      this.matchRunAfter = nowMs + MATCH_INTERVAL_MS;
+      return;
+    }
     // Batch non-critical index changes. Reserve before starting so a rejected
     // stale snapshot cannot cause another full rebuild on the next 30s tick.
     this.matchRunAfter = nowMs + MATCH_INTERVAL_MS;

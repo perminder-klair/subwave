@@ -17,7 +17,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, ExternalLink, GitBranch, Search, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, GitBranch, RefreshCw, Search, X } from 'lucide-react';
 import { Card, Btn, Eyebrow, Pill, Seg } from './ui';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -333,7 +333,7 @@ export default function NotesPanel() {
     key: ['sleeve-notes', 'library-connection-count'], adminFetch,
     enabled: hydrated && enabled && tab === 'overview',
     request: (fetcher, signal) => adminJson(fetcher, '/sleeve-notes/stories?category=library-connections&limit=1', undefined, signal),
-    staleTime: 10_000, refetchInterval: 30_000,
+    staleTime: 60 * 60_000, refetchInterval: 60 * 60_000, refetchOnWindowFocus: false,
   });
   const settingsSave = useSettingsMutation<SettingsData>({ adminFetch });
   const data = readout.data;
@@ -460,6 +460,8 @@ export default function NotesPanel() {
           statusLoading={status.isLoading || !hydrated}
           statusError={!!status.error}
           readout={data ? {...data, libraryConnections:libraryConnections.data?.total} : undefined}
+          libraryConnectionsFetching={libraryConnections.isFetching}
+          onRefreshLibraryConnections={() => void libraryConnections.refetch()}
           onRetryStatus={() => void status.refetch()}
         />
       )}
@@ -556,7 +558,8 @@ export default function NotesPanel() {
 }
 
 export function OverviewView({
-  enabled, status, statusLoading, statusError, readout, onRetryStatus, adminFetch,
+  enabled, status, statusLoading, statusError, readout, libraryConnectionsFetching,
+  onRefreshLibraryConnections, onRetryStatus, adminFetch,
 }: {
   adminFetch: AdminFetch;
   enabled: boolean;
@@ -564,6 +567,8 @@ export function OverviewView({
   statusLoading: boolean;
   statusError: boolean;
   readout: NotesReadout | undefined;
+  libraryConnectionsFetching: boolean;
+  onRefreshLibraryConnections: () => void;
   onRetryStatus: () => void;
 }) {
   if (statusLoading && !statusError) {
@@ -586,7 +591,13 @@ export function OverviewView({
           <p className="mb-1 text-xs text-muted">Saved knowledge</p>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <Link href="/admin/notes?tab=stories&category=stories-only" title="Saved anecdotes and background about the music. Track relevance and cooldowns determine what the DJ can use now.">{readout?.storyClaims?.toLocaleString() ?? '—'} Stories</Link>
-            <Link href="/admin/notes?tab=connections" title="Unique sample and cover relationships between recordings matched to your current library. Each relationship is counted once, including when saved from both directions.">{readout?.libraryConnections?.toLocaleString() ?? '—'} Library connections</Link>
+            <span className="inline-flex items-center gap-1">
+              <Link href="/admin/notes?tab=connections" title="Unique sample and cover relationships between recordings matched to your current library. Each relationship is counted once, including when saved from both directions.">{readout?.libraryConnections?.toLocaleString() ?? '—'} Library connections</Link>
+              <Btn sm aria-label="Refresh Library connections count" title="Refresh now. This count also updates hourly."
+                disabled={libraryConnectionsFetching} onClick={onRefreshLibraryConnections} className="size-7 px-0">
+                <RefreshCw aria-hidden="true" className={`size-3.5 ${libraryConnectionsFetching ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+              </Btn>
+            </span>
             <Link href="/admin/notes?tab=connections" title="Saved writer, producer and performer details. Credits provide context and are not standalone DJ stories.">{readout?.creditClaims?.toLocaleString() ?? '—'} Credits</Link>
           </div>
         </div>

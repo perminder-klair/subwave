@@ -434,6 +434,28 @@ test('matching batches continuing research for five minutes, waits for quiet tim
   } finally {db.close();}
 });
 
+test('connection rebuild waits while a substantial Genius backlog is due',async()=>{
+  const db=fixture();let calls=0;
+  const at=Date.parse(now);
+  try {
+    db.prepare(`INSERT INTO sleeve_connection_library_scan(id,generation,album_offset,run_after)
+      VALUES(1,'parked',0,?)`).run(new Date(at+24*60*60_000).toISOString());
+    relation(db,'initial','samples');
+    const insert=db.prepare(`INSERT INTO sleeve_research_jobs
+      (id,provider,subject_type,subject_id,capability,state,priority,attempts,created_at,updated_at)
+      VALUES (?,'genius','recording',?,'connections','queued',0,0,?,?)`);
+    for(let i=0;i<26;i++)insert.run(`genius-backlog-${i}`,`recording-${i}`,now,now);
+    const worker=new ConnectionLibraryWorker({isQuiet:()=>true},{
+      getAlbumList:async()=>[],getAlbumWithSongs:async()=>null,getScanStatus:async()=>false},()=>db,()=>true,async database=>{
+      calls++;return connectionRevision(database,'facts');
+    });
+    await worker.runOnce(at);assert.equal(calls,0,'full matching waits while the Genius queue is large');
+    db.prepare("UPDATE sleeve_research_jobs SET state='complete' WHERE provider='genius'").run();
+    await worker.runOnce(at+30_000);assert.equal(calls,0,'the deferral remains coalesced');
+    await worker.runOnce(at+5*60_000);assert.equal(calls,1,'the accumulated facts are matched after the queue drains');
+  } finally {db.close();}
+});
+
 test('stale matching attempts are batched too; failures retain ten-minute backoff and pending revisions',async()=>{
   const db=fixture();let calls=0,enabled=true;
   const at=Date.parse(now);
