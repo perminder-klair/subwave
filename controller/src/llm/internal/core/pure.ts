@@ -48,6 +48,7 @@ export interface ToolCallLike {
   args?: unknown;
 }
 interface ToolResultLike {
+  toolCallId?: string;
   output?: unknown;
   result?: unknown;
 }
@@ -532,14 +533,22 @@ export function errReason(err: ErrorLike | null | undefined): string {
 export function flattenToolCalls(result: { steps?: StepLike[] } | null | undefined): ToolCallSummary[] {
   return (result?.steps || []).flatMap((s, stepIndex) => {
     const results = s.toolResults || [];
+    // Paired by call id where both carry one (the SDK always sets it): position
+    // drifts once a step mixes `done` with a discovery call, or a call errors
+    // (a refused one has no entry in toolResults), and would show `done`'s
+    // result as a search's. Shapes without ids keep the positional pairing.
+    const paired = results.some((r) => r.toolCallId);
     return (s.toolCalls || [])
       .filter((c) => c.toolName !== 'done')
-      .map((c, i) => ({
-        name: c.toolName,
-        args: c.input ?? c.args ?? null,
-        result: results[i]?.output ?? results[i]?.result ?? null,
-        round: stepIndex + 1,
-      }));
+      .map((c, i) => {
+        const r = paired && c.toolCallId ? results.find((x) => x.toolCallId === c.toolCallId) : results[i];
+        return {
+          name: c.toolName,
+          args: c.input ?? c.args ?? null,
+          result: r?.output ?? r?.result ?? null,
+          round: stepIndex + 1,
+        };
+      });
   });
 }
 

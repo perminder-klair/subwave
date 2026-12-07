@@ -489,10 +489,13 @@ export async function djAgent({
         } as any);
         let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt);
         let steps = result.steps?.length ?? 0;
-        // Only an accepted `done` is an answer. On a stable-list run a refused
-        // early one may still sit in the main run's final-step calls, and its
-        // id was never checked against a tool result. Judged here rather than
-        // by rebuilding `result`: its trail fields are getters a spread drops.
+        // Only an accepted `done` is an answer. In ai@7 `staticToolCalls`
+        // collects the calls of EVERY step, so on a stable-list run each early
+        // `done` the gate refused is in there too, ahead of the accepted one,
+        // and its made-up id was never checked against a tool result: the
+        // filter is what keeps it out, keyed on the call id (Ollama gives each
+        // call its own). Judged here rather than by rebuilding `result`: its
+        // trail fields are getters a spread drops.
         const mainResult = result;
         const doneCallOf = (r: AgentGenerateResult) => (r.staticToolCalls || []).find((c) => c.toolName === 'done'
           && (!gate || r !== mainResult || gate.acceptedDone(c.toolCallId)));
@@ -581,8 +584,10 @@ export async function djAgent({
 
         let object;
         if (useDoneTool) {
-          // staticToolCalls carries the FINAL step's tool calls — the SDK surfaces
-          // calls that weren't executed (like our no-execute `done`) here.
+          // staticToolCalls carries every step's valid tool calls, executed or
+          // not (the pinned gate's `done` has no execute); doneCallOf takes the
+          // first `done` among them, and on a stable-list main run only the one
+          // the gate accepted.
           const doneCall = doneCallOf(result);
           if (doneCall) {
             object = doneCall.input;

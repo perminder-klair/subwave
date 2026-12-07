@@ -28,6 +28,7 @@ const { declaresStableToolList } = await import('../src/llm/internal/provider/ca
 const {
   commitGateVerdict, fallsBackToPinned, stableGateMaxSteps, EARLY_DONE_LIMIT, LATE_DISCOVERY_ERROR,
 } = await import('../src/llm/internal/strategy/commit-gate-policy.js');
+const { flattenToolCalls } = await import('../src/llm/internal/core/pure.js');
 const { tool } = await import('ai');
 const { z } = await import('zod');
 
@@ -57,11 +58,15 @@ test('early dones are bounded and the cap leaves room for the pinned fallback', 
 });
 
 test('the capability: local Ollama only', () => {
-  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', baseUrl: 'http://10.0.0.5:11434' }), true);
-  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b' }), true, 'no baseUrl: the env default, local');
+  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', ollamaUrl: 'http://10.0.0.5:11434' }), true);
+  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b' }), true, 'no ollamaUrl: the env default, local');
   assert.equal(declaresStableToolList({ provider: 'ollama', model: 'glm-4.6:cloud' }), false, ':cloud tag');
   assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gpt-oss:120b-cloud' }), false, '-cloud tag');
-  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', baseUrl: 'https://ollama.com' }), false, 'ollama.com host');
+  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', ollamaUrl: 'https://ollama.com' }), false, 'ollama.com host');
+  // An Ollama leg's server is ollamaUrl: a stale baseUrl from an earlier
+  // OpenAI-compatible setup is never read as its host, either way.
+  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', baseUrl: 'https://ollama.com' }), true, 'stale baseUrl ignored');
+  assert.equal(declaresStableToolList({ provider: 'ollama', model: 'gemma4:26b', ollamaUrl: 'https://ollama.com', baseUrl: 'http://127.0.0.1:8080/v1' }), false, 'ollamaUrl decides');
   // tool_choice providers keep the pinned gate: a named tool_choice 400s on
   // llama.cpp builds before ggml-org/llama.cpp#31564.
   assert.equal(declaresStableToolList({ provider: 'openai-compatible', model: 'qwen3-8b', baseUrl: 'http://127.0.0.1:8080/v1' }), false);
@@ -72,7 +77,8 @@ test('the capability: local Ollama only', () => {
 
 // ── End to end through a mocked Ollama ──────────────────────────────────────
 
-type Reply = { call: string; args: Record<string, unknown> } | { text: string };
+type Call = { call: string; args: Record<string, unknown> };
+type Reply = Call | { calls: Call[] } | { text: string };
 // A scripted model: `script(names, callIndex, body)` chooses each reply from the
 // tool names the request declared. Every request body is kept.
 function ollamaModel(bodies: any[], script: (names: string[], i: number, body: any) => Reply) {
@@ -82,9 +88,10 @@ function ollamaModel(bodies: any[], script: (names: string[], i: number, body: a
     const names: string[] = (body.tools || []).map((t: any) => t.function?.name);
     const reply = script(names, bodies.length, body);
     bodies.push(body);
-    const message = 'call' in reply
-      ? { role: 'assistant', content: '', tool_calls: [{ function: { name: reply.call, arguments: reply.args } }] }
-      : { role: 'assistant', content: reply.text };
+    const calls = 'calls' in reply ? reply.calls : 'call' in reply ? [reply] : [];
+    const message = calls.length
+      ? { role: 'assistant', content: '', tool_calls: calls.map((c) => ({ function: { name: c.call, arguments: c.args } })) }
+      : { role: 'assistant', content: (reply as { text: string }).text };
     return new Response(JSON.stringify({
       model: body.model, created_at: new Date().toISOString(), message,
       done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 5,
@@ -102,7 +109,7 @@ async function useLeg(llm: Record<string, unknown>) {
   await settings.load();
 }
 
-const OLLAMA_LOCAL = { provider: 'ollama', model: 'gemma4:26b', baseUrl: 'http://127.0.0.1:11434' };
+const OLLAMA_LOCAL = { provider: 'ollama', model: 'gemma4:26b', ollamaUrl: 'http://127.0.0.1:11434' };
 
 function pickTools(executed: string[]) {
   return {
@@ -204,18 +211,18 @@ test('a run that only ever calls done early never accepts its id', async (t) => 
   } catch {
     // Falling through to the caller's pool fallback is fine too.
   }
-  const cap = stableGateMaxSteps(1);
-  // The main run used its whole cap without an answer: two refusals on the
-  // stable list, then the pinned gate, whose discovery step it ignored.
-  assert.deepEqual(bodies.slice(0, cap).map(toolNames), [
+  // Two refusals on the stable list, then the pinned gate's discovery step,
+  // where it calls the `done` it was not offered. That call never executes, and
+  // it ends the main run exactly as hasToolCall('done') did on the pinned gate.
+  assert.deepEqual(bodies.slice(0, 3).map(toolNames), [
     ['searchLibrary', 'tracksLikeThis', 'done'],
     ['searchLibrary', 'tracksLikeThis', 'done'],
-    ['searchLibrary', 'tracksLikeThis'],
     ['searchLibrary', 'tracksLikeThis'],
   ]);
   // So the next call is the pre-existing done-only recovery, exactly as for a
   // pinned-gate model that never searched: the main run took no refused id.
-  assert.deepEqual(toolNames(bodies[cap]), ['done']);
+  assert.deepEqual(toolNames(bodies[3]), ['done']);
+  assert.ok(3 < stableGateMaxSteps(1), 'stopped before the cap');
   assert.deepEqual(executed, []);
 });
 
@@ -235,6 +242,62 @@ test('a discovery call past the budget is refused and handed to done-only recove
   const recoveryTrail = JSON.stringify(bodies[2].messages);
   assert.ok(recoveryTrail.includes(LATE_DISCOVERY_ERROR.slice(0, 30)), 'recovery sees the refusal');
   assert.ok(recoveryTrail.includes('real-1'), 'and the real results');
+});
+
+test('a schema-invalid done ends the run and hands it to done-only recovery, as on the pinned gate', async (t) => {
+  await useLeg(OLLAMA_LOCAL);
+  const bodies: any[] = [];
+  // Searches, then commits an answer whose input fails the schema; behaves
+  // once `done` is all it is offered.
+  t.mock.method(globalThis, 'fetch', ollamaModel(bodies, (names, i, body) => {
+    if (names.length === 1) return { call: 'done', args: { id: 'real-1' } };
+    return i === 1 ? { call: 'done', args: { track: 42 } } : compliant(names, i, body);
+  }));
+  const executed: string[] = [];
+  const out = await pick(executed);
+  assert.equal(out.object.id, 'real-1');
+  assert.equal(bodies.length, 3, 'search, the invalid done, then recovery: no second commit step in the main run');
+  assert.equal(toolBlock(bodies[1]), toolBlock(bodies[0]));
+  assert.deepEqual(toolNames(bodies[2]), ['done'], 'the existing done-only recovery');
+  assert.deepEqual(executed, ['searchLibrary:night drive']);
+});
+
+test('a step that searches and calls done together: early, the done is refused; at the commit step, the search is', async (t) => {
+  await useLeg(OLLAMA_LOCAL);
+  const bodies: any[] = [];
+  // Every reply pairs a search with a `done`: a made-up id first, a real one
+  // once the search has returned.
+  t.mock.method(globalThis, 'fetch', ollamaModel(bodies, (_names, i) => ({
+    calls: [
+      { call: 'searchLibrary', args: { q: `q${i}` } },
+      { call: 'done', args: { id: i === 0 ? 'made-up' : 'real-1' } },
+    ],
+  })));
+  const executed: string[] = [];
+  const out = await pick(executed);
+  assert.equal(out.object.id, 'real-1', 'the refused made-up id never wins over the accepted one');
+  assert.equal(bodies.length, 2, 'no recovery: the commit step carried an accepted done');
+  assert.equal(toolBlock(bodies[1]), toolBlock(bodies[0]));
+  assert.deepEqual(executed, ['searchLibrary:q0'], 'the search beside the accepted done never ran');
+  const step0 = JSON.stringify(bodies[1].messages);
+  assert.match(step0, /Not yet: call one of the other tools first/, 'the early done was refused');
+});
+
+test('the /debug trail pairs each call with its own result, by id', () => {
+  const trail = flattenToolCalls({
+    steps: [{
+      toolCalls: [
+        { toolName: 'done', toolCallId: 'd', input: { id: 'real-1' } },
+        { toolName: 'searchLibrary', toolCallId: 's', input: { q: 'late' } },
+      ],
+      // The refused late search has no entry here; `done`'s result does.
+      toolResults: [{ toolCallId: 'd', output: 'Answer received.' }],
+    }],
+  });
+  assert.deepEqual(trail, [{ name: 'searchLibrary', args: { q: 'late' }, result: null, round: 1 }]);
+  // Shapes without ids keep the positional pairing.
+  assert.deepEqual(flattenToolCalls({ steps: [{ toolCalls: [{ toolName: 'a' }], toolResults: [{ output: 1 }] }] }),
+    [{ name: 'a', args: null, result: 1, round: 1 }]);
 });
 
 test('an Ollama cloud model keeps the pinned gate', async (t) => {

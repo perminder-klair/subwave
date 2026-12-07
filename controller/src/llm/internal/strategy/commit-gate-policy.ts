@@ -9,7 +9,9 @@
 // Ollama renders the declarations right after the system text, so a local
 // llama.cpp runner can reuse no more than the system prompt from one call to
 // the next. On a sliding-window model (Gemma 4) that is a full re-read of
-// every pick prompt.
+// every step's prompt. A stable list lets a step extend the previous step's
+// prompt within one pick; the next pick's first step still diverges after the
+// tools, so this buys within-pick reuse, not reuse across picks.
 //
 // A leg whose capability asks for it (`capabilities.ts` `declaresStableToolList`)
 // declares every tool on every step, in one fixed order, and this module
@@ -29,7 +31,10 @@
 // which costs a cache miss on a misbehaving run only. The step cap grows by
 // the limit so the pinned steps still fit: discovery budget, plus the limit,
 // plus the ONE commit step. The run still makes exactly one commit attempt; an
-// early done is not one, because it is refused before it counts.
+// early done is not one, because it is refused before it counts. A `done` the
+// gate never judges (schema-invalid, or called while not offered) ends the run
+// as hasToolCall('done') did, so the done-only recovery gets its turn
+// (commit-gate.ts stopWhen).
 
 export const EARLY_DONE_LIMIT = 2;
 

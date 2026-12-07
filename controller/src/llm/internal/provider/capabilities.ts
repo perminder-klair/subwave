@@ -85,11 +85,12 @@ export interface ProviderCapabilities {
   // True when a done-tool run on this leg should declare every tool on every
   // step, in one fixed order, and enforce the commit point on the model's
   // answer (strategy/commit-gate-policy.ts) instead of narrowing activeTools
-  // per step (#2483). A local llama.cpp runner then reuses the cached prompt
-  // prefix from one call to the next; with the list changing per step it could
-  // reuse only the system text. Absent → the pinned gate. Read through
-  // declaresStableToolList, never directly.
-  stableToolList?: (leg: { model: string; baseUrl: string }) => boolean;
+  // per step (#2483). Within one pick a local llama.cpp runner then reuses the
+  // previous step's cached prompt; with the list changing per step it could
+  // reuse only the system text. The next pick's first step still diverges after
+  // the tools, so this is within-pick reuse only. Absent → the pinned gate.
+  // Read through declaresStableToolList, never directly.
+  stableToolList?: (leg: { model: string; ollamaUrl: string; baseUrl: string }) => boolean;
 }
 
 // Floor is the historical global value and what every forced-tool provider keeps.
@@ -181,7 +182,10 @@ const CAPS: Record<string, ProviderCapabilities> = {
     // answer. Local models only: a cloud model (a `:cloud`/`-cloud` tag, or
     // ollama.com as the host) runs on hardware whose cache we don't drive, and
     // the cloud models are the ones that ignore everything but activeTools.
-    stableToolList: ({ model, baseUrl }) => !ollamaCloudLeg(model, baseUrl),
+    // Its server is `ollamaUrl` (registry.ts ollamaBaseUrl), never `baseUrl`,
+    // which may hold a stale value from an earlier OpenAI-compatible setup. A
+    // blank field is the env default, read as local.
+    stableToolList: ({ model, ollamaUrl }) => !ollamaCloudLeg(model, ollamaUrl),
   },
   openai: {
     objectStrategy: 'native',
@@ -390,12 +394,13 @@ function capabilitiesForCfg(cfg: any): ProviderCapabilities {
 
 // An Ollama leg that runs on Ollama's cloud: a cloud model tag (`glm-4.6:cloud`,
 // `gpt-oss:120b-cloud`) pulled through a local daemon, or ollama.com itself as
-// the host. Wider than appliedNumCtx's `:cloud` test on purpose: this one fails
-// toward the historical pinned gate.
-function ollamaCloudLeg(model: string, baseUrl: string): boolean {
+// the leg's own server URL. Wider than appliedNumCtx's `:cloud` test on
+// purpose: this one fails toward the historical pinned gate (unifying the two
+// would change num_ctx too, so it is its own change).
+function ollamaCloudLeg(model: string, serverUrl: string): boolean {
   if (/[:-]cloud$/i.test(model)) return true;
   try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
+    const host = new URL(serverUrl).hostname.toLowerCase();
     return host === 'ollama.com' || host.endsWith('.ollama.com');
   } catch {
     return false;
@@ -406,7 +411,11 @@ function ollamaCloudLeg(model: string, baseUrl: string): boolean {
 // the leg's cfg, so the primary and the fallback decide independently.
 export function declaresStableToolList(cfg: any): boolean {
   const rule = capabilitiesForCfg(cfg).stableToolList;
-  return typeof rule === 'function' && rule({ model: String(cfg?.model || ''), baseUrl: String(cfg?.baseUrl || '') });
+  return typeof rule === 'function' && rule({
+    model: String(cfg?.model || ''),
+    ollamaUrl: String(cfg?.ollamaUrl || ''),
+    baseUrl: String(cfg?.baseUrl || ''),
+  });
 }
 
 // True when the active provider needs the tool-call structured-output path.

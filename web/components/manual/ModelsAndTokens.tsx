@@ -58,8 +58,8 @@ export default function ModelsAndTokens() {
           shares its system prompt with the last one still re-reads the whole prompt;
           with <code>--swa-full</code> it reuses the shared part, at the cost of more
           memory for the cache. Ollama doesn&rsquo;t expose the flag, but on a local
-          Ollama model the DJ already keeps each call&rsquo;s tool list identical so
-          its cache can be reused.
+          Ollama model the DJ keeps its tool list identical across the steps of one
+          pick, so each step after the first can reuse the step before it.
         </p>
         <p>
           For <strong>Atlas Cloud</strong>, choose OpenAI-compatible in Admin &rarr; LLM,

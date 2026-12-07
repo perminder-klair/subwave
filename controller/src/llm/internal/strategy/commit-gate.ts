@@ -17,8 +17,9 @@ export interface CommitGate {
   toolOrder: string[];
   maxSteps: number;
   prepareStep: (options: { stepNumber: number }) => Promise<Record<string, unknown>>;
-  // Stops the loop on an accepted `done` or a rejected late discovery.
-  stopWhen: () => boolean;
+  // Stops the loop on an accepted `done`, a rejected late discovery, or a
+  // `done` the gate never judged (see stopWhen below).
+  stopWhen: (options: { steps: ReadonlyArray<{ toolCalls?: ReadonlyArray<{ toolName: string; toolCallId?: string }> }> }) => boolean;
   // Whether a `done` call was the accepted answer, not a refused early one.
   acceptedDone: (toolCallId: string | undefined) => boolean;
   // For the log line when a run stops on a late discovery.
@@ -38,6 +39,8 @@ export function createCommitGate(
   let committed = false;
   let lateDiscovery = false;
   const accepted = new Set<string>();
+  // Every `done` call id the wrapper judged, refused or accepted.
+  const judged = new Set<string>();
 
   // Rounds finished before the step now running; calls in this step don't
   // count toward it, so a step is judged as one.
@@ -61,6 +64,7 @@ export function createCommitGate(
   tools.done = {
     ...(done as any),
     execute: async (_input: unknown, options: { toolCallId?: string }) => {
+      if (options?.toolCallId) judged.add(options.toolCallId);
       const rounds = roundsBefore();
       if (commitGateVerdict('done', rounds, budget) === 'early-done') {
         earlyDones += 1;
@@ -84,7 +88,14 @@ export function createCommitGate(
         ? { activeTools: ['done'], toolChoice }
         : { activeTools: discoveryNames, toolChoice };
     },
-    stopWhen: () => committed || lateDiscovery,
+    // A `done` the gate never judged ends the run, exactly as
+    // hasToolCall('done') did on the pinned gate: one whose input failed the
+    // schema, or one called while not offered (the pinned steps after
+    // EARLY_DONE_LIMIT). The SDK never executes either, so without this the run
+    // would take another commit step itself instead of handing the trail to the
+    // done-only recovery: one commit attempt per run, as before.
+    stopWhen: ({ steps }) => committed || lateDiscovery
+      || (steps.at(-1)?.toolCalls || []).some((c) => c.toolName === 'done' && !(c.toolCallId && judged.has(c.toolCallId))),
     acceptedDone: (toolCallId) => !!toolCallId && accepted.has(toolCallId),
     stoppedOnLateDiscovery: () => lateDiscovery && !committed,
   };
