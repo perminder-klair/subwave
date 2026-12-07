@@ -11,9 +11,9 @@ const { open, close } = await import('../src/sleeve-notes/db.js');
 const { retainGeniusResult, admitLocalEncounter } = await import('../src/sleeve-notes/research-repository.js');
 const { cachedGeniusSong, knownGeniusSongId, associateCachedGeniusSong, registerGeniusTraversal,
   expandGeniusSamples, traversalRecording, traversalHasSource } = await import('../src/sleeve-notes/genius-traversal.js');
-const { persistGeniusResultInBackground, expandGeniusSamplesInBackground, stopGeniusPersistenceWorker } = await import('../src/sleeve-notes/genius-persistence.js');
+const { persistGeniusResultInBackground, expandGeniusSamplesInBackground, stopSleeveNotesDatabaseWriter } = await import('../src/sleeve-notes/database-writer.js');
 const db = open();
-after(async () => { stopGeniusPersistenceWorker(); close(); await removeTempDir(root); });
+after(async () => { stopSleeveNotesDatabaseWriter(); close(); await removeTempDir(root); });
 const now = new Date().toISOString();
 db.prepare('INSERT INTO sleeve_connection_artist_population VALUES (1,?)').run(now);
 db.prepare(`INSERT INTO sleeve_connection_library_artists VALUES ('known','Known Band','known band')`).run();

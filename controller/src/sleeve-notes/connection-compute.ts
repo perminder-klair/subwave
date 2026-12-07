@@ -7,8 +7,7 @@ import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type Database from 'better-sqlite3';
 import { open } from './db.js';
-import { buildConnectionLibraryPatch, connectionRevision, publishConnectionLibraryPatch,
-  type ConnectionLibraryPatch } from './library-connections.js';
+import { buildConnectionLibraryPatch, connectionRevision, publishConnectionLibraryPatch } from './library-connections.js';
 import { researchConnectionsOverviewInDatabase } from './connections-overview.js';
 import type { ConnectionEdgeType } from './research-repository.js';
 import { eligibleSleeveNotesForSegmentInDatabase, inspectExtendedSleeveNoteInDatabase, type ExtendedSleeveNoteInspection,
@@ -244,9 +243,11 @@ export async function eligibleSleeveNotesForSegmentInBackground(
 }
 
 export async function reconcileConnectionsInBackground(db: Database.Database): Promise<number | null> {
-  const patch = db.memory ? buildConnectionLibraryPatch(db)
-    : await compute<ConnectionLibraryPatch>(db.name, 'matches');
-  return publishConnectionLibraryPatch(db, patch) ? patch.factsRevision : null;
+  if (db.memory) {
+    const patch = buildConnectionLibraryPatch(db);
+    return publishConnectionLibraryPatch(db, patch) ? patch.factsRevision : null;
+  }
+  return compute<number | null>(db.name, 'matches');
 }
 
 /** O(1) invalidation, shared in-flight reads, bounded cache, pre-serialized JSON. */

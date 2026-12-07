@@ -5,6 +5,7 @@ import { runResearchDatabaseWork } from './db.js';
 import * as musicbrainz from '../music/musicbrainz.js';
 import * as settings from '../settings.js';
 import * as repository from './research-repository.js';
+import { persistMusicBrainzSeriesSnapshotInBackground } from './database-writer.js';
 import type { QuietGate } from './musicbrainz-worker.js';
 import type { DefaultMusicBrainzSeries } from './musicbrainz-series-catalog.js';
 
@@ -45,7 +46,7 @@ export class MusicBrainzSeriesWorker {
         console.warn(`[sleeve-notes] MusicBrainz Series returned no usable members: ${series.label}`);
         return true;
       }
-      const result = repository.retainMusicBrainzSeriesSnapshot(series, snapshot);
+      const result = await persistMusicBrainzSeriesSnapshotInBackground(series, snapshot);
       repository.finishProviderRequest(requestId, 'ready');
       console.log(`[sleeve-notes] MusicBrainz Series cached: ${series.label} (${result.members} members; ${result.claimsEnabled} local recognition claims)`);
       return true;

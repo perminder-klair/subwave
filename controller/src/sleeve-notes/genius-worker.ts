@@ -3,7 +3,7 @@ import { runResearchDatabaseWork } from './db.js';
 import { enqueueNextGeniusLibrarySeed, librarySeedRecording, associateCachedLibrarySeed } from './genius-seeding.js';
 import { cachedGeniusSong,
   traversalHasSource, traversalRecording, geniusTraversalArtistAllowed, knownGeniusSongId, associateCachedGeniusSong } from './genius-traversal.js';
-import { expandGeniusSamplesInBackground, persistGeniusResultInBackground } from './genius-persistence.js';
+import { expandGeniusSamplesInBackground, persistGeniusResultInBackground } from './database-writer.js';
 import * as settings from '../settings.js';
 import { GeniusProvider, GeniusRequestError } from './genius.js';
 import { geniusAccessToken } from './genius-token.js';

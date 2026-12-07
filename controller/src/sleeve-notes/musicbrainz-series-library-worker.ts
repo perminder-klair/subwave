@@ -1,5 +1,5 @@
 import { librarySourceKey } from './local-identity.js';
-import { open, runResearchDatabaseWork } from './db.js';
+import { runResearchDatabaseWork } from './db.js';
 // Quiet-time, resumable Navidrome sweep for all cached MusicBrainz Series.
 // Exact recording and release-group MBIDs attach claims without making the DJ
 // wait for provider calls or bulk-enqueueing unrelated biography research.
@@ -7,6 +7,7 @@ import * as subsonic from '../music/subsonic.js';
 import * as musicbrainz from '../music/musicbrainz.js';
 import * as settings from '../settings.js';
 import * as repository from './research-repository.js';
+import { persistSeriesLibraryAlbumInBackground } from './database-writer.js';
 import type { QuietGate } from './musicbrainz-worker.js';
 
 const ALBUMS_PER_PASS = 25;
@@ -74,11 +75,10 @@ export class MusicBrainzSeriesLibraryWorker {
           }
         }
         if(sourceKey!==librarySourceKey())return false;
-        linked += repository.retainLibrarySeriesClaims({ localAlbumId, releaseGroupMbid, songs });
-        repository.observeSeriesLibraryAlbum(open(), { ...detail.album, id: localAlbumId }, detail.songs, true);
+        const nextOffset = offset != null ? offset + processed + 1 : null;
+        linked += await persistSeriesLibraryAlbumInBackground({ localAlbumId, releaseGroupMbid, songs,
+          album: { ...detail.album, id: localAlbumId }, albumSongs: detail.songs, scanOffset: nextOffset });
         processed++;
-        // Persist each completed album so an error later in the page does not replay it.
-        if (offset != null) repository.advanceSeriesLibraryScan(offset + processed);
       }
       if (linked) console.log(`[sleeve-notes] MusicBrainz Series library sweep attached ${linked} local claim link${linked === 1 ? '' : 's'} (${processed} albums)`);
       return true;

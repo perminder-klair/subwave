@@ -1,4 +1,3 @@
-import {reconcileProvisionalArtists} from './artist-identity.js';
 import { librarySourceKey } from './local-identity.js';
 import { runResearchDatabaseWork } from './db.js';
 // Bounded recurring catalogue reconciliation. New tracks can resolve old
@@ -8,9 +7,9 @@ import type Database from 'better-sqlite3';
 import * as settings from '../settings.js';
 import * as subsonic from '../music/subsonic.js';
 import { open } from './db.js';
-import { observeSeriesLibraryAlbum } from './research-repository.js';
-import { cacheConnectionLibraryTracks, connectionRevision } from './library-connections.js';
+import { connectionRevision } from './library-connections.js';
 import { reconcileConnectionsInBackground } from './connection-compute.js';
+import { finishConnectionLibraryScanInBackground, persistConnectionLibraryAlbumInBackground, reconcileProvisionalArtistsInBackground } from './database-writer.js';
 import type { QuietGate } from './musicbrainz-worker.js';
 
 const ALBUMS_PER_PASS = 10;
@@ -76,7 +75,7 @@ export class ConnectionLibraryWorker {
       db = database;
       if (nowMs >= this.nextArtistRepair) {
         this.nextArtistRepair = nowMs + MATCH_INTERVAL_MS;
-        this.artistRepairCursor = reconcileProvisionalArtists(database, this.artistRepairCursor);
+        this.artistRepairCursor = await reconcileProvisionalArtistsInBackground(this.artistRepairCursor);
       }
       let scan = database.prepare(`SELECT generation, album_offset AS albumOffset, run_after AS runAfter
         FROM sleeve_connection_library_scan WHERE id = 1`).get() as {
@@ -112,15 +111,8 @@ export class ConnectionLibraryWorker {
         }
         if (scanning === null && total > seen) throw new Error('Navidrome scan status is unknown; keeping existing connection matches');
         assertAllowed();
-        database.transaction(() => {
-          database.prepare(`DELETE FROM sleeve_connection_library_matches WHERE local_track_id IN (
-            SELECT local_track_id FROM sleeve_connection_library_tracks WHERE scan_generation <> ?)`)
-            .run(scan!.generation);
-          database.prepare('DELETE FROM sleeve_connection_library_tracks WHERE scan_generation <> ?').run(scan!.generation);
-          database.prepare('DELETE FROM sleeve_series_library_albums WHERE scan_generation IS NOT ?').run(scan!.generation);
-          database.prepare(`UPDATE sleeve_connection_library_scan SET album_offset = 0, completed_at = ?, run_after = ?
-            WHERE id = 1`).run(new Date(nowMs).toISOString(), new Date(nowMs + SWEEP_INTERVAL_MS).toISOString());
-        })();
+        await finishConnectionLibraryScanInBackground(scan.generation, new Date(nowMs).toISOString(),
+          new Date(nowMs + SWEEP_INTERVAL_MS).toISOString());
         await this.reconcileIfChanged(database, nowMs);
         console.log(`[sleeve-notes] Connection library sweep complete (${seen} tracks)`);
         return true;
@@ -138,17 +130,16 @@ export class ConnectionLibraryWorker {
           throw new Error('Navidrome scan began during the connection sweep');
         }
         assertAllowed();
-        database.transaction(() => {
-          observeSeriesLibraryAlbum(database, { ...detail.album, id }, detail.songs, false, scan!.generation);
-          cacheConnectionLibraryTracks(database, detail.songs.map((song) => ({
+        const nextOffset = scan.albumOffset + 1;
+        await persistConnectionLibraryAlbumInBackground({
+          album: { ...detail.album, id }, songs: detail.songs, generation: scan.generation, nextOffset,
+          tracks: detail.songs.map((song) => ({
             id: String(song.id), title: String(song.title), artist: String(song.artist ?? ''),
             album: typeof song.album === 'string' ? song.album : null,
             musicbrainzId: typeof song.musicBrainzId === 'string' ? song.musicBrainzId : null,
-          })), scan!.generation);
-          scan!.albumOffset++;
-          database.prepare(`UPDATE sleeve_connection_library_scan SET album_offset = ?, run_after = NULL WHERE id = 1`)
-            .run(scan!.albumOffset);
-        })();
+          })),
+        });
+        scan.albumOffset = nextOffset;
       }
       await this.reconcileIfChanged(database, nowMs);
       return true;

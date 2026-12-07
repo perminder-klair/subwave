@@ -10,13 +10,17 @@ import Database from 'better-sqlite3';
 const root=createTempDir(join(tmpdir(),'notes-backup-'));
 process.env.STATE_DIR=root;delete process.env.ADMIN_USER;delete process.env.ADMIN_PASS;
 const notes=await import('../src/sleeve-notes/db.js');
-const {buildBackupZip,BACKUP_FORMAT,BACKUP_VERSION}=await import('../src/backup/zip.js');
+const {buildBackupZip:buildBackupFile,BACKUP_FORMAT,BACKUP_VERSION}=await import('../src/backup/zip.js');
 const {router}=await import('../src/routes/backup.js');
 const {listen}=await import('./test-utils/http.js');
 const app=express();app.use(router);const {server,url}=await listen(app);server.unref();
 const restore=async(zip:AdmZip)=>{
  const response=await fetch(url+'/backup/import',{method:'POST',body:new Uint8Array(zip.toBuffer())});
  return {status:response.status,body:await response.json() as {restored:string[];managed?:string[]}};
+};
+const buildBackupZip=async()=>{
+ const built=await buildBackupFile();
+ try{return new AdmZip(readFileSync(built.path));}finally{await built.cleanup();}
 };
 const archive=()=>{const zip=new AdmZip();zip.addFile('manifest.json',Buffer.from(JSON.stringify({format:BACKUP_FORMAT,version:BACKUP_VERSION})));return zip;};
 
