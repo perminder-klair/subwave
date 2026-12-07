@@ -72,8 +72,10 @@ function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem
     stemSeam: yes(item.stemSeam),
     stemBlend: item.stemBlend ? true : undefined,
     transitionAsk: ask,
-    // applyMixTransition records an ask only on an AI pick (aiPicked).
-    askedBy: ask && item.aiPicked ? 'dj' : undefined,
+    // An operator ask outranks the DJ's on its side (seam-ask-policy.ts).
+    // applyMixTransition records the DJ's ask only on an AI pick (aiPicked).
+    askedBy: t.operatorAsk ? 'operator' : ask && item.aiPicked ? 'dj' : undefined,
+    operatorAsk: t.operatorAsk ? { ...t.operatorAsk } : undefined,
     mixDrops: (t.mixDrops ?? []).map(d => ({
       effect: d.effect,
       reason: d.reason,

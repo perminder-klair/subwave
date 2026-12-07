@@ -46,6 +46,10 @@
 //     queued, which the public /state queue already lists (`block.label`).
 //     Written once push() took it; a track the never-play list refused, or a
 //     block it refused whole, writes nothing.
+//   * A transition ask (POST /dj/seam/ask, #2511): the effect asked for and
+//     the track it rides, which the public /state queue already lists, or
+//     that the ask was cleared. Written once the ask is set on the track; the
+//     drain may still take the gesture back, which the seam record says.
 //   * No station-mode switch. When and why the mode changed is operator
 //     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
 //     station mode); a public line would publish its change record.
@@ -60,7 +64,7 @@ export const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'drop', 'mic', 'segment', 'skill', 'takeover-start', 'takeover-end',
-  'play-next', 'move', 'remove', 'clear', 'fade', 'queue',
+  'play-next', 'move', 'remove', 'clear', 'fade', 'queue', 'transition',
 ] as const;
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
@@ -114,7 +118,14 @@ export type OperatorPress =
   | { action: 'remove'; track?: TrackName | null }
   | { action: 'clear'; removed: number }
   | { action: 'fade'; track?: TrackName | null }
-  | { action: 'queue'; track?: TrackName | null; block?: { label: string; size: number } | null };
+  | { action: 'queue'; track?: TrackName | null; block?: { label: string; size: number } | null }
+  | { action: 'transition'; effect: TransitionAskWord | null; side: 'entry' | 'exit'; track?: TrackName | null };
+
+/** The effects an operator can ask for, in a listener's words. */
+type TransitionAskWord = 'sweep' | 'washout' | 'blend' | 'dissolve' | 'chop' | 'loop' | 'normal';
+const TRANSITION_WORDS: Record<TransitionAskWord, string> = {
+  sweep: 'Sweep', washout: 'Washout', blend: 'Blend', dissolve: 'Dissolve', chop: 'Chop', loop: 'Loop', normal: 'Plain crossfade',
+};
 
 type TrackName = { title?: string | null; artist?: string | null };
 
@@ -141,6 +152,11 @@ export function operatorLineText(press: OperatorPress): string {
     case 'move': return withTrack(`Moved ${press.direction} the queue by the operator`, press.track);
     case 'remove': return withTrack('Removed from the queue by the operator', press.track);
     case 'fade': return withTrack('Faded out by the operator', press.track);
+    case 'transition': {
+      const into = press.side === 'entry' ? 'into' : 'out of';
+      if (press.effect == null) return withTrack(`Transition ${into} the next track left to the DJ`, press.track);
+      return withTrack(`${TRANSITION_WORDS[press.effect] ?? 'Transition'} ${into} the next track, asked by the operator`, press.track);
+    }
     case 'clear': return `Queue cleared by the operator: ${press.removed} track${press.removed === 1 ? '' : 's'} removed`;
     case 'queue': {
       const block = press.block;
@@ -167,9 +183,13 @@ export function recordOperatorPress(press: OperatorPress & { by?: string }, { ai
     // mixer acts at the live edge.
     const at = press.action === 'skip' || press.action === 'fade' ? Date.now() : airedAt;
     if (at != null && Number.isFinite(at)) meta.airedAt = new Date(at).toISOString();
-    if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove' || press.action === 'queue') {
+    if (press.action === 'skip' || press.action === 'fade' || press.action === 'play-next' || press.action === 'move' || press.action === 'remove' || press.action === 'queue' || press.action === 'transition') {
       if (press.track?.title) meta.title = press.track.title;
       if (press.track?.artist) meta.artist = press.track.artist;
+    }
+    if (press.action === 'transition') {
+      meta.effect = press.effect;
+      meta.side = press.side;
     }
     if (press.action === 'queue' && press.block) {
       meta.label = press.block.label;

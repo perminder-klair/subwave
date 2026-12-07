@@ -7,6 +7,7 @@ import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
 import { actorName } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
+import { MIX_DROP_REASON_LABELS, seamAskBodySchema, type SeamAskBody, type SeamAskRefusal } from '../schemas/transitions.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
 import { audioUpload, zipUpload } from '../middleware/upload.js';
@@ -1019,6 +1020,47 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
   } catch (err) {
     queue.log('error', `/dj/fade failed: ${(err as Error).message}`);
     res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+// The operator's transition ask (#2511; rules in broadcast/seam-ask-policy.ts).
+// Body: { expectId, effect, side? }. Sets (or, with `effect: null`, clears)
+// the operator's ask on one side of the NEXT track, `expectId` naming it as
+// /dj/fade names its own: an entry gesture shapes the seam into it, an exit
+// gesture the seam out of it; `normal` asks for a plain crossfade on `side`
+// (default entry). It replaces the DJ's ask on that side at the drain, which
+// judges it as it judges the DJ's.
+// 200 { ok, trackId, side, effect, operatorAsk }: the track's ask as it now
+// stands (null once neither side holds one). 409 { error, reason } when it
+// changed nothing: `track-changed`, `handed-over`, or the drain's own strip
+// code for a gesture it would take back. The seam read (GET /dj/seam) carries
+// the ask as `operatorAsk` with `askedBy: 'operator'`. Admin only; a token
+// needs the `air` scope (S6).
+const SEAM_ASK_TARGET_MESSAGES = {
+  'track-changed': 'that track is no longer the next one — nothing changed',
+  'handed-over': 'that track has already been handed to the mixer, so its seam is set — nothing changed',
+} as const;
+
+const seamAskRefusalMessage = (reason: SeamAskRefusal): string =>
+  reason === 'track-changed' || reason === 'handed-over'
+    ? SEAM_ASK_TARGET_MESSAGES[reason]
+    : `the mixer would not air that here (${MIX_DROP_REASON_LABELS[reason].toLowerCase()}) — nothing changed`;
+
+router.post('/dj/seam/ask', requireAdmin, operatorOnAir, validateBody(seamAskBodySchema), (req, res) => {
+  const { expectId, effect, side } = req.body as SeamAskBody;
+  try {
+    const result = queue.askSeam(expectId, effect, side, actorName() ?? null);
+    if (!result.ok) {
+      const error = seamAskRefusalMessage(result.reason);
+      queue.log('mix', `operator transition ask refused — ${error}`, { reason: result.reason, expectId, effect, side });
+      return res.status(409).json({ error, reason: result.reason });
+    }
+    const track = result.item.track;
+    recordOperatorPress({ action: 'transition', effect, side: result.side, track });
+    res.json({ ok: true, trackId: track.id ?? null, side: result.side, effect, operatorAsk: track.operatorAsk ?? null });
+  } catch (err) {
+    queue.log('error', `/dj/seam/ask failed: ${(err as Error).message}`);
+    res.status(500).json({ error: (err as Error).message });
   }
 });
 

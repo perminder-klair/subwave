@@ -7,7 +7,7 @@ import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason } from '../../schemas/transitions.js';
+import type { MixDropReason, SeamOperatorAsk } from '../../schemas/transitions.js';
 
 // A persona as it flows through the queue's voice path — only `id`/`name`/
 // `djMode` are read here; the rest rides through to tts.speak()/voiceGainDb().
@@ -65,6 +65,11 @@ export interface Track {
   // the play row when the track airs. Never annotated to Liquidsoap.
   transitionAsk?: TransitionEffect | 'normal';
   mixDrops?: MixDrop[];
+  // The operator's ask on this track, one per side (POST /dj/seam/ask, rules
+  // in broadcast/seam-ask-policy.ts). Set before the drain; the drain overlays
+  // it on the DJ's flags. Kept after, for the seam read and the play event.
+  // Never annotated to Liquidsoap.
+  operatorAsk?: SeamOperatorAsk;
   [k: string]: unknown;
 }
 
