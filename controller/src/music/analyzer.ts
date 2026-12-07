@@ -1448,14 +1448,23 @@ export async function requestWholeBeatGrid(
   facet: 'beat_grid' | 'beat_grid_source',
   cachedSource?: BeatGridSource,
   device: BeatGridDevice = 'cpu',
+  localPath?: string,
 ): Promise<WorkerFacetAnswer | undefined> {
   if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
-  const result = await rawFacetRequest({
-    url: subsonic.getRawStreamUrl(songId), facets: [facet],
+  const body = {
+    ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    facets: [facet],
     whole_beat_grid_opt_in: true,
     ...(facet === 'beat_grid' ? { beat_grid_device: device } : {}),
     ...(cachedSource ? { beat_grid_source: cachedSource } : {}),
-  });
+  };
+  let result: WorkerMessage;
+  try {
+    result = await rawFacetRequest(body);
+  } catch (err) {
+    if (!localPath || !(err instanceof AnalyzerPathUnavailableError)) throw err;
+    result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) });
+  }
   return result.facets?.[facet];
 }
 

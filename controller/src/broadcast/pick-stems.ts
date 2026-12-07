@@ -28,6 +28,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
 import * as analyzer from '../music/analyzer.js';
+import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
 import * as db from '../music/library-db.js';
 import * as stemCache from '../music/stem-cache.js';
 import { stemStampDecision } from '../music/stem-stamp-policy.js';
@@ -39,7 +40,6 @@ import * as policy from './pick-stems-policy.js';
 let claimed: string | null = null;
 // Set only while the worker request is out: a capability probe, a cache walk
 // or the download hold no worker, so the render need not stand down for them.
-let separating = false;
 // The station-level notice already in the booth log (policy.noticeStep).
 let lastNotice: policy.PickStemsNotice | null = null;
 // Tests shorten the request deadline to reach its timeout.
@@ -55,7 +55,7 @@ function requestDeadlineMs(): number {
 
 // Whether a pick-time separation holds the analyzer worker right now.
 export function separationInFlight(): boolean {
-  return separating;
+  return analyzerJobActive('pick-time-stems');
 }
 
 function enabled(): boolean {
@@ -112,7 +112,7 @@ function stationFacts(opts: PickStemsOpts): policy.PickStemsStation {
 // Settings first, then the pidfile read: a station with this off reads nothing.
 function gate(opts: PickStemsOpts, inFlight: boolean): policy.PickStemsVeto | null {
   return policy.stationVeto(stationFacts(opts))
-    ?? policy.busyVeto({ bulkPassRunning: bulkPassRunning(), inFlight });
+    ?? policy.busyVeto({ bulkPassRunning: bulkPassRunning(), inFlight, beatGridInFlight: analyzerJobActive('beat-grid') });
 }
 
 // Never rejects: the drain calls this with `void`.
@@ -224,12 +224,18 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
     const again = gate(opts, false);
     if (again) return veto(again);
 
-    const before = await stemCache.beginTrackWrite(id);
+    if (!claimAnalyzerJob('pick-time-stems')) return veto(analyzerJobActive('beat-grid') ? 'beat-grid' : 'in-flight');
+    let before: Awaited<ReturnType<typeof stemCache.beginTrackWrite>>;
+    try {
+      before = await stemCache.beginTrackWrite(id);
+    } catch (err) {
+      releaseAnalyzerJob('pick-time-stems');
+      throw err;
+    }
     const what = policy.describeNeed(need);
     const t0 = Date.now();
     opts.log('mix', `pick-time stems: separating "${title}" (${what}) while it waits`);
     let res: analyzer.FacetAnalysis;
-    separating = true;
     try {
       res = await analyzer.analyzeFacets(
         id,
@@ -252,7 +258,7 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
       await stemCache.abandonTrackWrite(before);
       return { ran: true, ok: false, ms: Date.now() - t0 };
     } finally {
-      separating = false;
+      releaseAnalyzerJob('pick-time-stems');
     }
     const ms = Date.now() - t0;
     const secs = (ms / 1000).toFixed(1);

@@ -138,6 +138,11 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             await delay(1500);
             continue;
           }
+          if (result.outcome === 'conflict' && result.reason === 'The analyzer is busy with pick-time stem separation.') {
+            run.waiting = true;
+            await delay(1500);
+            continue;
+          }
           if (result.outcome === 'unavailable') throw new Error(result.reason);
           if (result.outcome === 'measured') {
             if (result.grid.status === 'ready') run.ready++;

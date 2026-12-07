@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, readdir, unlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,8 @@ let measured = 0;
 let facetRequests = 0;
 let lastGridDevice: string | undefined;
 let lastGridOptIn: boolean | undefined;
+let lastGridPath: string | undefined;
+let lastGridComplete: boolean | undefined;
 let measureFixture: (() => Promise<typeof playbackGrid>) | undefined;
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -41,7 +43,11 @@ const sidecar = createServer(async (req, res) => {
   const payload = JSON.parse(Buffer.concat(chunks).toString());
   facetRequests++;
   const facet = payload.facets[0];
-  if (facet === 'beat_grid') lastGridDevice = payload.beat_grid_device;
+  if (facet === 'beat_grid') {
+    lastGridDevice = payload.beat_grid_device;
+    lastGridPath = payload.path;
+    lastGridComplete = payload.complete;
+  }
   if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
@@ -94,9 +100,31 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(facetRequests, 0);
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
 
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
+  try {
+    const beforeBusyRequest = facetRequests;
+    assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'conflict');
+    assert.equal(facetRequests, beforeBusyRequest);
+  } finally {
+    slot.releaseAnalyzerJob('pick-time-stems');
+  }
+  const mount = join(state, 'library-mount');
+  await mkdir(mount, { recursive: true });
+  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+  process.env.MUSIC_LIBRARY_PATH = mount;
+  const libraryMount = await import('../src/music/library-mount.js');
+  libraryMount._markLibraryMountProven(mount);
+  db.upsertTrackMeta(legacy, { ...file, filePath: 'Fixture.flac' });
+  const beforeMeasurement = facetRequests;
   const first = await prepareWholeBeatGrid(legacy, 'gpu');
   assert.equal(first.outcome, 'measured');
   assert.equal(lastGridDevice, 'gpu');
+  assert.equal(lastGridPath, join(mount, 'Fixture.flac'));
+  assert.equal(lastGridComplete, true);
+  assert.equal(facetRequests, beforeMeasurement + 1);
+  delete process.env.MUSIC_LIBRARY_PATH;
+  libraryMount._resetLibraryMount();
   delete process.env.ANALYZE_DOWNBEATS;
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   db.close();
@@ -132,18 +160,23 @@ test('whole-track preparation respects the opt-in and persists only verified rec
 
   current = fingerprint('b'); // Different bytes at the same size and track ID.
   changedDuringMeasurement = true;
-  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'conflict');
+  const measuredBeforeReplacement = await prepareWholeBeatGrid(legacy);
+  assert.equal(measuredBeforeReplacement.outcome, 'measured');
+  assert.ok('grid' in measuredBeforeReplacement && measuredBeforeReplacement.grid.source.sha256 === 'b'.repeat(64));
   changedDuringMeasurement = false;
+  const measuredAfterReplacement = await prepareWholeBeatGrid(legacy);
+  assert.equal(measuredAfterReplacement.outcome, 'measured');
+  assert.ok('grid' in measuredAfterReplacement && measuredAfterReplacement.grid.source.sha256 === 'c'.repeat(64));
   malformed = true;
-  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'failed');
+  assert.equal((await prepareWholeBeatGrid(legacy, 'auto', true)).outcome, 'failed');
   malformed = false;
   assert.equal(db.requireDb().prepare('SELECT grid_json FROM whole_track_beat_grids WHERE track_id = ?').pluck().get(legacy), '{}');
 
   missingModel = true;
-  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  assert.equal((await prepareWholeBeatGrid(legacy, 'auto', true)).outcome, 'unavailable');
   missingModel = false;
   sparse = true;
-  const result = await prepareWholeBeatGrid(legacy);
+  const result = await prepareWholeBeatGrid(legacy, 'auto', true);
   assert.equal(result.outcome, 'measured');
   assert.ok('grid' in result);
   assert.equal(result.grid.status, 'sparse');
