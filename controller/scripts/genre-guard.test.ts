@@ -219,7 +219,8 @@ test('during a sonic journey the re-pick is asked to keep heading the journey\'s
   const onJourney = fam({ journey: true });
   assert.equal((await runGenreGuard(onJourney.deps)).kind, 'repicked');
   assert.match(onJourney.prompts[0], /sonic journey is active/);
-  assert.match(onJourney.prompts[0], /toward the journey's destination/);
+  assert.match(onJourney.prompts[0], /similarity reference is "journey waypoint"/, 'the clause points at evidence the model sees');
+  assert.doesNotMatch(onJourney.prompts[0], /destination/, 'the destination never reaches the prompt, so the clause does not name it');
   assert.equal(onJourney.events[0].journey, true);
   const off = fam();
   await runGenreGuard(off.deps);

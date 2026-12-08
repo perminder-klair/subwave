@@ -31,7 +31,7 @@ const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { pickerAgent, runTrackEvent } = await import('../src/broadcast/dj-agent.js');
 const runs = await import('../src/broadcast/dj-agent/runs.js');
-const { buildPickerTools } = await import('../src/llm/tools.js');
+const { buildPickerTools, waypointCandidatesOutside } = await import('../src/llm/tools.js');
 const { getTimeContext, getClockContext, getDateContext } = await import('../src/context.js');
 
 // Two lanes on orthogonal CLAP axes. The reggae cluster leans slightly toward
@@ -199,4 +199,24 @@ test('without a journey the steer reads the anchor\'s sound-alikes, and the re-p
   assert.equal(repickOffers.length, 0);
   assert.ok(isReggae(r.queued.at(-1)!));
   assert.ok(r.logs.some(line => /genre run .* allowed/.test(line)), 'the run is allowed, and logged');
+});
+
+// A show filter widens every read fivefold (300), so the guard's wider read asks
+// for 2,400, and the recency set is added on top: past sqlite-vec's 4096 limit
+// once that set passes ~1,700 (a strict full-rotation playlist of that size).
+// The read is clamped, so the few outside the run are still offered. The library
+// here is smaller than the first read, so the first read already holds them and
+// either half of the fix passes this alone: the clamp (pinned on its own by
+// knn-limit.test.ts), or keeping the first read's survivors when the wider read
+// fails. With both removed it throws.
+test('the widened waypoint read under a show filter survives a recency set past the KNN limit', async () => {
+  const recentIds = new Set(Array.from({ length: 2000 }, (_, i) => `aired${i}`));
+  const few = new Set(['soul0', 'soul1', 'soul2', 'soul3']);
+  const waypoint = unit(add(axis(REGGAE), axis(SOUL, 0.3)));
+  const offered = await waypointCandidatesOutside(
+    { audioWaypoint: waypoint, excludeExplicit: true, recentIds } as never,
+    song => few.has(String(song.id)),
+  );
+  const ids = [...offered.keys()];
+  assert.ok(ids.length > 0 && ids.every(id => few.has(id)), `offered ${ids}`);
 });

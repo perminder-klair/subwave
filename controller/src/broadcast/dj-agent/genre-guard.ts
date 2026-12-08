@@ -98,8 +98,11 @@ const KEPT_BECAUSE: Record<KeptReason, string> = {
 };
 
 // The journey still owns where the sound is heading; the guard only keeps it
-// from staying in one genre past the window (#2441).
-const JOURNEY_CLAUSE = ' A sonic journey is active: of those, choose the one that keeps the sound moving toward the journey\'s destination.';
+// from staying in one genre past the window (#2441). Worded around what the
+// model can see: the steer's candidates, like the journey tool's, carry an
+// audio similarity whose reference is "journey waypoint". The destination
+// itself never reaches the prompt, so the clause does not name it.
+const JOURNEY_CLAUSE = ' A sonic journey is active: prefer a candidate whose audio similarity reference is "journey waypoint", the higher the score the better, since those lie on the journey\'s path.';
 
 export async function runGenreGuard<T extends CandidateLike>(deps: GenreGuardDeps<T>): Promise<GenreGuardOutcome<T>> {
   const { song, seen, recentGenres, window, genreKeysOf, recentRoots, avoidAnchorRoot = '', repick, steer, journey = false, recentAlbums, albumKeyOf, log, logEvent } = deps;

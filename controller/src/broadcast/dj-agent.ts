@@ -261,7 +261,7 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
 // re-pick sees only a few; the waypoint read applies the guard's rule first.
 // New tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
-  scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>, outsideRun: (song: T) => boolean,
+  scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>, outsideRun: (song: CandidateLike) => boolean,
 ): Promise<Map<string, T>> {
   const found = new Map<string, T>();
   const seedId = seed?.id ?? null;
