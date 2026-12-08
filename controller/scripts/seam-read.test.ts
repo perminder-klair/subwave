@@ -15,7 +15,7 @@
 //
 // Run: `npm test -- seam-read`.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -194,6 +194,9 @@ test('markers: a spoken clip carries its measured length', () => {
   writeFileSync(wav, Buffer.concat([head, Buffer.alloc(40_000)]));
   writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: 'def', channel: 'say', filename: wav, startedAt: 1_800_000_030 }));
   assert.deepEqual(readSeamMarkers().voice, { startedAt: 1_800_000_030_000, voiceId: 'def', channel: 'say', filename: 'link.wav', durationSec: 2.5 });
+  // Measured once per clip: the poll does not open it again.
+  unlinkSync(wav);
+  assert.equal(readSeamMarkers().voice?.durationSec, 2.5);
 });
 
 test('GET /dj/seam is admin only and answers the schema from the live queue', async () => {

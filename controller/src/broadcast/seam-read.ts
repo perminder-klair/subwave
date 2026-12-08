@@ -4,8 +4,10 @@
 // A console reads it once a second while a seam is near, so it answers from the
 // queue's memory: the items' own stamped flags, the label the queue already
 // keeps for the seam on air, the queue's own running-order clock, and the four
-// marker files the mixer writes (each a few dozen bytes). It never searches the
-// library and never asks the mixer over telnet.
+// marker files the mixer writes (each a few dozen bytes). The voice marker's
+// clip is measured once per clip and remembered (clipSec): a cloud engine's mp3
+// is measured by reading the whole file, which a once-a-second poll must not
+// repeat. It never searches the library and never asks the mixer over telnet.
 //
 // Every label comes from the queue's own precedence (queue/pure.ts
 // nextTransitionLabel, and seamRecordAtPlay for the seam on air) and every drop
@@ -150,10 +152,19 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
+// A spoken clip's measured length in seconds. A rendered clip never changes,
+// and voice-playing.json keeps naming the last one after it ends, so the
+// answer for the latest path is remembered: one entry, replaced when the
+// marker names a new clip. An unreadable clip is remembered as unmeasured.
+let clipLen: { path: string; sec: number | undefined } | null = null;
+
 function clipSec(path: unknown): number | undefined {
   if (typeof path !== 'string' || !path) return undefined;
-  const ms = measuredClipDurationMs(path);
-  return ms && ms > 0 ? Math.round(ms / 10) / 100 : undefined;
+  if (clipLen?.path !== path) {
+    const ms = measuredClipDurationMs(path);
+    clipLen = { path, sec: ms && ms > 0 ? tenth(ms / 1000) : undefined };
+  }
+  return clipLen.sec;
 }
 
 // The latest start of each marker the mixer writes. A file that is absent,
