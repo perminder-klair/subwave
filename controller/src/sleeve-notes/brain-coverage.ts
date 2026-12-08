@@ -23,9 +23,12 @@ export function brainCoverageInDatabase(db: Database.Database): Record<string, B
   const index = has('sleeve_connection_library_artists') ? db.prepare('SELECT local_artist_id AS id, name FROM sleeve_connection_library_artists').all() as Array<{ id: string; name: string }> : [];
   const overridden = new Set(has('sleeve_artist_research_overrides') ? (db.prepare("SELECT artist_id AS id FROM sleeve_artist_research_overrides WHERE musicbrainz_id IS NOT NULL OR wikipedia_url IS NOT NULL").all() as Array<{id:string}>).map(row=>row.id) : []);
   const byName = new Map<string, string[]>();
+  const identifiedArtists = new Set(artists.filter(artist => artist.mbid || overridden.has(artist.id)).map(artist => artist.id));
   for (const artist of artists) {
     const key = connectionNameKey(artist.name);
-    byName.set(key, [...byName.get(key) ?? [], artist.id]);
+    const group = byName.get(key) ?? [];
+    group.push(artist.id);
+    byName.set(key, group);
   }
   const attachmentOwners = db.prepare(`SELECT DISTINCT local.artist AS name, recording.artist_id AS id
     FROM sleeve_local_attachments local JOIN sleeve_recordings recording ON recording.id = local.recording_id
@@ -100,10 +103,12 @@ export function brainCoverageInDatabase(db: Database.Database): Record<string, B
   for (const artist of artists) result[`artist:${artist.id}`] = coverage(artist.id, null, !!artist.mbid || overridden.has(artist.id));
   for (const artist of index) {
     const key = connectionNameKey(artist.name);
-    const canonical = byName.get(key);
+    const candidates = byName.get(key) ?? [];
+    const identified = candidates.filter(id => identifiedArtists.has(id));
+    const canonical = identified.length ? identified : candidates;
     // Names are only a display projection. The queue action resolves a real
     // library track before trusting its canonical identity.
-    const artistId = localNames.get(key) === 1 && canonical?.length === 1 ? canonical[0] : null;
+    const artistId = localNames.get(key) === 1 && canonical.length === 1 ? canonical[0] : null;
     result[`library-artist:${artist.id}`] = coverage(artistId, artistId ? null : artist.name, true);
   }
   return result;

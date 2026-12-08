@@ -83,6 +83,15 @@ test('ambiguous names do not inherit another artist’s story coverage', () => {
   db.prepare("INSERT INTO sleeve_connection_library_artists (local_artist_id,name,name_key) VALUES ('local','Band','band')").run();
   assert.equal(brainCoverageInDatabase(db)['library-artist:local'].usableStories, 0); db.close();
 });
+test('provisional copies do not hide the one confirmed artist’s saved research', () => {
+  const db = fixture(); source(db); story(db);
+  db.prepare("INSERT INTO sleeve_artists(id,name,created_at,updated_at) VALUES ('provisional','Band',?,?)").run(now, now);
+  db.prepare("INSERT INTO sleeve_connection_library_artists VALUES ('local','Band','band')").run();
+  const coverage = brainCoverageInDatabase(db)['library-artist:local'];
+  assert.equal(coverage.state, 'ready');
+  assert.equal(coverage.usableStories, 1);
+  db.close();
+});
 test('explicit cached research needs no play but still obeys broadcast priority', async () => {
   const db = open(); artist(db, 'manual', 'Manual Band'); source(db, 'manual-source', 'manual'); job(db, 'complete', 'manual-job', 'manual'); queueBrainArtistInDatabase(db, 'manual');
   assert.equal(researchQueueDetails(new Date(), false).find(row => row.id === 'manual-job')?.phase, 'ready');

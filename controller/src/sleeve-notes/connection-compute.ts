@@ -251,8 +251,7 @@ export function cachedConnectionsOverview(edges: readonly ConnectionEdgeType[], 
   const key = JSON.stringify([db.name, kind, [...edges].sort()]);
   const saved = cache.get(key);
   if (!refresh && saved?.revision === revision) return Promise.resolve(saved.json);
-  const flightKey = `${key}:${revision}`;
-  const running = inFlight.get(flightKey);
+  const running = inFlight.get(key);
   if (running) return running;
   const task = (async () => {
     const result = db.memory ? { revision, json: JSON.stringify(kind==='discoveries'?externalDiscoveriesInDatabase(db):{ active: true, ...researchConnectionsOverviewInDatabase(db, edges) }) }
@@ -265,8 +264,8 @@ export function cachedConnectionsOverview(edges: readonly ConnectionEdgeType[], 
       while (cache.size > 4) cache.delete(cache.keys().next().value!);
     }
     return result.json;
-  })().finally(() => { inFlight.delete(flightKey); });
-  inFlight.set(flightKey, task);
+  })().finally(() => { if (inFlight.get(key) === task) inFlight.delete(key); });
+  inFlight.set(key, task);
   return task;
 }
 

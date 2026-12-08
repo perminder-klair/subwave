@@ -80,6 +80,25 @@ test('only shared contributor identities become hubs; namesakes and stale names 
   db.close();
 });
 
+test('the artist map counts older samples and joins the uniquely confirmed library artist', () => {
+  const db = fixture();
+  db.prepare("UPDATE sleeve_artists SET musicbrainz_id='confirmed-beta' WHERE id='b'").run();
+  db.prepare("INSERT INTO sleeve_artists(id,name,created_at,updated_at) VALUES ('provisional','Beta',?,?)").run(now, now);
+  db.prepare("INSERT INTO sleeve_connection_library_artists VALUES ('beta-local','Beta','beta')").run();
+  sample(db, 'old-sample');
+  db.prepare("UPDATE sleeve_claims SET updated_at='2000-01-01' WHERE id='old-sample'").run();
+  db.transaction(() => {
+    for (let i = 0; i < 20_001; i++) credit(db, `recent-${i}`, 'a1', 'writer');
+  })();
+  const graph = overview(db, ['samples']);
+  const beta = graph.nodes.find(node => node.localArtistId === 'beta-local');
+  assert.equal(beta?.id, 'artist:b');
+  assert.equal(beta.connectionCount, 1);
+  assert.ok(graph.edges.some(edge => edge.target === beta.id && edge.type === 'samples'));
+  assert.equal(graph.nodes.filter(node => node.title === 'Beta').length, 1);
+  db.close();
+});
+
 test('catalogue artists appear before encounters and verified targets join their library group', () => {
   const db = fixture(); sample(db, 'target', 'a1', 'unseen', 'New Band');
   cacheConnectionLibraryTracks(db, [{ id: 'new-local', title: 'Original', artist: 'New Band' },

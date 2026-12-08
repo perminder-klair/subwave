@@ -1,13 +1,11 @@
 // An artist-scale projection of retained facts. Opening the map performs only
 // local reads; the recurring library matcher owns catalogue maintenance.
 import type Database from 'better-sqlite3';
-import { connectionClaimCurrent, connectionNameKey, geniusRecordingLookup, hasGeniusSongIndex } from './library-connections.js';
+import { connectionClaimCurrent, connectionNameKey, hasGeniusSongIndex } from './library-connections.js';
 import type { ConnectionEdge, ConnectionEdgeType, ConnectionGraph, ConnectionNode } from './research-repository.js';
 
 const NODE_CAP = 6000;
 const EDGE_CAP = 2400;
-const CLAIM_CAP = 20000;
-const ARTIST_CAP = 6000;
 const RELATION_TYPES: Record<string, ConnectionEdgeType> = {
   samples: 'samples', sampled_in: 'sampled-in', cover_of: 'cover-of', covered_by: 'covered-by',
 };
@@ -33,8 +31,7 @@ export function researchConnectionsOverviewInDatabase(
 ): ConnectionGraph {
   const allowed = edgeTypes ? new Set(edgeTypes) : null;
   const nodes = new Map<string, ConnectionNode>();
-  const edges = new Map<string, ConnectionEdge>();
-  const aggregateEdges = new Map<string, ConnectionEdge & { examples: Set<string> }>();
+  const edges = new Map<string, ConnectionEdge & { examples: Map<string, boolean>; verifiedCount: number }>();
   const scan = db.prepare('SELECT completed_at AS completedAt FROM sleeve_connection_library_scan WHERE id = 1')
     .get() as { completedAt: string | null } | undefined;
   const artists = db.prepare(`SELECT artist.id, artist.name, artist.musicbrainz_id AS mbid,
@@ -42,19 +39,20 @@ export function researchConnectionsOverviewInDatabase(
     FROM sleeve_artists artist LEFT JOIN sleeve_recordings recording ON recording.artist_id = artist.id
     LEFT JOIN sleeve_local_attachments attachment ON attachment.recording_id = recording.id AND attachment.match_state = 'matched'
     LEFT JOIN sleeve_connection_library_tracks catalogue ON catalogue.local_track_id = attachment.local_track_id
-    GROUP BY artist.id ORDER BY trackCount DESC, artist.id LIMIT ?`).all(scan?.completedAt ? 1 : 0, ARTIST_CAP + 1) as Array<{
+    GROUP BY artist.id`).all(scan?.completedAt ? 1 : 0) as Array<{
       id: string; name: string; mbid: string | null; trackCount: number;
     }>;
-  let truncated = artists.length > ARTIST_CAP;
   const byArtistKey = new Map<string, ConnectionNode[]>();
-  for (const artist of artists.slice(0, ARTIST_CAP)) {
+  for (const artist of artists) {
     const node: ConnectionNode = { id: `artist:${artist.id}`, kind: 'artist', entityType: 'artist',
       entityId: artist.id, title: artist.name, subtitle: 'Artist', local: artist.trackCount > 0,
       expandable: true, sourceUrl: artist.mbid ? `https://musicbrainz.org/artist/${artist.mbid}` : null,
       trackCount: artist.trackCount, connectionCount: 0, researched: true };
     nodes.set(node.id, node);
     const key = connectionNameKey(artist.name);
-    byArtistKey.set(key, [...byArtistKey.get(key) ?? [], node]);
+    const group = byArtistKey.get(key) ?? [];
+    group.push(node);
+    byArtistKey.set(key, group);
   }
   const identifiedArtists = new Set(artists.filter(artist => artist.mbid).map(artist => artist.id));
   const preferredArtists = (key: string) => {
@@ -63,19 +61,17 @@ export function researchConnectionsOverviewInDatabase(
     return identified?.length ? identified : group;
   };
   const catalogue = db.prepare(`SELECT artist_key AS key, MIN(artist) AS name, COUNT(*) AS trackCount
-    FROM sleeve_connection_library_tracks GROUP BY artist_key ORDER BY trackCount DESC, artist_key LIMIT ?`)
-    .all(ARTIST_CAP + 1) as Array<{ key: string; name: string; trackCount: number }>;
-  truncated ||= catalogue.length > ARTIST_CAP;
+    FROM sleeve_connection_library_tracks GROUP BY artist_key`)
+    .all() as Array<{ key: string; name: string; trackCount: number }>;
   const catalogueArtists = new Map<string, ConnectionNode>();
   const index = db.prepare(`SELECT local_artist_id AS id, name, name_key AS key
-    FROM sleeve_connection_library_artists ORDER BY name COLLATE NOCASE, local_artist_id LIMIT ?`)
-    .all(ARTIST_CAP + 1) as Array<{ id: string; name: string; key: string }>;
-  truncated ||= index.length > ARTIST_CAP;
+    FROM sleeve_connection_library_artists ORDER BY local_artist_id`)
+    .all() as Array<{ id: string; name: string; key: string }>;
   const byLocalName = new Map<string, typeof index>();
-  for (const artist of index.slice(0, ARTIST_CAP)) {
+  for (const artist of index) {
     byLocalName.set(artist.key, [...byLocalName.get(artist.key) ?? [], artist]);
   }
-  for (const artist of catalogue.slice(0, ARTIST_CAP)) {
+  for (const artist of catalogue) {
     // Library names are display groups, not a new provider identity. A name
     // shared by two canonical artists remains a separate library group.
     const canonical = preferredArtists(artist.key);
@@ -93,7 +89,7 @@ export function researchConnectionsOverviewInDatabase(
     catalogueArtists.set(artist.key, node);
     nodes.set(node.id, node);
   }
-  for (const artist of index.slice(0, ARTIST_CAP)) {
+  for (const artist of index) {
     const canonical = preferredArtists(artist.key);
     const unambiguous = byLocalName.get(artist.key)?.length === 1;
     const node: ConnectionNode = unambiguous && canonical?.length === 1 ? canonical[0]
@@ -120,57 +116,69 @@ export function researchConnectionsOverviewInDatabase(
       if (display.id !== node.id) nodes.delete(node.id);
     }
   }
-  const recordingRows = db.prepare('SELECT id, artist_id AS artistId FROM sleeve_recordings')
-    .all() as Array<{ id: string; artistId: string | null }>;
-  const recordingArtists = new Map(recordingRows.map((row) => [row.id, artistDisplayNodes.get(row.artistId ?? '')]));
+  const recordingRows = db.prepare('SELECT id, title, artist_id AS artistId FROM sleeve_recordings')
+    .all() as Array<{ id: string; title: string; artistId: string | null }>;
+  const recordings = new Map(recordingRows.map(row => [row.id, {
+    title: row.title, artist: artistDisplayNodes.get(row.artistId ?? ''),
+  }] as const));
   const indexed = db.prepare(`SELECT edge.claim_id AS claimId, edge.match_state AS state,
       match.recording_id AS recordingId, track.artist_key AS artistKey
     FROM sleeve_connection_edges edge JOIN sleeve_claims claim ON claim.id = edge.claim_id
     LEFT JOIN sleeve_connection_library_matches match ON match.edge_id = edge.id
     LEFT JOIN sleeve_connection_library_tracks track ON track.local_track_id = match.local_track_id
-    WHERE edge.target_kind = 'recording' AND claim.enabled = 1 AND ${connectionClaimCurrent(db)}
-    ORDER BY claim.updated_at DESC, claim.id LIMIT ?`)
-    .all(CLAIM_CAP) as Array<{ claimId: string; state: string; recordingId: string | null; artistKey: string | null }>;
-  const matches = new Map(indexed.map((row) => [row.claimId, row]));
-  const claims = db.prepare(`SELECT claim.id, claim.entity_id AS recordingId, claim.category, claim.evidence,
-      recording.title, source.source_url AS sourceUrl, source.attribution
-    FROM sleeve_claims claim JOIN sleeve_source_documents source ON source.id = claim.source_document_id
-    JOIN sleeve_recordings recording ON recording.id = claim.entity_id
-    WHERE claim.enabled = 1 AND claim.entity_type = 'recording' AND source.provider = 'genius'
-      AND claim.category IN ('musical-connections', 'credits')
-    ORDER BY claim.updated_at DESC, claim.id LIMIT ?`).all(CLAIM_CAP + 1) as Array<{
-      id: string; recordingId: string; category: string; evidence: string; title: string;
-      sourceUrl: string; attribution: string;
-    }>;
-  truncated ||= claims.length > CLAIM_CAP;
-  const providerLookup = hasGeniusSongIndex(db) ? geniusRecordingLookup(db) : null;
-  const providerRecordings = new Map<string, string[]>();
-  if (!providerLookup) {
-    for (const row of db.prepare(`SELECT entity_id AS recordingId,
+    WHERE edge.target_kind = 'recording' AND edge.match_state IN ('matched','ambiguous')
+      AND claim.enabled = 1 AND ${connectionClaimCurrent(db)}`)
+    .iterate() as Iterable<{ claimId: string; state: string; recordingId: string | null; artistKey: string | null }>;
+  const matches = new Map(Array.from(indexed, row => [row.claimId, row]));
+
+  // Several cached recordings can represent the same Genius song. That is
+  // sufficient for an artist edge when all resolve to the same display artist.
+  const sourceIndex = hasGeniusSongIndex(db) ? 'INDEXED BY idx_sleeve_genius_source_song' : '';
+  const providerArtists = new Map<string, ConnectionNode | null>();
+  const providerRows = db.prepare(`SELECT entity_id AS recordingId,
       CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END AS providerId
-      FROM sleeve_source_documents WHERE provider='genius' AND entity_type='recording'`).iterate() as Iterable<{ recordingId: string; providerId: string | null }>) {
-      if (!row.providerId) continue;
-      const ids = providerRecordings.get(row.providerId) ?? [];
-      if (ids.length < 2 && !ids.includes(row.recordingId)) ids.push(row.recordingId);
-      providerRecordings.set(row.providerId, ids);
-    }
+    FROM sleeve_source_documents ${sourceIndex} WHERE provider='genius' AND entity_type='recording'`)
+    .iterate() as Iterable<{ recordingId: string; providerId: string | null }>;
+  for (const row of providerRows) {
+    const artist = recordings.get(row.recordingId)?.artist;
+    if (!row.providerId || !artist) continue;
+    const previous = providerArtists.get(row.providerId);
+    providerArtists.set(row.providerId, previous === undefined || previous?.id === artist.id ? artist : null);
   }
-  const providerRecording = (id: string) => {
-    if (providerLookup && !providerRecordings.has(id)) providerRecordings.set(id,
-      providerLookup.all(id).map(row => row.id));
-    const ids = providerRecordings.get(id) ?? [];
-    return ids.length === 1 ? ids[0] : null;
-  };
+
+  // This is a whole-collection aggregation. Read the claim pages sequentially
+  // rather than fetching every evidence body through the recent-activity index.
+  const includesCredits = !allowed || allowed.has('writer') || allowed.has('producer');
+  const includesRelationships = !allowed || Object.values(RELATION_TYPES).some(type => allowed.has(type));
+  const sources = new Map((db.prepare(`SELECT id,source_url AS url,attribution FROM sleeve_source_documents
+    WHERE provider='genius'`).all() as Array<{ id: string; url: string; attribution: string }>)
+    .map(source => [source.id, source]));
+  const claims = db.prepare(`SELECT claim.id, claim.entity_id AS recordingId, claim.category,
+      claim.evidence, claim.source_document_id AS sourceId
+    FROM sleeve_claims claim NOT INDEXED
+    WHERE claim.enabled = 1 AND claim.entity_type = 'recording'
+      AND ((? AND claim.category='musical-connections') OR (? AND claim.category='credits'))
+    ORDER BY claim.rowid`).iterate(Number(includesRelationships), Number(includesCredits)) as Iterable<{
+      id: string; recordingId: string; category: string; evidence: string; sourceId: string;
+    }>;
   const addEdge = (from: ConnectionNode, to: ConnectionNode, type: ConnectionEdgeType,
-    evidence: string, url: string | null, attribution: string | null, identity: string) => {
+    evidence: string, url: string | null, attribution: string | null, identity: string, verified = false) => {
     if (from.id === to.id || (allowed && !allowed.has(type))) return;
     const id = JSON.stringify([from.id, to.id, type]);
-    const saved = aggregateEdges.get(id);
+    const saved = edges.get(id);
     if (saved) {
       // Reciprocal provider records can repeat a fact. Count distinct evidence,
       // and retain a bounded set of real examples for the evidence drawer.
-      if (saved.examples.has(identity)) return;
-      saved.examples.add(identity);
+      const previous = saved.examples.get(identity);
+      if (previous !== undefined) {
+        if (verified && !previous) {
+          saved.examples.set(identity, true);
+          saved.verifiedCount++;
+        }
+        return;
+      }
+      saved.examples.set(identity, verified);
+      if (verified) saved.verifiedCount++;
       saved.count = saved.examples.size;
       if (saved.sources!.length < 5) saved.sources!.push({ evidence, sourceUrl: url, attribution });
       return;
@@ -178,24 +186,35 @@ export function researchConnectionsOverviewInDatabase(
     nodes.set(to.id, to);
     const edge = { id, source: from.id, target: to.id, type, label: LABELS[type] ?? type,
       provider: 'genius', sourceUrl: url, evidence, attribution, count: 1,
-      sources: [{ evidence, sourceUrl: url, attribution }], examples: new Set([identity]) };
-    aggregateEdges.set(id, edge);
+      sources: [{ evidence, sourceUrl: url, attribution }], examples: new Map([[identity, verified]]), verifiedCount: Number(verified) };
     edges.set(id, edge);
   };
   // The internal sets never cross the JSON boundary.
-  for (const claim of claims.slice(0, CLAIM_CAP)) {
-    const from = recordingArtists.get(claim.recordingId);
+  for (const claim of claims) {
+    const recording = recordings.get(claim.recordingId);
+    const from = recording?.artist;
+    const source = sources.get(claim.sourceId);
+    if (!recording || !from || !source) continue;
     const evidence = parse(claim.evidence);
-    if (!from || !evidence) continue;
+    if (!evidence) continue;
     if (claim.category === 'musical-connections') {
       const type = RELATION_TYPES[text(evidence.type)];
       const target = object(evidence.target);
       const providerId = text(target?.providerId), title = text(target?.title), name = text(target?.artist);
       if (!type || !providerId || !title || !name || (allowed && !allowed.has(type))) continue;
       const match = matches.get(claim.id);
-      let to = match?.state === 'matched'
-        ? recordingArtists.get(match.recordingId ?? '') ?? catalogueArtists.get(match.artistKey ?? '')
-        : !match ? recordingArtists.get(providerRecording(providerId) ?? '') : undefined;
+      const matched = match?.state === 'matched' && match.artistKey
+        ? recordings.get(match.recordingId ?? '')?.artist ?? catalogueArtists.get(match.artistKey)
+        : undefined;
+      const providerArtist = match?.state === 'ambiguous' ? null : providerArtists.get(providerId);
+      const key = connectionNameKey(name);
+      const library = catalogueArtists.get(key);
+      // An exact, unambiguous library name is enough to place a cited artist
+      // on the map. It does not verify a playable version or a local match.
+      const named = match?.state !== 'ambiguous' && providerArtist !== null && library?.localArtistId
+        && (byLocalName.get(key)?.length ?? 0) === 1 && (preferredArtists(key)?.length ?? 0) <= 1
+        ? library : undefined;
+      let to = matched ?? providerArtist ?? named;
       if (!to) {
         // This is an unverified display group, not a resolved artist/recording.
         // Different songs naming the same external artist share one label.
@@ -208,8 +227,9 @@ export function researchConnectionsOverviewInDatabase(
         samples: 'samples', 'sampled-in': 'is sampled in', 'cover-of': 'is a cover of', 'covered-by': 'is covered by',
       };
       const label = labels[type];
-      addEdge(from, to, type, `${claim.title} by ${from.title} ${label} ${title} by ${name}.`,
-        sourceUrl(claim.sourceUrl), claim.attribution, JSON.stringify([claim.recordingId, providerId, type]));
+      addEdge(from, to, type, `${recording.title} by ${from.title} ${label} ${title} by ${name}.`,
+        sourceUrl(source.url), source.attribution, JSON.stringify([claim.recordingId, providerId, type]),
+        Boolean((matched ?? providerArtist)?.local));
     } else {
       const type = evidence.role === 'Writer' ? 'writer' : evidence.role === 'Producer' ? 'producer' : null;
       if (!type || (allowed && !allowed.has(type)) || !Array.isArray(evidence.contributors) || !Array.isArray(evidence.names)) continue;
@@ -221,8 +241,8 @@ export function researchConnectionsOverviewInDatabase(
         const to: ConnectionNode = nodes.get(nodeId) ?? { id: nodeId, kind: 'contributor', entityType: 'contributor',
           entityId: id, title: name, subtitle: 'Shared writer / producer', local: false, expandable: false,
           sourceUrl: sourceUrl(contributor?.canonicalUrl), connectionCount: 0 };
-        addEdge(from, to, type, `${claim.title} by ${from.title} is ${type === 'writer' ? 'written' : 'produced'} by ${name}.`,
-          sourceUrl(claim.sourceUrl), claim.attribution, `${claim.recordingId}:${id}:${type}`);
+        addEdge(from, to, type, `${recording.title} by ${from.title} is ${type === 'writer' ? 'written' : 'produced'} by ${name}.`,
+          sourceUrl(source.url), source.attribution, `${claim.recordingId}:${id}:${type}`);
       }
     }
   }
@@ -249,7 +269,8 @@ export function researchConnectionsOverviewInDatabase(
       const target = nodes.get(edge.target)!;
       const sharedLocalCredit = target.kind === 'contributor' && sharedLocalCredits.has(target.id);
       if (source.local && (target.local || sharedLocalCredit)) {
-        node.verifiedConnectionCount = (node.verifiedConnectionCount ?? 0) + (edge.count ?? 1);
+        const verifiedCount = sharedLocalCredit ? edge.count ?? 1 : edge.verifiedCount;
+        if (verifiedCount) node.verifiedConnectionCount = (node.verifiedConnectionCount ?? 0) + verifiedCount;
       }
     }
   }
@@ -261,12 +282,17 @@ export function researchConnectionsOverviewInDatabase(
     || (b.connectionCount ?? 0) - (a.connectionCount ?? 0)
     || (b.trackCount ?? 0) - (a.trackCount ?? 0) || a.id.localeCompare(b.id)).slice(0, NODE_CAP);
   const ids = new Set(visible.map((node) => node.id));
+  const strongestLocalEndpoint = (edge: ConnectionEdge) => Math.max(
+    nodes.get(edge.source)?.local ? nodes.get(edge.source)?.connectionCount ?? 0 : 0,
+    nodes.get(edge.target)?.local ? nodes.get(edge.target)?.connectionCount ?? 0 : 0);
   const visibleEdges = [...edges.values()].filter((edge) => ids.has(edge.source) && ids.has(edge.target))
+    .sort((a, b) => strongestLocalEndpoint(b) - strongestLocalEndpoint(a)
+      || (b.count ?? 1) - (a.count ?? 1) || a.id.localeCompare(b.id))
     .slice(0, EDGE_CAP).map((edge) => {
       // Explicit projection omits the private deduplication set.
       const { id, source, target, type, label, provider, sourceUrl, evidence, attribution, count, sources } = edge;
       return { id, source, target, type, label, provider, sourceUrl, evidence, attribution, count, sources };
     });
-  truncated ||= nodes.size > visible.length || edges.size > visibleEdges.length;
+  const truncated = nodes.size > visible.length || edges.size > visibleEdges.length;
   return { focusId: '', nodes: visible, edges: visibleEdges, truncated };
 }
