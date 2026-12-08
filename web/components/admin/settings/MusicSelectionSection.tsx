@@ -304,8 +304,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                For whole-library programming on the Agentic route. Shows that set their own genre list,
-                prepared episodes, strict playlists and sonic journeys are left alone. After this many
+                For whole-library programming on the Agentic route. Shows that set their own genre list
+                and prepared episodes are left alone. Strict playlists and sonic journeys are not: a journey
+                still sets the direction, and the way out of a run is picked along it. After this many
                 tracks in a row in one genre family, the agent tries a candidate outside that family. Two
                 labels count as the same genre when they match, ignoring case and punctuation, or when a
                 small built-in family list groups them (for example reggae, dub and ska). If every

@@ -34,7 +34,7 @@ import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
-import { buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, type PickerScope } from '../llm/tools.js';
+import { buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
   HANDOFF_MAX_AGE_MS,
   agentDeadline,
@@ -250,29 +250,42 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
 }
 
 // The genre guard's extra discovery (#1897): a sound-alike lookup seeded from
-// the pick anchor (the mood and lyric index when there is no audio index), and
-// under a strict playlist lock a sample of the locked playlist as well (#2426),
-// both through the picker's own tools and scope, so recency, show locks
-// (the playlist lock included), the blocklist and the track-length floor all
-// apply. No model call. Each tool keeps at most its `collect()` cap (eight
-// neighbours, twelve playlist tracks) BEFORE the guard drops the run's genre,
-// so when most of them share the genre the re-pick sees only a few. New
-// tracks join `seen` so later note grounding can resolve them.
+// the pick anchor (the mood and lyric index when there is no audio index), or
+// during a sonic journey the waypoint's neighbours outside the run (#2441),
+// and under a strict playlist lock a sample of the locked playlist as well
+// (#2426), all through the picker's own scope and `collect()`, so recency,
+// show locks (the playlist lock included), the blocklist and the track-length
+// floor all apply. No model call. The sound-alike and playlist reads keep at
+// most their `collect()` cap (eight neighbours, twelve playlist tracks) BEFORE
+// the guard drops the run's genre, so when most of them share the genre the
+// re-pick sees only a few; the waypoint read applies the guard's rule first.
+// New tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
-  scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>,
+  scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>, outsideRun: (song: CandidateLike) => boolean,
 ): Promise<Map<string, T>> {
   const found = new Map<string, T>();
   const seedId = seed?.id ?? null;
-  if (!seedId) return found;
+  const journey = !!scope.audioWaypoint?.length;
+  if (!seedId && !journey) return found;
   const { tools, seen: fresh } = buildPickerTools(scope);
   // Read as the Shortlist reads its sources: only `execute` is called here.
   const t = tools as Record<string, { execute?: (args: Record<string, unknown>, options: unknown) => Promise<unknown> } | undefined>;
   const execOpts = () => ({
     toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
   });
-  try {
-    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
-  } catch { /* no extra candidates */ }
+  if (journey) {
+    // During a sonic journey the search reads the waypoint, not the anchor, so
+    // the way out of the run still heads where the journey is going (#2441).
+    // The guard's rule applies before the cap: a journey inside a dense genre
+    // has that genre all around its waypoint.
+    try {
+      for (const [id, song] of await waypointCandidatesOutside(scope, outsideRun)) if (!fresh.has(id)) fresh.set(id, song);
+    } catch { /* no extra candidates */ }
+  } else {
+    try {
+      await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
+    } catch { /* no extra candidates */ }
+  }
   // Under a strict playlist lock the sound-alike neighbours may all fall
   // outside the playlist or share the run's genre, so also sample the locked
   // playlist itself: an off-genre track in it can then break the run (#2426).
@@ -1063,9 +1076,9 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
 
   // Last, so a softer album re-pick cannot restore the genre run. Only agent
   // selections pass here: requests/operator queueing and pool rescues stay
-  // exempt, and so does any show with its own genre list or an owned
-  // direction (genreGuardApplies). Off performs no history walk or metadata
-  // lookup.
+  // exempt, and so does any show with its own genre list or a prepared
+  // episode (genreGuardApplies); a sonic journey does not (#2441). Off
+  // performs no history walk or metadata lookup.
   const genreWindow = settings.get().llm?.genreVarietyWindow ?? 0;
   if (genreWindow > 0 && !useShortlist && agentPickResolution
     && genreGuardApplies(scope, activeShow?.genres ?? scope.genreLock)) {
@@ -1081,9 +1094,11 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       repick: guardRepick,
       recentAlbums: albumHours > 0 ? queue.recentAlbumKeys(albumHours) : undefined,
       albumKeyOf: albumKeyFor,
-      // Only called when every candidate is in the run's genre.
-      // Seeded from the pick anchor, the predecessor the re-pick is told about.
-      steer: () => steerAwayCandidates(scope, pickAnchor, extras.seen),
+      // Only called when every candidate is in the run's genre. Seeded from
+      // the pick anchor, the predecessor the re-pick is told about, or during
+      // a sonic journey from its waypoint.
+      steer: (outsideRun) => steerAwayCandidates(scope, pickAnchor, extras.seen, outsideRun),
+      journey: !!scope.audioWaypoint?.length,
       log: line => queue.log('picker', line),
       logEvent,
     });
