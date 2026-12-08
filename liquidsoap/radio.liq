@@ -2525,14 +2525,19 @@ radio = smooth_add_track(
   special=intro
 )
 
-# SFX on top. smooth_add adds the stinger at its own level and only pulls the
-# programme under it to p (~-3 dB), so the stinger airs at unity. 0.7 here
-# buried stingers under the mic_chain-boosted DJ (#1689); the bus limiter below
-# catches the sum's peaks.
-sfx_bed = amplify(1.0, sfx_queue)
+# SFX on top, with a light duck: the programme is held at sfx_duck (~-3 dB)
+# while a stinger plays. smooth_add_track plays its special at 1 - p, so at
+# this p a stinger left alone airs at 0.3: 10.5 dB under its own file and
+# 7.4 dB under the music it sits on (measured, scripts/fx-render-test.sh
+# sfxlevel). An operator's press answered ok and was not heard (#1689 raised
+# the pre-gain from 0.7 to 1.0, which this still buried). The pre-gain makes
+# the 1 - p up, so the stinger airs at its own level; the bus limiter below
+# catches the sum's peaks. Change sfx_duck and the pre-gain follows.
+sfx_duck = 0.7
+sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)
 radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
-  p={0.7},          # ~-3 dB
+  p={sfx_duck},     # ~-3 dB
   clock=music_bus,
   normal=radio,
   special=sfx_bed
