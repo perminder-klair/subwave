@@ -82,6 +82,11 @@ export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
 export const seamOperatorAskSchema = z.object({
   entry: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]).optional(),
   exit: z.union([z.enum(SEAM_EXIT_EFFECTS), z.literal('normal')]).optional(),
+  /** The id of the track the entry ask was pressed behind (null: nothing was
+   *  before it). The entry ask is for that one seam and lapses once the track
+   *  follows another (seam-ask-policy.ts standingAsk). Absent on an ask from
+   *  before this field, which never lapses. */
+  entryAfter: z.string().nullable().optional(),
   /** Who asked: an operator token's name (S6). Absent for the password. */
   by: z.string().optional(),
 });
@@ -97,8 +102,10 @@ export const seamAskedBySchema = z.object({
 export type SeamAskedBy = z.infer<typeof seamAskedBySchema>;
 
 /**
- * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on the
- * next track. The ask lands on that track, as the seam read's `armed` does: an
+ * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on an
+ * upcoming track the drain has not reached, named by `expectId` (on a station
+ * whose seam read says `asksAhead`; before that, upcoming[0] only). The ask
+ * lands on that track, as the seam read's `armed` does: an
  * entry gesture (sweep, blend, dissolve, chop) shapes the seam INTO it, an exit
  * gesture (washout, loop) the seam OUT of it. The gesture names its own side;
  * `normal` (a plain crossfade) and `null` (clear the operator's ask, back to
@@ -120,7 +127,7 @@ export type SeamAskBody = z.infer<typeof seamAskBodySchema>;
  *  guard's two, then the drain's own strip codes for a gesture it would take
  *  back, in its words (MIX_DROP_REASON_LABELS). */
 export const SEAM_ASK_REFUSALS = [
-  'track-changed', // expectId is no longer the next track
+  'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
   'yields-to-exit', 'pair-fit', 'no-tempo',
@@ -182,8 +189,14 @@ export const seamItemSchema = z.object({
    *  crossfade included). A side neither decided is absent; so is the whole
    *  field when neither side was. */
   askedBy: seamAskedBySchema.optional(),
-  /** The operator's ask on this track (POST /dj/seam/ask), per side. */
+  /** The operator's ask on this track (POST /dj/seam/ask), per side, as it
+   *  stands: an entry ask that lapsed (the track now follows another) is not
+   *  listed. */
   operatorAsk: seamOperatorAskSchema.optional(),
+  /** An operator ask can still land on this upcoming track: the drain has not
+   *  reached it. True or absent, and only on a station that says `asksAhead`.
+   *  Not `!sent`: a row a queue edit took back is unsent and still set. */
+  takesAsk: z.literal(true).optional(),
   mixDrops: z.array(seamDropSchema),
   /** A bed was pushed ahead of this track; its link airs over the bed. */
   bedded: z.literal(true).optional(),
@@ -254,6 +267,11 @@ export const seamReadSchema = z.object({
    *  startedAt, with each seam's overlap already taken off. Absent on a
    *  station from before that, whose airsAt is the previous item's end. */
   airsAtIs: z.literal('fade-start').optional(),
+  /** Asks ahead: POST /dj/seam/ask takes any upcoming track marked `takesAsk`,
+   *  not only upcoming[0], so a console can aim at the first open seam when
+   *  the next track is already handed over. Absent on a station from before
+   *  that, which refuses any track but upcoming[0] as `track-changed`. */
+  asksAhead: z.literal(true).optional(),
   /** The saved station crossfade, for a seam with no crossSec of its own. The
    *  mixer reads it at startup, so a change since needs /restart-mixer. */
   crossfadeSec: z.number().optional(),

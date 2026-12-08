@@ -5,9 +5,16 @@
 //    drain's own strip code, because both read one veto (entryVeto, exitVeto).
 //    A press that answered 200 for a sweep the drain then strips tells the desk
 //    YOU on a pad that never airs.
-//  - The ask lands on the next track only, and only before the drain reaches
-//    it: a moved queue is `track-changed`, a sent or drained track
-//    `handed-over`, and neither changes anything.
+//  - The ask lands only on a queued track the drain has not reached: a track
+//    no longer queued is `track-changed`, a sent or drained one `handed-over`,
+//    and neither changes anything.
+//  - Asks ahead: with the next track handed over (the normal state under a
+//    pair-aware drain), the ask lands on the row behind it, judged against the
+//    row it follows, and the seam read says so (`asksAhead`, `takesAsk`).
+//  - An entry ask is for the pair it was pressed on. A queue edit that puts
+//    another track ahead of it lapses it (decided 2026-12-08, the conservative
+//    reading): no effect airs on a pair the operator did not press it for.
+//    An exit ask is the track's own ending and rides the track.
 //  - At the drain the operator's side replaces the DJ's flags, while the seam
 //    record and the anti-streak ledger keep the DJ's ask, and the variety strip
 //    never takes the operator's gesture. Clearing the ask brings the DJ's back.
@@ -133,17 +140,17 @@ test('a press lands on the next track, and the seam read credits the operator', 
   const item = stage();
   const res = await ask({ expectId: 'next', effect: 'sweep' });
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.deepEqual(res.body, { ok: true, trackId: 'next', side: 'entry', effect: 'sweep', operatorAsk: { entry: 'sweep' } });
-  assert.deepEqual(item.track.operatorAsk, { entry: 'sweep' });
+  assert.deepEqual(res.body, { ok: true, trackId: 'next', side: 'entry', effect: 'sweep', operatorAsk: { entry: 'sweep', entryAfter: 'on-air' } });
+  assert.deepEqual(item.track.operatorAsk, { entry: 'sweep', entryAfter: 'on-air' });
   assert.equal(item.track.sweep, undefined, 'the DJ\'s flags are untouched until the drain');
 
   const exit = await ask({ expectId: 'next', effect: 'washout' });
   assert.equal(exit.status, 200);
-  assert.deepEqual(exit.body.operatorAsk, { entry: 'sweep', exit: 'washout' });
+  assert.deepEqual(exit.body.operatorAsk, { entry: 'sweep', entryAfter: 'on-air', exit: 'washout' });
 
   const seam = schemas.seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
   assert.deepEqual(seam.upcoming[0].askedBy, { entry: 'operator', exit: 'operator' });
-  assert.deepEqual(seam.upcoming[0].operatorAsk, { entry: 'sweep', exit: 'washout' });
+  assert.deepEqual(seam.upcoming[0].operatorAsk, { entry: 'sweep', entryAfter: 'on-air', exit: 'washout' });
 
   const cleared = await ask({ expectId: 'next', effect: null });
   assert.equal(cleared.status, 200);
@@ -240,6 +247,175 @@ test('the press refuses what the drain would strip, in the drain\'s own code', a
   await refused('dj-mode-off', { effect: 'sweep' });
   const plain = await ask({ expectId: 'next', effect: 'normal' });
   assert.equal(plain.status, 200, 'a plain crossfade needs no effect kit');
+});
+
+// --- asks ahead ------------------------------------------------------------------
+
+/** The normal state under a pair-aware drain: a track on air, the next one
+ *  handed over, and one more queued behind it that the drain has not reached. */
+function stagePair(ahead: Track = {}, { first = {} as Track, onAir = {} as Track } = {}) {
+  const held = stage(first, { onAir });
+  held.sent = true;
+  q._mixApplied.add(held);
+  const item = { aiPicked: true, track: { id: 'ahead', title: 'Ahead', artist: 'C', duration: 200, ...ahead } };
+  q.upcoming.push(item);
+  return { held, item: item as { aiPicked?: boolean; sent?: boolean; stemSeam?: boolean; track: Track } };
+}
+const seamNow = async () => schemas.seamReadSchema.parse(await (await fetch(`${http.url}/dj/seam`)).json());
+
+test('with the next track handed over, the ask lands on the row behind it', async () => {
+  const { held, item } = stagePair();
+  const locked = await ask({ expectId: 'next', effect: 'sweep' });
+  assert.equal(locked.body.reason, 'handed-over', 'the handed-over row is still refused');
+  assert.equal(held.track.operatorAsk, undefined);
+
+  const res = await ask({ expectId: 'ahead', effect: 'sweep' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body, { ok: true, trackId: 'ahead', side: 'entry', effect: 'sweep', operatorAsk: { entry: 'sweep', entryAfter: 'next' } });
+  assert.deepEqual(item.track.operatorAsk, { entry: 'sweep', entryAfter: 'next' });
+  assert.equal((await ask({ expectId: 'ahead', effect: 'loop' })).status, 409, 'its exit is judged on its own tempo: none here');
+
+  const seam = await seamNow();
+  assert.equal(seam.asksAhead, true, 'the read says the station takes asks ahead');
+  assert.deepEqual(seam.upcoming.map(u => u.takesAsk), [undefined, true], 'and which rows an ask can land on');
+  assert.deepEqual(seam.upcoming[1].askedBy, { entry: 'operator' });
+
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.sweep, true, 'the drain arms it against the row it follows');
+});
+
+test('an ask ahead is judged against the row it follows, not the track on air', async () => {
+  const locked = { bpm: 120, musicalKey: '8A' };
+  // The pair (next, ahead) is locked; the track on air is not.
+  stagePair(locked, { first: locked });
+  assert.equal((await ask({ expectId: 'ahead', effect: 'sweep' })).body.reason, 'pair-fit');
+  assert.equal((await ask({ expectId: 'ahead', effect: 'blend' })).status, 200);
+
+  // The handed-over predecessor's armed exit is what the entry yields to.
+  stagePair({}, { first: { loop: true } });
+  assert.equal((await ask({ expectId: 'ahead', effect: 'sweep' })).body.reason, 'yields-to-exit');
+  stagePair({}, { first: { showFade: true } });
+  assert.equal((await ask({ expectId: 'ahead', effect: 'chop' })).body.reason, 'show-boundary');
+});
+
+test('behind an undrained row, the press reads the exit the operator asked of it', async () => {
+  stage({ bpm: 120 });
+  const second = { aiPicked: true, track: { id: 'ahead', title: 'Ahead', artist: 'C', duration: 200 } as Track };
+  q.upcoming.push(second);
+  assert.equal((await ask({ expectId: 'next', effect: 'loop' })).status, 200);
+  const res = await ask({ expectId: 'ahead', effect: 'sweep' });
+  assert.equal(res.body.reason, 'yields-to-exit', 'the loop asked on the row ahead owns that seam');
+  assert.equal(q.upcoming[0].track.loop, undefined, 'read off the ask: the DJ\'s flags are untouched');
+
+  const dj = stage({ loop: true, bpm: 120 });
+  q.upcoming.push(second);
+  dj.track.operatorAsk = { exit: 'normal' };
+  assert.equal((await ask({ expectId: 'ahead', effect: 'sweep' })).status, 200, 'a plain exit asked over the DJ\'s loop frees the seam');
+});
+
+test('a track queued twice is named by its open copy', async () => {
+  const held = stage();
+  held.sent = true;
+  const copy = { aiPicked: true, track: { id: 'next', title: 'Next', artist: 'B', duration: 240 } as Track };
+  q.upcoming.push(copy);
+  const res = await ask({ expectId: 'next', effect: 'sweep' });
+  assert.equal(res.status, 200);
+  assert.equal(held.track.operatorAsk, undefined);
+  assert.deepEqual(copy.track.operatorAsk, { entry: 'sweep', entryAfter: 'next' });
+
+  assert.deepEqual(policy.askTarget([{ id: 'a', handedOver: true }, { id: 'b', handedOver: false }], 'b'), { index: 1 });
+  assert.equal(policy.askTarget([{ id: 'a', handedOver: true }], 'a').reason, 'handed-over');
+  assert.equal(policy.askTarget([{ id: 'a', handedOver: false }], 'z').reason, 'track-changed');
+});
+
+test('a row a queue edit took back is unsent and still handed over', async () => {
+  const { held } = stagePair();
+  held.sent = false; // takeBackForResend: the drain will send it again
+  assert.equal((await ask({ expectId: 'next', effect: 'sweep' })).body.reason, 'handed-over');
+  assert.deepEqual((await seamNow()).upcoming.map(u => u.takesAsk), [undefined, true], 'so the read marks it by the drain, not by `sent`');
+});
+
+// --- a queue edit after the press ------------------------------------------------
+
+test('an entry ask lapses when another track is put ahead; an exit ask rides the track', async () => {
+  const { held, item } = stagePair({ bpm: 120 });
+  await ask({ expectId: 'ahead', effect: 'chop' });
+  await ask({ expectId: 'ahead', effect: 'loop' });
+  assert.deepEqual(item.track.operatorAsk, { entry: 'chop', entryAfter: 'next', exit: 'loop' });
+
+  // A move or a play-next puts another row between them.
+  const moved = { track: { id: 'moved', title: 'Moved', artist: 'D', duration: 200 } as Track };
+  q.upcoming = [held, moved, item];
+  let seam = await seamNow();
+  assert.deepEqual(seam.upcoming[2].operatorAsk, { exit: 'loop' }, 'the read stops showing the entry ask');
+  assert.deepEqual(seam.upcoming[2].askedBy, { exit: 'operator' });
+
+  // The order comes back before the drain: so does the ask.
+  q.upcoming = [held, item];
+  seam = await seamNow();
+  assert.equal(seam.upcoming[1].operatorAsk?.entry, 'chop');
+
+  // The drain reaches it behind the other track: the entry is the DJ's.
+  q.upcoming = [held, moved, item];
+  item.track.sweep = true;
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.chop, undefined, 'the operator\'s chop airs on no pair it was not pressed for');
+  assert.equal(item.track.sweep, true, 'the DJ\'s entry stands');
+  assert.equal(item.track.loop, true, 'the exit ask is the track\'s own ending');
+  assert.deepEqual(item.track.operatorAsk, { exit: 'loop' });
+  assert.equal(item.track.mixDrops, undefined, 'a lapse is not a strip');
+});
+
+test('removing the row ahead lapses the entry ask too', async () => {
+  const { item } = stagePair();
+  await ask({ expectId: 'ahead', effect: 'dissolve' });
+  q.upcoming = [item]; // the handed-over row was removed: it now follows the track on air
+  const seam = await seamNow();
+  assert.equal(seam.upcoming[0].operatorAsk, undefined);
+  assert.equal(seam.upcoming[0].takesAsk, true, 'and a new press can land');
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.dissolve, undefined);
+  assert.equal(item.track.operatorAsk, undefined);
+  assert.equal(item.track.djGestures, undefined, 'nothing was overlaid');
+});
+
+test('a press after a move replaces the lapsed entry ask, for the new pair', async () => {
+  const { held, item } = stagePair();
+  await ask({ expectId: 'ahead', effect: 'chop' });
+  q.upcoming = [item, held];
+  const exit = await ask({ expectId: 'ahead', effect: 'washout' });
+  assert.deepEqual(exit.body.operatorAsk, { exit: 'washout' }, 'the lapsed entry goes with the next press');
+  const entry = await ask({ expectId: 'ahead', effect: 'sweep' });
+  assert.deepEqual(entry.body.operatorAsk, { exit: 'washout', entry: 'sweep', entryAfter: 'on-air' });
+});
+
+test('a drained row resent behind another track loses the operator\'s entry gesture', async () => {
+  const { held, item } = stagePair();
+  item.track.sweep = true;
+  await ask({ expectId: 'ahead', effect: 'chop' });
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.chop, true);
+  // A queue edit takes the row back and moves it; the drain runs it again.
+  const moved = { track: { id: 'moved', title: 'Moved', artist: 'D', duration: 200 } as Track };
+  q.upcoming = [held, moved, item];
+  queue.applyMixTransition(item as never);
+  assert.equal(item.track.chop, undefined, 'the pair it was pressed for is gone');
+  assert.equal(item.track.sweep, undefined, 'a plain crossfade: the DJ\'s entry went at the overlay');
+  assert.equal(item.track.operatorAsk, undefined);
+
+  // Resent in the same place, it keeps it.
+  const same = stagePair();
+  await ask({ expectId: 'ahead', effect: 'chop' });
+  queue.applyMixTransition(same.item as never);
+  queue.applyMixTransition(same.item as never);
+  assert.equal(same.item.track.chop, true);
+});
+
+test('an ask stored before entryAfter never lapses, as before', () => {
+  assert.deepEqual(policy.standingAsk({ entry: 'sweep' }, 'anything'), { entry: 'sweep' });
+  assert.equal(policy.standingAsk({ entry: 'sweep', entryAfter: 'a' }, 'b'), undefined);
+  assert.deepEqual(policy.standingAsk({ entry: 'sweep', entryAfter: 'a', exit: 'loop', by: 'Desk' }, 'b'), { exit: 'loop', by: 'Desk' });
+  assert.deepEqual(policy.standingAsk({ entry: 'normal', entryAfter: null }, null), { entry: 'normal', entryAfter: null });
 });
 
 // --- the drain -------------------------------------------------------------------
@@ -340,4 +516,10 @@ test('a press writes its booth line; a refusal writes none', async () => {
   assert.equal(turns.at(-1).meta.effect, 'dissolve');
   await ask({ expectId: 'gone', effect: 'sweep' });
   assert.equal(count(), before + 1);
+
+  stagePair();
+  await ask({ expectId: 'ahead', effect: 'sweep' });
+  assert.equal(lines().at(-1).text, 'Sweep into "Ahead" by C, asked by the operator', 'an ask ahead never says "the next track"');
+  await ask({ expectId: 'ahead', effect: null });
+  assert.equal(lines().at(-1).text, 'Transition into "Ahead" by C left to the DJ');
 });

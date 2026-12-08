@@ -48,8 +48,10 @@
 //     block it refused whole, writes nothing.
 //   * A transition ask (POST /dj/seam/ask, #2511): the effect asked for and
 //     the track it rides, which the public /state queue already lists, or
-//     that the ask was cleared. Written once the ask is set on the track; the
-//     drain may still take the gesture back, which the seam record says.
+//     that the ask was cleared. An ask ahead of the next track names its seam
+//     by the track it rides ("into" or "out of" it), never as "the next
+//     track". Written once the ask is set on the track; the drain may still
+//     take the gesture back, which the seam record says.
 //   * No station-mode switch. When and why the mode changed is operator
 //     activity, kept on the admin GET /dj/mode alone (broadcast.md, the
 //     station mode); a public line would publish its change record.
@@ -119,7 +121,9 @@ export type OperatorPress =
   | { action: 'clear'; removed: number }
   | { action: 'fade'; track?: TrackName | null }
   | { action: 'queue'; track?: TrackName | null; block?: { label: string; size: number } | null }
-  | { action: 'transition'; effect: TransitionAskWord | null; side: 'entry' | 'exit'; track?: TrackName | null };
+  // `ahead`: the ask is on a track behind the next one, so the line does not
+  // call its target "the next track".
+  | { action: 'transition'; effect: TransitionAskWord | null; side: 'entry' | 'exit'; track?: TrackName | null; ahead?: boolean };
 
 /** The effects an operator can ask for, in a listener's words. */
 type TransitionAskWord = 'sweep' | 'washout' | 'blend' | 'dissolve' | 'chop' | 'loop' | 'normal';
@@ -154,6 +158,11 @@ export function operatorLineText(press: OperatorPress): string {
     case 'fade': return withTrack('Faded out by the operator', press.track);
     case 'transition': {
       const into = press.side === 'entry' ? 'into' : 'out of';
+      const ahead = press.ahead ? quoted(press.track) : '';
+      if (ahead) {
+        if (press.effect == null) return `Transition ${into} ${ahead} left to the DJ`;
+        return `${TRANSITION_WORDS[press.effect] ?? 'Transition'} ${into} ${ahead}, asked by the operator`;
+      }
       if (press.effect == null) return withTrack(`Transition ${into} the next track left to the DJ`, press.track);
       return withTrack(`${TRANSITION_WORDS[press.effect] ?? 'Transition'} ${into} the next track, asked by the operator`, press.track);
     }

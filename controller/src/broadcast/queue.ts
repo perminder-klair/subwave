@@ -1591,6 +1591,20 @@ class Queue {
     }
   }
 
+  // The track a row follows at its seam: the row queued ahead of it, else the
+  // track on air. One read, for the drain and the operator's ask.
+  private seamPrevOf(item: QueueItem): Track | null {
+    const idx = this.upcoming.indexOf(item);
+    return (idx > 0 ? this.upcoming[idx - 1]?.track : null) || this.current?.track || null;
+  }
+
+  // Has the drain reached this row? Its ask is then the ledger's, and an
+  // operator ask on it is `handed-over`. djGestures outlives a restart, which
+  // empties _mixApplied.
+  private askHandedOver(item: QueueItem): boolean {
+    return item.sent === true || this._mixApplied.has(item) || item.track?.djGestures != null;
+  }
+
   applyMixTransition(item: QueueItem) {
     const persona: Persona | null = settings.getEffectivePersona();
     if (!item?.track) return;
@@ -1612,7 +1626,12 @@ class Queue {
     // beside the track: every strip ahead of the anti-streak ledger takes them
     // too (`stripDj`), so the ledger counts the model's choice exactly as it
     // would without an ask. Null without one.
-    const djFlags = seamAsk.overlayOperatorAsk(item.track);
+    // An entry ask pressed behind another track than the one this row follows
+    // now has lapsed, and comes off here (the policy's entryAfter rule).
+    const askPrevId = this.seamPrevOf(item)?.id ?? null;
+    const lapsedAsk = seamAsk.lapsedEntry(item.track.operatorAsk, askPrevId);
+    const djFlags = seamAsk.overlayOperatorAsk(item.track, askPrevId);
+    if (lapsedAsk) this.log('mix', `operator ${lapsedAsk} ask lapsed (a queue edit put another track ahead of "${item.track.title}" since the press)`);
     const stripDj = (kind: TransitionEffect) => { if (djFlags) delete djFlags[kind]; };
     // Persona flipped out of DJ mode between the pick and the drain: the
     // effects gate below never runs, so make sure no flag survives to annotate.
@@ -1642,7 +1661,7 @@ class Queue {
     }
 
     const idx = this.upcoming.indexOf(item);
-    const prevTrack = (idx > 0 ? this.upcoming[idx - 1]?.track : null) || this.current?.track || null;
+    const prevTrack = this.seamPrevOf(item);
     // Stable within this synchronous drain action. Do not re-read queue state
     // after an await merely to decorate an exit-effect diagnostic.
     const successorTrack = idx >= 0 ? this.upcoming[idx + 1]?.track ?? null : null;
@@ -6775,22 +6794,31 @@ class Queue {
       markers: readSeamMarkers(),
       fadeOutSec: fadePolicy.fadeSecFor(s?.crossfadeDuration),
       fade: this.fadeOnAir(nowMs),
+      takesAsk: this.upcoming.map(i => !this.askHandedOver(i)),
     });
   }
 
   // ── The operator's transition ask (#2511; rules in seam-ask-policy.ts) ──
 
-  // Set or clear the operator's ask on one side of the next track. Synchronous
-  // from the read to the write, so no drain can reach the track in between:
-  // the drain marks a track in _mixApplied before it reads a flag.
+  // Set or clear the operator's ask on one side of an upcoming track the drain
+  // has not reached (asks ahead: usually the row behind the pair the mixer
+  // already holds). Synchronous from the read to the write, so no drain can
+  // reach the track in between: the drain marks a track in _mixApplied before
+  // it reads a flag.
   askSeam(
     expectId: string,
     effect: seamAsk.SeamAskEffect | null,
     side: 'entry' | 'exit' | undefined,
     by: string | null,
-  ): { ok: true; item: QueueItem; side: 'entry' | 'exit' } | { ok: false; reason: SeamAskRefusal } {
-    const item = this.upcoming[0] ?? null;
-    const prev = this.current?.track ?? null;
+  ): { ok: true; item: QueueItem; side: 'entry' | 'exit'; ahead: boolean } | { ok: false; reason: SeamAskRefusal } {
+    const target = seamAsk.askTarget(
+      this.upcoming.map(i => ({ id: i.track?.id ?? null, handedOver: this.askHandedOver(i) })),
+      expectId,
+    );
+    // Refused: the first row of that id, so the policy says which refusal.
+    const item = (target.index >= 0 ? this.upcoming[target.index] : this.upcoming.find(i => i.track?.id === expectId)) ?? null;
+    const prevTrack = item ? this.seamPrevOf(item) : null;
+    const prev = prevTrack ? seamAsk.exitAsAsked(prevTrack) : null;
     const resolvedSide = seamAsk.askSide(effect, side);
     const gesture = effect && effect !== 'normal' ? effect : null;
     const reason = seamAsk.seamAskRefusal({
@@ -6799,24 +6827,25 @@ class Queue {
       next: item ? {
         id: item.track?.id ?? null,
         sent: item.sent === true,
-        // djGestures outlives a restart, which empties _mixApplied.
-        drained: this._mixApplied.has(item) || item.track.djGestures != null,
+        drained: this.askHandedOver(item),
         stemSeam: item.stemSeam === true,
       } : null,
       prev,
       djMode: settings.getEffectivePersona()?.djMode === true,
       enabled: gesture ? settings.effectEnabled(gesture) : true,
-      fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prev), this.mixAnalysisFor(item.track)),
+      fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prevTrack), this.mixAnalysisFor(item.track)),
       bpm: item ? this.mixAnalysisFor(item.track).bpm : null,
     });
     if (reason) return { ok: false, reason };
-    const ask = seamAsk.nextOperatorAsk(item!.track.operatorAsk, resolvedSide, effect, by);
+    // A lapsed entry ask (the row moved since) goes with this press.
+    const prevId = prevTrack?.id ?? null;
+    const ask = seamAsk.nextOperatorAsk(seamAsk.standingAsk(item!.track.operatorAsk, prevId), resolvedSide, effect, by, prevId);
     if (ask) item!.track.operatorAsk = ask;
     else delete item!.track.operatorAsk;
     this.persist();
     const what = effect == null ? 'cleared (back to the DJ\'s)' : effect;
     this.log('mix', `operator ${resolvedSide} ask ${what} → "${item!.track.title}"`, { by, side: resolvedSide, effect });
-    return { ok: true, item: item!, side: resolvedSide };
+    return { ok: true, item: item!, side: resolvedSide, ahead: target.index > 0 };
   }
 
   // ── Fade out now (S7; rules in fade-policy.ts, the ramp in radio.liq) ──
