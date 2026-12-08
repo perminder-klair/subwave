@@ -91,12 +91,26 @@ export async function getPath(name: string) {
 // `crossSec`. subwave_kind is what radio.liq's on_meta branches on to keep the bed
 // out of now-playing.json and to write bed-playing.json. No title/artist on
 // purpose: metadata would leak the bed into the UI and the ICY title.
-export function bedUri(path: string, { bedSec, crossSec }: { bedSec: number; crossSec: number }): string {
+//
+// The subwave_bed_* fields restate the same lengths for radio.liq to copy into
+// bed-playing.json, so the admin seam read can say how long the bed is on air
+// (#2517): `bedSec` from the marker's start, its first `entrySec` under the
+// outgoing track's exit and its last `crossSec` under the incoming song. They
+// are our own names rather than a read of liq_cue_out, which the mixer consumes.
+export function bedUri(
+  path: string,
+  { bedSec, crossSec, entrySec }: { bedSec: number; crossSec: number; entrySec?: number },
+): string {
   const fields = [
     'subwave_kind="bed"',
     `liq_cue_out="${escAnnotate(bedSec.toFixed(2))}"`,
     `liq_cross_duration="${escAnnotate(crossSec.toFixed(2))}"`,
+    `subwave_bed_sec="${escAnnotate(bedSec.toFixed(2))}"`,
+    `subwave_bed_cross_sec="${escAnnotate(crossSec.toFixed(2))}"`,
   ];
+  if (entrySec != null && Number.isFinite(entrySec)) {
+    fields.push(`subwave_bed_entry_sec="${escAnnotate(Math.max(0, entrySec).toFixed(2))}"`);
+  }
   return `annotate:${fields.join(',')}:${path}`;
 }
 

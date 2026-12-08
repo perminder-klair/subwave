@@ -2,6 +2,12 @@
 // sfx_queue. Files at <stateDir>/sfx/<name>.mp3, sidecar at <stateDir>/sfx.json
 // (name → { name, description, prompt, durationSec, file, builtin, createdAt }).
 // No .m3u unlike jingles: effects play on demand via sfx.txt, never rotate.
+//
+// durationSec is always a measurement of the file, never the length asked of
+// the generator or declared in DEFAULT_SFX (#2517): a console draws a pressed
+// effect as a block that long. Every writer measures (measureSec), and list()
+// measures a row that has none once per file. An unmeasurable effect has no
+// length: the key is absent, never 0 and never a guess.
 
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
@@ -9,6 +15,7 @@ import { SFX_MAX_SEC } from '../schemas/imaging.js';
 import { generateSfx, isConfigured } from '../audio/sfx-gen.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
+import { measuredClipDurationMs } from './queue/voice-io.js';
 import { slugify } from '../util/slug.js';
 
 // Hard ceiling on any effect, generated or uploaded: Liquidsoap mixes these at
@@ -79,17 +86,52 @@ async function statOrNull(p: string) {
   try { return await stat(p); } catch { return null; }
 }
 
+// A file's length in seconds, to the tenth: its own header first (RIFF, or a
+// whole MP3 frame walk), then ffprobe for any other container. null when
+// neither can read it.
+export async function measureSec(path: string): Promise<number | null> {
+  const ms = measuredClipDurationMs(path);
+  if (ms && ms > 0) return Math.round(ms / 100) / 10;
+  return probeDurationSec(path);
+}
+
+// A stored length, or nothing: a non-positive or non-numeric value is unknown.
+function knownSec(v: unknown): number | null {
+  const n = Number(v);
+  return v != null && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// list()'s measurement of a row with no stored length, once per file: keyed by
+// path, and remeasured only when the file's size or mtime moves. A file that
+// cannot be measured is remembered as unmeasured too, so the read path never
+// spawns ffprobe twice for it.
+const measuredOnRead = new Map<string, { size: number; mtimeMs: number; sec: number | null }>();
+
+async function lengthFor(info: { durationSec?: unknown }, path: string, s: { size: number; mtimeMs: number }): Promise<number | null> {
+  const stored = knownSec(info.durationSec);
+  if (stored != null) return stored;
+  const hit = measuredOnRead.get(path);
+  if (hit && hit.size === s.size && hit.mtimeMs === s.mtimeMs) return hit.sec;
+  const sec = await measureSec(path);
+  measuredOnRead.set(path, { size: s.size, mtimeMs: s.mtimeMs, sec });
+  return sec;
+}
+
+// The meta row's durationSec field: present only when measured.
+const withLength = (sec: number | null) => (sec != null ? { durationSec: sec } : {});
+
 export async function list() {
   const meta = await loadMeta();
   const out: any[] = [];
   for (const [name, info] of Object.entries(meta.items) as [string, any][]) {
-    const s = await statOrNull(`${DIR}/${info.file}`);
+    const path = `${DIR}/${info.file}`;
+    const s = await statOrNull(path);
     if (!s) continue;
     out.push({
       name,
       description: info.description || '',
       prompt: info.prompt || '',
-      durationSec: info.durationSec || null,
+      ...withLength(await lengthFor(info, path, s)),
       builtin: !!info.builtin,
       source: info.source || (info.builtin ? 'builtin' : 'generated'),
       createdAt: info.createdAt,
@@ -134,14 +176,15 @@ export async function create({ name, description, prompt, durationSec, builtin =
 
   const file = `${slug}.mp3`;
   await generateSfx(prompt, { durationSec: requestedSec ?? undefined, outPath: `${DIR}/${file}` });
-  // ElevenLabs picks its own length when none was requested; record the real one.
-  const measured = await probeDurationSec(`${DIR}/${file}`);
+  // ElevenLabs picks its own length when none was requested, and need not hit
+  // the one asked for: record the real one, or none.
+  const measured = await measureSec(`${DIR}/${file}`);
 
   meta.items[slug] = {
     name: slug,
     description: (description || '').trim(),
     prompt: prompt.trim(),
-    durationSec: measured ?? requestedSec,
+    ...withLength(measured),
     file,
     builtin,
     createdAt: new Date().toISOString(),
@@ -178,7 +221,7 @@ export async function importAudio(
   }
 
   // Length gate. Unknown duration (no ffprobe) is accepted rather than blocking.
-  const measured = await probeDurationSec(`${DIR}/${file}`);
+  const measured = await measureSec(`${DIR}/${file}`);
   if (measured && measured > MAX_DURATION_SEC) {
     await unlink(`${DIR}/${file}`).catch(() => {});
     throw new Error(`"${originalName || slug}" is ${measured}s long — sound effects are capped at ${MAX_DURATION_SEC}s`);
@@ -188,7 +231,7 @@ export async function importAudio(
     name: slug,
     description: (description || '').trim(),
     prompt: '',
-    durationSec: measured,
+    ...withLength(measured),
     file,
     builtin: false,
     source: 'upload',
@@ -230,7 +273,9 @@ async function installDefault(def, meta) {
     name: def.name,
     description: (def.description || '').trim(),
     prompt: (def.prompt || '').trim(),
-    durationSec: Number(def.durationSec) || null,
+    // The file's own length: the bundled copy or the generator's answer,
+    // never the definition's requested durationSec.
+    ...withLength(await measureSec(`${DIR}/${file}`)),
     file,
     builtin: true,
     createdAt: new Date().toISOString(),
@@ -288,12 +333,11 @@ export async function restoreMeta(raw: unknown): Promise<{ kept: number; dropped
       dropped.push(name);
       continue;
     }
-    const duration = Number(info.durationSec);
     next[name] = {
       name,
       description: typeof info.description === 'string' ? info.description : '',
       prompt: typeof info.prompt === 'string' ? info.prompt : '',
-      durationSec: Number.isFinite(duration) && duration > 0 ? duration : null,
+      ...withLength(knownSec(info.durationSec)),
       file: info.file,
       builtin: info.builtin === true,
       ...(typeof info.source === 'string' ? { source: info.source } : {}),

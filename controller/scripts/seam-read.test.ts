@@ -10,15 +10,18 @@
 //    A client never restates precedence, so the read must never either.
 //  - An unsent item's flags are proposals, so `armed` is null until it drains.
 //  - Unstamped values are ABSENT, never zero, and the marker stamps are the
-//    mixer's (unix seconds → epoch ms).
+//    mixer's (unix seconds → epoch ms). A marker's length (a jingle's, a
+//    spoken clip's, a bed's cut, a pause-and-talk silence's) is measured or
+//    the controller's own, and absent when unknown, never a guess (#2517).
 //  - The response validates against seamReadSchema, the one definition.
 //
 // Run: `npm test -- seam-read`.
 import assert from 'node:assert/strict';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test, { after } from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
@@ -32,7 +35,9 @@ const settings = await import('../src/settings.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { buildSeamRead, readSeamMarkers } = await import('../src/broadcast/seam-read.js');
-const { SEAM_EFFECTS, seamReadSchema, MIX_DROP_REASON_LABELS } = await import('../src/schemas/transitions.js');
+const { SEAM_EFFECTS, seamReadSchema, seamMarkersSchema, MIX_DROP_REASON_LABELS } = await import('../src/schemas/transitions.js');
+const { bedUri } = await import('../src/broadcast/beds.js');
+const RADIO_LIQ = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'liquidsoap', 'radio.liq');
 const { TRANSITION_EFFECTS } = await import('../src/settings/vocab.js');
 const { config } = await import('../src/config.js');
 
@@ -177,26 +182,95 @@ test('markers: the mixer\'s unix seconds become epoch ms, and a bad file is abse
   writeFileSync(config.liquidsoap.pauseTalkPlayingFile, '{not json');
   const m = readSeamMarkers();
   assert.deepEqual(m.jingle, { startedAt: 1_800_000_000_500, filename: 'id.wav', durationSec: undefined, queuedSec: undefined, placement: 'between' });
-  assert.deepEqual(m.bed, { startedAt: 1_800_000_010_000, filename: 'b.wav' });
+  // A mixer that does not copy the bed's lengths leaves them absent.
+  assert.deepEqual(m.bed, { startedAt: 1_800_000_010_000, filename: 'b.wav', durationSec: undefined, crossSec: undefined, entrySec: undefined });
   // A clip that can't be read carries no length, never a guess.
   assert.deepEqual(m.voice, { startedAt: 1_800_000_020_250, voiceId: 'abc', channel: 'intro', filename: 'v.wav', durationSec: undefined });
   assert.equal(m.pauseTalk, undefined);
 });
 
-test('markers: a spoken clip carries its measured length', () => {
-  // 2.5 s of 8 kHz 16-bit mono: byteRate 16000, 40000 data bytes.
+// `sec` of 8 kHz 16-bit mono silence: byteRate 16000.
+function silentWav(path: string, sec: number) {
+  const bytes = Math.round(sec * 16_000);
   const head = Buffer.alloc(44);
-  head.write('RIFF', 0, 'ascii'); head.writeUInt32LE(36 + 40_000, 4); head.write('WAVE', 8, 'ascii');
+  head.write('RIFF', 0, 'ascii'); head.writeUInt32LE(36 + bytes, 4); head.write('WAVE', 8, 'ascii');
   head.write('fmt ', 12, 'ascii'); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
   head.writeUInt32LE(8000, 24); head.writeUInt32LE(16_000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
-  head.write('data', 36, 'ascii'); head.writeUInt32LE(40_000, 40);
+  head.write('data', 36, 'ascii'); head.writeUInt32LE(bytes, 40);
+  writeFileSync(path, Buffer.concat([head, Buffer.alloc(bytes)]));
+}
+
+test('markers: a spoken clip carries its measured length', () => {
   const wav = join(root, 'link.wav');
-  writeFileSync(wav, Buffer.concat([head, Buffer.alloc(40_000)]));
+  silentWav(wav, 2.5);
   writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: 'def', channel: 'say', filename: wav, startedAt: 1_800_000_030 }));
   assert.deepEqual(readSeamMarkers().voice, { startedAt: 1_800_000_030_000, voiceId: 'def', channel: 'say', filename: 'link.wav', durationSec: 2.5 });
   // Measured once per clip: the poll does not open it again.
   unlinkSync(wav);
   assert.equal(readSeamMarkers().voice?.durationSec, 2.5);
+});
+
+test('markers: a bed carries the length the controller cut it to, and its two fades', () => {
+  writeFileSync(config.liquidsoap.bedPlayingFile, JSON.stringify({
+    filename: '/beds/b.mp3', startedAt: 1_800_000_040, durationSec: 31.5, crossSec: 6, entrySec: 8,
+  }));
+  assert.deepEqual(readSeamMarkers().bed, { startedAt: 1_800_000_040_000, filename: 'b.mp3', durationSec: 31.5, crossSec: 6, entrySec: 8 });
+  // A fade of 0 is real (no crossfade); the length never is.
+  writeFileSync(config.liquidsoap.bedPlayingFile, JSON.stringify({
+    filename: '/beds/b.mp3', startedAt: 1_800_000_040, durationSec: 20, crossSec: 0, entrySec: 0,
+  }));
+  assert.deepEqual(readSeamMarkers().bed, { startedAt: 1_800_000_040_000, filename: 'b.mp3', durationSec: 20, crossSec: 0, entrySec: 0 });
+  // A bed an older controller pushed: the mixer writes 0 for the length and
+  // -1 for each fade, and the read says it does not know.
+  writeFileSync(config.liquidsoap.bedPlayingFile, JSON.stringify({
+    filename: '/beds/b.mp3', startedAt: 1_800_000_040, durationSec: 0, crossSec: -1, entrySec: -1,
+  }));
+  const bed = readSeamMarkers().bed;
+  assert.equal(bed?.durationSec, undefined);
+  assert.equal(bed?.crossSec, undefined);
+  assert.equal(bed?.entrySec, undefined);
+  seamMarkersSchema.parse(readSeamMarkers());
+});
+
+test('a bed\'s annotation names its lengths, and radio.liq copies them into its marker', () => {
+  const uri = bedUri('/beds/b.mp3', { bedSec: 31.5, crossSec: 6, entrySec: 8 });
+  assert.match(uri, /subwave_bed_sec="31\.50"/);
+  assert.match(uri, /subwave_bed_cross_sec="6\.00"/);
+  assert.match(uri, /subwave_bed_entry_sec="8\.00"/);
+  // The mixer still cuts it on its own fields.
+  assert.match(uri, /liq_cue_out="31\.50"/);
+  assert.match(uri, /liq_cross_duration="6\.00"/);
+  assert.ok(!bedUri('/beds/b.mp3', { bedSec: 30, crossSec: 6 }).includes('subwave_bed_entry_sec'), 'an unknown entry is not annotated');
+
+  const liq = readFileSync(RADIO_LIQ, 'utf8');
+  const branch = liq.slice(liq.indexOf('elsif m["subwave_kind"] == "bed" then'), liq.indexOf('"#{state_dir}/bed-playing.json"'));
+  assert.ok(branch.length > 0, 'radio.liq has a bed branch that writes bed-playing.json');
+  assert.match(branch, /durationSec = float_of_string\(default=0\., m\["subwave_bed_sec"\]\)/);
+  assert.match(branch, /crossSec = float_of_string\(default=-1\., m\["subwave_bed_cross_sec"\]\)/);
+  assert.match(branch, /entrySec = float_of_string\(default=-1\., m\["subwave_bed_entry_sec"\]\)/);
+});
+
+test('markers: a pause-and-talk break carries its silence\'s measured length', () => {
+  const wav = join(root, 'pause.wav');
+  silentWav(wav, 14.2);
+  writeFileSync(config.liquidsoap.pauseTalkPlayingFile, JSON.stringify({ filename: wav, pauseId: 'p1', startedAt: 1_800_000_050 }));
+  assert.deepEqual(readSeamMarkers().pauseTalk, { startedAt: 1_800_000_050_000, pauseId: 'p1', filename: 'pause.wav', durationSec: 14.2 });
+  // Measured once per file: the poll does not open it again.
+  unlinkSync(wav);
+  assert.equal(readSeamMarkers().pauseTalk?.durationSec, 14.2);
+  // The voice clip's remembered length is its own, not the silence's.
+  const voice = join(root, 'line.wav');
+  silentWav(voice, 3);
+  writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: 'v9', channel: 'say', filename: voice, startedAt: 1_800_000_051 }));
+  const both = readSeamMarkers();
+  assert.equal(both.voice?.durationSec, 3);
+  assert.equal(both.pauseTalk?.durationSec, 14.2);
+  // A silence file that can't be read carries no length, never a guess or 0.
+  writeFileSync(config.liquidsoap.pauseTalkPlayingFile, JSON.stringify({ filename: join(root, 'gone.wav'), pauseId: 'p2', startedAt: 1_800_000_060 }));
+  const gone = readSeamMarkers().pauseTalk;
+  assert.equal(gone?.pauseId, 'p2');
+  assert.equal(gone?.durationSec, undefined);
+  seamMarkersSchema.parse(readSeamMarkers());
 });
 
 test('GET /dj/seam is admin only and answers the schema from the live queue', async () => {

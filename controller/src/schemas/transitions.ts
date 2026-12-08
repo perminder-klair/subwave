@@ -220,8 +220,17 @@ export const seamMarkersSchema = z.object({
     queuedSec: z.number().optional(),
     placement: z.enum(['between', 'over']),
   }).optional(),
-  /** bed-playing.json. */
-  bed: z.object({ startedAt: z.number(), filename: z.string().optional() }).optional(),
+  /** bed-playing.json. A bed is cut to a length, not played to its file's
+   *  end: it is on air from startedAt for durationSec, its first entrySec
+   *  under the outgoing track's exit and its last crossSec under the incoming
+   *  song. Each is absent when the mixer did not report it (an older mixer). */
+  bed: z.object({
+    startedAt: z.number(),
+    filename: z.string().optional(),
+    durationSec: z.number().optional(),
+    crossSec: z.number().optional(),
+    entrySec: z.number().optional(),
+  }).optional(),
   /** voice-playing.json: the latest spoken clip. */
   voice: z.object({
     startedAt: z.number(),
@@ -237,6 +246,10 @@ export const seamMarkersSchema = z.object({
     startedAt: z.number(),
     pauseId: z.string().optional(),
     filename: z.string().optional(),
+    /** The whole silence item's measured length, from startedAt: its head
+     *  under the outgoing track's exit, its tail under the incoming song.
+     *  Absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
 });
 
