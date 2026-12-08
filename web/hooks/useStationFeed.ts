@@ -75,6 +75,33 @@ export function feedState(st: StationState): StationState {
   return rest;
 }
 
+/** How far ahead of now a `heardAt` is believed: a jingle's length plus the
+ *  outgoing tail, with room to spare. The controller drops anything past 180 s. */
+export const HEARD_MAX_AHEAD_MS = 180_000;
+
+/** The on-air track's start on the live edge, from /state, as epoch ms, or NaN
+ *  when /state can't say (another track, no stamp, a server clock skewed into
+ *  the future). Prefers `heardAt`, when the track was first heard after a
+ *  between-tracks jingle (#2519): the stamp is taken as the outgoing track's
+ *  tail is fed, a tail and a jingle before the track is heard, so counting
+ *  from it runs elapsed time and progress ahead and flips the title early.
+ *  `heardAt` may sit in the future while the jingle plays; `startedAt` (capped
+ *  at the server's now) still carries the skew check. */
+export function serverTrackStartMs(
+  npTitle: string | null | undefined,
+  cur: { title?: string; startedAt?: string; heardAt?: string } | null | undefined,
+  nowMs: number,
+): number {
+  if (!npTitle || !cur || cur.title !== npTitle || !cur.startedAt) return NaN;
+  const started = Date.parse(cur.startedAt);
+  if (!Number.isFinite(started) || started > nowMs) return NaN;
+  if (cur.heardAt) {
+    const heard = Date.parse(cur.heardAt);
+    if (Number.isFinite(heard) && heard >= started && heard <= nowMs + HEARD_MAX_AHEAD_MS) return heard;
+  }
+  return started;
+}
+
 // 5s polling of /now-playing + /state + /session, paused while the tab is
 // hidden (with an immediate refetch on return).
 //
@@ -167,12 +194,8 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         // hidden at the transition would stamp Date.now() mid-track. Guarded to
         // the matching track and to plausible values; a server clock skewed into
         // the future falls back to first-seen.
-        const cur = (stRes as StationState & { current?: { title?: string; startedAt?: string } }).current;
-        let serverStart = NaN;
-        if (np?.title && cur && cur.title === np.title && cur.startedAt) {
-          const t = Date.parse(cur.startedAt);
-          if (Number.isFinite(t) && t <= Date.now()) serverStart = t;
-        }
+        const cur = (stRes as StationState & { current?: { title?: string; startedAt?: string; heardAt?: string } }).current;
+        const serverStart = serverTrackStartMs(np?.title, cur, Date.now());
         // Shift into listener-time: serverStart is the live edge, and the audio
         // reaches this listener leadMs later (issue #1114).
         const leadMs = leadMsRef.current;

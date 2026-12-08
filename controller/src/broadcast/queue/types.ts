@@ -251,6 +251,11 @@ export interface QueueItem {
   // on resume and persisted in queue.json so a controller restart mid-pause
   // keeps the pause origin.
   pausedAt?: string | null;
+  // Ms from `startedAt` to the track first being heard, when a between-tracks
+  // jingle aired ahead of it (#2519, queue/pure.ts heardDelayMs). Like the
+  // pause fields it only moves the live clock (effectiveStartedAtMs): the raw
+  // stamp stays for show-change detection, seam checks and history.
+  heardDelayMs?: number;
   source?: string;
   // Effective cue points stamped at drain time. The pair-drain deadline math
   // uses cueOutSec - cueInSec: both are absolute file offsets, while startedAt

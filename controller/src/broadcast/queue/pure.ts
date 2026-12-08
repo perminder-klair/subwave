@@ -767,14 +767,71 @@ export function pendingStemCueInSec(
   return Number.isFinite(cue) && cue > 0 ? cue : 0;
 }
 
+// When a track after a between-tracks jingle is first HEARD, as ms past its
+// start stamp (#2519). The mixer stamps the incoming track (now-playing.json,
+// and the watcher's `startedAt` a tick later) as the outgoing track's closing
+// seam is fed, but a jingle seam is a `sequence` with no overlap: the outgoing
+// track's buffered tail plays out alone, then the jingle, and only then the
+// track (skip-policy.ts records the order measured on Liquidsoap 2.4.6). So the
+// track is first heard at the jingle marker's own feed stamp, plus how long it
+// waited behind a jingle fed just before it (`queuedSec`; with several in a run
+// the last marker carries the whole wait), plus the outgoing track's tail (its
+// own `crossSec`, else the station crossfade), plus the jingle's length.
+//
+// Null, and so no shift, when the answer is unknown or implausible: an
+// over-music ID (no item on the music timeline), an unmeasured jingle (the
+// mixer's 0), a marker stamped more than HEARD_MARKER_SKEW_MS from the track's
+// own stamp (a marker from another seam: the file is never deleted, and a
+// controller restart re-stamps the track on air), or a delay outside
+// (0, HEARD_DELAY_MAX_MS].
+export const HEARD_MARKER_SKEW_MS = 5_000;
+export const HEARD_DELAY_MAX_MS = 180_000;
+
+export interface JingleSeamMarker {
+  /** The marker's feed stamp, epoch ms. */
+  startedAtMs: number;
+  /** The clip's measured length; 0 or absent is the mixer's "unmeasured". */
+  durationSec?: number | null;
+  /** How long it waited behind a jingle fed just before it. */
+  queuedSec?: number | null;
+  placement?: 'between' | 'over';
+}
+
+export function heardDelayMs(
+  stampMs: number,
+  marker: JingleSeamMarker | null | undefined,
+  outgoingCrossSec: number | null | undefined,
+): number | null {
+  if (!marker || marker.placement === 'over') return null;
+  if (!Number.isFinite(stampMs) || !Number.isFinite(marker.startedAtMs) || marker.startedAtMs <= 0) return null;
+  if (Math.abs(marker.startedAtMs - stampMs) > HEARD_MARKER_SKEW_MS) return null;
+  const dur = Number(marker.durationSec);
+  if (!Number.isFinite(dur) || dur <= 0) return null;
+  if (outgoingCrossSec == null) return null;
+  const cross = Number(outgoingCrossSec);
+  if (!Number.isFinite(cross) || cross < 0) return null;
+  const queued = Number(marker.queuedSec);
+  const wait = Number.isFinite(queued) && queued > 0 ? queued : 0;
+  const delay = Math.round(marker.startedAtMs + (wait + cross + dur) * 1000 - stampMs);
+  return delay > 0 && delay <= HEARD_DELAY_MAX_MS ? delay : null;
+}
+
 // Effective start time of an on-air track after excluding idle-pause time
 // (#2403). `startedAt` itself stays the original air timestamp (needed by
 // show-change detection, seam checks, and history), while elapsed clocks and
 // remaining-time forecasts read this shifted anchor so a 13-hour overnight
 // pause does not show up as 796:18 elapsed on a 27-minute track.
+//
+// It also folds in `heardDelayMs` (#2519), the time between the stamp and the
+// track first being heard after a between-tracks jingle. That anchor can sit in
+// the future while the jingle plays, so it comes two ways: capped at now (the
+// default) for anything published, since clients read a future startedAt as
+// clock skew, and `uncapped` for the remaining-time clock, which must count
+// the whole wait or every forecast behind it reads early.
 export function effectiveStartedAtMs(
-  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt'> | null | undefined,
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
   nowMs = Date.now(),
+  opts: { uncapped?: boolean } = {},
 ): number | null {
   if (!item?.startedAt) return null;
   const startedMs = Date.parse(item.startedAt);
@@ -790,19 +847,40 @@ export function effectiveStartedAtMs(
     }
   }
   const totalPausedMs = completedMs + activeMs;
-  if (totalPausedMs <= 0) return startedMs;
+  const heardMs = heardDelayOf(item);
+  if (totalPausedMs <= 0 && heardMs <= 0) return startedMs;
   // Never shift past `nowMs`: clients treat a future startedAt as clock skew.
-  return Math.min(nowMs, startedMs + totalPausedMs);
+  const paused = totalPausedMs > 0 ? Math.min(nowMs, startedMs + totalPausedMs) : startedMs;
+  const anchor = paused + heardMs;
+  return opts.uncapped ? anchor : Math.min(nowMs, anchor);
+}
+
+// The stored heard delay, or 0 when absent or unusable.
+function heardDelayOf(item: Pick<QueueItem, 'heardDelayMs'>): number {
+  const d = item.heardDelayMs;
+  return typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : 0;
+}
+
+// When the on-air track was first heard, as an ISO clock anchor for GET /state
+// and the seam read: the uncapped anchor above, so it can sit a jingle's length
+// in the future. Absent unless a heard delay is stamped: a client then reads
+// `startedAt` as before.
+export function heardAtMs(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
+  nowMs = Date.now(),
+): number | null {
+  if (!item || heardDelayOf(item) <= 0) return null;
+  return effectiveStartedAtMs(item, nowMs, { uncapped: true });
 }
 
 // ISO projection of effectiveStartedAtMs for GET /state's `current.startedAt`.
-// Unpaused tracks return `item.startedAt` unchanged.
+// Unpaused tracks with no heard delay return `item.startedAt` unchanged.
 export function effectiveStartedAtIso(
-  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt'> | null | undefined,
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
   nowMs = Date.now(),
 ): string | undefined {
   if (!item?.startedAt) return item?.startedAt;
-  if (!(item.pausedMs && item.pausedMs > 0) && !item.pausedAt) return item.startedAt;
+  if (!(item.pausedMs && item.pausedMs > 0) && !item.pausedAt && heardDelayOf(item) <= 0) return item.startedAt;
   const ms = effectiveStartedAtMs(item, nowMs);
   return ms == null ? item.startedAt : new Date(ms).toISOString();
 }

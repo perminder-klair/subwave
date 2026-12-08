@@ -27,8 +27,12 @@ import { askedBySide, standingAsk } from './seam-ask-policy.js';
 export interface SeamReadInput {
   nowMs: number;
   current: QueueItem | null;
-  /** effectiveStartedAtMs(current): the on-air start past any idle pause. */
+  /** effectiveStartedAtMs(current): the on-air start past any idle pause,
+   *  and past a jingle ahead of it, capped at now. */
   currentStartedAtMs: number | null;
+  /** heardAtMs(current): when it was first heard after a between-tracks
+   *  jingle (#2519), uncapped; null when nothing delayed it. */
+  currentHeardAtMs?: number | null;
   /** The label recorded for the seam into `current` when it started, or
    *  undefined when the queue has none (a restart since it started). */
   currentSeamLabel: string | null | undefined;
@@ -108,6 +112,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
   return {
     asOf: nowMs,
     airsAtIs: 'fade-start',
+    airsAtFrom: 'heard',
     asksAhead: true,
     crossfadeSec: input.crossfadeSec ?? undefined,
     switchedOff: TRANSITION_EFFECTS.filter(k => !enabled.has(k)),
@@ -115,6 +120,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       ? {
           ...projectItem(current, input.currentDurationSec),
           startedAt: input.currentStartedAtMs ?? undefined,
+          ...(input.currentHeardAtMs != null ? { heardAt: Math.round(input.currentHeardAtMs) } : {}),
           seamIn: { label: input.currentSeamLabel ?? null, source: 'recorded' },
         }
       : null,

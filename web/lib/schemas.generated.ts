@@ -7223,6 +7223,13 @@ export const seamReadSchema = z.object({
    *  startedAt, with each seam's overlap already taken off. Absent on a
    *  station from before that, whose airsAt is the previous item's end. */
   airsAtIs: z.literal('fade-start').optional(),
+  /** What the on-air track's clock counts from (#2519): 'heard' is when the
+   *  track was first heard, so after a between-tracks jingle (stamped as the
+   *  outgoing track's tail was fed, heard a tail and a jingle later) every
+   *  airsAt already holds that wait, and current.heardAt says when. A console
+   *  that corrects for the jingle itself drops its correction on seeing this.
+   *  Absent on a station from before it, whose clock counts from the stamp. */
+  airsAtFrom: z.literal('heard').optional(),
   /** Asks ahead: POST /dj/seam/ask takes any upcoming track marked `takesAsk`,
    *  not only upcoming[0], so a console can aim at the first open seam when
    *  the next track is already handed over. Absent on a station from before
@@ -7234,8 +7241,13 @@ export const seamReadSchema = z.object({
   /** Gestures the operator switched off (transitions.effects). */
   switchedOff: z.array(seamEffectSchema),
   current: seamItemSchema.extend({
-    /** Air start, shifted past idle pauses as /state's is. */
+    /** Air start, shifted past idle pauses and a jingle ahead of it as
+     *  /state's is, never past asOf. */
     startedAt: z.number().optional(),
+    /** When the track was first heard after a between-tracks jingle (#2519),
+     *  the anchor the forecasts count from; can be past asOf while the jingle
+     *  plays. Absent when nothing delayed it. */
+    heardAt: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */
