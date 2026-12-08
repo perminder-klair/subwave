@@ -325,4 +325,31 @@ export interface PlacedDrop {
   durationSec: number;
   /** The operator token that placed it (S6), for the admin booth log. */
   by?: string;
+  /** A placed say, segment or skill (placed-line.ts): its words and how they
+   *  air. Absent on a voice drop. A press that wrote several lines (an
+   *  exchange) places one entry per line, all under the press's `id`. */
+  line?: PlacedLine;
+}
+
+/** The spoken half of a placed line, kept as the queue would have aired it. */
+export interface PlacedLine {
+  press: 'say' | 'segment' | 'skill';
+  kind: string;
+  text: string;
+  logText?: string | null;
+  persona: { id?: string; name?: string } | null;
+  meta: Record<string, unknown>;
+  gainDb: number;
+  legacy?: boolean;
+  /** A sound effect under this clip as it airs (a say's `sfx`). */
+  sfx?: string | null;
+  /** The part of the day the words were written in, or null when they make
+   *  no clock claim (operator words, the clock off). Drifted at air: dropped. */
+  daypart: string | null;
+  /** The DJ session the words were written in. Rolled at air: dropped
+   *  (placed-line.ts placedLineStale). Absent on a line placed before it. */
+  sessionId?: string | null;
+  /** The show and host epoch the words were written in, or null outside a
+   *  scheduled show. A host change at air: dropped. */
+  hostSpeech?: HostSpeechStamp | null;
 }

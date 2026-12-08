@@ -21,6 +21,7 @@ import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
 import { handoverOffsetMinutes } from './handover-policy.js';
 import { nextShowBoundaryMs } from './show-boundary.js';
 import { withoutStandIns } from './stand-in-policy.js';
+import { placementRefused } from './placed-line.js';
 
 // How long after the intro aired the generic hourly time-check stays
 // suppressed: the intro owns the top of the show's first hour (#310).
@@ -486,6 +487,10 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
         queue.log('error', `Programme feature capability "${kind}" failed (${(err as Error).message}) — airing straight talk instead`);
       }
     }
+    // A press placed before a queued track that its row refused as the
+    // capability placed it (placed-line.ts): the straight-talk floor would only
+    // be refused again, after a second model call.
+    if (placementRefused()) return null;
     const speechOwner = automaticHostSpeech
       ? session.captureAutomaticHostSpeech(speaker, now)
       : { persona: speaker, hostSpeech: null };
