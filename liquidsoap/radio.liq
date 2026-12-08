@@ -2815,10 +2815,18 @@ def on_meta(m) =
     pause_talk_on_air := false
     log("on_meta: bed started (#{filename})")
     bed_on_air := true
+    # The lengths the controller cut this bed to (beds.ts bedUri), copied so
+    # the admin seam read can say how long it is on air (#2517). An absent
+    # field (a bed pushed by an older controller) is written as 0. for the
+    # length and -1. for the two fades, whose 0. is real: the reader drops
+    # both as unknown.
     file.write(
       data=json.stringify(compact=true, {
         filename = filename,
-        startedAt = time()
+        startedAt = time(),
+        durationSec = float_of_string(default=0., m["subwave_bed_sec"]),
+        crossSec = float_of_string(default=-1., m["subwave_bed_cross_sec"]),
+        entrySec = float_of_string(default=-1., m["subwave_bed_entry_sec"])
       }),
       atomic=true,
       temp_dir=bed_tmp_dir,

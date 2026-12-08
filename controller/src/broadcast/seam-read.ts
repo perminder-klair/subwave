@@ -5,9 +5,11 @@
 // queue's memory: the items' own stamped flags, the label the queue already
 // keeps for the seam on air, the queue's own running-order clock, and the four
 // marker files the mixer writes (each a few dozen bytes). The voice marker's
-// clip is measured once per clip and remembered (clipSec): a cloud engine's mp3
-// is measured by reading the whole file, which a once-a-second poll must not
-// repeat. It never searches the library and never asks the mixer over telnet.
+// clip and the pause-and-talk silence are measured once per file and
+// remembered (clipSec): a cloud engine's mp3 is measured by reading the whole
+// file, which a once-a-second poll must not repeat. A bed's length is the one
+// the controller cut it to, which the mixer copies into its marker. It never
+// searches the library and never asks the mixer over telnet.
 //
 // Every label comes from the queue's own precedence (queue/pure.ts
 // nextTransitionLabel, and seamRecordAtPlay for the seam on air) and every drop
@@ -158,20 +160,35 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
-// A spoken clip's measured length in seconds. A rendered clip never changes,
-// and voice-playing.json keeps naming the last one after it ends, so the
-// answer for the latest path is remembered: one entry, replaced when the
-// marker names a new clip. An unreadable clip is remembered as unmeasured.
-let clipLen: { path: string; sec: number | undefined } | null = null;
+// A rendered clip's measured length in seconds, from its own header. A clip
+// (a spoken line, a pause-and-talk silence) never changes once written, and its
+// marker keeps naming the last one after it ends, so the answer for the latest
+// path of each kind is remembered: one entry per kind, replaced when its marker
+// names a new file. An unreadable clip is remembered as unmeasured.
+type ClipKind = 'voice' | 'pauseTalk';
+const clipLen = new Map<ClipKind, { path: string; sec: number | undefined }>();
 
-function clipSec(path: unknown): number | undefined {
+function clipSec(kind: ClipKind, path: unknown): number | undefined {
   if (typeof path !== 'string' || !path) return undefined;
-  if (clipLen?.path !== path) {
+  let hit = clipLen.get(kind);
+  if (hit?.path !== path) {
     const ms = measuredClipDurationMs(path);
-    clipLen = { path, sec: ms && ms > 0 ? tenth(ms / 1000) : undefined };
+    hit = { path, sec: ms && ms > 0 ? tenth(ms / 1000) : undefined };
+    clipLen.set(kind, hit);
   }
-  return clipLen.sec;
+  return hit.sec;
 }
+
+// The mixer writes an unannotated length as 0 and an unannotated fade as -1
+// (radio.liq's bed branch), so a length must be positive and a fade may be 0.
+const positive = (v: unknown): number | undefined => {
+  const n = num(v);
+  return n != null && n > 0 ? n : undefined;
+};
+const nonNegative = (v: unknown): number | undefined => {
+  const n = num(v);
+  return n != null && n >= 0 ? n : undefined;
+};
 
 // The latest start of each marker the mixer writes. A file that is absent,
 // unreadable or carries no usable stamp leaves its kind absent.
@@ -195,7 +212,18 @@ export function readSeamMarkers(): SeamMarkers {
 
   const b = readJson(config.liquidsoap.bedPlayingFile);
   const bAt = stampMs(b?.startedAt);
-  if (b && bAt) out.bed = { startedAt: bAt, filename: basename(b.filename) };
+  if (b && bAt) {
+    out.bed = {
+      startedAt: bAt,
+      filename: basename(b.filename),
+      // The length the controller cut it to (bedUri's subwave_bed_*), not
+      // the file's: on air from startedAt for durationSec. Absent from a
+      // mixer that does not copy them.
+      durationSec: positive(b.durationSec),
+      crossSec: nonNegative(b.crossSec),
+      entrySec: nonNegative(b.entrySec),
+    };
+  }
 
   try {
     const v = parseVoiceMarker(readFileSync(config.liquidsoap.voicePlayingFile, 'utf8'));
@@ -208,7 +236,7 @@ export function readSeamMarkers(): SeamMarkers {
         // Measured from the clip's own header (the path the mixer was handed
         // is one the controller wrote); absent when it can't be read, never
         // a guess: a consumer drawing the clip's length falls back itself.
-        durationSec: clipSec(v.filename),
+        durationSec: clipSec('voice', v.filename),
       };
     }
   } catch {
@@ -217,7 +245,16 @@ export function readSeamMarkers(): SeamMarkers {
 
   const p = readJson(config.liquidsoap.pauseTalkPlayingFile);
   const pAt = stampMs(p?.startedAt);
-  if (p && pAt) out.pauseTalk = { startedAt: pAt, pauseId: str(p.pauseId), filename: basename(p.filename) };
+  if (p && pAt) {
+    out.pauseTalk = {
+      startedAt: pAt,
+      pauseId: str(p.pauseId),
+      filename: basename(p.filename),
+      // The silence WAV the controller wrote (audio/wav-silence.ts), read
+      // from its header; it is kept an hour, past any seam it belongs to.
+      durationSec: clipSec('pauseTalk', p.filename),
+    };
+  }
 
   return out;
 }
