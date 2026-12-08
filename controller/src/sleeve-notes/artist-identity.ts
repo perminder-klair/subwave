@@ -39,8 +39,10 @@ export function libraryArtistIdentity(
           .get(artist.id, artist.id, artist.id)
       )
         continue;
+      // Using the MusicBrainz index here scans all unmatched recordings for each alias.
       db.prepare(
-        `UPDATE sleeve_recordings SET artist_id=?,updated_at=? WHERE artist_id=?
+        `UPDATE sleeve_recordings INDEXED BY idx_sleeve_recordings_artist
+        SET artist_id=?,updated_at=? WHERE artist_id=?
         AND musicbrainz_id IS NULL AND match_state='unmatched' AND (
           EXISTS(SELECT 1 FROM sleeve_genius_traversal WHERE recording_id=sleeve_recordings.id)
           OR EXISTS(SELECT 1 FROM sleeve_genius_library_seeds WHERE recording_id=sleeve_recordings.id)
