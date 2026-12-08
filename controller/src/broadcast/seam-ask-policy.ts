@@ -19,19 +19,32 @@
 //     over, so its exit can never change here.
 //   * Only before the drain reaches the track. Once applyMixTransition has run
 //     on it its stamp is being written, so the ask is refused (`handed-over`)
-//     rather than left for a drain that will never read it.
+//     rather than left for a drain that will never read it. One exception
+//     (`entryReopened`, #2518): a row a queue edit took back after its drain,
+//     unsent again, whose operator entry ask lapsed with the edit, takes a
+//     fresh ENTRY ask for its new pair. The next drain writes that side again
+//     from the ask (`track.askReopened`), since the once-per-track overlay
+//     below would never read it. Its exit stays `handed-over`: the first
+//     drain's exit strips stand.
 //   * An entry ask is for one seam: the pair it was pressed on. It keeps the
 //     id of the track it follows (`entryAfter`), and stands only while the
 //     track still follows that one (`standingAsk`). A queue edit that puts
 //     another track ahead of it (a move, a remove, a play-next) lapses the
-//     entry side: the seam read stops showing it, the drain does not overlay
-//     it, and a row taken back after its drain loses the operator's entry
-//     gesture when it is resent behind another track. The seam goes back to
-//     the DJ's (a plain crossfade on a resent row), never to an effect on a
-//     pair the operator did not press it for. An order that comes back before
-//     the drain brings the ask back. An exit ask is the track's own ending,
-//     so it rides the track wherever it moves. An ask stored before
-//     `entryAfter` existed has none and stands, as it did.
+//     entry side: the seam read lists it as lapsed (`operatorAskLapsed`)
+//     instead of standing, the drain does not overlay it, and a row taken back
+//     after its drain loses the operator's entry gesture when it is resent
+//     behind another track. Every such edit takes the sent rows behind its
+//     change back for the drain to resend, a remove included (#2518), so a
+//     row the mixer already held is re-judged too. The seam goes back to the
+//     DJ's (a plain crossfade on a resent row), never to an effect on a pair
+//     the operator did not press it for. An order that comes back before the
+//     drain brings the ask back. A lapse is not a strip: the drain records it
+//     on the track (`operatorAskLapsed`, drained) and never in `mixDrops`. An
+//     exit ask is the track's own ending, so it rides the track wherever it
+//     moves. An ask stored before `entryAfter` existed has none and stands,
+//     as it did. A row still in the mixer (a take-back the mixer refused)
+//     keeps the stamps it was sent with, so the seam read shows its stored
+//     ask beside them rather than a lapse its stamps contradict.
 //   * The DJ's flags are never touched at the press. The drain overlays the
 //     operator's side on them (`overlayOperatorAsk`) just after it records the
 //     DJ's ask, so the seam record keeps what the DJ asked for, the anti-streak
@@ -60,7 +73,7 @@
 //     gesture off. It needs no validation. The length cap's own echo-out is the
 //     station's, not an ask, so an exit `normal` on a capped track still airs it.
 
-import type { SeamAskedBy, SeamAskRefusal, SeamAskSide, SeamOperatorAsk } from '../schemas/transitions.js';
+import type { SeamAskedBy, SeamAskLapse, SeamAskRefusal, SeamAskSide, SeamOperatorAsk } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { ENTRY_EFFECTS } from './queue/pure.js';
 import type { DjGestures, Track } from './queue/types.js';
@@ -141,6 +154,29 @@ export function lapsedEntry(ask: SeamOperatorAsk | undefined, prevId: string | n
   return ask?.entry != null && standingAsk(ask, prevId)?.entry == null ? ask.entry : null;
 }
 
+/** The lapse a track following `prevId` shows on the seam read before its
+ *  drain, or null. Only for a row waiting for the drain: a sent row's stamps
+ *  are in the mixer, so its stored ask is what it airs (see the rules). */
+export function pendingLapse(ask: SeamOperatorAsk | undefined, prevId: string | null): SeamAskLapse | null {
+  const effect = lapsedEntry(ask, prevId);
+  return effect ? { side: 'entry', effect, reason: 'predecessor-changed', pressedAfter: ask?.entryAfter ?? null } : null;
+}
+
+/** May a fresh ENTRY ask land on this row, though the drain has reached it?
+ *  Only while a queue edit has it back (unsent) and its operator entry ask
+ *  lapsed with the edit, or a fresh one already reopened it (`reopened`,
+ *  track.askReopened). Its exit side stays handed over. */
+export function entryReopened(row: {
+  sent: boolean;
+  handedOver: boolean;
+  ask: SeamOperatorAsk | undefined;
+  prevId: string | null;
+  reopened: boolean;
+}): boolean {
+  if (row.sent || !row.handedOver) return false;
+  return row.reopened || lapsedEntry(row.ask, row.prevId) != null;
+}
+
 export interface SeamAskInput {
   expectId: string;
   effect: SeamAskEffect | null;
@@ -218,16 +254,30 @@ export function nextOperatorAsk(
  *  and is not overlaid, so the DJ's entry stands. On a later pass its gesture
  *  was already overlaid, so it comes off the track's flags: a plain crossfade,
  *  since the DJ's own entry went at the overlay. The drain logs it
- *  (lapsedEntry). Omitted, nothing lapses. */
+ *  (lapsedEntry) and keeps it for the seam read (`operatorAskLapsed`, never a
+ *  drop). Omitted, nothing lapses.
+ *
+ *  A row reopened for a fresh entry ask (`askReopened`, entryReopened) is the
+ *  one later pass that writes a side: its entry, from the ask as it stands. */
 export function overlayOperatorAsk(track: Track, prevId?: string | null): DjGestures | null {
   const lapsed = prevId === undefined ? null : lapsedEntry(track.operatorAsk, prevId);
   if (lapsed) {
+    track.operatorAskLapsed = { ...pendingLapse(track.operatorAsk, prevId!)!, drained: true };
     const standing = standingAsk(track.operatorAsk, prevId!);
     if (standing) track.operatorAsk = standing;
     else delete track.operatorAsk;
   }
+  const reopened = track.askReopened === true;
+  delete track.askReopened;
   if (track.djGestures) {
-    if (lapsed && lapsed !== 'normal') delete track[lapsed];
+    if (reopened) {
+      // A fresh entry ask taken on a row a queue edit had back (entryReopened):
+      // the first overlay's entry goes, and the standing ask's takes its place.
+      // Nothing standing (cleared, or it lapsed again): a plain crossfade.
+      clearEntry(track);
+      const entry = track.operatorAsk?.entry;
+      if (entry && entry !== 'normal') track[entry] = true;
+    } else if (lapsed && lapsed !== 'normal') delete track[lapsed];
     return track.djGestures;
   }
   const ask = track.operatorAsk;
@@ -246,6 +296,13 @@ export function overlayOperatorAsk(track: Track, prevId?: string | null): DjGest
     if (ask.exit !== 'normal') track[ask.exit] = true;
   }
   return dj;
+}
+
+// Every entry gesture off a track, with the chop gate's period, which only a
+// chop reads.
+function clearEntry(track: Track) {
+  for (const k of ENTRY_EFFECTS) delete track[k];
+  delete track.chopPeriod;
 }
 
 /** Who decides each side of a track, for the seam read: the operator on a

@@ -24,7 +24,7 @@ import { nextTransitionLabel } from './queue/pure.js';
 import { measuredClipDurationMs } from './queue/voice-io.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
 import type { QueueItem } from './queue/types.js';
-import { askedBySide, standingAsk } from './seam-ask-policy.js';
+import { askedBySide, pendingLapse, standingAsk } from './seam-ask-policy.js';
 
 export interface SeamReadInput {
   nowMs: number;
@@ -50,8 +50,10 @@ export interface SeamReadInput {
   /** The fade running now (queue.fadeOnAir), or null. */
   fade?: FadeState | null;
   /** Index-aligned with `upcoming`: an operator ask can still land on the row
-   *  (the drain has not reached it). Absent: none is marked. */
-  takesAsk?: boolean[];
+   *  (the drain has not reached it), `entry` when only an entry ask can (a row
+   *  reopened by a queue edit, seam-ask-policy.ts entryReopened). Absent: none
+   *  is marked. */
+  takesAsk?: (boolean | 'entry')[];
 }
 
 const num = (v: unknown): number | undefined =>
@@ -62,11 +64,16 @@ const tenth = (v: number | null | undefined) => (v == null ? undefined : Math.ro
 
 // `prev` is the track an upcoming item follows, which decides whether its
 // entry ask still stands; undefined for the item on air, whose ask is history.
+// A sent row's ask is read as stored too: its stamps are in the mixer, and a
+// lapse its `armed` contradicts would misreport the seam (#2518).
 function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueItem | null): Omit<SeamItem, 'seamIn'> {
   const t = item.track;
   const sent = item.sent === true;
   const ask = t.transitionAsk;
-  const operatorAsk = prev === undefined ? t.operatorAsk : standingAsk(t.operatorAsk, prev?.track?.id ?? null);
+  const waiting = prev !== undefined && !sent;
+  const prevId = prev?.track?.id ?? null;
+  const operatorAsk = waiting ? standingAsk(t.operatorAsk, prevId) : t.operatorAsk;
+  const operatorAskLapsed = (waiting ? pendingLapse(t.operatorAsk, prevId) : null) ?? t.operatorAskLapsed;
   return {
     id: t.id ?? null,
     title: t.title ?? null,
@@ -93,6 +100,7 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     // ask only on an AI pick (aiPicked).
     askedBy: askedBySide(operatorAsk, !!ask && item.aiPicked === true) ?? undefined,
     operatorAsk: operatorAsk ? { ...operatorAsk } : undefined,
+    operatorAskLapsed: operatorAskLapsed ? { ...operatorAskLapsed } : undefined,
     mixDrops: (t.mixDrops ?? []).map(d => ({
       effect: d.effect,
       reason: d.reason,
@@ -132,6 +140,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       return {
         ...projectItem(item, timing[n]?.durationSec ?? null, prev),
         ...(input.takesAsk?.[n] ? { takesAsk: true as const } : {}),
+        ...(input.takesAsk?.[n] === 'entry' ? { takesAskSide: 'entry' as const } : {}),
         airsAt: airsInSec == null ? undefined : Math.round(nowMs + airsInSec * 1000),
         seamIn: { label: nextTransitionLabel(prev, item), source: 'armed' },
       };

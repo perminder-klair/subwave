@@ -7,7 +7,7 @@ import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason, SeamOperatorAsk } from '../../schemas/transitions.js';
+import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -79,6 +79,15 @@ export interface Track {
   // it would without an ask. Its presence marks the overlay as done: a resent
   // row is never overlaid again. Never annotated to Liquidsoap.
   djGestures?: DjGestures;
+  // A row a queue edit took back after its drain took a fresh operator entry
+  // ask for its new pair (seam-ask-policy.ts entryReopened): the next drain
+  // writes the entry side again from the ask, which the once-per-track
+  // overlay would otherwise never read. Never annotated to Liquidsoap.
+  askReopened?: true;
+  // The operator entry ask the drain dropped because the track no longer
+  // followed the one it was pressed behind (#2518), for the seam read. Never
+  // annotated to Liquidsoap.
+  operatorAskLapsed?: SeamAskLapse;
   [k: string]: unknown;
 }
 
