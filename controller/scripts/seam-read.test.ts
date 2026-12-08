@@ -178,8 +178,22 @@ test('markers: the mixer\'s unix seconds become epoch ms, and a bad file is abse
   const m = readSeamMarkers();
   assert.deepEqual(m.jingle, { startedAt: 1_800_000_000_500, filename: 'id.wav', durationSec: undefined, queuedSec: undefined, placement: 'between' });
   assert.deepEqual(m.bed, { startedAt: 1_800_000_010_000, filename: 'b.wav' });
-  assert.deepEqual(m.voice, { startedAt: 1_800_000_020_250, voiceId: 'abc', channel: 'intro', filename: 'v.wav' });
+  // A clip that can't be read carries no length, never a guess.
+  assert.deepEqual(m.voice, { startedAt: 1_800_000_020_250, voiceId: 'abc', channel: 'intro', filename: 'v.wav', durationSec: undefined });
   assert.equal(m.pauseTalk, undefined);
+});
+
+test('markers: a spoken clip carries its measured length', () => {
+  // 2.5 s of 8 kHz 16-bit mono: byteRate 16000, 40000 data bytes.
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'ascii'); head.writeUInt32LE(36 + 40_000, 4); head.write('WAVE', 8, 'ascii');
+  head.write('fmt ', 12, 'ascii'); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(8000, 24); head.writeUInt32LE(16_000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'ascii'); head.writeUInt32LE(40_000, 40);
+  const wav = join(root, 'link.wav');
+  writeFileSync(wav, Buffer.concat([head, Buffer.alloc(40_000)]));
+  writeFileSync(config.liquidsoap.voicePlayingFile, JSON.stringify({ voiceId: 'def', channel: 'say', filename: wav, startedAt: 1_800_000_030 }));
+  assert.deepEqual(readSeamMarkers().voice, { startedAt: 1_800_000_030_000, voiceId: 'def', channel: 'say', filename: 'link.wav', durationSec: 2.5 });
 });
 
 test('GET /dj/seam is admin only and answers the schema from the live queue', async () => {

@@ -7165,6 +7165,8 @@ export const seamMarkersSchema = z.object({
     voiceId: z.string(),
     channel: z.enum(['say', 'intro']).optional(),
     filename: z.string().optional(),
+    /** The clip's measured length; absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
   /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
   pauseTalk: z.object({

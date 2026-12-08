@@ -17,6 +17,7 @@ import { config } from '../config.js';
 import { MIX_DROP_REASON_LABELS, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { nextTransitionLabel } from './queue/pure.js';
+import { measuredClipDurationMs } from './queue/voice-io.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
 import type { QueueItem } from './queue/types.js';
 import { askedBySide, standingAsk } from './seam-ask-policy.js';
@@ -149,6 +150,12 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
+function clipSec(path: unknown): number | undefined {
+  if (typeof path !== 'string' || !path) return undefined;
+  const ms = measuredClipDurationMs(path);
+  return ms && ms > 0 ? Math.round(ms / 10) / 100 : undefined;
+}
+
 // The latest start of each marker the mixer writes. A file that is absent,
 // unreadable or carries no usable stamp leaves its kind absent.
 export function readSeamMarkers(): SeamMarkers {
@@ -181,6 +188,10 @@ export function readSeamMarkers(): SeamMarkers {
         voiceId: v.voiceId,
         channel: v.channel ?? undefined,
         filename: basename(v.filename),
+        // Measured from the clip's own header (the path the mixer was handed
+        // is one the controller wrote); absent when it can't be read, never
+        // a guess: a consumer drawing the clip's length falls back itself.
+        durationSec: clipSec(v.filename),
       };
     }
   } catch {
