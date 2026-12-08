@@ -143,6 +143,7 @@ import {
   effectiveStartedAtIso,
   effectiveStartedAtMs,
   handoffAnchorReachesBoundary,
+  bedLinkClockDrifted,
   boundaryCarriesTrackVoice,
   exchangeSegment,
   formatAgo,
@@ -1498,6 +1499,22 @@ class Queue {
       // (applyMixTransition's ending-aware canvas) is exactly that length;
       // fall back to the operator's crossfade setting like getAnnotatedUri.
       const entryCrossSec = bedPolicy.entryCrossSecFor(predecessor?.crossSec ?? settings.get()?.crossfadeDuration);
+
+      // airIntro also drops a link whose clock stamp has drifted past
+      // tolerance, and a seam that has already moved (the operator faded the
+      // track on air, a skip, a queue move) makes that drop knowable now.
+      // Judged against the running order's forecast of when the link would
+      // air, never the live clock: the seam is still a track or more away
+      // (queue/pure.ts bedLinkClockDrifted, #2525).
+      if (!drops && item.linkClockAt != null) {
+        const airsInSec = idx >= 0 ? this.upcomingTiming()[idx]?.airsInSec ?? null : null;
+        if (bedLinkClockDrifted(item.linkClockAt, { nowMs: Date.now(), airsInSec, entryCrossSec })) {
+          const driftSec = Math.round((Date.now() + (airsInSec! + entryCrossSec) * 1000 - item.linkClockAt) / 1000);
+          this.log('beds', `no bed for "${item.track?.title}" — its link was written to air at ${new Date(item.linkClockAt).toISOString()}, `
+            + `but this seam is forecast ${Math.abs(driftSec)}s ${driftSec > 0 ? 'later' : 'earlier'}, so the link will be dropped`);
+          return;
+        }
+      }
 
       const { bedSec, crossSec } = bedPolicy.bedLengthFor(voiceMs, cfg, entryCrossSec);
       const show = session.onAirShow();

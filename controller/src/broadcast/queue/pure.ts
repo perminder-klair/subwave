@@ -271,6 +271,26 @@ export function linkClockDrifted(clockAtMs: number | null | undefined, nowMs: nu
   return Math.abs(nowMs - clockAtMs) > LINK_CLOCK_DRIFT_TOLERANCE_SEC * 1000;
 }
 
+// The same drop, judged at the bed commit, where it is a forecast (#2525). A
+// bed is committed at drain time, a track or more before its seam, and the
+// link it carries is judged by linkClockDrifted only once the bed is on air:
+// a link already drifted at the commit is dropped under its bed, which then
+// airs with nobody talking. So the commit asks first, against the moment the
+// link WOULD air: the item's running-order fade-start (`airsInSec`, which is
+// when the bed's marker fires, since the bed takes the item's seam) plus the
+// entry cross the link is held for (onBedStarted). An unknown forecast
+// (`airsInSec` null) is not drift: the bed goes ahead and the air-time check
+// stays the guard, as before. A seam that moves AFTER the commit (a fade or
+// skip during the predecessor) is beyond this check; the bed then airs naked.
+export function bedLinkClockDrifted(
+  clockAtMs: number | null | undefined,
+  { nowMs, airsInSec, entryCrossSec }: { nowMs: number; airsInSec: number | null | undefined; entryCrossSec: number },
+): boolean {
+  if (typeof airsInSec !== 'number' || !Number.isFinite(airsInSec)) return false;
+  const entry = Number.isFinite(entryCrossSec) && entryCrossSec > 0 ? entryCrossSec : 0;
+  return linkClockDrifted(clockAtMs, nowMs + (Math.max(0, airsInSec) + entry) * 1000);
+}
+
 // The other half of the rule above: what an enqueued item's `linkClockAt` may
 // be set to. `linkClockDrifted` can only honour "a link written under a clock
 // ban is never dropped" if the stamp is withheld at the point the item is
