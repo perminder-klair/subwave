@@ -9,7 +9,7 @@ import type Database from 'better-sqlite3';
 import { open, researchWriterContext } from './db.js';
 import { handledCandidate, markCandidateRetained, suppressedTopic } from './moderation.js';
 import { exemptFromAutomaticRecycleBin } from './recycle-policy.js';
-import { connectionNameKey, libraryConnectionsInDatabase } from './library-connections.js';
+import { connectionNameKey, hasGeniusSongIndex, libraryConnectionsInDatabase } from './library-connections.js';
 import type { CanonicalMusicBrainzRecording, MusicBrainzSeriesSnapshot } from '../music/musicbrainz.js';
 import type { ResearchCandidate } from './researcher.js';
 import type { ProviderRelationship, SleeveProviderResult } from './provider.js';
@@ -671,12 +671,16 @@ export function pendingSeriesLibraryAlbums(limit = 25): string[] {
 /** A resumable, quiet-time sweep; no station link waits for Navidrome or MusicBrainz. */
 export function dueSeriesLibraryScanOffset(now = new Date()): number | null {
   const db = open();
-  db.prepare(`INSERT OR IGNORE INTO sleeve_series_library_scan
-    (id, album_offset, next_scan_at, updated_at) VALUES (1, 0, ?, ?)`)
-    .run(new Date(0).toISOString(), now.toISOString());
-  const row = db.prepare(`SELECT album_offset AS albumOffset FROM sleeve_series_library_scan
-    WHERE id = 1 AND next_scan_at <= ?`).get(now.toISOString()) as { albumOffset: number } | undefined;
-  return row?.albumOffset ?? null;
+  const read = db.prepare<[], { albumOffset: number; nextScanAt: string }>(`SELECT album_offset AS albumOffset,
+    next_scan_at AS nextScanAt FROM sleeve_series_library_scan WHERE id=1`);
+  let row = read.get();
+  if (!row) {
+    db.prepare(`INSERT OR IGNORE INTO sleeve_series_library_scan
+      (id, album_offset, next_scan_at, updated_at) VALUES (1, 0, ?, ?)`)
+      .run(new Date(0).toISOString(), now.toISOString());
+    row = read.get();
+  }
+  return row && row.nextScanAt <= now.toISOString() ? row.albumOffset : null;
 }
 
 export function advanceSeriesLibraryScan(nextOffset: number | null, now = new Date()): void {
@@ -2831,9 +2835,10 @@ export function researchConnectionsGraphInDatabase(db: Database.Database, input:
     const distinctIds = [...new Set(providerIds)];
     if (distinctIds.length) {
       const placeholders = distinctIds.map(() => '?').join(', ');
+      const sourceIndex = hasGeniusSongIndex(db) ? 'INDEXED BY idx_sleeve_genius_source_song' : '';
       const matches = db.prepare(`SELECT CASE WHEN json_valid(source.content) THEN json_extract(source.content,'$.identity.providerId') END AS providerId,
           recording.id, recording.title, artist.name AS artist
-        FROM sleeve_source_documents source
+        FROM sleeve_source_documents source ${sourceIndex}
         JOIN sleeve_recordings recording ON source.entity_type = 'recording' AND source.entity_id = recording.id
         LEFT JOIN sleeve_artists artist ON artist.id = recording.artist_id
         WHERE source.provider='genius' AND source.entity_type='recording'

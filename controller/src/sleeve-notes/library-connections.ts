@@ -116,6 +116,18 @@ const TYPES = new Set(['samples', 'sampled_in', 'cover_of', 'covered_by']);
 
 const providerSongId = "CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END";
 
+export function hasGeniusSongIndex(db: Database.Database): boolean {
+  return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sleeve_genius_source_song'").get();
+}
+
+/** Require the expression index. On a station without ANALYZE statistics,
+ * SQLite otherwise scans the Genius provider's documents for each song ID. */
+export function geniusRecordingLookup(db: Database.Database) {
+  return db.prepare<[string], { id: string }>(`SELECT DISTINCT entity_id AS id
+    FROM sleeve_source_documents INDEXED BY idx_sleeve_genius_source_song
+    WHERE provider='genius' AND entity_type='recording' AND (${providerSongId})=? LIMIT 2`);
+}
+
 export function connectionClaimCurrent(db: Database.Database, edge = 'edge', claim = 'claim'): string {
   const legacy = `${claim}.evidence=${edge}.claim_evidence`;
   if (!db.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='claim_revision'").get()) return legacy;
@@ -168,8 +180,7 @@ function calculateLibraryConnections(db: Database.Database, claimIds?: readonly 
       UNION SELECT recording_id FROM sleeve_genius_library_seeds WHERE local_track_id=?
     ) ORDER BY recording.musicbrainz_id IS NULL,recording.id`);
   const forRecording = db.prepare('SELECT musicbrainz_id AS mbid FROM sleeve_recordings WHERE id=?');
-  const byProvider = db.prepare(`SELECT DISTINCT entity_id AS id FROM sleeve_source_documents
-    WHERE provider='genius' AND entity_type='recording' AND (${providerSongId})=? LIMIT 2`);
+  const byProvider = geniusRecordingLookup(db);
   const recordingForMbid = db.prepare('SELECT id FROM sleeve_recordings WHERE musicbrainz_id=?');
   const readTracks = (title: string, artist: string | null) => artist
     ? (byTitle.all(connectionNameKey(title)) as ConnectionLibraryTrack[]).filter(track => names.key(track.artist) === names.key(artist))
@@ -225,7 +236,7 @@ function calculateLibraryConnections(db: Database.Database, claimIds?: readonly 
     const sourceTracks = readRecordingTracks(row.recordingId);
     const candidates = sourceTracks.length ? sourceTracks : readTracks(row.title, row.artist);
     const source = resolve(candidates, 'source-library-identity', row.recordingId);
-    const known = byProvider.all(providerId) as { id: string }[];
+    const known = byProvider.all(providerId);
     const targetId = known.length === 1 ? known[0].id : undefined;
     const tagged = targetId ? readRecordingTracks(targetId) : [];
     const targetTracks = tagged.length ? tagged : readTracks(title, artist);

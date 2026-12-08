@@ -3,7 +3,8 @@ import { observeSeriesLibraryAlbum } from './research-repository.js';
 import type { ResearchWriteRequest } from './database-writer.js';
 import { cacheConnectionLibraryTracks, buildConnectionLibraryPatch, connectionArtistVariantKey, connectionRevision, publishConnectionLibraryPatch } from './library-connections.js';
 
-const BATCH_SIZE = 120;
+const BATCH_SIZE = 40;
+const RETIRE_BATCH_SIZE = 64;
 const providerId = "CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END";
 
 function expandChanges(db: Database.Database): void {
@@ -44,9 +45,10 @@ function expandChanges(db: Database.Database): void {
 
 function reconcileBatch(open: () => Database.Database): boolean {
   const db = open();
-  return db.transaction(() => {
-    open();
-    expandChanges(db);
+  // Resolve against one WAL snapshot. Catalogue and provider lookups can be
+  // slow on cold pages, so acquire the write lock only for publication.
+  const batch = db.transaction(() => {
+    const revision = connectionRevision(db, 'facts');
     const queued = db.prepare(`SELECT value AS id FROM sleeve_connection_dirty WHERE kind='claim'
       ORDER BY value LIMIT ?`).all(BATCH_SIZE) as { id: string }[];
     const state = db.prepare('SELECT cursor,last_row AS lastRow FROM sleeve_connection_backfill WHERE id=1')
@@ -54,19 +56,29 @@ function reconcileBatch(open: () => Database.Database): boolean {
     const rows = state.cursor < state.lastRow ? db.prepare(`SELECT rowid AS row,id,category,entity_type AS entityType
       FROM sleeve_claims WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`)
       .all(state.cursor, state.lastRow, BATCH_SIZE) as { row: number; id: string; category: string; entityType: string }[] : [];
-    if (state.cursor < state.lastRow) db.prepare('UPDATE sleeve_connection_backfill SET cursor=? WHERE id=1')
-      .run(rows.at(-1)?.row ?? state.lastRow);
     const ids = [...new Set([...queued, ...rows.filter(row => row.entityType === 'recording' && row.category === 'musical-connections')]
       .map(row => row.id))];
-    if (ids.length) {
-      publishConnectionLibraryPatch(db, buildConnectionLibraryPatch(db, ids));
+    return { revision, ids, patch: ids.length ? buildConnectionLibraryPatch(db, ids) : null, state,
+      nextCursor: rows.at(-1)?.row ?? state.lastRow };
+  })();
+
+  return db.transaction(() => {
+    open();
+    // Leave the cursor and dirty IDs intact if facts changed after the read.
+    if (connectionRevision(db, 'facts') !== batch.revision) return false;
+    if (batch.patch) {
+      if (!publishConnectionLibraryPatch(db, batch.patch)) return false;
       const remove = db.prepare("DELETE FROM sleeve_connection_dirty WHERE kind='claim' AND value=?");
-      for (const id of ids) remove.run(id);
+      for (const id of batch.ids) remove.run(id);
     }
+    if (batch.state.cursor < batch.state.lastRow)
+      db.prepare('UPDATE sleeve_connection_backfill SET cursor=? WHERE id=1').run(batch.nextCursor);
+    expandChanges(db);
     // Artist credits are kept in claims and projected by the artist map.
     const retired = db.prepare(`DELETE FROM sleeve_connection_edges WHERE id IN (
-      SELECT id FROM sleeve_connection_edges WHERE target_kind='contributor' LIMIT ?)`).run(BATCH_SIZE * 4).changes;
-    return !!(ids.length || rows.length || retired || db.prepare('SELECT 1 FROM sleeve_connection_dirty LIMIT 1').get());
+      SELECT id FROM sleeve_connection_edges WHERE target_kind='contributor' LIMIT ?)`).run(RETIRE_BATCH_SIZE).changes;
+    return !!(batch.ids.length || batch.state.cursor < batch.state.lastRow || retired
+      || db.prepare('SELECT 1 FROM sleeve_connection_dirty LIMIT 1').get());
   }).immediate();
 }
 

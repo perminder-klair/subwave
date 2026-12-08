@@ -1,7 +1,7 @@
 // An artist-scale projection of retained facts. Opening the map performs only
 // local reads; the recurring library matcher owns catalogue maintenance.
 import type Database from 'better-sqlite3';
-import { connectionClaimCurrent, connectionNameKey } from './library-connections.js';
+import { connectionClaimCurrent, connectionNameKey, geniusRecordingLookup, hasGeniusSongIndex } from './library-connections.js';
 import type { ConnectionEdge, ConnectionEdgeType, ConnectionGraph, ConnectionNode } from './research-repository.js';
 
 const NODE_CAP = 6000;
@@ -143,13 +143,9 @@ export function researchConnectionsOverviewInDatabase(
       sourceUrl: string; attribution: string;
     }>;
   truncated ||= claims.length > CLAIM_CAP;
-  const providerLookup = db.prepare(`SELECT DISTINCT entity_id AS recordingId
-    FROM sleeve_source_documents WHERE provider='genius' AND entity_type='recording'
-      AND (CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END)=?
-    LIMIT 2`);
+  const providerLookup = hasGeniusSongIndex(db) ? geniusRecordingLookup(db) : null;
   const providerRecordings = new Map<string, string[]>();
-  const indexedProviderLookup = !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sleeve_genius_source_song'").get();
-  if (!indexedProviderLookup) {
+  if (!providerLookup) {
     for (const row of db.prepare(`SELECT entity_id AS recordingId,
       CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END AS providerId
       FROM sleeve_source_documents WHERE provider='genius' AND entity_type='recording'`).iterate() as Iterable<{ recordingId: string; providerId: string | null }>) {
@@ -160,8 +156,8 @@ export function researchConnectionsOverviewInDatabase(
     }
   }
   const providerRecording = (id: string) => {
-    if (indexedProviderLookup && !providerRecordings.has(id)) providerRecordings.set(id,
-      (providerLookup.all(id) as { recordingId: string }[]).map(row => row.recordingId));
+    if (providerLookup && !providerRecordings.has(id)) providerRecordings.set(id,
+      providerLookup.all(id).map(row => row.id));
     const ids = providerRecordings.get(id) ?? [];
     return ids.length === 1 ? ids[0] : null;
   };

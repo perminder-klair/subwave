@@ -102,10 +102,13 @@ function researchProgress(jobId: string, sourceDocumentId: string): ResearchProg
 /** Keep the durable slot and deferred jobs aligned when listener mode changes. */
 function alignResearchPacing(intervalMs: number): void {
   const db = open();
+  const read = db.prepare<[], { nextPairAt: string; lastPairAt: string | null; pairIntervalMs: number }>(
+    `SELECT next_pair_at AS nextPairAt, last_pair_at AS lastPairAt,
+      pair_interval_ms AS pairIntervalMs FROM sleeve_research_pacing WHERE id=1`);
+  const current = read.get();
+  if (!current || current.pairIntervalMs === intervalMs) return;
   db.transaction(() => {
-    const pacing = db.prepare(`SELECT next_pair_at AS nextPairAt, last_pair_at AS lastPairAt,
-        pair_interval_ms AS pairIntervalMs FROM sleeve_research_pacing WHERE id = 1`)
-      .get() as { nextPairAt: string; lastPairAt: string | null; pairIntervalMs: number } | undefined;
+    const pacing = read.get();
     if (!pacing) return;
     const priorStart = pacing.lastPairAt
       ? Date.parse(pacing.lastPairAt)
