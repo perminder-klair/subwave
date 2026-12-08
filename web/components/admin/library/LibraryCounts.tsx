@@ -27,7 +27,11 @@ export interface LibraryOverview {
   blocked: { total: number; track: number; album: number; artist: number; rule: number; byEntry: Record<string, number> };
   lengthLimits: { show: string | null; minSec: number | null; maxSec: number | null; within: number } | null;
   aired: { windowDays: number; recent: number; ever: number; never: number; since: string | null };
-  attention: { eraAlbums: number; unmeasurable: number; remeasure: number; yearFailed: number; analysisFailed: number; damaged: number; total: number };
+  // `remeasureManual` is absent from a controller that predates it.
+  attention: {
+    eraAlbums: number; unmeasurable: number; remeasure: number; remeasureManual?: number;
+    yearFailed: number; analysisFailed: number; damaged: number; total: number;
+  };
   computedAt: string;
 }
 
@@ -154,8 +158,10 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
         a.damaged ? `${plural(a.damaged, 'track')} damaged` : null,
       ].filter(Boolean).join(' · ') || 'all clear'
     : '…';
-  // Shown, never summed: the next analysis run takes these again by itself.
-  const remeasureNote = a && a.remeasure ? `${plural(a.remeasure, 'track')} to re-measure (not counted)` : null;
+  // Shown, never summed: analysis runs take `remeasure` by themselves (a batch
+  // a run), and `remeasureManual` waits on a command (see the check line below).
+  const remeasureAll = a ? a.remeasure + (a.remeasureManual ?? 0) : 0;
+  const remeasureNote = remeasureAll ? `${plural(remeasureAll, 'track')} to re-measure (not counted)` : null;
   const gap = o && serverTotal != null ? serverTotal - o.library : null;
 
   return (
@@ -246,8 +252,9 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
             <br />· <b>tracks</b> the analysis gave up on after repeated failures
             <br />· <b>tracks</b> whose file decodes into bursts far over full scale (corrupt frames): they air too quiet or click
             <br />All clear at 0. Tracks with a measurement still due (a tail read before its edges
-            were known) are shown as &ldquo;to re-measure&rdquo; but not counted: an analysis run of
-            that measure takes them again, with nothing for you to do.
+            were known) are shown as &ldquo;to re-measure&rdquo; but not counted: analysis runs
+            take them again, a batch each run, once their edges are measured, which whole-file
+            analysis (ANALYZE_WHOLE_FILE) does by itself.
           </>}
         />
         <Tile
@@ -297,7 +304,7 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
         </div>
       )}
 
-      {a && (a.total - a.eraAlbums > 0 || a.remeasure > 0) && (
+      {a && (a.total - a.eraAlbums > 0 || remeasureAll > 0) && (
         <div className="lib-counts-check flex flex-wrap items-center gap-2">
           <span>
             Needs you: <b className="mono-num">{plural(a.total - a.eraAlbums, 'track')}</b> to look at by hand
@@ -307,7 +314,12 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
               a.analysisFailed ? `${num(a.analysisFailed)} analysis gave up` : null,
               a.damaged ? `${num(a.damaged)} damaged (corrupt frames)` : null,
             ].filter(Boolean).join(', ')})</>}.
-            {a.remeasure > 0 && <> Also {plural(a.remeasure, 'track')} to re-measure, which the next analysis run takes by itself.</>}
+            {a.remeasure > 0 && <> Also {plural(a.remeasure, 'track')} to re-measure, which analysis runs take by themselves, a batch each run.</>}
+            {(a.remeasureManual ?? 0) > 0 && <>
+              {' '}{plural(a.remeasureManual ?? 0, 'track')} to re-measure that no run takes by itself. The CSV names
+              each track&rsquo;s measure, and <code>npm run analyze -- --facets &lt;measure&gt;</code> takes it. A tail
+              first needs its edges measured (<code>--facets edges</code>); after that, the runs take it.
+            </>}
           </span>
           <Btn sm onClick={downloadAttention} disabled={downloading}
             title="Every one of these tracks, what went wrong and where its file lives, as CSV (the Era albums are in the Era tab's own CSV)">

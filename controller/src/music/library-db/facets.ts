@@ -77,7 +77,8 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // window ending where the music stops (placed from the stored edges), without
 // the curve; v1 = the file's last ANALYZE_OUTRO_SECONDS. Read off the columns
 // (tailVersionOf), never assumed: `tail_version` holds the analyzer-confirmed
-// 2 or 3 (placedTailVersion). Rows at v2 are due again for `--facets tail`.
+// 2 or 3 (placedTailVersion). Rows at v2 are due again for `--facets tail`
+// and the regular run's tail retake (analyze.ts tailRetakePlan).
 export const FACET_VERSIONS: Readonly<Record<Facet, number>> = {
   head: 1,
   loudness: 2,
