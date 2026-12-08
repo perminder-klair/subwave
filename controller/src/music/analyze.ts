@@ -27,7 +27,7 @@ import {
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { sweepKeepLastFromDisk } from '../broadcast/pick-stems.js';
 import {
-  planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type WorkRequest,
+  planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
 import { servedFilter } from './held-rows.js';
 
@@ -226,6 +226,17 @@ function lyricTailRanges(id: string, outro: Pick<analyzer.OutroInfo, 'startMs'>,
   return clipRangesToTail(lyricVocal.vocalRanges, windowStartMs, durMs > 0 ? durMs : null);
 }
 
+// A facet plan a regular run makes by itself (the whole-file slices, the tail
+// retake): 'needs' over the rows the music source serves now. A row held by a
+// walk or not yet carried across a pending switch is left out, as from every
+// other automatic scope (servedScope): each would be a guaranteed 404, and a
+// run of them trips the pass's "backend unreachable" guard. An explicit
+// `--facets` run plans what it is told.
+function automaticPlan(input: Omit<PlanInput, 'where'>): AcousticsPlan {
+  const isServed = servedFilter();
+  return planAcoustics({ ...input, ids: isServed ? input.ids.filter(isServed) : input.ids, where: { kind: 'needs' } });
+}
+
 // The opt-in whole-file backfill (ANALYZE_WHOLE_FILE): a facet plan for
 // loudness v2 + edges over every track that needs either (or over `ids`),
 // exactly what `--facets loudness,edges` would plan. null when the switch is
@@ -242,10 +253,9 @@ export async function wholeFileBackfillPlan(limit?: number, ids?: readonly strin
   // analyzer that predates the facets never says so, and sending them anyway
   // fails every request. An explicit `--facets` run still plans on unknown.
   const capable = available && analyzer.wholeFileAvailable() === true;
-  return planAcoustics({
+  return automaticPlan({
     ids: ids ? [...ids] : db.allTrackIdsOrdered(),
     facets,
-    where: { kind: 'needs' },
     state: db.loadFacetState(facets),
     capabilities: { clap: null, demucs: null, tailVocal: null, wholeFile: capable, loudnessCurve: analyzer.loudnessCurveAvailable() },
     limit,
@@ -263,38 +273,37 @@ export function wholeFileSkipNotice(capability: boolean | null): string {
       '(rebuild the analyzer), or one whose workers were still starting; skipped this run, asked again next run';
 }
 
-// The automatic tail retake (#2482): `tail` ('needs') over every track whose
-// stored edges can place the window (acoustics-plan placeableTailIds), the same
-// planning `--facets tail` does. A tail read before its edges existed, or from
-// a capped download, is stored one version below and was left for the command
-// line; the Library promised the next run would take it. null when there is
-// nothing to take or no analyzer that can: it needs the facet protocol (an
-// older one would run a full analysis per track) and one that knows placed
-// tails, which reports the tail curve either way (an analyzer that predates
-// placement would answer from the file's end again, and the tail would stay
-// due every run). A placed tail held only for its curve is planned on a
-// positive curve answer alone (`no-curve`), as on the command line.
+// The automatic tail retake (#2482): `tail` ('needs') over every stored tail
+// whose edges can place the window (acoustics-plan placeableTailIds), the same
+// planning `--facets tail` does, over the rows the source serves now. A tail
+// read before its edges existed, or from a capped download, is stored one
+// version below and was left for the command line; the Library promised the
+// next run would take it. At most `ANALYZE_TAIL_RETAKE_PER_RUN` a run (or the
+// run's own limit, when lower), so the backlog an upgrade finds is spread over
+// runs. null when there is nothing to take or no analyzer that can
+// (analyzer.tailRetakeSupport). A placed tail held only for its curve is
+// planned on a positive curve answer alone (`no-curve`), as on the command
+// line.
 export async function tailRetakePlan(limit?: number): Promise<AcousticsPlan | null> {
   const state = db.loadFacetState(TAIL_RETAKE_FACETS);
   const ids = placeableTailIds(db.allTrackIdsOrdered(), state);
   if (ids.length === 0) return null;
-  const plan = (tailLoudnessCurve: boolean | null) => planAcoustics({
+  const cap = Math.min(limit && limit > 0 ? limit : Infinity, config.analyzer.tailRetakePerRun);
+  const plan = (tailLoudnessCurve: boolean | null) => automaticPlan({
     ids,
     facets: ['tail'],
-    where: { kind: 'needs' },
     state,
     capabilities: { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve },
-    limit,
+    limit: cap,
   });
   // Asked first with the curve answer already known, else as if the analyzer
   // could add it, so a library with nothing due never wakes the local worker
   // to find out.
   if (plan(analyzer.tailLoudnessCurveAvailable() ?? true).items.length === 0) return null;
   if (!(await analyzer.isAvailable().catch(() => false))) return null;
-  if ((await analyzer.facetsAvailable().catch(() => null)) !== true) return null;
-  const curve = analyzer.tailLoudnessCurveAvailable();
-  if (curve == null) return null;
-  const real = plan(curve);
+  await analyzer.facetsAvailable().catch(() => null);
+  if (analyzer.tailRetakeSupport() !== true) return null;
+  const real = plan(analyzer.tailLoudnessCurveAvailable());
   return real.items.length ? real : null;
 }
 
@@ -302,7 +311,9 @@ async function runTailRetake(limit: number | undefined): Promise<AnalyzeStats['t
   try {
     const plan = await tailRetakePlan(limit);
     if (!plan) return null;
-    logEvent('info', `Tail re-measure now the edges can place it: ${plan.items.length.toLocaleString('en-GB')} tracks`);
+    const later = plan.byFacet.reduce((n, c) => n + (c.skipped.limit ?? 0), 0);
+    logEvent('info', `Tail re-measure now the edges can place it: ${plan.items.length.toLocaleString('en-GB')} tracks` +
+      (later ? ` (${later.toLocaleString('en-GB')} more on later runs)` : ''));
     const res = await runAnalysisPassOnce({ plan });
     return { analyzed: res.analyzed, failed: res.failed, scope: res.scope };
   } catch (err) {
@@ -331,7 +342,7 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   // regular pass, so it never holds a new track's bpm/key back for hours. A failing slice costs its own figures,
   // never the regular pass.
   const lead = await runWholeFileBackfill({
-    limit: opts.limit, ids: db.needsAnalysisIds(opts.limit), label: 'for the tracks about to be analysed', noticeSkip: false,
+    limit: opts.limit, ids: servedScope(opts.limit, (n) => db.needsAnalysisIds(n)), label: 'for the tracks about to be analysed', noticeSkip: false,
   });
   const stats = await runAnalysisPassOnce(opts);
   // The rest of the library (ids: every track that needs the facets); the one

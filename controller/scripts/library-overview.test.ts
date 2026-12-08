@@ -225,20 +225,68 @@ test('"to re-measure" is what the next run takes by itself; the rest waits for t
   }
 });
 
-test('the re-measure count and the tail retake read one placeable rule', async () => {
+test('the re-measure count and the tail retake read one rule: the SQL twin selects what the planner plans', async () => {
   const P = await import('../src/music/acoustics-plan.js');
-  for (const id of ['e-ok', 'e-unmeasurable', 'e-none']) track(id);
+  const T = db.FACET_VERSIONS.tail;
+  // [id, tail row (status, version, attempts, reason) or null, edges status or null]
+  const cases: Array<[string, [string, number, number, string | null] | null, string | null]> = [
+    ['ok-v1', ['ok', 1, 0, null], 'ok'], // read off the file's end, now placeable
+    ['unm-below', ['unmeasurable', T - 1, 0, null], 'ok'], // a capped download
+    ['failed-retry', ['failed', T, 1, null], 'ok'], // retries left
+    ['failed-spent', ['failed', T, db.MAX_ANALYSIS_FAILURES, null], 'ok'],
+    ['current', ['ok', T, 0, null], 'ok'],
+    ['no-curve', ['ok', T - 1, 0, 'no-curve'], 'ok'], // waits for a curve-capable analyzer
+    ['e-unmeasurable', ['ok', 1, 0, null], 'unmeasurable'],
+    ['e-none', ['ok', 1, 0, null], null],
+    ['edges-only', null, 'ok'], // no tail yet: the regular pass's
+  ];
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, reason, at) VALUES (?, ?, ?, ?, ?, ?, '2026-10-27')`);
+  for (const [id, tail, edges] of cases) {
+    track(id);
+    if (tail) ins.run(id, 'tail', tail[0], tail[1], tail[2], tail[3]);
+    if (edges) ins.run(id, 'edges', edges, db.FACET_VERSIONS.edges, 0, null);
+  }
+  const ids = cases.map(([id]) => id);
+  const state = db.loadFacetState(P.TAIL_RETAKE_FACETS);
+  for (const curve of [true, false, null]) {
+    const js = P.planAcoustics({
+      ids: P.placeableTailIds(ids, state), facets: ['tail'], where: { kind: 'needs' }, state,
+      capabilities: { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve: curve },
+    }).items.map((i) => i.id).sort();
+    const sql = (d().prepare(`SELECT s.track_id AS id FROM track_facet_status s WHERE ${P.sqlTailRetakeDue('s.', { edgesFirst: false, tailLoudnessCurve: curve })} ORDER BY s.track_id`)
+      .all() as Array<{ id: string }>).map((r) => r.id);
+    assert.deepEqual(js, curve === true ? ['failed-retry', 'no-curve', 'ok-v1', 'unm-below'] : ['failed-retry', 'ok-v1', 'unm-below'], `curve ${curve}`);
+    assert.deepEqual(sql, js, `curve ${curve}`);
+  }
+  // An ok end-of-file tail is a re-measure the retake takes, never the
+  // operator's: with no edges it is in neither count.
+  const a = ov.computeOverview(NOW).attention;
+  assert.equal(a.remeasure, 3, 'ok-v1, unm-below and failed-retry; no-curve waits on an analyzer that has said it can add the curve');
+  assert.equal(a.remeasureManual, 0);
+});
+
+test('a held row is in neither re-measure count, nor the CSV', async () => {
+  const held = await import('../src/music/held-rows.js');
+  for (const id of ['served', 'held']) track(id);
   d().exec('DELETE FROM track_facet_status');
   const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES (?, ?, ?, ?, 0, '2026-10-27')`);
-  for (const id of ['e-ok', 'e-unmeasurable', 'e-none']) ins.run(id, 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
-  ins.run('e-ok', 'edges', 'ok', db.FACET_VERSIONS.edges);
-  ins.run('e-unmeasurable', 'edges', 'unmeasurable', db.FACET_VERSIONS.edges);
-  const ids = ['e-ok', 'e-unmeasurable', 'e-none'];
-  const js = P.placeableTailIds(ids, db.loadFacetState(P.TAIL_RETAKE_FACETS));
-  const sql = (d().prepare(`SELECT s.track_id AS id FROM track_facet_status s WHERE s.facet = 'tail' AND ${P.sqlTailPlaceable('s.')} ORDER BY s.track_id`)
-    .all() as Array<{ id: string }>).map(r => r.id);
-  assert.deepEqual(js, ['e-ok']);
-  assert.deepEqual(sql, js);
+  for (const id of ['served', 'held']) {
+    ins.run(id, 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
+    ins.run(id, 'edges', 'ok', db.FACET_VERSIONS.edges);
+    ins.run(id, 'vocal', 'unmeasurable', db.FACET_VERSIONS.vocal - 1);
+  }
+  held.recordHeldRows(['held']);
+  try {
+    const a = ov.computeOverview(NOW).attention;
+    assert.equal(a.remeasure, 1);
+    assert.equal(a.remeasureManual, 1);
+    const csv = ov.exportAttentionCsv(d());
+    assert.ok(!csv.includes(',held,'), csv);
+    assert.equal(csv.trimEnd().split('\r\n').filter((l) => l.startsWith('re-measure')).length, 2);
+  } finally {
+    held.recordHeldRows([]);
+  }
 });
 
 test('a mood or tag rule answers from the row pass: no per-row track lookup', async () => {

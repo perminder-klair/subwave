@@ -51,6 +51,9 @@ let placedAnswer = true;
 let placedMiss = false;
 // The analyzer measures the tail's loudness curve (it has pyloudnorm).
 let curveAnswer = true;
+// /health carries the tail-curve key at all: an analyzer that predates tail
+// placement omits it.
+let curveKey = true;
 const CURVE = { startMs: 190_000, stepMs: 500, lufs: [-120, -150, -300] };
 // How long the stub takes over a flat answer (the request deadline tests).
 let flatDelayMs = 0;
@@ -67,7 +70,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
       ok: true, engines: ['analyze'], analyze_audio_capable: false, analyze_vocal_capable: false,
       analyze_facets_capable: true,
       ...(wholeFileHealth == null ? {} : { analyze_whole_file_capable: wholeFileHealth }),
-      analyze_tail_loudness_curve_capable: curveAnswer,
+      ...(curveKey ? { analyze_tail_loudness_curve_capable: curveAnswer } : {}),
     }));
     return;
   }
@@ -1191,5 +1194,65 @@ test('the tail retake plans only tracks whose edges place the window, and only o
   }
   // Settled again so later tests start clean.
   await runAnalysisPass({ plan: p!, vocalBackfill: false });
+  consistent();
+});
+
+test('the tail retake and the whole-file slice leave out rows the source does not serve, and the retake takes a batch a run (#2482 review)', async () => {
+  const { tailRetakePlan, wholeFileBackfillPlan } = await import('../src/music/analyze.js');
+  const held = await import('../src/music/held-rows.js');
+  const ov = await import('../src/music/library-overview.js');
+  for (const id of ['hr-held', 'hr-a', 'hr-b']) {
+    track(id);
+    writeTail(id);
+    writeEdges(id, 20_000);
+  }
+  // A new track with no edges yet, for the whole-file slice.
+  db.upsertTrackMeta('hr-new-held', { title: 'hr-new-held', artist: 'A', album: 'B', duration: 214 });
+  const lane = config.analyzer as { wholeFile: boolean; tailRetakePerRun: number };
+  const cap = lane.tailRetakePerRun;
+  try {
+    // A walk held these rows: the source does not serve them now.
+    held.recordHeldRows(['hr-held', 'hr-new-held']);
+    const ids = (await tailRetakePlan())!.items.map((i) => i.id);
+    assert.ok(ids.includes('hr-a') && ids.includes('hr-b'));
+    assert.ok(!ids.includes('hr-held'), 'a held row is never retaken');
+    const attention = () => { ov._resetOverviewCache(); return ov.computeOverview().attention; };
+    const due = (await tailRetakePlan())!.items.length;
+    assert.equal(attention().remeasure, due, 'the count is what the retake takes, held rows left out of both');
+    lane.wholeFile = true;
+    try {
+      const wf = (await wholeFileBackfillPlan())!.items.map((i) => i.id);
+      assert.ok(!wf.includes('hr-new-held'), 'nor measured by the whole-file slice');
+      const lead = (await wholeFileBackfillPlan(undefined, ['hr-new-held']))!;
+      assert.equal(lead.items.length, 0, 'not even when named');
+    } finally {
+      lane.wholeFile = false;
+    }
+
+    // At most ANALYZE_TAIL_RETAKE_PER_RUN a run; the rest wait for the next.
+    lane.tailRetakePerRun = 1;
+    const one = (await tailRetakePlan())!;
+    assert.equal(one.items.length, 1);
+    assert.ok((one.byFacet[0].skipped.limit ?? 0) >= 1, 'the rest are counted as left for later');
+    assert.equal((await tailRetakePlan(5))!.items.length, 1, 'the cap holds under a larger run limit');
+    lane.tailRetakePerRun = cap;
+    assert.equal((await tailRetakePlan(1))!.items.length, 1, 'a lower run limit wins');
+
+    // An analyzer that does not place tails (no tail-curve answer) is never
+    // sent a retake, and the Library does not promise one.
+    curveKey = false;
+    await analyzer.refreshCapabilities();
+    assert.equal(analyzer.tailRetakeSupport(), false);
+    assert.equal(await tailRetakePlan(), null);
+    assert.equal(attention().remeasure, 0);
+  } finally {
+    lane.tailRetakePerRun = cap;
+    curveKey = true;
+    await analyzer.refreshCapabilities();
+    held.recordHeldRows([]);
+  }
+  assert.equal(analyzer.tailRetakeSupport(), true);
+  // Settled so later tests start clean.
+  await runAnalysisPass({ plan: (await tailRetakePlan())!, vocalBackfill: false });
   consistent();
 });

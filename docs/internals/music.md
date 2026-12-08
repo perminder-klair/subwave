@@ -655,10 +655,12 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    placed from fresh edges on its one read (the tail facet, below), then, after
    the regular pass, for the rest of the library, so a library-wide backfill
    never holds a new track's bpm and key back. A slice that throws is logged
-   and skipped, never fatal to the regular pass. Every regular run then ends
-   with the tail retake (the tail facet, rule 6), which places the tails those
-   edges now allow. Off by default, so an upgrade is
-   byte-identical: a first library pass reads every file once. Requests carrying
+   and skipped, never fatal to the regular pass. The whole-file lane is off by
+   default, so an upgrade is byte-identical as far as it goes: a first library
+   pass reads every file once. (Every regular run then ends with the tail
+   retake, the tail facet's rule 6, which places the tails those edges now
+   allow. That retake is not part of the lane: it runs with the lane off too,
+   wherever edges are stored, and is a behaviour change of #2482.) Requests carrying
    them get `ANALYZE_WHOLE_FILE_TIMEOUT_MS` (960 s, 90-7260 s), 60 s above the
    analyzer's own `ANALYZE_WHOLE_FILE_TIMEOUT_S` (900 s, 30-7200 s) so the
    analyzer reports the timeout. A caller's own deadline can lengthen that,
@@ -842,20 +844,36 @@ once edges exist. Six rules:
 6. **Without edges the tail is today's end-of-file window, stamped v1**, and
    every regular analysis run retakes it once the edges can place it (#2482):
    after the pass and the whole-file slices, `analyze.ts` `tailRetakePlan`
-   plans `tail` (`needs`) over the tracks whose edges row is measured ok
-   (`acoustics-plan.ts` `placeableTailIds`/`tailPlaceable`, the same rule as
-   `tailWithVocal`), bounded by the run's limit, through the same planner as
-   `--facets tail`, so a held `no-curve` tail still waits for a curve-capable
-   analyzer. It reads only stored edges, so it runs whether or not the
-   whole-file switch is on. It needs an analyzer that speaks the facet protocol
-   (an older one would run a full analysis per track) and knows placed tails
-   (it reports the tail curve, true or false); otherwise it plans nothing. A
+   plans `tail` (`needs`) over the tracks with a stored tail whose edges row
+   is measured ok (`acoustics-plan.ts` `placeableTailIds`/`tailPlaceable`, the
+   same rule as `tailWithVocal`), through the same planner as `--facets tail`,
+   so a held `no-curve` tail still waits for a curve-capable analyzer. Like
+   every automatic scope it leaves out rows the music source does not serve
+   now (`held-rows.ts`; `analyze.ts` `automaticPlan`, which the whole-file
+   slices share). It takes at most `ANALYZE_TAIL_RETAKE_PER_RUN` tails a run
+   (default 100, or the run's own limit when lower) and leaves the rest for
+   later runs, so the backlog an upgrade finds (every tail read before its
+   edges) is a batch a run, never thousands of tail requests (and Demucs tail
+   passes, with vocal detection on) queued at once. It reads only stored
+   edges, so it runs whether or not the whole-file switch is on. It needs an
+   analyzer that speaks the facet protocol (an older one would run a full
+   analysis per track) and knows placed tails (it reports the tail curve, true
+   or false): `analyzer.ts` `tailRetakeSupport`; otherwise it plans nothing. A
    library with nothing due never wakes the local worker for it. The Library's
-   "to re-measure" count is exactly what it takes (`library-overview.ts`
-   `remeasure`, through `sqlTailPlaceable`, or every due tail when the switch is
-   on, since the same run measures the edges first); the rest of the due rows (a
-   tail with no edges while the switch is off, a stale row of another facet)
-   are `remeasureManual`, shown with what the operator can do and never summed
+   "to re-measure" count reads the same rule in SQL (`library-overview.ts`
+   `remeasure`, through `acoustics-plan.ts` `sqlTailRetakeDue`, which a test
+   pins to the planner): ok and unmeasurable tails below v3, failed ones with
+   retries left, `no-curve` ones only when the analyzer can add the curve, on
+   placeable edges, or on edges still due when the switch is on (the same run
+   measures them first), and nothing on an analyzer that said it cannot
+   retake. It is as close as a count read between runs can be, not exact: an
+   analyzer not asked yet is counted as able, an edges measurement that fails
+   leaves its tail for another run, and the per-run cap spreads a large count
+   over several runs. The rest of the due rows (an unmeasurable tail with no
+   edges to place it, a stale row of another facet) are `remeasureManual`,
+   shown with the command that takes them; an ok end-of-file tail with no
+   edges is in neither, as with the switch off that is every tail. Both
+   leave out rows the source does not serve, and neither is summed
    into "Needs you". `npm run analyze -- --facets edges` then `--facets tail`
    still does it by hand. `tail_version` follows the
    outro it describes through an id adoption, and is added by name

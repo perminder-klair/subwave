@@ -17,7 +17,7 @@ import {
   type Facet,
   type FacetCell,
 } from './library-db/facets.js';
-import { analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
+import { MAX_ANALYSIS_FAILURES, analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
 import { yearRetryDue } from './original-year-policy.js';
 
 export type { FacetCell };
@@ -193,7 +193,7 @@ function tailWithVocal(state: TrackFacets, now: number, capabilities: PlanCapabi
 // Can the stored edges place this track's tail window? An edges row measured
 // ok; without one the window is the file's end and a tail read there stays due.
 // The one rule for "placeable": tailWithVocal, the automatic tail retake
-// (placeableTailIds) and the Library's re-measure count (sqlTailPlaceable)
+// (placeableTailIds) and the Library's re-measure count (sqlTailRetakeDue)
 // all read it.
 export function tailPlaceable(state: TrackFacets): boolean {
   return state.get('edges')?.status === 'ok';
@@ -206,14 +206,35 @@ export const sqlTailPlaceable = (p: string): string =>
   `EXISTS (SELECT 1 FROM track_facet_status pe WHERE pe.track_id = ${p}track_id AND pe.facet = 'edges' AND pe.status = 'ok')`;
 
 // The automatic tail retake (#2482): the regular run plans `tail` ('needs')
-// over these ids, so a tail read off the file's end before its edges existed
-// (or from a capped download) is taken again once the edges can place it.
-// Tracks without placeable edges are left out: their window would be the
-// file's end again, and the tail would stay due.
+// over these ids, so a stored tail read off the file's end before its edges
+// existed (or from a capped download) is taken again once the edges can place
+// it. Only a tail already stored is retaken: a track with none is the regular
+// pass's. Tracks without placeable edges are left out: their window would be
+// the file's end again, and the tail would stay due.
 export const TAIL_RETAKE_FACETS: readonly Facet[] = ['tail', 'edges'];
 export function placeableTailIds(ids: readonly string[], state: ReadonlyMap<string, TrackFacets>): string[] {
   const empty: TrackFacets = new Map();
-  return ids.filter((id) => tailPlaceable(state.get(id) ?? empty));
+  return ids.filter((id) => {
+    const s = state.get(id) ?? empty;
+    return s.has('tail') && tailPlaceable(s);
+  });
+}
+
+// SQL twin of what the retake plans: a `track_facet_status` tail row (aliased
+// `p`, e.g. 's.') that placeableTailIds keeps and planAcoustics selects
+// ('needs': under the retry limit, below the current version or failed; a
+// `no-curve` row only when the analyzer can add the curve). `edgesFirst`: the
+// whole-file lane runs in the same run before the retake and measures the
+// edges a due tail lacks, so a tail whose edges are still due counts too.
+// The Library's "to re-measure" count reads this; a test pins it to the
+// planner.
+export function sqlTailRetakeDue(p: string, opts: { edgesFirst: boolean; tailLoudnessCurve: boolean | null }): string {
+  const due = (a: string, f: Facet) =>
+    `${a}attempts < ${Number(MAX_ANALYSIS_FAILURES)} AND (${a}version < ${Number(FACET_VERSIONS[f])} OR ${a}status = 'failed')`;
+  const edgesDue = `NOT EXISTS (SELECT 1 FROM track_facet_status pd WHERE pd.track_id = ${p}track_id AND pd.facet = 'edges' AND NOT (${due('pd.', 'edges')}))`;
+  return `(${p}facet = 'tail' AND ${due(p, 'tail')}` +
+    (opts.tailLoudnessCurve === true ? '' : ` AND COALESCE(${p}reason, '') <> 'no-curve'`) +
+    ` AND (${sqlTailPlaceable(p)}${opts.edgesFirst ? ` OR ${edgesDue}` : ''}))`;
 }
 
 // A placed tail stored without the loudness curve (`no-curve`, one version

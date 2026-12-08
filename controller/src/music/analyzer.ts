@@ -849,6 +849,21 @@ export function tailLoudnessCurveAvailable(): boolean | null {
   return null;
 }
 
+// Can this analyzer take the regular run's automatic tail retake (#2482)?
+// true: it speaks the facet protocol and knows placed tails, which it says by
+// reporting the tail curve either way. false: it said otherwise (no facet
+// protocol, an older one that would run a full analysis per track; or facets
+// with no tail-curve answer, one that predates placement and would read the
+// file's end again). null: not asked yet (no probe, or the local worker not
+// started). Read from what is already known, never asking: the retake
+// (analyze.ts tailRetakePlan) asks first, the Library count
+// (library-overview.ts) reads it as it stands.
+export function tailRetakeSupport(): boolean | null {
+  const facets = _backend === 'sidecar' ? _sidecarFacetsCapable : _backend === 'local' ? _localFacetsCapable : null;
+  if (facets == null) return null;
+  return facets && tailLoudnessCurveAvailable() != null;
+}
+
 // How many whole-file requests the sidecar runs at once in its own lane.
 // null = not advertised (local backend, or an older sidecar).
 export function wholeFileConcurrency(): number | null {
