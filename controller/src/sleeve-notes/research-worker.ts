@@ -450,7 +450,11 @@ export function researchQueueDetails(now = new Date(), allowIdleRescans = false,
   priority: number; attempts: number; runAfter: string | null;
   wikiNextChunk: number; researchNextSection: number;
 }> {
-  const jobs = db.prepare(`SELECT job.id, job.provider, job.subject_type AS subjectType,
+  const jobs = db.prepare(`WITH visible_jobs AS MATERIALIZED (
+      SELECT id FROM sleeve_research_jobs WHERE state IN ('queued','retry-at','running','failed')
+      UNION SELECT job_id FROM sleeve_wikipedia_rescan_requests
+    )
+    SELECT job.id, job.provider, job.subject_type AS subjectType,
       job.subject_id AS subjectId, job.capability, job.priority, job.attempts,
       job.origin_local_track_id AS originLocalTrackId,
       job.run_after AS runAfter, job.state, job.operator_requested AS operatorRequested,
@@ -463,24 +467,24 @@ export function researchQueueDetails(now = new Date(), allowIdleRescans = false,
         WHEN 'artist' THEN COALESCE((SELECT name FROM sleeve_artists WHERE id = job.subject_id), job.subject_id)
         WHEN 'recording' THEN COALESCE((SELECT title FROM sleeve_recordings WHERE id = job.subject_id), job.subject_id)
         WHEN 'local-track' THEN COALESCE((SELECT title FROM sleeve_local_attachments WHERE local_track_id = job.subject_id), job.subject_id)
-        WHEN 'release' THEN COALESCE((SELECT title FROM sleeve_releases
-          WHERE id = job.subject_id OR musicbrainz_release_group_id = job.subject_id LIMIT 1), job.subject_id)
+        WHEN 'release' THEN COALESCE(
+          (SELECT title FROM sleeve_releases WHERE id=job.subject_id),
+          (SELECT title FROM sleeve_releases WHERE musicbrainz_release_group_id=job.subject_id ORDER BY id LIMIT 1),
+          job.subject_id)
         ELSE job.subject_id END AS subjectTitle,
       CASE job.subject_type
         WHEN 'recording' THEN (SELECT artist.name FROM sleeve_recordings recording
           LEFT JOIN sleeve_artists artist ON artist.id = recording.artist_id WHERE recording.id = job.subject_id)
         WHEN 'local-track' THEN (SELECT artist FROM sleeve_local_attachments WHERE local_track_id = job.subject_id)
-        WHEN 'release' THEN (SELECT artist.name FROM sleeve_recording_releases link
-          JOIN sleeve_releases release ON release.id = link.release_id
-          JOIN sleeve_recordings recording ON recording.id = link.recording_id
-          LEFT JOIN sleeve_artists artist ON artist.id = recording.artist_id
-          WHERE release.id = job.subject_id OR release.musicbrainz_release_group_id = job.subject_id LIMIT 1)
+        WHEN 'release' THEN (SELECT name FROM sleeve_artists WHERE id=COALESCE(
+          ${repository.releaseArtistIdSql('job.subject_id', false)},
+          ${repository.releaseArtistIdSql('job.subject_id', true)}))
         ELSE NULL END AS subjectArtist
-    FROM sleeve_research_jobs job
+    FROM visible_jobs selected
+    CROSS JOIN sleeve_research_jobs job ON job.id=selected.id
     LEFT JOIN sleeve_wikipedia_scan_progress wiki ON wiki.job_id = job.id
     LEFT JOIN sleeve_research_progress progress ON progress.job_id = job.id
-    LEFT JOIN sleeve_wikipedia_rescan_requests rescan ON rescan.job_id = job.id
-    WHERE job.state IN ('queued', 'retry-at', 'running', 'failed') OR rescan.job_id IS NOT NULL`)
+    LEFT JOIN sleeve_wikipedia_rescan_requests rescan ON rescan.job_id = job.id`)
     .all() as Array<repository.PendingResearchJob & {
       subjectTitle: string; subjectArtist: string | null; state: string;
       operatorRequested: number; runAfter: string | null; wikiNextChunk: number; researchNextSection: number; playsConsumed: number;

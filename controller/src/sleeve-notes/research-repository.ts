@@ -2073,6 +2073,15 @@ export function researchStoreSummaryInDatabase(db: Database.Database): ResearchS
   };
 }
 
+/** Constrain the outer release lookup before following the recording links. */
+export function releaseArtistIdSql(id: string, group: boolean): string {
+  const key = group ? 'release.musicbrainz_release_group_id' : 'release.id';
+  return `(SELECT recording.artist_id FROM sleeve_releases release
+    CROSS JOIN sleeve_recording_releases link ON link.release_id=release.id
+    JOIN sleeve_recordings recording ON recording.id=link.recording_id
+    WHERE ${key}=${id} ORDER BY release.id,link.recording_id LIMIT 1)`;
+}
+
 /** Paged search over the retained collection, rather than a recent readout slice. */
 export function searchResearchStoriesInDatabase(db:Database.Database,input:{search?:string;category?:string;recent?:boolean;withdrawn?:boolean;limit?:number;offset?:number}={}) {
   const limit=Math.max(1,Math.min(200,Math.trunc(input.limit??30)));
@@ -2096,13 +2105,10 @@ export function searchResearchStoriesInDatabase(db:Database.Database,input:{sear
     LEFT JOIN sleeve_recordings r ON c.entity_type = 'recording' AND c.entity_id = r.id
     LEFT JOIN sleeve_releases local_release ON c.entity_type = 'release' AND c.entity_id = local_release.id
     LEFT JOIN sleeve_artists ra ON ra.id = r.artist_id
-    LEFT JOIN sleeve_artists album_artist ON album_artist.id = (
-      SELECT ar.artist_id FROM sleeve_recording_releases rr
-      JOIN sleeve_recordings ar ON ar.id=rr.recording_id
-      JOIN sleeve_releases rel ON rel.id=rr.release_id
-      WHERE (c.entity_type='release' AND rel.id=c.entity_id)
-        OR (c.entity_type='release-group' AND rel.musicbrainz_release_group_id=c.entity_id)
-      ORDER BY rr.release_id,rr.recording_id LIMIT 1)
+    LEFT JOIN sleeve_artists album_artist ON album_artist.id = CASE c.entity_type
+      WHEN 'release' THEN ${releaseArtistIdSql('c.entity_id', false)}
+      WHEN 'release-group' THEN ${releaseArtistIdSql('c.entity_id', true)}
+    END
     JOIN sleeve_source_documents s ON s.id = c.source_document_id
     WHERE ${pageFirst ? "c.id IN (SELECT id FROM page)" : claimScope}`;
   const categoryFilter=`(? = '' OR category = ? OR (? = 'stories-only' AND category NOT IN ('credits', 'musical-connections')))`;
@@ -2113,7 +2119,7 @@ export function searchResearchStoriesInDatabase(db:Database.Database,input:{sear
   const countedRows=input.recent?rows:`SELECT * FROM (${base})`;
   const args=[term,term,category,category,category];
   const total=(pageFirst
-    ? db.prepare(`SELECT COUNT(*) AS n FROM sleeve_claims c JOIN sleeve_source_documents s ON s.id=c.source_document_id
+    ? db.prepare(`SELECT COUNT(*) AS n FROM sleeve_claims c
         WHERE ${claimScope} AND ${categoryFilter}`).get(category,category,category)
     : db.prepare(`SELECT COUNT(*) AS n FROM (${countedRows}) WHERE ${where}`).get(...args)) as {n:number};
   const claims = (pageFirst
@@ -2173,14 +2179,16 @@ export function researchStoreReadoutInDatabase(db: Database.Database, limit = 80
     binExempt: exemptFromAutomaticRecycleBin(sourceProvider, spark.category, claimEvidence),
   }));
   const seriesDefinitions = new Map(seriesCatalogInDatabase(db, true).map((item) => [item.id, item]));
+  const seriesSourceIndex = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sleeve_series_source_url'").get()
+    ? 'INDEXED BY idx_sleeve_series_source_url' : '';
   const musicBrainzSeriesRows = db.prepare(`SELECT series.series_mbid AS id, series.series_name AS name,
     series.entity_type AS entityType, series.ranked, series.edition_year AS editionYear,
     series.fetched_at AS fetchedAt, series.next_refresh_at AS nextRefreshAt,
     series.attempts, series.last_error AS lastError,
     (SELECT COUNT(*) FROM sleeve_musicbrainz_series_members member
       WHERE member.series_mbid = series.series_mbid) AS members,
-    (SELECT COUNT(DISTINCT claim.id) FROM sleeve_source_documents source
-      JOIN sleeve_claims claim ON claim.source_document_id = source.id AND claim.enabled = 1
+    (SELECT COUNT(*) FROM sleeve_source_documents source ${seriesSourceIndex}
+      CROSS JOIN sleeve_claims claim ON claim.source_document_id = source.id AND claim.enabled = 1
       WHERE source.provider = 'musicbrainz-series'
         AND source.source_url = 'https://musicbrainz.org/series/' || series.series_mbid) AS localClaims,
     (SELECT COUNT(DISTINCT linked.local_album_id) FROM sleeve_series_library_claims linked

@@ -11,13 +11,19 @@ import { fileURLToPath } from 'node:url';
 import { STATE_DIR } from '../config.js';
 
 export const DB_PATH = `${STATE_DIR}/sleeve-notes.db`;
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 const APPLICATION_ID = 0x53574e31; // SWN1: distinguishes public v1 from old experiments.
 
 const RESEARCH_INDEXES = `
   CREATE INDEX IF NOT EXISTS idx_sleeve_artist_name ON sleeve_artists(lower(name));
   CREATE INDEX IF NOT EXISTS idx_sleeve_research_completion ON sleeve_research_jobs(state,completed_at);
   CREATE INDEX IF NOT EXISTS idx_sleeve_provider_success ON sleeve_provider_requests(outcome,requested_at);
+`;
+const READOUT_INDEXES = `
+  CREATE INDEX IF NOT EXISTS idx_sleeve_recording_releases_release
+    ON sleeve_recording_releases(release_id,recording_id);
+  CREATE INDEX IF NOT EXISTS idx_sleeve_series_source_url
+    ON sleeve_source_documents(source_url) WHERE provider='musicbrainz-series';
 `;
 
 let db: Database.Database | null = null;
@@ -252,7 +258,8 @@ export function migrate(d: Database.Database): void {
       if (!d.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='source_local_track_id'").get())
         d.exec('ALTER TABLE sleeve_connection_edges ADD COLUMN source_local_track_id TEXT REFERENCES sleeve_connection_library_tracks(local_track_id) ON DELETE SET NULL');
       d.exec('CREATE INDEX IF NOT EXISTS idx_sleeve_connection_source_local ON sleeve_connection_edges(source_local_track_id)');
-      migrateConnectionIndex(d);
+      if (version < 5) migrateConnectionIndex(d);
+      d.exec(READOUT_INDEXES);
       d.pragma(`user_version = ${SCHEMA_VERSION}`);
     })();
     return;
@@ -279,6 +286,7 @@ export function migrate(d: Database.Database): void {
     d.exec(RESEARCH_INDEXES);
     d.exec(readFileSync(new URL('./research-corrections-schema.sql', import.meta.url), 'utf8'));
     migrateConnectionIndex(d);
+    d.exec(READOUT_INDEXES);
     d.pragma(`application_id = ${APPLICATION_ID}`);
     d.pragma(`user_version = ${SCHEMA_VERSION}`);
   })();

@@ -67,6 +67,15 @@ test('concurrent tabs share one calculation, own writes invalidate, and reads yi
   assert.equal(fresh.artists[0].claims,5);
 });
 
+test('a background write does not queue a duplicate readout behind an identical request', async () => {
+  clearConnectionComputeCache();
+  const input = { kind: 'readout', queue: false } as const;
+  const first = cachedDashboardRead(input, db);
+  db.prepare("UPDATE sleeve_artists SET updated_at='later' WHERE id='artist'").run();
+  assert.equal(cachedDashboardRead(input, db), first);
+  await first;
+});
+
 test('a missing worker database fails without being created and later reads can recover', async () => {
   clearConnectionComputeCache();
   const gone=new Database(join(root,'gone.db'));

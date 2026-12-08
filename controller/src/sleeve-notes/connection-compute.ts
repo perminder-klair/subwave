@@ -46,12 +46,12 @@ function releaseWhenIdle(worker: ComputeWorker) {
     worker.idleTimer = setTimeout(() => stopComputeWorker(worker), 60_000).unref();
   }
 }
-function stopComputeWorker(worker: ComputeWorker): void {
+function stopComputeWorker(worker: ComputeWorker, error = new Error('Connection worker stopped')): void {
   clearIdleTimer(worker);
   const previous = worker.child;
   worker.child = null;
   previous?.kill();
-  for (const call of worker.pending.values()) { clearTimeout(call.timer); call.reject(new Error('Connection worker stopped')); }
+  for (const call of worker.pending.values()) { clearTimeout(call.timer); call.reject(error); }
   worker.pending.clear();
 }
 export function stopConnectionCompute(): void {
@@ -178,8 +178,7 @@ function compute<T>(path: string, kind: 'overview' | 'discoveries' | 'library-st
   return new Promise<T>((resolve, reject) => {
     const id = ++sequence;
     const timer = setTimeout(() => {
-      stopComputeWorker(worker);
-      reject(new Error('Connection calculation timed out'));
+      stopComputeWorker(worker, new Error(`Sleeve Notes ${dashboard?.kind ?? kind} timed out after 60 seconds`));
     }, 60_000).unref();
     worker.pending.set(id, { resolve: (result) => resolve(result as T), reject, timer });
     proc.send({ id, path, kind, edges, input, dashboard }, (error) => {
@@ -300,7 +299,10 @@ export function cachedDashboardRead(input: DashboardRead, db = open(), refresh =
   const key = JSON.stringify([db.name, input.kind === 'research-gaps' ? 0 : changes, input]);
   const saved = dashboardCache.get(key);
   if (!refresh && saved && saved.until > Date.now()) return Promise.resolve(saved.json);
-  const running = dashboardFlights.get(key);
+  // Background writes may change the cache revision during a slow read.
+  // A second readout should share the snapshot already being calculated.
+  const flightKey = input.kind === 'readout' ? JSON.stringify([db.name, input]) : key;
+  const running = dashboardFlights.get(flightKey);
   if (running) return running;
   const epoch = dashboardEpoch;
   const task = compute<string>(db.name, 'dashboard', undefined, undefined, input).then(json => {
@@ -310,7 +312,7 @@ export function cachedDashboardRead(input: DashboardRead, db = open(), refresh =
       while (dashboardCache.size > 4) dashboardCache.delete(dashboardCache.keys().next().value!);
     }
     return json;
-  }).finally(() => { if (dashboardFlights.get(key) === task) dashboardFlights.delete(key); });
-  dashboardFlights.set(key, task);
+  }).finally(() => { if (dashboardFlights.get(flightKey) === task) dashboardFlights.delete(flightKey); });
+  dashboardFlights.set(flightKey, task);
   return task;
 }
