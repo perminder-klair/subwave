@@ -19,7 +19,7 @@ import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js'
 import { nextTransitionLabel } from './queue/pure.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
 import type { QueueItem } from './queue/types.js';
-import { askedBySide } from './seam-ask-policy.js';
+import { askedBySide, standingAsk } from './seam-ask-policy.js';
 
 export interface SeamReadInput {
   nowMs: number;
@@ -40,6 +40,9 @@ export interface SeamReadInput {
   fadeOutSec?: number;
   /** The fade running now (queue.fadeOnAir), or null. */
   fade?: FadeState | null;
+  /** Index-aligned with `upcoming`: an operator ask can still land on the row
+   *  (the drain has not reached it). Absent: none is marked. */
+  takesAsk?: boolean[];
 }
 
 const num = (v: unknown): number | undefined =>
@@ -48,10 +51,13 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v 
 const yes = (v: unknown): true | undefined => (v === true ? true : undefined);
 const tenth = (v: number | null | undefined) => (v == null ? undefined : Math.round(v * 10) / 10);
 
-function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem, 'seamIn'> {
+// `prev` is the track an upcoming item follows, which decides whether its
+// entry ask still stands; undefined for the item on air, whose ask is history.
+function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueItem | null): Omit<SeamItem, 'seamIn'> {
   const t = item.track;
   const sent = item.sent === true;
   const ask = t.transitionAsk;
+  const operatorAsk = prev === undefined ? t.operatorAsk : standingAsk(t.operatorAsk, prev?.track?.id ?? null);
   return {
     id: t.id ?? null,
     title: t.title ?? null,
@@ -76,8 +82,8 @@ function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem
     // Per side: an operator ask outranks the DJ's on its own side only
     // (seam-ask-policy.ts askedBySide). applyMixTransition records the DJ's
     // ask only on an AI pick (aiPicked).
-    askedBy: askedBySide(t.operatorAsk, !!ask && item.aiPicked === true) ?? undefined,
-    operatorAsk: t.operatorAsk ? { ...t.operatorAsk } : undefined,
+    askedBy: askedBySide(operatorAsk, !!ask && item.aiPicked === true) ?? undefined,
+    operatorAsk: operatorAsk ? { ...operatorAsk } : undefined,
     mixDrops: (t.mixDrops ?? []).map(d => ({
       effect: d.effect,
       reason: d.reason,
@@ -99,6 +105,7 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
   return {
     asOf: nowMs,
     airsAtIs: 'fade-start',
+    asksAhead: true,
     crossfadeSec: input.crossfadeSec ?? undefined,
     switchedOff: TRANSITION_EFFECTS.filter(k => !enabled.has(k)),
     current: current
@@ -112,7 +119,8 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       const prev = n === 0 ? current : upcoming[n - 1];
       const airsInSec = timing[n]?.airsInSec;
       return {
-        ...projectItem(item, timing[n]?.durationSec ?? null),
+        ...projectItem(item, timing[n]?.durationSec ?? null, prev),
+        ...(input.takesAsk?.[n] ? { takesAsk: true as const } : {}),
         airsAt: airsInSec == null ? undefined : Math.round(nowMs + airsInSec * 1000),
         seamIn: { label: nextTransitionLabel(prev, item), source: 'armed' },
       };

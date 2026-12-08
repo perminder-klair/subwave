@@ -4,17 +4,34 @@
 // exactly what the drain would take back.
 //
 // The rules:
-//   * The ask lands on the NEXT track (upcoming[0]), named by `expectId` as
-//     /dj/fade and /dj/skip name theirs: a queue that moved on changes nothing
-//     (`track-changed`).
+//   * The ask lands on an UPCOMING track the drain has not reached, named by
+//     `expectId` as /dj/fade and /dj/skip name theirs: the first queued row
+//     with that id that is not handed over (`askTarget`). Usually that is not
+//     upcoming[0]: a pair-aware drain hands a track over as soon as a
+//     successor is queued behind it, so with two tracks queued the open seam
+//     is the one into the second (asks ahead, `asksAhead` on the seam read).
+//     A track no longer queued changes nothing (`track-changed`).
 //   * One ask per side, stored on the track (`track.operatorAsk`, so it rides
 //     queue.json): an entry gesture shapes the seam INTO the track, an exit
 //     gesture the seam OUT of it, as the seam read's `armed` does. The seam
-//     into the next track has the on-air track's exit on its other side, and
-//     that track is handed over, so its exit can never change here.
+//     into a track has its predecessor's exit on its other side: the track
+//     queued ahead of it, or the on-air track for upcoming[0], which is handed
+//     over, so its exit can never change here.
 //   * Only before the drain reaches the track. Once applyMixTransition has run
 //     on it its stamp is being written, so the ask is refused (`handed-over`)
 //     rather than left for a drain that will never read it.
+//   * An entry ask is for one seam: the pair it was pressed on. It keeps the
+//     id of the track it follows (`entryAfter`), and stands only while the
+//     track still follows that one (`standingAsk`). A queue edit that puts
+//     another track ahead of it (a move, a remove, a play-next) lapses the
+//     entry side: the seam read stops showing it, the drain does not overlay
+//     it, and a row taken back after its drain loses the operator's entry
+//     gesture when it is resent behind another track. The seam goes back to
+//     the DJ's (a plain crossfade on a resent row), never to an effect on a
+//     pair the operator did not press it for. An order that comes back before
+//     the drain brings the ask back. An exit ask is the track's own ending,
+//     so it rides the track wherever it moves. An ask stored before
+//     `entryAfter` existed has none and stands, as it did.
 //   * The DJ's flags are never touched at the press. The drain overlays the
 //     operator's side on them (`overlayOperatorAsk`) just after it records the
 //     DJ's ask, so the seam record keeps what the DJ asked for, the anti-streak
@@ -31,7 +48,11 @@
 //     switched off, no predecessor, a stem-blend or show-change seam, the
 //     previous exit owning the seam, the pair not suiting it, no tempo for a
 //     loop). The drain still judges it again, so a change between the press and
-//     the drain is a recorded drop, never an unvalidated stamp.
+//     the drain is a recorded drop, never an unvalidated stamp. A predecessor
+//     that is itself not drained yet is judged on the exit it would drain with
+//     (`exitAsAsked`: the operator's exit ask on it over the DJ's flag); what
+//     only its drain decides (the length cap's washout, a show-change cut, its
+//     own strips) is left to the drain's second judgement.
 //   * The one rule the operator is exempt from is the variety strip: it
 //     rations the model's habit, and a manual press is exempt from the
 //     automatic gates.
@@ -73,12 +94,61 @@ export function exitVeto(kind: 'washout' | 'loop', bpm: number | null | undefine
   return kind === 'loop' && !(bpm != null && bpm > 0) ? 'no-tempo' : null;
 }
 
+/** Which queued row an ask naming `expectId` lands on: the first with that id
+ *  the drain has not reached. A track queued twice is named by its open copy.
+ *  -1 with `handed-over` when every row of that id is handed over, with
+ *  `track-changed` when none is queued. */
+export function askTarget(
+  rows: readonly { id: string | null; handedOver: boolean }[],
+  expectId: string,
+): { index: number; reason?: undefined } | { index: -1; reason: 'track-changed' | 'handed-over' } {
+  let named = false;
+  for (let n = 0; n < rows.length; n++) {
+    if (rows[n].id !== expectId) continue;
+    if (!rows[n].handedOver) return { index: n };
+    named = true;
+  }
+  return { index: -1, reason: named ? 'handed-over' : 'track-changed' };
+}
+
+/** A predecessor as the press reads its exit. Drained (or with no exit ask),
+ *  its flags are what the drain left. Before its drain, the operator's exit
+ *  ask on it is what the overlay will put there, so the press on the track
+ *  behind it yields to that and not to the DJ's flag it replaces. */
+export function exitAsAsked(prev: Track): Track {
+  const exit = prev.operatorAsk?.exit;
+  if (!exit || prev.djGestures) return prev;
+  const out: Track = { ...prev };
+  delete out.washout;
+  delete out.washoutAuto;
+  delete out.loop;
+  if (exit !== 'normal') out[exit] = true;
+  return out;
+}
+
+/** The ask as it stands on a track that follows `prevId`: an entry ask made
+ *  behind another track has lapsed (see the rules above), an exit ask always
+ *  stands. Undefined once no side does. */
+export function standingAsk(ask: SeamOperatorAsk | undefined, prevId: string | null): SeamOperatorAsk | undefined {
+  if (!ask) return undefined;
+  if (ask.entry == null || ask.entryAfter === undefined || ask.entryAfter === prevId) return ask;
+  const { entry: _entry, entryAfter: _after, ...rest } = ask;
+  return rest.exit ? rest : undefined;
+}
+
+/** The entry ask that has lapsed on a track following `prevId`, or null. */
+export function lapsedEntry(ask: SeamOperatorAsk | undefined, prevId: string | null): NonNullable<SeamOperatorAsk['entry']> | null {
+  return ask?.entry != null && standingAsk(ask, prevId)?.entry == null ? ask.entry : null;
+}
+
 export interface SeamAskInput {
   expectId: string;
   effect: SeamAskEffect | null;
-  /** The next track, or null with nothing queued. */
+  /** The row the ask names (askTarget's), or null when no queued row has that
+   *  id. A row of that id the drain has reached reads `sent` or `drained`. */
   next: { id: string | null; sent: boolean; drained: boolean; stemSeam: boolean } | null;
-  /** What it follows at the drain: the on-air track, or null. */
+  /** What it follows at the drain: the track queued ahead of it, or the
+   *  on-air track for upcoming[0] (through exitAsAsked), or null. */
   prev: Track | null;
   djMode: boolean;
   /** settings.effectEnabled(effect), for a gesture. */
@@ -90,7 +160,8 @@ export interface SeamAskInput {
 }
 
 /** Why the press changes nothing, or null when it lands. The order is the
- *  drain's, so the reason is the one its strip would record. */
+ *  drain's, so the reason is the one its strip would record. `next` is the
+ *  row askTarget chose, or the first of that id when none is open. */
 export function seamAskRefusal(i: SeamAskInput): SeamAskRefusal | null {
   if (!i.next || i.next.id !== i.expectId) return 'track-changed';
   if (i.next.sent || i.next.drained) return 'handed-over';
@@ -107,18 +178,24 @@ export function seamAskRefusal(i: SeamAskInput): SeamAskRefusal | null {
 }
 
 /** The track's operator ask after the press: one side set or cleared. Null
- *  once neither side holds an ask. */
+ *  once neither side holds an ask. An entry ask keeps the id of the track it
+ *  was pressed behind (`prevId`; null with nothing before it), which is what
+ *  standingAsk reads. Omitted, no id is kept and the ask never lapses. */
 export function nextOperatorAsk(
   current: SeamOperatorAsk | undefined,
   side: SeamAskSide,
   effect: SeamAskEffect | null,
   by: string | null,
+  prevId?: string | null,
 ): SeamOperatorAsk | null {
   const out: SeamOperatorAsk = { ...(current ?? {}) };
   delete out.by;
+  if (side === 'entry') delete out.entryAfter;
   if (effect == null) delete out[side];
-  else if (side === 'entry') out.entry = effect as NonNullable<SeamOperatorAsk['entry']>;
-  else out.exit = effect as NonNullable<SeamOperatorAsk['exit']>;
+  else if (side === 'entry') {
+    out.entry = effect as NonNullable<SeamOperatorAsk['entry']>;
+    if (prevId !== undefined) out.entryAfter = prevId;
+  } else out.exit = effect as NonNullable<SeamOperatorAsk['exit']>;
   if (out.entry == null && out.exit == null) return null;
   const sender = by ?? current?.by;
   return sender ? { ...out, by: sender } : out;
@@ -134,9 +211,25 @@ export function nextOperatorAsk(
  *  reads the DJ's choice where it would without an ask. A later pass (a row a
  *  queue edit took back and the drain resends) finds them kept, overlays
  *  nothing and returns them, so a gesture the first pass stripped stays
- *  stripped, as the DJ's does. Null with no ask. */
-export function overlayOperatorAsk(track: Track): DjGestures | null {
-  if (track.djGestures) return track.djGestures;
+ *  stripped, as the DJ's does. Null with no ask.
+ *
+ *  `prevId` is the track this one follows at this drain. An entry ask pressed
+ *  behind another track has lapsed (standingAsk): it comes off the stored ask
+ *  and is not overlaid, so the DJ's entry stands. On a later pass its gesture
+ *  was already overlaid, so it comes off the track's flags: a plain crossfade,
+ *  since the DJ's own entry went at the overlay. The drain logs it
+ *  (lapsedEntry). Omitted, nothing lapses. */
+export function overlayOperatorAsk(track: Track, prevId?: string | null): DjGestures | null {
+  const lapsed = prevId === undefined ? null : lapsedEntry(track.operatorAsk, prevId);
+  if (lapsed) {
+    const standing = standingAsk(track.operatorAsk, prevId!);
+    if (standing) track.operatorAsk = standing;
+    else delete track.operatorAsk;
+  }
+  if (track.djGestures) {
+    if (lapsed && lapsed !== 'normal') delete track[lapsed];
+    return track.djGestures;
+  }
   const ask = track.operatorAsk;
   if (!ask) return null;
   const dj: DjGestures = {};

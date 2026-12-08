@@ -1025,8 +1025,10 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
 
 // The operator's transition ask (#2511; rules in broadcast/seam-ask-policy.ts).
 // Body: { expectId, effect, side? }. Sets (or, with `effect: null`, clears)
-// the operator's ask on one side of the NEXT track, `expectId` naming it as
-// /dj/fade names its own: an entry gesture shapes the seam into it, an exit
+// the operator's ask on one side of an upcoming track the drain has not
+// reached, `expectId` naming it as /dj/fade names its own (asks ahead: the
+// seam read marks those rows `takesAsk`): an entry gesture shapes the seam
+// into it, an exit
 // gesture the seam out of it; `normal` asks for a plain crossfade on `side`
 // (default entry). It replaces the DJ's ask on that side at the drain, which
 // judges it as it judges the DJ's.
@@ -1037,7 +1039,7 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
 // the ask as `operatorAsk`, and `askedBy` credits each side on its own.
 // Admin only; a token needs the `air` scope (S6).
 const SEAM_ASK_TARGET_MESSAGES = {
-  'track-changed': 'that track is no longer the next one — nothing changed',
+  'track-changed': 'that track is no longer in the queue — nothing changed',
   'handed-over': 'that track has already been handed to the mixer, so its seam is set — nothing changed',
 } as const;
 
@@ -1056,7 +1058,7 @@ router.post('/dj/seam/ask', requireAdmin, operatorOnAir, validateBody(seamAskBod
       return res.status(409).json({ error, reason: result.reason });
     }
     const track = result.item.track;
-    recordOperatorPress({ action: 'transition', effect, side: result.side, track });
+    recordOperatorPress({ action: 'transition', effect, side: result.side, track, ...(result.ahead ? { ahead: true } : {}) });
     res.json({ ok: true, trackId: track.id ?? null, side: result.side, effect, operatorAsk: track.operatorAsk ?? null });
   } catch (err) {
     queue.log('error', `/dj/seam/ask failed: ${(err as Error).message}`);

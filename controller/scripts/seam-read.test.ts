@@ -207,6 +207,20 @@ test('GET /dj/seam is admin only and answers the schema from the live queue', as
   }
 });
 
+test('the read says it takes asks ahead, and marks the rows an ask can land on', () => {
+  const read = buildSeamRead(input({
+    upcoming: [item({ title: 'Held' }, { sent: true }), item({ title: 'Open' })],
+    takesAsk: [false, true],
+  }));
+  assert.equal(read.asksAhead, true);
+  assert.deepEqual(read.upcoming.map(u => u.takesAsk), [undefined, true]);
+  seamReadSchema.parse(read);
+  // An older station's body (neither field) still parses.
+  const older: Record<string, unknown> = { ...read, upcoming: read.upcoming.map(({ takesAsk: _t, ...u }) => u) };
+  delete older.asksAhead;
+  seamReadSchema.parse(older);
+});
+
 test('the read says its airsAt is the fade-start, so a console can tell a fixed station', () => {
   const read = buildSeamRead(input());
   assert.equal(read.airsAtIs, 'fade-start');
