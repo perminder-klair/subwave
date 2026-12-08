@@ -433,7 +433,8 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
     // untaggable memory. The input and the write are the bulk path's own
     // (tagInputFor, recordTagAnswer), so the model hears the same evidence
     // (#2281), an empty answer is left untagged and marked here too, never saved
-    // as a tag (#2283), and the measured stamp is the same one. Step 1 wrote the
+    // as a tag (#2283), an answer with no energy is not saved at all (#2488),
+    // and the measured stamp is the same one. Step 1 wrote the
     // row this input is built from.
     if (!rec) return res.status(404).json({ error: 'track metadata not found' });
     const input = tagInputFor(rec);
@@ -449,6 +450,11 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         `/library/retag ${id}: untaggable (${result.offVocab ? 'every mood was outside the vocabulary' : "the model couldn't tell"}), left untagged`,
       );
       return res.json({ id, moods: [], energy: null, untaggable: true });
+    }
+    if (outcome === 'no-energy') {
+      // Moods but no energy (#2488): nothing saved, the stored tags stand.
+      queue.log('warn', `/library/retag ${id}: the model named moods but no energy, nothing saved`);
+      return res.status(502).json({ error: 'the model named moods but no energy · nothing saved, try again' });
     }
     const tagged = library.get(id);
     res.json({ id, moods: result.moods, energy: result.energy, taggedAt: tagged?.taggedAt });
