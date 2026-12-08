@@ -9,8 +9,11 @@
 //   * nothing airs until the change; then the line airs with its own words,
 //     kind and gain, stays verbatim when raw, carries the operator press beside
 //     it, and plays its sound effect under it;
-//   * a line written for a part of the day that has passed at its change is
-//     dropped, the whole press with it;
+//   * a line written for a part of the day, a DJ session or a host epoch that
+//     has passed at its change is dropped, the whole press with it;
+//   * a placed line passes to the next row when its own row is removed;
+//   * inside a placement a refused place reads as refused (placementRefused),
+//     so a runner with a fallback line stops;
 //   * an exchange places every line under one id, shows as one entry, and is
 //     taken back whole by DELETE /dj/drop/:id;
 //   * refusals: a row not queued or airing (409, before anything is written), a
@@ -48,7 +51,7 @@ delete process.env.ADMIN_PASS;
 const { queue } = await import('../src/broadcast/queue.js');
 const session = await import('../src/broadcast/session.js');
 const { PLACED_DIR } = await import('../src/broadcast/voice-drop.js');
-const { newPlacement, withPlacement, writingForLater } = await import('../src/broadcast/placed-line.js');
+const { newPlacement, placedLineStale, placementRefused, withPlacement, writingForLater } = await import('../src/broadcast/placed-line.js');
 const { buildContextLines } = await import('../src/llm/dj.js');
 const { getClockContext } = await import('../src/context.js');
 const { default: express } = await import('express');
@@ -198,6 +201,59 @@ test('a line whose part of the day has passed at its change is dropped', async (
   item('q-B').drops[0].line.daypart = live === 'this morning' ? 'tonight' : 'this morning';
   await queue.airIntro(item('q-B'), null);
   assert.equal(aired.length, 0);
+});
+
+test('a line placed in one DJ session is dropped when the session has rolled by its change', async () => {
+  const r = await post('/dj/say', { text: 'Before the roll.', before: 'q-B' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(item('q-B').drops[0].line.sessionId, session.getSession()!.id);
+  session.start(context());
+  await queue.airIntro(item('q-B'), null);
+  assert.equal(aired.length, 0, 'not into the next session in the old voice');
+  assert.ok(!session.getSession()!.messages.some((t: any) => t.text === 'Before the roll.'));
+});
+
+test('a line placed under one host is dropped when the host has changed by its change', async () => {
+  const r = await post('/dj/say', { text: 'Old host speaking.', before: 'q-B' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // A stamp from a show and host that are no longer on air.
+  item('q-B').drops[0].line.hostSpeech = { showKey: 'show:gone', personaId: 'old-host', revision: 0 };
+  await queue.airIntro(item('q-B'), null);
+  assert.equal(aired.length, 0);
+});
+
+test('placedLineStale: session, host and daypart, and an unstamped line airs', () => {
+  const now = { daypart: 'this morning', sessionId: 's1', hostCurrent: true };
+  assert.equal(placedLineStale({ daypart: 'this morning', sessionId: 's1' }, now), null);
+  assert.equal(placedLineStale({}, now), null, 'a line from before the stamps fails open');
+  assert.match(placedLineStale({ daypart: null, sessionId: 's0' }, now)!, /session/);
+  assert.match(placedLineStale({ daypart: null, sessionId: 's1' }, { ...now, hostCurrent: false })!, /host/);
+  assert.match(placedLineStale({ daypart: 'tonight', sessionId: 's1' }, now)!, /tonight/);
+});
+
+test('removing its row passes a placed line to the next one, still a line', async () => {
+  const r = await post('/dj/say', { text: 'Moves with the gap.', before: 'q-B' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await queue.removeUpcomingItem(item('q-B'))).ok, true);
+  assert.deepEqual((await rowOf('q-C')).drops, [{ id: r.body.placed.id, kind: 'say', durationSec: r.body.placed.durationSec }]);
+  const placed = (await (await fetch(`${http.url}/dj/placed`)).json() as any).placed;
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].before, 'q-C');
+  await queue.airIntro(item('q-C'), null);
+  assert.deepEqual(aired.map(a => a.text), ['Moves with the gap.']);
+});
+
+test('a place the row refuses reads as refused inside the press, and nothing is placed', async () => {
+  const placement = newPlacement('q-nope', 'segment');
+  const refused = await withPlacement(placement, async () => {
+    assert.equal(placementRefused(), false, 'nothing offered yet');
+    const outcome = await queue.announce('A feature.', 'programme-feature');
+    assert.equal(outcome.accepted, false);
+    return placementRefused();
+  });
+  assert.equal(refused, true);
+  assert.deepEqual(placement.outcome, { ok: false, reason: 'not-queued' });
+  assert.equal(placementRefused(), false, 'outside the press');
 });
 
 test('an exchange places every line under one id, shows as one entry, and comes back out whole', async () => {

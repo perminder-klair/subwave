@@ -56,7 +56,7 @@ import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './op
 import { micPublic } from './mic-state.js';
 import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS } from './mic-policy.js';
 import { dropBoothText, PLACED_DIR } from './voice-drop.js';
-import { currentPlacement, type PlacementScope } from './placed-line.js';
+import { currentPlacement, placedLineStale, type PlaceRefusal, type PlacementScope } from './placed-line.js';
 import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
@@ -224,6 +224,12 @@ const newQid = () => randomBytes(6).toString('hex');
 // like any clip; their lengths were measured when they came in (voice-drop.ts).
 function dropsVoiceMs(drops: readonly PlacedDrop[]): number {
   return drops.reduce((sum, d) => sum + paddedSpeechMs(Math.round(d.durationSec * 1000)), 0);
+}
+
+// How the booth log names a placed press.
+function placedPressLabel(line: PlacedLine): string {
+  if (line.press === 'segment') return `${line.kind} segment`;
+  return line.press === 'say' ? 'line' : 'skill segment';
 }
 
 // A row's drops by press: a placed line may be several clips under one id
@@ -4087,13 +4093,15 @@ class Queue {
   // drop is the clip itself, verbatim, gain 0, on the link's channel. A line
   // airs as the queue would have aired it at the press (its kind's channel,
   // its gain, its words and meta, so a styled line joins the DJ's memory now
-  // and a raw one stays verbatim), with its sound effect under it, unless the
-  // part of the day it was written in has passed: then it is dropped, as a
-  // held ident is.
+  // and a raw one stays verbatim), with its sound effect under it, unless it
+  // went stale while it waited (placed-line.ts placedLineStale: the part of
+  // the day, the session or the host it was written in has passed): then the
+  // whole press is dropped, as a held ident is.
   private async airPlacedDrops(item: QueueItem, { overBed }: { overBed: boolean }) {
     item.introAired = true;
     this.persist();
     const liveDaypart = getClockContext().spokenDaypart;
+    const liveSessionId = session.getSession()?.id ?? null;
     const skipped = new Set<string>();
     for (const drop of item.drops ?? []) {
       const line = drop.line;
@@ -4103,10 +4111,13 @@ class Queue {
         this.log('error', `${what} placed before "${item.track?.title}" lost its file, so it did not air`);
         continue;
       }
-      if (line && stationIdDaypartDrifted(line.daypart, liveDaypart)) {
+      const stale = line
+        ? placedLineStale(line, { daypart: liveDaypart, sessionId: liveSessionId, hostCurrent: session.isHostSpeechCurrent(line.hostSpeech) })
+        : null;
+      if (stale) {
         // The whole press goes: half an exchange is not a line.
         skipped.add(drop.id);
-        this.log('scheduler', `${what} placed before "${item.track?.title}" did not air: it was written for the ${line.daypart} and it is now ${liveDaypart}`);
+        this.log('scheduler', `${what} placed before "${item.track?.title}" did not air: ${stale}`);
         continue;
       }
       const kind = line ? line.kind : 'dj-speak';
@@ -4129,7 +4140,12 @@ class Queue {
       try {
         const handoff = await this._airVoice(targetFile, drop.wavPath, text, line ? line.gainDb : 0, { onQueued: q => this.onQueued(q, seg) });
         void this.onSpoken(handoff, seg);
-        if (line?.sfx) await this.playSfx(line.sfx, { underVoice: true });
+        // Not awaited, as the say route's own effect never was: the next clip
+        // does not wait on it, and its failure is not the line's.
+        if (line?.sfx) {
+          void this.playSfx(line.sfx, { underVoice: true })
+            .catch(err => this.log('error', `Sound effect under a placed line failed: ${(err as Error).message}`));
+        }
       } catch (err) {
         this.log('error', `Air ${line ? 'placed line' : 'voice drop'} failed: ${(err as Error).message}`);
       }
@@ -4155,11 +4171,11 @@ class Queue {
 
   // The change into `item` is the operator's: its link goes, before or after
   // its render, so the host never talks there (voice-drop.ts).
-  private yieldLinkTo(item: QueueItem, cause: 'drop' | 'mic') {
+  private yieldLinkTo(item: QueueItem, cause: 'drop' | 'line' | 'mic') {
     if (!item.introScript && !item.introWav) return;
     const wav = this.clearLink(item);
     if (wav) void unlink(wav).catch(() => {});
-    const taker = cause === 'mic' ? 'live mic' : 'voice drop';
+    const taker = { mic: 'live mic', drop: 'voice drop', line: 'placed line' }[cause];
     this.log('link-skip', `Dropped the link before "${item.track?.title}" — the operator's ${taker} takes that change`);
   }
 
@@ -4332,7 +4348,7 @@ class Queue {
    *  its drops change. */
   async placeVoice(qid: string, placing: PlacedDrop[]): Promise<
     | { ok: true; item: QueueItem }
-    | { ok: false; reason: 'not-queued' | 'airing' | 'break-armed' | 'mixer-busy' }
+    | { ok: false; reason: PlaceRefusal }
   > {
     const outcome = await this.withSenderLock(async () => {
       const item = this.upcoming.find(i => this.qidOf(i) === qid);
@@ -4343,11 +4359,11 @@ class Queue {
       if (refit !== 'ok') return { ok: false as const, reason: refit };
       // The refit awaited the mixer; the row may have left meanwhile.
       if (!this.upcoming.includes(item)) return { ok: false as const, reason: 'not-queued' as const };
-      this.yieldLinkTo(item, 'drop');
-      item.drops = [...(item.drops ?? []), ...placing];
       const line = placing[0]?.line;
+      this.yieldLinkTo(item, line ? 'line' : 'drop');
+      item.drops = [...(item.drops ?? []), ...placing];
       this.log('scheduler', line
-        ? `operator placed a ${line.press === 'say' ? 'line' : line.press === 'segment' ? `${line.kind} segment` : 'skill segment'} before "${item.track?.title}": ${placing.map(d => `"${normalizeForDisplay(d.line?.logText ?? d.line?.text ?? '')}"`).join(' / ')}`
+        ? `operator placed a ${placedPressLabel(line)} before "${item.track?.title}": ${placing.map(d => `"${normalizeForDisplay(d.line?.logText ?? d.line?.text ?? '')}"`).join(' / ')}`
         : `operator placed a voice drop before "${item.track?.title}"`);
       this.persist();
       return { ok: true as const, item };
@@ -4371,6 +4387,10 @@ class Queue {
     if (placing.outcome && !placing.outcome.ok) return false;
     const press = claimOperatorPress();
     const liveDaypart = stationIdDaypartStamp(getClockContext().spokenDaypart, speakClockAllowed());
+    // The session and host it is written under: at its change a roll or a
+    // host change drops it (placed-line.ts placedLineStale).
+    const sessionId = session.getSession()?.id ?? null;
+    const hostSpeech = session.captureHostSpeech();
     const copies: string[] = [];
     try {
       await mkdir(PLACED_DIR, { recursive: true });
@@ -4393,6 +4413,8 @@ class Queue {
           ...(l.legacy === false ? { legacy: false } : {}),
           ...(sfx ? { sfx } : {}),
           daypart: l.noClockClaim ? null : liveDaypart,
+          sessionId,
+          hostSpeech,
         };
         drops.push({
           id: placing.id, wavPath, durationSec: clipDurationMs(wavPath, l.text) / 1000,
@@ -4417,7 +4439,7 @@ class Queue {
 
   /** Takes a placed drop out of the queue and deletes its file. Under the
    *  sender lock, as placing one is. */
-  async removeDrop(id: string): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'airing' | 'break-armed' | 'mixer-busy' }> {
+  async removeDrop(id: string): Promise<{ ok: true } | { ok: false; reason: PlaceRefusal }> {
     const holder = () => this.upcoming.find(i => i.drops?.some(d => d.id === id));
     const outcome = await this.withSenderLock(async () => {
       const item = holder();
@@ -4480,7 +4502,10 @@ class Queue {
     for (const { from, to } of fates) {
       const drops = from.drops ?? [];
       delete from.drops;
-      const what = `voice drop${drops.length > 1 ? 's' : ''} before "${from.track?.title}"`;
+      // A press of placed lines is one entry, however many clips it holds.
+      const n = new Set(drops.map(d => d.id)).size;
+      const noun = drops.every(d => d.line) ? 'placed line' : drops.some(d => d.line) ? 'placed voice item' : 'voice drop';
+      const what = `${noun}${n > 1 ? 's' : ''} before "${from.track?.title}"`;
       if (to) {
         incoming.set(to, [...(incoming.get(to) ?? []), ...drops]);
         this.log('scheduler', `${what} now before "${to.track?.title}"`);
@@ -4492,7 +4517,7 @@ class Queue {
         : `${what} removed with it`);
     }
     for (const [to, drops] of incoming) {
-      this.yieldLinkTo(to, 'drop');
+      this.yieldLinkTo(to, drops.every(d => d.line) ? 'line' : 'drop');
       to.drops = [...drops, ...(to.drops ?? [])];
       // Drops passed onto a row whose bed is already in the mixer: a bed sized
       // for its link may be too short for them. The removal may itself hold

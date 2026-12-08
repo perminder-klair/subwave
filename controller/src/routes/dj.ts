@@ -735,8 +735,6 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
 
   const kind = SAY_KINDS.includes(req.body?.kind) ? req.body.kind : 'dj-speak';
   const mode = req.body?.mode === 'styled' ? 'styled' : 'raw';
-  const before = placeBefore(req.body);
-  if (before === false) return res.status(400).json({ error: 'before must be a queued row\'s qid' });
 
   // Validate up front so a typo is a 400, not a silent no-op inside playSfx
   // after the voice has already been rendered.
@@ -745,10 +743,8 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
     const names = (await sfxLib.list()).map(e => e.name).join(', ');
     return res.status(400).json({ error: `unknown sound effect: ${sfxName}${names ? `. Available: ${names}` : ''}` });
   }
-  // Placed (placed-line.ts): refused before a model or a voice runs when the
-  // row can't take it now. Asked again as it is placed.
-  if (before && refusePlacement(res, before)) return;
-  const placement = before ? newPlacement(before, 'say', { sfx: sfxName || null }) : null;
+  const placement = placementFor(req.body, res, 'say', { sfx: sfxName || null });
+  if (placement === undefined) return;
 
   try {
     const outcome = await placedOrNow(placement, async () => {
@@ -827,21 +823,37 @@ const DROP_REFUSALS = {
   'mixer-busy': 'the mixer is busy; try again',
 } as const;
 
-// `before` on a say, segment or skill: absent or '' is "now", a string is a
-// qid, anything else is refused (false).
-function placeBefore(body: unknown): string | false {
+// The placement a say, segment or skill asks for with `before`
+// (placed-line.ts): null to air now (absent or ''), undefined once it has
+// answered a refusal. Refused before a model or a voice runs: 400 when
+// `before` is not a string or `notPlaceable` names why the press can't wait,
+// 409 when the row can't take it now. placeVoice asks the row again as the
+// words are placed.
+function placementFor(
+  body: unknown,
+  res: express.Response,
+  press: PlacementScope['press'],
+  { sfx = null, notPlaceable }: { sfx?: string | null; notPlaceable?: () => string | null } = {},
+): PlacementScope | null | undefined {
   const raw = (body as { before?: unknown } | null)?.before;
-  if (raw == null) return '';
-  return typeof raw === 'string' ? raw.trim() : false;
-}
-
-// Refuse a placement the row can't take now, before anything is written.
-// True when it answered.
-function refusePlacement(res: express.Response, before: string): boolean {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') {
+    res.status(400).json({ error: 'before must be a queued row\'s qid' });
+    return undefined;
+  }
+  const before = raw.trim();
+  if (!before) return null;
+  const why = notPlaceable?.() ?? null;
+  if (why) {
+    res.status(400).json({ error: why, reason: 'not-placeable' });
+    return undefined;
+  }
   const refused = queue.placeRefusalFor(before);
-  if (!refused) return false;
-  res.status(409).json({ error: DROP_REFUSALS[refused], reason: refused });
-  return true;
+  if (refused) {
+    res.status(409).json({ error: DROP_REFUSALS[refused], reason: refused });
+    return undefined;
+  }
+  return newPlacement(before, press, { sfx });
 }
 
 // Run `fn` placed when there is a placement, else as it always ran.
@@ -948,18 +960,15 @@ router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
     return res.status(400).json({ error: `type must be one of: ${DJ_SEGMENT_TYPES.join(', ')}` });
   }
   const run = SEGMENTS[type];
-  const before = placeBefore(req.body);
-  if (before === false) return res.status(400).json({ error: 'before must be a queued row\'s qid' });
   // Placed (placed-line.ts): only a segment that is not about the moment it
   // is written in, and only before a row that can take it now.
-  if (before) {
-    const rule = SEGMENT_PLACEMENT[type];
-    if (!rule.placeable) {
-      return res.status(400).json({ error: `a ${SEGMENT_LABELS[type].toLowerCase()} can't be placed: ${rule.why}`, reason: 'not-placeable' });
-    }
-    if (refusePlacement(res, before)) return;
-  }
-  const placement = before ? newPlacement(before, 'segment') : null;
+  const placement = placementFor(req.body, res, 'segment', {
+    notPlaceable: () => {
+      const rule = SEGMENT_PLACEMENT[type];
+      return rule.placeable ? null : `a ${SEGMENT_LABELS[type].toLowerCase()} can't be placed: ${rule.why}`;
+    },
+  });
+  if (placement === undefined) return;
   try {
     // null: the queue refused the line. An error, not a success in the words of
     // a line that never aired: the dash toast prints `spoken` as "on air", and
@@ -986,12 +995,10 @@ router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'name is required' });
   }
-  const before = placeBefore(req.body);
-  if (before === false) return res.status(400).json({ error: 'before must be a queued row\'s qid' });
-  if (before && refusePlacement(res, before)) return;
   // Placed (placed-line.ts): the skill writes without the clock reading or
   // the track on air now, and one with nothing to say without them stands down.
-  const placement = before ? newPlacement(before, 'skill') : null;
+  const placement = placementFor(req.body, res, 'skill');
+  if (placement === undefined) return;
   try {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.

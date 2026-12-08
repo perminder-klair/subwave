@@ -20,14 +20,22 @@
 //     now" line, the services' nowPlaying()), since it will have changed. A
 //     skill that has nothing to say without it stands down as it would with
 //     nothing on air;
+//   * the clip belongs to the session and host it was written in. One that
+//     waits across a session roll (a show change) or a host change is dropped
+//     at air (placedLineStale), whatever its words: it is in the old host's
+//     voice, and appended to the new session it would reach the next show's
+//     prompts as that show's own line;
 //   * the segments that are about the moment itself are refused before
-//     anything is written (placement-policy, PLACEABLE_SEGMENTS).
+//     anything is written (SEGMENT_PLACEMENT).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
-import type { DjSegmentType } from '../schemas/dj.js';
+import type { DjSegmentType, PlaceRefusalReason } from '../schemas/dj.js';
+import { stationIdDaypartDrifted } from './clock-policy.js';
 
-export type PlaceRefusal = 'not-queued' | 'airing' | 'break-armed' | 'mixer-busy';
+/** A refusal met as a press is placed; `not-placeable` is the route's own,
+ *  decided before anything is written. */
+export type PlaceRefusal = Exclude<PlaceRefusalReason, 'not-placeable'>;
 
 export interface PlacementScope {
   /** The queued row's qid the press waits before. */
@@ -60,6 +68,12 @@ export function currentPlacement(): PlacementScope | undefined {
   return scope.getStore();
 }
 
+/** Whether the open placement was refused as it was placed: a runner with a
+ *  fallback line stops, since the fallback would be refused too. */
+export function placementRefused(): boolean {
+  return scope.getStore()?.outcome?.ok === false;
+}
+
 /** Whether the line being written now airs later than now: its prompt must
  *  not read the moment (the exact clock, the track on air). */
 export function writingForLater(): boolean {
@@ -82,4 +96,30 @@ export const SEGMENT_PLACEMENT: Record<DjSegmentType, { placeable: true } | { pl
 /** The segment types a press may place, in list order. */
 export function placeableSegments(types: readonly DjSegmentType[]): DjSegmentType[] {
   return types.filter(t => SEGMENT_PLACEMENT[t].placeable);
+}
+
+/** What a placed line was written under, stamped as it is placed. */
+export interface PlacedLineStamp {
+  /** The part of the day, or null when the words make no clock claim. */
+  daypart: string | null;
+  /** The DJ session it was written in. */
+  sessionId: string | null;
+}
+
+/** Why a placed line must not air at its change, or null when it may. `now`
+ *  is the live daypart, session and whether the host epoch it was written in
+ *  (session.isHostSpeechCurrent) still holds. A missing stamp fails open, as
+ *  a line placed before the stamp existed has none. */
+export function placedLineStale(
+  line: Partial<PlacedLineStamp>,
+  now: { daypart: string | null; sessionId: string | null; hostCurrent: boolean },
+): string | null {
+  if (line.sessionId && now.sessionId && line.sessionId !== now.sessionId) {
+    return 'it was written for a DJ session that has since ended';
+  }
+  if (!now.hostCurrent) return 'the host has changed since it was written';
+  if (stationIdDaypartDrifted(line.daypart, now.daypart)) {
+    return `it was written for the ${line.daypart} and it is now ${now.daypart}`;
+  }
+  return null;
 }

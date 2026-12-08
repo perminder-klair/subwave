@@ -346,4 +346,10 @@ export interface PlacedLine {
   /** The part of the day the words were written in, or null when they make
    *  no clock claim (operator words, the clock off). Drifted at air: dropped. */
   daypart: string | null;
+  /** The DJ session the words were written in. Rolled at air: dropped
+   *  (placed-line.ts placedLineStale). Absent on a line placed before it. */
+  sessionId?: string | null;
+  /** The show and host epoch the words were written in, or null outside a
+   *  scheduled show. A host change at air: dropped. */
+  hostSpeech?: HostSpeechStamp | null;
 }

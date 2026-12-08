@@ -71,6 +71,19 @@ function output<T extends z.ZodRawShape>(shape: T) {
 }
 
 /** Shared output shape for the request tools — mirrors GET /request/:id. */
+// `before` on the say, segment and skill tools (POST /dj/say, /dj/segment,
+// /dj/skill), and the `placed` answer each gives with it.
+const PLACE_BEFORE = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Optional: a queued track's qid (from subwave_queue's upcoming rows). The words are " +
+      "written and voiced now and wait in the queue, airing at the change into that track. " +
+      "Omit to air now.",
+  );
+const PLACED_OUTPUT = z.object({ id: z.string(), before: z.string(), durationSec: z.number() });
+
 const REQUEST_OUTPUT = {
   requestId: z.string(),
   status: z.string().describe("'pending' | 'resolved' | 'failed' | 'unknown'"),
@@ -582,15 +595,7 @@ export function registerSubwaveTools(
               "(defaults available on most stations: airhorn, record-scratch, applause, " +
               "whoosh, drum-roll). Omit for voice only.",
           ),
-        before: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Optional: a queued track's qid (from subwave_queue's upcoming rows). The words are " +
-              "written and voiced now and wait in the queue, airing at the change into that track. " +
-              "Omit to air now.",
-          ),
+        before: PLACE_BEFORE,
       },
       outputSchema: output({
         ok: z.boolean(),
@@ -598,7 +603,7 @@ export function registerSubwaveTools(
         kind: z.string(),
         spoken: z.string(),
         sfx: z.string().nullable().optional(),
-        placed: z.object({ id: z.string(), before: z.string(), durationSec: z.number() }).optional(),
+        placed: PLACED_OUTPUT.optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
@@ -635,21 +640,13 @@ export function registerSubwaveTools(
         type: z
           .enum(DJ_SEGMENT_TYPES)
           .describe("Which scripted segment to fire. With `before`, only 'station-id' and 'programme-feature'."),
-        before: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Optional: a queued track's qid (from subwave_queue's upcoming rows). The words are " +
-              "written and voiced now and wait in the queue, airing at the change into that track. " +
-              "Omit to air now.",
-          ),
+        before: PLACE_BEFORE,
       },
       outputSchema: output({
         ok: z.boolean(),
         type: z.string(),
         spoken: z.string(),
-        placed: z.object({ id: z.string(), before: z.string(), durationSec: z.number() }).optional(),
+        placed: PLACED_OUTPUT.optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
@@ -703,21 +700,13 @@ export function registerSubwaveTools(
         "subwave_list_skills.",
       inputSchema: {
         name: z.string().min(1).describe("Skill name from subwave_list_skills, e.g. 'weather'."),
-        before: z
-          .string()
-          .min(1)
-          .optional()
-          .describe(
-            "Optional: a queued track's qid (from subwave_queue's upcoming rows). The words are " +
-              "written and voiced now and wait in the queue, airing at the change into that track. " +
-              "Omit to air now.",
-          ),
+        before: PLACE_BEFORE,
       },
       outputSchema: output({
         ok: z.boolean(),
         name: z.string(),
         spoken: z.string().nullable(),
-        placed: z.object({ id: z.string(), before: z.string(), durationSec: z.number() }).nullable().optional(),
+        placed: PLACED_OUTPUT.nullable().optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
