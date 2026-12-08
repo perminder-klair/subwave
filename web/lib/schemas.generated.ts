@@ -7045,6 +7045,27 @@ export const seamOperatorAskSchema = z.object({
 });
 export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
 
+/** Why an operator ask stopped standing. One today: the track now follows
+ *  another than the one the entry ask was pressed behind (a move, a remove or
+ *  a Play next put it there). */
+export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
+export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
+
+/** An operator ask that lapsed (#2518): which side, what was asked, and why.
+ *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
+ *  ask was for another pair, so it was never judged on this one. */
+export const seamAskLapseSchema = z.object({
+  side: z.literal('entry'),
+  effect: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]),
+  reason: z.enum(SEAM_ASK_LAPSE_REASONS),
+  /** The id of the track the ask was pressed behind (null: nothing was). */
+  pressedAfter: z.string().nullable(),
+  /** The drain dropped it: the row was sent without it. Absent while the row
+   *  waits, when an order that comes back still brings the ask back. */
+  drained: z.literal(true).optional(),
+});
+export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
+
 /** Who decides one side of a track's seams: the AI DJ or an operator. */
 export const SEAM_ASKERS = ['dj', 'operator'] as const;
 export type SeamAsker = (typeof SEAM_ASKERS)[number];
@@ -7146,10 +7167,19 @@ export const seamItemSchema = z.object({
    *  stands: an entry ask that lapsed (the track now follows another) is not
    *  listed. */
   operatorAsk: seamOperatorAskSchema.optional(),
+  /** The operator's entry ask that lapsed on this track, and why (#2518):
+   *  pending while the row waits for the drain, `drained` once it was sent
+   *  without it. Absent when no ask lapsed, or a later press replaced it. */
+  operatorAskLapsed: seamAskLapseSchema.optional(),
   /** An operator ask can still land on this upcoming track: the drain has not
    *  reached it. True or absent, and only on a station that says `asksAhead`.
-   *  Not `!sent`: a row a queue edit took back is unsent and still set. */
+   *  Not `!sent`: a row a queue edit took back is unsent and still set, except
+   *  for the one case `takesAskSide` names. */
   takesAsk: z.literal(true).optional(),
+  /** `entry`: only an entry ask can land. A row a queue edit took back after
+   *  its drain, whose operator entry ask lapsed with the move, takes a fresh
+   *  one for its new pair; its exit stays the drain's. Absent: either side. */
+  takesAskSide: z.literal('entry').optional(),
   mixDrops: z.array(seamDropSchema),
   /** A bed was pushed ahead of this track; its link airs over the bed. */
   bedded: z.literal(true).optional(),

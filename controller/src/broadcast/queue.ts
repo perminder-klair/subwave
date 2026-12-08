@@ -1677,6 +1677,24 @@ class Queue {
     return item.sent === true || this._mixApplied.has(item) || item.track?.djGestures != null;
   }
 
+  // A handed-over row a queue edit has back, whose operator entry ask lapsed
+  // with the edit: a fresh entry ask may land on it (seam-ask-policy.ts
+  // entryReopened, #2518).
+  private askEntryReopened(item: QueueItem): boolean {
+    return seamAsk.entryReopened({
+      sent: item.sent === true,
+      handedOver: this.askHandedOver(item),
+      ask: item.track?.operatorAsk,
+      prevId: this.seamPrevOf(item)?.id ?? null,
+      reopened: item.track?.askReopened === true,
+    });
+  }
+
+  // Whether an ask on `side` is refused as handed over.
+  private askHandedOverFor(item: QueueItem, side: 'entry' | 'exit'): boolean {
+    return this.askHandedOver(item) && !(side === 'entry' && this.askEntryReopened(item));
+  }
+
   applyMixTransition(item: QueueItem) {
     const persona: Persona | null = settings.getEffectivePersona();
     if (!item?.track) return;
@@ -2431,7 +2449,7 @@ class Queue {
     const wav = item.introWav;
     item.introWav = null;
     if (wav) await unlink(wav).catch(() => {});
-    await this.removeUpcomingItem(item, cleanShow ? 'clean show' : closedShow ? 'requests closed' : 'length policy');
+    await this.removeUpcomingItem(item, cleanShow ? 'clean show' : closedShow ? 'requests closed' : 'length policy', { lockHeld: true });
     return true;
   }
 
@@ -5837,10 +5855,21 @@ class Queue {
   // `dropCause`: what becomes of the voice drops placed before this row
   // (drop-placement-policy.ts). An operator removal passes them to the next
   // row; a clear passes 'clear': what it removes, it removes.
-  async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropCause = 'operator' }: { dropCause?: DropRemovalCause } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
+  // `lockHeld`: the caller holds the sender lock (an S2 edit), which the
+  // take-back of the rows behind needs; without it the removal takes the lock
+  // for that step itself.
+  //
+  // Removing a SENT row takes every sent row behind it back from the mixer,
+  // last first, for the drain to send again behind their new neighbours
+  // (#2518), as a move does (applyOrder): the row after it was stamped for a
+  // pair that no longer exists, its entry gesture (the DJ's, or an operator
+  // ask, which lapses) judged against the track just removed. A row the mixer
+  // will not give back stops it there and keeps its stamps, logged.
+  async removeUpcomingItem(item: QueueItem, reason = 'operator', { dropCause = 'operator', lockHeld = false }: { dropCause?: DropRemovalCause; lockHeld?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: 'not-queued' | 'already-playing' }> {
     if (!this.upcoming.includes(item)) return { ok: false, reason: 'not-queued' };
     const trackId = item.track?.id || '';
     await this.discardUnpublishedBlend(item);
+    const wasSent = item.sent === true;
 
     if (item.sent) {
       await this.sentRowsLanded();
@@ -5882,9 +5911,11 @@ class Queue {
     // the successor's stamped head-skip would then cut an intro no clip
     // fronts. Pull the clip and, while the successor is still unsent, clear
     // its seam stamps so it drains with its intrinsic head. A successor
-    // already sent keeps them — its cue_in is annotated and gone, and the
-    // clip still fronts it coherently; only the seam INTO the clip is abrupt
-    // (accepted, as above). Same best-effort rules as the incoming half.
+    // already sent is taken back below with its clip (takeBackForResend) and
+    // drains again; one the mixer will not give back keeps them — its cue_in
+    // is annotated and gone, and the clip still fronts it coherently; only the
+    // seam INTO the clip is abrupt (accepted, as above). Same best-effort
+    // rules as the incoming half.
     if (item.stemBlend) {
       const next = this.upcoming[this.upcoming.indexOf(item) + 1];
       if (next?.stemSeam && next.track?.id) {
@@ -5916,7 +5947,32 @@ class Queue {
     this.settleRemovedDrops(idx !== -1 ? before : [], dropCause);
     this.log('scheduler', `${reason} removed from queue: ${item.track.title} — ${item.track.artist}`);
     this.persist();
+    if (wasSent && idx !== -1) {
+      const behind = this.upcoming.slice(idx).filter(i => i.sent);
+      if (behind.length) {
+        const taken = lockHeld
+          ? await this.resendRowsBehind(behind)
+          : await this.withSenderLock(() => this.resendRowsBehind(behind));
+        if (taken === 'mixer-busy') this.log('error', `the rows behind removed "${item.track?.title}" stay in the mixer with the stamps for their old neighbours: a drain held the mixer`);
+      }
+    }
     return { ok: true };
+  }
+
+  // Take `rows` (sent, in queue order) back for the drain to resend, last
+  // first, so the mixer's FIFO keeps the order: a refusal stops it there, and
+  // the rows ahead of it stay in the mixer as they were. Under the sender lock.
+  private async resendRowsBehind(rows: QueueItem[]): Promise<void> {
+    for (const row of [...rows].reverse()) {
+      if (!this.upcoming.includes(row) || !row.sent) continue;
+      const result = await this.takeBackForResend(row);
+      if (result !== 'ok') {
+        this.log('error', `"${row.track?.title}" stays in the mixer with the stamps for its old neighbour (${result}), and so does every row ahead of it`);
+        break;
+      }
+      this.log('scheduler', `took "${row.track?.title}" back from the mixer to send again behind its new neighbour`);
+    }
+    this.persist();
   }
 
   // Drop the picks the DJ has queued so a change the operator just made applies
@@ -6267,7 +6323,7 @@ class Queue {
       // it: a track that starts meanwhile makes the row behind it the next one,
       // and that one can have left dj_queue for air.
       const wasHead = this.isMixerHead(item);
-      const removed = await this.removeUpcomingItem(item);
+      const removed = await this.removeUpcomingItem(item, 'operator', { lockHeld: true });
       if (!removed.ok) {
         if (removed.reason !== 'already-playing') return { ok: false as const, reason: 'not-queued' as const };
         const head = wasHead || this.isMixerHead(item);
@@ -6306,7 +6362,7 @@ class Queue {
         }
         // Asked before and after the handoff wait, as in removeUpcomingChecked.
         const wasHead = this.isMixerHead(item);
-        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropCause: 'clear' });
+        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropCause: 'clear', lockHeld: true });
         if (result.ok) removed++;
         else {
           const head = wasHead || this.isMixerHead(item);
@@ -7085,7 +7141,7 @@ class Queue {
       markers: readSeamMarkers(),
       fadeOutSec: fadePolicy.fadeSecFor(s?.crossfadeDuration),
       fade: this.fadeOnAir(nowMs),
-      takesAsk: this.upcoming.map(i => !this.askHandedOver(i)),
+      takesAsk: this.upcoming.map(i => (!this.askHandedOver(i) ? true : this.askEntryReopened(i) ? 'entry' : false)),
     });
   }
 
@@ -7102,15 +7158,15 @@ class Queue {
     side: 'entry' | 'exit' | undefined,
     by: string | null,
   ): { ok: true; item: QueueItem; side: 'entry' | 'exit'; ahead: boolean } | { ok: false; reason: SeamAskRefusal } {
+    const resolvedSide = seamAsk.askSide(effect, side);
     const target = seamAsk.askTarget(
-      this.upcoming.map(i => ({ id: i.track?.id ?? null, handedOver: this.askHandedOver(i) })),
+      this.upcoming.map(i => ({ id: i.track?.id ?? null, handedOver: this.askHandedOverFor(i, resolvedSide) })),
       expectId,
     );
     // Refused: the first row of that id, so the policy says which refusal.
     const item = (target.index >= 0 ? this.upcoming[target.index] : this.upcoming.find(i => i.track?.id === expectId)) ?? null;
     const prevTrack = item ? this.seamPrevOf(item) : null;
     const prev = prevTrack ? seamAsk.exitAsAsked(prevTrack) : null;
-    const resolvedSide = seamAsk.askSide(effect, side);
     const gesture = effect && effect !== 'normal' ? effect : null;
     const reason = seamAsk.seamAskRefusal({
       expectId,
@@ -7118,7 +7174,7 @@ class Queue {
       next: item ? {
         id: item.track?.id ?? null,
         sent: item.sent === true,
-        drained: this.askHandedOver(item),
+        drained: this.askHandedOverFor(item, resolvedSide),
         stemSeam: item.stemSeam === true,
       } : null,
       prev,
@@ -7130,9 +7186,15 @@ class Queue {
     if (reason) return { ok: false, reason };
     // A lapsed entry ask (the row moved since) goes with this press.
     const prevId = prevTrack?.id ?? null;
+    // Read before the write: the press replaces the lapsed ask that reopens it.
+    const reopening = resolvedSide === 'entry' && this.askHandedOver(item!);
     const ask = seamAsk.nextOperatorAsk(seamAsk.standingAsk(item!.track.operatorAsk, prevId), resolvedSide, effect, by, prevId);
     if (ask) item!.track.operatorAsk = ask;
     else delete item!.track.operatorAsk;
+    // A press on the entry side answers whatever lapsed there.
+    if (resolvedSide === 'entry') delete item!.track.operatorAskLapsed;
+    // The drain has been here: the next one writes the entry side again.
+    if (reopening) item!.track.askReopened = true;
     this.persist();
     const what = effect == null ? 'cleared (back to the DJ\'s)' : effect;
     this.log('mix', `operator ${resolvedSide} ask ${what} → "${item!.track.title}"`, { by, side: resolvedSide, effect });
