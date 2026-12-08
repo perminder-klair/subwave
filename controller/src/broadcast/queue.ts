@@ -144,6 +144,8 @@ import {
   EMPTY_DJ_QUEUE_CLEAR_THRESHOLD,
   effectiveStartedAtIso,
   effectiveStartedAtMs,
+  heardAtMs,
+  heardDelayMs,
   handoffAnchorReachesBoundary,
   boundaryCarriesTrackVoice,
   exchangeSegment,
@@ -203,6 +205,7 @@ import {
   jingleWindow,
   lastAiredJingleFilename,
   interposedSince,
+  readJingleMarker,
   type QueuedVoice,
   type VoiceHandoff,
 } from './queue/voice-io.js';
@@ -263,6 +266,9 @@ function sameDrops(now: readonly PlacedDrop[] | undefined, then: readonly Placed
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
 const OVERLAY_HEAD_WINDOW_MS = NOW_PLAYING_POLL_MS * 2;
+// Watcher ticks that look again for a jingle marker that landed after the
+// track it preceded was seen (#2519): it trails now-playing.json by ~50 ms.
+const HEARD_RECHECK_TICKS = 2;
 
 // Everything the outside world is told about ONE spoken segment, held in a
 // single value because it is now read twice — once when the clip is committed
@@ -563,6 +569,17 @@ class Queue {
   // it started, for the admin seam read (GET /dj/seam). Memory only: after a
   // restart the read has no label for the seam on air, which it says (absent).
   _airedSeam: { item: QueueItem; label: string | null } | null = null;
+  // A track that came on with no marker between it and the song before (#2519):
+  // the jingle marker lands ~50 ms after now-playing.json and the watcher can
+  // tick in between, so the next HEARD_RECHECK_TICKS ticks look again
+  // (recheckJingleSeam), and a late marker sets the seam label and the heard
+  // delay together. Null once found, run out, or the track has moved on.
+  private _jingleSeamRecheck: {
+    item: QueueItem;
+    outgoing: { track: Track; startedAt?: string } | null;
+    prevStartedMs: number;
+    ticksLeft: number;
+  } | null = null;
   _lastBedStartedAt = 0;               // bed-playing.json's last-seen startedAt — the edge onBedStarted fires on
   _recentEffects: string[] = [];  // the model's last few transition CHOICES — anti-streak guard + fed back into the pick event turn
   _mixApplied = new WeakSet<QueueItem>(); // items applyMixTransition has reached — their ask is the ledger's, not a pending one
@@ -1976,6 +1993,39 @@ class Queue {
     }
   }
 
+  // Stamp the heard delay on a track a between-tracks jingle aired ahead of
+  // (queue/pure.ts heardDelayMs; the last marker of a run carries its whole
+  // wait). The outgoing track's own cross stamp is its buffered tail, else the
+  // station crossfade. Nothing is stored when the jingle is unmeasured.
+  private stampHeardDelay(item: QueueItem, outgoing: { track: Track } | null) {
+    const stampMs = item.startedAt ? Date.parse(item.startedAt) : NaN;
+    const own = Number(outgoing?.track?.crossSec);
+    const crossSec = Number.isFinite(own) && own > 0 ? own : Number(settings.get()?.crossfadeDuration);
+    const delay = heardDelayMs(stampMs, readJingleMarker(), Number.isFinite(crossSec) ? crossSec : null);
+    if (delay == null) return;
+    item.heardDelayMs = delay;
+    this.persist();
+  }
+
+  // The late-marker look (see _jingleSeamRecheck). Runs once per watcher tick
+  // after onTrackStarted; a marker that lands now sets the seam label the seam
+  // read shows, notes any entry gesture it stranded, and stamps the heard delay.
+  // The play record and event already went out with the first reading.
+  recheckJingleSeam() {
+    const r = this._jingleSeamRecheck;
+    if (!r) return;
+    if (this.current !== r.item) { this._jingleSeamRecheck = null; return; }
+    if (interposedSince(r.prevStartedMs) === 'jingle') {
+      this._jingleSeamRecheck = null;
+      const seam = seamRecordAtPlay(r.outgoing, r.item, 'jingle');
+      for (const k of seam.stranded) this.noteDrop(r.item.track, k, 'jingle-seam');
+      if (this._airedSeam?.item === r.item) this._airedSeam = { item: r.item, label: seam.label };
+      this.stampHeardDelay(r.item, r.outgoing);
+      return;
+    }
+    if (--r.ticksLeft <= 0) this._jingleSeamRecheck = null;
+  }
+
   // Seconds before the on-air track's EFFECTIVE end (min of tagged duration
   // and any cue_out stamped at its drain), or null when unknowable — boot,
   // recover, untracked auto plays. Null degrades every consumer to today's
@@ -1984,7 +2034,9 @@ class Queue {
     const cur = this.current;
     if (!cur?.startedAt) return null;
     const nowMs = Date.now();
-    const startedMs = effectiveStartedAtMs(cur, nowMs);
+    // Uncapped: after a jingle seam the track is first heard in the future,
+    // and the whole wait is still ahead of its end (#2519).
+    const startedMs = effectiveStartedAtMs(cur, nowMs, { uncapped: true });
     let durSec = Number(cur.track?.duration) || 0;
     if (!durSec && cur.track?.id) durSec = Number(library.get(cur.track.id)?.durationSec) || 0;
     return remainingSec(
@@ -4862,7 +4914,7 @@ class Queue {
       const endedAt = new Date().toISOString();
       // The idle-pause bookkeeping (#2403) only shifts the live clock; a
       // history row keeps the raw air time and nothing else.
-      const { pausedMs: _pausedMs, pausedAt: _pausedAt, ...played } = this.current;
+      const { pausedMs: _pausedMs, pausedAt: _pausedAt, heardDelayMs: _heardDelayMs, ...played } = this.current;
       this.history.unshift({ ...played, endedAt });
       this.history = this.history.slice(0, 50);
       // Append to the rolling 24h sidecar used by the picker's recents window.
@@ -4994,9 +5046,18 @@ class Queue {
     // two songs does to it. An entry gesture stranded by a jingle is noted as
     // a drop here, the one strip that happens in the mixer rather than the drain.
     const prevStartedMs = outgoingPrev?.startedAt ? Date.parse(outgoingPrev.startedAt) : NaN;
-    const seam = seamRecordAtPlay(outgoingPrev, this.current, interposedSince(prevStartedMs));
+    const interposed = interposedSince(prevStartedMs);
+    const seam = seamRecordAtPlay(outgoingPrev, this.current, interposed);
     for (const k of seam.stranded) this.noteDrop(this.current.track, k, 'jingle-seam');
     this._airedSeam = { item: this.current, label: seam.label };
+    // After a between-tracks jingle the track is heard a tail and a jingle
+    // after its stamp (#2519). With nothing interposed yet, the marker may
+    // still be on its way: look again on the next ticks.
+    this._jingleSeamRecheck = null;
+    if (interposed === 'jingle') this.stampHeardDelay(this.current, outgoingPrev);
+    else if (!interposed && Number.isFinite(prevStartedMs)) {
+      this._jingleSeamRecheck = { item: this.current, outgoing: outgoingPrev, prevStartedMs, ticksLeft: HEARD_RECHECK_TICKS };
+    }
     const transitionAsk = this.current.track.transitionAsk ?? null;
     const transitionDrops = this.current.track.mixDrops?.length ? this.current.track.mixDrops : null;
 
@@ -6840,6 +6901,7 @@ class Queue {
       this._nowPlaying = await this.readNowPlayingFromDisk();
       this._nowPlayingFresh = true;
       this.onTrackStarted(this._nowPlaying);
+      this.recheckJingleSeam();
       // Beds ride the same tick rather than a poller of their own — a bed's
       // start is a track-boundary event like any other, and the 1.5s cadence is
       // already inside the head budget bed-policy sizes the bed with.
@@ -6916,6 +6978,14 @@ class Queue {
             // time (#2403) so listener clocks and progress bars count audible
             // playback only, while history retains the original air timestamp.
             startedAt: effectiveStartedAtIso(this.current, nowMs) ?? this.current.startedAt,
+            // When the track was first heard, after a between-tracks jingle
+            // (#2519): the clock anchor every forecast below counts from. It
+            // can sit in the future while the jingle plays, which startedAt
+            // (capped at now) never does. Absent when nothing delayed it.
+            heardAt: (() => {
+              const ms = heardAtMs(this.current, nowMs);
+              return ms == null ? undefined : new Date(ms).toISOString();
+            })(),
             duration: seconds(this.playableSecOf(this.current)),
           }
         : null,
@@ -6942,6 +7012,12 @@ class Queue {
       // off itself (schemas/transitions.ts seamReadSchema says the same on
       // GET /dj/seam). Absent on a station whose airsAt is the previous end.
       airsAtIs: 'fade-start' as const,
+      // What the on-air track's clock counts from (#2519): 'heard' means a
+      // track after a between-tracks jingle is counted from when it was first
+      // heard (current.heardAt), so airsAt already holds the jingle. A console
+      // that adds a jingle's length itself drops that when it sees this.
+      // Absent on a station from before it.
+      airsAtFrom: 'heard' as const,
       // The revision of the upcoming order (S2, queue-edit-policy.ts): an edit
       // sends the one it read, and a stale one is refused with this order.
       queueRev: this.queueRevision(),
@@ -6975,6 +7051,7 @@ class Queue {
       nowMs,
       current: this.current,
       currentStartedAtMs: effectiveStartedAtMs(this.current, nowMs),
+      currentHeardAtMs: heardAtMs(this.current, nowMs),
       currentSeamLabel: this.current && this._airedSeam?.item === this.current ? this._airedSeam.label : undefined,
       currentDurationSec: this.current ? this.playableSecOf(this.current) : null,
       upcoming: this.upcoming,

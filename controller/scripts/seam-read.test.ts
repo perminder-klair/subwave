@@ -247,3 +247,38 @@ test('the read says its airsAt is the fade-start, so a console can tell a fixed 
   delete older.airsAtIs;
   seamReadSchema.parse(older);
 });
+
+// #2519: after a between-tracks jingle the on-air clock counts from when the
+// track was first heard. The read says so (airsAtFrom), so a console that adds
+// the jingle itself drops that, and carries current.heardAt.
+test('the read says its clock counts from the heard time, and carries heardAt', () => {
+  const on = item({ title: 'On', duration: 200 }, { sent: true });
+  const read = buildSeamRead(input({ current: on, currentStartedAtMs: NOW, currentHeardAtMs: NOW + 14_200.4 }));
+  assert.equal(read.airsAtFrom, 'heard');
+  assert.equal(read.current?.startedAt, NOW);
+  assert.equal(read.current?.heardAt, NOW + 14_200);
+  seamReadSchema.parse(read);
+  const plain = buildSeamRead(input({ current: on, currentStartedAtMs: NOW }));
+  assert.equal('heardAt' in (plain.current ?? {}), false, 'absent when nothing delayed the track');
+  const older: Record<string, unknown> = { ...read };
+  delete older.airsAtFrom;
+  seamReadSchema.parse(older);
+});
+
+test('GET /dj/seam counts the forecast from the heard time after a jingle', async () => {
+  const startedAt = new Date(Date.now() - 3_000).toISOString();
+  q.current = item({ title: 'On', duration: 200, crossSec: 8 }, { sent: true, startedAt, heardDelayMs: 17_000 });
+  q.upcoming = [item({ title: 'Next', duration: 180 }, { sent: true })];
+  try {
+    const body = seamReadSchema.parse(await (await fetch(`${base}/dj/seam`, { headers: auth })).json());
+    assert.equal(body.airsAtFrom, 'heard');
+    const heard = Date.parse(startedAt) + 17_000;
+    assert.ok(body.current?.heardAt && Math.abs(body.current.heardAt - heard) < 50);
+    assert.ok(body.current?.startedAt && body.current.startedAt <= body.asOf, 'startedAt never past asOf');
+    // Heard at +17 s, 200 s long, less the outgoing 8 s cross.
+    assert.ok(body.upcoming[0].airsAt && Math.abs(body.upcoming[0].airsAt - (heard + 192_000)) < 2_000);
+  } finally {
+    q.current = null;
+    q.upcoming = [];
+  }
+});

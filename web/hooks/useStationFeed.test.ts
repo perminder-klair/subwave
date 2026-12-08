@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StationState } from '@/lib/types';
-import { feedState } from './useStationFeed';
+import { feedState, HEARD_MAX_AHEAD_MS, serverTrackStartMs } from './useStationFeed';
 
 const poll = (startedMsAgo: number, endedMsAgo: number | null): StationState => ({
   current: { title: 'Song', startedAt: '2026-10-29T10:00:00.000Z' },
@@ -33,4 +33,29 @@ test('everything else in the payload is kept', () => {
   assert.equal(st.timezone, 'Europe/London');
   // An older controller's payload passes through unchanged.
   assert.deepEqual(feedState({ upcoming: [], history: [] }), { upcoming: [], history: [] });
+});
+
+// #2519: after a between-tracks jingle the track is stamped as the outgoing
+// tail is fed and heard a tail and a jingle later. The feed counts elapsed time
+// and progress, and switches the title, from heardAt when /state sends it.
+test('the track clock prefers heardAt, even while it sits ahead of now', () => {
+  const now = Date.parse('2026-12-08T10:00:00.000Z');
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const cur = { title: 'Song', startedAt: iso(now - 60_000), heardAt: iso(now - 42_800) };
+  assert.equal(serverTrackStartMs('Song', cur, now), now - 42_800);
+  // During the jingle: startedAt capped at the server's now, heardAt ahead.
+  assert.equal(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now), heardAt: iso(now + 14_200) }, now), now + 14_200);
+});
+
+test('without a usable heardAt the clock is startedAt, as before', () => {
+  const now = Date.parse('2026-12-08T10:00:00.000Z');
+  const iso = (ms: number) => new Date(ms).toISOString();
+  assert.equal(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now - 5_000) }, now), now - 5_000, 'an older controller');
+  assert.equal(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now - 5_000), heardAt: 'nonsense' }, now), now - 5_000);
+  assert.equal(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now - 5_000), heardAt: iso(now - 9_000) }, now), now - 5_000, 'never before the stamp');
+  assert.equal(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now), heardAt: iso(now + HEARD_MAX_AHEAD_MS + 1) }, now), now, 'too far ahead');
+  // The existing guards still hold.
+  assert.ok(Number.isNaN(serverTrackStartMs('Other', { title: 'Song', startedAt: iso(now - 5_000) }, now)), 'another track');
+  assert.ok(Number.isNaN(serverTrackStartMs('Song', { title: 'Song', startedAt: iso(now + 30_000), heardAt: iso(now + 40_000) }, now)), 'a server clock skewed into the future');
+  assert.ok(Number.isNaN(serverTrackStartMs(null, { title: 'Song', startedAt: iso(now) }, now)));
 });

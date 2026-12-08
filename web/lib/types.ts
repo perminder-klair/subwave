@@ -170,6 +170,10 @@ export interface QueueEntry {
   t?: string;
   /** When the track started airing; set once it reaches the air. */
   startedAt?: string;
+  /** The on-air row only: when it was first heard, after a between-tracks
+   *  jingle (#2519). Can sit in the future while the jingle plays. Absent when
+   *  nothing delayed it, and on an older controller. */
+  heardAt?: string;
   endedAt?: string;
   /** When it joined the queue — earlier than it aired, often by minutes. */
   queuedAt?: string;
@@ -227,6 +231,11 @@ export interface StationState {
    *  fade in begins, with each seam's overlap already taken off. Absent on an
    *  older controller, whose airsAt is the previous item's end. */
   airsAtIs?: 'fade-start';
+  /** What the on-air clock counts from: 'heard' means a track after a
+   *  between-tracks jingle counts from `current.heardAt`, when it was first
+   *  heard (#2519). Absent on an older controller, which counts from the
+   *  stamp taken as the outgoing track's tail was fed. */
+  airsAtFrom?: 'heard';
   history: QueueEntry[];
   timezone?: string;
   locale?: StationLocale;
