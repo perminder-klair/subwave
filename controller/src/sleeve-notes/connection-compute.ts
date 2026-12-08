@@ -7,12 +7,14 @@ import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type Database from 'better-sqlite3';
 import { open } from './db.js';
-import { buildConnectionLibraryPatch, connectionRevision, publishConnectionLibraryPatch } from './library-connections.js';
+import { connectionRevision } from './library-connections.js';
 import { researchConnectionsOverviewInDatabase } from './connections-overview.js';
 import type { ConnectionEdgeType } from './research-repository.js';
 import { eligibleSleeveNotesForSegmentInDatabase, inspectExtendedSleeveNoteInDatabase, type ExtendedSleeveNoteInspection,
   type SleeveNoteSelectionCandidate } from './link-selection.js';
 import * as settings from '../settings.js';
+import { reconcileConnectionIndex } from './connection-index.js';
+import { sendResearchWrite } from './database-writer.js';
 
 let sequence = 0;
 function createComputeWorker() {
@@ -23,7 +25,6 @@ function createComputeWorker() {
 const interactiveWorker = createComputeWorker();
 const dashboardWorker = createComputeWorker();
 const readoutWorker = createComputeWorker();
-const reconciliationWorker = createComputeWorker();
 type ComputeWorker = ReturnType<typeof createComputeWorker>;
 let selectionChild: ChildProcess | null = null;
 let selectionSequence = 0;
@@ -57,7 +58,6 @@ export function stopConnectionCompute(): void {
   stopComputeWorker(interactiveWorker);
   stopComputeWorker(dashboardWorker);
   stopComputeWorker(readoutWorker);
-  stopComputeWorker(reconciliationWorker);
   stopSleeveSelectionCompute();
 }
 
@@ -150,9 +150,8 @@ function selectInChild(path: string, selection: SleeveNoteSelectionInput): Promi
   });
 }
 
-function compute<T>(path: string, kind: 'overview' | 'matches' | 'discoveries' | 'library-stories' | 'dashboard', edges?: readonly ConnectionEdgeType[], input?: Parameters<typeof searchResearchStoriesInDatabase>[1], dashboard?: DashboardRead): Promise<T> {
-  const worker = kind === 'matches' ? reconciliationWorker
-    : kind === 'dashboard' ? dashboard?.kind === 'readout' ? readoutWorker : dashboardWorker : interactiveWorker;
+function compute<T>(path: string, kind: 'overview' | 'discoveries' | 'library-stories' | 'dashboard', edges?: readonly ConnectionEdgeType[], input?: Parameters<typeof searchResearchStoriesInDatabase>[1], dashboard?: DashboardRead): Promise<T> {
+  const worker = kind === 'dashboard' ? dashboard?.kind === 'readout' ? readoutWorker : dashboardWorker : interactiveWorker;
   clearIdleTimer(worker);
   if (!worker.child) {
     const proc = fork(fileURLToPath(new URL('./connection-compute-worker.ts', import.meta.url)), [], {
@@ -243,11 +242,8 @@ export async function eligibleSleeveNotesForSegmentInBackground(
 }
 
 export async function reconcileConnectionsInBackground(db: Database.Database): Promise<number | null> {
-  if (db.memory) {
-    const patch = buildConnectionLibraryPatch(db);
-    return publishConnectionLibraryPatch(db, patch) ? patch.factsRevision : null;
-  }
-  return compute<number | null>(db.name, 'matches');
+  if (db.memory) return reconcileConnectionIndex(() => db);
+  return sendResearchWrite<number>({ kind: 'connection-index' });
 }
 
 /** O(1) invalidation, shared in-flight reads, bounded cache, pre-serialized JSON. */

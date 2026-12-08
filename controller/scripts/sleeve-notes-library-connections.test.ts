@@ -10,7 +10,7 @@ import type { SleeveRelationshipType } from '../src/sleeve-notes/provider.js';
 const root = createTempDir(join(tmpdir(), 'subwave-library-connections-'));
 process.env.STATE_DIR = root;
 const { migrate, close } = await import('../src/sleeve-notes/db.js');
-const { cacheConnectionLibraryTracks, reconcileLibraryConnections, libraryConnectionsInDatabase, connectionRevision } = await import('../src/sleeve-notes/library-connections.js');
+const { cacheConnectionLibraryTracks, reconcileLibraryConnections, libraryConnectionsInDatabase } = await import('../src/sleeve-notes/library-connections.js');
 const { ConnectionLibraryWorker } = await import('../src/sleeve-notes/connection-library-worker.js');
 const { loadExtendedSleeveNoteCandidatesInDatabase, selectMostSpecificEligibleClaim } = await import('../src/sleeve-notes/link-selection.js');
 const { researchConnectionsGraphInDatabase, replaceAutomaticWikipediaClaimsInDatabase } = await import('../src/sleeve-notes/research-repository.js');
@@ -112,44 +112,24 @@ test('copies on different albums resolve when their recording MBID proves they a
   db.close();
 });
 
-test('a shared contributor ID and role connects local peer recordings and boosts the credit Spark', () => {
+test('credit claims survive without a track match or contributor expansion', () => {
   const db = fixture();
   recording(db, 'peer', 'Peer', '3');
-  recording(db, 'namesake', 'Namesake', '4');
-  recording(db, 'different-role', 'Different Role', '5');
   credit(db, 'source-credit', 'source');
   credit(db, 'peer-credit', 'peer');
-  credit(db, 'namesake-credit', 'namesake', 'other-person');
-  credit(db, 'writer-credit', 'different-role', 'person', 'Writer');
   relation(db, 'external-sample', 'samples');
   cacheConnectionLibraryTracks(db, [
     { id: 'local-source', title: 'Source', artist: 'Band' },
     { id: 'local-peer', title: 'Peer', artist: 'Band' },
-    { id: 'local-namesake', title: 'Namesake', artist: 'Band' },
-    { id: 'local-writer', title: 'Different Role', artist: 'Band' },
   ], 'scan');
   reconcileLibraryConnections(db);
-  const edge = libraryConnectionsInDatabase(db, 'source').find((edge) => edge.type === 'producer');
-  assert.deepEqual(edge?.tracks.map((track) => track.id), ['local-peer']);
+  assert.deepEqual(libraryConnectionsInDatabase(db, 'source').map(edge => edge.type), ['samples']);
   const candidates = loadExtendedSleeveNoteCandidatesInDatabase(db, 'local-source', 'Band');
-  const selected = selectMostSpecificEligibleClaim(candidates, [], Date.parse(now));
-  assert.equal(selected?.claimId, 'source-credit');
-  assert.match(selected!.wording, /Peer by Band also credits Person as producer/);
-  db.prepare("UPDATE sleeve_claims SET enabled = 0 WHERE id = 'peer-credit'").run();
-  // Read-side validation removes the enrichment even before the next sweep.
-  assert.deepEqual(libraryConnectionsInDatabase(db, 'source').find((edge) => edge.type === 'producer')?.tracks, []);
-  db.close();
-});
-
-test('a missing contributor ID cannot shift the next person identity onto the wrong credit name', () => {
-  const db = fixture();
-  claim(db, 'mixed-credit', 'source', 'credits', {
-    role: 'Writer', names: ['Unidentified', 'Person'], contributors: [{ providerId: 'person', name: 'Person' }]});
-  reconcileLibraryConnections(db);
+  assert.equal(candidates.find(candidate => candidate.claimId === 'source-credit')?.wording, 'A supported provider claim.');
   const graph = researchConnectionsGraphInDatabase(db, { entityType: 'recording', entityId: 'source' });
-  const identified = graph?.nodes.find((node) => node.kind === 'contributor' && node.entityId === 'person');
-  assert.equal(identified?.title, 'Person');
-  assert.ok(graph?.nodes.some((node) => node.title === 'Unidentified' && node.entityId !== 'person'));
+  assert.ok(graph);
+  assert.ok(!graph.nodes.some(node => node.kind === 'contributor'));
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM sleeve_claims WHERE category='credits'").get() as { n: number }).n, 2);
   db.close();
 });
 
@@ -405,79 +385,41 @@ test('an unknown scan status cannot authorise deleting unseen cached tracks',asy
  } finally {db.close();}
 });
 
-test('matching batches continuing research for five minutes, waits for quiet time and skips unchanged revisions',async()=>{
-  const db=fixture();let calls=0,quiet=true;
-  const at=Date.parse(now);
+test('only dirty claims reconcile while Genius has a backlog, and a quiet gate defers the batch', async () => {
+  const db = fixture();
+  const at = Date.parse(now);
+  let calls = 0, quiet = true;
   try {
     db.prepare(`INSERT INTO sleeve_connection_library_scan(id,generation,album_offset,run_after)
-      VALUES(1,'parked',0,?)`).run(new Date(at+24*60*60_000).toISOString());
-    relation(db,'initial','samples');
-    const {reconcileConnectionsInBackground}=await import('../src/sleeve-notes/connection-compute.js');
-    const worker=new ConnectionLibraryWorker({isQuiet:()=>quiet},{
-      getAlbumList:async()=>{throw new Error('Catalogue is not due');},
-      getAlbumWithSongs:async()=>{throw new Error('Catalogue is not due');},getScanStatus:async()=>false},()=>db,()=>true,async database=>{calls++;return reconcileConnectionsInBackground(database);});
+      VALUES(1,'parked',0,?)`).run(new Date(at + 24 * 60 * 60_000).toISOString());
+    relation(db, 'first', 'samples');
+    db.prepare(`INSERT INTO sleeve_research_jobs
+      (id,provider,subject_type,subject_id,capability,state,created_at,updated_at)
+      VALUES ('backlog','genius','recording','recording','connections','queued',?,?)`).run(now, now);
+    const { reconcileConnectionsInBackground } = await import('../src/sleeve-notes/connection-compute.js');
+    const worker = new ConnectionLibraryWorker({ isQuiet: () => quiet }, {
+      getAlbumList: async () => { throw new Error('Catalogue is not due'); },
+      getAlbumWithSongs: async () => null, getScanStatus: async () => false,
+    }, () => db, () => true, async database => { calls++; return reconcileConnectionsInBackground(database); });
     await worker.runOnce(at);
-    assert.equal(calls,1);
-    for(let n=1;n<10;n++) {
-      relation(db,`pending-${n}`,'samples');
-      await worker.runOnce(at+n*30_000);
-      assert.equal(calls,1,'new facts must not restart the full calculation every timer tick');
-    }
-    assert.equal(libraryConnectionsInDatabase(db,'source').length,1);
-    quiet=false;await worker.runOnce(at+5*60_000);assert.equal(calls,1);
-    quiet=true;await worker.runOnce(at+5*60_000+30_000);
-    assert.equal(calls,2);
-    assert.equal(libraryConnectionsInDatabase(db,'source').length,10,'all accumulated facts must be published together');
-    await worker.runOnce(at+11*60_000);assert.equal(calls,2,'an elapsed interval alone must not trigger unchanged work');
-    relation(db,'later','samples');await worker.runOnce(at+11*60_000+30_000);
-    assert.equal(calls,3,'unchanged checks must not keep moving the deadline forward');
-  } finally {db.close();}
-});
-
-test('connection rebuild waits while Genius work is due',async()=>{
-  const db=fixture();let calls=0;
-  const at=Date.parse(now);
-  try {
-    db.prepare(`INSERT INTO sleeve_connection_library_scan(id,generation,album_offset,run_after)
-      VALUES(1,'parked',0,?)`).run(new Date(at+24*60*60_000).toISOString());
-    relation(db,'initial','samples');
-    const insert=db.prepare(`INSERT INTO sleeve_research_jobs
-      (id,provider,subject_type,subject_id,capability,state,priority,attempts,created_at,updated_at)
-      VALUES (?,'genius','recording',?,'connections','queued',0,0,?,?)`);
-    insert.run('genius-backlog-1','recording-1',now,now);
-    const worker=new ConnectionLibraryWorker({isQuiet:()=>true},{
-      getAlbumList:async()=>[],getAlbumWithSongs:async()=>null,getScanStatus:async()=>false},()=>db,()=>true,async database=>{
-      calls++;return connectionRevision(database,'facts');
-    });
-    await worker.runOnce(at);assert.equal(calls,0,'full matching waits while Genius work is due');
-    db.prepare("UPDATE sleeve_research_jobs SET state='complete' WHERE provider='genius'").run();
-    await worker.runOnce(at+30_000);assert.equal(calls,0,'the deferral remains coalesced');
-    await worker.runOnce(at+5*60_000);assert.equal(calls,1,'the accumulated facts are matched after the queue drains');
-  } finally {db.close();}
-});
-
-test('stale matching attempts are batched too; failures retain ten-minute backoff and pending revisions',async()=>{
-  const db=fixture();let calls=0,enabled=true;
-  const at=Date.parse(now);
-  try {
-    db.prepare(`INSERT INTO sleeve_connection_library_scan(id,generation,album_offset,run_after)
-      VALUES(1,'parked',0,?)`).run(new Date(at+24*60*60_000).toISOString());
-    const worker=new ConnectionLibraryWorker({isQuiet:()=>true},{
-      getAlbumList:async()=>[],getAlbumWithSongs:async()=>null,getScanStatus:async()=>false},()=>db,()=>enabled,async database=>{
-      calls++;
-      if(calls===1)return null; // A source change invalidated the calculated snapshot.
-      if(calls===2)throw new Error('Matching temporarily unavailable');
-      return connectionRevision(database,'facts');
-    });
-    await worker.runOnce(at);assert.equal(calls,1);
-    relation(db,'pending','samples');
-    await worker.runOnce(at+30_000);assert.equal(calls,1);
-    await worker.runOnce(at+5*60_000);assert.equal(calls,2);
-    await worker.runOnce(at+15*60_000-1);assert.equal(calls,2);
-    enabled=false;await worker.runOnce(at+15*60_000);assert.equal(calls,2);
-    enabled=true;await worker.runOnce(at+15*60_000+30_000);assert.equal(calls,3);
-    await worker.runOnce(at+21*60_000);assert.equal(calls,3,'the eventual successful revision must be remembered');
-  } finally {db.close();}
+    assert.equal(calls, 1);
+    assert.equal(libraryConnectionsInDatabase(db, 'source').length, 1);
+    await worker.runOnce(at + 30_000);
+    assert.equal(calls, 1, 'unchanged inputs do not restart reconciliation');
+    const original = db.prepare("SELECT updated_at FROM sleeve_connection_edges WHERE claim_id='first'").get();
+    quiet = false;
+    relation(db, 'second', 'samples');
+    await worker.runOnce(at + 60_000);
+    assert.equal(calls, 1);
+    quiet = true;
+    await worker.runOnce(at + 90_000);
+    assert.equal(calls, 2);
+    assert.equal(libraryConnectionsInDatabase(db, 'source').length, 2);
+    assert.deepEqual(db.prepare("SELECT updated_at FROM sleeve_connection_edges WHERE claim_id='first'").get(), original);
+    cacheConnectionLibraryTracks(db, [{ id: 'target-local', title: 'Target', artist: 'Target Band' }], 'parked');
+    await worker.runOnce(at + 120_000);
+    assert.ok(libraryConnectionsInDatabase(db, 'source').every(edge => edge.matchState === 'matched'));
+  } finally { db.close(); }
 });
 
 test('library relationships recognise unplayed Genius sources using the same safe catalogue resolver', async () => {

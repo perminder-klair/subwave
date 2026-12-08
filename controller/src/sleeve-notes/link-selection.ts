@@ -421,10 +421,7 @@ export function loadExtendedSleeveNoteCandidatesInDatabase(
           writer: row.wording, producer: row.wording,
         }[connection.type];
       } catch { /* Keep the retained wording if the source identity is unavailable. */ }
-      if (connection.targetKind === 'contributor' && connection.matchState === 'matched') {
-        const peer = connection.tracks[0];
-        if (peer) wording += ` ${peer.title} by ${peer.artist} also credits ${connection.targetTitle} as ${connection.type}.`;
-      }
+
     }
     const candidate: SleeveNoteSelectionCandidate = {
       claimId: row.claimId,

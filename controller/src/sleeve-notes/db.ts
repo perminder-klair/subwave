@@ -4,12 +4,14 @@ import { alignLibrarySource, librarySourceKey } from './local-identity.js';
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, copyFileSync, renameSync, rmSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { fork } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { STATE_DIR } from '../config.js';
 
 export const DB_PATH = `${STATE_DIR}/sleeve-notes.db`;
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 const APPLICATION_ID = 0x53574e31; // SWN1: distinguishes public v1 from old experiments.
 
 const RESEARCH_INDEXES = `
@@ -20,7 +22,35 @@ const RESEARCH_INDEXES = `
 
 let db: Database.Database | null = null;
 let libraryFingerprint: string | null = null;
+let startupMigration: Promise<void> | null = null;
 const cachedReads = new AsyncLocalStorage<Database.Database>();
+export interface ResearchWriterContext {
+  fingerprint: string;
+  geniusEnabled: boolean;
+  geniusConfigured: boolean;
+}
+const writerScope = new AsyncLocalStorage<ResearchWriterContext & { db: Database.Database }>();
+
+export function researchWriterContext(): ResearchWriterContext | undefined {
+  return writerScope.getStore();
+}
+
+function assertWriterSource(db: Database.Database, fingerprint: string): void {
+  const row = db.prepare('SELECT fingerprint FROM sleeve_library_source WHERE id=1').get() as { fingerprint: string } | undefined;
+  if (row?.fingerprint !== fingerprint) throw new Error('Music library changed before Sleeve Notes database work');
+}
+
+/** A worker uses the controller's source key and never initialises or realigns the store. */
+export async function withResearchDatabaseWriter<T>(context: ResearchWriterContext, run: () => T | Promise<T>): Promise<T> {
+  const connection = new Database(DB_PATH, { fileMustExist: true });
+  try {
+    connection.pragma('synchronous = NORMAL');
+    assertWriterSource(connection, context.fingerprint);
+    return await writerScope.run({ ...context, db: connection }, run);
+  } finally {
+    connection.close();
+  }
+}
 
 /** Run synchronous cache reads without creating or migrating the station DB. */
 export function withCachedRead<T>(read: () => T, path = DB_PATH): T {
@@ -44,6 +74,12 @@ export function withCachedRead<T>(read: () => T, path = DB_PATH): T {
 export function open(): Database.Database {
   const cached = cachedReads.getStore();
   if (cached) return cached;
+  const writer = writerScope.getStore();
+  if (writer) {
+    assertWriterSource(writer.db, writer.fingerprint);
+    return writer.db;
+  }
+  if (startupMigration) throw new Error('Sleeve Notes database upgrade is in progress');
   if (!db) {
     mkdirSync(dirname(DB_PATH), { recursive: true });
     const opening = new Database(DB_PATH);
@@ -63,6 +99,33 @@ export function open(): Database.Database {
     libraryFingerprint = fingerprint;
   }
   return db;
+}
+
+/** Build new indexes off the request loop before starting research workers. */
+export async function upgradeExistingResearchDatabaseInBackground(): Promise<void> {
+  if (startupMigration) return startupMigration;
+  if (db || !existsSync(DB_PATH)) return;
+  const saved = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+  let current: boolean;
+  try {
+    current = Number(saved.pragma('user_version', { simple: true })) === SCHEMA_VERSION;
+  } finally {
+    saved.close();
+  }
+  if (current) return;
+  startupMigration = new Promise<void>((resolve, reject) => {
+    const child = fork(fileURLToPath(new URL('./database-upgrade-worker.ts', import.meta.url)), [], {
+      execArgv: ['--import', import.meta.resolve('tsx')],
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Sleeve Notes database upgrade worker exited (${code ?? signal})`));
+    });
+    child.unref();
+  }).finally(() => { startupMigration = null; });
+  return startupMigration;
 }
 
 export function close(): void {
@@ -167,16 +230,29 @@ export function restorePreparedBackup(path: string): void {
 }
 
 /** Initialise the first public schema; never rewrite an experimental database. */
+function migrateConnectionIndex(d: Database.Database): void {
+  const addColumn = (table: string, name: string, definition: string) => {
+    if (!d.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(name))
+      d.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  };
+  addColumn('sleeve_claims', 'connection_revision', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('sleeve_connection_edges', 'claim_revision', 'INTEGER');
+  for (const key of ['source_title_key', 'target_title_key', 'source_artist_key', 'target_artist_key', 'pair_key'])
+    addColumn('sleeve_connection_edges', key, 'TEXT');
+  d.exec(readFileSync(new URL('./connection-index-schema.sql', import.meta.url), 'utf8'));
+}
+
 export function migrate(d: Database.Database): void {
   const version = Number(d.pragma('user_version', { simple: true }));
   // Supported public stores upgrade without resetting research or operator decisions.
-  if ((version === 1 || version === 2 || version === 3) && Number(d.pragma('application_id', { simple: true })) === APPLICATION_ID) {
+  if (version >= 1 && version < SCHEMA_VERSION && Number(d.pragma('application_id', { simple: true })) === APPLICATION_ID) {
     d.transaction(() => {
       d.exec(RESEARCH_INDEXES);
       d.exec(readFileSync(new URL('./research-corrections-schema.sql', import.meta.url), 'utf8'));
       if (!d.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='source_local_track_id'").get())
         d.exec('ALTER TABLE sleeve_connection_edges ADD COLUMN source_local_track_id TEXT REFERENCES sleeve_connection_library_tracks(local_track_id) ON DELETE SET NULL');
       d.exec('CREATE INDEX IF NOT EXISTS idx_sleeve_connection_source_local ON sleeve_connection_edges(source_local_track_id)');
+      migrateConnectionIndex(d);
       d.pragma(`user_version = ${SCHEMA_VERSION}`);
     })();
     return;
@@ -202,6 +278,7 @@ export function migrate(d: Database.Database): void {
     d.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
     d.exec(RESEARCH_INDEXES);
     d.exec(readFileSync(new URL('./research-corrections-schema.sql', import.meta.url), 'utf8'));
+    migrateConnectionIndex(d);
     d.pragma(`application_id = ${APPLICATION_ID}`);
     d.pragma(`user_version = ${SCHEMA_VERSION}`);
   })();

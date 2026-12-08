@@ -68,3 +68,25 @@ test('requests are spaced by ten seconds even when the rolling minute has spare 
   assert.ok('requestId' in reserveGeniusProviderRequest(new Date(now.getTime()+10_000)));
   assert.equal(geniusRequestAllowance(db,new Date(now.getTime()+10_000)).minuteRequests,2);
 });
+
+
+test('old Genius requests roll up and completed discovery still prevents duplicate jobs', async () => {
+  const { compactResearchHistory } = await import('../src/sleeve-notes/research-retention.js');
+  const { enqueueResearchJob, researchStoreReadoutInDatabase } = await import('../src/sleeve-notes/research-repository.js');
+  const db = open();
+  db.prepare(`INSERT INTO sleeve_provider_requests(id,provider,capability,requested_at,outcome,status_code)
+    VALUES ('archive-request','genius','archive-fixture','2026-09-01T00:00:00Z','ready',200)`).run();
+  db.prepare(`INSERT INTO sleeve_research_jobs(id,provider,subject_type,subject_id,capability,state,created_at,updated_at,completed_at)
+    VALUES ('archive-job','genius','recording','archive-song','sample-traversal','complete',
+      '2026-09-01T00:00:00Z','2026-09-01T00:00:01Z','2026-09-01T00:00:01Z')`).run();
+  const now = new Date('2026-10-05T00:00:00Z');
+  compactResearchHistory(db, now);
+  compactResearchHistory(db, now);
+  assert.equal(db.prepare("SELECT id FROM sleeve_provider_requests WHERE id='archive-request'").get(), undefined);
+  assert.equal(researchStoreReadoutInDatabase(db).providerSummary.find(row => row.capability === 'archive-fixture')?.requests, 1);
+  assert.equal(db.prepare("SELECT id FROM sleeve_research_jobs WHERE id='archive-job'").get(), undefined);
+  assert.ok(db.prepare("SELECT 1 FROM sleeve_genius_completed_jobs WHERE subject_id='archive-song'").get());
+  enqueueResearchJob({ provider: 'genius', subjectType: 'recording', subjectId: 'archive-song',
+    capability: 'sample-traversal', priority: 50 });
+  assert.equal(db.prepare("SELECT 1 FROM sleeve_research_jobs WHERE subject_id='archive-song'").get(), undefined);
+});

@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { migrate } from '../src/sleeve-notes/db.js';
+import { migrate, close } from '../src/sleeve-notes/db.js';
+import { stopSleeveNotesDatabaseWriter } from '../src/sleeve-notes/database-writer.js';
 import { cachedDashboardRead, clearConnectionComputeCache, reconcileConnectionsInBackground, libraryConnectionStoriesInBackground } from '../src/sleeve-notes/connection-compute.js';
 
 test('unfinished matching, searches and collection readouts cannot queue or cancel live dashboard reads', async (context) => {
@@ -32,7 +33,7 @@ test('unfinished matching, searches and collection readouts cannot queue or canc
   });
   syncBuiltinESMExports();
   try {
-    const reconciliation = assert.rejects(reconcileConnectionsInBackground(db), /stopped/);
+    const reconciliation = assert.rejects(reconcileConnectionsInBackground(db), /background process failed/);
     const stories = assert.rejects(libraryConnectionStoriesInBackground(db, {search:'Band'}), /stopped/);
     const readout = assert.rejects(cachedDashboardRead({kind:'readout'},db), /stopped/);
     const display = cachedDashboardRead({kind: 'brain-coverage'}, db);
@@ -44,6 +45,8 @@ test('unfinished matching, searches and collection readouts cannot queue or canc
     await stories;
     await readout;
   } finally {
+    stopSleeveNotesDatabaseWriter();
+    close();
     clearConnectionComputeCache();
     context.mock.restoreAll();
     syncBuiltinESMExports();

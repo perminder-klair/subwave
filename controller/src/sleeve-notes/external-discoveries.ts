@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import {connectionNameKey,connectionArtistVariantKey} from './library-connections.js';
+import {connectionClaimCurrent,connectionNameKey,connectionArtistVariantKey} from './library-connections.js';
 
 export function externalDiscoveriesInDatabase(db: Database.Database) {
   const local = new Set((db.prepare('SELECT name_key FROM sleeve_connection_library_artists').all() as {name_key:string}[]).map(row=>row.name_key));
@@ -23,7 +23,7 @@ export function externalDiscoveriesInDatabase(db: Database.Database) {
     s.name AS sourceArtist, r.title AS sourceTitle, c.source_document_id AS sourceId
     FROM sleeve_connection_edges e JOIN sleeve_claims c ON c.id=e.claim_id
     JOIN sleeve_recordings r ON r.id=e.source_recording_id JOIN sleeve_artists s ON s.id=r.artist_id
-    WHERE c.enabled=1 AND c.evidence=e.claim_evidence AND e.target_kind='recording'
+    WHERE c.enabled=1 AND ${connectionClaimCurrent(db, 'e', 'c')} AND e.target_kind='recording'
     ORDER BY c.updated_at DESC`).all() as Array<{recordingId:string;type:string;targetId:string;artist:string;title:string;sourceArtist:string;sourceTitle:string;sourceId:string}>;
   const groups=new Map<string,{artist:string;references:number;libraryArtists:Set<string>;sources:number;users:number;examples:Array<{artist:string;track:string;targetTrack:string;type:string}>;seen:Set<string>}>();
   for(const row of rows){

@@ -1,14 +1,32 @@
 // Share one representative fact per directed, intra-library sample/cover
 // relationship between the Overview count and its paged facts view.
 import type Database from 'better-sqlite3';
+import { connectionClaimCurrent } from './library-connections.js';
 
 export function libraryRelationshipClaimsSql(db: Database.Database): string {
+  const current = connectionClaimCurrent(db);
+  const hasSourceTrack = !!db.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='source_local_track_id'").get();
+  const hasCompactIndex = hasSourceTrack && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sleeve_connection_backfill'").get();
+  const migrating = hasCompactIndex && db.prepare('SELECT 1 FROM sleeve_connection_backfill WHERE cursor<last_row').get();
+  // During migration, include still-valid legacy matches until their own
+  // claims have been processed. An empty match index can use the cheap path
+  // immediately, regardless of how much older knowledge awaits backfill.
+  const legacyMatches = migrating && db.prepare(`SELECT 1 FROM sleeve_connection_library_matches match
+    CROSS JOIN sleeve_connection_edges edge ON edge.id=match.edge_id
+    WHERE edge.claim_revision IS NULL AND edge.target_kind='recording' AND edge.match_state='matched' LIMIT 1`).get();
+  if (hasCompactIndex && !legacyMatches) return `
+    SELECT MIN(edge.claim_id) FROM sleeve_connection_edges edge
+    JOIN sleeve_claims claim ON claim.id=edge.claim_id
+    WHERE edge.pair_key IS NOT NULL AND edge.source_local_track_id IS NOT NULL AND edge.match_state='matched'
+      AND claim.enabled=1 AND ${current}
+      AND EXISTS (SELECT 1 FROM sleeve_connection_library_matches WHERE edge_id=edge.id)
+    GROUP BY edge.pair_key`;
   // Disabled cached browsing must also work before the on-disk store is upgraded.
-  const sourceMatches = db.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='source_local_track_id'").get()
+  const sourceMatches = hasSourceTrack
     ? `UNION SELECT edge.source_local_track_id, edge.source_recording_id
         FROM sleeve_connection_edges edge JOIN sleeve_claims claim ON claim.id=edge.claim_id
         WHERE edge.source_local_track_id IS NOT NULL AND claim.enabled=1
-          AND claim.evidence=edge.claim_evidence` : '';
+          AND ${current}` : '';
   return `
 WITH local_recordings AS (
   SELECT local_track_id, recording_id FROM sleeve_local_attachments
@@ -42,7 +60,7 @@ WITH local_recordings AS (
   WHERE edge.target_kind = 'recording' AND edge.match_state = 'matched'
     AND edge.relationship_type IN ('samples', 'sampled_in', 'cover_of', 'covered_by')
     AND claim.enabled = 1 AND claim.category = 'musical-connections'
-    AND claim.evidence = edge.claim_evidence
+    AND ${current}
   GROUP BY edge.id
   HAVING COUNT(DISTINCT target.identity) = 1
 ), directed AS (

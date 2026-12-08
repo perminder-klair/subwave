@@ -7,9 +7,10 @@ import type Database from 'better-sqlite3';
 import * as settings from '../settings.js';
 import * as subsonic from '../music/subsonic.js';
 import { open } from './db.js';
-import { connectionRevision } from './library-connections.js';
 import { reconcileConnectionsInBackground } from './connection-compute.js';
 import { finishConnectionLibraryScanInBackground, persistConnectionLibraryAlbumInBackground, reconcileProvisionalArtistsInBackground } from './database-writer.js';
+import { completeConnectionLibraryScan, hasConnectionIndexWork, saveConnectionLibraryAlbum } from './connection-index.js';
+import { reconcileProvisionalArtists } from './artist-identity.js';
 import type { QuietGate } from './musicbrainz-worker.js';
 
 const ALBUMS_PER_PASS = 10;
@@ -25,7 +26,6 @@ interface Catalogue {
 
 export class ConnectionLibraryWorker {
   private running = false;
-  private lastFactsRevision = -1;
   private matchRunAfter = 0;
   private nextArtistRepair = 0;
   private artistRepairCursor = '';
@@ -38,24 +38,14 @@ export class ConnectionLibraryWorker {
   ) {}
 
   private async reconcileIfChanged(db: Database.Database, nowMs: number): Promise<void> {
-    if (!this.quietGate.isQuiet() || nowMs < this.matchRunAfter || connectionRevision(db, 'facts') === this.lastFactsRevision) return;
-    const dueGeniusJobs = db.prepare(`SELECT
-      (SELECT COUNT(*) FROM sleeve_research_jobs WHERE provider='genius' AND state='running') +
-      (SELECT COUNT(*) FROM sleeve_research_jobs WHERE provider='genius' AND state IN ('queued','retry-at')
-        AND (run_after IS NULL OR run_after <= ?)) AS count`).get(new Date(nowMs).toISOString()) as { count: number };
-    if (dueGeniusJobs.count > 0) {
-      // A full connection pass scans every Genius identity and claim. Let a
-      // provider work finish before rebuilding this derived index.
-      this.matchRunAfter = nowMs + MATCH_INTERVAL_MS;
-      return;
-    }
-    // Batch non-critical index changes. Reserve before starting so a rejected
-    // stale snapshot cannot cause another full rebuild on the next 30s tick.
-    this.matchRunAfter = nowMs + MATCH_INTERVAL_MS;
+    if (!this.quietGate.isQuiet() || nowMs < this.matchRunAfter || !hasConnectionIndexWork(db)) return;
+    this.matchRunAfter = nowMs + PASS_INTERVAL_MS;
     try {
-      const published = await this.reconcile(db);
-      if (published !== null) this.lastFactsRevision = published;
-    } catch (error) { this.matchRunAfter = nowMs + RETRY_INTERVAL_MS; throw error; }
+      await this.reconcile(db);
+    } catch (error) {
+      this.matchRunAfter = nowMs + RETRY_INTERVAL_MS;
+      console.warn(`[sleeve-notes] Connection index deferred: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async runOnce(nowMs = Date.now()): Promise<boolean> {
@@ -65,8 +55,8 @@ export class ConnectionLibraryWorker {
     if (this.running || !this.enabled() || !this.quietGate.isQuiet()) return false;
     this.running = true;
     let db: Database.Database | null = null;
+    const sourceKey = librarySourceKey();
     try {
-      const sourceKey=librarySourceKey();
       const assertAllowed=()=>{
         if(sourceKey!==librarySourceKey())throw new Error('Music library changed; catalogue scan will restart');
         if(!this.enabled() || !this.quietGate.isQuiet())throw new Error('Catalogue scan paused for settings or broadcast work');
@@ -75,14 +65,14 @@ export class ConnectionLibraryWorker {
       db = database;
       if (nowMs >= this.nextArtistRepair) {
         this.nextArtistRepair = nowMs + MATCH_INTERVAL_MS;
-        this.artistRepairCursor = await reconcileProvisionalArtistsInBackground(this.artistRepairCursor);
+        this.artistRepairCursor = database.memory ? reconcileProvisionalArtists(database, this.artistRepairCursor)
+          : await reconcileProvisionalArtistsInBackground(this.artistRepairCursor);
       }
       let scan = database.prepare(`SELECT generation, album_offset AS albumOffset, run_after AS runAfter
         FROM sleeve_connection_library_scan WHERE id = 1`).get() as {
           generation: string; albumOffset: number; runAfter: string | null;
         } | undefined;
       if (scan?.runAfter && Date.parse(scan.runAfter) > nowMs) {
-        await this.reconcileIfChanged(database, nowMs);
         return false;
       }
       if (!scan || scan.albumOffset === 0) {
@@ -111,9 +101,10 @@ export class ConnectionLibraryWorker {
         }
         if (scanning === null && total > seen) throw new Error('Navidrome scan status is unknown; keeping existing connection matches');
         assertAllowed();
-        await finishConnectionLibraryScanInBackground(scan.generation, new Date(nowMs).toISOString(),
-          new Date(nowMs + SWEEP_INTERVAL_MS).toISOString());
-        await this.reconcileIfChanged(database, nowMs);
+        const completedAt = new Date(nowMs).toISOString();
+        const runAfter = new Date(nowMs + SWEEP_INTERVAL_MS).toISOString();
+        if (database.memory) completeConnectionLibraryScan(database, scan.generation, completedAt, runAfter);
+        else await finishConnectionLibraryScanInBackground(scan.generation, completedAt, runAfter);
         console.log(`[sleeve-notes] Connection library sweep complete (${seen} tracks)`);
         return true;
       }
@@ -131,17 +122,18 @@ export class ConnectionLibraryWorker {
         }
         assertAllowed();
         const nextOffset = scan.albumOffset + 1;
-        await persistConnectionLibraryAlbumInBackground({
+        const item = {
           album: { ...detail.album, id }, songs: detail.songs, generation: scan.generation, nextOffset,
           tracks: detail.songs.map((song) => ({
             id: String(song.id), title: String(song.title), artist: String(song.artist ?? ''),
             album: typeof song.album === 'string' ? song.album : null,
             musicbrainzId: typeof song.musicBrainzId === 'string' ? song.musicBrainzId : null,
           })),
-        });
+        };
+        if (database.memory) saveConnectionLibraryAlbum(database, item);
+        else await persistConnectionLibraryAlbumInBackground(item);
         scan.albumOffset = nextOffset;
       }
-      await this.reconcileIfChanged(database, nowMs);
       return true;
     } catch (error) {
       try {
@@ -150,7 +142,11 @@ export class ConnectionLibraryWorker {
       } catch { /* The next timer tick retries an unavailable store. */ }
       console.warn(`[sleeve-notes] Connection library matching deferred: ${error instanceof Error ? error.message : String(error)}`);
       return false;
-    } finally { this.running = false; }
+    } finally {
+      try {
+        if (db && this.enabled() && sourceKey === librarySourceKey()) await this.reconcileIfChanged(db, nowMs);
+      } finally { this.running = false; }
+    }
   }
 }
 

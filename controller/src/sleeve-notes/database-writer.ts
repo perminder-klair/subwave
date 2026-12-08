@@ -1,14 +1,29 @@
 import { fork, type ChildProcess } from 'node:child_process';
+import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import type { RecordingForGenius } from './research-repository.js';
+import { open, type ResearchWriterContext } from './db.js';
+import { librarySourceKey } from './local-identity.js';
+import { geniusProviderConfigured, geniusProviderEnabled } from './genius-token.js';
+import type { GeniusAlbumPilotSource, LocalAttachmentForMatch, PendingResearchJob, ProviderRequestOutcome, RecordingForGenius } from './research-repository.js';
+import type { PreparedGeniusJob } from './genius-jobs.js';
 import type { SleeveProviderResult } from './provider.js';
 import type { ConnectionLibraryTrack } from './library-connections.js';
 import type { DefaultMusicBrainzSeries } from './musicbrainz-series-catalog.js';
-import type { MusicBrainzSeriesSnapshot } from '../music/musicbrainz.js';
+import type { CanonicalMusicBrainzRecording, MusicBrainzSeriesSnapshot } from '../music/musicbrainz.js';
 
-type Request =
+export type ResearchWriteRequest =
   | { kind: 'persist'; recording: RecordingForGenius; result: SleeveProviderResult }
   | { kind: 'expand'; recordingId: string }
+  | { kind: 'connection-index' }
+  | { kind: 'genius-prepare'; pilot: boolean }
+  | { kind: 'genius-save'; work: Pick<PreparedGeniusJob, 'job' | 'recording' | 'local'>; result: SleeveProviderResult | null; cached: boolean }
+  | { kind: 'genius-biography'; job: PendingResearchJob; album: GeniusAlbumPilotSource; biography: { url: string; text: string } | null }
+  | { kind: 'genius-reserve'; capability: string }
+  | { kind: 'genius-ledger'; idToFinish: string; outcome: ProviderRequestOutcome; status: number | null }
+  | { kind: 'genius-job'; jobId: string; state: 'complete' | 'failed' | 'queued' | 'retry-at'; delay?: number }
+  | { kind: 'musicbrainz-prepare' }
+  | { kind: 'musicbrainz-failure'; job: PendingResearchJob; requestId: string; status: number | null }
+  | { kind: 'musicbrainz-match'; job: PendingResearchJob; requestId: string; attachment: LocalAttachmentForMatch; result: CanonicalMusicBrainzRecording | null; listenerPresent: boolean }
   | { kind: 'connection-album'; album: { id: string; name?: string; musicBrainzId?: string }; songs: Array<{ id: string; musicBrainzId?: string }>; tracks: ConnectionLibraryTrack[]; generation: string; nextOffset: number }
   | { kind: 'finish-connection-scan'; generation: string; completedAt: string; runAfter: string }
   | { kind: 'series-album'; localAlbumId: string; releaseGroupMbid: string | null; songs: Array<{ id: string; musicBrainzId: string | null }>; album: { id: string; name?: string; musicBrainzId?: string }; albumSongs: Array<{ id: string; musicBrainzId?: string }>; scanOffset: number | null }
@@ -40,6 +55,7 @@ function getWorker(): ChildProcess {
   });
   worker = proc;
   proc.stderr?.on('data', (chunk: Buffer) => console.warn('[sleeve-notes] Database writer:', chunk.toString().trim()));
+  (proc.stderr as Socket | null)?.unref();
   const failed = (error: Error) => fail(proc, error);
   proc.on('error', failed);
   proc.on('exit', code => failed(new Error(`Sleeve Notes database writer exited (${code})`)));
@@ -56,7 +72,14 @@ function getWorker(): ChildProcess {
   return proc;
 }
 
-function send<T>(request: Request): Promise<T> {
+export function researchWriteContext(fingerprint = librarySourceKey()): ResearchWriterContext {
+  if (fingerprint !== librarySourceKey()) throw new Error('Music library changed before Sleeve Notes database work');
+  open();
+  return { fingerprint, geniusEnabled: geniusProviderEnabled(), geniusConfigured: geniusProviderConfigured() };
+}
+
+export async function sendResearchWrite<T>(request: ResearchWriteRequest, fingerprint?: string): Promise<T> {
+  const context = researchWriteContext(fingerprint);
   const proc = getWorker();
   proc.channel?.ref();
   return new Promise<T>((resolve, reject) => {
@@ -67,26 +90,29 @@ function send<T>(request: Request): Promise<T> {
       proc.kill();
     }, 60_000).unref();
     pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-    proc.send({ ...request, id }, error => {
+    proc.send({ ...request, id, context }, error => {
       if (!error) return;
       const call = pending.get(id);
       if (!call) return;
       clearTimeout(call.timer);
       pending.delete(id);
       call.reject(error);
+      if (!pending.size) proc.channel?.unref();
     });
   });
 }
+
+const send = sendResearchWrite;
 
 export function persistGeniusResultInBackground(recording: RecordingForGenius, result: SleeveProviderResult): Promise<void> {
   return send<void>({ kind: 'persist', recording, result });
 }
 
-export function expandGeniusSamplesInBackground(recordingId: string): Promise<boolean> {
-  return send<boolean>({ kind: 'expand', recordingId });
+export function expandGeniusSamplesInBackground(recordingId: string, fingerprint?: string): Promise<boolean> {
+  return send<boolean>({ kind: 'expand', recordingId }, fingerprint);
 }
 
-export function persistConnectionLibraryAlbumInBackground(input: Omit<Extract<Request, { kind: 'connection-album' }>, 'kind'>): Promise<void> {
+export function persistConnectionLibraryAlbumInBackground(input: Omit<Extract<ResearchWriteRequest, { kind: 'connection-album' }>, 'kind'>): Promise<void> {
   return send<void>({ kind: 'connection-album', ...input });
 }
 
@@ -94,7 +120,7 @@ export function finishConnectionLibraryScanInBackground(generation: string, comp
   return send<void>({ kind: 'finish-connection-scan', generation, completedAt, runAfter });
 }
 
-export function persistSeriesLibraryAlbumInBackground(input: Omit<Extract<Request, { kind: 'series-album' }>, 'kind'>): Promise<number> {
+export function persistSeriesLibraryAlbumInBackground(input: Omit<Extract<ResearchWriteRequest, { kind: 'series-album' }>, 'kind'>): Promise<number> {
   return send<number>({ kind: 'series-album', ...input });
 }
 

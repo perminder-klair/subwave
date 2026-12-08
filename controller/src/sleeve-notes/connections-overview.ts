@@ -1,7 +1,7 @@
 // An artist-scale projection of retained facts. Opening the map performs only
 // local reads; the recurring library matcher owns catalogue maintenance.
 import type Database from 'better-sqlite3';
-import { connectionNameKey } from './library-connections.js';
+import { connectionClaimCurrent, connectionNameKey } from './library-connections.js';
 import type { ConnectionEdge, ConnectionEdgeType, ConnectionGraph, ConnectionNode } from './research-repository.js';
 
 const NODE_CAP = 6000;
@@ -123,26 +123,12 @@ export function researchConnectionsOverviewInDatabase(
   const recordingRows = db.prepare('SELECT id, artist_id AS artistId FROM sleeve_recordings')
     .all() as Array<{ id: string; artistId: string | null }>;
   const recordingArtists = new Map(recordingRows.map((row) => [row.id, artistDisplayNodes.get(row.artistId ?? '')]));
-  const providerRecordings = new Map<string, Set<string>>();
-  // Read just the identity projection rather than materialising every saved
-  // provider document in the HTTP process's heap.
-  const identities = db.prepare(`SELECT entity_id AS recordingId,
-      CASE WHEN json_valid(content) THEN json_extract(content, '$.identity.providerId') ELSE NULL END AS providerId
-    FROM sleeve_source_documents WHERE provider = 'genius' AND entity_type = 'recording'`)
-    .all() as Array<{ recordingId: string; providerId: unknown }>;
-  for (const row of identities) {
-    const id = text(row.providerId);
-    if (!id) continue;
-    const recordings = providerRecordings.get(id) ?? new Set<string>();
-    recordings.add(row.recordingId);
-    providerRecordings.set(id, recordings);
-  }
   const indexed = db.prepare(`SELECT edge.claim_id AS claimId, edge.match_state AS state,
       match.recording_id AS recordingId, track.artist_key AS artistKey
     FROM sleeve_connection_edges edge JOIN sleeve_claims claim ON claim.id = edge.claim_id
     LEFT JOIN sleeve_connection_library_matches match ON match.edge_id = edge.id
     LEFT JOIN sleeve_connection_library_tracks track ON track.local_track_id = match.local_track_id
-    WHERE edge.target_kind = 'recording' AND claim.enabled = 1 AND claim.evidence = edge.claim_evidence
+    WHERE edge.target_kind = 'recording' AND claim.enabled = 1 AND ${connectionClaimCurrent(db)}
     ORDER BY claim.updated_at DESC, claim.id LIMIT ?`)
     .all(CLAIM_CAP) as Array<{ claimId: string; state: string; recordingId: string | null; artistKey: string | null }>;
   const matches = new Map(indexed.map((row) => [row.claimId, row]));
@@ -157,6 +143,28 @@ export function researchConnectionsOverviewInDatabase(
       sourceUrl: string; attribution: string;
     }>;
   truncated ||= claims.length > CLAIM_CAP;
+  const providerLookup = db.prepare(`SELECT DISTINCT entity_id AS recordingId
+    FROM sleeve_source_documents WHERE provider='genius' AND entity_type='recording'
+      AND (CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END)=?
+    LIMIT 2`);
+  const providerRecordings = new Map<string, string[]>();
+  const indexedProviderLookup = !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_sleeve_genius_source_song'").get();
+  if (!indexedProviderLookup) {
+    for (const row of db.prepare(`SELECT entity_id AS recordingId,
+      CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END AS providerId
+      FROM sleeve_source_documents WHERE provider='genius' AND entity_type='recording'`).iterate() as Iterable<{ recordingId: string; providerId: string | null }>) {
+      if (!row.providerId) continue;
+      const ids = providerRecordings.get(row.providerId) ?? [];
+      if (ids.length < 2 && !ids.includes(row.recordingId)) ids.push(row.recordingId);
+      providerRecordings.set(row.providerId, ids);
+    }
+  }
+  const providerRecording = (id: string) => {
+    if (indexedProviderLookup && !providerRecordings.has(id)) providerRecordings.set(id,
+      (providerLookup.all(id) as { recordingId: string }[]).map(row => row.recordingId));
+    const ids = providerRecordings.get(id) ?? [];
+    return ids.length === 1 ? ids[0] : null;
+  };
   const addEdge = (from: ConnectionNode, to: ConnectionNode, type: ConnectionEdgeType,
     evidence: string, url: string | null, attribution: string | null, identity: string) => {
     if (from.id === to.id || (allowed && !allowed.has(type))) return;
@@ -189,10 +197,9 @@ export function researchConnectionsOverviewInDatabase(
       const providerId = text(target?.providerId), title = text(target?.title), name = text(target?.artist);
       if (!type || !providerId || !title || !name || (allowed && !allowed.has(type))) continue;
       const match = matches.get(claim.id);
-      const known = providerRecordings.get(providerId);
       let to = match?.state === 'matched'
         ? recordingArtists.get(match.recordingId ?? '') ?? catalogueArtists.get(match.artistKey ?? '')
-        : !match && known?.size === 1 ? recordingArtists.get([...known][0]) : undefined;
+        : !match ? recordingArtists.get(providerRecording(providerId) ?? '') : undefined;
       if (!to) {
         // This is an unverified display group, not a resolved artist/recording.
         // Different songs naming the same external artist share one label.

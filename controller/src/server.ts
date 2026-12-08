@@ -78,6 +78,7 @@ import { startResearchWorker } from './sleeve-notes/research-worker.js';
 import { startGeniusResearchWorker } from './sleeve-notes/genius-worker.js';
 import { startConnectionLibraryWorker } from './sleeve-notes/connection-library-worker.js';
 import { stopConnectionCompute } from './sleeve-notes/connection-compute.js';
+import { stopSleeveNotesDatabaseWriter } from './sleeve-notes/database-writer.js';
 import { startBrainArtistPopulation } from './sleeve-notes/brain-library.js';
 import {researchBlockReason} from './sleeve-notes/research-availability.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
@@ -107,6 +108,7 @@ function shutdown(signal: string): void {
   stopConnectionCompute();
   if (shuttingDown) return;
   shuttingDown = true;
+  stopSleeveNotesDatabaseWriter();
   console.log(`[shutdown] ${signal} — reaping TTS workers + closing library DB`);
   // Reap resident Python TTS workers so they don't outlive a bare-process
   // shutdown. Each guarded so a dead worker never blocks the rest of shutdown.
@@ -274,6 +276,7 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Sleeve Notes DB unopened when the feature itself remains disabled.
   if (settings.get().djBehaviour.extendedSleeveNotes === true) {
     try {
+      await sleeveNotesDb.upgradeExistingResearchDatabaseInBackground();
       const recovered = recoverInterruptedResearchJobs();
       if (recovered) console.log(`[sleeve-notes] recovered ${recovered} interrupted research job${recovered === 1 ? '' : 's'}`);
     } catch (err: any) {

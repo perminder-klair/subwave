@@ -181,3 +181,23 @@ test('explicit Station Brain research notices tag removal before the next catalo
  assert.equal((db.prepare('SELECT match_state FROM sleeve_local_attachments').get() as {match_state:string}).match_state,'unmatched');
  assert.equal(repo.localAttachmentForMatch('track')?.musicbrainzRecordingId,null);
 });
+
+
+test('a real child honours the controller library key even when its own environment defaults differ', async () => {
+ const {config}=await import('../src/config.js');
+ const {librarySourceKey}=await import('../src/sleeve-notes/local-identity.js');
+ const {sendResearchWrite,stopSleeveNotesDatabaseWriter}=await import('../src/sleeve-notes/database-writer.js');
+ const previous={...config.navidrome};
+ try {
+  config.navidrome.url='http://configured-library.test';
+  config.navidrome.user='configured-account';
+  const db=fixture();
+  const key=librarySourceKey();
+  await sendResearchWrite({kind:'connection-index'},key);
+  assert.equal((db.prepare('SELECT fingerprint FROM sleeve_library_source').get() as {fingerprint:string}).fingerprint,key);
+  assert.equal((db.prepare('SELECT match_state AS state FROM sleeve_local_attachments').get() as {state:string}).state,'matched');
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM sleeve_research_jobs WHERE state='cancelled'").get() as {n:number}).n,0);
+  config.navidrome.url='http://new-library.test';
+  await assert.rejects(sendResearchWrite({kind:'connection-index'},key),/Music library changed/);
+ } finally { stopSleeveNotesDatabaseWriter(); notes.close(); Object.assign(config.navidrome,previous); }
+});

@@ -1,9 +1,11 @@
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { researchWriteContext } from './database-writer.js';
 
 const HOUSEKEEPING_TIMEOUT_MS = 120_000;
 
-export function runSleeveNotesHousekeeping(): Promise<void> {
+export async function runSleeveNotesHousekeeping(): Promise<void> {
+  const context = researchWriteContext();
   const child = fork(fileURLToPath(new URL('./housekeeping-worker.ts', import.meta.url)), [], {
     execArgv: ['--import', import.meta.resolve('tsx')],
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
@@ -31,7 +33,7 @@ export function runSleeveNotesHousekeeping(): Promise<void> {
     child.on('exit', code => {
       if (!settled) finish(new Error(`Sleeve Notes housekeeping worker exited (${code})`));
     });
-    child.send({}, error => {
+    child.send(context, error => {
       if (error) finish(error);
     });
   });

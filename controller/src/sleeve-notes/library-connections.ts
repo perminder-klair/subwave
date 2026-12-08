@@ -114,185 +114,151 @@ function string(value: unknown): string {
 }
 const TYPES = new Set(['samples', 'sampled_in', 'cover_of', 'covered_by']);
 
-/** Rebuild only the derived index. Stored source claims and operator edits survive. */
-function calculateLibraryConnections(db: Database.Database): { edges: LibraryConnection[]; evidence: Map<string, string> } {
-  const rows = db.prepare(`SELECT claim.id, claim.entity_id AS recordingId, claim.category,
+const providerSongId = "CASE WHEN json_valid(content) THEN json_extract(content,'$.identity.providerId') END";
+
+export function connectionClaimCurrent(db: Database.Database, edge = 'edge', claim = 'claim'): string {
+  const legacy = `${claim}.evidence=${edge}.claim_evidence`;
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('sleeve_connection_edges') WHERE name='claim_revision'").get()) return legacy;
+  return `(${edge}.claim_revision=${claim}.connection_revision OR (${edge}.claim_revision IS NULL AND ${legacy}))`;
+}
+
+type IndexedEdge = LibraryConnection & {
+  claimRevision: number;
+  sourceTitleKey: string;
+  sourceArtistKey: string;
+  targetTitleKey: string;
+  targetArtistKey: string;
+  pairKey: string | null;
+};
+
+type IndexedClaim = {
+  id: string; recordingId: string; revision: number; evidence: string; title: string; artist: string | null;
+};
+
+/** Resolve only the affected claims with point reads against the current catalogue. */
+function calculateLibraryConnections(db: Database.Database, claimIds?: readonly string[]): IndexedEdge[] {
+  const claims = db.prepare(`SELECT claim.id, claim.entity_id AS recordingId, claim.connection_revision AS revision,
       claim.evidence, recording.title, artist.name AS artist
     FROM sleeve_claims claim
-    JOIN sleeve_source_documents source ON source.id = claim.source_document_id
-    JOIN sleeve_recordings recording ON recording.id = claim.entity_id
-    LEFT JOIN sleeve_artists artist ON artist.id = recording.artist_id
-    WHERE claim.enabled = 1 AND claim.entity_type = 'recording'
-      AND source.provider = 'genius' AND claim.category IN ('credits', 'musical-connections') ORDER BY claim.id`)
-    .all() as Array<{ id: string; recordingId: string; category: string; evidence: string; title: string; artist: string | null }>;
-  const claimRows = new Map(rows.map((row) => [row.id, row]));
-  const tracks = db.prepare(`SELECT local_track_id AS id, title, artist, album, musicbrainz_recording_id AS musicbrainzId
-    FROM sleeve_connection_library_tracks ORDER BY local_track_id`).all() as ConnectionLibraryTrack[];
-  const byId = new Map(tracks.map((track) => [track.id, track]));
-  const byMbid = new Map<string, ConnectionLibraryTrack[]>();
-  for (const track of tracks) if (track.musicbrainzId) {
-    const group = byMbid.get(track.musicbrainzId) ?? []; group.push(track); byMbid.set(track.musicbrainzId, group);
-  }
-  const recordingRows = db.prepare('SELECT id, musicbrainz_id AS mbid FROM sleeve_recordings').all() as Array<{ id: string; mbid: string | null }>;
-  const recordingMbids = new Map(recordingRows.map((row) => [row.id, row.mbid?.toLowerCase() ?? null]));
-  const sleeveRecordingForMbid = new Map([...recordingMbids].filter((entry): entry is [string, string] => !!entry[1])
-    .map(([id, mbid]) => [mbid, id]));
-  const byName = new Map<string, ConnectionLibraryTrack[]>();
-  const artistNames=connectionArtistNames(db);
-  const key = (title: unknown, artist: unknown) => JSON.stringify([connectionNameKey(title), artistNames.key(artist)]);
-  for (const track of tracks) {
-    const identity = key(track.title, track.artist);
-    const group = byName.get(identity) ?? []; group.push(track); byName.set(identity, group);
-  }
-  const hasGeniusLocal = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sleeve_genius_local_tracks'").get();
-  const hasGeniusSeeds = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sleeve_genius_library_seeds'").get();
-  const attachments = db.prepare(`SELECT local_track_id AS localTrackId, recording_id AS recordingId
-    FROM sleeve_local_attachments WHERE match_state = 'matched' AND recording_id IS NOT NULL
-    ${hasGeniusLocal ? 'UNION SELECT local_track_id AS localTrackId, recording_id AS recordingId FROM sleeve_genius_local_tracks' : ''}
-    ${hasGeniusSeeds ? 'UNION SELECT local_track_id AS localTrackId, recording_id AS recordingId FROM sleeve_genius_library_seeds' : ''}`)
-    .all() as Array<{ localTrackId: string; recordingId: string }>;
-  const byRecording = new Map<string, ConnectionLibraryTrack[]>();
-  const recordingForTrack = new Map<string, string>();
-  for (const attachment of attachments) {
-    const track = byId.get(attachment.localTrackId);
-    if (!track) continue;
-    if (!recordingForTrack.has(track.id) || recordingMbids.get(attachment.recordingId)) {
-      recordingForTrack.set(track.id, attachment.recordingId);
+    JOIN sleeve_source_documents source ON source.id=claim.source_document_id
+    JOIN sleeve_recordings recording ON recording.id=claim.entity_id
+    LEFT JOIN sleeve_artists artist ON artist.id=recording.artist_id
+    WHERE claim.enabled=1 AND claim.entity_type='recording' AND claim.category='musical-connections'
+      AND source.provider='genius'
+      ${claimIds ? `AND claim.id IN (${claimIds.map(() => '?').join(',')})` : ''}`)
+    .all(...claimIds ?? []) as IndexedClaim[];
+  if (!claims.length) return [];
+
+  const names = connectionArtistNames(db);
+  const trackColumns = 'track.local_track_id AS id,track.title,track.artist,track.album,track.musicbrainz_recording_id AS musicbrainzId';
+  const byTitle = db.prepare(`SELECT ${trackColumns} FROM sleeve_connection_library_tracks track
+    WHERE track.title_key=? ORDER BY track.local_track_id`);
+  const byMbid = db.prepare(`SELECT ${trackColumns} FROM sleeve_connection_library_tracks track
+    WHERE track.musicbrainz_recording_id=? ORDER BY track.local_track_id`);
+  const byBinding = db.prepare(`SELECT ${trackColumns} FROM sleeve_connection_library_tracks track
+    WHERE track.local_track_id IN (
+      SELECT local_track_id FROM sleeve_local_attachments WHERE recording_id=? AND match_state='matched'
+      UNION SELECT local_track_id FROM sleeve_genius_local_tracks WHERE recording_id=?
+      UNION SELECT local_track_id FROM sleeve_genius_library_seeds WHERE recording_id=?
+    ) ORDER BY track.local_track_id`);
+  const forTrack = db.prepare(`SELECT recording.id,recording.musicbrainz_id AS mbid FROM sleeve_recordings recording
+    WHERE recording.id IN (
+      SELECT recording_id FROM sleeve_local_attachments WHERE local_track_id=? AND match_state='matched'
+      UNION SELECT recording_id FROM sleeve_genius_local_tracks WHERE local_track_id=?
+      UNION SELECT recording_id FROM sleeve_genius_library_seeds WHERE local_track_id=?
+    ) ORDER BY recording.musicbrainz_id IS NULL,recording.id`);
+  const forRecording = db.prepare('SELECT musicbrainz_id AS mbid FROM sleeve_recordings WHERE id=?');
+  const byProvider = db.prepare(`SELECT DISTINCT entity_id AS id FROM sleeve_source_documents
+    WHERE provider='genius' AND entity_type='recording' AND (${providerSongId})=? LIMIT 2`);
+  const recordingForMbid = db.prepare('SELECT id FROM sleeve_recordings WHERE musicbrainz_id=?');
+  const readTracks = (title: string, artist: string | null) => artist
+    ? (byTitle.all(connectionNameKey(title)) as ConnectionLibraryTrack[]).filter(track => names.key(track.artist) === names.key(artist))
+    : [];
+  const bindings = new Map<string, { id: string; mbid: string | null }[]>();
+  const trackBindings = (track: ConnectionLibraryTrack) => {
+    if (!bindings.has(track.id)) bindings.set(track.id, forTrack.all(track.id, track.id, track.id) as { id: string; mbid: string | null }[]);
+    return bindings.get(track.id)!;
+  };
+  const recordingTracks = new Map<string, ConnectionLibraryTrack[]>();
+  const readRecordingTracks = (id: string) => {
+    if (!recordingTracks.has(id)) {
+      const mbid = (forRecording.get(id) as { mbid: string | null } | undefined)?.mbid;
+      const tracks = mbid ? byMbid.all(mbid) as ConnectionLibraryTrack[] : [];
+      recordingTracks.set(id, tracks.length ? tracks : byBinding.all(id, id, id) as ConnectionLibraryTrack[]);
     }
-    const group = byRecording.get(attachment.recordingId) ?? []; group.push(track); byRecording.set(attachment.recordingId, group);
-  }
-  const providerRecordings = new Map<string, Set<string>>();
-  const identities = db.prepare(`SELECT entity_id AS recordingId,
-      CASE WHEN json_valid(content) THEN json_extract(content, '$.identity.providerId') END AS providerId
-    FROM sleeve_source_documents WHERE provider = 'genius' AND entity_type = 'recording'`).all() as Array<{
-      recordingId: string; providerId: unknown;
-    }>;
-  for (const identity of identities) {
-    const providerId = string(identity.providerId);
-    if (!providerId) continue;
-    const ids = providerRecordings.get(providerId) ?? new Set<string>();
-    ids.add(identity.recordingId);
-    providerRecordings.set(providerId, ids);
-  }
-  const edges: LibraryConnection[] = [];
-  for (const row of rows) {
+    return recordingTracks.get(id)!;
+  };
+  const trackIdentity = (track: ConnectionLibraryTrack) => {
+    const first = trackBindings(track)[0];
+    const taggedRecording = track.musicbrainzId
+      ? (recordingForMbid.get(track.musicbrainzId) as { id: string } | undefined)?.id : null;
+    return { recordingId: first?.id ?? taggedRecording ?? null,
+      mbid: track.musicbrainzId ?? first?.mbid ?? null };
+  };
+  const resolve = (tracks: ConnectionLibraryTrack[], basis: string, expectedId?: string): ResolvedConnectionTrack | null => {
+    const first = tracks[0];
+    if (!first) return null;
+    const expectedMbid = expectedId ? (forRecording.get(expectedId) as { mbid: string | null } | undefined)?.mbid : null;
+    const identities = tracks.map(trackIdentity);
+    if (expectedId && identities.some(({ recordingId, mbid }, i) =>
+      (!!recordingId && recordingId !== expectedId && !trackBindings(tracks[i]).some(row => row.id === expectedId))
+      || (!!mbid && !!expectedMbid && mbid !== expectedMbid))) return null;
+    const identity = identities[0];
+    if (tracks.length > 1 && (!identity.mbid && !identity.recordingId || identities.some(other =>
+      (other.mbid ?? other.recordingId) !== (identity.mbid ?? identity.recordingId)))) return null;
+    return { ...first, recordingId: identity.recordingId, matchBasis: tracks.length > 1 ? `${basis}:same-recording-copies` : basis };
+  };
+  const keyForTrack = (track: ResolvedConnectionTrack) => {
+    const { mbid, recordingId } = trackIdentity(track);
+    return mbid ? `mbid:${mbid}` : recordingId ? `recording:${recordingId}` : `track:${track.id}`;
+  };
+
+  const edges: IndexedEdge[] = [];
+  for (const row of claims) {
     const evidence = parse(row.evidence);
-    if (!evidence) continue;
-    if (row.category === 'musical-connections') {
-      const type = string(evidence.type);
-      const target = object(evidence.target);
-      if (!TYPES.has(type) || !string(target?.providerId) || !string(target?.title)) continue;
-      edges.push({ id: `${row.id}:recording`, claimId: row.id, sourceRecordingId: row.recordingId, sourceLocalTrackId: null,
-        type: type as SleeveRelationshipType, targetKind: 'recording',
-        targetProviderId: string(target?.providerId), targetTitle: string(target?.title),
-        targetArtist: string(target?.artist) || null, targetUrl: string(target?.canonicalUrl) || null,
-        matchState: 'unresolved', tracks: [] });
-    } else {
-      const type = evidence.role === 'Writer' ? 'writer' : evidence.role === 'Producer' ? 'producer' : null;
-      if (!type || !Array.isArray(evidence.contributors) || !Array.isArray(evidence.names)) continue;
-      const names = new Set(evidence.names.map(connectionNameKey));
-      // Contributor IDs are the shared identity. Legacy names alone cannot
-      // establish that credits on two recordings refer to the same person.
-      for (const value of evidence.contributors) {
-        const contributor = object(value);
-        const id = string(contributor?.providerId);
-        const name = string(contributor?.name);
-        if (!id || !name || !names.has(connectionNameKey(name))) continue;
-        edges.push({ id: `${row.id}:contributor:${id}`, claimId: row.id, sourceRecordingId: row.recordingId, sourceLocalTrackId: null,
-          type, targetKind: 'contributor', targetProviderId: id, targetTitle: name,
-          targetArtist: null, targetUrl: string(contributor?.canonicalUrl) || null,
-          matchState: 'unresolved', tracks: [] });
-      }
+    const target = object(evidence?.target);
+    const type = string(evidence?.type) as SleeveRelationshipType;
+    const providerId = string(target?.providerId);
+    const title = string(target?.title);
+    const artist = string(target?.artist) || null;
+    if (!TYPES.has(type) || !providerId || !title) continue;
+    const sourceTracks = readRecordingTracks(row.recordingId);
+    const candidates = sourceTracks.length ? sourceTracks : readTracks(row.title, row.artist);
+    const source = resolve(candidates, 'source-library-identity', row.recordingId);
+    const known = byProvider.all(providerId) as { id: string }[];
+    const targetId = known.length === 1 ? known[0].id : undefined;
+    const tagged = targetId ? readRecordingTracks(targetId) : [];
+    const targetTracks = tagged.length ? tagged : readTracks(title, artist);
+    const basis = tagged.length ? 'genius-identity' : targetTracks.some(track => connectionNameKey(track.artist) !== connectionNameKey(artist))
+      ? 'exact-title-and-artist-variant' : 'exact-title-and-artist';
+    const resolved = known.length <= 1 ? resolve(targetTracks, basis, targetId) : null;
+    const match = resolved && !candidates.some(track => track.id === resolved.id) ? resolved : null;
+
+    let pairKey: string | null = null;
+    if (source && match) {
+      const from = keyForTrack(source);
+      const to = keyForTrack(match);
+      const inverse = type === 'sampled_in' || type === 'covered_by';
+      if (from !== to) pairKey = JSON.stringify([type === 'samples' || type === 'sampled_in' ? 'sample' : 'cover',
+        inverse ? to : from, inverse ? from : to]);
     }
-  }
-  const peers = new Map<string, LibraryConnection[]>();
-  for (const edge of edges.filter((edge) => edge.targetKind === 'contributor')) {
-    const identity = `${edge.type}:${edge.targetProviderId}`;
-    const group = peers.get(identity) ?? []; group.push(edge); peers.set(identity, group);
-  }
-  const localRecordingId = (track: ConnectionLibraryTrack) => recordingForTrack.get(track.id)
-    ?? (track.musicbrainzId ? sleeveRecordingForMbid.get(track.musicbrainzId) : null) ?? null;
-  const recordingTracks = (id: string): ConnectionLibraryTrack[] => {
-    const mbid = recordingMbids.get(id);
-    return mbid && byMbid.has(mbid) ? byMbid.get(mbid)! : byRecording.get(id) ?? [];
-  };
-  const resolve = (candidates: ConnectionLibraryTrack[], basis: string, expectedRecordingId?: string): ResolvedConnectionTrack[] => {
-    if (!candidates.length) return [];
-    if (expectedRecordingId && candidates.some((track) => {
-      const identified = localRecordingId(track);
-      const mbid = track.musicbrainzId ?? (identified ? recordingMbids.get(identified) : null);
-      const expectedMbid = recordingMbids.get(expectedRecordingId);
-      return (identified && identified !== expectedRecordingId
-        && !byRecording.get(expectedRecordingId)?.some(candidate => candidate.id === track.id))
-        || (mbid && expectedMbid && mbid !== expectedMbid);
-    })) return [];
-    const identities = candidates.map((track) => {
-      const recordingId = localRecordingId(track);
-      return track.musicbrainzId ?? (recordingId ? recordingMbids.get(recordingId) ?? `sleeve:${recordingId}` : null);
+    edges.push({
+      id: `${row.id}:recording`, claimId: row.id, sourceRecordingId: row.recordingId,
+      sourceLocalTrackId: source?.id ?? null, type, targetKind: 'recording', targetProviderId: providerId,
+      targetTitle: title, targetArtist: artist, targetUrl: string(target?.canonicalUrl) || null,
+      matchState: match ? 'matched' : known.length > 1 || targetTracks.length > 1 ? 'ambiguous' : 'unresolved',
+      tracks: match ? [match] : [], claimRevision: row.revision, pairKey,
+      sourceTitleKey: connectionNameKey(row.title), sourceArtistKey: connectionArtistVariantKey(row.artist),
+      targetTitleKey: connectionNameKey(title), targetArtistKey: connectionArtistVariantKey(artist),
     });
-    // Duplicate album/compilation copies are safe only when a stable recording
-    // identity proves they are the same recording, rather than another version.
-    if (candidates.length > 1 && (!identities[0] || identities.some((id) => id !== identities[0]))) return [];
-    const track = candidates[0];
-    return [{ ...track, recordingId: localRecordingId(track),
-      matchBasis: candidates.length > 1 ? `${basis}:same-recording-copies` : basis }];
-  };
-  const contributorGroups = new Map<string, { tracks: ResolvedConnectionTrack[]; ambiguous: Set<string> }>();
-  for (const [identity, group] of peers) {
-    const tracks: ResolvedConnectionTrack[] = [], ambiguous = new Set<string>(), seen = new Set<string>();
-    for (const peer of group) {
-      if (seen.has(peer.sourceRecordingId)) continue;
-      seen.add(peer.sourceRecordingId);
-      const row = claimRows.get(peer.claimId)!;
-      const identified = recordingTracks(peer.sourceRecordingId);
-      const candidates = identified.length ? identified : row.artist ? byName.get(key(row.title, row.artist)) ?? [] : [];
-      if (candidates.length > 1) ambiguous.add(peer.sourceRecordingId);
-      for (const match of resolve(candidates, 'shared-contributor-id', peer.sourceRecordingId)) {
-        tracks.push({ ...match, recordingId: peer.sourceRecordingId });
-      }
-    }
-    contributorGroups.set(identity, { tracks, ambiguous });
   }
-  for (const edge of edges) {
-    const sourceRow = claimRows.get(edge.claimId)!;
-    const sourceTracks = recordingTracks(edge.sourceRecordingId).length ? recordingTracks(edge.sourceRecordingId)
-      : byName.get(key(sourceRow.title, sourceRow.artist)) ?? [];
-    // Resolve both ends through the same identity/version/duplicate-copy guards.
-    edge.sourceLocalTrackId = resolve(sourceTracks, 'source-library-identity', edge.sourceRecordingId)[0]?.id ?? null;
-    const sourceTrackIds = new Set(sourceTracks.map((track) => track.id));
-    if (edge.targetKind === 'recording') {
-      const known = providerRecordings.get(edge.targetProviderId);
-      if (known && known.size > 1) { edge.matchState = 'ambiguous'; continue; }
-      const identified = known?.size === 1 ? recordingTracks([...known][0]) : [];
-      const candidates = identified.length ? identified : edge.targetArtist
-        ? byName.get(key(edge.targetTitle, edge.targetArtist)) ?? [] : [];
-      const basis=identified.length?'genius-identity':candidates.some(track=>connectionNameKey(track.artist)!==connectionNameKey(edge.targetArtist))
-        ?'exact-title-and-artist-variant':'exact-title-and-artist';
-      edge.tracks = resolve(candidates, basis, known?.size === 1 ? [...known][0] : undefined)
-        .filter((track) => !sourceTrackIds.has(track.id));
-      edge.matchState = edge.tracks.length ? 'matched' : candidates.length > 1 ? 'ambiguous' : 'unresolved';
-    } else {
-      const found = new Map<string, ResolvedConnectionTrack>();
-      const group = contributorGroups.get(`${edge.type}:${edge.targetProviderId}`);
-      const ambiguous = [...group?.ambiguous ?? []].some((id) => id !== edge.sourceRecordingId);
-      for (const match of group?.tracks ?? []) {
-        if (match.recordingId === edge.sourceRecordingId || sourceTrackIds.has(match.id)) continue;
-        found.set(match.id, match);
-        if (found.size >= 24) break;
-      }
-      edge.tracks = [...found.values()].slice(0, 24);
-      edge.matchState = edge.tracks.length ? 'matched' : ambiguous ? 'ambiguous' : 'unresolved';
-    }
-  }
-  return { edges: [...new Map(edges.map((edge) => [edge.id, edge])).values()],
-    evidence: new Map(rows.map((row) => [row.id, row.evidence])) };
+  return edges;
 }
 
 export interface ConnectionLibraryPatch {
   factsRevision: number;
-  remove: string[];
-  upsert: Array<LibraryConnection & { claimEvidence: string }>;
-  matches: Array<{ edgeId: string; tracks: ResolvedConnectionTrack[] }>;
+  edges: IndexedEdge[];
+  claimIds?: readonly string[];
   summary: { edges: number; matched: number; ambiguous: number };
 }
 
@@ -301,72 +267,59 @@ export function connectionRevision(db: Database.Database, kind: 'facts' | 'overv
     .get() as { revision: number }).revision;
 }
 
-/** Read/compute in a background process, then publish only changed rows. */
-export function buildConnectionLibraryPatch(db: Database.Database): ConnectionLibraryPatch {
+export function buildConnectionLibraryPatch(db: Database.Database, claimIds?: readonly string[]): ConnectionLibraryPatch {
   const factsRevision = connectionRevision(db, 'facts');
-  const calculated = calculateLibraryConnections(db);
-  const existing = db.prepare(`SELECT id, claim_id AS claimId, claim_evidence AS claimEvidence,
-    source_recording_id AS sourceRecordingId, source_local_track_id AS sourceLocalTrackId, relationship_type AS type, target_kind AS targetKind,
-    target_provider_id AS targetProviderId, target_title AS targetTitle, target_artist AS targetArtist,
-    target_url AS targetUrl, match_state AS matchState FROM sleeve_connection_edges`).all() as
-    Array<LibraryConnection & { claimEvidence: string }>;
-  const previous = new Map(existing.map((edge) => [edge.id, edge]));
-  const savedMatches = new Map<string, string[]>();
-  for (const row of db.prepare(`SELECT edge_id AS edgeId, local_track_id AS trackId,
-    recording_id AS recordingId, match_basis AS basis FROM sleeve_connection_library_matches`).iterate() as
-    Iterable<{ edgeId: string; trackId: string; recordingId: string | null; basis: string }>) {
-    const group = savedMatches.get(row.edgeId) ?? [];
-    group.push(JSON.stringify([row.trackId, row.recordingId, row.basis])); savedMatches.set(row.edgeId, group);
-  }
-  const signature = (edge: LibraryConnection & { claimEvidence: string }) => JSON.stringify([
-    edge.claimId, edge.claimEvidence, edge.sourceRecordingId, edge.sourceLocalTrackId, edge.type, edge.targetKind,
-    edge.targetProviderId, edge.targetTitle, edge.targetArtist, edge.targetUrl, edge.matchState,
-  ]);
-  const upsert: ConnectionLibraryPatch['upsert'] = [];
-  const matches: ConnectionLibraryPatch['matches'] = [];
-  for (const edge of calculated.edges) {
-    const desired = { ...edge, claimEvidence: calculated.evidence.get(edge.claimId)! };
-    const saved = previous.get(edge.id);
-    if (!saved || signature(saved) !== signature(desired)) upsert.push(desired);
-    const before = (savedMatches.get(edge.id) ?? []).sort();
-    const after = edge.tracks.map((track) => JSON.stringify([track.id, track.recordingId, track.matchBasis])).sort();
-    if (JSON.stringify(before) !== JSON.stringify(after)) matches.push({ edgeId: edge.id, tracks: edge.tracks });
-    previous.delete(edge.id);
-  }
-  return { factsRevision, remove: [...previous.keys()], upsert, matches,
-    summary: { edges: calculated.edges.length, matched: calculated.edges.filter((edge) => edge.matchState === 'matched').length,
-      ambiguous: calculated.edges.filter((edge) => edge.matchState === 'ambiguous').length } };
+  const edges = calculateLibraryConnections(db, claimIds);
+  return { factsRevision, edges, claimIds, summary: { edges: edges.length,
+    matched: edges.filter(edge => edge.matchState === 'matched').length,
+    ambiguous: edges.filter(edge => edge.matchState === 'ambiguous').length } };
 }
 
 export function publishConnectionLibraryPatch(db: Database.Database, patch: ConnectionLibraryPatch,
   now = new Date().toISOString()): boolean {
   return db.transaction(() => {
-    // Facts/attachments can change while the child is computing. A stale patch
-    // never replaces the current index; the next quiet pass recomputes it.
     if (connectionRevision(db, 'facts') !== patch.factsRevision) return false;
-    const removeMatches = db.prepare('DELETE FROM sleeve_connection_library_matches WHERE edge_id = ?');
-    const removeEdge = db.prepare('DELETE FROM sleeve_connection_edges WHERE id = ?');
-    for (const id of patch.remove) { removeMatches.run(id); removeEdge.run(id); }
-    const insert = db.prepare(`INSERT INTO sleeve_connection_edges
-      (id, claim_id, claim_evidence, source_recording_id, source_local_track_id, relationship_type, target_kind, target_provider_id,
-        target_title, target_artist, target_url, match_state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET claim_id=excluded.claim_id, claim_evidence=excluded.claim_evidence,
-        source_recording_id=excluded.source_recording_id, source_local_track_id=excluded.source_local_track_id, relationship_type=excluded.relationship_type,
-        target_kind=excluded.target_kind, target_provider_id=excluded.target_provider_id,
-        target_title=excluded.target_title, target_artist=excluded.target_artist, target_url=excluded.target_url,
-        match_state=excluded.match_state, updated_at=excluded.updated_at`);
-    for (const edge of patch.upsert) insert.run(edge.id, edge.claimId, edge.claimEvidence, edge.sourceRecordingId,
-      edge.sourceLocalTrackId, edge.type, edge.targetKind, edge.targetProviderId, edge.targetTitle, edge.targetArtist, edge.targetUrl, edge.matchState, now);
-    const insertMatch = db.prepare(`INSERT INTO sleeve_connection_library_matches
-      (edge_id, local_track_id, recording_id, match_basis) VALUES (?, ?, ?, ?)`);
-    for (const group of patch.matches) {
-      removeMatches.run(group.edgeId);
-      for (const track of group.tracks) insertMatch.run(group.edgeId, track.id, track.recordingId, track.matchBasis);
+    const retained = new Set(patch.edges.map(edge => edge.claimId));
+    const remove = db.prepare('DELETE FROM sleeve_connection_edges WHERE claim_id=?');
+    if (patch.claimIds) {
+      for (const id of patch.claimIds) if (!retained.has(id)) remove.run(id);
+    } else {
+      for (const row of db.prepare('SELECT DISTINCT claim_id AS id FROM sleeve_connection_edges').all() as { id: string }[])
+        if (!retained.has(row.id)) remove.run(row.id);
+    }
+    const upsert = db.prepare(`INSERT INTO sleeve_connection_edges
+      (id,claim_id,claim_evidence,claim_revision,source_recording_id,source_local_track_id,relationship_type,target_kind,target_provider_id,
+        target_title,target_artist,target_url,match_state,updated_at,source_title_key,target_title_key,source_artist_key,target_artist_key,pair_key)
+      VALUES (?,?,'',?,?,?,?,'recording',?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET claim_evidence='',claim_revision=excluded.claim_revision,
+        source_recording_id=excluded.source_recording_id,source_local_track_id=excluded.source_local_track_id,
+        relationship_type=excluded.relationship_type,target_provider_id=excluded.target_provider_id,
+        target_title=excluded.target_title,target_artist=excluded.target_artist,target_url=excluded.target_url,
+        match_state=excluded.match_state,updated_at=excluded.updated_at,source_title_key=excluded.source_title_key,
+        target_title_key=excluded.target_title_key,source_artist_key=excluded.source_artist_key,target_artist_key=excluded.target_artist_key,pair_key=excluded.pair_key
+      WHERE (claim_revision,source_recording_id,source_local_track_id,relationship_type,target_provider_id,target_title,target_artist,
+        target_url,match_state,source_title_key,target_title_key,source_artist_key,target_artist_key,pair_key)
+      IS NOT (excluded.claim_revision,excluded.source_recording_id,excluded.source_local_track_id,excluded.relationship_type,
+        excluded.target_provider_id,excluded.target_title,excluded.target_artist,excluded.target_url,excluded.match_state,
+        excluded.source_title_key,excluded.target_title_key,excluded.source_artist_key,excluded.target_artist_key,excluded.pair_key)`);
+    const deleteMatch = db.prepare(`DELETE FROM sleeve_connection_library_matches WHERE edge_id=? AND local_track_id IS NOT ?`);
+    const saveMatch = db.prepare(`INSERT INTO sleeve_connection_library_matches(edge_id,local_track_id,recording_id,match_basis)
+      VALUES (?,?,?,?) ON CONFLICT(edge_id,local_track_id) DO UPDATE SET
+        recording_id=excluded.recording_id,match_basis=excluded.match_basis
+      WHERE recording_id IS NOT excluded.recording_id OR match_basis IS NOT excluded.match_basis`);
+    for (const edge of patch.edges) {
+      upsert.run(edge.id, edge.claimId, edge.claimRevision, edge.sourceRecordingId, edge.sourceLocalTrackId, edge.type,
+        edge.targetProviderId, edge.targetTitle, edge.targetArtist, edge.targetUrl, edge.matchState, now,
+        edge.sourceTitleKey, edge.targetTitleKey, edge.sourceArtistKey, edge.targetArtistKey, edge.pairKey);
+      const track = edge.tracks[0];
+      deleteMatch.run(edge.id, track?.id ?? null);
+      if (track) saveMatch.run(edge.id, track.id, track.recordingId, track.matchBasis);
     }
     return true;
-  })();
+  }).immediate();
 }
 
+/** Compatibility helper for small, synchronous callers. The station uses bounded work. */
 export function reconcileLibraryConnections(db: Database.Database, now = new Date().toISOString()): ConnectionLibraryPatch['summary'] {
   const patch = buildConnectionLibraryPatch(db);
   publishConnectionLibraryPatch(db, patch, now);
@@ -380,19 +333,12 @@ export function libraryConnectionsInDatabase(db: Database.Database, recordingId:
       edge.target_provider_id AS targetProviderId, edge.target_title AS targetTitle,
       edge.target_artist AS targetArtist, edge.target_url AS targetUrl, edge.match_state AS matchState
     FROM sleeve_connection_edges edge JOIN sleeve_claims claim ON claim.id = edge.claim_id
-    WHERE edge.source_recording_id = ? AND claim.enabled = 1 AND claim.evidence = edge.claim_evidence
-      ORDER BY edge.id`).all(recordingId) as Omit<LibraryConnection, 'tracks'>[];
+    WHERE edge.source_recording_id=? AND edge.target_kind='recording' AND claim.enabled=1 AND ${connectionClaimCurrent(db)}
+    ORDER BY edge.id`).all(recordingId) as Omit<LibraryConnection, 'tracks'>[];
   const matches = db.prepare(`SELECT track.local_track_id AS id, track.title, track.artist, track.album,
       match.recording_id AS recordingId, match.match_basis AS matchBasis
-    FROM sleeve_connection_library_matches match
-    JOIN sleeve_connection_library_tracks track ON track.local_track_id = match.local_track_id
-    JOIN sleeve_connection_edges edge ON edge.id = match.edge_id
-    WHERE match.edge_id = ? AND (edge.target_kind = 'recording' OR EXISTS (
-      SELECT 1 FROM sleeve_connection_edges peer JOIN sleeve_claims claim ON claim.id = peer.claim_id
-      WHERE peer.source_recording_id = match.recording_id AND claim.enabled = 1 AND claim.evidence = peer.claim_evidence
-        AND peer.target_kind = 'contributor' AND peer.target_provider_id = edge.target_provider_id
-        AND peer.relationship_type = edge.relationship_type
-    )) ORDER BY track.artist, track.title, track.local_track_id`);
+    FROM sleeve_connection_library_matches match JOIN sleeve_connection_library_tracks track ON track.local_track_id=match.local_track_id
+    WHERE match.edge_id=? ORDER BY track.artist,track.title,track.local_track_id`);
   return rows.map((row) => {
     const tracks = matches.all(row.id) as ResolvedConnectionTrack[];
     return { ...row, tracks, matchState: row.matchState === 'matched' && !tracks.length ? 'unresolved' : row.matchState };

@@ -13,6 +13,11 @@ export function researchProgress(db: Database.Database) {
       .prepare("SELECT MAX(requested_at) at FROM sleeve_provider_requests WHERE outcome='ready'")
       .get() as { at: string | null }
   ).at;
+  const hasHistory = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sleeve_provider_request_daily'").get();
+  const lastArchivedSource = hasHistory
+    ? (db.prepare("SELECT MAX(last_requested_at) AS at FROM sleeve_provider_request_daily WHERE outcome='ready'").get() as { at: string | null }).at : null;
+  const lastArchivedJob = hasHistory
+    ? (db.prepare('SELECT MAX(completed_at) AS at FROM sleeve_genius_completed_jobs').get() as { at: string | null }).at : null;
   const nextRetryAt = (
     db
       .prepare(
@@ -27,7 +32,9 @@ export function researchProgress(db: Database.Database) {
       )
       .get() as { at: string | null }
   ).at;
-  return { lastCompletedAt, lastSourceAt, nextRetryAt, oldestPendingAt };
+  const latest = (a: string | null, b: string | null) => a && b ? (a > b ? a : b) : a ?? b;
+  return { lastCompletedAt: latest(lastCompletedAt, lastArchivedJob), lastSourceAt: latest(lastSourceAt, lastArchivedSource),
+    nextRetryAt, oldestPendingAt };
 }
 
 /** Explicit storage inspection runs in the existing read-only child process. */

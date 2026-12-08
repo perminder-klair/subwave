@@ -3,11 +3,10 @@ import {libraryArtistIdentity, artistIsLocal} from './artist-identity.js';
 import { invalidateChangedLocalIdentity } from './local-identity.js';
 import { libraryRelationshipClaimsSql } from './library-relationship-claims.js';
 import type { ClaimSignal } from './claim-signal.js';
-import * as settings from '../settings.js';
-import { geniusAccessToken } from './genius-token.js';
+import { geniusProviderConfigured, geniusProviderEnabled } from './genius-token.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { open } from './db.js';
+import { open, researchWriterContext } from './db.js';
 import { handledCandidate, markCandidateRetained, suppressedTopic } from './moderation.js';
 import { exemptFromAutomaticRecycleBin } from './recycle-policy.js';
 import { connectionNameKey, libraryConnectionsInDatabase } from './library-connections.js';
@@ -41,7 +40,7 @@ function hasActiveResearchJobsInDatabase(db: Database.Database): boolean {
     WHERE (job.state IN ('queued', 'retry-at', 'running')
       OR EXISTS (SELECT 1 FROM sleeve_wikipedia_rescan_requests request WHERE request.job_id = job.id))
       AND (job.provider <> 'genius' OR ?)
-    LIMIT 1`).get(Number(settings.get().sleeveNotes.providers.genius.enabled && !!geniusAccessToken())));
+    LIMIT 1`).get(Number(geniusProviderConfigured())));
 }
 
 /** Count active article jobs once per artist or album, reserving two slots for
@@ -57,7 +56,7 @@ export function activeResearchQueueSizeInDatabase(db: Database.Database, exclude
           'extract-wikipedia', 'extract-wikipedia-release-group', 'extract-genius-album'))
         OR (provider = 'genius' AND capability = 'album-biography' AND ?)
       ) GROUP BY subject_type, subject_id
-    )`).get(Number(settings.get().sleeveNotes.providers.genius.enabled && !!geniusAccessToken())) as { count: number }).count;
+    )`).get(Number(geniusProviderConfigured())) as { count: number }).count;
   const matchingRow = (excludeMatchingTrackId
     ? db.prepare(`SELECT COUNT(*) AS count FROM sleeve_research_jobs
       WHERE provider = 'musicbrainz' AND capability = 'match'
@@ -408,6 +407,7 @@ function retainSourceDocumentInDatabase(db: Database.Database, input: {
 }): string {
   const contentHash = createHash('sha256').update(input.content).digest('hex');
   return db.transaction(()=>{
+    if (researchWriterContext()) open();
     // SQLite UNIQUE permits repeated NULL revisions. Resolve identity explicitly
     // so an unchanged article can rehydrate its existing citations after pruning.
     const existing=db.prepare(`SELECT id,wikipedia_pruned_at AS prunedAt FROM sleeve_source_documents
@@ -1084,7 +1084,10 @@ export async function retainResearchClaimsInBatches(input: {
   const insert = claimInsert(db);
   for (let offset = 0; offset < input.candidates.length; offset += GENIUS_CLAIM_BATCH_SIZE) {
     const batch = input.candidates.slice(offset, offset + GENIUS_CLAIM_BATCH_SIZE);
-    db.transaction(() => retainResearchClaimBatch(input, batch, now, insert))();
+    db.transaction(() => {
+      if (researchWriterContext()) open();
+      retainResearchClaimBatch(input, batch, now, insert);
+    }).immediate();
     if (offset + batch.length < input.candidates.length) await new Promise<void>(resolve => setImmediate(resolve));
   }
 }
@@ -1577,7 +1580,12 @@ function enqueueResearchJobInDatabase(db: Database.Database, input: {
   now: string;
   originLocalTrackId?: string | null;
 }): void {
-  if (input.provider === 'genius' && !settings.get().sleeveNotes.providers.genius.enabled) return;
+  if (input.provider === 'genius') {
+    if (!geniusProviderEnabled()) return;
+    if (input.subjectType === 'recording' && ['library-seed','sample-traversal','expand-samples'].includes(input.capability)
+      && db.prepare('SELECT 1 FROM sleeve_genius_completed_jobs WHERE subject_id=? AND capability=?')
+        .get(input.subjectId, input.capability)) return;
+  }
   db.prepare(`INSERT INTO sleeve_research_jobs (
     id, provider, subject_type, subject_id, capability, state, priority,
     attempts, run_after, created_at, updated_at, origin_local_track_id
@@ -1670,7 +1678,7 @@ function enqueueResearchJobInDatabase(db: Database.Database, input: {
 }
 
 export function enqueueResearchJob(input: Omit<Parameters<typeof enqueueResearchJobInDatabase>[1], 'now'>): void {
-  if (input.provider === 'genius' && !settings.get().sleeveNotes.providers.genius.enabled) return;
+  if (input.provider === 'genius' && !geniusProviderEnabled()) return;
   enqueueResearchJobInDatabase(open(), { ...input, now: new Date().toISOString() });
 }
 
@@ -1750,37 +1758,38 @@ export interface GeniusAlbumPilotSource {
 
 /** One album job per previously encountered group; cap the initial pilot. */
 export function enqueueGeniusAlbumPilotJobs(limit = 20): number {
-  if (!settings.get().sleeveNotes.providers.genius.enabled) return 0;
+  if (!geniusProviderEnabled()) return 0;
   const db = open();
   const now = new Date().toISOString();
+  const existing = (db.prepare(`SELECT COUNT(*) AS count FROM sleeve_research_jobs
+    WHERE provider = 'genius' AND capability = 'album-biography'`).get() as { count: number }).count;
+  const remaining = Math.max(0, Math.min(limit - existing,
+    AUTOPILOT_RESEARCH_QUEUE_CAP - activeResearchQueueSizeInDatabase(db)));
+  if (!remaining) return 0;
+  const rows = db.prepare(`SELECT release.musicbrainz_release_group_id AS releaseGroupId,
+      release.title, artist.name AS artist,
+      json_extract(source.content, '$.identity.providerId') AS songId,
+      attachment.local_track_id AS localTrackId
+    FROM sleeve_source_documents source
+    JOIN sleeve_recordings recording ON recording.id = source.entity_id
+    JOIN sleeve_artists artist ON artist.id = recording.artist_id
+    JOIN sleeve_recording_releases link ON link.recording_id = recording.id
+      AND link.is_canonical_home = 1 AND link.is_compilation = 0
+    JOIN sleeve_releases release ON release.id = link.release_id
+    JOIN sleeve_local_attachments attachment ON attachment.recording_id = recording.id
+    WHERE source.provider = 'genius' AND source.entity_type = 'recording'
+      AND json_valid(source.content) AND json_extract(source.content, '$.identity.providerId') IS NOT NULL
+      AND release.primary_type = 'Album' AND release.musicbrainz_release_group_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM sleeve_claims claim
+        WHERE claim.entity_type = 'release-group' AND claim.entity_id = release.musicbrainz_release_group_id
+          AND claim.category = 'release-stories' AND claim.enabled = 1)
+      AND NOT EXISTS (SELECT 1 FROM sleeve_research_jobs job
+        WHERE job.provider = 'genius' AND job.subject_type = 'release'
+          AND job.subject_id = release.musicbrainz_release_group_id AND job.capability = 'album-biography')
+    ORDER BY attachment.last_encountered_at DESC
+    LIMIT 1000`).all() as GeniusAlbumPilotSource[];
   return db.transaction(() => {
-    const existing = (db.prepare(`SELECT COUNT(*) AS count FROM sleeve_research_jobs
-      WHERE provider = 'genius' AND capability = 'album-biography'`).get() as { count: number }).count;
-    const remaining = Math.max(0, Math.min(limit - existing,
-      AUTOPILOT_RESEARCH_QUEUE_CAP - activeResearchQueueSizeInDatabase(db)));
-    if (!remaining) return 0;
-    const rows = db.prepare(`SELECT release.musicbrainz_release_group_id AS releaseGroupId,
-        release.title, artist.name AS artist,
-        json_extract(source.content, '$.identity.providerId') AS songId,
-        attachment.local_track_id AS localTrackId
-      FROM sleeve_source_documents source
-      JOIN sleeve_recordings recording ON recording.id = source.entity_id
-      JOIN sleeve_artists artist ON artist.id = recording.artist_id
-      JOIN sleeve_recording_releases link ON link.recording_id = recording.id
-        AND link.is_canonical_home = 1 AND link.is_compilation = 0
-      JOIN sleeve_releases release ON release.id = link.release_id
-      JOIN sleeve_local_attachments attachment ON attachment.recording_id = recording.id
-      WHERE source.provider = 'genius' AND source.entity_type = 'recording'
-        AND json_valid(source.content) AND json_extract(source.content, '$.identity.providerId') IS NOT NULL
-        AND release.primary_type = 'Album' AND release.musicbrainz_release_group_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM sleeve_claims claim
-          WHERE claim.entity_type = 'release-group' AND claim.entity_id = release.musicbrainz_release_group_id
-            AND claim.category = 'release-stories' AND claim.enabled = 1)
-        AND NOT EXISTS (SELECT 1 FROM sleeve_research_jobs job
-          WHERE job.provider = 'genius' AND job.subject_type = 'release'
-            AND job.subject_id = release.musicbrainz_release_group_id AND job.capability = 'album-biography')
-      ORDER BY attachment.last_encountered_at DESC
-      LIMIT 1000`).all() as GeniusAlbumPilotSource[];
+    open(); // Recheck the library under the write lock after selecting candidates.
     const insert = db.prepare(`INSERT OR IGNORE INTO sleeve_research_jobs (
       id, provider, subject_type, subject_id, capability, state, priority,
       attempts, run_after, created_at, updated_at, origin_local_track_id)
@@ -2054,7 +2063,9 @@ export function researchStoreSummaryInDatabase(db: Database.Database): ResearchS
     recycleBinPending: count("SELECT COUNT(*) AS count FROM sleeve_moderation_candidates WHERE status = 'pending'")
       + (db.prepare("SELECT 1 FROM sqlite_master WHERE name='sleeve_airing_reviews'").get()
         ? count("SELECT COUNT(*) AS count FROM sleeve_airing_reviews WHERE state IN ('queued','running','ready')") : 0),
-    researchJobs: count('SELECT COUNT(*) AS count FROM sleeve_research_jobs'),
+    researchJobs: count('SELECT COUNT(*) AS count FROM sleeve_research_jobs')
+      + (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sleeve_genius_completed_jobs'").get()
+        ? count('SELECT COUNT(*) AS count FROM sleeve_genius_completed_jobs') : 0),
   };
 }
 
@@ -2067,6 +2078,7 @@ export function searchResearchStoriesInDatabase(db:Database.Database,input:{sear
   const category=libraryOnly?'musical-connections':input.category??'';
   const claimScope=`${input.withdrawn?"c.enabled=0 AND c.operator_state<>'deleted'":'c.enabled=1'}
     ${libraryOnly?`AND c.id IN (${libraryRelationshipClaimsSql(db)})`:''}`;
+  const pageFirst = !term && !input.recent;
   const base=`SELECT COALESCE(a.name, ra.name, album_artist.name) AS artist,
     COALESCE(r.title, local_release.title, (SELECT rg_release.title FROM sleeve_releases rg_release
       WHERE c.entity_type = 'release-group'
@@ -2088,7 +2100,7 @@ export function searchResearchStoriesInDatabase(db:Database.Database,input:{sear
         OR (c.entity_type='release-group' AND rel.musicbrainz_release_group_id=c.entity_id)
       ORDER BY rr.release_id,rr.recording_id LIMIT 1)
     JOIN sleeve_source_documents s ON s.id = c.source_document_id
-    WHERE ${claimScope}`;
+    WHERE ${pageFirst ? "c.id IN (SELECT id FROM page)" : claimScope}`;
   const categoryFilter=`(? = '' OR category = ? OR (? = 'stories-only' AND category NOT IN ('credits', 'musical-connections')))`;
   const where=`(? = '' OR instr(lower(COALESCE(artist,'') || ' ' || COALESCE(recording,'') || ' ' || category || ' ' || topic || ' ' || wording),lower(?)) > 0)
     AND ${categoryFilter}`;
@@ -2096,11 +2108,16 @@ export function searchResearchStoriesInDatabase(db:Database.Database,input:{sear
   const rows=`SELECT * FROM (${base} ORDER BY c.updated_at DESC,c.id DESC ${input.recent?'LIMIT 80':''})`;
   const countedRows=input.recent?rows:`SELECT * FROM (${base})`;
   const args=[term,term,category,category,category];
-  const total=(!term&&!input.recent
+  const total=(pageFirst
     ? db.prepare(`SELECT COUNT(*) AS n FROM sleeve_claims c JOIN sleeve_source_documents s ON s.id=c.source_document_id
         WHERE ${claimScope} AND ${categoryFilter}`).get(category,category,category)
     : db.prepare(`SELECT COUNT(*) AS n FROM (${countedRows}) WHERE ${where}`).get(...args)) as {n:number};
-  const claims=db.prepare(`${rows} WHERE ${where} LIMIT ? OFFSET ?`).all(...args,limit,offset) as ResearchStoreReadout['claims'];
+  const claims = (pageFirst
+    ? db.prepare(`WITH page AS (
+        SELECT c.id FROM sleeve_claims c WHERE ${claimScope} AND ${categoryFilter}
+        ORDER BY c.updated_at DESC,c.id DESC LIMIT ? OFFSET ?
+      ) ${base} ORDER BY c.updated_at DESC,c.id DESC`).all(category, category, category, limit, offset)
+    : db.prepare(`${rows} WHERE ${where} LIMIT ? OFFSET ?`).all(...args, limit, offset)) as ResearchStoreReadout['claims'];
   const categories=(db.prepare(`SELECT DISTINCT category FROM sleeve_claims WHERE ${input.withdrawn?"enabled=0 AND operator_state<>'deleted'":'enabled=1'} ORDER BY category`).all() as Array<{category:string}>).map(row=>row.category);
   return {claims,total:total.n,limit,offset,categories};
 }
@@ -2172,14 +2189,19 @@ export function researchStoreReadoutInDatabase(db: Database.Database, limit = 80
   const jobs = db.prepare(`SELECT provider, subject_type AS subjectType, capability, state, priority,
     attempts, run_after AS runAfter, updated_at AS updatedAt
     FROM sleeve_research_jobs ORDER BY updated_at DESC LIMIT ?`).all(capped) as ResearchStoreReadout['jobs'];
-  const jobSummary = db.prepare(`SELECT provider, capability, state, COUNT(*) AS jobs,
-    SUM(attempts) AS attempts, MIN(run_after) AS nextDue, MAX(updated_at) AS updatedAt
-    FROM sleeve_research_jobs GROUP BY provider, capability, state
-    ORDER BY provider, capability, state`).all() as ResearchStoreReadout['jobSummary'];
-  const providerSummary = db.prepare(`SELECT provider, capability, outcome, status_code AS status,
-    COUNT(*) AS requests, MAX(requested_at) AS lastRequestedAt
-    FROM sleeve_provider_requests GROUP BY provider, capability, outcome, status_code
-    ORDER BY provider, capability, requests DESC`).all() as ResearchStoreReadout['providerSummary'];
+  const hasHistory = !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sleeve_provider_request_daily'").get();
+  const jobSummary = db.prepare(`SELECT provider,capability,state,SUM(jobs) AS jobs,SUM(attempts) AS attempts,
+    MIN(nextDue) AS nextDue,MAX(updatedAt) AS updatedAt FROM (
+      SELECT provider,capability,state,COUNT(*) AS jobs,SUM(attempts) AS attempts,MIN(run_after) AS nextDue,MAX(updated_at) AS updatedAt
+      FROM sleeve_research_jobs GROUP BY provider,capability,state
+      ${hasHistory ? "UNION ALL SELECT 'genius',capability,'complete',COUNT(*),SUM(attempts),NULL,MAX(completed_at) FROM sleeve_genius_completed_jobs GROUP BY capability" : ''}
+    ) GROUP BY provider,capability,state ORDER BY provider,capability,state`).all() as ResearchStoreReadout['jobSummary'];
+  const providerSummary = db.prepare(`SELECT provider,capability,outcome,status,SUM(requests) AS requests,
+    MAX(lastRequestedAt) AS lastRequestedAt FROM (
+      SELECT provider,capability,outcome,status_code AS status,COUNT(*) AS requests,MAX(requested_at) AS lastRequestedAt
+      FROM sleeve_provider_requests GROUP BY provider,capability,outcome,status_code
+      ${hasHistory ? 'UNION ALL SELECT provider,capability,outcome,NULLIF(status,0),requests,last_requested_at FROM sleeve_provider_request_daily' : ''}
+    ) GROUP BY provider,capability,outcome,status ORDER BY provider,capability,requests DESC`).all() as ResearchStoreReadout['providerSummary'];
   return { ...summary, artists, claims, recentSparks: recentSparksForReadout,
     musicBrainzSeries, jobs, jobSummary, providerSummary };
 }
@@ -2789,7 +2811,7 @@ export function researchConnectionsGraphInDatabase(db: Database.Database, input:
       JOIN sleeve_source_documents source ON source.id = claim.source_document_id
       WHERE claim.enabled = 1 AND claim.entity_type = 'recording' AND claim.entity_id = ?
         AND source.provider = 'genius'
-        AND claim.category IN ('credits', 'musical-connections')
+        AND claim.category = 'musical-connections'
       ORDER BY claim.updated_at DESC LIMIT 220`).all(recordingId) as Array<{
         id: string; category: string; evidence: string; sourceUrl: string; attribution: string;
       }>;
@@ -2809,13 +2831,13 @@ export function researchConnectionsGraphInDatabase(db: Database.Database, input:
     const distinctIds = [...new Set(providerIds)];
     if (distinctIds.length) {
       const placeholders = distinctIds.map(() => '?').join(', ');
-      const matches = db.prepare(`SELECT json_extract(source.content, '$.identity.providerId') AS providerId,
+      const matches = db.prepare(`SELECT CASE WHEN json_valid(source.content) THEN json_extract(source.content,'$.identity.providerId') END AS providerId,
           recording.id, recording.title, artist.name AS artist
         FROM sleeve_source_documents source
         JOIN sleeve_recordings recording ON source.entity_type = 'recording' AND source.entity_id = recording.id
         LEFT JOIN sleeve_artists artist ON artist.id = recording.artist_id
-        WHERE source.provider = 'genius' AND json_valid(source.content)
-          AND json_extract(source.content, '$.identity.providerId') IN (${placeholders})
+        WHERE source.provider='genius' AND source.entity_type='recording'
+          AND (CASE WHEN json_valid(source.content) THEN json_extract(source.content,'$.identity.providerId') END) IN (${placeholders})
         ORDER BY source.retrieved_at DESC`).all(...distinctIds) as Array<{
           providerId: string; id: string; title: string; artist: string | null;
         }>;
@@ -2852,69 +2874,6 @@ export function researchConnectionsGraphInDatabase(db: Database.Database, input:
       addEdge({ id: `genius:${row.id}`, source: sourceNode.id, target: targetNode.id,
         type: edgeType, label, provider: 'genius', sourceUrl: row.sourceUrl,
         evidence: `${sourceNode.title} ${label} ${targetNode.title}.`, attribution: row.attribution });
-    }
-    const expandedContributors = new Set<string>();
-    const addContributorPeers = (providerId: string, contributor: ConnectionNode): void => {
-      if (expandedContributors.has(providerId)) return;
-      expandedContributors.add(providerId);
-      const peers = db.prepare(`SELECT claim.id, claim.entity_id AS recordingId, claim.evidence,
-          source.source_url AS sourceUrl, source.attribution
-        FROM sleeve_claims claim
-        JOIN sleeve_source_documents source ON source.id = claim.source_document_id
-        WHERE claim.enabled = 1 AND claim.entity_type = 'recording'
-          AND claim.category = 'credits' AND source.provider = 'genius'
-          AND json_valid(claim.evidence)
-          AND EXISTS (SELECT 1 FROM json_each(claim.evidence, '$.contributors') item
-            WHERE json_extract(item.value, '$.providerId') = ?)
-        ORDER BY claim.updated_at DESC LIMIT 24`).all(providerId) as Array<{
-          id: string; recordingId: string; evidence: string; sourceUrl: string; attribution: string;
-        }>;
-      if (peers.length === 24) truncated = true;
-      for (const peer of peers) {
-        const peerEvidence = safeStructuredEvidence(peer.evidence);
-        const peerRole = peerEvidence?.role;
-        const peerType: ConnectionEdgeType | null = peerRole === 'Producer' ? 'producer' : peerRole === 'Writer' ? 'writer' : null;
-        if (!peerType || !edgeAllowed(peerType)) continue;
-        const recording = addRecording(peer.recordingId);
-        if (!recording) continue;
-        const peerLabel = peerType === 'producer' ? 'produced by' : 'written by';
-        addEdge({ id: `genius:${peer.id}:${providerId}`, source: recording.id, target: contributor.id,
-          type: peerType, label: peerLabel, provider: 'genius', sourceUrl: peer.sourceUrl,
-          evidence: `${recording.title} is credited to ${contributor.title} for ${peerType}.`, attribution: peer.attribution });
-      }
-    };
-    for (const row of rows) {
-      if (row.category !== 'credits') continue;
-      const evidence = safeStructuredEvidence(row.evidence);
-      const role = evidence?.role;
-      const type: ConnectionEdgeType | null = role === 'Producer' ? 'producer' : role === 'Writer' ? 'writer' : null;
-      if (!type || !edgeAllowed(type) || !Array.isArray(evidence?.names)) continue;
-      const roleLabel = type === 'producer' ? 'Producer' : 'Writer';
-      const contributors = Array.isArray(evidence.contributors) ? evidence.contributors : [];
-      for (const [index, value] of evidence.names.entries()) {
-        if (typeof value !== 'string' || !value.trim()) continue;
-        const identityMatches = contributors.filter((contributor) => contributor && typeof contributor === 'object'
-          && connectionNameKey((contributor as Record<string, unknown>).name) === connectionNameKey(value));
-        const identified = identityMatches.length === 1 ? identityMatches[0] as Record<string, unknown> : null;
-        const providerId = typeof identified?.providerId === 'string' ? identified.providerId : null;
-        // Existing cached Genius projections retained names but not contributor
-        // IDs. Scope those nodes to their claim so two people are never merged
-        // on name alone; newly identified contributors form safe shared hubs.
-        const contributorId = providerId
-          ? connectionNodeId('genius-contributor', providerId)
-          : connectionNodeId('credit', `${row.id}:${index}`);
-        const contributor: ConnectionNode = { id: contributorId, kind: 'contributor',
-          entityType: 'contributor', entityId: providerId ?? `${row.id}:${index}`, title: value.trim(),
-          subtitle: providerId ? roleLabel : `${roleLabel} · identity unresolved`,
-          local: false, expandable: false,
-          sourceUrl: typeof identified?.canonicalUrl === 'string' ? identified.canonicalUrl : row.sourceUrl };
-        if (!addNode(contributor)) continue;
-        addEdge({ id: `genius:${row.id}:${index}`, source: sourceNode.id, target: contributor.id,
-          type, label: role === 'Producer' ? 'produced by' : 'written by', provider: 'genius',
-          sourceUrl: row.sourceUrl, evidence: `${sourceNode.title} is credited to ${contributor.title} for ${roleLabel.toLowerCase()}.`,
-          attribution: row.attribution });
-        if (providerId) addContributorPeers(providerId, contributor);
-      }
     }
   };
 

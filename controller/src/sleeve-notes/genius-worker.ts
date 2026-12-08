@@ -1,15 +1,13 @@
 import { librarySourceKey } from './local-identity.js';
 import { runResearchDatabaseWork } from './db.js';
-import { enqueueNextGeniusLibrarySeed, librarySeedRecording, associateCachedLibrarySeed } from './genius-seeding.js';
-import { cachedGeniusSong,
-  traversalHasSource, traversalRecording, geniusTraversalArtistAllowed, knownGeniusSongId, associateCachedGeniusSong } from './genius-traversal.js';
-import { expandGeniusSamplesInBackground, persistGeniusResultInBackground } from './database-writer.js';
+import { expandGeniusSamplesInBackground, sendResearchWrite } from './database-writer.js';
+import type { prepareGeniusJob } from './genius-jobs.js';
 import * as settings from '../settings.js';
 import { GeniusProvider, GeniusRequestError } from './genius.js';
 import { geniusAccessToken } from './genius-token.js';
 import type { FetchLike } from './genius.js';
 import type { QuietGate } from './musicbrainz-worker.js';
-import * as repository from './research-repository.js';
+import type { ProviderRequestReservation } from './research-repository.js';
 
 // A search followed by song detail must survive the shared ten-second spacing.
 const REQUEST_WAIT_LIMIT_MS = 12_000;
@@ -51,130 +49,76 @@ export class GeniusResearchWorker {
   private async runOnceInner(): Promise<boolean> {
     const token = geniusAccessToken();
     if (this.running || Date.now() < this.notBefore || !this.isEnabled() || !token || !this.quietGate.isQuiet()) return false;
-    if (!this.pilotQueued) {
-      const queued = repository.enqueueGeniusAlbumPilotJobs();
-      if (queued) console.log(`[sleeve-notes] Queued ${queued} encountered albums for the Genius biography pilot`);
-      this.pilotQueued = true;
-    }
-    let job = repository.nextPendingResearchJob('genius', {promotedOnly:true})
-      ?? repository.nextPendingResearchJob('genius', { subjectType: 'local-track', capability: 'connections' })
-      ?? repository.nextPendingResearchJob('genius', { subjectType: 'recording', capability: 'connections' })
-      ?? repository.nextPendingResearchJob('genius', { subjectType: 'release', capability: 'album-biography' })
-      ?? repository.nextPendingResearchJob('genius', { capability: 'expand-samples' })
-      ?? repository.nextPendingResearchJob('genius', { capability: 'sample-traversal' });
-    if (!job) {
-      job = repository.nextPendingResearchJob('genius', { capability: 'library-seed' });
-      if (!job && enqueueNextGeniusLibrarySeed()) job = repository.nextPendingResearchJob('genius', { capability: 'library-seed' });
-    }
-    if (!job) return false;
-    const recording = job.subjectType === 'local-track' ? repository.localRecordingForGenius(job.subjectId)
-      : job.subjectType === 'recording' ? repository.recordingForGenius(job.subjectId) ?? traversalRecording(job.subjectId)
-        ?? (job.capability === 'library-seed' ? librarySeedRecording(job.subjectId) : null) : null;
-    if (job.capability === 'sample-traversal' && recording && !geniusTraversalArtistAllowed(recording.artist)) {
-      repository.finishResearchJob(job.id, 'complete');
-      return true;
-    }
-    const albumSource = job.subjectType === 'release' ? repository.geniusAlbumPilotSource(job.subjectId) : null;
-    if (job.subjectType === 'release' && albumSource && (albumSource.songIds?.length ?? 1) < 3
-      && repository.geniusAlbumConnectionsPending(job.subjectId)) {
-      repository.retryResearchJob(job.id, 60_000);
-      return true;
-    }
-    if ((job.subjectType !== 'release' && !recording) || (job.subjectType === 'release' && !albumSource)) {
-      if (job.subjectType === 'release' && repository.geniusAlbumConnectionsPending(job.subjectId)) {
-        repository.retryResearchJob(job.id, 60_000);
-      } else repository.finishResearchJob(job.id, 'failed');
-      return true;
-    }
-
     this.running = true;
-    repository.markResearchJobRunning(job.id);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), job.subjectType === 'release' ? 180_000 : 45_000);
+    const sourceKey = librarySourceKey();
+    const abort = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let work: ReturnType<typeof prepareGeniusJob>['work'] = null;
     try {
+      const prepared = await sendResearchWrite<ReturnType<typeof prepareGeniusJob>>({
+        kind: 'genius-prepare', pilot: !this.pilotQueued,
+      }, sourceKey);
+      this.pilotQueued = true;
+      if (prepared.pilotQueued) console.log(`[sleeve-notes] Queued ${prepared.pilotQueued} encountered albums for the Genius biography pilot`);
+      work = prepared.work;
+      if (!work) {
+        if (!prepared.progressed) this.notBefore = Date.now() + 10_000;
+        return prepared.progressed;
+      }
+      if (!this.isEnabled() || !this.quietGate.isQuiet()) throw new GeniusWorkPaused();
+
+      const { job, album, recording, local, cached, songId } = work;
+      timeout = setTimeout(() => abort.abort(), album ? 180_000 : 45_000);
       if (job.capability === 'expand-samples') {
-        if (await expandGeniusSamplesInBackground(job.subjectId)) repository.finishResearchJob(job.id, 'complete');
-        else repository.requeueResearchJob(job.id);
+        const done = await expandGeniusSamplesInBackground(job.subjectId, sourceKey);
+        await sendResearchWrite({ kind: 'genius-job', jobId: job.id, state: done ? 'complete' : 'retry-at', delay: 60_000 }, sourceKey);
         return true;
       }
-      if (job.capability === 'sample-traversal' && traversalHasSource(job.subjectId)) {
-        repository.finishResearchJob(job.id, 'complete');
-        return true;
-      }
-      const provider = new GeniusProvider(token, this.budgetedFetch(controller.signal,
-        job.subjectType === 'release' ? 'album-biography' : 'connections'));
-      if (job.subjectType === 'release' && albumSource) {
-        const lookup = await provider.fetchAlbumBiography(albumSource.songIds ?? [albumSource.songId],
-          { title: albumSource.title, artist: albumSource.artist }, controller.signal);
-        const biography = lookup.biography;
-        if (biography) {
-          repository.retainSourceDocument({
-            entityType: 'release-group', entityId: albumSource.releaseGroupId,
-            provider: 'genius', sourceUrl: biography.url, revisionId: null,
-            contentKind: 'bounded-text', content: biography.text,
-            attribution: 'Album description from Genius',
-          });
-          repository.enqueueResearchJob({
-            provider: 'researcher', subjectType: 'release', subjectId: albumSource.releaseGroupId,
-            capability: 'extract-genius-album', priority: 325,
-            originLocalTrackId: job.originLocalTrackId,
-          });
-          repository.forwardOperatorResearchRequest(job,'researcher','extract-genius-album');
-          console.log(`[sleeve-notes] Genius album biography retained: ${biography.artist} — ${biography.title}`);
-        } else {
-          console.log(`[sleeve-notes] Genius album biography skipped: ${albumSource.artist} — ${albumSource.title} (${lookup.reason})`);
-        }
+      const provider = new GeniusProvider(token, this.budgetedFetch(abort.signal, album ? 'album-biography' : 'connections', sourceKey));
+      if (album) {
+        const lookup = await provider.fetchAlbumBiography(album.songIds ?? [album.songId],
+          { title: album.title, artist: album.artist }, abort.signal);
+        if (!this.isEnabled() || !this.quietGate.isQuiet()) throw new GeniusWorkPaused();
+        await sendResearchWrite({ kind: 'genius-biography', job, album, biography: lookup.biography }, sourceKey);
+        if (lookup.biography) console.log(`[sleeve-notes] Genius album biography retained: ${lookup.biography.artist} — ${lookup.biography.title}`);
+        else console.log(`[sleeve-notes] Genius album biography skipped: ${album.artist} — ${album.title} (${lookup.reason})`);
       } else if (recording) {
-        const sourceKey=librarySourceKey();
-        const localAtStart = job.subjectType === 'local-track' ? repository.localAttachmentForMatch(job.subjectId) : null;
         const entity = { kind: 'track' as const, title: recording.title, artist: recording.artist ?? undefined };
-        const cached = cachedGeniusSong(recording);
-        const songId = recording.geniusSongId ?? knownGeniusSongId(recording);
-        const result = cached ?? (songId
-          ? await provider.fetchSong(songId, entity, controller.signal)
-          : await provider.fetch(entity, controller.signal));
-        if (job.subjectType === 'local-track') {
-          const current = repository.localAttachmentForMatch(job.subjectId);
-          if (sourceKey!==librarySourceKey() || !current || current.title !== localAtStart?.title || current.artist !== localAtStart?.artist
-            || current.musicbrainzRecordingId !== localAtStart?.musicbrainzRecordingId) {
-            if(sourceKey===librarySourceKey())repository.requeueResearchJob(job.id);
-            return true;
-          }
-        }
-        if (job.capability === 'library-seed' && !librarySeedRecording(job.subjectId)) {
-          repository.finishResearchJob(job.id, 'failed');
-          return true;
-        }
-        if (result) {
-          if (!this.isEnabled() || !this.quietGate.isQuiet()) throw new GeniusWorkPaused();
-          const localTrackId = job.subjectType === 'local-track' ? job.subjectId : job.originLocalTrackId;
-          const reused = cached && localTrackId && (job.capability === 'library-seed'
-            ? associateCachedLibrarySeed(localTrackId, result.identity.providerId)
-            : associateCachedGeniusSong(localTrackId, result.identity.providerId));
-          if (!reused) await persistGeniusResultInBackground(recording, result);
-        }
+        const result = cached ?? (songId ? await provider.fetchSong(songId, entity, abort.signal) : await provider.fetch(entity, abort.signal));
+        if (!this.isEnabled() || !this.quietGate.isQuiet()) throw new GeniusWorkPaused();
+        await sendResearchWrite({ kind: 'genius-save', work: { job, recording, local }, result, cached: !!cached }, sourceKey);
       }
-      repository.finishResearchJob(job.id, 'complete');
+      return true;
     } catch (error) {
+      const job = work?.job;
+      if (!job || sourceKey !== librarySourceKey()) {
+        if (!job) console.warn('[sleeve-notes] Genius preparation deferred:', error instanceof Error ? error.message : String(error));
+        return false;
+      }
+      let state: 'complete' | 'failed' | 'queued' | 'retry-at' = 'retry-at';
+      let delay = retryDelayMs(job.attempts + 1);
       if (error instanceof GeniusBudgetWait) {
-        repository.retryResearchJob(job.id, error.waitMs);
-        this.notBefore = Date.now() + error.waitMs;
+        delay = error.waitMs;
+        this.notBefore = Date.now() + delay;
       } else if (error instanceof GeniusWorkPaused) {
-        repository.requeueResearchJob(job.id);
+        state = 'queued';
       } else if (error instanceof GeniusRequestError && (error.status === 401 || error.status === 403)) {
-        repository.finishResearchJob(job.id, 'failed');
+        state = 'failed';
         console.warn(`[sleeve-notes] Genius ${job.capability} request was denied (HTTP ${error.status})`);
       } else if (error instanceof GeniusRequestError && error.status >= 400 && error.status < 500 && error.status !== 429) {
-        repository.finishResearchJob(job.id, 'complete');
+        state = 'complete';
         console.log(`[sleeve-notes] Genius ${job.capability} returned HTTP ${error.status}; no source retained`);
-      } else {
-        repository.retryResearchJob(job.id, retryDelayMs(job.attempts + 1));
+      } else if (!(error instanceof GeniusRequestError)) {
+        console.warn('[sleeve-notes] Genius work deferred:', error instanceof Error ? error.message : String(error));
       }
+      await sendResearchWrite({ kind: 'genius-job', jobId: job.id, state, delay }, sourceKey).catch(cause => {
+        console.warn('[sleeve-notes] Could not update Genius job:', cause instanceof Error ? cause.message : String(cause));
+      });
+      return true;
     } finally {
       clearTimeout(timeout);
       this.running = false;
     }
-    return true;
   }
 
   private isEnabled(): boolean {
@@ -182,29 +126,30 @@ export class GeniusResearchWorker {
       && settings.get().sleeveNotes.providers.genius.enabled === true;
   }
 
-  private budgetedFetch(signal: AbortSignal, capability: string): FetchLike {
+  private budgetedFetch(signal: AbortSignal, capability: string, sourceKey: string): FetchLike {
     return async (input, init) => {
       const requestSignal = init?.signal ?? signal;
       let requestId: string | null = null;
       while (!requestId) {
         if (!this.isEnabled() || !this.quietGate.isQuiet()) throw new GeniusWorkPaused();
         if (requestSignal.aborted) throw requestSignal.reason ?? new Error('Genius request aborted');
-        const reservation = repository.reserveGeniusProviderRequest(new Date(), capability);
+        const reservation = await sendResearchWrite<ProviderRequestReservation>({ kind: 'genius-reserve', capability }, sourceKey);
         if ('requestId' in reservation) requestId = reservation.requestId;
         else if (reservation.waitMs > (capability === 'album-biography' ? 65_000 : REQUEST_WAIT_LIMIT_MS)) {
           throw new GeniusBudgetWait(reservation.waitMs);
         }
         else await abortableDelay(reservation.waitMs, requestSignal);
       }
+      let response: Response;
       try {
-        const response = await fetch(input, init);
-        const outcome = response.status === 429 ? 'rate-limited' : response.ok ? 'ready' : 'failed';
-        repository.finishGeniusProviderRequest(requestId, outcome, response.status);
-        return response;
+        response = await fetch(input, init);
       } catch (error) {
-        repository.finishGeniusProviderRequest(requestId, 'failed', null);
+        await sendResearchWrite({ kind: 'genius-ledger', idToFinish: requestId, outcome: 'failed', status: null }, sourceKey);
         throw error;
       }
+      const outcome = response.status === 429 ? 'rate-limited' : response.ok ? 'ready' : 'failed';
+      await sendResearchWrite({ kind: 'genius-ledger', idToFinish: requestId, outcome, status: response.status }, sourceKey);
+      return response;
     };
   }
 }
