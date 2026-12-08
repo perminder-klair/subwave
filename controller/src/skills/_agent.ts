@@ -395,7 +395,9 @@ export const directorAgent = defineAgent({
   // declined" trail on providers that don't comply first time, and burned the
   // full agentTimeoutMs before recovery got a turn. The per-provider discovery
   // widening is opt-in precisely so it can't override this; the director does
-  // not opt in.
+  // not opt in. On a stable-tool-list leg (local Ollama, #2483) the cap grows
+  // only by refused early `done`s (at most two, commit-gate-policy.ts); a
+  // declined, invalid or late answer still hands off to recovery at once.
   maxSteps: 2,
   // Deciding to stay silent reads no data, so a native "air: false" with no
   // tool call is a finished answer, not a miss. Only silence: a line that
