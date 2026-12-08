@@ -15,6 +15,7 @@ import { preparationSkillAt, prepareEpisodeContext } from '../broadcast/show-pre
 // frequency-derived floor on the gap between ANY two segments, disabled or
 // persona-unowned capabilities, and window/provider gating.
 
+import { writingForLater } from '../broadcast/placed-line.js';
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';
 import * as session from '../broadcast/session.js';
@@ -426,7 +427,9 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
   const lines = ['The current moment:'];
   const ctxLines = buildContextLines(ctx, { contextFields, steer: true, date });
   if (ctxLines.length) lines.push(...ctxLines);
-  const cur = queue.current?.track;
+  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
+  // when this track is long gone, so it is not written around it.
+  const cur = writingForLater() ? null : queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
   // Scale the recap cap with the persona's verbosity: at the default 140 chars
   // a long persona's segment is cut after its first sentence, hiding a repeated

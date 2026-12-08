@@ -7,6 +7,7 @@ import { activeSteer } from '../../../settings/persona.js';
 import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
+import { writingForLater } from '../../../broadcast/placed-line.js';
 import { spokenContext } from '../../../settings.js';
 import { dateDetailFor, fullDateText, type DateDetail } from '../../../broadcast/date-policy.js';
 
@@ -203,7 +204,10 @@ export function buildContextLines(
     // and isDark is what stops the DJ describing daylight after sunset. The
     // heading moves with them, because "Local time:" carrying no time reads as
     // a bug rather than as a setting.
-    if (!speakClockAllowed()) {
+    // A line placed in the queue airs later than it is written
+    // (broadcast/placed-line.ts): its clock reading would be wrong by then,
+    // so it gets the tags alone, as a station with the clock off does.
+    if (!speakClockAllowed() || writingForLater()) {
       if (tags.length) lines.push(`Vibe: ${tags.join(' · ')}`);
     } else {
       lines.push(`Local time: ${context.clock.display || context.clock.hhmm}${tags.length ? ' · ' + tags.join(' · ') : ''}`);

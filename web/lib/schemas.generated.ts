@@ -375,6 +375,22 @@ export function isDjSegmentType(value: unknown): value is DjSegmentType {
 }
 
 /**
+ * Why a press placed before a queued track was refused: `before` on
+ * `POST /dj/drop`, `/dj/say`, `/dj/segment` and `/dj/skill`, and the take-back
+ * `DELETE /dj/drop/:id` (broadcast/placed-line.ts). Sent as `reason`:
+ *   * `not-queued` (409) — no queued row has that qid (or, on a take-back, the
+ *     press is no longer in the queue);
+ *   * `airing` (409) — the change into that track has started;
+ *   * `break-armed` (409) — a pause-and-talk break is in the mixer behind the
+ *     row, so the bed ahead of it can't be resized;
+ *   * `mixer-busy` (503) — the mixer did not answer in time; try again;
+ *   * `not-placeable` (400) — a segment about the moment it is written in (a
+ *     time check, a link, banter, a programme intro or outro).
+ */
+export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable'] as const;
+export type PlaceRefusalReason = (typeof PLACE_REFUSAL_REASONS)[number];
+
+/**
  * Body for `POST /dj/skip`.
  *
  * `expectId` is the on-air track's `subsonic_id` as the caller saw it on
