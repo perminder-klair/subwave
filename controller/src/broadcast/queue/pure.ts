@@ -271,6 +271,41 @@ export function linkClockDrifted(clockAtMs: number | null | undefined, nowMs: nu
   return Math.abs(nowMs - clockAtMs) > LINK_CLOCK_DRIFT_TOLERANCE_SEC * 1000;
 }
 
+// The same drop, judged at the bed commit, where it is a forecast (#2525). A
+// bed is committed at drain time, a track or more before its seam, and the
+// link it carries is judged by linkClockDrifted only once the bed is on air:
+// a link already drifted at the commit is dropped under its bed, which then
+// airs with nobody talking. So the commit asks first, against the moment the
+// link WOULD air over its bed: the item's running-order fade-start
+// (`airsInSec`, which is when the bed's marker fires, since the bed takes the
+// item's seam) plus the entry cross the link is held for (onBedStarted).
+//
+// Returns the signed drift in seconds (forecast air moment less the stamp,
+// positive when the seam lands later) when it is past tolerance, else null,
+// so the caller's verdict and its log line read one number. An unknown
+// forecast (`airsInSec` null) or no stamp is not drift: the bed goes ahead and
+// the air-time check stays the guard, as before. A seam that moves AFTER the
+// commit (a fade or skip during the predecessor) is beyond this check; the
+// bed then airs naked.
+//
+// A drifted answer is final for the link, not only for the bed: the caller
+// drops the line there. Declining the bed alone would leave the line to
+// linkClockDrifted at the item's own start, which is entryCrossSec earlier
+// than the moment judged here, so a seam landing 90 - entryCross to 90 s late
+// would pass that second look and air the line unbedded over the song's
+// opening vocal, the trample the bed was wanted to prevent.
+export function bedLinkClockDriftSec(
+  clockAtMs: number | null | undefined,
+  { nowMs, airsInSec, entryCrossSec }: { nowMs: number; airsInSec: number | null | undefined; entryCrossSec: number },
+): number | null {
+  if (typeof clockAtMs !== 'number' || !Number.isFinite(clockAtMs)) return null;
+  if (typeof airsInSec !== 'number' || !Number.isFinite(airsInSec)) return null;
+  const entry = Number.isFinite(entryCrossSec) && entryCrossSec > 0 ? entryCrossSec : 0;
+  const airMs = nowMs + (Math.max(0, airsInSec) + entry) * 1000;
+  if (!linkClockDrifted(clockAtMs, airMs)) return null;
+  return Math.round((airMs - clockAtMs) / 1000);
+}
+
 // The other half of the rule above: what an enqueued item's `linkClockAt` may
 // be set to. `linkClockDrifted` can only honour "a link written under a clock
 // ban is never dropped" if the stamp is withheld at the point the item is

@@ -147,6 +147,7 @@ import {
   heardAtMs,
   heardDelayMs,
   handoffAnchorReachesBoundary,
+  bedLinkClockDriftSec,
   boundaryCarriesTrackVoice,
   exchangeSegment,
   formatAgo,
@@ -1546,6 +1547,29 @@ class Queue {
       // (applyMixTransition's ending-aware canvas) is exactly that length;
       // fall back to the operator's crossfade setting like getAnnotatedUri.
       const entryCrossSec = bedPolicy.entryCrossSecFor(predecessor?.crossSec ?? settings.get()?.crossfadeDuration);
+
+      // airIntro also drops a link whose clock stamp has drifted past
+      // tolerance, and a seam that has already moved (the operator faded the
+      // track on air, a skip, a queue move) makes that drop knowable now.
+      // Judged against the running order's forecast of when the link would
+      // air, never the live clock: the seam is still a track or more away.
+      // A drifted link goes here and now, not just its bed: left on the item,
+      // airIntro would judge it again at the item's own start, an entry cross
+      // earlier, and a seam just inside that window would air the line
+      // unbedded over the song (queue/pure.ts bedLinkClockDriftSec, #2525).
+      if (!drops) {
+        const airsInSec = idx >= 0 ? this.upcomingTiming()[idx]?.airsInSec ?? null : null;
+        const driftSec = bedLinkClockDriftSec(item.linkClockAt, { nowMs: Date.now(), airsInSec, entryCrossSec });
+        if (driftSec != null) {
+          const stampIso = new Date(item.linkClockAt!).toISOString();
+          const wav = this.clearLink(item);
+          if (wav) void unlink(wav).catch(() => {});
+          this.log('link-skip', `Dropped link before "${item.track?.title}", and its bed — written to air at ${stampIso}, `
+            + `but this seam is forecast ${Math.abs(driftSec)}s ${driftSec > 0 ? 'later' : 'earlier'}, so any clock it states is wrong`);
+          this.persist();
+          return;
+        }
+      }
 
       const { bedSec, crossSec } = bedPolicy.bedLengthFor(voiceMs, cfg, entryCrossSec);
       const show = session.onAirShow();
