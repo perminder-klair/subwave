@@ -29,7 +29,15 @@ export function prepareGeniusJob(pilot: boolean): { work: PreparedGeniusJob | nu
   }
   const finished = { work: null, progressed: !!job, pilotQueued };
   if (!job) return finished;
-  const recording = job.subjectType === 'local-track' ? repository.localRecordingForGenius(job.subjectId)
+  let cached: SleeveProviderResult | null = null;
+  const recording = job.subjectType === 'local-track' ? repository.localRecordingForGenius(job.subjectId, metadata => {
+    const result = cachedGeniusSong(metadata);
+    if (!result || !associateCachedGeniusSong(job.subjectId, result.identity.providerId)) return null;
+    const saved = open().prepare('SELECT recording_id AS id FROM sleeve_genius_local_tracks WHERE local_track_id=?')
+      .get(job.subjectId) as { id: string };
+    cached = result;
+    return { ...metadata, id: saved.id, geniusSongId: result.identity.providerId };
+  })
     : job.subjectType === 'recording' ? repository.recordingForGenius(job.subjectId) ?? traversalRecording(job.subjectId)
       ?? (job.capability === 'library-seed' ? librarySeedRecording(job.subjectId) : null) : null;
   if (job.capability === 'sample-traversal' && recording
@@ -48,9 +56,8 @@ export function prepareGeniusJob(pilot: boolean): { work: PreparedGeniusJob | nu
     return finished;
   }
   const local = job.subjectType === 'local-track' ? repository.localAttachmentForMatch(job.subjectId) : null;
-  let cached: SleeveProviderResult | null = null;
   let songId: string | null = null;
-  if (recording && job.capability !== 'expand-samples') {
+  if (recording && !cached && job.capability !== 'expand-samples') {
     const names = connectionArtistNames(open());
     cached = cachedGeniusSong(recording, names);
     if (!cached) songId = recording.geniusSongId ?? knownGeniusSongId(recording, names);

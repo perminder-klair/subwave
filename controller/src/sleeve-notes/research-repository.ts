@@ -340,7 +340,10 @@ export function recordingForGenius(id: string): RecordingForGenius | null {
 
 /** Local research identity is not a MusicBrainz confirmation. Never repoint the
  * canonical attachment or move existing claims when the other provider resolves. */
-export function localRecordingForGenius(localTrackId: string): RecordingForGenius | null {
+export function localRecordingForGenius(
+  localTrackId: string,
+  reuse?: (recording: RecordingForGenius) => RecordingForGenius | null,
+): RecordingForGenius | null {
   const db = open();
   return db.transaction(() => {
     const local = db.prepare(`SELECT title, artist, recording_id AS recordingId
@@ -361,6 +364,8 @@ export function localRecordingForGenius(localTrackId: string): RecordingForGeniu
     if (saved && !sameMetadata) db.prepare('DELETE FROM sleeve_genius_local_tracks WHERE local_track_id = ?').run(localTrackId);
     let id = sameMetadata ? saved.id : undefined;
     if (!id) {
+      const cached = reuse?.({ id: '', title: local.title, artist: local.artist });
+      if (cached) return cached;
       const now = new Date().toISOString();
       const artistId = local.artist ? libraryArtistIdentity(db, local.artist, now) ?? randomUUID() : randomUUID();
       id = randomUUID();
