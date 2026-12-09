@@ -27,7 +27,6 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale, type StationLocale } from '@/lib/format';
-import { useStationClient } from '@/lib/stationClient';
 import type { StationContext } from '@/lib/types';
 import {
   boothLines,
@@ -40,6 +39,7 @@ import {
 } from '../shared';
 import { useRequestSlip, useSkinMotion, useTrackLike, useVolumeNudge } from '../sharedHooks';
 import type { SkinProps } from '../types';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 /* Opacity only, so MotionConfig's reducedMotion="user" won't touch it (it drops
    transforms and preserves opacity); this skin checks useReducedMotion itself. */
@@ -119,7 +119,6 @@ function Window({ title, children, className }: { title: ReactNode; children: Re
 }
 
 export default function SubampSkin(_props: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, state, session,
     trackStartedAt, timezone, locale,
@@ -142,7 +141,7 @@ export default function SubampSkin(_props: SkinProps) {
 
   // Null art resolves the tint to transparent, so off-air/no-art degrades to
   // the plain desk.
-  const coverSrc = nowPlaying?.subsonic_id ? client.coverUrl(nowPlaying.subsonic_id) : null;
+  const coverSrc = useCoverSrc(nowPlaying?.subsonic_id);
   const coverColors = useCoverColors(coverSrc);
   const deskRef = useRef<HTMLDivElement | null>(null);
   useDynamicStyle(deskRef, { '--sw-amp-tint': coverColors.vibrant });
@@ -231,7 +230,7 @@ export default function SubampSkin(_props: SkinProps) {
                   <AnimatePresence mode="popLayout" initial={false}>
                     <m.img
                       key={nowPlaying.subsonic_id}
-                      src={client.coverUrl(nowPlaying.subsonic_id)}
+                      src={coverSrc ?? undefined}
                       alt=""
                       {...artSwap}
                       className="absolute inset-0 h-full w-full object-cover"
@@ -428,14 +427,18 @@ export default function SubampSkin(_props: SkinProps) {
                 <span className="w-[68px] flex-none text-[10px] tracking-[0.14em] text-muted select-none">DEAR DJ —</span>
                 {slip.ack ? (
                   <>
-                    <span className="min-w-0 flex-1 truncate text-[11px] italic">{slip.ack}</span>
-                    <button
-                      type="button"
-                      onClick={slip.reset}
-                      className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-[10px] font-bold tracking-[0.14em] text-muted uppercase hover:text-ink"
-                    >
-                      new
-                    </button>
+                    {/* A closed line wraps: it is all the slip says, and one
+                        line cuts it mid-sentence. */}
+                    <span className={cn('min-w-0 flex-1 text-[11px] italic', !slip.closed && 'truncate')}>{slip.ack}</span>
+                    {!slip.closed && (
+                      <button
+                        type="button"
+                        onClick={slip.reset}
+                        className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-[10px] font-bold tracking-[0.14em] text-muted uppercase hover:text-ink"
+                      >
+                        new
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>

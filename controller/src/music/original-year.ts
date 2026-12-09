@@ -41,10 +41,11 @@ export interface YearPassStats {
   errors: number;
 }
 
-// Effectively serial whatever the pool width: MusicBrainz throttles to 1 req/s
-// (musicbrainz.ts). `force` re-asks a track already answered "not found" (an
-// explicit `--where unmeasurable` / `--where all` run, or a `--re-enrich` miss
-// inside the run's scope); a resolved or manual year is never re-asked.
+// Effectively serial whatever the pool width: every MusicBrainz request waits
+// its turn on one chain (musicbrainz.ts). `force` re-asks a track already
+// answered "not found" (an explicit `--where unmeasurable` / `--where all` run,
+// or a `--re-enrich` miss inside the run's scope); a resolved or manual year is
+// never re-asked.
 export async function runYearLookups(
   ids: readonly string[],
   opts: { force?: boolean; concurrency?: number; label?: string } = {},
@@ -53,7 +54,7 @@ export async function runYearLookups(
   if (!ids.length) return stats;
   const label = opts.label ?? '[tag]';
   const sources = discogs.discogsToken() && !discogs.discogsRefused() ? 'MusicBrainz, then Discogs' : 'MusicBrainz';
-  console.log(`${label} original years: ${ids.length} era-suspect tracks to resolve via ${sources} (~1/s)`);
+  console.log(`${label} original years: ${ids.length} era-suspect tracks to resolve via ${sources}${musicbrainz.MIN_GAP_MS ? ' (~1/s)' : ''}`);
   reportProgress({ phase: 'enrich', label: 'Resolving original years', done: 0, total: ids.length });
   await mapPool([...ids], Math.max(1, Math.min(opts.concurrency ?? 4, 4)), async (id) => {
     const t = db.getTrack(id);

@@ -28,7 +28,7 @@ Every split-service proxy must apply these rules in this order:
 | `/api/listener-auth` and anything starting with it | none | none | Return 404 or otherwise deny it before the general API rule. Match it as a case-insensitive prefix: the controller also answers `/listener-auth/` and any case variant, so an exact-path rule leaves those routed. Icecast calls this password callback over the private Compose network; it must not be public. |
 | `/stream*` | Icecast on `:7702` | unchanged | Disable response buffering, caching, and compression. Match the prefix so optional Opus, FLAC, and AAC mounts work without another proxy edit. Drop `WWW-Authenticate` from the response for a client that can't answer it, and only then: see [The stream's 401 challenge](#the-streams-401-challenge). |
 | `/listen.pls`, `/listen.m3u` | Controller on `:7701` | unchanged | These tune-in files are controller routes, not Icecast routes. |
-| `/api/*` | Controller on `:7701` | strip `/api` | `/api/health` must reach the controller as `/health`. Keep streaming responses such as diagnosis events unbuffered. Pass error responses through unchanged, with no custom error pages (nginx `proxy_intercept_errors`, a Traefik `errors` middleware): the web player and the app read the controller's own `/api/station-auth` answers to tell a right or wrong station password from a proxy's 401 or login page. |
+| `/api/*` | Controller on `:7701` | strip `/api` | `/api/health` must reach the controller as `/health`. Keep streaming responses such as diagnosis events unbuffered. Pass WebSocket upgrades through: the live mic (`/api/dj/mic`) is one (Caddy and Traefik do this by themselves; nginx needs `proxy_http_version 1.1` and the `Upgrade`/`Connection` headers). Pass error responses through unchanged, with no custom error pages (nginx `proxy_intercept_errors`, a Traefik `errors` middleware): the web player and the app read the controller's own `/api/station-auth` answers to tell a right or wrong station password from a proxy's 401 or login page. |
 | everything else | Web on `:7700` | unchanged | Player, admin, onboarding, manual, and static assets. |
 
 The examples use the default ports and a proxy on the same host. Replace
@@ -174,6 +174,12 @@ location /api/ {
     proxy_pass http://127.0.0.1:7701/;
     proxy_buffering off;
     proxy_read_timeout 1h;
+    # The live mic is a WebSocket (/api/dj/mic): pass the upgrade through.
+    # $http_connection carries the client's own header, so plain requests
+    # keep theirs.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
 }
 
 location / {
@@ -270,6 +276,12 @@ location /api/ {
     proxy_pass http://SUBWAVE_HOST:7701/;
     proxy_buffering off;
     proxy_read_timeout 1h;
+    # The live mic is a WebSocket (/api/dj/mic): pass the upgrade through.
+    # $http_connection carries the client's own header, so plain requests
+    # keep theirs.
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
 }
 ```
 
@@ -406,6 +418,115 @@ docker compose \
 
 ## Cloudflare Tunnel
 
+### With the `subwave` CLI
+
+On a `prod` install the CLI runs the tunnel for you, with no router or firewall
+change. It starts one `cloudflared` container, `sub-wave-tunnel`, outside the
+compose project, inside the Caddy container's network namespace, pointed at
+Caddy's tunnel listener: `http://127.0.0.1:8080`. That listener binds loopback
+and isn't published, so nothing but the tunnel can reach it, and Caddy can
+believe the listener address Cloudflare hands it. It needs the bundled edge, so
+`prod-byo` and `dev` stacks use the manual setup below.
+
+```bash
+subwave tunnel start --quick     # temporary https://….trycloudflare.com address, no account
+subwave tunnel start             # resumes a saved tunnel, else asks: quick, or your own hostname
+subwave tunnel status [--json]
+subwave tunnel stop [--forget]   # --forget also removes the saved token and address from .env
+```
+
+A bare `subwave tunnel start` starts the named tunnel saved in `.env` without
+asking. With nothing saved it asks which kind you want, and without a terminal
+to ask on (a script, a cron job) it fails, so pass `--quick` or a token there.
+
+A quick tunnel gets a new address every time it starts and has no restart
+policy, so it is for trying the station from outside, not for listing it.
+
+For a permanent address, create the tunnel in the Cloudflare dashboard first:
+
+1. Zero Trust → Networks → Tunnels → Create a tunnel, type Cloudflared.
+2. Add a public hostname (for example `radio.example.com`) with the service
+   set to `http://127.0.0.1:8080`, whatever your `CADDY_PORT` is.
+3. Copy the install command it shows. `subwave tunnel start` accepts the whole
+   command or just the token at its end.
+
+Non-interactively, pass the token through the environment so it never shows
+in a process list:
+
+```bash
+SUBWAVE_TUNNEL_TOKEN=eyJ… subwave tunnel start --url https://radio.example.com
+```
+
+The CLI waits for Cloudflare to accept the token, and only then saves it and
+the address to `.env` (`SUBWAVE_TUNNEL_TOKEN`, `SUBWAVE_TUNNEL_URL`). A token
+Cloudflare refuses is reported and nothing is saved. Once it connects, the CLI
+reads back the service Cloudflare gave the hostname and warns if it isn't
+`http://127.0.0.1:8080`; a dashboard edit applies within seconds. The container
+runs with `--restart unless-stopped`, but that does not bring it back after
+every reboot: Docker starts containers in parallel at boot, and a tunnel that
+starts before Caddy fails ("cannot join network of a non running container")
+and is never retried. Until something repairs it the public address answers
+nothing; `subwave status` and `subwave doctor` report it as down, and the next
+`subwave start`, `restart`, `update` or `subwave tunnel start` brings it back
+at the same address.
+`subwave stop` pauses it and `subwave start` resumes it, so the public address
+never serves 502s in front of a stopped stack. A quick tunnel is closed by
+`subwave stop` instead, since its address can't be kept.
+
+Sharing Caddy's namespace has one cost: it is the namespace of the Caddy
+container that is running now. When Caddy is recreated or restarted, the
+tunnel stays up in the old one and answers nothing. `subwave start`, `restart`
+and `update` put a named tunnel back by themselves (a quick tunnel is closed,
+since its address can't be kept). If Caddy is recreated some other way, by a
+raw `docker compose up` or a crash, `subwave status` and `subwave doctor` show
+the tunnel as cut off from Caddy, and `subwave tunnel start` reattaches it.
+
+A tunnel started by an older CLI still comes in through the host port, at
+`http://host.docker.internal:7700`, and keeps working, but every listener
+shares one address (below). `subwave status` points it out. To move it, set the
+hostname's service to `http://127.0.0.1:8080` in the dashboard, then run
+`subwave tunnel start`; with an older CLI, run `subwave update` first so Caddy
+has the tunnel listener. If that tunnel also routes other hostnames (other
+services on your network), check them first: in Caddy's namespace the tunnel
+can no longer reach `host.docker.internal` or the default bridge, so those
+routes stop answering, and `subwave tunnel start` warns about each one. Give
+them a tunnel of their own.
+
+Once either kind of tunnel is up:
+
+- Everything on the station is public, `/admin` included, behind your admin
+  password. `subwave tunnel stop` makes it private again.
+- Each listener reaches the station with their own address, so per-IP
+  limits (request cooldowns and hourly caps, the station password throttle,
+  like dedup) and the Listeners table see each of them apart. You don't need
+  `TRUST_CF_CONNECTING_IP` for this tunnel: Caddy already hands the controller
+  the address Cloudflare set
+  ([#2462](https://github.com/perminder-klair/subwave/issues/2462)).
+
+For a named tunnel, also:
+
+- Set `SITE_URL` in `.env` to the public address, then run `subwave restart`
+  and pick **all services**. Share links and tune-in files are built from it,
+  and restarting a single service doesn't always re-read `.env`.
+- In the Cloudflare dashboard, add the Cache Rule and follow the Access advice
+  for `/stream` given under [Running cloudflared yourself](#running-cloudflared-yourself).
+  They apply to a CLI tunnel's hostname exactly as to a hand-run one.
+- To list the station in the community directory, submit the public address
+  at [getsubwave.com/stations](https://www.getsubwave.com/stations).
+
+#### Closing port 7700 to the LAN
+
+The CLI tunnel doesn't come in through the host port, so closing that port
+leaves the tunnel up. Nothing about per-listener addresses depends on it any
+more; do it only to take the station off your LAN. Change Caddy's port mapping
+in `docker-compose.yml` to `127.0.0.1:${CADDY_PORT:-7700}:80`, then run
+`subwave restart` and pick **all services**. The public address and
+`http://localhost:7700` on the host keep working, and LAN players use the
+public address from then on. On a standalone install, `subwave sync` puts the
+bundled mapping back, so make the edit again after it.
+
+### Running cloudflared yourself
+
 Keep the bundled edge for this topology. The Caddy container already owns the
 route contract, so the tunnel needs one public hostname and one upstream—not
 four path rules. Before trusting private proxy addresses, close Caddy's direct
@@ -415,9 +536,15 @@ public route so every request must pass through the tunnel:
   `docker-compose.yml` to
   `127.0.0.1:${CADDY_PORT:-7700}:80` (or firewall port 7700 to the tunnel host)
   and use `http://127.0.0.1:7700` below.
-- If `cloudflared` runs in Docker, remove Caddy's host `ports` mapping, attach
-  `cloudflared` to SUB/WAVE's private Docker network, and use
-  `http://caddy:80`. The tunnel must then be the only public ingress.
+- If `cloudflared` runs in Docker, do what the CLI does: run it with
+  `--network container:sub-wave-caddy` and use `http://127.0.0.1:8080`, Caddy's
+  loopback-only tunnel listener. Caddy then keys every listener on the address
+  Cloudflare set, with nothing to trust or close, and the host port can stay.
+  Recreate the `cloudflared` container whenever Caddy is recreated or restarted
+  (see [With the `subwave` CLI](#with-the-subwave-cli)). Otherwise remove
+  Caddy's host `ports` mapping, attach `cloudflared` to SUB/WAVE's private
+  Docker network, and use `http://caddy:80`. The tunnel must then be the only
+  public ingress.
 
 For a locally managed tunnel running on the host, use:
 
@@ -445,9 +572,9 @@ Cloudflare Access should not guard the stream mount unless every listening
 client can complete its login flow; use SUB/WAVE's own stream password when
 ordinary players and hardware radios need access.
 
-Cloudflare Tunnel reaches Caddy from a private address rather than a Cloudflare
-edge address. Once the direct public route is closed, preserve real listener
-IPs with the trusted-proxy setup in
+Except on the tunnel listener, Cloudflare Tunnel reaches Caddy from a private
+address rather than a Cloudflare edge address. Once the direct public route is
+closed, preserve real listener IPs with the trusted-proxy setup in
 [deployment.md](deployment.md#cloudflare-tunnel).
 
 ## Public stream, LAN-only admin

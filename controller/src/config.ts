@@ -104,6 +104,12 @@ export const config = {
     // (off = upgrade byte-identical). Without it they run only when asked for
     // (`npm run analyze -- --facets loudness,edges`).
     wholeFile: envBool('ANALYZE_WHOLE_FILE', false),
+    // The most tails a regular run's automatic tail retake takes (#2482); the
+    // rest go next run. A retake is one tail-window request, plus a Demucs
+    // tail pass with vocal detection on, so the first run after an upgrade
+    // (every tail read before its edges) is spread over runs instead of
+    // queueing thousands at once. The run's own limit, when lower, wins.
+    tailRetakePerRun: envInt('ANALYZE_TAIL_RETAKE_PER_RUN', 100, { min: 1, max: 100_000 }),
     // Shorter deadline for transition renders: they run inside the pair-drain
     // window and must lose the race to the drain's fallback crossfade.
     renderTimeoutMs: envInt('ANALYZE_RENDER_TIMEOUT_MS', 60_000),
@@ -296,6 +302,12 @@ export const config = {
     ),
     // In-memory TTL before a browse refetches; POST /community/refresh busts it.
     ttlMs: envInt('COMMUNITY_CATALOG_TTL_MS', 30 * 60 * 1000),
+  },
+  llmPricing: {
+    url: envStr('LLM_PRICING_URL', '').toLowerCase() === 'off'
+      ? null
+      : envUrl('LLM_PRICING_URL', 'https://models.dev/api.json'),
+    cacheFile: `${STATE_DIR}/llm-pricing.json`,
   },
   server: {
     port: envInt('PORT', 7701, { min: 1, max: 65_535 }),

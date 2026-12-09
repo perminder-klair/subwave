@@ -96,7 +96,7 @@ export const SECTIONS = [
   {
     id: 'behaviour', group: 'the dj', label: 'DJ behaviour',
     hint: 'speech · segments · handovers', icon: MessageCircle,
-    formKeys: ['djTalkOnlyBetweenTracks', 'pauseTalkMinSeconds', 'djBehaviour', 'llm.segmentRuntime'],
+    formKeys: ['djTalkOnlyBetweenTracks', 'pauseTalkMinSeconds', 'djBehaviour', 'llm.segmentRuntime', 'autoReturn', 'mic'],
   },
   {
     // The hosted DJ Brain is a source on this page and a note on TTS voice,
@@ -180,6 +180,7 @@ export const RESTART_PATHS: readonly string[] = [
   'ducking.voice',
   'ducking.intro',
   'archive.enabled',
+  'mic.enabled',
   'archive.bitrate',
   'stream.opusEnabled',
   'stream.opusBitrate',
@@ -309,6 +310,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Artist spacing', section: 'selection', card: 'Repeat & variety', keywords: 'variety repeat artist slots' },
   { label: 'Album cooldown', section: 'selection', card: 'Repeat & variety', keywords: 'record repeat hours' },
   { label: 'Minimum track length', section: 'selection', card: 'Minimum track length', keywords: 'short tracks seconds skits interludes' },
+  { label: 'Live mic', section: 'behaviour', card: 'Live mic', keywords: 'microphone talk live dj presenter voice break console paired restart' },
+  { label: 'Longest mic break', section: 'behaviour', card: 'Live mic', keywords: 'microphone limit seconds hold music' },
+  { label: 'Back to Auto', section: 'behaviour', card: 'Back to Auto', keywords: 'auto return manual assist mode empty queue minutes timeout station mode' },
   { label: 'Pause-and-talk', section: 'behaviour', card: 'Pause-and-talk', keywords: 'pause music silence segment minimum length' },
   { label: 'Talk placement', section: 'behaviour', card: 'Talk placement', keywords: 'between tracks boundary interrupt over song duck mid-song' },
   { label: 'Recent lines', section: 'behaviour', card: 'Prompt memory', keywords: 'recap repeat anti-repeat context history limit' },
@@ -334,6 +338,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Active-learning rounds', section: 'library', card: 'Propagation', keywords: 'rounds least confident passes' },
   { label: 'Last.fm tags', section: 'library', card: 'Enrichment', keywords: 'crowd tags embed text' },
   { label: 'Last.fm track tags', section: 'library', card: 'Enrichment', keywords: 'lastfm per song crowd tags backfill' },
+  { label: 'Tags from Discogs (genres and styles, per album)', section: 'library', card: 'Enrichment', keywords: 'discogs styles genres album crowd tags lastfm replacement' },
   { label: 'Lyrics', section: 'library', card: 'Enrichment', keywords: 'lyrics embed text' },
 
   // ── web search ─────────────────────────────────────────────────────────────

@@ -12,6 +12,8 @@ import {
 } from './shared';
 import { sectionById } from './registry';
 import {
+  AUTO_RETURN_MINUTES_BOUNDS,
+  MIC_MAX_SECONDS_BOUNDS,
   DJ_RECAP_CHARS_BOUNDS,
   DJ_RECAP_LIMIT_BOUNDS,
   DJ_RECAP_MINUTES_BOUNDS,
@@ -55,6 +57,8 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
   const segmentRuntimeAria = fieldAria('dj-segment-runtime', undefined, { hasDescription: true });
   const linkStyleAria = fieldAria('dj-link-release-year', undefined, { hasDescription: true });
   const pauseTalkAria = settingsFieldAria('pause-talk-min-seconds', fieldErrors.pauseTalkMinSeconds);
+  const autoReturnAria = settingsFieldAria('auto-return-minutes', fieldErrors['autoReturn.minutes']);
+  const micLimitAria = settingsFieldAria('mic-max-seconds', fieldErrors['mic.maxSeconds']);
   const recapLimitAria = settingsFieldAria('dj-recap-limit', fieldErrors['djBehaviour.recapLimit']);
   const recapMinutesAria = settingsFieldAria('dj-recap-minutes', fieldErrors['djBehaviour.recapMinutes']);
   const recapCharsAria = settingsFieldAria('dj-recap-chars', fieldErrors['djBehaviour.recapChars']);
@@ -65,6 +69,8 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
     await saveSettings({
       djTalkOnlyBetweenTracks: form.djTalkOnlyBetweenTracks,
       pauseTalkMinSeconds: Number(form.pauseTalkMinSeconds),
+      autoReturn: { minutes: Number(form.autoReturn.minutes) },
+      mic: { enabled: form.mic.enabled, maxSeconds: Number(form.mic.maxSeconds) },
       djBehaviour: {
         ...form.djBehaviour,
         recapLimit: Number(form.djBehaviour.recapLimit),
@@ -187,7 +193,58 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
         </div>
       </Card>
 
-      <Advanced note="the pause-and-talk threshold, prompt memory, banter ducking and what's coming">
+      <Card title="Live mic" sub={form.mic.enabled ? `on · up to ${Math.round(Number(form.mic.maxSeconds) / 6) / 10} min a break` : 'off'}>
+        <CueRow
+          id="mic-enabled"
+          label="Let a paired console go live on the mic"
+          hint={<>
+            A DJ at the desktop console talks between tracks: the music holds at the next change while
+            they speak, and the next track starts when they close the mic. Only a device paired with
+            the <b>mic</b> scope can, never the admin password. The host doesn&apos;t talk while a mic is
+            armed or open. Turning it on or off restarts the mixer.
+          </>}
+          on={form.mic.enabled}
+          onChange={enabled => setForm(f => ({ ...f, mic: { ...f.mic, enabled } }))}
+        />
+        <div className="field mt-4" data-invalid={micLimitAria.invalid || undefined}>
+          <Label {...micLimitAria.labelProps}>Longest break (seconds)</Label>
+          <Input
+            {...micLimitAria.controlProps}
+            type="number" min={MIC_MAX_SECONDS_BOUNDS.min} max={MIC_MAX_SECONDS_BOUNDS.max} step="1"
+            value={form.mic.maxSeconds}
+            onChange={e => setForm(f => ({ ...f, mic: { ...f.mic, maxSeconds: e.target.value } }))}
+            className="max-w-[200px]"
+          />
+          <div className="field-hint">
+            The music comes back by itself at this limit, even if the mic is still open or the console
+            has gone. It can&apos;t be turned off. {MIC_MAX_SECONDS_BOUNDS.min}&ndash;{MIC_MAX_SECONDS_BOUNDS.max}.
+          </div>
+          <SettingsFieldError path="mic.maxSeconds" errors={fieldErrors} {...micLimitAria.errorProps} />
+        </div>
+      </Card>
+
+      <Advanced note="back to Auto, the pause-and-talk threshold, prompt memory, banter ducking and what's coming">
+        <Card title="Back to Auto" sub={`after ${form.autoReturn.minutes} min with nothing of yours queued or playing`}>
+          <div className="field" data-invalid={autoReturnAria.invalid || undefined}>
+            <Label {...autoReturnAria.labelProps}>Minutes before the station goes back to Auto</Label>
+            <Input
+              {...autoReturnAria.controlProps}
+              type="number" min={AUTO_RETURN_MINUTES_BOUNDS.min} max={AUTO_RETURN_MINUTES_BOUNDS.max} step="1"
+              value={form.autoReturn.minutes}
+              onChange={e => setForm(f => ({ ...f, autoReturn: { minutes: e.target.value } }))}
+              className="max-w-[200px]"
+            />
+            <div className="field-hint">
+              In Manual (and Assist, which runs as Manual for now), the clock starts when your last
+              track ends and the fallback playlist takes over: a track of yours queued or still playing
+              holds it, however long. Every on-air press starts it again. When it runs out the station
+              switches itself back to Auto and the DJ picks again. It can't be turned off.{' '}
+              {AUTO_RETURN_MINUTES_BOUNDS.min}&ndash;{AUTO_RETURN_MINUTES_BOUNDS.max}.
+            </div>
+            <SettingsFieldError path="autoReturn.minutes" errors={fieldErrors} {...autoReturnAria.errorProps} />
+          </div>
+        </Card>
+
         <Card title="Pause-and-talk" sub="the length that earns a real pause">
           <div className="field" data-invalid={pauseTalkAria.invalid || undefined}>
             <Label {...pauseTalkAria.labelProps}>Minimum segment length (seconds)</Label>

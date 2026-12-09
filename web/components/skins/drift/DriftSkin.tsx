@@ -28,7 +28,6 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale, type StationLocale } from '@/lib/format';
-import { useStationClient } from '@/lib/stationClient';
 import type { StationContext } from '@/lib/types';
 import {
   contextLine,
@@ -46,6 +45,7 @@ import { useCrossfade, useRequestSlip, useSkinCalm, useSkinMotion, useTrackLike,
 import type { SkinProps } from '../types';
 import DriftLyrics from './DriftLyrics';
 import DriftUnfocus from './DriftUnfocus';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 /* Opacity only, paced against the washes' twenty seconds. mode="wait" leaves a
    beat of empty page between tracks. */
@@ -156,7 +156,6 @@ function Progress({ startedAt, duration, compact = false }: {
 }
 
 export default function DriftSkin(_props: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, state, session,
     trackStartedAt, timezone, locale,
@@ -173,7 +172,7 @@ export default function DriftSkin(_props: SkinProps) {
   const duration = nowPlaying?.duration;
 
   const coverId = nowPlaying?.subsonic_id ?? null;
-  const coverSrc = coverId ? client.coverUrl(coverId) : null;
+  const coverSrc = useCoverSrc(coverId);
   const colors = useCoverColors(coverSrc);
   const c1 = colors.vibrant ?? 'var(--accent)';
   const c2 = colors.average ?? 'var(--muted)';
@@ -556,13 +555,15 @@ export default function DriftSkin(_props: SkinProps) {
             {slip.ack ? (
               <div className="flex items-baseline gap-2.5">
                 <span className="min-w-0 flex-1 text-[13px] italic">{slip.ack}</span>
-                <button
-                  type="button"
-                  onClick={slip.reset}
-                  className="v3-focus cursor-pointer border-0 bg-transparent p-0 font-mono text-[10px] tracking-[0.2em] text-muted uppercase hover:text-ink"
-                >
-                  again
-                </button>
+                {!slip.closed && (
+                  <button
+                    type="button"
+                    onClick={slip.reset}
+                    className="v3-focus cursor-pointer border-0 bg-transparent p-0 font-mono text-[10px] tracking-[0.2em] text-muted uppercase hover:text-ink"
+                  >
+                    again
+                  </button>
+                )}
               </div>
             ) : (
               <>

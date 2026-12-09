@@ -124,6 +124,7 @@ function LibraryBody() {
         onToggleAudio={tag.toggleAudio}
         onAnalyzeAudio={tag.analyzeAudio}
         vocalEnabled={tag.vocalEnabled}
+        discogsTagsOn={tag.discogsTagsOn}
         onToggleVocal={tag.toggleVocal}
         onVocalBackfill={tag.vocalBackfill}
         quietEnabled={tag.quietEnabled}

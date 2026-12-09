@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
 import { spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
+import { fullDateText, skillWantsFullDate, stationYear, withYearsAgo } from '../../../broadcast/date-policy.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
 // `{ error }` degradation. The forced segment path needs it because the AGENT
@@ -58,6 +59,7 @@ export function buildSegmentTools(
         // grounding check exists for. A throwing observer must not turn a
         // usable tool result into a tool error.
         data = repairLegacySkillData(cap, data, input || {});
+        data = withSkillDate(cap, ctx, data);
         try { onResult?.(cap.kind, data); } catch { /* observation is never fatal */ }
         return data;
       },
@@ -65,6 +67,24 @@ export function buildSegmentTools(
   }
 
   return tools;
+}
+
+// The date for a skill whose subject it is (broadcast/date-policy.ts). The
+// director's situation names only the weekday, since it offers every eligible
+// skill at once and anything it writes would otherwise be handed the date; so
+// the date rides on the date-subject skill's own result, and reaches the
+// model only when that skill's tool is called. `today` names the year, and
+// each dated item gains `yearsAgo` (withYearsAgo): an "on this day" item from
+// 2025 read against a model's own training year was a fact "from the future"
+// to it, and the segment stood down (#2503). Both tool paths apply it (the
+// agent's tool call above, fetchSegmentData below). A result that is not a
+// plain object, or an error, is left as it is; a `today` the tool wrote
+// itself is kept.
+export function withSkillDate(cap: any, ctx: any, data: any): any {
+  if (!skillWantsFullDate(cap)) return data;
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) return data;
+  const today = 'today' in data ? null : fullDateText(ctx?.date);
+  return withYearsAgo(cap, today ? { ...data, today } : data, stationYear(ctx?.date));
 }
 
 // Direct-call variant for the non-agentic segment path (pool mode, where the
@@ -79,7 +99,7 @@ export async function fetchSegmentData(cap: any, ctx: any, state: any): Promise<
   const services = buildStationServices();
   try {
     const p = Promise.resolve(cap.toolFn(spokenContext(ctx), state, services, cap.config, {}));
-    return repairLegacySkillData(cap, await withTimeout(p, 8000));
+    return withSkillDate(cap, ctx, repairLegacySkillData(cap, await withTimeout(p, 8000)));
   } catch (err: any) {
     return { error: err?.message || String(err) };
   }

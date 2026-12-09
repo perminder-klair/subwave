@@ -5,8 +5,9 @@
 
 import type { ProviderOptions } from '@ai-sdk/provider-utils';
 import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReasoningRule, type OpenAICompatibleGateway } from '../../../schemas/providers.js';
+import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
-  MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
+  MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
   openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
@@ -72,12 +73,24 @@ export interface ProviderCapabilities {
   // would otherwise look up OPENAI_API_KEY. A key read here is captured at
   // construction, so it has to key the client cache (registry.pinnedApiKey).
   apiKeyEnv?: string;
+  // Env var the vendor SDK reads as a base-URL override (the registry passes it
+  // no baseURL).
+  baseUrlEnv?: { name: string; vendorHost: string };
   // How legs.probeLegReachable checks this provider's host is up, for a
   // provider that runs on the operator's own box:
   //   'ollama-version' — GET <ollama base>/api/version
   //   'openai-models'  — GET <chat base url>/models (llama.cpp, vLLM, LM Studio)
   // Absent = a hosted provider with no cheap probe, assumed reachable.
   reachabilityProbe?: 'ollama-version' | 'openai-models';
+  // True when a done-tool run on this leg should declare every tool on every
+  // step, in one fixed order, and enforce the commit point on the model's
+  // answer (strategy/commit-gate-policy.ts) instead of narrowing activeTools
+  // per step (#2483). Within one pick a local llama.cpp runner then reuses the
+  // previous step's cached prompt; with the list changing per step it could
+  // reuse only the system text. The next pick's first step still diverges after
+  // the tools, so this is within-pick reuse only. Absent → the pinned gate.
+  // Read through declaresStableToolList, never directly.
+  stableToolList?: (leg: { model: string; ollamaUrl: string; baseUrl: string }) => boolean;
 }
 
 // Floor is the historical global value and what every forced-tool provider keeps.
@@ -165,6 +178,14 @@ const CAPS: Record<string, ProviderCapabilities> = {
     // models that only accept a boolean.
     reasoningLevel: ({ reasoning }) => (reasoning ? undefined : 'none'),
     reachabilityProbe: 'ollama-version',
+    // Ollama is sent no tool_choice, so the commit gate is enforced on the
+    // answer. Local models only: a cloud model (a `:cloud`/`-cloud` tag, or
+    // ollama.com as the host) runs on hardware whose cache we don't drive, and
+    // the cloud models are the ones that ignore everything but activeTools.
+    // Its server is `ollamaUrl` (registry.ts ollamaBaseUrl), never `baseUrl`,
+    // which may hold a stale value from an earlier OpenAI-compatible setup. A
+    // blank field is the env default, read as local.
+    stableToolList: ({ model, ollamaUrl }) => !ollamaCloudLeg(model, ollamaUrl),
   },
   openai: {
     objectStrategy: 'native',
@@ -172,6 +193,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
     reasoningLevel: REASONING_RULES.openaiModels,
     discoverySteps: NATIVE_DISCOVERY_STEPS,
     embeddingEndpoint: 'vendor',
+    baseUrlEnv: { name: 'OPENAI_BASE_URL', vendorHost: 'api.openai.com' },
   },
   // openai-compatible and locca serve the same local GGUF model class as ollama:
   // under native Output.object they emit a schema-valid object without exploring,
@@ -187,6 +209,12 @@ const CAPS: Record<string, ProviderCapabilities> = {
     embeddingEndpoint: 'configured',
     reachabilityProbe: 'openai-models',
   },
+  // No stableToolList for openai-compatible or locca (#2483): they are sent
+  // tool_choice, so pinning `done` through a named tool_choice would keep the
+  // list whole on the commit step, but llama.cpp parses a named tool_choice
+  // only since ggml-org/llama.cpp#31564 (2026-11-25) and an older build
+  // answers it with a 400 ("Invalid tool_choice"). They keep the pinned gate.
+  //
   // locca is the self-hosted llama.cpp transport (same builder as
   // openai-compatible, its own default base URL), so it is probed like one.
   locca: {
@@ -213,6 +241,7 @@ const CAPS: Record<string, ProviderCapabilities> = {
       return reasoning && !forceNoThink ? onLevel(effort, 'medium') : 'none';
     },
     discoverySteps: NATIVE_DISCOVERY_STEPS,
+    baseUrlEnv: { name: 'ANTHROPIC_BASE_URL', vendorHost: 'api.anthropic.com' },
   },
   google: {
     objectStrategy: 'native',
@@ -279,23 +308,79 @@ export function capabilitiesFor(provider: string | undefined): ProviderCapabilit
   return (provider && CAPS[provider]) || DEFAULT_CAPS;
 }
 
+export function sentAwayFromVendor(provider: string | undefined): boolean {
+  const override = capabilitiesFor(provider).baseUrlEnv;
+  const value = override && process.env[override.name]?.trim();
+  if (!override || !value) return false;
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host !== override.vendorHost && !host.endsWith(`.${override.vendorHost}`);
+  } catch {
+    return true;
+  }
+}
+
 // A hosted OpenAI-compatible endpoint gets a plain body (#1693): strict APIs
 // such as Mistral reject fields they do not know, so no reasoning level is
-// sent, leaving the service's default. The one exception is a Claude model
-// behind a proxy (CLIProxyAPI, LiteLLM): those translate `reasoning_effort`
-// into Claude's thinking setting, and left unset the model thinks before every
-// answer — measured on a Track Shortlist call, 1,700–2,000 hidden output tokens
-// and ~9s against ~135 tokens and ~1.5s with reasoning off. A proxied Claude
-// model is therefore driven exactly like the native anthropic provider,
-// including the 'minimal' floor for generations whose thinking cannot be
-// disabled (which 400 on 'none' through the proxy too).
+// sent, leaving the service's default. The exceptions are Claude and Gemini
+// models behind a proxy (CLIProxyAPI, LiteLLM): those translate
+// `reasoning_effort` into the vendor's thinking setting, and left unset the
+// model thinks before every answer. Measured on a proxied Claude Track
+// Shortlist call: 1,700–2,000 hidden output tokens and ~9s, against ~135
+// tokens and ~1.5s with reasoning off. #2450 reports the same shape on Gemini
+// 4 behind LiteLLM (1,000–3,100+ hidden reasoning tokens per DJ call with
+// reasoning off). A proxied Claude or Gemini model is therefore driven like
+// its native provider, through `reasoning_effort` alone, with a floor for the
+// generations whose thinking cannot be disabled: 'minimal' for Claude (they
+// 400 on 'none' through the proxy too), 'low' for Gemini
+// (thinkingMandatoryGeminiModel).
 const HOSTED_COMPAT_CAPS: ProviderCapabilities = {
   ...DEFAULT_CAPS,
-  // A Claude id (claudeModelId: only ever served by Anthropic or a proxy in
-  // front of it, which is what makes a level safe) takes the operator's level
+  // Claude and Gemini ids (only ever served by their vendors or a proxy in
+  // front of them, which is what makes a level safe) take the operator's level
   // as reasoning_effort; a proxy can't take a thinking budget.
-  reasoningLevel: (a) => (claudeModelId(a.modelId) ? CAPS.anthropic.reasoningLevel(a) : undefined),
+  reasoningLevel: (a) => {
+    if (claudeModelId(a.modelId)) return CAPS.anthropic.reasoningLevel(a);
+    if (thinkingMandatoryGeminiModel(a.modelId)) return a.reasoning ? onLevel(a.effort, undefined) : 'low';
+    if (geminiModelId(a.modelId)) return CAPS.google.reasoningLevel(a);
+    return undefined;
+  },
 };
+
+// Gemini generations that cannot switch thinking off: 2.5 Pro (its budget
+// floor is 128) and the 3 Pro line (thinking_level low or high). A proxy turns
+// 'none' into a zero budget, which they refuse, so with reasoning off they get
+// 'low', the cheapest level both accept, as a thinking-mandatory Claude gets
+// 'minimal'. Separators may be `-` or `.`, as gateways spell versions.
+const THINKING_MANDATORY_GEMINI_RE = /gemini-(?:2[-.]5|3(?:[-.]\d+)?)-pro\b/i;
+
+export function thinkingMandatoryGeminiModel(modelId: string): boolean {
+  return THINKING_MANDATORY_GEMINI_RE.test(String(modelId || ''));
+}
+
+// Body fields through which an operator already says how a hosted model
+// thinks (Request parameters, #2296), top level or inside `extra_body` (how
+// LiteLLM takes Gemini's thinking_config). The transport never overwrites a
+// field the SDK set (operatorBodyFetch), so a level of ours would silently
+// beat the operator's own; where one of these is set, ours is not sent.
+const OPERATOR_REASONING_FIELDS = ['reasoning_effort', 'thinking_config', 'thinking'];
+
+function setsReasoningField(o: unknown): boolean {
+  return !!o && typeof o === 'object' && !Array.isArray(o)
+    && OPERATOR_REASONING_FIELDS.some((k) => Object.hasOwn(o, k));
+}
+
+// Whether the operator's fields on the client this call uses (the no-think
+// client, with the tool-call overrides laid over, for a forced call) already
+// set the model's thinking.
+export function operatorSetsReasoning(cfg: any, forceNoThink = false): boolean {
+  const body = forceNoThink
+    ? llmBodyParamsBody(cfg?.bodyParams, cfg?.toolCallBodyParams)
+    : llmBodyParamsBody(cfg?.bodyParams);
+  if (setsReasoningField(body)) return true;
+  const extra = body.extra_body as Record<string, unknown> | undefined;
+  return setsReasoningField(extra) || setsReasoningField(extra?.google);
+}
 
 // Hosted OpenAI-compatible APIs can provide native structured output and do not
 // understand llama.cpp's chat_template_kwargs / repeat_penalty extensions.
@@ -305,6 +390,32 @@ function capabilitiesForCfg(cfg: any): ProviderCapabilities {
     return HOSTED_COMPAT_CAPS;
   }
   return capabilitiesFor(cfg?.provider);
+}
+
+// An Ollama leg that runs on Ollama's cloud: a cloud model tag (`glm-4.6:cloud`,
+// `gpt-oss:120b-cloud`) pulled through a local daemon, or ollama.com itself as
+// the leg's own server URL. Wider than appliedNumCtx's `:cloud` test on
+// purpose: this one fails toward the historical pinned gate (unifying the two
+// would change num_ctx too, so it is its own change).
+function ollamaCloudLeg(model: string, serverUrl: string): boolean {
+  if (/[:-]cloud$/i.test(model)) return true;
+  try {
+    const host = new URL(serverUrl).hostname.toLowerCase();
+    return host === 'ollama.com' || host.endsWith('.ollama.com');
+  } catch {
+    return false;
+  }
+}
+
+// Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in
+// the leg's cfg, so the primary and the fallback decide independently.
+export function declaresStableToolList(cfg: any): boolean {
+  const rule = capabilitiesForCfg(cfg).stableToolList;
+  return typeof rule === 'function' && rule({
+    model: String(cfg?.model || ''),
+    ollamaUrl: String(cfg?.ollamaUrl || ''),
+    baseUrl: String(cfg?.baseUrl || ''),
+  });
 }
 
 // True when the active provider needs the tool-call structured-output path.
@@ -461,11 +572,17 @@ export function effectiveReasoningEffort(cfg: any): ReasoningEffort {
 // does not merge them and the provider-specific block silently wins. The one
 // providerOptions form (a manual Claude budget) goes out through llmCallOptions
 // with this unset.
+//
+// A hosted OpenAI-compatible leg whose Request parameters already set the
+// model's thinking (operatorSetsReasoning) gets no level from us at all: the
+// operator's field is the one that reaches the server.
 export function reasoningFor(
   cfg: any,
   { forceNoThink = false }: { forceNoThink?: boolean } = {},
 ): ReasoningLevel | undefined {
-  return capabilitiesForCfg(cfg).reasoningLevel({
+  const caps = capabilitiesForCfg(cfg);
+  if (caps === HOSTED_COMPAT_CAPS && operatorSetsReasoning(cfg, forceNoThink)) return undefined;
+  return caps.reasoningLevel({
     modelId: cfg?.model || '',
     reasoning: cfg?.reasoning === true,
     forceNoThink,

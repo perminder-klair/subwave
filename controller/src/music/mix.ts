@@ -164,15 +164,39 @@ function timingBpm(bpm: number | null): number | null {
   return folded;
 }
 
+// The tempo tiers bpmCompat scores: the difference as a share of the first
+// tempo, below each line. At or past the last one two tempos are unrelated.
+export const TEMPO_LOCKED_SHARE = 0.03;
+export const TEMPO_NEAR_SHARE = 0.06;
+export const TEMPO_LOOSE_SHARE = 0.12;
+
+// How `b` sits against `a`: as written, at double time or at half time,
+// whichever lands nearest (a tie keeps it as written). `factor` is what `b` is
+// multiplied by, `playsAs` the tempo that gives, `share` its distance from `a`
+// as a share of `a`. null when either tempo is unknown. The one measurement
+// bpmCompat scores and the Library's Mixes ranking words (music/mix-fit.ts).
+export interface TempoMatch { factor: 1 | 2 | 0.5; playsAs: number; share: number }
+export function tempoMatch(a: number | null, b: number | null): TempoMatch | null {
+  if (!a || !b || a <= 0 || b <= 0) return null;
+  let best: TempoMatch = { factor: 1, playsAs: b, share: Math.abs(a - b) / a };
+  for (const factor of [2, 0.5] as const) {
+    const share = Math.abs(a - b * factor) / a;
+    if (share < best.share) best = { factor, playsAs: b * factor, share };
+  }
+  return best;
+}
+
 // 0..1 — how close two tempos are, folding half/double time (70 ≈ 140).
 export function bpmCompat(a: number | null, b: number | null): number {
-  if (!a || !b || a <= 0 || b <= 0) return 0;
-  const candidates = [b, b * 2, b / 2];
-  let best = 1;
-  for (const c of candidates) best = Math.min(best, Math.abs(a - c) / a);
-  if (best < 0.03) return 1;
-  if (best < 0.06) return 0.6;
-  if (best < 0.12) return 0.3;
+  return tempoCompat(tempoMatch(a, b));
+}
+
+// bpmCompat's score for a measured match, for a caller that has one already.
+export function tempoCompat(match: TempoMatch | null): number {
+  if (!match) return 0;
+  if (match.share < TEMPO_LOCKED_SHARE) return 1;
+  if (match.share < TEMPO_NEAR_SHARE) return 0.6;
+  if (match.share < TEMPO_LOOSE_SHARE) return 0.3;
   return 0;
 }
 
@@ -186,19 +210,27 @@ export function parseCamelot(code: string | null): { n: number; letter: string }
   return { n, letter: m[2] };
 }
 
+// Steps between two Camelot keys: the shorter way round the wheel, and one more
+// to cross between major and minor. 0 is the same key; 1 is a neighbour on the
+// wheel or the relative major/minor. null when either is not a Camelot code.
+export function camelotSteps(a: string | null, b: string | null): number | null {
+  const ka = parseCamelot(a);
+  const kb = parseCamelot(b);
+  if (!ka || !kb) return null;
+  const d = Math.abs(ka.n - kb.n);
+  return Math.min(d, 12 - d) + (ka.letter === kb.letter ? 0 : 1);
+}
+
 // 0..1 — harmonic compatibility on the Camelot wheel: same key, ±1 around the
 // wheel, or relative major/minor (same number, other letter).
 export function keyCompat(a: string | null, b: string | null): number {
-  const ka = parseCamelot(a);
-  const kb = parseCamelot(b);
-  if (!ka || !kb) return 0;
-  if (ka.n === kb.n && ka.letter === kb.letter) return 1;
-  if (ka.n === kb.n) return 0.8; // relative major/minor
-  if (ka.letter === kb.letter) {
-    const d = Math.abs(ka.n - kb.n);
-    const wheel = Math.min(d, 12 - d);
-    if (wheel === 1) return 0.8; // adjacent on the wheel
-  }
+  return stepsCompat(camelotSteps(a, b));
+}
+
+// keyCompat's score for a counted distance, for a caller that has one already.
+export function stepsCompat(steps: number | null): number {
+  if (steps === 0) return 1;
+  if (steps === 1) return 0.8; // adjacent on the wheel, or relative major/minor
   return 0;
 }
 
@@ -206,7 +238,18 @@ export function keyCompat(a: string | null, b: string | null): number {
 // the pair the seam meets: outgoing ENDING vs incoming OPENING, falling back to
 // the whole-window dominant keys.
 export function mixCompat(cur: Analysis, next: Analysis): number {
-  return 0.6 * bpmCompat(cur.bpm, next.bpm) + 0.4 * keyCompat(cur.keyEnd ?? cur.key, next.keyStart ?? next.key);
+  const keys = seamKeys(cur, next);
+  return weighCompat(bpmCompat(cur.bpm, next.bpm), keyCompat(keys.from, keys.to));
+}
+
+// mixCompat's weighting of its two parts: the one place the weights are written.
+export function weighCompat(tempo: number, key: number): number {
+  return 0.6 * tempo + 0.4 * key;
+}
+
+// The two keys mixCompat compares, for a caller that words the pair it scored.
+export function seamKeys(cur: Analysis, next: Analysis): { from: string | null; to: string | null } {
+  return { from: cur.keyEnd ?? cur.key, to: next.keyStart ?? next.key };
 }
 
 // Compatibility → cross-buffer SECONDS for the transition INTO `next`. null

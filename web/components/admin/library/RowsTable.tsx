@@ -2,15 +2,16 @@
 
 import { TrackTable } from './TrackTable';
 import { useLibrary } from './LibraryContext';
-import type { TableVariant, Track } from './types';
+import type { RecentAlbumHead, TableVariant, Track } from './types';
 
 // Binds the provider-derived TrackTable props so a tab passes only variant,
 // rows and loading. TrackTable itself stays presentational with explicit
 // props: it is also rendered outside a LibraryProvider.
-export function RowsTable({ tab, rows, loading }: {
+export function RowsTable({ tab, rows, loading, albumHeads }: {
   tab: TableVariant;
   rows: Track[];
   loading: boolean;
+  albumHeads?: RecentAlbumHead[];
 }) {
   const {
     queuing, retagging, flashId, blocking, vocab, editingId, manualBusy, eraBusy,
@@ -50,6 +51,7 @@ export function RowsTable({ tab, rows, loading }: {
       clearingLikes={clearingLikes}
       onToggleLike={toggleLike}
       onClearLikes={clearLikes}
+      albumHeads={albumHeads}
     />
   );
 }

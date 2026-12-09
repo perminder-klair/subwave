@@ -5,11 +5,13 @@
 
 import * as settings from '../../../settings.js';
 import { djText } from '../strategy/text.js';
+import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, decoratePrompt, pickTimePhrase, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
+import { dateDetailFor } from '../../../broadcast/date-policy.js';
 import { isNamedRequester } from '../../../util/request-guard.js';
 import { introBudgetPhrase, introMsFor, firstVocalMsFor } from './intro-budget.js';
 import { trackEraYear } from '../../../music/show-filter.js';
@@ -206,6 +208,7 @@ export async function generateIntro({ track, context, requestedBy = null, reques
     prompt: decoratePrompt(prompt, { kind: 'intro', recap, recentOpeners }),
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateIntro',
+    speaker,
   });
 }
 
@@ -242,13 +245,22 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   return ctxLines.join('\n');
 }
 
+// The station name is required in every ident, so a frame built on it is the
+// one most likely to repeat: the note keeps the name and moves the opening.
+export const STATION_ID_OPENERS_NOTE = '(The station name still belongs in the line; just do not open on the same words again.)';
+
 export async function generateStationId({ recap = null, context = null, recentOpeners = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   return djText({
     system: djSystem(speaker),
-    prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), { kind: 'station_id', recap, recentOpeners }),
+    prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), {
+      kind: 'station_id', recap, recentOpeners,
+      kindOpeners: { of: 'station-id', label: 'station IDs', note: STATION_ID_OPENERS_NOTE },
+    }),
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateStationId',
+    speaker,
+    handover: promptHandover(context),
   });
 }
 
@@ -284,6 +296,7 @@ export async function generateSignoff(args: any) {
     prompt: signoffPrompt(args),
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateSignoff',
+    speaker: args.personaOut || settings.getEffectivePersona(),
   });
 }
 
@@ -313,6 +326,7 @@ export async function generateHandoffGreeting(args: any) {
     prompt: handoffGreetingPrompt(args),
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateHandoffGreeting',
+    speaker: args.personaIn || settings.getEffectivePersona(),
   });
 }
 
@@ -328,6 +342,10 @@ export async function generateAdLib({ instruction, context = null, recap = null,
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'adlib', recap, recentOpeners }),
     temperature: 0.95, topP: 0.92, repeatPenalty: 1.2, seed: randomSeed(),
     kind: 'generateAdLib',
+    speaker: settings.getEffectivePersona(),
+    // A presenter the operator's own instruction names is the operator's
+    // choice (routes/dj.ts hands the gate the same instruction).
+    suppliedNames: clipped ? [clipped] : [],
   });
 }
 
@@ -472,6 +490,11 @@ function announceFallbackSystem(speaker: unknown): string {
     + settings.languageDirective(speaker) + '\n\n' + onAirLocationGrounding();
 }
 
+// The credits of a track a link introduces (host-name-guard's supplied names).
+function trackCredits(track: { title?: unknown; artist?: unknown; album?: unknown; albumArtist?: unknown } | null | undefined): unknown[] {
+  return track ? [track.title, track.artist, track.album, track.albumArtist] : [];
+}
+
 export async function generateLink(args: any) {
   const speaker = args.persona || settings.getEffectivePersona();
   if (settings.announceLinks(speaker)) {
@@ -491,6 +514,7 @@ export async function generateLink(args: any) {
       seed: randomSeed(),
       maxOutputTokens: 64,
       kind: 'generateAnnounceLinkFallback',
+      speaker,
     });
   }
   return djText({
@@ -501,6 +525,12 @@ export async function generateLink(args: any) {
     repeatPenalty: 1.2,
     seed: randomSeed(),
     kind: 'generateLink',
+    speaker,
+    // The nod this prompt offered (followingShow reads the same field).
+    handover: promptHandover(args.context),
+    // The track it introduces: an artist sharing a persona's name is that
+    // artist, as the pick-link trim judges it (trimLinkToIntro's credits).
+    suppliedNames: trackCredits(args.current),
   });
 }
 
@@ -547,7 +577,8 @@ const HOURLY_NO_WEATHER_RULE = 'For this hourly time check, do not mention weath
   + ' This rule overrides persona and tone instructions for this segment; weather belongs only in the dedicated weather segment.';
 
 export async function generateHourlyTime({ recap = null, context = null, recentOpeners = null, persona = null, showWelcome = false }: any = {}) {
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS });
+  // The one spoken writer handed the full date (broadcast/date-policy.ts).
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, date: dateDetailFor('hourly-check') });
   const timeClause = nextHourlyTimeClause(context?.clock);
   ctxLines.push(`Task: a brief top-of-the-hour time check, in character. ${lengthPhrase('hourly', persona || undefined)}. ${timeClause}`);
   if (showWelcome && context?.activeShow?.name) {
@@ -555,8 +586,9 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   }
   return djText({
     system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE,
-    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners }),
+    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
     temperature: 0.9, topP: 0.95, repeatPenalty: 1.15, seed: randomSeed(),
     kind: 'generateHourlyTime',
+    speaker: persona || settings.getEffectivePersona(),
   });
 }

@@ -54,13 +54,13 @@ test('a show change frames the outgoing show as ended and names the incoming one
 test('a show ending into an autonomous block is a show change too', async () => {
   session.start(context({ id: 'neon', name: 'Neon Nights' }));
   await session.maybeRoll(context(null, 'late-evening', 'calm'));
-  assert.match(opener(), /^\[Earlier on air: the show "Neon Nights".*That has ended — now on air: a late-evening block/);
+  assert.match(opener(), /^\[Earlier on air: the show "Neon Nights".*That has ended — now on air: an autonomous block/);
 });
 
 test('an autonomous block giving way to a show is a show change too', async () => {
   session.start(context(null, 'evening'));
   await session.maybeRoll(context({ id: 'quiet', name: 'Quiet Hours' }));
-  assert.match(opener(), /^\[Earlier on air: a evening block.*That has ended — now on air: the show "Quiet Hours"/);
+  assert.match(opener(), /^\[Earlier on air: an autonomous block.*That has ended — now on air: the show "Quiet Hours"/);
 });
 
 test('the 4h cap within one show is a continuation and keeps its wording', async () => {

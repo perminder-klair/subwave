@@ -53,9 +53,10 @@ export const libraryKeys = {
   rulePlaylists: () => ['library', 'rule-playlists'] as const,
 };
 
-// Row lists cache in three shapes and all three must be handled here: a bare
-// Track[] (recent), { rows, total } (browse, liked) and useInfiniteQuery's
-// { pages } (search, untagged). Miss one and a cross-list update silently no-ops.
+// Row lists cache in two shapes and both must be handled here: { rows, total }
+// (browse, liked) and useInfiniteQuery's { pages } (search, untagged, recent).
+// Miss one and a cross-list update silently no-ops. A bare Track[] is still
+// read and patched, though no list has cached one since recent moved to pages.
 
 type PagedRows = InfiniteData<{ rows: Track[] }>;
 

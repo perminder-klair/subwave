@@ -65,9 +65,12 @@ const NO_TRIM = { cueInSec: null, cueOutSec: null };
 const cutFor = (pick: Parameters<typeof queue.resolveBoundaryCut>[0], maxDurationSec: number | null = null) =>
   queue.resolveBoundaryCut(pick, TRACK_SEC, NO_TRIM, maxDurationSec);
 
-// The pick airs when the on-air track ends, so the boundary falls this many
-// seconds into it. Same clock the drain reads, hence the tolerance below.
-const expectedCueSec = () => (boundaryMs - (Date.now() + REMAINING_SEC * 1000)) / 1000;
+// The pick's fade in starts one crossfade before the on-air track ends (the
+// running-order clock's fade-start, queue/pure.ts seamStartSec), so the
+// boundary falls this many seconds into it. Same clock the drain reads, hence
+// the tolerance below.
+const crossSec = () => Number(settings.get()?.crossfadeDuration) || 0;
+const expectedCueSec = () => (boundaryMs - (Date.now() + (REMAINING_SEC - crossSec()) * 1000)) / 1000;
 const near = (actual: number | undefined, expected: number, what: string) =>
   assert.ok(actual != null && Math.abs(actual - expected) < 3,
     `${what}: expected ~${Math.round(expected)}s, got ${actual}`);
@@ -109,7 +112,9 @@ test('a queued bed pushes the cut back by exactly what it delays the track', asy
   const BED_DELAY = 45;
   const bedded = cutFor(stage({ bedded: true, bedDelaySec: BED_DELAY }));
   assert.ok(plain && bedded, 'both pick shapes are cut');
-  near(bedded.cueOutSec - plain.cueOutSec, -BED_DELAY,
+  // The bed also takes the place of the plain seam's crossfade (its delay is
+  // net of both overlaps), so against a plain seam it delays the track by both.
+  near(bedded.cueOutSec - plain.cueOutSec, -(BED_DELAY + crossSec()),
     'the bed delays the track, so LESS of it plays before the boundary');
 
   // A bed on an item AHEAD in the chain delays this one just as much.
@@ -131,7 +136,7 @@ test('a queued pause-and-talk break pushes the boundary cut back by its net dela
   const PAUSE_DELAY = 35;
   const paused = cutFor(stage({ pauseDelaySec: PAUSE_DELAY }));
   assert.ok(plain && paused, 'both pick shapes are cut');
-  near(paused.cueOutSec - plain.cueOutSec, -PAUSE_DELAY,
+  near(paused.cueOutSec - plain.cueOutSec, -(PAUSE_DELAY + crossSec()),
     'the hidden break delays the track, so less of it plays before the boundary');
 });
 

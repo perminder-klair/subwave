@@ -31,6 +31,8 @@ import {
 import { resolveShowIds } from '../schemas/show-server.js';
 import {
   DUCK_DEPTH_BOUNDS,
+  AUTO_RETURN_MINUTES_BOUNDS,
+  MIC_MAX_SECONDS_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
   HANDOVER_OFFSET_STEP_MINUTES,
   SETTINGS_BACKUP_CADENCES,
@@ -149,6 +151,30 @@ export function normalizeHandoverOffsetMinutes(raw: unknown, fallback: number): 
     && raw >= HANDOVER_OFFSET_BOUNDS.min
     && raw <= HANDOVER_OFFSET_BOUNDS.max
     && raw % HANDOVER_OFFSET_STEP_MINUTES === 0
+    ? raw
+    : fallback;
+}
+
+// The stored auto-return minutes (S19), repaired rather than refused, as the
+// handover offset is: load()'s input may be hand-edited. A value outside the
+// bounds (0 included) falls back to the default rather than clamping, because
+// 0 would read as "off", and an operator may never turn the return off.
+export function normalizeAutoReturnMinutes(raw: unknown, fallback: number): number {
+  return typeof raw === 'number'
+    && Number.isInteger(raw)
+    && raw >= AUTO_RETURN_MINUTES_BOUNDS.min
+    && raw <= AUTO_RETURN_MINUTES_BOUNDS.max
+    ? raw
+    : fallback;
+}
+
+// The stored live mic limit (S20), repaired like the auto-return minutes: a
+// value outside the bounds falls back to the default.
+export function normalizeMicMaxSeconds(raw: unknown, fallback: number): number {
+  return typeof raw === 'number'
+    && Number.isInteger(raw)
+    && raw >= MIC_MAX_SECONDS_BOUNDS.min
+    && raw <= MIC_MAX_SECONDS_BOUNDS.max
     ? raw
     : fallback;
 }
