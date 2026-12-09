@@ -14,6 +14,7 @@ import * as dj from '../llm/dj.js';
 import { energyForDaypart, getClockContext, getDateContext, getTimeContext } from '../context.js';
 import { linkClockAt, linkClockStampFor } from './queue/pure.js';
 import { djObject, nearestId, modelTolerant } from '../llm/sdk.js';
+import { exactRequestIn } from '../llm/internal/tools/picker/tools/search-library.js';
 import * as budget from './dj-budget.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
@@ -46,7 +47,7 @@ import { dropEchoedLink, enqueuePick, generatePickLink, trackFields, trimLinkToI
 import { advanceRun, notePickShow, runActive } from './dj-agent/runs.js';
 import { prepareEpisodeContext, preparationOpening, showPreparation } from './show-preparation.js';
 import { prepareShortlistSearches } from './shortlist-search-preparation.js';
-import { pickSchemaBase, pickSystem, requestSystem, resolveEditorialLeanings, transitionChoiceNudge, type EditorialLeaningsContext } from './dj-agent/schemas.js';
+import { pickSchemaBase, pickSystem, requestSchema, requestSystem, resolveEditorialLeanings, transitionChoiceNudge, type EditorialLeaningsContext } from './dj-agent/schemas.js';
 import { agenticDiscoverySelectionReason, agenticSelectionReason, agenticTrackRef, plainAgenticSelectionReason, resolveAgenticLeaningsUsage, verifiedAgenticReason, type AgenticPickResolution } from './dj-agent/leanings-review.js';
 import { runLeaningsReview } from './dj-agent/leanings-pass.js';
 import { guardIntro, screenAck, isNamedRequester } from '../util/request-guard.js';
@@ -1855,6 +1856,40 @@ async function runRequestViaAgent(queue: any, { requester, text }: { requester: 
     // lands a corrective re-pick — same let-after-destructure shape
     // pickViaSelectionRoute uses for the identical reason.
     let object = run.object;
+    // An exact recording ends the tool loop before `done`. The id is that
+    // recording; one speech call writes the ack and intro for it. A hit that
+    // cannot air skips the speech and falls through to the cooldown / dedup
+    // refusal below, instead of a substitute.
+    const exact = exactRequestIn(toolCalls);
+    if (exact && extras.seen.has(exact.id)) {
+      const chosen = extras.seen.get(exact.id);
+      const title = chosen && typeof chosen === 'object' && 'title' in chosen && typeof chosen.title === 'string' ? chosen.title : exact.id;
+      const artist = chosen && typeof chosen === 'object' && 'artist' in chosen && typeof chosen.artist === 'string' ? chosen.artist : '';
+      const cdMin = Number(settings.get().requests?.repeatCooldownMin ?? 120);
+      const cooling = cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(exact.id);
+      const queued = queue.queuedIds().has(exact.id);
+      let ack = '';
+      let intro = '';
+      if (!cooling && !queued && budget.requestsAllowed()) {
+        try {
+          const speech = await djObject({
+            system: requestSystem(requestSpeech.persona),
+            prompt: `The track is already chosen and will play: "${title}" by ${artist} [id: ${exact.id}]. `
+              + `Write the acknowledgement and intro for this track only. The id must be ${exact.id}. Do not choose a different song. `
+              + (isNamedRequester(requester) ? `Listener "${requester}" asked: "${text}".` : `An unnamed listener asked: "${text}".`),
+            schema: requestSchema(),
+            temperature: 0.6,
+            kind: 'djAgentRequestSpeech',
+          });
+          ack = speech && typeof speech === 'object' && 'ack' in speech && typeof speech.ack === 'string' ? speech.ack : '';
+          intro = speech && typeof speech === 'object' && 'intro' in speech && typeof speech.intro === 'string' ? speech.intro : '';
+        } catch (err) {
+          queue.log('error', `exact request speech failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      object = { kind: 'track', id: exact.id, ack, intro };
+      queue.log('request', `exact recording ${title}${artist ? ` — ${artist}` : ''}${cooling || queued ? ' (not playable)' : ''}`);
+    }
 
     // Chat escape (C1): an explicit kind:"chat" WITH a null id means this
     // wasn't a music request — answer in persona, queue nothing, skip the

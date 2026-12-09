@@ -8,6 +8,7 @@ import { Output, isStepCount, hasToolCall, ToolLoopAgent, ToolChoiceViolationErr
 import type { ModelMessage, ToolSet, ToolLoopAgentSettings } from 'ai';
 import { z } from 'zod';
 import { PICKER_TOOL_TIMEOUT_MS as TOOL_TIMEOUT_MS } from '../tools/picker/defs.js';
+import { exactRequestIn, exactRequestStop } from '../tools/picker/tools/search-library.js';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
 import { stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
@@ -351,7 +352,7 @@ export async function djAgent({
               // No `done` tool to force here, so the cap is every discovery step
               // plus one to emit. Max with the caller's value so a deliberately
               // taller loop isn't shrunk by a narrow descriptor.
-              stopWhen: [isStepCount(nativeCap)],
+              stopWhen: [isStepCount(nativeCap), ({ steps }: { steps: Array<{ toolResults?: Array<{ output?: unknown }> }> }) => exactRequestStop(steps)],
               temperature,
               maxOutputTokens,
               timeout: { toolMs: TOOL_TIMEOUT_MS },
@@ -421,6 +422,19 @@ export async function djAgent({
         // answers (or fails). Left at ':native', a pick the done-tool run rescued
         // read as a first-pass answer, and the stats hid how often native missed.
         lastVia = 'ai-sdk:agent';
+        const nativeExact = nativeTrailOf ? exactRequestIn(flattenToolCalls(nativeTrailOf())) : null;
+        if (nativeExact) {
+          const object = { kind: 'track', id: nativeExact.id, ack: '', intro: '' };
+          const toolCalls = flattenToolCalls(nativeTrailOf!());
+          return {
+            value: { object, steps: nativeTrailOf!().steps.length, toolCalls },
+            via: 'ai-sdk:agent:exact',
+            sampling: samplingWithLocalKnobs(leg.cfg, { temperature }),
+            usage: meter.usage(),
+            contextPeakInput,
+            extra: { system, messages, toolCalls, steps: nativeTrailOf!().steps.length, response: JSON.stringify(object), ...telemetry },
+          };
+        }
 
         // Unified main agent: done-tool (Ollama-with-tools, or a native miss),
         // native-no-tools (agent-level Output.object), or free text (no schema).
@@ -459,7 +473,7 @@ export async function djAgent({
           model: useDoneTool ? (leg.noThinkModel ?? leg.model) : leg.model,
           instructions: system,
           tools: allTools,
-          stopWhen: [isStepCount(effectiveMaxSteps), hasToolCall('done')],
+          stopWhen: [isStepCount(effectiveMaxSteps), hasToolCall('done'), ({ steps }: { steps: Array<{ toolResults?: Array<{ output?: unknown }> }> }) => exactRequestStop(steps)],
           temperature,
           maxOutputTokens,
           timeout: { toolMs: TOOL_TIMEOUT_MS },
@@ -506,7 +520,8 @@ export async function djAgent({
         // and tool-result messages forward — replaying the bare `messages`
         // strips the candidates it surfaced, leaving a cornered agent able only
         // to fabricate an id.
-        if (useDoneTool && !(result.staticToolCalls || []).some((c) => c.toolName === 'done')) {
+        const exact = exactRequestIn(discoveryTrail);
+        if (useDoneTool && !exact && !(result.staticToolCalls || []).some((c) => c.toolName === 'done')) {
           console.log(`[${kind}] agent stopped without calling done — retrying with done-only`);
           recordAgentRetry();
           lastVia = 'ai-sdk:agent:recovery';
@@ -555,7 +570,10 @@ export async function djAgent({
         }
 
         let object;
-        if (useDoneTool) {
+        if (exact) {
+          object = { kind: 'track', id: exact.id, ack: '', intro: '' };
+          lastVia = `${lastVia}:exact`;
+        } else if (useDoneTool) {
           // staticToolCalls carries the FINAL step's tool calls — the SDK surfaces
           // calls that weren't executed (like our no-execute `done`) here.
           const doneCall = (result.staticToolCalls || []).find((c) => c.toolName === 'done');

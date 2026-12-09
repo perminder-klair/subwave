@@ -22,6 +22,49 @@ const ASK_CAP = 8;
 const ASK_DEADLINE_MS = 3_000;
 const NO_ASK = { pinned: [] as any[], held: 0 };
 
+// One exact recording ends the request agent's tool loop. `playable` is false
+// when that row is on cooldown or already queued (held); the loop still stops,
+// and the request path refuses it instead of browsing for a substitute.
+export interface ExactRequestMark {
+  id: string;
+  playable: boolean;
+}
+
+export function readExactRequest(result: unknown): ExactRequestMark | null {
+  if (!result || typeof result !== 'object' || !('exactRequest' in result)) return null;
+  const mark = result.exactRequest;
+  if (!mark || typeof mark !== 'object' || !('id' in mark) || typeof mark.id !== 'string' || !mark.id) return null;
+  const playable = 'playable' in mark && mark.playable === true;
+  return { id: mark.id, playable };
+}
+
+export function exactRequestIn(calls: Array<{ result?: unknown }> | null | undefined): ExactRequestMark | null {
+  for (const call of calls || []) {
+    const mark = readExactRequest(call?.result);
+    if (mark) return mark;
+  }
+  return null;
+}
+
+// True when a finished step returned an exact recording. The agent loop reads
+// this so it does not ask the model for another search.
+export function exactRequestStop(steps: Array<{ toolResults?: Array<{ output?: unknown }> }> | null | undefined): boolean {
+  return (steps || []).some((step) => (step.toolResults || []).some((row) => readExactRequest(row?.output)));
+}
+
+function stampExact(out: unknown, pinned: Array<{ id?: unknown }>, heldCount: number): unknown {
+  if (pinned.length !== 1) return out;
+  const id = pinned[0]?.id;
+  const tracks = Array.isArray(out) ? out : (out && typeof out === 'object' && 'tracks' in out && Array.isArray(out.tracks) ? out.tracks : null);
+  if (typeof id !== 'string' || !tracks || !tracks.some((row) => !!row && typeof row === 'object' && 'id' in row && row.id === id)) return out;
+  const exactRequest: ExactRequestMark = { id, playable: heldCount === 0 };
+  if (Array.isArray(out)) {
+    Object.defineProperty(out, 'exactRequest', { value: exactRequest, enumerable: true });
+    return out;
+  }
+  return out && typeof out === 'object' ? { ...out, exactRequest } : out;
+}
+
 // Fixed copy: neither line carries a word of the listener's.
 const HELD_HINT = 'that is what the listener named: it is in the library but played too recently or is already queued, so tell them that, never that it is missing';
 const NOT_LITERAL_NOTE = 'Nothing matched this search word for word, so these are only neighbours by feel. That does not prove the library lacks what was asked for: search a title or an artist alone if you can, and never tell the listener it is missing on this alone.';
@@ -117,7 +160,7 @@ export default definePickerTool({
           }
           if (abortSignal?.aborted) return toolDeadlineResult('searchLibrary');
           const out = [...pinned, ...collect(songs)];
-          if (out.length > 0) return heldNote ? { tracks: out, note: heldNote } : out;
+          if (out.length > 0) return stampExact(heldNote ? { tracks: out, note: heldNote } : out, pinned, held);
           // Nothing usable from search3 — fall back to semantic embedding search
           // over the library (same path as searchByLyrics) so vibe queries still
           // return tracks. No-op when embeddings aren't set up.

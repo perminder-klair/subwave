@@ -114,6 +114,7 @@ const { runRequest } = await import('../src/broadcast/dj-agent.js');
 const { buildPickerTools, pickerScope } = await import('../src/llm/internal/tools/picker/index.js');
 const { toolDeadlineResult } = await import('../src/llm/internal/tools/picker/defs.js');
 const { requestedRecording } = await import('../src/music/request-match.js');
+const { exactRequestStop, readExactRequest } = await import('../src/llm/internal/tools/picker/tools/search-library.js');
 const { misnamedRequestLines, requestLookups, requestStandIn } = await import('../src/util/request-claim.js');
 
 const embeddingSettings = { enabled: true, provider: 'openai-compatible', model: 'fake-embed', providerBaseUrls: { 'openai-compatible': `${base}/v1` } };
@@ -181,6 +182,15 @@ const ISSUE_FORMS: Array<[string, string]> = [
 ];
 
 // --- the pure reading -----------------------------------------------------------
+
+test('exactRequestStop reads only a step that returned the mark', () => {
+  assert.equal(exactRequestStop([]), false);
+  assert.equal(exactRequestStop([{ toolResults: [{ output: [{ id: 'x' }] }] }]), false);
+  const rows = [{ id: 'disturbia' }];
+  Object.defineProperty(rows, 'exactRequest', { value: { id: 'disturbia', playable: true }, enumerable: true });
+  assert.equal(exactRequestStop([{ toolResults: [{ output: rows }] }]), true);
+  assert.deepEqual(readExactRequest(rows), { id: 'disturbia', playable: true });
+});
 
 test('requestedRecording: every form in the issue names Disturbia and no other Rihanna track', () => {
   for (const [text, query] of ISSUE_FORMS) {
@@ -296,6 +306,7 @@ test('route 1: the model passes the listener\'s phrase and search3 finds nothing
     const answer = await exec(searchTool({ requestText: text }), text);
     assert.ok(Array.isArray(answer), `${text}: a literal answer, not a labelled neighbour list`);
     assert.equal(answer[0].id, 'disturbia', text);
+    assert.deepEqual(readExactRequest(answer), { id: 'disturbia', playable: true }, text);
     assert.deepEqual(asks().map((c) => c.query), [query], `${text}: one search, by the title`);
     assert.equal(embeddingCalls, 0, `${text}: a pinned hit means no vibe fallback`);
     assert.equal(artistSearches().length, 0, `${text}: nor the artist-respelling retry`);
@@ -375,6 +386,7 @@ test('an ask for another cut never heads the answer with the studio one', async 
 test('every exact hit is pinned, not only the first', async () => {
   const answer = await exec(searchTool({ requestText: 'Bohemian Rhapsody' }), 'Rihanna');
   assert.deepEqual(titles(answer).slice(0, 2), ['Bohemian Rhapsody', 'Bohemian Rhapsody']);
+  assert.equal(readExactRequest(answer), null, 'two exact recordings stay the model\'s choice');
 });
 
 test('an artist-only ask spends no look-up and pins nothing', async () => {
@@ -409,6 +421,7 @@ test('an exact hit on cooldown or in the queue stays offered, and the answer say
     embeddingCalls = 0;
     const answer = await exec(searchTool({ requestText: 'disturbia by rihanna', recentIds: new Set(['disturbia']) }), query);
     assert.equal(answer.tracks[0].id, 'disturbia', query);
+    assert.deepEqual(readExactRequest(answer), { id: 'disturbia', playable: false }, query);
     assert.match(answer.note, /1 matching track\(s\) exist/, query);
     assert.match(answer.note, /played too recently or is already queued/, query);
     assert.match(answer.note, /never that it is missing/, query);
@@ -592,7 +605,7 @@ test('through the real agent: both routes queue the ask, with no guard or correc
     queue.current = { track: MAN_DOWN } as any;
     const result = await withModel(query, DISTURBIA_ANSWER, async (bodies) => {
       const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
-      assert.match(toolAnswers(bodies).join('\n'), /Disturbia/, `${query}: the model was shown the ask`);
+      assert.equal(bodies.some((b) => (b.messages ?? []).some((m: any) => m.role === 'tool')), false, `${query}: the loop stopped before another search turn`);
       assert.ok(!bodies.some((b) => JSON.stringify(b.messages).includes('You chose')), `${query}: no corrective call`);
       return out;
     });
@@ -610,7 +623,7 @@ test('through the real agent: an ask already queued is refused by name, never sw
   queue.upcoming = [{ track: DISTURBIA }] as any;
   const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
     const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
-    assert.match(toolAnswers(bodies).join('\n'), /played too recently or is already queued/);
+    assert.equal(bodies.length, 1, 'no speech call and no further search once the exact track cannot air');
     return out;
   });
   assert.equal(result?.refused, 'already-queued');
