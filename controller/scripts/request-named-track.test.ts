@@ -595,8 +595,6 @@ async function withModel<T>(query: string, answer: Answer, fn: (bodies: any[]) =
 }
 
 const DISTURBIA_ANSWER: Answer = { kind: 'track', id: 'disturbia', ack: 'Disturbia, coming right up.', intro: "Here's Rihanna with Disturbia." };
-const toolAnswers = (bodies: any[]) => bodies.flatMap((b) => (b.messages ?? []).filter((m: any) => m.role === 'tool').map((m: any) => JSON.stringify(m.content)));
-
 test('through the real agent: both routes queue the ask, with no guard or corrective call', async () => {
   for (const query of ['Rihanna', 'disturbia by rihanna']) {
     calls.length = 0;
