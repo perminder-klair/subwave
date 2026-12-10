@@ -9,6 +9,7 @@ import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, ty
 import { envStr } from '../util/env.js';
 import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
+import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { getDb, getDbNonce, requireDb } from './library-db.js';
 import * as subsonic from './subsonic.js';
 
@@ -98,23 +99,6 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
   } catch {
     return null;
   }
-}
-
-// Compact legacy JSON a small rowid window at a time during the library scan.
-export function compactLegacyWholeBeatGridRows(afterRowId: number, throughRowId: number): void {
-  const db = getDb();
-  if (!db || throughRowId <= afterRowId) return;
-  const rows = db.prepare(`SELECT g.track_id AS trackId, g.revision, g.grid_json AS gridJson
-    FROM whole_track_beat_grids g JOIN tracks t ON t.id = g.track_id
-    WHERE t.rowid > ? AND t.rowid <= ? AND g.grid_blob IS NULL AND g.encoding_version = 0
-      AND json_valid(g.grid_json)`).all(afterRowId, throughRowId) as Array<{
-        trackId: string; revision: string; gridJson: string;
-      }>;
-  const update = db.prepare(`UPDATE whole_track_beat_grids SET grid_json = '{}', grid_blob = ?, encoding_version = 1
-    WHERE track_id = ? AND revision = ? AND grid_blob IS NULL AND encoding_version = 0`);
-  db.transaction(() => {
-    for (const row of rows) update.run(deflateRawSync(Buffer.from(row.gridJson)), row.trackId, row.revision);
-  }).immediate();
 }
 
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
@@ -227,6 +211,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
         .run(trackId, revision, gridBlob, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
       return true;
     }).immediate();
+    if (savedGrid) requestBeatGridCoverageRefresh();
     const measuredDevice = answer.data?.beat_grid_device;
     const fallbackReason = answer.data?.beat_grid_fallback_reason;
     return savedGrid ? {

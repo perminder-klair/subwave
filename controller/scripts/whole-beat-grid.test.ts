@@ -70,7 +70,8 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 
 const db = await import('../src/music/library-db.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
-const { cachedWholeBeatGrid, compactLegacyWholeBeatGridRows, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { compactLegacyWholeBeatGridRows, refreshBeatGridCoverage } = await import('../src/music/beat-grid-coverage.js');
 await db.open({ embeddingDim: 8 });
 const file = { title: 'Fixture', artist: 'Fixture', fileSize: 123 };
 const legacy = '1'.repeat(32);
@@ -411,8 +412,15 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   for (const id of ['backfill-first', 'backfill-second']) db.upsertTrackMeta(id, file);
   sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[200]', 'backfill-first');
   sql.prepare('UPDATE tracks SET outro_json = ? WHERE id = ?').run('{"bars":[300]}', 'backfill-first');
-  for (let i = 0; i < 25 && !beatGridStatus().counts; i++) await delay(20);
-  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1 });
+  // The status read serves the stored figure and never counts: rows written
+  // since the last count stay out of it until a background refresh.
+  await refreshBeatGridCoverage();
+  sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[250]', 'backfill-second');
+  for (let i = 0; i < 5; i++) {
+    assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1 });
+    await delay(20);
+  }
+  sql.prepare('UPDATE tracks SET bars_json = NULL WHERE id = ?').run('backfill-second');
   assert.equal(beatGridStatus().paused, true);
   let started!: () => void;
   let release!: () => void;
@@ -441,7 +449,8 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   for (let i = 0; i < 100 && beatGridStatus().job?.status === 'cancelling'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'cancelled');
   assert.equal(beatGridStatus().job?.ready, 1);
-  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
+  // The backfill's end asks for a count at once.
+  for (let i = 0; i < 50 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
   assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
   assert.equal(startBeatGridBackfill(0, false, () => false), true);
   assert.equal(pauseBeatGridBackfill(true), true);
@@ -451,7 +460,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   for (let i = 0; i < 200 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
   assert.equal(beatGridStatus().job?.status, 'complete');
   assert.equal(beatGridStatus().job?.total, 1);
-  for (let i = 0; i < 25 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);
+  for (let i = 0; i < 50 && beatGridStatus().counts?.whole !== 2; i++) await delay(20);
   assert.equal(beatGridStatus().counts?.whole, 2);
   const before = measured;
   assert.equal(startBeatGridBackfill(1, true, () => false), true);

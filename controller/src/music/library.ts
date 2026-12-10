@@ -19,6 +19,7 @@ import { isInstrumental } from './lyric-vocal.js';
 import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
+import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 
 let loaded = false;
 
@@ -30,6 +31,9 @@ export async function load() {
   // for a never-tagged DB; a deliberate model swap goes via --reseed.
   await db.open({ embeddingDim: resolveEmbeddingDim(), adoptStoredDim: true });
   loaded = true;
+  // Count the Beat Grids panel's coverage for this open, in the background:
+  // its GET only reads the stored figure (beat-grid-coverage.ts).
+  requestBeatGridCoverageRefresh({ now: true });
 }
 
 // Re-open after a backup restore swaps library.db underneath us.

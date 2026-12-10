@@ -5,17 +5,11 @@ import * as settings from '../settings.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
 import { isHeld, servedFilter } from './held-rows.js';
 import { getDb, getDbNonce } from './library-db.js';
-import { compactLegacyWholeBeatGridRows, prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
+import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
 
-// Size is the inexpensive staleness check. Preparation and playback still
-// validate the complete source fingerprint before accepting a grid.
-const currentGrid = `g.track_id IS NOT NULL AND (t.file_size IS NULL OR t.file_size = g.source_bytes)`;
-const libraryRows = 'FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id';
-type Counts = { total: number; whole: number; legacy: number };
-let counts: Counts | null = null;
-let countsExpire = 0;
-let countsNonce = '';
-let counting: Promise<void> | null = null;
+const currentGrid = CURRENT_GRID_SQL;
+const libraryRows = GRID_LIBRARY_ROWS_SQL;
 
 type Backfill = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
@@ -32,45 +26,13 @@ type Backfill = {
 };
 let job: Backfill | null = null;
 
-async function readBeatGridCounts() {
-  const db = getDb();
-  const nonce = getDbNonce();
-  if (!db) return;
-  const next: Counts = { total: 0, whole: 0, legacy: 0 };
-  const window = db.prepare('SELECT rowid FROM tracks WHERE rowid > ? ORDER BY rowid LIMIT 64').pluck();
-  const tally = db.prepare(`SELECT count(*) AS total,
-      count(CASE WHEN ${currentGrid} AND g.status = 'ready' THEN 1 END) AS whole,
-      count(CASE WHEN json_array_length(CASE WHEN json_valid(t.bars_json) THEN t.bars_json END) > 0
-        OR json_array_length(CASE WHEN json_valid(t.outro_json) THEN t.outro_json END, '$.bars') > 0 THEN 1 END) AS legacy
-      ${libraryRows} WHERE t.rowid > ? AND t.rowid <= ?`);
-  let from = 0;
-  for (;;) {
-    await yieldTurn();
-    if (db !== getDb() || nonce !== getDbNonce()) return;
-    const to = (window.all(from) as number[]).at(-1);
-    if (to == null) break;
-    const chunk = tally.get(from, to) as Counts;
-    next.total += chunk.total;
-    next.whole += chunk.whole;
-    next.legacy += chunk.legacy;
-    compactLegacyWholeBeatGridRows(from, to);
-    from = to;
-  }
-  counts = next;
-  countsExpire = Date.now() + 60_000;
-  countsNonce = nonce;
-}
-
+// A pure read: the counts are the stored figure (beat-grid-coverage.ts),
+// never counted here.
 export function beatGridStatus() {
-  if (getDb() && (countsNonce !== getDbNonce() || Date.now() >= countsExpire)) {
-    counting ??= readBeatGridCounts()
-      .catch(error => console.warn('[beat-grid] coverage count failed', error))
-      .finally(() => { counting = null; });
-  }
   return {
     enabled: wholeBeatGridEnabled(), paused: settings.get().audio.beatGridBackgroundPaused,
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
-    counts: countsNonce === getDbNonce() ? counts : null, job,
+    counts: beatGridCounts(), job,
   };
 }
 
@@ -170,7 +132,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       run.error = error instanceof Error ? error.message : 'Beat grid backfill failed.';
     } finally {
       run.waiting = false;
-      countsExpire = 0;
+      requestBeatGridCoverageRefresh({ now: true });
     }
   })();
   return true;
