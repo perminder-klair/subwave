@@ -34,7 +34,7 @@ import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
-import { buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
+import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
   HANDOFF_MAX_AGE_MS,
   agentDeadline,
@@ -47,7 +47,7 @@ import { promptHandover } from './host-name-guard.js';
 import { advanceRun, notePickShow, runActive } from './dj-agent/runs.js';
 import { prepareEpisodeContext, preparationOpening, showPreparation } from './show-preparation.js';
 import { prepareShortlistSearches } from './shortlist-search-preparation.js';
-import { pickSchemaBase, pickSystem, requestSystem, resolveEditorialLeanings, transitionChoiceNudge, type EditorialLeaningsContext } from './dj-agent/schemas.js';
+import { pickSchemaBase, pickSystem, requestSchema, requestSystem, resolveEditorialLeanings, transitionChoiceNudge, type EditorialLeaningsContext } from './dj-agent/schemas.js';
 import { agenticDiscoverySelectionReason, agenticSelectionReason, agenticTrackRef, plainAgenticSelectionReason, resolveAgenticLeaningsUsage, verifiedAgenticReason, type AgenticPickResolution } from './dj-agent/leanings-review.js';
 import { runLeaningsReview } from './dj-agent/leanings-pass.js';
 import { guardIntro, screenAck, isNamedRequester } from '../util/request-guard.js';
@@ -1832,6 +1832,47 @@ export async function runRequest(queue: any, { requester, text }: { requester: s
   }
 }
 
+// Would a request for this track be refused right now? The repeat cooldown
+// (B6), then push()'s dedupe of a track already queued or on air (#619). The
+// exact-request path asks before it writes any speech, and the cooldown refusal
+// in runRequestViaAgent asks the same function, so the window can never be
+// read two ways.
+function requestRefusalFor(queue: any, id: string): 'cooldown' | 'already-queued' | null {
+  const cdMin = Number((settings.get() as any)?.requests?.repeatCooldownMin ?? 120);
+  if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(id)) return 'cooldown';
+  return queue.queuedIds().has(id) ? 'already-queued' : null;
+}
+
+// The ack and intro for an exact recording the run already chose (#2528): one
+// call with no tools, so it cannot choose again. The answer's id and kind are
+// ignored; the lines go through the same claim, echo and voice guards as any
+// request answer. Gated before generation on the request budget. Null on any
+// failure, and the request path's empty-ack and intro fallbacks apply.
+async function exactRequestSpeech({ exactId, title, artist, requester, text, persona, queue }:
+  { exactId: string; title: string; artist: string; requester: string; text: string; persona?: Persona | null; queue: any }) {
+  if (!budget.requestsAllowed()) return null;
+  const cur = queue.current?.track || null;
+  try {
+    const speech: any = await djObject({
+      system: requestSystem(persona),
+      prompt: `The library has exactly what the listener asked for, and it is already chosen and will play: "${title}"${artist ? ` by ${artist}` : ''} [id: ${exactId}]. `
+        + `This is a music request, so "kind" is "track" and "id" is ${exactId}. Write the acknowledgement${autoVoiceAllowed() ? ' and the intro' : ''} for this track only: never another song, and never say it is missing.`
+        + (cur ? ` Currently playing: "${cur.title}" by ${cur.artist}.` : '')
+        + ` ${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}".`,
+      schema: requestSchema(),
+      temperature: 0.6,
+      kind: 'djAgentRequestSpeech',
+    });
+    return {
+      ack: typeof speech?.ack === 'string' ? speech.ack : '',
+      intro: typeof speech?.intro === 'string' ? speech.intro : '',
+    };
+  } catch (err) {
+    queue.log('error', `exact request speech failed: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
 async function runRequestViaAgent(queue: any, { requester, text }: { requester: string; text: string }) {
   return withTrace({ kind: 'request', requester }, async () => {
     const requestSpeech = session.captureAutomaticHostSpeech(session.onAirPersona());
@@ -1886,6 +1927,26 @@ async function runRequestViaAgent(queue: any, { requester, text }: { requester: 
     // lands a corrective re-pick — same let-after-destructure shape
     // pickViaSelectionRoute uses for the identical reason.
     let object = run.object;
+    // An exact recording the listener asked to play ends the tool loop
+    // before `done` (#2528). The id is that recording, and one speech call
+    // writes the ack and intro for it. The model's own answer still stands
+    // when it gave one: a chat reply takes the chat escape below, and lines it
+    // already wrote for this track are kept. A recording that cannot air gets
+    // no speech call and falls through to the cooldown / dedup refusal below,
+    // never to a substitute: requestRefusalFor is the one check both read.
+    const exact = exactRequestIn(toolCalls);
+    const exactRow = exact && object?.kind !== 'chat' ? extras.seen.get(exact.id) : null;
+    if (exact && exactRow) {
+      const title = typeof exactRow.title === 'string' ? exactRow.title : exact.id;
+      const artist = typeof exactRow.artist === 'string' ? exactRow.artist : '';
+      const refusal = requestRefusalFor(queue, exact.id);
+      const ownLines = object?.id === exact.id && typeof object?.ack === 'string' && object.ack.trim();
+      if (!ownLines) {
+        const speech = refusal ? null : await exactRequestSpeech({ exactId: exact.id, title, artist, requester, text, persona: requestSpeech.persona, queue });
+        object = { kind: 'track', id: exact.id, ack: speech?.ack ?? '', intro: speech?.intro ?? '' };
+      }
+      queue.log('request', `exact recording ${title}${artist ? ` — ${artist}` : ''}${refusal ? ` (${refusal})` : ''}`);
+    }
 
     // Chat escape (C1): an explicit kind:"chat" WITH a null id means this
     // wasn't a music request — answer in persona, queue nothing, skip the
@@ -2098,8 +2159,7 @@ async function runRequestViaAgent(queue: any, { requester, text }: { requester: 
     // the caller nothing was queued: it returns a track (the one it declined,
     // so the ack and the operator log can name it), and without the flag the
     // route reported a queue position for a play that will never happen.
-    const cdMin = Number((settings.get() as any)?.requests?.repeatCooldownMin ?? 120);
-    if (cdMin > 0 && queue.recentlyPlayedIds(cdMin / 60).has(song.id)) {
+    if (requestRefusalFor(queue, song.id) === 'cooldown') {
       const cdAck = queue.cooldownAck(song.id, song.title);
       session.appendTurn({ role: 'dj', kind: 'request', text: cdAck, meta: { trackId: song.id, requester, toolCalls } });
       return { ack: cdAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: [claimGuard, spacingGuard].filter(Boolean).join('+') || null, refused: 'cooldown' };
