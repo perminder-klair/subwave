@@ -93,7 +93,7 @@ const replacementLocks = new Map<string, Promise<void>>();
 // resolver and its cancellation must see the same entry until it settles, and
 // a queued receipt owns its listener's slot until the item leaves. A web
 // request keeps develop's rule: entry and IP hold are both dropped at the TTL.
-function heldPastTtl(id: string, entry: any, queuedRequests: Set<unknown>): boolean {
+function heldPastTtl(id: string, entry: { source?: string; status?: string }, queuedRequests: Set<unknown>): boolean {
   return entry.source === 'alexa' && (entry.status === 'pending' || queuedRequests.has(id));
 }
 

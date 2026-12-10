@@ -822,5 +822,5 @@ test('Alexa stream mount validation accepts every exposed format', () => {
 test('Alexa never offers the FLAC mount, and a stored FLAC choice falls back to MP3', () => {
   assert.equal(alexaPatchSchema.safeParse({ streamMount: '/stream.flac' }).success, false);
   assert.equal(effectiveAlexaStreamMount('/stream.flac', { opusEnabled: true, aacEnabled: true }), '/stream.mp3');
-  assert.ok(!alexaStreamOptions({ opusEnabled: true, aacEnabled: true }).some(option => option.mount === '/stream.flac'));
+  assert.ok(!alexaStreamOptions({ opusEnabled: true, aacEnabled: true }).some(option => (option.mount as string) === '/stream.flac'));
 });
