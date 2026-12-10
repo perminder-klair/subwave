@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
+import type { ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -27,6 +27,8 @@ export const dashKeys = {
   // and the preview it invalidates alongside is stale the moment one lands.
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
   steer: () => ['dash', 'steer'] as const,
+  // The admin seam read (GET /dj/seam). A transition ask invalidates it.
+  seam: () => ['dash', 'seam'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,
   // for the auto-return clock (DashPanel).
@@ -57,6 +59,17 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
     degradedJson(adminJson<{ messages?: SessionTurn[] }>(fetcher, '/session', undefined, signal)),
   ]);
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
+}
+
+/** The seam read, or null on a station from before it (404), which then
+ *  shows no seam card. */
+export async function fetchSeam(fetcher: AdminFetch, signal: AbortSignal): Promise<SeamRead | null> {
+  try {
+    return await adminJson<SeamRead>(fetcher, '/dj/seam', undefined, signal);
+  } catch (error) {
+    if (error instanceof AdminResponseError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 /**
