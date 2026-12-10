@@ -2601,7 +2601,9 @@ class Queue {
         }
         const uri = () => {
           const liveMax = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;
-          // The annotation and queue clock must resolve the same live cap.
+          // The annotation and queue clock must resolve the same live cap. The
+          // grid policy reads it here; the annotation below calls capCueOutSec
+          // itself, as cap-cue-out.test pins for every capped writer.
           const durationCap = capCueOutSec(itemDurSec, liveMax);
           const earlyEnds = positiveCues([item.stemBlend?.outCueSec, trim.cueOutSec, boundaryCueSec,
             liveMax && itemDurSec > liveMax ? liveMax : null]);
@@ -2665,7 +2667,7 @@ class Queue {
             gridTransition,
             // The cap's cue only when this track actually runs past it — a stamp
             // past a short track's end defeats the crossfade (track-floor.ts).
-            maxDurationSec: durationCap,
+            maxDurationSec: capCueOutSec(itemDurSec, liveMax),
             cueOutSec: earlyEnds.length ? Math.min(...earlyEnds) : null,
             cueInSec: item.cueInSec ?? null,
             resolveProbeId: item.resolveProbeId,
