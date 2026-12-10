@@ -160,6 +160,11 @@ export interface NowPlayingResponse {
 }
 
 export interface QueueEntry {
+  /** The row's own id (S2), which a queue edit addresses: a track id is not
+   *  unique in the queue. Absent on an older controller. */
+  qid?: string;
+  /** Who chose it: 'ai', 'request', 'operator'. */
+  source?: string;
   title?: string;
   artist?: string;
   album?: string;
