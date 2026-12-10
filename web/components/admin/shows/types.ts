@@ -95,6 +95,9 @@ export interface Show {
   /** A clean show: tracks tagged explicit stay off air. Only a positive tag
    *  counts, so an untagged track still plays. */
   excludeExplicit: boolean;
+  /** Listener requests closed while this show is on air. Operator pushes still
+   *  play. Decided by the controller's util/requests-open.ts. */
+  closeRequests: boolean;
   /** Album kinds (Library → Era) never played on this show, e.g. 'dj-mix'. */
   excludedAlbumKinds: string[];
   /** The show airs as a produced episode: intro, feature segment, sign-off. */

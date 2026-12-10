@@ -15,9 +15,14 @@ process.env.NAVIDROME_USER = 'traffic-fixture';
 process.env.NAVIDROME_PASS = 'traffic-fixture-secret';
 let requests = 0;
 let mode: 'ok' | 'lost-first' | 'http-error' | 'audio' = 'ok';
-const server = createServer((_req, res) => {
+const server = createServer((req, res) => {
   requests++;
   if (mode === 'lost-first' && requests === 1) return res.socket?.destroy();
+  if (mode === 'audio' && /getCoverArt/.test(req.url || '')) {
+    // JPEG bytes (a cover must look like a picture), untyped so no placeholder fingerprint is fetched.
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    return res.end(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(8188, 1)]));
+  }
   if (mode === 'audio') {
     res.writeHead(200, { 'content-type': 'audio/mpeg' });
     return res.end(Buffer.alloc(8192, 1));

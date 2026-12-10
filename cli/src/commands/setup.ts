@@ -191,6 +191,8 @@ async function collectNavidrome(): Promise<NavidromeCreds> {
     header('Navidrome (Subsonic API)');
     muted('tip: a dedicated Navidrome user that can only access the libraries you');
     muted('want on air keeps audiobooks and seasonal collections off the stream');
+    muted('on Jellyfin, Plex or a source plugin instead? choose it in the web wizard');
+    muted('(/onboarding) or Admin → Music source after this step');
     url = exitIfCancelled(await p.text({
       message: 'Navidrome URL',
       initialValue: url,
@@ -281,7 +283,7 @@ async function detectOllamaUrl(): Promise<string | null> {
 const DJ_BRAIN_BASE_URL = 'https://my.getsubwave.com/v1';
 type LlmOption = { value: LlmProvider | 'later' | 'dj-brain'; label: string; hint: string };
 const DJ_BRAIN_OPTION: LlmOption = {
-  value: 'dj-brain', label: 'SUB/WAVE DJ Brain — hosted', hint: 'no model to run — one key from my.getsubwave.com/brain, from £5/mo',
+  value: 'dj-brain', label: 'SUB/WAVE DJ Brain — hosted', hint: 'no model to run — one key from my.getsubwave.com/brain, from $6/mo',
 };
 // The catalogue by group (on your network, then vendors, then gateways), with
 // DJ Brain offered right after the Ollama default.

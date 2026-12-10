@@ -28,7 +28,7 @@ AUTH = base64.b64encode(b"test:test").decode()
 
 ROW = ".lib-row"
 TITLE = ".lib-title"
-EDIT_BTN = '[title="Edit moods manually"]'
+EDIT_BTN = '[title="Edit infos manually"]'
 BLOCK_BTN = '[title="Never play this on air"]'
 BLOCKED_BADGE = ".lib-btag"
 FLASHED_ROW = ".lib-row.flash"
@@ -287,7 +287,7 @@ def signed_out_does_not_retry_storm(page):
 
 @check
 def row_mutations_patch_all_cache_shapes(_page):
-    """Block and tag writes patch bare, paged, and infinite Track caches."""
+    """Block and tag writes patch the album-paged recent, paged, and infinite Track caches."""
     web_root = pathlib.Path(__file__).resolve().parents[1]
     program = textwrap.dedent("""
         import { QueryClient } from '@tanstack/react-query';
@@ -309,7 +309,9 @@ def row_mutations_patch_all_cache_shapes(_page):
           libraryKeys.browse(filters),
           libraryKeys.search('shape', 'metadata'),
         ];
-        client.setQueryData(keys[0], [track]);
+        client.setQueryData(keys[0], {
+          pages: [{ rows: [track], albums: [], nextOffset: null }], pageParams: [0],
+        });
         client.setQueryData(keys[1], { rows: [track], total: 1 });
         client.setQueryData(keys[2], {
           pages: [{ rows: [track], nextCursor: null }], pageParams: [null],

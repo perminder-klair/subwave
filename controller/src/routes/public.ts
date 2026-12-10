@@ -6,7 +6,9 @@ import { stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as subsonic from '../music/subsonic.js';
-import { recordHttpAttempt } from '../music/subsonic-log.js';
+import { fetchCover } from '../music/cover-art.js';
+import { cachedCoverUsable, coverCacheable, coverCacheControl, COVER_MISSING_HEADER } from '../music/cover-policy.js';
+import { QueueTimeoutError } from '../util/fifo-limiter.js';
 import * as library from '../music/library.js';
 import * as blocklist from '../music/blocklist.js';
 import * as settings from '../settings.js';
@@ -22,6 +24,7 @@ import { advertisedMounts } from '../setup/hosted.js';
 import { clockDisplay, getStationTimezone, zonedParts } from '../time.js';
 import { composeBoothFeed } from '../broadcast/booth-carry.js';
 import { publicQueueState, publicSessionTurn } from '../util/public-feed.js';
+import { publicRequestsState, requestsClosureNow } from '../util/requests-open.js';
 import { listThemesAnnotated, DEFAULT_THEME_ID } from '../themes.js';
 import { listCommunitySkills } from '../skills/loader.js';
 import { listCommunityPersonas } from '../personas/community.js';
@@ -30,7 +33,6 @@ import { resolveEraYear } from '../music/show-filter.js';
 import { resolveSilenceTrim } from '../music/silence-trim.js';
 import { playableDurationSec } from '../broadcast/drain-policy.js';
 import { lifetimeTokenCount } from '../llm/log.js';
-import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { requireAdminUi } from '../middleware/auth.js';
 import { forwardedByProxy, listenerAuthDecision, stationAuthDecision } from '../util/listener-auth.js';
 import { publicGuestIds, publicPersonaShape, soulsArePublic } from '../util/public-persona.js';
@@ -104,8 +106,48 @@ export function publicOrigin(req: express.Request): string {
 
 // Proxy Subsonic cover art so browsers get MediaSession artwork without the
 // Subsonic credentials. Cached at the edge and in a small in-process LRU.
+// Every request to the music server waits its turn in one FIFO limiter (4 in
+// flight, music/cover-limiter.ts): a burst of concurrent getCoverArt makes
+// Navidrome answer some ids that have art with its no-art placeholder. A
+// request still queued after the deadline gets 503, never cached, rather than
+// hanging. An answer that says "no art" (the server's placeholder, an error
+// document for an id it does not know, or a body that is not a picture: Navidrome
+// answers an empty one while it re-reads a file) is asked once more before it is
+// believed (music/cover-art.ts, music/cover-policy.ts), and is then served as
+// sent but cached for 30 seconds in the browser and the LRU, never for a day:
+// a wrong "no art" heals by itself. One answered during or just after a
+// library scan is served `no-store` and not kept at all. Every miss carries
+// `X-Cover-Missing: 1`, so a player (web lib/coverRetry.ts, the app) knows to
+// ask again; the query string is ignored, so `?r=n` makes a fresh URL for an
+// <img>. Real art keeps a day, immutable. Concurrent asks for one id share one
+// fetch (every listener's player asks for the new cover at a track change).
 const COVER_CACHE_MAX = 20;
-const coverCache = new Map<string, { buf: Buffer; contentType: string }>();
+const COVER_SIZE = 512;
+type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; doubtful: boolean; at: number };
+const coverCache = new Map<string, CoverEntry>();
+const coverInflight = new Map<string, Promise<CoverEntry>>();
+
+function fetchCoverEntry(id: string): Promise<CoverEntry> {
+  let p = coverInflight.get(id);
+  if (!p) {
+    p = fetchCover(id, COVER_SIZE)
+      .then((got) => {
+        const entry: CoverEntry = {
+          buf: got.buf, contentType: got.contentType, missing: got.missing, doubtful: got.doubtful, at: Date.now(),
+        };
+        if (coverCacheable(entry)) {
+          coverCache.set(id, entry);
+          if (coverCache.size > COVER_CACHE_MAX) {
+            coverCache.delete(coverCache.keys().next().value!);
+          }
+        }
+        return entry;
+      })
+      .finally(() => { coverInflight.delete(id); });
+    coverInflight.set(id, p);
+  }
+  return p;
+}
 
 router.get('/cover/:id', async (req, res) => {
   const { id } = req.params;
@@ -113,35 +155,32 @@ router.get('/cover/:id', async (req, res) => {
   // surface.
   if (!/^[\w-]{1,64}$/.test(id)) return res.status(400).end();
 
-  const sendCover = (entry: { buf: Buffer; contentType: string }) => {
+  const sendCover = (entry: CoverEntry) => {
     res.setHeader('Content-Type', entry.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    res.setHeader('Cache-Control', coverCacheControl(entry.missing, entry.doubtful));
+    if (entry.missing) res.setHeader(COVER_MISSING_HEADER, '1');
     res.send(entry.buf);
   };
 
   const hit = coverCache.get(id);
   if (hit) {
-    // Map order is insertion order, so delete+set keeps the oldest first.
     coverCache.delete(id);
-    coverCache.set(id, hit);
-    return sendCover(hit);
+    if (cachedCoverUsable(hit, Date.now())) {
+      // Map order is insertion order, so delete+set keeps the oldest first.
+      coverCache.set(id, hit);
+      return sendCover(hit);
+    }
   }
 
   try {
-    const url = subsonic.getCoverArtUrl(id, 512);
-    recordHttpAttempt('getCoverArt', 'cover');
-    const r = await fetchWithTimeout(url, { timeoutMs: 5000 });
-    if (!r.ok) return res.status(502).end();
-    const entry = {
-      buf: Buffer.from(await r.arrayBuffer()),
-      contentType: r.headers.get('content-type') || 'image/jpeg',
-    };
-    coverCache.set(id, entry);
-    if (coverCache.size > COVER_CACHE_MAX) {
-      coverCache.delete(coverCache.keys().next().value!);
+    sendCover(await fetchCoverEntry(id));
+  } catch (err) {
+    if (res.headersSent) return;
+    if (err instanceof QueueTimeoutError) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '2');
+      return res.status(503).end();
     }
-    sendCover(entry);
-  } catch {
     res.status(502).end();
   }
 });
@@ -502,6 +541,11 @@ router.get('/state', (req, res) => {
     },
     // Whether a skin offers the Lyrics panel; GET /lyrics/current refuses when off.
     lyrics: { enabled: s?.lyrics?.enabled === true },
+    // Whether listener requests are open now, so a player can say so before a
+    // listener types one: the decision POST /request refuses on
+    // (util/requests-open.ts), as an allowlist of open, reason and the line to
+    // show. Absent on an older controller, which players read as open.
+    requests: publicRequestsState(requestsClosureNow(activeShow)),
     // For rendering timestamps in station-local time (#418).
     timezone: getStationTimezone(),
     locale: s.locale,

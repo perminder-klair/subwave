@@ -23,7 +23,7 @@ import {
 } from '../util/request-guard.js';
 import {
   checkRateLimit, checkGlobalRateLimit, commitRateLimit, commitGlobalRateLimit, clientIp,
-  REQUESTS_DISABLED, reserveRequestBudget,
+  reserveRequestBudget,
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
@@ -35,6 +35,7 @@ import { heldBackFromShow } from '../music/explicit-policy.js';
 import * as requestLedger from '../broadcast/request-ledger.js';
 import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import type { RequestDedication, RequestReminder, RequestReminderConsent } from '../broadcast/request-ledger.js';
+import { requestsClosureNow } from '../util/requests-open.js';
 
 export const router = express.Router();
 
@@ -509,7 +510,7 @@ async function resolveRequest(entry) {
       // otherwise re-resolve the speaker off the wall clock.
       introPersona: generatedIntro.introPersona,
       introHostSpeech: generatedIntro.introHostSpeech,
-      onStandInDropped: () => { introDropped = true; },
+      onIntroDropped: () => { introDropped = true; },
     });
     if (entry.status === 'cancelled') return;
     entry.pick = pick;
@@ -807,7 +808,7 @@ async function resolveRequest(entry) {
     introKind: 'dj-speak',
     introPersona: generatedIntro.introPersona,
     introHostSpeech: generatedIntro.introHostSpeech,
-    onStandInDropped: () => { introDropped = true; },
+    onIntroDropped: () => { introDropped = true; },
   });
   if (entry.status === 'cancelled') return;
   entry.pick = pick;
@@ -894,7 +895,10 @@ async function admitListenerRequest(input: ListenerRequestInput, replacementId?:
     dedication = dedicationParsed.data;
   }
   const cfg = (settings.get() as any)?.requests || {};
-  if (REQUESTS_DISABLED || cfg.enabled === false) return { accepted: false, statusCode: 503, message: 'Requests are temporarily closed.' };
+  // The same closure POST /request answers with: the env switch, the station
+  // switch, or a show on air that closes requests (util/requests-open.ts).
+  const closure = requestsClosureNow();
+  if (!closure.open) return { accepted: false, statusCode: 503, message: closure.message };
   await listeners.refresh();
   if (!listeners.djCallsAllowed()) {
     return { accepted: false, statusCode: 503, message: "The DJ's on autopilot — requests reopen when someone's tuned in." };
@@ -1228,8 +1232,12 @@ function alexaAdmissionClosed(): ListenerRequestSubmission | null {
 // carries an unprefixed message plus the success/message keys the native app reads.
 router.post('/request', validatePublicBody(listenerRequestSchema), async (req, res) => {
   const cfg = (settings.get() as any)?.requests || {};
-  if (REQUESTS_DISABLED || cfg.enabled === false) {
-    return res.status(503).json({ success: false, message: 'Requests are temporarily closed.' });
+  // Station switched off, or the show on air closes them: one decision, also
+  // published on GET /state so players say so before anyone types
+  // (util/requests-open.ts). Operator pushes never come through here.
+  const closure = requestsClosureNow();
+  if (!closure.open) {
+    return res.status(503).json({ success: false, message: closure.message });
   }
 
   // Zero-listener pause.

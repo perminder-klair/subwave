@@ -50,7 +50,7 @@ function clockLine(): string | undefined {
 
 function periodLine(): string | undefined {
   return buildContextLines(CTX, { contextFields: ['clock', 'time'] })
-    .find((l: string) => l.startsWith('Period:'));
+    .find((l: string) => l.startsWith('Time of day:'));
 }
 
 // Picker output is now selection-only. Clock wording belongs exclusively to
@@ -111,7 +111,7 @@ try {
   assert.equal(off, 'Vibe: after dark · weekend · late night',
     'clock off: tags kept, numerals gone, line relabelled');
   assert.ok(!/9:14|21:14/.test(String(off)), 'clock off: no time leaks in any form');
-  assert.equal(periodLine(), 'Period: evening (wind down)',
+  assert.equal(periodLine(), 'Time of day: late at night (wind down)',
     'clock off: daypart colour is untouched — it was never a clock reading');
 
   // The hourly check stands down at every minute.

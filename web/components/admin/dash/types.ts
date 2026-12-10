@@ -1,6 +1,7 @@
 import { clientLabel, type ListenerConnection } from '../../../lib/clientLabel';
 import type { FileFormat } from '../../../lib/fileFormat';
 import type { SessionTurn } from '../../../lib/types';
+import type { StationModePublic } from '../../../lib/schemas.generated';
 import type {
   NowPlayingTrack,
   StationContext,
@@ -53,7 +54,13 @@ export interface QueueState {
   nextTransition?: string | null;
   autoPick?: boolean;
   autoLink?: boolean;
+  /** The station mode, without its change record (GET /dj/mode has that);
+   *  absent on an older controller. */
+  mode?: StationModePublic;
   pickerBusy?: boolean;
+  /** The revision of the upcoming order (S2): every queue edit sends the one
+   *  it read. Absent on an older controller, which takes no edits. */
+  queueRev?: string;
 }
 
 export interface DashStatus {

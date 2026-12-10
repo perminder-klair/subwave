@@ -6,6 +6,7 @@ import { requireDb } from './handle.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { canonicalId } from '../id-canonical.js';
+import { matchByMetadata as matchByMetadata_, type TrackIdentityRow } from '../source-switch.js';
 import { SEARCH_KEY_DDL } from './search-keys.js';
 import { yearSourceKept } from '../original-year-policy.js';
 
@@ -43,6 +44,8 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   // lastfm_track_tags_at describes lastfm_tags, so the two move together: a
   // stamp carried onto a new row's own artist-only list would falsely mark it done.
   { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'enriched_at'] },
+  // The Discogs answer is one record: list, source and stamp move together.
+  { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at', 'discogs_via', 'discogs_due'] },
   // untaggable_key (#2283) is the tagger's answer for an untagged row, so it
   // moves with the tags: a rotated id keeps its metadata and is not re-asked.
   // tagged_measured (#2281) is the stamp on the tags themselves.
@@ -187,7 +190,14 @@ export interface AdoptionResult {
   map: Map<string, string>;
 }
 
-export function adoptRotatedIds(liveIds: ReadonlySet<string>): AdoptionResult {
+// `matchByMetadata` is set only for the first complete walk after a music-source
+// switch (#692, music/source-switch.ts): orphans the canonical-id rule cannot
+// place are then matched to live rows by artist/title/album/duration. Off, the
+// adoption is exactly the Navidrome id-rotation path it always was.
+export function adoptRotatedIds(
+  liveIds: ReadonlySet<string>,
+  { matchByMetadata = false }: { matchByMetadata?: boolean } = {},
+): AdoptionResult {
   const d = requireDb();
   const all = (d.prepare('SELECT id FROM tracks').all() as Array<{ id: string }>).map((r) => r.id);
   const pairs: Array<[string, string]> = [];
@@ -200,6 +210,14 @@ export function adoptRotatedIds(liveIds: ReadonlySet<string>): AdoptionResult {
     if (neu === old || !liveIds.has(neu) || claimed.has(neu)) continue;
     claimed.add(neu);
     pairs.push([old, neu]);
+  }
+  if (matchByMetadata) {
+    const paired = new Set(pairs.map(([old]) => old));
+    const rows = d.prepare('SELECT id, title, artist, album, duration_sec FROM tracks').all() as TrackIdentityRow[];
+    const orphans = rows.filter((r) => !liveIds.has(r.id) && !paired.has(r.id));
+    // Only rows the walk just confirmed can receive data.
+    const live = rows.filter((r) => liveIds.has(r.id));
+    pairs.push(...matchByMetadata_(orphans, live, claimed));
   }
   if (pairs.length === 0) return { adopted: 0, map: new Map() };
 

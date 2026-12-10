@@ -19,6 +19,10 @@ import {
   CROSSFADE_DURATION_BOUNDS,
   DUCK_DEPTH_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
+  AUTO_RETURN_MINUTES_BOUNDS,
+  AUTO_RETURN_MINUTES_DEFAULT,
+  MIC_MAX_SECONDS_BOUNDS,
+  MIC_MAX_SECONDS_DEFAULT,
   JINGLE_RATIO_BOUNDS,
   LOUDNESS_MAX_BOOST_DB_BOUNDS,
   LOUDNESS_TARGET_LUFS_BOUNDS,
@@ -316,6 +320,14 @@ export const DEFAULTS = {
   // owns the complete sign-off/greeting pair, while between-tracks placement
   // holds that pair for the first eligible seam at the boundary.
   handover: { offsetMinutes: 5 },
+  // Auto-return (S19): minutes a station in Manual may sit with no DJ track
+  // queued before it goes back to Auto (broadcast/auto-return-policy.ts). Only
+  // a mode outside Auto runs the clock, so a station that never leaves Auto
+  // behaves exactly as before whatever this holds.
+  autoReturn: { minutes: AUTO_RETURN_MINUTES_DEFAULT },
+  // Live mic (S20, routes/mic.ts): off until the operator turns it on,
+  // which builds the mixer's harbor input at its next restart.
+  mic: { enabled: false, maxSeconds: MIC_MAX_SECONDS_DEFAULT },
   // One persona is active at a time; a scheduled show can override who is on air.
   personas: SEED_PERSONAS,
   activePersonaId: SEED_PERSONAS[0].id,
@@ -693,6 +705,12 @@ export const DEFAULTS = {
       // it costs one call per track plus a re-embed of whatever changes, about 50
       // minutes on a 10k library. Needs an api_key and lastfmTags not forced off.
       lastfmTrackTags: false,
+      // Discogs genres and styles, asked once per album (music/discogs-tags.ts)
+      // and read beside the Last.fm tags (crowd-tags-policy.ts). Off by default:
+      // it needs a Discogs token, and a library pass costs one or two requests
+      // per album at Discogs' 60 a minute. No vector is rebuilt: the embed
+      // text leaves Discogs tags out (embeddings.formatTrackText).
+      discogsTags: false,
       lyrics: true,       // fetch + include lyric excerpt in embed text
       // Resolve original release years for compilation tracks via MusicBrainz
       // (#842) — a compilation's `year` tag is the compilation's release date, so
@@ -942,6 +960,8 @@ export const BOUNDS = {
   duckingVoice: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   duckingIntro: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   handoverOffsetMinutes: { ...HANDOVER_OFFSET_BOUNDS, type: 'int' },
+  autoReturnMinutes: { ...AUTO_RETURN_MINUTES_BOUNDS, type: 'int' },
+  micMaxSeconds: { ...MIC_MAX_SECONDS_BOUNDS, type: 'int' },
   bedsThresholdSec: { ...BEDS_THRESHOLD_SEC_BOUNDS, type: 'float' },
   bedsCrossSec: { ...BEDS_CROSS_SEC_BOUNDS, type: 'float' },
   bedsTailSec: { ...BEDS_TAIL_SEC_BOUNDS, type: 'float' },

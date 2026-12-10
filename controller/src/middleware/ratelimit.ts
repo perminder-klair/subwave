@@ -59,9 +59,12 @@ export function unverifiedCfIp(req): string {
 // The identity EVERY per-IP gate keys on (request cooldown/caps, requireAdmin
 // lockout, station-password throttle, like dedup), so the order is a security
 // decision: cf-connecting-ip ONLY behind TRUST_CF_CONNECTING_IP, then left-most
-// x-forwarded-for, then the socket peer. The header is gated because Caddy
-// passes it through unfiltered while it discards a forged XFF from a non-
-// Cloudflare peer; trusting it unconditionally is a one-header bypass. With
+// x-forwarded-for, then the socket peer. The header is gated because an edge
+// may pass it through unfiltered while it discards a forged XFF from a non-
+// Cloudflare peer (the bundled Caddy drops it from untrusted peers since #2462,
+// an operator's own proxy may not); trusting it unconditionally is a one-header
+// bypass. `subwave tunnel` needs neither: Caddy's tunnel listener writes the
+// Cloudflare-set address over XFF itself (docker/Caddyfile). With
 // Cloudflare in front the reverse holds — it APPENDS to XFF, so xff[0] is
 // attacker-controlled. Either way this only holds if the origin is reachable
 // solely through that edge.

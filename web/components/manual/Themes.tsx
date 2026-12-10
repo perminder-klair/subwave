@@ -32,7 +32,7 @@ const SKINS = [
   },
   {
     name: 'Drift',
-    blurb: 'Ninety percent weather, ten percent type — the cover art blooms out to fill the room.',
+    blurb: 'Ninety percent weather, ten percent type — the cover art blooms out to fill the room. Press F to unfocus: the page gives way to a kaleidoscope of the cover\u2019s colours that moves with the music.',
   },
   {
     name: 'Subamp',

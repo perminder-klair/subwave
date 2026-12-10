@@ -166,6 +166,11 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Per-container stats for the admin Stats panel, via the socket-proxy —
       # the controller never touches the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -185,6 +190,53 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Speaks the Subsonic API the controller already uses and answers it from
+  # music-source plugins: Jellyfin, Plex, Navidrome, the demo library, and any
+  # plugin dropped into state/router/plugins/. Idle until Admin → Music source
+  # selects it — a Navidrome station never routes through it.
+  # Internal only: the controller, Liquidsoap and the analyzer reach it on the
+  # compose network as http://router:4534. It mounts ONLY state/router (its
+  # config, plugins and plugin data): plugins are code, and must not see the
+  # station's other secrets.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: \${ROUTER_MEM_LIMIT:-512m}
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      # Optional per-field overrides for the built-in sources. Env always wins
+      # over the admin form and locks the field there; blank = the form decides.
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      # A Jellyfin or Plex running on the Docker host itself.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 10s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -233,7 +285,6 @@ services:
       - NODE_ENV=production
       - SUBWAVE_HOMEPAGE=\${SUBWAVE_HOMEPAGE:-player}
       - SUBWAVE_DISCOVERY_BENCH=\${SUBWAVE_DISCOVERY_BENCH:-}
-      - SUBWAVE_DJ_BRAIN_ENABLED=\${SUBWAVE_DJ_BRAIN_ENABLED:-false}
       # RUNTIME source of truth for absolute URLs (canonicals, og:url,
       # robots.txt, sitemap.xml) — the generic image serves any domain.
       - SITE_URL=\${SITE_URL:-}
@@ -550,6 +601,11 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Admin Stats panel via the socket-proxy — the controller never touches
       # the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -570,6 +626,53 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Speaks the Subsonic API the controller already uses and answers it from
+  # music-source plugins: Jellyfin, Plex, Navidrome, the demo library, and any
+  # plugin dropped into state/router/plugins/. Idle until Admin → Music source
+  # selects it — a Navidrome station never routes through it.
+  # Internal only: the controller, Liquidsoap and the analyzer reach it on the
+  # compose network as http://router:4534. It mounts ONLY state/router (its
+  # config, plugins and plugin data): plugins are code, and must not see the
+  # station's other secrets.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: \${ROUTER_MEM_LIMIT:-512m}
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      # Optional per-field overrides for the built-in sources. Env always wins
+      # over the admin form and locks the field there; blank = the form decides.
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      # A Jellyfin or Plex running on the Docker host itself.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 10s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -616,7 +719,6 @@ services:
       - NODE_ENV=production
       - SUBWAVE_HOMEPAGE=\${SUBWAVE_HOMEPAGE:-player}
       - SUBWAVE_DISCOVERY_BENCH=\${SUBWAVE_DISCOVERY_BENCH:-}
-      - SUBWAVE_DJ_BRAIN_ENABLED=\${SUBWAVE_DJ_BRAIN_ENABLED:-false}
       - SITE_URL=\${SITE_URL:-}
       # Set to 1 to keep the shared product pages (landing, docs, news,
       # catalogs) self-canonical + in this install's sitemap instead of
@@ -888,6 +990,11 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Admin Stats panel via the socket-proxy — the controller never touches
       # the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -917,6 +1024,51 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Idle until Admin → Music source selects it. Dev runs \`tsx watch\`
+  # against bind-mounted source, like the controller. To develop SUB/WAVE with
+  # no music server at all, pick "Demo library" in the onboarding wizard (or
+  # set ROUTER_SOURCE=mock here for a router that serves it before setup).
+  # Bound to loopback only, for poking it with curl; mounts only state/router.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      - ROUTER_LOG_REQUESTS=\${ROUTER_LOG_REQUESTS:-}
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:\${ROUTER_PORT:-4534}:4534"
+    command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+      - ./router/src:/app/src
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -1168,7 +1320,7 @@ export const ENV_EXAMPLE = `# ════════════════�
 # ═══════════════════════════════════════════════════════════════
 #
 # Just three vars are required to boot the stack. Everything else
-# (Navidrome, LLM, TTS engine, DJ persona, …) is collected by the
+# (music source, LLM, TTS engine, DJ persona, …) is collected by the
 # first-run wizard at http://<your-host>/onboarding after the stack is up.
 #
 # The wizard writes those to state/settings.json, which is the
@@ -1200,8 +1352,6 @@ SITE_URL=
 # TZ=Europe/London
 
 # Web
-# SUBWAVE_DJ_BRAIN_ENABLED=false   # true reveals the alpha DJ Brain admin settings
-#                                  # Runtime flag; recreate the web container after changing.
 # SUBWAVE_HOMEPAGE=player          # or 'landing' for the marketing host
 # SUBWAVE_INDEX_ALL=1              # index the shared docs/news/catalog pages on
 #                                  # THIS domain too; default points their
@@ -1280,11 +1430,14 @@ SITE_URL=
 # identity every per-IP limit keys on: the request cooldown and hourly caps,
 # the admin brute-force lockout, the station-password throttle, and like dedup.
 #
-# Leave it unset unless Cloudflare (proxied DNS or a tunnel) is the ONLY way
-# traffic reaches this stack. Unset, the controller uses X-Forwarded-For, which
-# the bundled Caddy only passes through for peers in its trusted_proxies list
-# and otherwise replaces with the real peer — sound on its own. CF-Connecting-IP
-# gets no such filtering, so trusting it when anyone can reach the origin
+# Not needed for \`subwave tunnel\`: Caddy's tunnel listener already hands the
+# controller each listener's address. Unset, the controller uses
+# X-Forwarded-For, which the bundled Caddy only passes through for peers in its
+# trusted_proxies list and otherwise replaces with the real peer — sound on its
+# own. The bundled Caddy also drops CF-Connecting-IP from any other peer, so
+# with it in front this is safe for proxied DNS. Behind any other proxy, leave
+# it unset unless Cloudflare is the ONLY way traffic reaches this stack or the
+# proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
 
@@ -1337,6 +1490,23 @@ SITE_URL=
 # title, would still play. With "Keep Report Real Path on" set, the Doctor samples a few tracks
 # under "real file paths" to show whether they line up.
 # MUSIC_LIBRARY_PATH=
+#
+# Music router (#692) — Jellyfin, Plex or a plugin instead of Navidrome. Pick
+# the source in Admin → Music source (or the onboarding wizard);
+# these only pin a field from env, which then locks it in the form. They reach
+# the \`router\` service, never the controller.
+# JELLYFIN_URL=http://host.docker.internal:8096
+# JELLYFIN_API_KEY=
+# JELLYFIN_USER=
+# PLEX_URL=http://host.docker.internal:32400
+# PLEX_TOKEN=
+# PLEX_SECTION=
+# Where the controller reaches the router. Only for a router you run yourself.
+# MUSIC_ROUTER_URL=http://router:4534
+# The unprivileged uid:gid the router (and its plugins) run as. The controller
+# hands it state/router/config.json and state/router/data; change both together.
+# ROUTER_UID=1000
+# ROUTER_GID=1000
 # TTS_SPEED=0.85
 # Routine fallback refresh uses hourly minute-step cadence, rotated off :00/:02:
 # default 60 (and values >=60) runs hourly at :07, not every N elapsed minutes.
@@ -1394,7 +1564,17 @@ SITE_URL=
 # and compilations. With a Discogs personal access token (Discogs → Settings →
 # Developers, free), Discogs is asked when MusicBrainz has no year: one search
 # per track, sending its artist and title. Admin → Settings → Library → Enrichment.
+# The same token serves "Tags from Discogs" (off by default, same card): one or
+# two searches per album, sending its artist and album title.
 # DISCOGS_TOKEN=
+# Point this at a MusicBrainz mirror's root (\`/ws/2\` is added) and the
+# MusicBrainz lookups go there instead (Discogs, if set, is still asked on a
+# miss). musicbrainz.org is asked at its 1 request a second limit; a mirror is
+# asked as fast as it answers, one request at a time. The mirror needs its
+# search indexes built: without them a search finds nothing, and each track is
+# stamped "not found" and asked again only by
+# \`npm run analyze -- --facets year --where unmeasurable:not-found\`.
+# MUSICBRAINZ_URL=https://musicbrainz.org
 
 # ───────── Lyrics (optional) ─────────
 # The LRCLIB fallback (admin → Settings → Listeners → Lyrics panel, on by
@@ -1403,6 +1583,15 @@ SITE_URL=
 # this at your own instance and no track names leave your network, or switch
 # the fallback off in that panel.
 # LRCLIB_URL=https://lrclib.net
+
+# ───────── LLM prices (optional) ─────────
+# The Stats page estimates LLM cost from models.dev's public price catalogue
+# (a plain download, no key), cached in state/llm-pricing.json. It is fetched
+# only once the station has used a cloud model, at most once a day; local and
+# self-hosted models never fetch it. Point this at a mirror of
+# https://models.dev/api.json, or set it to \`off\` to fetch nothing and use the
+# built-in price table.
+# LLM_PRICING_URL=https://models.dev/api.json
 
 # ───────── Acoustic analysis (CLAP audio-similarity + Demucs vocals) ─────────
 # The analysis pass (npm run analyze / admin "Analyze audio") computes bpm, key,
@@ -1455,6 +1644,12 @@ SITE_URL=
 #                        # server; the first library pass reads every file once.
 #                        # Unset = off. On demand instead:
 #                        #   npm run analyze -- --facets loudness,edges
+# ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
+#                        # re-measures once their edges can place the window
+#                        # (1-100000). Each is a tail-window request (plus a
+#                        # Demucs pass with vocal detection on); the rest go
+#                        # next run, so the first run after an upgrade does
+#                        # not queue the whole backlog at once.
 # ANALYZE_WHOLE_FILE_CONCURRENCY=4  # whole-file facet jobs in flight (1-32).
 #                        # The analyzer runs them in their own lane (one ffmpeg
 #                        # process each, no model), outside ANALYZE_CONCURRENCY's
@@ -1641,4 +1836,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.31.0`; // x-release-please-version
+export const CLI_VERSION = `1.35.0`; // x-release-please-version

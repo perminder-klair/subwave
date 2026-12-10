@@ -60,13 +60,17 @@ test('library = can air + never play, and blocked rows split by what blocks them
   await blocklist.add({ type: 'track', id: 'a' });
   // Album entry by id, and its name fallback for a copy with another album id.
   await blocklist.add({ type: 'album', id: 'al-gone', name: 'Gone', artist: 'Artist' });
-  await blocklist.addRule({ label: 'No polka', field: 'genre', values: ['polka'] });
-  // Blocks nothing in the library.
+  const rule = await blocklist.addRule({ label: 'No polka', field: 'genre', values: ['polka'] });
+  // Blocks nothing in the library: absent from byEntry, not a 0 row.
   await blocklist.add({ type: 'artist', id: 'ar-nobody', name: 'Nobody' });
 
   const o = ov.computeOverview(NOW);
   assert.equal(o.library, 9);
-  assert.deepEqual(o.blocked, { total: 4, track: 1, album: 2, artist: 0, rule: 1 });
+  const { byEntry, ...split } = o.blocked;
+  assert.deepEqual(split, { total: 4, track: 1, album: 2, artist: 0, rule: 1 });
+  // The Blocked tab's per-line figure: one count per entry and rule, adding up to the total.
+  assert.deepEqual(byEntry, { 'track:a': 1, 'album:al-gone': 2, [`rule:${rule.id}`]: 1 });
+  assert.equal(Object.values(byEntry).reduce((a, b) => a + b, 0), o.blocked.total);
   assert.equal(o.canAir, 5);
   assert.equal(o.library, o.canAir + o.blocked.total);
 });
@@ -140,8 +144,10 @@ test('the needs-you sum adds analysis failures, settled unmeasurable facets (not
   // A settled "no source knows the year" is no file problem; a lookup that errored is counted on its own.
   ins.run('y', 'year', 'unmeasurable', db.FACET_VERSIONS.year);
   ins.run('x', 'year', 'failed', db.FACET_VERSIONS.year);
-  // A tail read before its edges existed: stored one version below, due again.
+  // A tail read before its edges existed: stored one version below, due again,
+  // and the edges now measured, so the next run's tail retake takes it.
   ins.run('z', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
+  ins.run('z', 'edges', 'ok', db.FACET_VERSIONS.edges);
   const a = ov.computeOverview(NOW).attention;
   assert.equal(a.analysisFailed, 1);
   assert.equal(a.unmeasurable, 1, 'one track, however many facets; a year not found is the Era tab\'s');
@@ -158,7 +164,8 @@ test('the needs-you sum adds analysis failures, settled unmeasurable facets (not
   const lines = ov.exportAttentionCsv(d()).trimEnd().split('\r\n');
   assert.equal(lines[0].split(',')[0], 'issue');
   const body = lines.slice(1);
-  assert.equal(body.length, a.unmeasurable + a.remeasure + a.yearFailed + a.analysisFailed + a.damaged);
+  assert.equal(a.remeasureManual, 0);
+  assert.equal(body.length, a.unmeasurable + a.remeasure + a.remeasureManual + a.yearFailed + a.analysisFailed + a.damaged);
   assert.deepEqual(body.map(l => l.split(',')[0]), ['analysis-gave-up', 'damaged-decode', 'damaged-decode', 're-measure', 'unreadable', 'year-lookup-failed']);
   assert.match(body.find(l => l.includes(',wrecked,'))!, /true peak \+87\.7 dBTP, loudness 10\.0 LUFS \(loudness wrong: airs too quiet\)/);
   assert.match(body.find(l => l.includes(',clicks,'))!, /\(loudness OK; may click on air\)/);
@@ -177,8 +184,109 @@ test('only re-measures due is all clear: the tile is not raised for what a run t
   d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES ('z', 'tail', 'unmeasurable', ?, 1, '2026-10-27')`)
     .run(db.FACET_VERSIONS.tail - 1);
   const a = ov.computeOverview(NOW).attention;
-  assert.equal(a.remeasure, 1);
+  assert.equal(a.remeasure + a.remeasureManual, 1);
   assert.equal(a.total, 0);
+});
+
+test('"to re-measure" is what the next run takes by itself; the rest waits for the operator, and neither is summed (#2482)', () => {
+  const lane = config.analyzer as { wholeFile: boolean };
+  const was = lane.wholeFile;
+  for (const id of ['placed', 'bare', 'spent', 'stale']) track(id);
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES (?, ?, ?, ?, ?, '2026-10-27')`);
+  // Due tails: one the stored edges can place, one with no edges at all.
+  ins.run('placed', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, 0);
+  ins.run('placed', 'edges', 'ok', db.FACET_VERSIONS.edges, 0);
+  ins.run('bare', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, 0);
+  // Out of retries: the analysis-gave-up count's, never a re-measure.
+  ins.run('spent', 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1, db.MAX_ANALYSIS_FAILURES);
+  ins.run('spent', 'edges', 'ok', db.FACET_VERSIONS.edges, db.MAX_ANALYSIS_FAILURES);
+  // Another facet's stale row: no run takes it by itself.
+  ins.run('stale', 'vocal', 'unmeasurable', db.FACET_VERSIONS.vocal - 1, 0);
+  try {
+    lane.wholeFile = false;
+    const off = ov.computeOverview(NOW).attention;
+    assert.equal(off.remeasure, 1, 'only the placeable tail: the run\'s retake plans exactly those');
+    assert.equal(off.remeasureManual, 2, 'a tail with no edges while the lane is off, and the stale vocal row');
+    assert.equal(off.total, off.eraAlbums + off.unmeasurable + off.yearFailed + off.analysisFailed + off.damaged);
+    const csv = ov.exportAttentionCsv(d()).trimEnd().split('\r\n').slice(1);
+    const issue = (id: string) => csv.filter(l => l.includes(`,${id},`)).map(l => l.split(',')[0]);
+    assert.deepEqual(issue('placed'), ['re-measure']);
+    assert.deepEqual(issue('bare'), ['re-measure-by-hand']);
+    assert.deepEqual(issue('stale'), ['re-measure-by-hand']);
+    assert.ok(!issue('spent').some(i => i.startsWith('re-measure')));
+    // With the whole-file lane on, the same run measures the edges first.
+    lane.wholeFile = true;
+    const on = ov.computeOverview(NOW).attention;
+    assert.equal(on.remeasure, 2);
+    assert.equal(on.remeasureManual, 1);
+  } finally {
+    lane.wholeFile = was;
+  }
+});
+
+test('the re-measure count and the tail retake read one rule: the SQL twin selects what the planner plans', async () => {
+  const P = await import('../src/music/acoustics-plan.js');
+  const T = db.FACET_VERSIONS.tail;
+  // [id, tail row (status, version, attempts, reason) or null, edges status or null]
+  const cases: Array<[string, [string, number, number, string | null] | null, string | null]> = [
+    ['ok-v1', ['ok', 1, 0, null], 'ok'], // read off the file's end, now placeable
+    ['unm-below', ['unmeasurable', T - 1, 0, null], 'ok'], // a capped download
+    ['failed-retry', ['failed', T, 1, null], 'ok'], // retries left
+    ['failed-spent', ['failed', T, db.MAX_ANALYSIS_FAILURES, null], 'ok'],
+    ['current', ['ok', T, 0, null], 'ok'],
+    ['no-curve', ['ok', T - 1, 0, 'no-curve'], 'ok'], // waits for a curve-capable analyzer
+    ['e-unmeasurable', ['ok', 1, 0, null], 'unmeasurable'],
+    ['e-none', ['ok', 1, 0, null], null],
+    ['edges-only', null, 'ok'], // no tail yet: the regular pass's
+  ];
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, reason, at) VALUES (?, ?, ?, ?, ?, ?, '2026-10-27')`);
+  for (const [id, tail, edges] of cases) {
+    track(id);
+    if (tail) ins.run(id, 'tail', tail[0], tail[1], tail[2], tail[3]);
+    if (edges) ins.run(id, 'edges', edges, db.FACET_VERSIONS.edges, 0, null);
+  }
+  const ids = cases.map(([id]) => id);
+  const state = db.loadFacetState(P.TAIL_RETAKE_FACETS);
+  for (const curve of [true, false, null]) {
+    const js = P.planAcoustics({
+      ids: P.placeableTailIds(ids, state), facets: ['tail'], where: { kind: 'needs' }, state,
+      capabilities: { clap: null, demucs: null, tailVocal: null, tailLoudnessCurve: curve },
+    }).items.map((i) => i.id).sort();
+    const sql = (d().prepare(`SELECT s.track_id AS id FROM track_facet_status s WHERE ${P.sqlTailRetakeDue('s.', { edgesFirst: false, tailLoudnessCurve: curve })} ORDER BY s.track_id`)
+      .all() as Array<{ id: string }>).map((r) => r.id);
+    assert.deepEqual(js, curve === true ? ['failed-retry', 'no-curve', 'ok-v1', 'unm-below'] : ['failed-retry', 'ok-v1', 'unm-below'], `curve ${curve}`);
+    assert.deepEqual(sql, js, `curve ${curve}`);
+  }
+  // An ok end-of-file tail is a re-measure the retake takes, never the
+  // operator's: with no edges it is in neither count.
+  const a = ov.computeOverview(NOW).attention;
+  assert.equal(a.remeasure, 3, 'ok-v1, unm-below and failed-retry; no-curve waits on an analyzer that has said it can add the curve');
+  assert.equal(a.remeasureManual, 0);
+});
+
+test('a held row is in neither re-measure count, nor the CSV', async () => {
+  const held = await import('../src/music/held-rows.js');
+  for (const id of ['served', 'held']) track(id);
+  d().exec('DELETE FROM track_facet_status');
+  const ins = d().prepare(`INSERT INTO track_facet_status (track_id, facet, status, version, attempts, at) VALUES (?, ?, ?, ?, 0, '2026-10-27')`);
+  for (const id of ['served', 'held']) {
+    ins.run(id, 'tail', 'unmeasurable', db.FACET_VERSIONS.tail - 1);
+    ins.run(id, 'edges', 'ok', db.FACET_VERSIONS.edges);
+    ins.run(id, 'vocal', 'unmeasurable', db.FACET_VERSIONS.vocal - 1);
+  }
+  held.recordHeldRows(['held']);
+  try {
+    const a = ov.computeOverview(NOW).attention;
+    assert.equal(a.remeasure, 1);
+    assert.equal(a.remeasureManual, 1);
+    const csv = ov.exportAttentionCsv(d());
+    assert.ok(!csv.includes(',held,'), csv);
+    assert.equal(csv.trimEnd().split('\r\n').filter((l) => l.startsWith('re-measure')).length, 2);
+  } finally {
+    held.recordHeldRows([]);
+  }
 });
 
 test('a mood or tag rule answers from the row pass: no per-row track lookup', async () => {
@@ -283,4 +391,26 @@ test('albums to review are exactly the Era tab\'s "To review"', () => {
   assert.deepEqual(listed, [era.albumEraKey('A', 'One'), era.albumEraKey('C', 'Three'), era.albumEraKey('E', 'Five')].sort());
   assert.equal(era.countEraToReview(d()), listed.length);
   assert.equal(ov.computeOverview(NOW).attention.eraAlbums, listed.length);
+});
+
+test('a `tag` rule counts a row by its album\'s Discogs styles too, without a wide-row lookup', async () => {
+  track('wave', { lastfm_tags: null, discogs_tags: '["post-punk","rock"]' });
+  track('plain', { lastfm_tags: '["post-punk"]' });
+  track('other');
+  await blocklist.addRule({ label: 'No post-punk', field: 'tag', values: ['post-punk'] });
+  const conn = d();
+  const prepare = conn.prepare.bind(conn);
+  let lookups = 0;
+  conn.prepare = ((sql: string) => {
+    if (/SELECT \* FROM tracks WHERE id = \?/.test(sql)) lookups++;
+    return prepare(sql);
+  }) as typeof conn.prepare;
+  try {
+    const o = ov.computeOverview(NOW);
+    assert.equal(o.blocked.rule, 2, 'the Discogs style and the Last.fm tag both match');
+    assert.equal(o.canAir, 1);
+  } finally {
+    conn.prepare = prepare;
+  }
+  assert.equal(lookups, 0);
 });

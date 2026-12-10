@@ -15,6 +15,9 @@ import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
 import { config } from '../config.js';
 import { countEraToReview, csvField } from './era-review.js';
+import { sqlTailRetakeDue } from './acoustics-plan.js';
+import { tailLoudnessCurveAvailable, tailRetakeSupport, wholeFileAvailable } from './analyzer.js';
+import { servedFilter } from './held-rows.js';
 import { effectiveMinTrackSec, effectiveTrackLengthLimits, resolveActiveShow } from '../settings.js';
 
 const MIN_RECOUNT_MS = 60_000;
@@ -31,9 +34,12 @@ export interface LibraryOverview {
   djReady: number;
   /**
    * Rows the never-play list blocks now, by what blocks them (most specific
-   * first): each row counts once, so the parts add up to `total`.
+   * first). `byEntry` is the same tally per entry and rule, keyed `type:id`
+   * (`rule:id` for a rule): each row counts once, for the entry that blocks it
+   * first, so the parts add up to `total`. An entry absent from it blocks
+   * nothing in the library.
    */
-  blocked: { total: number; track: number; album: number; artist: number; rule: number };
+  blocked: { total: number; track: number; album: number; artist: number; rule: number; byEntry: Record<string, number> };
   /**
    * The length limits the show on air applies when picking (exclude-mode cap,
    * and the floor), and how many of canAir pass them. Null when none applies.
@@ -41,8 +47,16 @@ export interface LibraryOverview {
   lengthLimits: { show: string | null; minSec: number | null; maxSec: number | null; within: number } | null;
   /** Distinct canAir tracks in the play history. */
   aired: { windowDays: number; recent: number; ever: number; never: number; since: string | null };
-  /** What only the operator can settle (`total`), and the re-measures a run takes on its own (`remeasure`, outside `total`). */
-  attention: { eraAlbums: number; unmeasurable: number; remeasure: number; yearFailed: number; analysisFailed: number; damaged: number; total: number };
+  /**
+   * What only the operator can settle (`total`), the re-measures a run takes on
+   * its own (`remeasure`), and the ones no run takes until the operator acts
+   * (`remeasureManual`: a tail with no edges to place it, or another facet's
+   * stale row); both outside `total`, both only rows the source serves now.
+   */
+  attention: {
+    eraAlbums: number; unmeasurable: number; remeasure: number; remeasureManual: number;
+    yearFailed: number; analysisFailed: number; damaged: number; total: number;
+  };
   computedAt: string;
 }
 
@@ -58,6 +72,9 @@ export interface OverviewRow {
   moods: string[] | null;
   audioMoods: string[] | null;
   lastfmTags: string[] | null;
+  // Only on a row Discogs has tagged (the opt-in): read in a second, narrow
+  // pass (discogsTagsById) so the main one keeps its covering index.
+  discogsTags?: string[] | null;
   durationSec: number | null;
   tagged: boolean;
   ready: boolean;
@@ -74,7 +91,7 @@ export function summariseRows(
   library: number; canAir: number; taggedCanAir: number; djReady: number;
   blocked: LibraryOverview['blocked']; within: number; canAirIds: Set<string>;
 } {
-  const blocked = { total: 0, track: 0, album: 0, artist: 0, rule: 0 };
+  const blocked = { total: 0, track: 0, album: 0, artist: 0, rule: 0, byEntry: {} as Record<string, number> };
   const canAirIds = new Set<string>();
   let taggedCanAir = 0;
   let djReady = 0;
@@ -85,6 +102,8 @@ export function summariseRows(
       blocked.total++;
       if (hit.kind === 'rule') blocked.rule++;
       else blocked[hit.type]++;
+      const key = `${hit.kind === 'rule' ? 'rule' : hit.type}:${hit.id}`;
+      blocked.byEntry[key] = (blocked.byEntry[key] ?? 0) + 1;
       continue;
     }
     canAirIds.add(r.id);
@@ -137,8 +156,25 @@ export function overviewRowsSql(): string {
     FROM tracks`;
 }
 
+// The rows Discogs has tagged, through idx_tracks_discogs_tags (a partial
+// index holding just them), so a station with the opt-in off reads nothing.
+function discogsTagsById(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const rows = db.requireDb()
+      .prepare('SELECT id, discogs_tags FROM tracks WHERE discogs_tags IS NOT NULL')
+      .all() as Array<{ id: string; discogs_tags: string }>;
+    for (const r of rows) {
+      const tags = parseList(r.discogs_tags);
+      if (tags?.length) out.set(r.id, tags);
+    }
+  } catch { /* a database without the column: no Discogs tags */ }
+  return out;
+}
+
 function readRows(): OverviewRow[] {
   const raw = db.requireDb().prepare(overviewRowsSql()).all() as Array<Record<string, any>>;
+  const discogs = discogsTagsById();
   return raw.map(r => {
     const genres = parseList(r.genres);
     return {
@@ -158,6 +194,7 @@ function readRows(): OverviewRow[] {
       moods: parseList(r.moods) ?? [],
       audioMoods: parseList(r.audio_moods) ?? [],
       lastfmTags: parseList(r.lastfm_tags) ?? [],
+      ...(discogs.has(r.id) ? { discogsTags: discogs.get(r.id) } : {}),
       durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : null,
       tagged: r.tagged === 1,
       ready: r.ready === 1,
@@ -208,8 +245,42 @@ const currentVersionSql = (p = '') =>
 // of both; only a lookup that errored is counted, on its own.
 const unreadableSql = (p = '') =>
   `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version >= ${currentVersionSql(p)}`;
-const remeasureSql = (p = '') =>
-  `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version < ${currentVersionSql(p)}`;
+// "To re-measure" (`remeasure`) is what the regular runs' tail retake takes,
+// read off the planner's own rule (acoustics-plan sqlTailRetakeDue, #2482): a
+// stored tail due again ('needs': one below the current version, ok or not,
+// or a failed read with retries left) whose edges can place the window; with
+// the whole-file lane on an analyzer that has not said it lacks it, also one
+// whose edges are still due, since the same run measures them first. A
+// `no-curve` tail counts only while the analyzer says it can add the curve.
+// Nothing counts on an analyzer that said it cannot retake
+// (analyzer.tailRetakeSupport false); one not asked yet is counted as the next
+// run will find it able. The runs take at most ANALYZE_TAIL_RETAKE_PER_RUN
+// each, so a large count is several runs' work.
+// `remeasureManual` is the rest of the due rows: an unmeasurable answer below
+// its facet's current version (a capped download, a tail read before its edges
+// existed) that no run takes until the operator acts: a tail with no edges to
+// place it, or another facet's stale row. An ok end-of-file tail with no edges
+// is not listed there: with the whole-file lane off that is every tail, by the
+// lane's choice. A row out of retries is the analysis-gave-up count's.
+// `p` is required: the placeable check is a correlated subquery.
+const remeasureSql = (p: string) => tailRetakeSupport() === false ? '0' : sqlTailRetakeDue(p, {
+  edgesFirst: config.analyzer.wholeFile && wholeFileAvailable() !== false,
+  tailLoudnessCurve: tailLoudnessCurveAvailable(),
+});
+const remeasureManualSql = (p: string) =>
+  `${p}status = 'unmeasurable' AND ${p}facet <> 'year' AND ${p}version < ${currentVersionSql(p)}` +
+  ` AND ${p}attempts < ${Number(db.MAX_ANALYSIS_FAILURES)} AND NOT ${remeasureSql(p)}`;
+// A re-measure is about a row the music source serves now: a held one
+// (held-rows.ts) is out of analysis, so no run takes it, and its file is not
+// there to open.
+function servedRows<T extends Record<string, unknown>>(rows: T[]): T[] {
+  const isServed = servedFilter();
+  return isServed ? rows.filter((r) => isServed(String(r.id))) : rows;
+}
+function servedTrackCount(where: string): number {
+  const ids = db.requireDb().prepare(`SELECT DISTINCT s.track_id AS id FROM track_facet_status s WHERE ${where}`).all() as Array<{ id: string }>;
+  return servedRows(ids).length;
+}
 const yearFailedSql = (p = '') => `${p}status = 'failed' AND ${p}facet = 'year'`;
 
 /**
@@ -218,9 +289,15 @@ const yearFailedSql = (p = '') => `${p}status = 'failed' AND ${p}facet = 'year'`
  * and where the file lives, so the operator can open the files themselves.
  *   unreadable          the analyzer measured nothing for these facets (a
  *                       silent, corrupt or unusual file); detail = facet: reason
- *   re-measure          a measurement still due, not a bad file (a tail read
- *                       before its edges existed, a capped download): the
- *                       next facet run for it takes it again
+ *   re-measure          a tail still due, not a bad file (read before its
+ *                       edges existed, a capped download) that analysis runs
+ *                       take by themselves (the tail retake, a batch a run);
+ *                       detail = tail: reason, or its version and status
+ *   re-measure-by-hand  a measurement still due that no run takes until the
+ *                       operator acts: a tail with no edges to place it, or
+ *                       another facet's stale row
+ *                       (`npm run analyze -- --facets <facet>`)
+ * Both list only rows the music source serves now (held-rows.ts).
  *   year-lookup-failed  the original-year lookup errored (not "not found")
  *   analysis-gave-up    analysis failed MAX_ANALYSIS_FAILURES times in a row
  *   damaged-decode      the file decodes into bursts far over full scale
@@ -240,11 +317,18 @@ export function exportAttentionCsv(d = db.requireDb()): string {
         WHERE ${unreadableSql('s.')}
         GROUP BY t.id`,
     ).all() as Row[]),
-    ...(d.prepare(
+    ...servedRows(d.prepare(
       `SELECT 're-measure' AS issue,
-              group_concat(s.facet || ': ' || COALESCE(s.unmeasurable_reason, s.reason, 'not measured'), '; ') AS detail, ${cols}
+              group_concat(s.facet || ': ' || COALESCE(s.unmeasurable_reason, s.reason, 'v' || s.version || ' ' || s.status), '; ') AS detail, ${cols}
          FROM track_facet_status s JOIN tracks t ON t.id = s.track_id
         WHERE ${remeasureSql('s.')}
+        GROUP BY t.id`,
+    ).all() as Row[]),
+    ...servedRows(d.prepare(
+      `SELECT 're-measure-by-hand' AS issue,
+              group_concat(s.facet || ': ' || COALESCE(s.unmeasurable_reason, s.reason, 'not measured'), '; ') AS detail, ${cols}
+         FROM track_facet_status s JOIN tracks t ON t.id = s.track_id
+        WHERE ${remeasureManualSql('s.')}
         GROUP BY t.id`,
     ).all() as Row[]),
     ...(d.prepare(
@@ -284,18 +368,22 @@ function readAttention(eraAlbums: number): LibraryOverview['attention'] {
   const unmeasurable = safeCount(() => (d.prepare(
     `SELECT COUNT(DISTINCT track_id) AS n FROM track_facet_status WHERE ${unreadableSql()}`,
   ).get() as { n: number }).n);
-  const remeasure = safeCount(() => (d.prepare(
-    `SELECT COUNT(DISTINCT track_id) AS n FROM track_facet_status WHERE ${remeasureSql()}`,
-  ).get() as { n: number }).n);
+  const remeasure = safeCount(() => servedTrackCount(remeasureSql('s.')));
+  const remeasureManual = safeCount(() => servedTrackCount(remeasureManualSql('s.')));
   const yearFailed = safeCount(() => (d.prepare(
     `SELECT COUNT(*) AS n FROM track_facet_status WHERE ${yearFailedSql()}`,
   ).get() as { n: number }).n);
   const analysisFailed = safeCount(() => db.analysisFailedCount());
   const damaged = safeCount(() => db.damagedDecodeCount());
-  // `remeasure` is shown but left out of `total`: the next run takes those
-  // tracks again and the operator has nothing to do, so a healthy library
-  // between runs is not flagged.
-  return { eraAlbums, unmeasurable, remeasure, yearFailed, analysisFailed, damaged, total: eraAlbums + unmeasurable + yearFailed + analysisFailed + damaged };
+  // `remeasure` is shown but left out of `total`: the runs take those tracks
+  // again and the operator has nothing to do, so a healthy library between
+  // runs is not flagged. `remeasureManual` is shown and left out too: with
+  // whole-file analysis off (the default) every capped download's tail is
+  // one, which is the lane's choice, not a file to open.
+  return {
+    eraAlbums, unmeasurable, remeasure, remeasureManual, yearFailed, analysisFailed, damaged,
+    total: eraAlbums + unmeasurable + yearFailed + analysisFailed + damaged,
+  };
 }
 
 function activeLimits(): { show: string | null; minSec: number | null; maxSec: number | null } {

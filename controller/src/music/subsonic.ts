@@ -531,6 +531,13 @@ export async function supportsSonicSimilarity(): Promise<boolean> {
   return ok;
 }
 
+// Both caches above describe ONE server. A music-source switch (#692) points
+// this client at a different library, so they are dropped with it.
+export function clearServerCaches(): void {
+  genresCache = null;
+  sonicExtCache = null;
+}
+
 export async function getSonicSimilarTracks(id, { count = 20 } = {}) {
   const r = await call('getSonicSimilarTracks', { id, count }, RETRY_FAST_TRANSPORT);
   return rejectArchive(sonicSimilarSongs(r));
@@ -609,8 +616,8 @@ export async function getScanSummary(): Promise<{ scanning: boolean | null; coun
   }
 }
 
-export async function getRecentlyAddedAlbums({ size = 20, signal }: { size?: number; signal?: AbortSignal } = {}) {
-  const r = await call('getAlbumList2', { type: 'newest', size }, { ...RETRY_FAST_TRANSPORT, signal });
+export async function getRecentlyAddedAlbums({ size = 20, offset = 0, signal }: { size?: number; offset?: number; signal?: AbortSignal } = {}) {
+  const r = await call('getAlbumList2', { type: 'newest', size, ...(offset > 0 ? { offset } : {}) }, { ...RETRY_FAST_TRANSPORT, signal });
   return r.albumList2?.album || [];
 }
 
@@ -695,9 +702,13 @@ export async function getRecentSongsByArtist(
   return songs.slice(0, count);
 }
 
-export async function getAlbum(id, { signal }: { signal?: AbortSignal } = {}) {
+// `includeBlocked` is for the admin album page only (/library/albums/:id),
+// which lists a never-play track badged, as /dj/search does. Every airing path
+// takes the default.
+export async function getAlbum(id, { signal, includeBlocked = false }: { signal?: AbortSignal; includeBlocked?: boolean } = {}) {
   const r = await call('getAlbum', { id }, { ...RETRY_FAST_TRANSPORT, signal });
-  return rejectArchive(r.album?.song || []);
+  const songs: any[] = (r.album?.song || []).filter((s) => !isStationArchive(s));
+  return includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 
 // The album exactly as Navidrome answers it, with no archive or blocklist

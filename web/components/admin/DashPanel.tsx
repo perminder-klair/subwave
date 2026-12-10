@@ -42,12 +42,13 @@ import { Suggestion, Suggestions } from '../ai-elements/suggestion';
 import { Message, MessageContent } from '../ai-elements/message';
 import type { ChatStatus } from 'ai';
 import { ScrollArea, ScrollBar } from '../ui/scroll-area';
-import { RefreshCw, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, ChevronsUp, RefreshCw, X } from 'lucide-react';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
+import { SeamCard } from './dash/SeamCard';
 import QueueHeldBadge from './dash/QueueHeldBadge';
 import {
   blockPlayingTrack,
@@ -66,6 +67,7 @@ import { deleteBlockEntry, reconcileBlockCaches } from './library/block-actions'
 import type { BlockEntry, BlockType } from './library/types';
 import { deadlineFallbacks, djLatencyMs, failedCallsNote } from './dash/latency-gauge';
 import { BoothTurnText, SegmentButton, SortableTh, ToggleRow, classTone } from './dash/bits';
+import { modeChangedBy, modeNote, modeOptions } from './dash/mode';
 import type {
   ActResponse,
   ConnectionsState,
@@ -95,18 +97,35 @@ import {
   fetchHealthStats,
   fetchNowPlayingFile,
   fetchRequests,
+  fetchStationMode,
   fetchSteer,
   fetchSuggestions,
+  removeQueuedQid,
   removeQueuedRow,
   runDashAction,
+  sendQueueEdit,
   type SteerData,
 } from './dash/queries';
 import { useCardHashJump } from '../../hooks/useCardHashJump';
+import {
+  clearedText,
+  movedText,
+  qidOf,
+  refusalText,
+  rowControls,
+  withOrder,
+  type QueueEditAnswer,
+} from './dash/queue-edit';
+import type { QueueMoveStep } from '../../lib/schemas.generated';
 
 // Listeners-table header cells. `sticky top-0` resolves against the ScrollArea
 // viewport, and the opaque card-bg stops rows showing through. The rule is an
 // inset shadow, not `border-b`: under border-collapse the border belongs to the
 // table, so it would stay behind while the cell scrolls away.
+// QueueItemAction reveals on the row's hover, as the remove button does. A
+// disabled arrow stays hidden until then too, and only dims once shown.
+const QUEUE_ACTION = 'size-5 rounded-none text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 group-hover:disabled:opacity-30 focus-visible:opacity-100';
+
 const STICKY_TH =
   'sticky top-0 z-[1] bg-[var(--card-bg)] shadow-[inset_0_-1px_0_var(--separator-strong)]';
 
@@ -168,6 +187,18 @@ export default function DashPanel() {
   });
 
   const status = statusQuery.data ?? null;
+  // The public /state carries the mode alone. Who changed it and when, and the
+  // auto-return clock (S19), are on the admin read, fetched again whenever the
+  // mode moves (the key holds it) and polled outside Auto, where every press
+  // moves the clock's deadline.
+  const liveMode = status?.queue?.mode?.mode;
+  const liveRunsAs = status?.queue?.mode?.runsAs;
+  const modeQuery = useAdminQuery({
+    key: dashKeys.mode(liveMode ?? 'auto'), adminFetch, enabled: ready && !!liveMode, staleTime: 0,
+    refetchInterval: () => (liveRunsAs && liveRunsAs !== 'auto' ? 3_000 : false),
+    request: fetchStationMode,
+  });
+  const modeRecord = modeQuery.data?.mode === liveMode ? modeQuery.data : null;
   const err = statusQuery.error ? errorMessage(statusQuery.error) : null;
   const conns = connectionsQuery.data ?? null;
   const proxyHint = trustedProxyHint(conns?.trustedProxies);
@@ -431,9 +462,78 @@ export default function DashPanel() {
     }
   };
 
+  // Queue editing (S2, dash/queue-edit.ts). Every edit names the revision the
+  // Dash read, and every answer, refusal included, carries the order now,
+  // which goes straight into the cache so the next press reads it.
+  const queueEditMutation = useAdminMutation<
+    { status: number; answer: QueueEditAnswer },
+    { path: string; method: 'POST' | 'DELETE'; body?: unknown }
+  >({
+    adminFetch,
+    toastOnError: false,
+    request: (vars, fetcher) => sendQueueEdit(fetcher, vars.path, vars),
+    onDone: async (_data, _vars, client) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: dashKeys.status() }),
+        client.invalidateQueries({ queryKey: dashKeys.requests() }),
+      ]);
+    },
+  });
+
+  const runQueueEdit = async (
+    key: string,
+    vars: { path: string; method: 'POST' | 'DELETE'; body?: unknown },
+    onOk: (answer: QueueEditAnswer) => string,
+    edit: 'move' | 'remove' | 'clear' = 'move',
+  ) => {
+    setBusy(key);
+    try {
+      const { status: code, answer } = await queueEditMutation.mutateAsync(vars);
+      await queryClient.cancelQueries({ queryKey: dashKeys.status(), exact: true }, { silent: true });
+      queryClient.setQueryData<DashStatus>(dashKeys.status(), current => withOrder(current, answer));
+      if (answer.ok) notify.ok(onOk(answer));
+      else notify.err(refusalText(answer, code, edit));
+    } catch (e) {
+      notify.err(`queue: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const moveQueued = (t: QueueEntry, to: QueueMoveStep) => {
+    const qid = qidOf(t);
+    const expectRev = status?.queue?.queueRev;
+    if (!qid || !expectRev) return;
+    void runQueueEdit(`move:${qid}`, {
+      path: '/dj/queue/move', method: 'POST', body: { qid, to, expectRev },
+    }, answer => movedText(t, to, answer));
+  };
+
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearUpcoming = () => {
+    const expectRev = status?.queue?.queueRev;
+    if (!expectRev) return;
+    void runQueueEdit('clear', {
+      path: '/dj/queue/clear', method: 'POST', body: { expectRev },
+    }, clearedText, 'clear');
+  };
+
   const cancelQueued = async (t: QueueEntry) => {
     const id = typeof t.subsonic_id === 'string' ? t.subsonic_id : '';
     if (!id) return;
+    const qid = qidOf(t);
+    const expectRev = status?.queue?.queueRev;
+    // A checked remove (S2) names its row, so a track queued twice loses only
+    // this copy, and refuses on a stale order instead of acting on it. An
+    // older controller sends neither and gets the bare DELETE it knows.
+    if (qid && expectRev) {
+      await removeQueuedQid(queryClient, qid);
+      const params = new URLSearchParams({ qid, expectRev });
+      await runQueueEdit(`cancel:${id}`, {
+        path: `/dj/queue/${encodeURIComponent(id)}?${params}`, method: 'DELETE',
+      }, () => `removed from queue: ${t.title || 'track'}`, 'remove');
+      return;
+    }
     setBusy(`cancel:${id}`);
     await removeQueuedRow(queryClient, id);
     try {
@@ -481,6 +581,13 @@ export default function DashPanel() {
   // and its transition flags are final. Never reconstruct it from raw queue
   // flags: an unsent proposal can still be vetoed or replaced.
   const nextTransition = q.nextTransition ?? '—';
+  // Which edits each row offers (dash/queue-edit.ts); the station still
+  // decides, and a refusal says why.
+  const controls = upcoming.slice(0, 8).map((_, i) => rowControls(upcoming, i, {
+    queueRev: q.queueRev, runsAs: q.mode?.runsAs, steerQueued,
+  }));
+  // One edit at a time: each names the revision the last one answered with.
+  const queueBusy = !!busy && /^(move:|clear$|cancel:)/.test(busy);
   // Under pair-aware drain the first upcoming item is held unsent for most of
   // each track, so the em dash is the NORMAL reading rather than a fault. The
   // armed tooltip names the pair the label describes: the seam out of the on-air
@@ -542,16 +649,29 @@ export default function DashPanel() {
       {err && <ErrorState error={err} />}
 
       <div className="stack-mobile grid grid-cols-[1.4fr_1fr] gap-4">
-        <div className="grid grid-rows-[auto_1fr] gap-4">
+        <div className="grid grid-rows-[auto_auto_1fr] gap-4">
           <Card
             title="Queue"
             sub={`${upcoming.length} upcoming`}
             right={
-              <span
-                title={nextTransitionHint}
-                className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
-              >
-                Next transition: <span className="text-ink">{nextTransition}</span>
+              <span className="flex items-center gap-3">
+                <span
+                  title={nextTransitionHint}
+                  className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
+                >
+                  Next transition: <span className="text-ink">{nextTransition}</span>
+                </span>
+                {q.queueRev && upcoming.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(true)}
+                    disabled={queueBusy}
+                    title="Remove every upcoming track the mixer can give back"
+                    className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase hover:text-vermilion disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                ) : null}
               </span>
             }
             bodyClass="px-3.5 py-1.5"
@@ -631,10 +751,41 @@ export default function DashPanel() {
                             .join(' · ')}
                         </span>
                         {typeof t.subsonic_id === 'string' && t.subsonic_id ? (
-                          <QueueItemActions className="opacity-100">
+                          <QueueItemActions className="opacity-100" title={controls[i]?.why}>
+                            {controls[i]?.movable ? (
+                              <>
+                                <QueueItemAction
+                                  onClick={() => moveQueued(t, 'next')}
+                                  disabled={!controls[i].next || queueBusy}
+                                  title="Play next"
+                                  aria-label={`Play ${t.title || 'track'} next`}
+                                  className={QUEUE_ACTION}
+                                >
+                                  <ChevronsUp className="h-3 w-3" />
+                                </QueueItemAction>
+                                <QueueItemAction
+                                  onClick={() => moveQueued(t, 'up')}
+                                  disabled={!controls[i].up || queueBusy}
+                                  title="Move up"
+                                  aria-label={`Move ${t.title || 'track'} up`}
+                                  className={QUEUE_ACTION}
+                                >
+                                  <ChevronUp className="h-3 w-3" />
+                                </QueueItemAction>
+                                <QueueItemAction
+                                  onClick={() => moveQueued(t, 'down')}
+                                  disabled={!controls[i].down || queueBusy}
+                                  title="Move down"
+                                  aria-label={`Move ${t.title || 'track'} down`}
+                                  className={QUEUE_ACTION}
+                                >
+                                  <ChevronDown className="h-3 w-3" />
+                                </QueueItemAction>
+                              </>
+                            ) : null}
                             <QueueItemAction
                               onClick={() => cancelQueued(t)}
-                              disabled={busy === `cancel:${t.subsonic_id}`}
+                              disabled={busy === `cancel:${t.subsonic_id}` || queueBusy || !!t.locked}
                               title="Remove from queue"
                               aria-label={`Remove ${t.title || 'track'} from queue`}
                               className="size-5 rounded-none text-muted hover:bg-vermilion/10 hover:text-vermilion"
@@ -687,6 +838,8 @@ export default function DashPanel() {
               )}
             </Queue>
           </Card>
+
+          <SeamCard tz={tz} locale={locale} />
 
           <Card
             title="Booth log"
@@ -831,18 +984,42 @@ export default function DashPanel() {
 
           <Card title="Broadcast">
             <div className="grid gap-2.5">
+              {q.mode && (
+                <div className="grid gap-1.5 border-b border-dashed border-separator-strong pb-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[12px] font-bold">Mode</div>
+                    {/* Filled from the station's answer, never on press: the
+                        poll after the write moves it. */}
+                    <Seg
+                      aria-label="Station mode"
+                      value={q.mode.mode}
+                      options={modeOptions(q.mode)}
+                      onChange={next => {
+                        if (busy || next === q.mode?.mode) return;
+                        void act('mode', '/dj/mode', { mode: next }, `${next} mode`);
+                      }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-muted">
+                    {modeNote(q.mode, modeRecord?.autoReturn)}
+                    {modeRecord?.changedAt && (
+                      <> · {modeChangedBy(modeRecord)} at {fmtClockMinute(modeRecord.changedAt, tz, locale)}</>
+                    )}
+                  </div>
+                </div>
+              )}
               <ToggleRow
                 label="Auto-pick"
-                desc="picks next track when queue runs dry"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'picks next track when queue runs dry'}
                 on={!!q.autoPick}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick')}
               />
               <ToggleRow
                 label="Auto-link"
-                desc="DJ talks between auto-played tracks"
+                desc={q.mode && q.mode.runsAs !== 'auto' ? 'off while the station is in Manual' : 'DJ talks between auto-played tracks'}
                 on={!!q.autoLink}
-                disabled={!!busy || !status}
+                disabled={!!busy || !status || (!!q.mode && q.mode.runsAs !== 'auto')}
                 onToggle={() => act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link')}
               />
               <div className="flex items-center justify-between border-t border-dashed border-separator-strong pt-2">
@@ -996,6 +1173,17 @@ export default function DashPanel() {
 
       {!status && !err && <div className="text-muted italic">connecting…</div>}
 
+      <V3AlertDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title="Clear upcoming"
+        description={q.mode?.runsAs === 'auto'
+          ? 'Remove every upcoming track the mixer can give back. Listener requests stay, and the DJ picks again.'
+          : 'Remove every upcoming track the mixer can give back, listener requests included. The fallback playlist takes over.'}
+        confirmLabel="clear upcoming"
+        danger
+        onConfirm={() => { setConfirmClear(false); clearUpcoming(); }}
+      />
       <V3AlertDialog
         open={confirmSkip}
         onOpenChange={setConfirmSkip}

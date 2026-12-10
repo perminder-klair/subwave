@@ -113,6 +113,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
         enrichment: {
           lastfmTags: e.enrichment.lastfmTags,
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
+          discogsTags: e.enrichment.discogsTags,
           lyrics: e.enrichment.lyrics,
         },
         // Write only when typed; getRedacted()'s 'set' sentinel is ignored
@@ -949,6 +950,48 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
             <div>
+              <div className="text-[13px] font-bold">Tags from Discogs (genres and styles, per album)</div>
+              <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
+                Adds each album&apos;s Discogs genres and styles (for example
+                new wave, post-punk, electronic) to the tags the mood tagger
+                and show tag rules read, beside any Last.fm tags. Tagging runs
+                look up only the new tracks they enrich anyway, one lookup per
+                album (none for a new track of an album already looked up), so
+                turning it on adds no work for tracks already in the library:
+                their tags, mood tags and similarity vectors stay as they are.
+                To look up older tracks, Retag a track, or tick &ldquo;Discogs
+                tags for the whole library&rdquo; under Enrich metadata when you
+                start a tagging run (at Discogs&apos; limit of 60 a minute:
+                hours for a large library). A Re-enrich keeps the Discogs tags
+                already looked up. Needs the Discogs token below.
+              </div>
+              {!discogsSet && (
+                <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
+                  Needs a Discogs token
+                </div>
+              )}
+            </div>
+            <Seg
+              accent
+              value={e.enrichment.discogsTags ? 'on' : 'off'}
+              options={[
+                { id: 'off', label: 'Off' },
+                { id: 'on', label: 'On' },
+              ]}
+              onChange={v =>
+                setForm(f => ({
+                  ...f,
+                  embedding: {
+                    ...f.embedding,
+                    enrichment: { ...f.embedding.enrichment, discogsTags: v === 'on' },
+                  },
+                }))
+              }
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+            <div>
               <div className="text-[13px] font-bold">Lyrics</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
                 Fetch a short lyric excerpt per track and fold it into the
@@ -977,7 +1020,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           </div>
 
           <div className="field">
-            <Label>Discogs token (original years)</Label>
+            <Label>Discogs token (original years, Discogs tags)</Label>
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 type="password"
@@ -993,7 +1036,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             </div>
             <div className="field-hint">
               Optional. Reissues and compilations carry the reissue&rsquo;s year, so
-              era-bounded shows ask MusicBrainz for each song&rsquo;s original year.
+              era-bounded shows ask MusicBrainz (or a mirror set in{' '}
+              <code>MUSICBRAINZ_URL</code>) for each song&rsquo;s original year.
               With a token, Discogs is asked when MusicBrainz has none. Create one
               under Discogs &rarr; Settings &rarr; Developers (free). Stored in{' '}
               <code>state/secrets.env</code>. Tracks already marked &ldquo;not

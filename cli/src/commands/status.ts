@@ -2,9 +2,17 @@
 
 import { detectCompose } from '../compose.ts';
 import { makeClient, type NowPlayingPayload, type StatePayload } from '../api.ts';
-import { formatRelative, truncate } from '../util.ts';
+import { formatRelative, haveEnvFile, truncate } from '../util.ts';
 import { ok, warn, err, info, muted, header, pc, accent, pauseForEnter } from '../ui.ts';
 import { whoHolds7700, readWebDevPid, isWebDevCommand } from '../web-dev.ts';
+import { apiBaseFor, inferEnvFromFilesystem, streamUrlFor, webBaseFor, type ComposeEnv } from '../compose.ts';
+import { checkNeedsSetup } from '../api.ts';
+import { dockerDaemonOk, dockerSocketPermissionDenied } from '../docker.ts';
+import { loadConfig } from '../config.ts';
+import { resolveSubwaveHome } from '../home.ts';
+import { CLI_VERSION } from '../assets.ts';
+import { readTunnelStatus, type TunnelStatus } from '../tunnel.ts';
+import { printTunnelStatus } from './tunnel.ts';
 
 export async function runStatusCommand(): Promise<void> {
   const compose = detectCompose();
@@ -36,6 +44,15 @@ export async function runStatusCommand(): Promise<void> {
       ok(`web (dev) — ${pc.dim(detail)}`);
     } else {
       err(`web (dev) — ${pc.dim(`:7700 held by ${holder.command} (pid ${holder.pid})`)}`);
+    }
+  }
+
+  // Only a tunnel that exists: a stopped or cut-off one is worth a line here.
+  if (compose.env === 'prod') {
+    const tunnel = readTunnelStatus();
+    if (tunnel.mode) {
+      header('Tunnel');
+      printTunnelStatus(tunnel);
     }
   }
 
@@ -91,4 +108,112 @@ export async function runStatusCommand(): Promise<void> {
   }
 
   await pauseForEnter();
+}
+
+// ---- `subwave status --json` ------------------------------------------------
+// One JSON object on stdout and exit 0, whatever state the machine is in: no
+// install, docker down, stack down or on air. Desktop integrations poll this,
+// so it never prompts, and a field is added, never renamed, within a
+// schemaVersion.
+
+export interface StatusJson {
+  schemaVersion: 1;
+  cliVersion: string;
+  installed: boolean;
+  home: string | null;
+  docker: 'ok' | 'unavailable' | 'permission-denied';
+  env: ComposeEnv;
+  running: boolean;
+  services: Record<string, string>;
+  urls: { web: string; listen: string; admin: string; api: string; stream: string } | null;
+  onAir: {
+    reachable: boolean;
+    needsSetup: boolean | null;
+    streamOnline: boolean | null;
+    listeners: number | null;
+    title: string | null;
+    artist: string | null;
+    album: string | null;
+    dj: string | null;
+    show: string | null;
+  } | null;
+  tunnel: TunnelStatus | null;
+}
+
+export async function runStatusJson(): Promise<void> {
+  process.stdout.write(JSON.stringify(await collectStatus()) + '\n');
+}
+
+async function collectStatus(): Promise<StatusJson> {
+  const out: StatusJson = {
+    schemaVersion: 1,
+    cliVersion: CLI_VERSION,
+    installed: false,
+    home: null,
+    docker: 'ok',
+    env: 'down',
+    running: false,
+    services: {},
+    urls: null,
+    onAir: null,
+    tunnel: null,
+  };
+
+  // Installed means a home with a .env, the same test every other command
+  // gates on. `uninstall` keeps state/, so a home alone is not enough.
+  const resolved = resolveSubwaveHome();
+  out.home = resolved?.home ?? null;
+  if (!resolved || !haveEnvFile()) {
+    out.docker = dockerState();
+    return out;
+  }
+  out.installed = true;
+
+  const compose = detectCompose();
+  out.env = compose.env;
+  out.running = compose.env !== 'down';
+  out.services = compose.services;
+  // `docker info` is the slow call here, so it only runs to explain a stack
+  // that looks down.
+  if (!out.running) out.docker = dockerState();
+
+  // A stopped stack still has an address the operator will get once it starts.
+  const urlEnv = out.running
+    ? compose.env
+    : loadConfig().preferredEnv ?? inferEnvFromFilesystem() ?? 'prod';
+  const web = webBaseFor(urlEnv);
+  out.urls = {
+    web,
+    listen: `${web}/listen`,
+    admin: `${web}/admin`,
+    api: apiBaseFor(urlEnv),
+    stream: streamUrlFor(urlEnv),
+  };
+
+  if (out.docker === 'ok') out.tunnel = readTunnelStatus();
+  if (!out.running) return out;
+
+  const client = makeClient(compose.env);
+  const [np, needsSetup] = await Promise.all([
+    client.get<NowPlayingPayload>('/now-playing', { timeoutMs: 3000 }),
+    checkNeedsSetup(compose.env),
+  ]);
+  const b = np.ok ? np.body : null;
+  out.onAir = {
+    reachable: b !== null,
+    needsSetup,
+    streamOnline: typeof b?.streamOnline === 'boolean' ? b.streamOnline : null,
+    listeners: typeof b?.listeners?.current === 'number' ? b.listeners.current : null,
+    title: b?.nowPlaying?.title || null,
+    artist: b?.nowPlaying?.artist || null,
+    album: b?.nowPlaying?.album || null,
+    dj: b?.dj?.name || null,
+    show: b?.activeShow?.name || null,
+  };
+  return out;
+}
+
+function dockerState(): StatusJson['docker'] {
+  if (dockerDaemonOk()) return 'ok';
+  return dockerSocketPermissionDenied() ? 'permission-denied' : 'unavailable';
 }

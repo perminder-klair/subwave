@@ -51,6 +51,7 @@ starve_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/starve")
 voice_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/voice")
 intro_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/intro")
 jingle_overlay_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle-overlay")
+mic_hold_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/mic-hold")
 
 # MUSIC STARVE GUARD (#1300 bug 7) — the latch only; its tick is registered far
 # below, after idle_mode exists. Declared here because the jingles gate reads it
@@ -72,6 +73,26 @@ bed_on_air = ref(false)
 # on voice_queue. Keep jingles unavailable across BOTH halves; voice_until then
 # carries the gate from the first spoken sample through its tail.
 pause_talk_on_air = ref(false)
+
+# LIVE MIC (S20) — a DJ live between tracks. The controller queues a silent
+# `subwave_kind="mic-hold"` item as long as the mic's limit, the same shape as
+# a pause-talk silence, and the DJ's voice joins from input.harbor (below) as
+# its own duck layer. Closing the mic skips the hold (`mic_hold_end`), so the
+# next track starts; a hold nobody ends runs out on its own, so a controller
+# that dies leaves at most one limit of silence. Jingles stay off for the hold.
+mic_hold_on_air = ref(false)
+mic_hold_id = ref("")
+# A hold cancelled where `mic_hold_cancel` could not reach it: its next.txt
+# write not yet polled (the controller's write returns before poll_queue takes
+# it, up to a second), or taken as the next source and out of dj_queue's
+# visible list. Its id is remembered and `on_meta` skips the hold as it airs,
+# so a disarmed mic costs a short gap, never a whole limit of silence
+# (scripts/liquidsoap-mic-hold.py). Kept to the last few ids.
+mic_hold_cancelled = ref([])
+# The skip that ends a cancelled hold, and the id it is for. on_meta clears the
+# id on every new item, so a delayed skip never cuts the track after the hold.
+mic_hold_skip_id = ref("")
+mic_hold_skip = ref(fun () -> ())
 
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
@@ -201,6 +222,23 @@ if file.exists("#{state_dir}/liquidsoap_opus_enabled.txt") then
 end
 
 opus_bitrate := burst_bitrate("SUBWAVE_OPUS_BITRATE", "liquidsoap_opus_bitrate.txt", 96)
+
+# Opt IN to the live mic (S20): builds input.harbor on MIC_PORT, inside the
+# station's network only (no compose file publishes it), with the password the
+# controller writes. Off, or with no password, nothing listens.
+MIC_PORT = 7703
+mic_enabled = ref(false)
+mic_password = ref("")
+if file.exists("#{state_dir}/liquidsoap_mic_enabled.txt") then
+  mic_enabled := (string.trim(file.contents("#{state_dir}/liquidsoap_mic_enabled.txt")) == "true")
+end
+if file.exists("#{state_dir}/liquidsoap_mic_password.txt") then
+  mic_password := string.trim(file.contents("#{state_dir}/liquidsoap_mic_password.txt"))
+end
+if mic_enabled() and string.length(mic_password()) < 16 then
+  log("live mic: enabled but no password file, so it stays off")
+  mic_enabled := false
+end
 
 # Opt IN to the AAC-LC mount — for external players that decode AAC but not
 # Opus. No resample.
@@ -873,6 +911,21 @@ def dj_transition(a, b) =
   boundary_fading = a.metadata["liq_show_fade"] == "true"
   jingle_out = a.metadata["subwave_jingle"] == "true"
   jingle_in = b.metadata["subwave_jingle"] == "true"
+  # NO UNUSED OPERATORS ON A JINGLE SEAM. The seam block at the end of this
+  # function reads the raw `a.source` when the outgoing side is a jingle, and
+  # the raw `b.source` on any jingle seam, so the faded/effected a_source and
+  # b_source below would never be connected to anything. Liquidsoap 2.4.6 does
+  # not free an operator that was built but never wired in: each one stays
+  # behind as its own never-started clock (`source.dynamic` + `track_audio_amplify`
+  # + `fade_in`/`fade_out`, ticks 0 in `clock.dump`) and the stream clock scans
+  # every one of them each frame. About 3 leaked per jingle cycle; one station
+  # held 1,475 after 22 days, when the clock could no longer run in real time
+  # and reset its outputs about 100 times a day (#2372). So a jingle seam builds
+  # only what it airs: a_source is the raw a.source when the outgoing side is a
+  # jingle, b_source is the raw b.source on every jingle seam, and the clip
+  # seam's delay (b_delay) is not built on one. The outgoing washout/loop never
+  # arm then either: a jingle never carries their flags.
+  # (scripts/fx-render-test.sh orphans)
   washing = a.metadata["liq_washout"] == "true" and not boundary_fading
   looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
@@ -905,7 +958,9 @@ def dj_transition(a, b) =
   # -2.5 dB, at the 0.4s/0.3s clip seam; arithmetic for linear fades).
   a_fade = d - b_delay
   a_source =
-    if washing then
+    if jingle_out then
+      a.source
+    elsif washing then
       fade.out(duration=a_fade, type="exp", initial_metadata=a.metadata, a.source)
     elsif sweeping or chopping then
       fade.out(duration=a_fade, type="log", initial_metadata=a.metadata, a.source)
@@ -997,9 +1052,18 @@ def dj_transition(a, b) =
       # early makeup (x1.12) and ~-11.6 dB under the late one (x0.88).
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_source))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_source),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks (see the dissolve block): one muxer, for a_source's
+      # metadata and track marks, instead of three source-level amplify
+      # muxers around the add, which walked the faded track 8 times a frame
+      # (live 2.4.6 mixer, every seam a sweep, the ducks on tracks too: 12.7%
+      # of a core, now 7.9%). Same operators and summation order,
+      # bit-identical render. The old add relayed a_source's metadata twice
+      # (once per branch); this relays it once.
+      sweep_in = source.tracks(a_source)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else
       a_source
     end
@@ -1102,10 +1166,17 @@ def dj_transition(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=wd, feedback=wash_fb, a_source)
+      # Built on tracks (see the dissolve block): one metadata-free source for
+      # filter.rc, one muxer at the end for a_source's metadata and track marks.
+      # The source-level comb and makeup walked the faded track 4 times a
+      # frame, now 2 (live 2.4.6 mixer, every seam a washout, the ducks on
+      # tracks too: 10.1% of a core, now 6.8%). Same operators,
+      # bit-identical render, same metadata (one copy of a_source's).
+      wash_in = source.tracks(a_source)
+      washed = source({audio = track.audio.comb(delay=wd, feedback=wash_fb, wash_in.audio)})
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else
       a_source
     end
@@ -1198,17 +1269,32 @@ def dj_transition(a, b) =
       # to two combs buys ~15%. A host that still cannot afford the dissolve
       # turns it off (`transitions.effects.dissolve`) rather than thinning it.
       # scripts/fx-render-test.sh mirrors this shape; keep them in lockstep.
-      washed = add(normalize=false,
-        [comb(delay=0.089, feedback=diss_fb, a_source),
-         comb(delay=0.113, feedback=diss_fb, a_source),
-         comb(delay=0.151, feedback=diss_fb, a_source),
-         comb(delay=0.181, feedback=diss_fb, a_source),
-         amplify(override=null, -4., a_source)])
-      washed = amplify(override=null, 0.7, washed)
+      #
+      # BUILT ON TRACKS, not sources (same DSP, bit-identical render). Every
+      # source asks its own `remaining` once per frame, and that call walks
+      # its whole subgraph, uncached. A source-level `amplify`/`comb` is a
+      # muxer over the effect AND its input (for the metadata), so each one
+      # walks its input twice: the source-level wash reached the fading
+      # track 82 times per walk, and every operator above the cross walks it
+      # again (live 2.4.6 mixer, every seam a dissolve: 23.9% of a core,
+      # against 7.7% for a plain seam). As tracks, with one muxer
+      # (no metadata, no track marks) for filter.rc, it is 12. The wash
+      # carries no metadata now; it only ever duplicated the dry side's.
+      # With the ducks on tracks too, an all-dissolve mixer now costs 8.1%.
+      a_audio = source.tracks(a_source).audio
+      taps = track.audio.add(normalize=false,
+        [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.113, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.151, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.181, feedback=diss_fb, a_audio),
+         track.audio.amplify(override=null, -4., a_audio)])
+      taps = track.audio.amplify(override=null, 0.7, taps)
+      washed = source({audio = taps})
       washed = filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet,
                  filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet, washed))
+      wash = track.audio.amplify(override=null, diss_gain, source.tracks(washed).audio)
       # Dry (faded) + wash: the track walks out through its own ambience.
-      add(normalize=false, [a_source, amplify(override=null, diss_gain, washed)])
+      add(normalize=false, [a_source, source({audio = wash})])
     else
       a_source
     end
@@ -1382,19 +1468,29 @@ def dj_transition(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_source)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks (see the dissolve block): the gate and the cascade as
+      # track operators, one metadata-free source for filter.rc and one muxer
+      # at the end for a_source's metadata and track marks. As nested
+      # source-level operators each stage doubled the per-frame walk: the
+      # outgoing track was walked 32 times at bar 2.0, d 10, now 2 (live 2.4.6
+      # mixer, every seam a loop, the ducks on tracks too: 12.9% of a core, now
+      # 6.3%, a plain seam's cost). Same operators, bit-identical
+      # render, same metadata (one copy of a_source's, as before).
+      loop_in = source.tracks(a_source)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
       # feedback=0.0 emits each delayed copy at 0 dB, and because the dry gate
       # keeps exactly one bar and the delays double, the copies occupy
       # non-overlapping bar slots at unity. NEVER apply global makeup to the
       # cascade: it doubles the direct capture pass before any delayed copy
       # exists, recreating the ~+6 dB transition-entry jump.
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else
       a_source
     end
@@ -1414,7 +1510,9 @@ def dj_transition(a, b) =
   # always spans the full d.
   b_fade = if b_delay > 0. then d - b_delay else b_fade end
   b_source =
-    if equal_power_seam then
+    if jingle_in or jingle_out then
+      b.source
+    elsif equal_power_seam then
       equal_power_fade(span=b_fade, rising=true, b.source)
     else
       fade.in(duration=b_fade, initial_metadata=b.metadata, b.source)
@@ -1495,7 +1593,7 @@ def dj_transition(a, b) =
       b_source
     end
   b_source =
-    if b_delay > 0. then
+    if b_delay > 0. and not (jingle_in or jingle_out) then
       sequence(merge=true, [blank(duration=b_delay), b_source])
     else
       b_source
@@ -1685,7 +1783,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not jingle_now_on_air() and
+      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -1719,7 +1817,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -1830,11 +1928,82 @@ music = amplify(override="liq_amplify", 1., music)
 # The cross_stamps rewrite (see CROSS STAMPS above dj_transition) runs right
 # here, on the source cross reads, and below every on_metadata consumer, so
 # now-playing and the ICY title never see the rewritten keys.
+# FADE OUT NOW (S7, POST /dj/fade). The operator ends the track on air with a
+# fade instead of skip's hard cut. `fade_out <seconds>` (below, beside `skip`)
+# starts a linear ramp to silence on the music bus, and when it reaches zero the
+# mixer skips the track itself, so the next one starts as the fade ends. The
+# mixer owns the timing; the controller only asks.
+#
+# The gain rides the music bus where it enters the first duck, as a per-frame
+# track.audio.amplify gain (never a source-level wrapper, the 2^depth walk rule):
+# music and bed fade, the voice, link and effect layers do not, so a host
+# talking over the fade keeps talking. It reads refs and the clock only.
+#
+# The skip that ends a fade takes NO crossfade. A skip hands `cross` an ordinary
+# transition whose outgoing side is the faded track's own buffered tail, and the
+# bus gain is downstream of `cross`, so resetting it at the skip brought that
+# tail back at full level for the length of the crossfade (measured live on
+# 2.4.6: -44.7 dBFS at the end of the ramp, then -26 dBFS of the old track for
+# ~5 s). So the delayed skip raises `fade_out_skip_pending`, and the transition
+# `cross` asks for next (fade_out_transition, wrapping dj_transition) answers
+# with the incoming track alone and puts the gain back to 1, on the streaming
+# thread, at the seam itself. Nothing else is built for that seam.
+#
+# An operator skip while a fade runs is that same hard switch (fade_out_skip,
+# beside the `skip` command), never a crossfade that brings the faded track
+# back up. Every new item on music_meta (on_meta), unless that skip is still
+# pending, and idle_on cancel a fade in progress, and the generation stops a
+# delayed skip from cutting the track after the one it was meant for (an
+# operator skip mid-fade, a pause). If no seam follows the skip (nothing ready), a safety net
+# puts the gain back after 3 s, so the dead-air guard below is never muted. The
+# controller refuses a fade that would still be running when the track's own
+# crossfade starts, so a natural next track never cancels the ramp half-way.
+fade_out_start = ref(-1.)
+fade_out_dur = ref(0.)
+fade_out_gen = ref(0)
+fade_out_skip_pending = ref(false)
+
+def fade_out_gain() =
+  start = fade_out_start()
+  if start < 0. then
+    1.
+  else
+    g = 1. - (time() - start) / fade_out_dur()
+    if g < 0. then 0. elsif g > 1. then 1. else g end
+  end
+end
+
+def cancel_fade_out() =
+  fade_out_gen := fade_out_gen() + 1
+  fade_out_skip_pending := false
+  fade_out_start := -1.
+end
+
+# on_meta: something new reached the music chain, so whatever a fade was ending
+# is over; but not while a fade's own skip waits for its seam, which resets the
+# gain itself. A function, so on_meta keeps one branch per kind of item.
+def fade_out_on_new_item() =
+  if not fade_out_skip_pending() then cancel_fade_out() end
+end
+
+# The seam after a fade's own skip: the incoming track alone, no tail.
+def fade_out_transition(a, b) =
+  if fade_out_skip_pending() then
+    fade_out_skip_pending := false
+    fade_out_start := -1.
+    log("Fade out: hard switch to the next track, no crossfade")
+    (b.source : source)
+  else
+    dj_transition(a, b)
+  end
+end
+
 music = metadata.map(update=true, strip=true, cross_stamps, music)
 music = cross(
   duration=crossfade_duration(),
   persist_override=true,
-  dj_transition,
+  # dj_transition, except the seam after a fade's own skip (FADE OUT NOW above).
+  fade_out_transition,
   music
 )
 
@@ -1853,7 +2022,7 @@ intro_queue = request.queue(id="intro_queue")
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
   stream_on() and not idle_mode() and not music_starved() and
-  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and
+  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
 
@@ -2169,7 +2338,8 @@ intro = mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override
 #   * the stdlib builds smooth_add as
 #       add(normalize=false, [normal, fallback(track_sensitive=false, [special, blank()])])
 #     whose inner fallback falls through to `blank()`, so the special leg is
-#     always ready regardless of `normal`.
+#     always ready regardless of `normal`. smooth_add_track (DUCKING below)
+#     builds the same add on tracks.
 # Measured: -91.0 dB with the fallback below the ducking, -3.0 dB with it here.
 # Do not add a second guard further down "for safety".
 #
@@ -2250,48 +2420,192 @@ music_bus =
 #
 # Both depths come from liquidsoap_duck_*.txt, read once at startup above, so a
 # change needs a mixer restart.
-ducked = smooth_add(
+#
+# BUILT ON TRACKS (savonet/liquidsoap#5733). `smooth_add_track` is the
+# Liquidsoap 2.4.6 stdlib `smooth_add` (libs/extra/audio.liq, the version the
+# broadcast image pins) with `normal` as an audio track. Against the stdlib,
+# line by line:
+#   * signature: `duration` and `p` lose their defaults (every call passes
+#     them) and `~clock` is added (below);
+#   * `c(fn, s)` = `fade.scale(v, s)` becomes `c(fn)` = `v`, applied by the
+#     caller: the special side keeps `fade.scale(c(special_volume), special)`,
+#     the normal side is `track.audio.amplify(override=null, c(normal_volume),
+#     normal)`, the track form of the same `amplify(override=null, ...)`
+#     that `fade.scale` is;
+#   * `mkfade(..., normal)` becomes `mkfade(..., clock)`: mkfade reads only
+#     `source.time`, the clock's time whatever source it is given;
+#   * the final `add(normalize=false, [normal, special])` becomes
+#     `track.audio.add(normalize=false, [normal, source.tracks(special).audio])`;
+#   * everything else (last_p, the ramps, to_special/to_blank, the
+#     track-insensitive fallback with its two transitions falling through to
+#     blank()) is unchanged.
+# The 2.5 stdlib rewrote the fallback (`on_select`, `to_special({starting})`,
+# `x?.ending`); 2.4.6 accepts that form at --check but does not run it as
+# 2.5 does, so this follows 2.4.6. Recheck against the stdlib `smooth_add` on
+# every Liquidsoap upgrade.
+# Why: the stdlib's `fade.scale` and `add` are source-level operators, each a
+# muxer over the gain and its input. Every source asks its own `remaining`
+# each frame and that walks its whole subgraph, uncached: through the three
+# source-level layers and the limiter's muxer the top of the chain walked
+# `cross` 16 times a frame, now 4, and the cost of every transition below was
+# paid that many times over (live 2.4.6 mixer: plain seams 7.7% of a core,
+# now 6.3%; no seam at all 5.7%, now 4.2%; with every gesture on tracks too,
+# every seam a sweep 12.7% -> 7.9%, a dissolve 23.9% -> 8.1%). One muxer after
+# the third layer puts back music_bus's metadata and track marks. The ducks
+# and the dead-air guard render bit-identical.
+# Behaviour change, metadata only: the voice, intro and sfx clips' metadata
+# and track marks no longer reach the bus (the stdlib `add` relayed them).
+# Nothing reads them there: the output strips all metadata (METADATA below).
+# Timing only: whether the jingle rotate's first pick after boot is a song or
+# a stinger is a race, with this chain and the stdlib's alike (a song first in
+# 7 of 24 boots each on 2.4.6). After a song-first boot a song's now-playing
+# marker can land at the start of the stinger before it, and with this chain
+# scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
+# misfired (2 of 12 cases, none with the stdlib's); it now times from the
+# stinger. Nothing on air reads that order.
+def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
+  p = getter.function(p)
+  last_p = ref(p())
+
+  def c(fn) =
+    def v() =
+      fn = fn()
+      fn()
+    end
+
+    v
+  end
+
+  special_volume = ref(fun () -> 0.)
+  special = fade.scale(c(special_volume), special)
+  normal_volume = ref(fun () -> 1.)
+  normal = track.audio.amplify(override=null, c(normal_volume), normal)
+
+  def to_special(_, special) =
+    last_p := p()
+    q = 1. - last_p()
+    normal_volume := mkfade(start=1., stop=last_p(), duration=duration, clock)
+    special_volume := mkfade(stop=q, duration=duration, special)
+    special
+  end
+
+  def to_blank(special, b) =
+    normal_volume := mkfade(start=last_p(), duration=duration, clock)
+    special_volume := mkfade(start=1. - last_p(), duration=duration, special)
+    sequence([special, b])
+  end
+
+  special =
+    fallback(
+      track_sensitive=false,
+      transitions=[to_special, to_blank],
+      [special, blank()]
+    )
+
+  track.audio.add(normalize=false, [normal, source.tracks(special).audio])
+end
+
+bus_tracks = source.tracks(music_bus)
+ducked = smooth_add_track(
   duration=0.8,
   # heavy duck: 0.22 (the default) drops the music to ~-13 dB under solo voice
   p={duck_voice()},
-  normal=music_bus,
+  clock=music_bus,
+  # Fade out now (above): 1 except while an operator fade runs.
+  normal=track.audio.amplify(override=null, fade_out_gain, bus_tracks.audio),
   special=voice
 )
 
 # Light duck on top for talk-over links — leaves the song audible underneath.
-radio = smooth_add(
+radio = smooth_add_track(
   duration=0.8,
   p={duck_intro()},   # 0.30 default, ~-10 dB
+  clock=music_bus,
   normal=ducked,
   special=intro
 )
 
-# SFX on top. smooth_add adds the stinger at its own level and only pulls the
-# programme under it to p (~-3 dB), so the stinger airs at unity. 0.7 here
-# buried stingers under the mic_chain-boosted DJ (#1689); the bus limiter below
-# catches the sum's peaks.
-sfx_bed = amplify(1.0, sfx_queue)
-radio = smooth_add(
+# SFX on top, with a light duck: the programme is held at sfx_duck (~-3 dB)
+# while a stinger plays. smooth_add_track plays its special at 1 - p, so at
+# this p a stinger left alone airs at 0.3: 10.5 dB under its own file and
+# 7.4 dB under the music it sits on (measured, scripts/fx-render-test.sh
+# sfxlevel). An operator's press answered ok and was not heard (#1689 raised
+# the pre-gain from 0.7 to 1.0, which this still buried). The pre-gain makes
+# the 1 - p up, so the stinger airs at its own level; the bus limiter below
+# catches the sum's peaks. Change sfx_duck and the pre-gain follows.
+sfx_duck = 0.7
+sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)
+radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
-  p={0.7},          # ~-3 dB
+  p={sfx_duck},     # ~-3 dB
+  clock=music_bus,
   normal=radio,
   special=sfx_bed
 )
+# LIVE MIC (S20) on top: the DJ's own voice from input.harbor, through the
+# same mic_chain as the host's clips. The controller connects only while a
+# mic hold is on air, so between breaks the layer is silent and the music is
+# never ducked by it. Built only when the mic is enabled. A small buffer: the
+# spike (getsubwave/desktop#25) measured no dropouts at 0.1 s locally, so
+# 0.25 s leaves room for a real network's jitter; a source that runs dry is
+# simply unready, so a stalled mic never stops the streaming thread.
+radio =
+  if mic_enabled() then
+    live_mic = input.harbor(
+      "mic",
+      port=MIC_PORT,
+      user="source",
+      password=mic_password(),
+      buffer=0.25,
+      max=1.25,
+      timeout=2.
+    )
+    live_mic.on_connect(synchronous=false, fun (_) -> log("live mic: connected"))
+    live_mic.on_disconnect(synchronous=false, fun () -> log("live mic: disconnected"))
+    smooth_add_track(
+      duration=0.3,
+      p={duck_voice()},
+      clock=music_bus,
+      normal=radio,
+      special=mic_chain(live_mic)
+    )
+  else
+    radio
+  end
+radio = source(bus_tracks.{audio = radio})
 
 # Neither the jingle rotate nor the emergency dead-air fallback can sit here —
 # see the JINGLES and SAFETY blocks above (#1300 bug 7).
 
 # IDLE GATE — silence the programme while nobody is listening. The controller
-# flips idle_mode over telnet (idle_on/idle_off): the switch selects blank() and
-# the chain above stops being pulled, frozen mid-track. Mounts STAY UP serving
-# silence (contrast stream_off, which tears them down), so playback resumes
-# where it froze. A plain blank() is safe; the #660 CPU spin was specific to
-# blank.skip. Not persisted — a mixer restart comes back live and the controller
-# re-asserts idle if the room is still empty.
+# flips idle_mode over telnet (idle_on/idle_off): the switch selects
+# idle_silence and the chain above stops being pulled, frozen mid-track. Mounts
+# STAY UP serving near-silence (contrast stream_off, which tears them down), so
+# playback resumes where it froze. Not persisted — a mixer restart comes back
+# live and the controller re-asserts idle if the room is still empty.
+#
+# ~-86 dB (1-2 LSB at 16-bit) instead of blank(): %ogg(%flac) collapses pure
+# digital zeros to SUBFRAME_CONSTANT frames (measured 1.6 kbps, 0 mid-stream
+# Ogg pages in 5 s), so libogg buffers ~47 s before flushing a page and
+# Icecast's 10 s source-timeout disconnects /stream.flac in a ~51 s loop
+# (returning 404 to listeners trying to wake the station). Low-level dither
+# encodes at ~144 kbps (~18 KB/s loopback-only while idle, ~3 Ogg pages/s or
+# ~350 ms/page), keeping /stream.flac connected while staying inaudible and
+# free of blank.skip's #660 CPU spin. Every other mount is CBR and codes it at
+# its usual size.
+#
+# Known limit, unlike #2138's Opus fix: FLAC's <burst-size> is sized for
+# ~900 kbps of music (22 s x 900 x 125 = 2,475,000 B), and at ~142 kbps that
+# many bytes holds ~139 s of idle dither. A client tuning /stream.flac after
+# an idle longer than that hears ~139 s of near-silence before the programme
+# its connection woke (the web player never tunes FLAC, so idleSkip cannot
+# shed it). Dither loud enough to close the gap would be audible: each 6 dB
+# adds only ~88 kbps.
+idle_silence = amplify(id="idle_silence", override=null, 0.00005, noise())
 radio = switch(
   id="idle_gate",
   track_sensitive=false,
-  [({idle_mode()}, blank(id="idle_silence")), ({true}, radio)]
+  [({idle_mode()}, idle_silence), ({true}, radio)]
 )
 
 # blank.skip was REMOVED here (#660): with no music in the chain it busy-loops
@@ -2418,19 +2732,70 @@ radio = compress(
 radio = metadata.map(update=false, strip=true, fun(_) -> [], radio)
 radio = insert_metadata(radio)
 
+# The delayed skip of a cancelled live mic hold (on_meta): only while that hold
+# is still the item on the music chain, so it never cuts the track after it.
+# Never raises: it runs in a thread.run callback.
+def skip_cancelled_mic_hold(hold) =
+  if mic_hold_skip_id() == hold then
+    mic_hold_skip_id := ""
+    skip_hold = mic_hold_skip()
+    try
+      skip_hold()
+    catch err do
+      log(label="subwave", "cancelled mic hold skip failed (#{err})")
+    end
+  end
+end
+
 def on_meta(m) =
+  # Something new reached the music chain: whatever a fade was ending is over.
+  # Not while a fade's own skip waits for its seam: that seam resets the gain.
+  fade_out_on_new_item()
   title = m["title"]
   artist = m["artist"]
   album = m["album"]
   filename = m["filename"]
   subsonic_id = m["subsonic_id"]
+  # A live mic's hold is on air until the next item's metadata arrives.
+  mic_hold_on_air := false
+  mic_hold_skip_id := ""
   # BEDS — an instrumental the controller pushed into dj_queue for the DJ to
   # talk over BETWEEN songs (broadcast/beds.ts). It rides the music chain but is
   # NOT a song: never reaches now-playing.json, never pushes an ICY title. It
   # carries no title/artist, so it must branch BEFORE the gate below, which
   # would drop it silently — this marker is the only way the controller learns
   # "bed on air, air the link now".
-  if m["subwave_kind"] == "pause-talk" then
+  if m["subwave_kind"] == "mic-hold" and list.mem(m["subwave_mic_id"], mic_hold_cancelled()) then
+    # A hold cancelled while the mixer already held it: not a break. Skipped
+    # once the crossfade into it has run, so the skip lands on the hold itself.
+    hold = m["subwave_mic_id"]
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_cancelled := list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+    mic_hold_skip_id := hold
+    log("on_meta: live mic hold #{hold} was cancelled, skipping it")
+    thread.run(delay=crossfade_duration() + 1., fun () -> skip_cancelled_mic_hold(hold))
+  elsif m["subwave_kind"] == "mic-hold" then
+    # LIVE MIC: the music holds while the DJ talks. Not a song: no
+    # now-playing.json, no ICY title. The marker is how the controller learns
+    # the break has started and opens the mic.
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_on_air := true
+    mic_hold_id := m["subwave_mic_id"]
+    log("on_meta: live mic hold started (#{mic_hold_id()})")
+    file.write(
+      data=json.stringify(compact=true, {
+        holdId = m["subwave_mic_id"],
+        startedAt = time()
+      }),
+      atomic=true,
+      temp_dir=mic_hold_tmp_dir,
+      "#{state_dir}/mic-hold-playing.json"
+    )
+  elsif m["subwave_kind"] == "pause-talk" then
     jingle_now_on_air := false
     bed_on_air := false
     pause_talk_on_air := true
@@ -2450,10 +2815,18 @@ def on_meta(m) =
     pause_talk_on_air := false
     log("on_meta: bed started (#{filename})")
     bed_on_air := true
+    # The lengths the controller cut this bed to (beds.ts bedUri), copied so
+    # the admin seam read can say how long it is on air (#2517). An absent
+    # field (a bed pushed by an older controller) is written as 0. for the
+    # length and -1. for the two fades, whose 0. is real: the reader drops
+    # both as unknown.
     file.write(
       data=json.stringify(compact=true, {
         filename = filename,
-        startedAt = time()
+        startedAt = time(),
+        durationSec = float_of_string(default=0., m["subwave_bed_sec"]),
+        crossSec = float_of_string(default=-1., m["subwave_bed_cross_sec"]),
+        entrySec = float_of_string(default=-1., m["subwave_bed_entry_sec"])
       }),
       atomic=true,
       temp_dir=bed_tmp_dir,
@@ -2809,6 +3182,8 @@ server.register(
       log("Idle gate ON via server command — programme paused, mounts stay up")
     end
     cancel_jingle_overlay()
+    # A fade cannot finish while the chain is frozen; the track resumes whole.
+    cancel_fade_out()
     idle_mode := true
     "OK"
   end
@@ -2838,14 +3213,79 @@ server.register(
 # Skip the current track: .skip() on the final source propagates down the chain
 # and force-ends the track, after which cross runs the normal dj_transition into
 # the next one (dj_queue item, else auto).
+# Fade out now: the skip that ends a fade, the fade's own or an operator skip
+# while one runs. A hard switch, never a crossfade: it raises
+# `fade_out_skip_pending`, so the seam it causes (fade_out_transition) takes the
+# incoming track alone and resets the gain there. An ordinary crossfade would
+# air the faded track's buffered tail, and the gain jumps back to 1 when the
+# next item starts (on_meta), so the faded track came back at full level for
+# the length of the crossfade. It bumps the generation, so a fade's delayed
+# skip still waiting stands down, and the safety net puts the gain back if no
+# seam follows (nothing ready), so the dead-air guard is never muted.
+def fade_out_skip() =
+  fade_out_gen := fade_out_gen() + 1
+  gen = fade_out_gen()
+  fade_out_skip_pending := true
+  try
+    radio.skip()
+  catch err do
+    log(label="subwave", "fade_out skip failed (#{err})")
+  end
+  thread.run(delay=3., fun () -> begin
+    if fade_out_skip_pending() and fade_out_gen() == gen then
+      log(label="subwave", "fade_out: no seam followed the skip, gain restored")
+      cancel_fade_out()
+    end
+  end)
+end
+
+# The cancelled mic hold's skip (on_meta above), as `skip` takes it.
+mic_hold_skip := fun () -> if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+
 server.register(
   "skip",
   description="Skip the currently playing track",
   usage="skip",
   fun(_) -> begin
-    log("Skip requested via server command")
-    radio.skip()
+    if fade_out_start() >= 0. then
+      # Mid-fade: a hard switch too (fade_out_skip above), never a crossfade
+      # that brings the faded track back up.
+      log("Skip requested via server command during a fade: hard switch")
+      fade_out_skip()
+    else
+      log("Skip requested via server command")
+      radio.skip()
+    end
     "OK"
+  end
+)
+
+# Fade out now (S7): ramp the music bus to silence over <seconds>, then skip,
+# as the FADE OUT NOW block above describes. BUSY while one runs; ERROR on a
+# length outside (0, 60].
+server.register(
+  "fade_out",
+  description="Fade the current track out over <seconds>, then skip it",
+  usage="fade_out <seconds>",
+  fun(arg) -> begin
+    d = float_of_string(default=0., string.trim(arg))
+    if d <= 0. or d > 60. then
+      "ERROR: seconds must be in (0, 60]"
+    elsif fade_out_start() >= 0. then
+      "BUSY"
+    else
+      gen = fade_out_gen()
+      fade_out_dur := d
+      fade_out_start := time()
+      log("Fade out requested via server command (#{d}s)")
+      thread.run(delay=d, fun () -> begin
+        if fade_out_gen() == gen then
+          # The gain stays at 0: the seam this skip causes resets it.
+          fade_out_skip()
+        end
+      end)
+      "OK"
+    end
   end
 )
 
@@ -2936,4 +3376,66 @@ server.register(
       "OK"
     end
   end
+)
+
+# LIVE MIC (S20). `mic_hold_end <id>` ends the hold on air, so the next track
+# starts: only the hold named, so a close that races the hold's own end can
+# never skip a song. `mic_hold_cancel <id>` takes a hold not yet on air out of
+# dj_queue, matched on the id in its URI (a pending request may not be resolved
+# yet, so its metadata is not there to read). One not in that list, still in
+# next.txt or already the next source, is remembered and on_meta skips it as it
+# airs (`DEFERRED`). A hold on air answers `ON_AIR` and is the
+# controller's to end. `mic_status` is what the controller polls while a mic is
+# armed or open.
+server.register(
+  "mic_hold_end",
+  description="End the live mic hold on air, if it is this one",
+  usage="mic_hold_end <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    if mic_hold_on_air() and mic_hold_id() == hold then
+      log("Live mic hold #{hold} ended via server command")
+      if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+      "OK"
+    else
+      "NOT_ON_AIR"
+    end
+  end
+)
+
+server.register(
+  "mic_hold_cancel",
+  description="Take a live mic hold not yet on air out of dj_queue",
+  usage="mic_hold_cancel <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    q = dj_queue.queue()
+    matches = list.filter(fun(r) -> hold != "" and string.contains(substring="subwave_mic_id=\"#{hold}\"", request.uri(r)), q)
+    if hold == "" then
+      "NOT_FOUND"
+    elsif mic_hold_on_air() and mic_hold_id() == hold then
+      "ON_AIR"
+    elsif list.length(matches) == 0 then
+      kept = list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+      mic_hold_cancelled := list.prefix(8, [hold, ...kept])
+      log("Live mic hold #{hold} not in dj_queue: it is skipped if it reaches air")
+      "DEFERRED"
+    else
+      list.iter(fun(r) -> dj_queue.remove(r), matches)
+      list.iter(fun(r) -> request.destroy(r), matches)
+      log("Live mic hold #{hold} taken out of dj_queue via server command")
+      "OK"
+    end
+  end
+)
+
+server.register(
+  "mic_status",
+  description="Live mic: whether it is built and which hold is on air",
+  usage="mic_status",
+  fun(_) -> json.stringify(compact=true, {
+    enabled = mic_enabled(),
+    holdOnAir = mic_hold_on_air(),
+    holdId = mic_hold_id()
+  })
 )

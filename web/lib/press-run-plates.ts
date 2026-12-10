@@ -62,7 +62,7 @@ export const PRESS_RUN_PLATES: readonly PressRunPlate[] = [
     'A tabletop receiver — milled aluminium, weighted knobs, one glowing dot-matrix window.',
     'recon', 'Recon'),
   plate(5, 'drift', 'Drift',
-    'Ninety percent weather, ten percent type — the cover art becomes the room.',
+    'Ninety percent weather, ten percent type — the cover art becomes the room; unfocus lets it trip.',
     'classic-dark', 'Classic Dark'),
   plate(6, 'subamp', 'Subamp',
     "A compact modular player — deck, booth and log stacked like it's 1998.",

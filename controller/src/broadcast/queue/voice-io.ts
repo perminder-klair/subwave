@@ -8,7 +8,7 @@ import { isUtf8 } from 'node:buffer';
 import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
 import * as settings from '../../settings.js';
-import { sleep, type Interposed } from './pure.js';
+import { sleep, type Interposed, type JingleSeamMarker } from './pure.js';
 import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS, VOICE_MARKER_POLL_MS } from './voice-marker.js';
 import { mpegLayer3Frame, mp3FrameOffset } from '../../audio/mp3-frames.js';
 import { levelledGainDb, voiceLevellingEnabled } from '../../audio/clip-level.js';
@@ -59,6 +59,14 @@ export async function writeHandoff(path: string, contents: string | (() => strin
   return next;
 }
 
+// Settles once every handoff written to `path` so far has been consumed by
+// Liquidsoap (or its wait timed out). A write returns as soon as the file is
+// on disk, a poll before the mixer holds it, so a reader asking the mixer
+// about what was just handed over waits here first. Never rejects.
+export function handoffsLanded(path: string): Promise<void> {
+  return _handoffChains.get(path) ?? Promise.resolve();
+}
+
 // Serialize spoken playback across both voice channels, holding for the clip duration. The
 // caller returns after its handoff; the next caller waits for playback to finish. #310.
 let _voiceChain: Promise<void> = Promise.resolve();
@@ -77,6 +85,10 @@ export const HANDOFF_TO_AIR_MS = 250 + VOICE_LEADIN_MS;
 // Cap a single hold so a wildly-wrong duration estimate (or a clip that never
 // really aired) can't wedge the voice channel for minutes.
 export const VOICE_HOLD_MAX_MS = 90_000;
+// The longest clip the hold still covers whole: the hold is the clip plus the
+// lead-in before it and the tail after, capped at VOICE_HOLD_MAX_MS, so a clip
+// past this has the next speech start over its end.
+export const VOICE_CLIP_MAX_MS = VOICE_HOLD_MAX_MS - VOICE_LEADIN_MS - VOICE_TAIL_MS;
 // How long an overlay ID's start marker may take after its handoff: the mixer's
 // 0.5 s poll, the lead-in, the marker poller's own 0.5 s, and slack for a busy
 // host. Past it the mixer has refused the ID. A start later than this only
@@ -444,6 +456,27 @@ export function jingleAiredAtMs(filename: string): number {
   }
 }
 
+// The latest jingle marker as queue/pure.ts heardDelayMs reads it, or null when
+// the file is absent, unreadable or carries no usable stamp. One read, not a
+// window: the caller judges the stamp against the track's own.
+export function readJingleMarker(): JingleSeamMarker | null {
+  try {
+    const m = JSON.parse(readFileSync(config.liquidsoap.jinglePlayingFile, 'utf8'));
+    const startedAtMs = Number(m?.startedAt) * 1000; // liquidsoap time() is unix seconds
+    if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) return null;
+    const durationSec = Number(m?.durationSec);
+    const queuedSec = Number(m?.queuedSec);
+    return {
+      startedAtMs,
+      durationSec: Number.isFinite(durationSec) ? durationSec : null,
+      queuedSec: Number.isFinite(queuedSec) ? queuedSec : null,
+      placement: m?.placement === 'over' ? 'over' : 'between',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function lastAiredJingleFilename(): string | null {
   try {
     const m = JSON.parse(readFileSync(config.liquidsoap.jinglePlayingFile, 'utf8'));
@@ -556,7 +589,13 @@ export function measuredClipDurationMs(path: string): number | null {
 // continuation line skips its lead-in, so budgeting every line at this figure
 // over-estimates such an exchange, the safe direction.
 export function speechDurationMs(wavPath: string, text: string): number {
-  return clipDurationMs(wavPath, text) + VOICE_LEADIN_MS + VOICE_TAIL_MS;
+  return paddedSpeechMs(clipDurationMs(wavPath, text));
+}
+
+/** A clip of known length as the voice chain holds it: plus its lead-in and
+ *  duck tail, as speechDurationMs counts a rendered one. */
+export function paddedSpeechMs(clipMs: number): number {
+  return clipMs + VOICE_LEADIN_MS + VOICE_TAIL_MS;
 }
 
 // ~140 wpm, deliberately on the slow side so we over-, never under-estimate
