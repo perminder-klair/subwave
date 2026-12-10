@@ -309,6 +309,8 @@ decoder.metadata.add(priority=100, "subwave_grid_exit", fun (~metadata, fname) -
   limit = float_of_string(default=0., metadata["liq_cue_out"])
   if grid.kind == "exit" and limit == grid.interval and grid.seconds > 0.
     and grid.seconds < limit and limit - grid.seconds <= 0.500001 then
+    probe = metadata["subwave_grid_probe"]
+    log(label="protocol.subhttp", level=2, "whole-track grid applied: probe=#{probe} kind=exit cue_out=#{grid.seconds}s (was #{limit}s)")
     [("liq_cue_out", string(grid.seconds))]
   else
     []
@@ -361,7 +363,10 @@ def remember_subhttp_grid(uri, outfile, size, maxtime) =
   supplied_probe = list.assoc(default="", 1, fields)
   expected = list.assoc(default="", 2, fields)
   budget = min(0.25, maxtime - time() - 0.1)
-  if probe != "" then
+  # Every streamed handoff carries a probe id, but only one the controller
+  # proposed grid timing for carries a subwave_grid fragment: a handoff
+  # without one has nothing to prove and logs nothing.
+  if probe != "" and string.match(pattern="[#&]subwave_grid=", uri) then
     if supplied_probe == "" or supplied_probe != probe or expected == "" then
       log(label="protocol.subhttp", level=2, "whole-track grid proof miss: malformed handoff metadata")
     elsif string(size) != list.assoc(default="", 3, fields) then
@@ -379,6 +384,8 @@ def remember_subhttp_grid(uri, outfile, size, maxtime) =
           beat_before_end=float_of_string(default=0., list.assoc(default="", 7, fields))
         }
         subhttp_grid_proofs := [("#{probe}:#{outfile}", grid), ...list.slice(length=127, subhttp_grid_proofs())]
+        kind_name = if grid.kind == "" then "cross" else grid.kind end
+        log(label="protocol.subhttp", level=2, "whole-track grid proof verified: probe=#{probe} kind=#{kind_name} seconds=#{grid.seconds}")
       elsif ret.status != "exit" then
         log(label="protocol.subhttp", level=2, "whole-track grid proof timed out: status=#{ret.status}")
       elsif ret.status.code != 0 then
@@ -803,6 +810,12 @@ def cross_stamps(~grid=0., m) =
   else
     own = float_of_string(default=crossfade_duration(), m["liq_cross_duration"])
     own = if own < 0. then crossfade_duration() else own end
+    if grid > 0. and grid < own then
+      probe = m["subwave_grid_probe"]
+      kind = verified_grid(m, fname).kind
+      kind_name = if kind == "" then "cross" else kind end
+      log(label="protocol.subhttp", level=2, "whole-track grid applied: probe=#{probe} kind=#{kind_name} cross=#{grid}s (was #{own}s)")
+    end
     own = if grid > 0. and grid < own then grid else own end
     lead = float_of_string(default=-1., m["liq_clip_lead"])
     own = if lead >= 0. then lead + clip_seam_slack else own end
