@@ -469,15 +469,30 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
 });
 
-test('one-time schema migration removes pre-existing orphan grid rows', async () => {
+test('an open removes orphan grid rows without claiming a migration number', async () => {
   const sql = db.requireDb();
+  const version = sql.pragma('user_version', { simple: true });
   sql.pragma('foreign_keys = OFF');
   sql.prepare(`INSERT INTO whole_track_beat_grids (track_id, revision, grid_json)
     VALUES ('orphan-grid-row', 'legacy', '{}')`).run();
   sql.pragma('foreign_keys = ON');
-  sql.pragma('user_version = 37');
   db.close();
   await db.open({ embeddingDim: 8 });
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('orphan-grid-row'), 0);
-  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 38);
+  assert.equal(db.requireDb().pragma('user_version', { simple: true }), version);
+});
+
+test('an open with no grid work to do takes no write lock', async () => {
+  const path = db.requireDb().name;
+  db.close();
+  const { default: Database } = await import('better-sqlite3');
+  const rival = new Database(path, { timeout: 0 });
+  rival.exec('BEGIN IMMEDIATE');
+  try {
+    await db.open({ embeddingDim: 8 });
+  } finally {
+    rival.exec('ROLLBACK');
+    rival.close();
+  }
+  assert.ok(db.requireDb().prepare(`SELECT 1 FROM sqlite_master WHERE name = 'idx_whole_track_beat_grids_status'`).get());
 });
