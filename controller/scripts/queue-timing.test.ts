@@ -327,7 +327,7 @@ test('the seam rule, directly', async () => {
 test('a grid cross shortens the seam overlap, and only a cross the mixer took is kept', async () => {
   const { seamStartSec, exitOverlapSec, keptGridCrossSec } = await import('../src/broadcast/queue/pure.js');
   const stamped = (crossSec?: number, gridCrossSec?: number) =>
-    ({ track: { id: 't', title: 't', ...(crossSec == null ? {} : { crossSec }) }, gridCrossSec }) as any;
+    ({ track: { id: 't', title: 't', ...(crossSec == null ? {} : { crossSec }) }, gridCrossSec }) as Parameters<typeof exitOverlapSec>[0];
   assert.equal(exitOverlapSec(stamped(9, 8.6), 12), 8.6);
   assert.equal(exitOverlapSec(stamped(undefined, 8.6), 12), 8.6, 'shorter than the station crossfade too');
   assert.equal(exitOverlapSec(stamped(6, 8.6), 12), 6, 'never longer than the stamp');
