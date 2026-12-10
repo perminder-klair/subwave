@@ -104,7 +104,7 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
   try {
     const beforeBusyRequest = facetRequests;
-    assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'conflict');
+    assert.partialDeepStrictEqual(await prepareWholeBeatGrid(legacy), { outcome: 'conflict', code: 'stems-busy' });
     assert.equal(facetRequests, beforeBusyRequest);
   } finally {
     slot.releaseAnalyzerJob('pick-time-stems');
@@ -315,7 +315,7 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
       await Promise.race([started, pending.then(() => assert.fail('Grid job ended before inference'))]);
       assert.equal(lastGridDevice, 'cpu');
       await queue.maybePrepareQueuedBeatGrid();
-      assert.equal((await prepareWholeBeatGrid(id)).outcome, 'conflict');
+      assert.partialDeepStrictEqual(await prepareWholeBeatGrid(id), { outcome: 'conflict', code: 'grid-busy' });
       assert.equal(measured, before + 1);
       assert.doesNotMatch(await handoff(), /subwave_grid=/);
       assert.equal(cachedWholeBeatGrid(id), null);

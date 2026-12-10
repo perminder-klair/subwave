@@ -14,7 +14,16 @@ import * as subsonic from './subsonic.js';
 
 type Preparation =
   | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
-  | { outcome: 'missing' | 'unavailable' | 'conflict' | 'failed'; reason: string };
+  | { outcome: 'conflict'; code: ConflictCode; reason: string }
+  | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
+
+// Why a preparation could not run or could not be saved. Callers branch on the
+// code; `reason` is the operator-facing text and may change.
+//   grid-busy   another grid preparation holds the slot
+//   stems-busy  a pick-time stem separation holds the analyzer
+//   changed     the track row or recording moved during preparation
+//   size        the measured recording's size is not the library's
+export type ConflictCode = 'grid-busy' | 'stems-busy' | 'changed' | 'size';
 
 interface TrackSnapshot {
   rowId: number;
@@ -109,7 +118,7 @@ export function compactLegacyWholeBeatGridRows(afterRowId: number, throughRowId:
 }
 
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
-const sourceChanged: Preparation = { outcome: 'conflict', reason: 'The recording or its library entry changed during preparation. Try again.' };
+const sourceChanged: Preparation = { outcome: 'conflict', code: 'changed', reason: 'The recording or its library entry changed during preparation. Try again.' };
 let preparing = false;
 const backgroundRetries = new Map<string, { row: TrackSnapshot; dbNonce: string; after: number }>();
 
@@ -151,7 +160,7 @@ export async function prepareQueuedWholeBeatGrid(
       reason: 'reason' in result ? result.reason : null,
     });
     if (result.outcome !== 'measured' && result.outcome !== 'reused') {
-      if (result.outcome === 'conflict' && result.reason === 'The analyzer is busy with pick-time stem separation.') return;
+      if (result.outcome === 'conflict' && result.code === 'stems-busy') return;
       backgroundRetries.set(trackId, { row, dbNonce, after: Date.now() + BACKGROUND_RETRY_MS });
       if (backgroundRetries.size > MAX_BACKGROUND_RETRIES) {
         const oldest = backgroundRetries.keys().next().value;
@@ -166,7 +175,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
   if (!wholeBeatGridEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
-  if (preparing) return { outcome: 'conflict', reason: 'A beat grid is already being prepared.' };
+  if (preparing) return { outcome: 'conflict', code: 'grid-busy', reason: 'A beat grid is already being prepared.' };
   const before = snapshot(trackId);
   if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
   const dbNonce = getDbNonce();
@@ -177,7 +186,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
   preparing = true;
   try {
     if (!claimAnalyzerJob('beat-grid')) {
-      return { outcome: 'conflict', reason: 'The analyzer is busy with pick-time stem separation.' };
+      return { outcome: 'conflict', code: 'stems-busy', reason: 'The analyzer is busy with pick-time stem separation.' };
     }
     let answer;
     try {
@@ -197,7 +206,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
     if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid whole-track beat grid.' };
     const grid = parsed.data;
     if (before.bytes != null && grid.source.bytes !== before.bytes) {
-      return { outcome: 'conflict', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
+      return { outcome: 'conflict', code: 'size', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
     }
 
     // The worker fingerprints the exact local copy it measured and rechecks a

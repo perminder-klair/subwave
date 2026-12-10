@@ -134,11 +134,11 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           if (isHeld(id)) { run.skipped++; break; }
           const started = performance.now();
           const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
-          if (result.outcome === 'conflict' && result.reason === 'A beat grid is already being prepared.') {
+          if (result.outcome === 'conflict' && result.code === 'grid-busy') {
             await delay(1500);
             continue;
           }
-          if (result.outcome === 'conflict' && result.reason === 'The analyzer is busy with pick-time stem separation.') {
+          if (result.outcome === 'conflict' && result.code === 'stems-busy') {
             run.waiting = true;
             await delay(1500);
             continue;
