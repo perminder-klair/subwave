@@ -8,7 +8,7 @@ import { Output, isStepCount, hasToolCall, ToolLoopAgent, ToolChoiceViolationErr
 import type { ModelMessage, ToolSet, ToolLoopAgentSettings } from 'ai';
 import { z } from 'zod';
 import { PICKER_TOOL_TIMEOUT_MS as TOOL_TIMEOUT_MS } from '../tools/picker/defs.js';
-import { exactRequestIn, exactRequestStop } from '../tools/picker/tools/search-library.js';
+import { exactRequestAnswer, exactRequestIn, exactRequestStop } from '../tools/picker/exact-request.js';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
 import { stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
@@ -340,6 +340,9 @@ export async function djAgent({
         // found: a listener asking for a track the library holds was told it
         // was not there. Carrying the trail keeps those results in view.
         let nativeTrailOf: (() => { steps: StepLike[]; messages: ModelMessage[] }) | null = null;
+        // A native run that stopped on an exact named recording (#2528) has no
+        // object by design: that is an answer, not a miss.
+        const nativeExactOf = () => (nativeTrailOf ? exactRequestIn(flattenToolCalls(nativeTrailOf())) : null);
 
         // Native-first structured output. A miss falls through to the done-tool
         // path below, which takes the attribution over from here.
@@ -412,7 +415,8 @@ export async function djAgent({
                 extra: { system, messages, toolCalls, steps: nSteps, response: JSON.stringify(nObj, null, 2), ...telemetry },
               };
             }
-            console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap)}) — falling back to done-tool`);
+            if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
+            else console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap)}) — falling back to done-tool`);
           } catch (e) {
             // The native leg's own cap is not the pick's deadline: while shared
             // time remains, the done-tool path runs with what native finished.
@@ -420,7 +424,8 @@ export async function djAgent({
               && deadlineAt != null && nativeDeadlineAt != null && nativeDeadlineAt < deadlineAt
               && Date.now() < deadlineAt;
             if (!nativeCapHit && (isGenerationControlError(e) || isModelUnavailable(e))) throw e;
-            console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
+            if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
+            else console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
           }
         }
 
@@ -428,9 +433,9 @@ export async function djAgent({
         // answers (or fails). Left at ':native', a pick the done-tool run rescued
         // read as a first-pass answer, and the stats hid how often native missed.
         lastVia = 'ai-sdk:agent';
-        const nativeExact = nativeTrailOf ? exactRequestIn(flattenToolCalls(nativeTrailOf())) : null;
+        const nativeExact = nativeExactOf();
         if (nativeExact) {
-          const object = { kind: 'track', id: nativeExact.id, ack: '', intro: '' };
+          const object = exactRequestAnswer(nativeExact);
           const toolCalls = flattenToolCalls(nativeTrailOf!());
           return {
             value: { object, steps: nativeTrailOf!().steps.length, toolCalls },
@@ -598,9 +603,12 @@ export async function djAgent({
           }
         }
 
+        // A `done` in the step that returned the mark is still the model's
+        // answer: a chat reply stands, and so do lines it wrote for the track.
+        // The caller judges it against the mark (runRequestViaAgent).
         let object;
-        if (exact) {
-          object = { kind: 'track', id: exact.id, ack: '', intro: '' };
+        if (exact && !(useDoneTool && doneCallOf(result))) {
+          object = exactRequestAnswer(exact);
           lastVia = `${lastVia}:exact`;
         } else if (useDoneTool) {
           // staticToolCalls carries every step's valid tool calls, executed or
