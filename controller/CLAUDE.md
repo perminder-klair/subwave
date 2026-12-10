@@ -61,6 +61,7 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - A forced run that gets `{ available: false }` stands down (`skills/abstain-policy.ts`). "Empty" is the tool's knowledge: a drained feed returns `{ available: false, reason }`, never `{ headlines: [] }`. Don't teach `unusableDataReason` one tool's output shape.
 - Code that arrives by zip import or backup restore lands as `tool.mjs.pending`. It goes live only through `POST /dj/skills/:slug/tool/trust` with the SHA-256 of the source the operator was shown, because the loader imports every `tool.mjs` on every scan, enabled or not.
 - A skill may pin its own voice (`voiceEngine`/`voiceId`/`voiceProvider`). `skillVoiceFor` (`_agent.ts`) swaps only the speaker's voice at the two solo announce sites; co-hosted lines keep their roster voices. Its form schema and disk read run persona's voice-slot rules (`schemas/skill-server.ts`), so a new engine needs no skill edit.
+- On a `pauseTalk` show, a skill segment over `pauseTalkMinSeconds` takes a silent break whether it is solo or co-hosted: the four skill call sites (two `announce()`, two `deliverExchange()`) are the only ones that pass `pauseTalkEligible`, and an exchange is judged on its summed length and released one stable delivery id per line (`docs/internals/broadcast.md`, Pause-and-talk breaks, #2435).
 
 ## Backup and personas
 

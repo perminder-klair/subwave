@@ -232,6 +232,13 @@ export interface ExchangeClip {
   text: string;
   gainDb: number;
   onQueued?: (q: QueuedVoice) => void;
+  // A pause-and-talk exchange's line (#2435): its stable id, published as both
+  // the voice id and the pause delivery id, and its start acknowledgement read
+  // off the pause markers in place of the generic voice marker. Omitted, the
+  // line mints an id and awaits the voice marker, as every exchange always has.
+  voiceId?: string;
+  pauseDeliveryId?: string | null;
+  airMarkerPromise?: Promise<number | null>;
 }
 
 interface AirExchangeOptions {
@@ -297,12 +304,13 @@ export async function airVoiceExchange(
     const continuation = prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS;
     const leadinMs = continuation ? 0 : VOICE_LEADIN_MS;
     const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + VOICE_TAIL_MS);
-    const voiceId = mintVoiceId();
+    const voiceId = clip.voiceId || mintVoiceId();
+    const pauseDeliveryId = clip.pauseDeliveryId ?? null;
     const gain = annotatedGainDb(clip.wavPath, clip.gainDb);
     return {
       clip, clipMs, leadinMs, holdMs, voiceId,
-      uri: voiceUri(clip.wavPath, gain, voiceId, null, { noLeadin: continuation }),
-      leadinUri: voiceUri(clip.wavPath, gain, voiceId),
+      uri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, { noLeadin: continuation }),
+      leadinUri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId),
     };
   });
   const totalHoldMs = prepared.reduce((sum, p) => sum + p.holdMs, 0);
@@ -370,7 +378,8 @@ export async function airVoiceExchange(
         // Registered before this line can air: the mixer plays queued lines in
         // order, so the last one may wait a whole conversation. A marker that
         // still arrives early is buffered briefly by the reader.
-        const aired = awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
+        const aired = p.clip.airMarkerPromise
+          ?? awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
         handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, aired };
         if (index === 0) {
           try { onFirstWritten?.(); } catch { /* ignore */ }
