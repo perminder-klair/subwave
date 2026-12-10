@@ -537,23 +537,25 @@ Listeners table *is* the address to trust.
 
 ### Cloudflare Tunnel
 
-**With `subwave tunnel`, nothing to configure.** The CLI runs `cloudflared` in
-the Caddy container's network namespace, against a listener on
-`127.0.0.1:8080` that binds loopback and isn't published. Only that
-`cloudflared` can reach it, so it is the one place `docker/Caddyfile` trusts
-loopback, and there it takes the listener's address from `CF-Connecting-IP`
-(which Cloudflare sets itself, where it appends to a client's `X-Forwarded-For`)
-and hands it on as the whole `X-Forwarded-For`. The controller and Icecast both
+**With `subwave tunnel`, nothing to configure.** The CLI runs `cloudflared` on
+the compose file's tunnel network, which holds only it and Caddy, against
+Caddy's tunnel listener on `:8080`, which isn't published. That listener trusts
+only the tunnel network's container range (never its gateway, which is how this
+host reaches a container), and there it takes the listener's address from
+`CF-Connecting-IP` (which Cloudflare sets itself, where it appends to a
+client's `X-Forwarded-For`) and hands it on as the whole `X-Forwarded-For`. Any
+other peer that reaches it, a container on the compose network, is its own
+client, and its `CF-Connecting-IP` is dropped. The controller and Icecast both
 see each listener apart, with no `TRUST_CF_CONNECTING_IP` and no
 `private_ranges`. The public listener on `:80` still trusts no private or
 loopback address, so the LAN and the host itself can't forge either header
 (a rootless Docker or Podman port forwarder that delivers host-port traffic
 from `127.0.0.1` lands there, not on the tunnel listener).
 [reverse-proxy.md](reverse-proxy.md#with-the-subwave-cli) covers the dashboard
-address and what happens when Caddy is recreated.
+address, the network's addresses and moving a tunnel from an older CLI.
 
 **Running `cloudflared` yourself**, you can do the same: run it with
-`--network container:sub-wave-caddy` and point it at `http://127.0.0.1:8080`.
+`--network sub-wave-tunnel-net` and point it at `http://caddy:8080`.
 Otherwise a tunnel needs one extra step, because there are two hops to fix
 rather than one. `cloudflared` runs as its own container, so the peer reaching
 Caddy is a private

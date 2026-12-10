@@ -1,23 +1,31 @@
-// docker/Caddyfile's two listeners (#2462). `subwave tunnel` runs cloudflared
-// in Caddy's network namespace against a loopback-only listener, so each
-// public listener keeps their own address for every per-IP limit in
-// middleware/ratelimit.ts. What makes that safe is all in the Caddyfile, so it
-// is pinned here:
+// docker/Caddyfile's two listeners (#2462, #2513). `subwave tunnel` runs
+// cloudflared on docker-compose.yml's tunnel network, which holds only it and
+// Caddy, against the tunnel listener, so each public listener keeps their own
+// address for every per-IP limit in middleware/ratelimit.ts. What makes that
+// safe is all in the Caddyfile and the compose file, so it is pinned here:
 //
-//   - The tunnel listener binds 127.0.0.1 and its port is not published, so
-//     only a process in the namespace (cloudflared) reaches it. It alone
-//     trusts loopback, and the client there is CF-Connecting-IP, which it
-//     writes over cloudflared's X-Forwarded-For: Cloudflare APPENDS to a
-//     client's chain, so the left-most entry is the client's to choose.
+//   - The tunnel listener's port is not published. It trusts the tunnel
+//     network's container range (and loopback, for a tunnel still in Caddy's
+//     namespace), and the client there is CF-Connecting-IP, which it writes
+//     over cloudflared's X-Forwarded-For: Cloudflare APPENDS to a client's
+//     chain, so the left-most entry is the client's to choose. Any other peer
+//     (a container on the compose network reaches the port too) is its own
+//     client, and its CF-Connecting-IP is dropped.
+//   - The network's gateway, the address this host's traffic comes from, is
+//     pinned outside that range: left to docker it is the range's first
+//     address, and the host would be trusted.
 //   - The public listener trusts no private or loopback range (a rootless
 //     port forwarder may deliver host-port traffic from 127.0.0.1), and drops
 //     CF-Connecting-IP from any peer it doesn't trust.
-//   - Both serve one route table, and the CLI dials the port declared here.
+//   - Both serve one route table, and the CLI dials the port, network and
+//     name declared here.
 //
 // The text is read, not run: CI has no Caddy. The behaviour was checked against
-// caddy:2-alpine (see the PR): a forged chain through the tunnel listener
-// reached the upstream as `<CF-Connecting-IP>, 127.0.0.1`, and a forged
-// CF-Connecting-IP from the LAN or localhost reached it as nothing.
+// caddy:2-alpine on a copy of the network (see the PR): through the tunnel
+// listener a forged chain from a tunnel peer reached the upstream as
+// `<CF-Connecting-IP>, <peer>`, and a forged CF-Connecting-IP from the compose
+// network or from this host (the gateway) reached it as nothing, with the peer
+// as the client; through a Caddy restart the tunnel kept answering.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,7 +55,8 @@ function block(head: RegExp, from = 0): string[] {
 // A global `servers` block's trusted ranges, continuation lines joined.
 function trusted(body: string[]): string[] {
   const text = body.join(' ').replace(/\\\s+/g, ' ');
-  const m = text.match(/trusted_proxies\s+static\s+([^}]*?)(?=\s(?:client_ip_headers|trusted_proxies_strict)\b|$)/);
+  // `.*?`, not `[^}]*?`: a range may be an env placeholder, `{$NAME:default}`.
+  const m = text.match(/trusted_proxies\s+static\s+(.*?)(?=\s(?:client_ip_headers|trusted_proxies_strict)\b|$)/);
   assert.ok(m, 'a trusted_proxies static list');
   return m[1].trim().split(/\s+/);
 }
@@ -55,14 +64,81 @@ function trusted(body: string[]): string[] {
 // The site listener that is not :80.
 const PORT = Number([...caddyfile.matchAll(/^:(\d+)\s*\{/gm)].map((m) => m[1]).find((p) => p !== '80'));
 
-test('the tunnel listener binds loopback only, and is the only one that trusts it', () => {
+const compose = readFileSync(root + 'docker-compose.yml', 'utf8');
+
+// docker-compose.yml's top-level `networks.tunnel` block, as text.
+function tunnelNetwork(): string {
+  const at = compose.search(/^networks:\s*$/m);
+  assert.notEqual(at, -1, 'a top-level networks block');
+  const rest = compose.slice(at).split('\n').slice(1);
+  const end = rest.findIndex((l) => /^\S/.test(l));
+  return rest.slice(0, end === -1 ? undefined : end).join('\n');
+}
+
+// A compose default: `${NAME:-value}`.
+function composeDefault(text: string, key: string): string {
+  const m = text.match(new RegExp(`${key}:\\s*\\$\\{\\w+:-([^}]+)\\}`));
+  assert.ok(m, `${key} has a default`);
+  return m[1];
+}
+
+const ipv4 = (a: string) => a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+function cidr(c: string): [number, number] {
+  const [addr, bits] = c.split('/');
+  const size = 2 ** (32 - Number(bits));
+  const start = ipv4(addr) - (ipv4(addr) % size);
+  return [start, start + size - 1];
+}
+const within = (inner: string, outer: string) => {
+  const [a, b] = cidr(inner);
+  const [c, d] = cidr(outer);
+  return a >= c && b <= d;
+};
+
+test('the tunnel listener trusts the tunnel network\'s container range and loopback, nothing else', () => {
   assert.ok(Number.isInteger(PORT) && PORT > 0, 'a second site listener besides :80');
   const site = block(new RegExp(`^:${PORT}\\s*\\{`));
-  assert.ok(site.includes('bind 127.0.0.1'), 'binds 127.0.0.1, so nothing outside the namespace reaches it');
+  assert.ok(!site.some((l) => l.startsWith('bind ')), 'listens on the tunnel network, not loopback alone');
 
-  const servers = block(new RegExp(`^\\s*servers\\s+127\\.0\\.0\\.1:${PORT}\\s*\\{`));
-  assert.deepEqual(trusted(servers), ['127.0.0.1/32'], 'trusts loopback, IPv4 only, nothing else');
+  const servers = block(new RegExp(`^\\s*servers\\s+:${PORT}\\s*\\{`));
+  const ranges = trusted(servers);
+  assert.deepEqual(ranges, ['{$SUBWAVE_TUNNEL_PEERS:10.217.250.4/30}', '127.0.0.1/32'],
+    'the peers compose hands it, and loopback for a tunnel still in Caddy\'s namespace');
   assert.ok(servers.includes('client_ip_headers CF-Connecting-IP'), 'the client is the address Cloudflare set');
+});
+
+test('the tunnel network holds the trusted range, with this host\'s gateway outside it', () => {
+  const net = tunnelNetwork();
+  assert.match(net, /^ {2}tunnel:\s*$/m);
+  const subnet = composeDefault(net, 'subnet');
+  const gateway = composeDefault(net, 'gateway');
+  const peers = composeDefault(net, 'ip_range');
+  assert.ok(within(peers, subnet), `${peers} sits inside ${subnet}`);
+  assert.ok(within(`${gateway}/32`, subnet), `${gateway} is in ${subnet}`);
+  assert.ok(!within(`${gateway}/32`, peers), `the gateway ${gateway} is never a trusted peer`);
+  // Outside docker's default pools, so it can't land on a network docker
+  // already handed out (172.17-31.x, 192.168.x).
+  assert.doesNotMatch(subnet, /^(172\.(1[7-9]|2\d|3[01])\.|192\.168\.)/);
+  // The same range the Caddyfile defaults to, and the one compose hands Caddy.
+  assert.ok(caddyfile.includes(`{$SUBWAVE_TUNNEL_PEERS:${peers}}`), 'the Caddyfile defaults to the same range');
+  assert.ok(compose.includes(`SUBWAVE_TUNNEL_PEERS=\${SUBWAVE_TUNNEL_PEERS:-${peers}}`), 'compose hands Caddy the range');
+  assert.ok(net.includes('ip_range: ${SUBWAVE_TUNNEL_PEERS:-'), 'one variable for the range on both sides');
+});
+
+test('only Caddy joins the tunnel network from the compose file', () => {
+  const services = compose.slice(compose.search(/^services:/m), compose.search(/^networks:/m));
+  const joiners = [...services.matchAll(/^ {2}([\w-]+):\s*$[\s\S]*?(?=^ {2}[\w-]+:\s*$|(?![\s\S]))/gm)]
+    .filter((m) => /^ {6}- tunnel\s*$/m.test(m[0]))
+    .map((m) => m[1]);
+  assert.deepEqual(joiners, ['caddy']);
+});
+
+test('the tunnel listener drops CF-Connecting-IP from any peer it does not trust', () => {
+  const site = block(new RegExp(`^:${PORT}\\s*\\{`));
+  assert.equal(site.find((l) => l.startsWith('@cf_unvouched')), '@cf_unvouched not vars {http.vars.trusted_proxy} true');
+  const drop = site.indexOf('request_header @cf_unvouched -CF-Connecting-IP');
+  assert.notEqual(drop, -1);
+  assert.ok(drop < site.indexOf('import station'), 'before the routes see the request');
 });
 
 test('the tunnel listener hands on the client address as the whole X-Forwarded-For', () => {
@@ -102,12 +178,16 @@ test('both listeners serve the one route table', () => {
 });
 
 test('the tunnel port is not published, and the CLI dials the one declared here', () => {
-  const compose = readFileSync(root + 'docker-compose.yml', 'utf8');
   assert.doesNotMatch(compose, new RegExp(`:${PORT}"?\\s*$`, 'm'), 'docker-compose.yml publishes no tunnel port');
 
   const cli = readFileSync(root + 'cli/src/tunnel.ts', 'utf8');
   assert.match(cli, new RegExp(`export const TUNNEL_EDGE_PORT = ${PORT};`));
-  // The namespace the CLI joins is the bundled edge's.
+  // The network the CLI joins is compose's, and the name it dials is Caddy's
+  // service there; the container name is the one a #2462 tunnel joined.
+  const network = cli.match(/export const TUNNEL_NETWORK = '([^']+)'/)?.[1];
+  assert.ok(network && new RegExp(`^ {4}name:\\s*${network}\\s*$`, 'm').test(tunnelNetwork()), `${network} is the tunnel network's name`);
+  assert.match(cli, /export const TUNNEL_EDGE_HOST = 'caddy';/);
+  assert.match(compose, /^ {2}caddy:\s*$/m, 'caddy is the edge\'s service name');
   const name = cli.match(/export const CADDY_CONTAINER = '([^']+)'/)?.[1];
   assert.ok(name && new RegExp(`container_name:\\s*${name}\\b`).test(compose), `${name} is the caddy service's container_name`);
 });
