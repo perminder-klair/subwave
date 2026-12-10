@@ -200,6 +200,44 @@ test('the real workflow builds both CUDA images, so the lockstep rule compares s
   ]);
 });
 
+// subwave-tts-heavy-cuda (#2527) is a two-build image on the same tag table,
+// but outside the lockstep: Chatterbox's torch is its own upstream pin, so a
+// wheel can move for it alone. Rules 1 and 2 still bind it.
+test('the real workflow builds subwave-tts-heavy-cuda once per wheel, cu128 primary', () => {
+  const builds = loadMatrix(readFileSync(WORKFLOW, 'utf8'))
+    .filter((e) => e.image === 'subwave-tts-heavy-cuda')
+    .map((e) => ({ family: e.cuda_family, primary: e.primary, arch: e.arch_tags, big: e.big_build, platforms: e.platforms }));
+  assert.deepEqual(builds, [
+    { family: 'cu128', primary: true, arch: 'turing ampere ada hopper blackwell', big: true, platforms: 'linux/amd64' },
+    { family: 'cu124', primary: false, arch: 'maxwell pascal volta', big: true, platforms: 'linux/amd64' },
+  ]);
+});
+
+test('subwave-tts-heavy-cuda moving a tag on its own passes: it is not in the lockstep', () => {
+  const include = loadMatrix(readFileSync(WORKFLOW, 'utf8'));
+  const tts = include.filter((e) => e.image === 'subwave-tts-heavy-cuda');
+  const cu124 = tts.find((e) => e.cuda_family === 'cu124');
+  const cu128 = tts.find((e) => e.cuda_family === 'cu128');
+  assert.ok(cu124 && cu128, 'the real workflow has both tts-heavy builds');
+  cu124.arch_tags = 'maxwell pascal';
+  cu128.arch_tags = `volta ${String(cu128.arch_tags)}`;
+  assert.deepEqual(checkPublishMatrix(include), []);
+});
+
+test('subwave-tts-heavy-cuda still needs one primary and one owner per tag', () => {
+  const twoPrimaries = loadMatrix(readFileSync(WORKFLOW, 'utf8'));
+  for (const e of twoPrimaries) if (e.image === 'subwave-tts-heavy-cuda') e.primary = true;
+  assert.deepEqual(checkPublishMatrix(twoPrimaries), ['subwave-tts-heavy-cuda has 2 primary builds; exactly one takes :latest']);
+
+  const sharedTag = loadMatrix(readFileSync(WORKFLOW, 'utf8'));
+  const cu128 = sharedTag.find((e) => e.image === 'subwave-tts-heavy-cuda' && e.cuda_family === 'cu128');
+  assert.ok(cu128);
+  cu128.arch_tags = `pascal ${String(cu128.arch_tags)}`;
+  const errors = checkPublishMatrix(sharedTag);
+  assert.equal(errors.length, 1, errors.join('\n'));
+  assert.match(errors[0], /subwave-tts-heavy-cuda.*pascal|pascal.*subwave-tts-heavy-cuda/);
+});
+
 // The analyze worker names a card's tag in its fallback warning from its own
 // sm → tag table (_ARCH_TAGS in analyze_worker.py). A tag added to or renamed
 // in the matrix, or in that table, alone would have the warning point

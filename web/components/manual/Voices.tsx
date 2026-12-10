@@ -258,20 +258,22 @@ def speak():
 
         <p>
           <strong>The native route: GPU-enable the bundled sidecar.</strong>{' '}
-          The shipped <code className="bs-code-inline">tts-heavy</code> image installs
+          The default <code className="bs-code-inline">tts-heavy</code> image installs
           CPU-only PyTorch wheels, so setting{' '}
-          <code className="bs-code-inline">TTS_HEAVY_DEVICE=cuda</code> on its own silently
-          falls back to CPU. To drive the card natively (and keep reference-WAV cloning),
-          point the <code className="bs-code-inline">CHATTERBOX_TORCH_INDEX_URL</code> build
-          arg at a CUDA wheel index and bring the sidecar up with the{' '}
-          <code className="bs-code-inline">docker-compose.tts-heavy-gpu.yml</code> overlay,
-          which carries the GPU reservation for you. No Dockerfile editing, just a local
-          build on a host with the NVIDIA Container Toolkit.
+          <code className="bs-code-inline">TTS_HEAVY_DEVICE=cuda</code> on its own falls back
+          to CPU (the sidecar log says the image is the reason). To drive the card natively
+          (and keep reference-WAV cloning), bring the sidecar up with the{' '}
+          <code className="bs-code-inline">docker-compose.tts-heavy-gpu.yml</code> overlay. It
+          swaps in the published{' '}
+          <code className="bs-code-inline">subwave-tts-heavy-cuda</code> image and carries the
+          GPU reservation for you; cards older than the RTX 20-series pick their build with{' '}
+          <code className="bs-code-inline">TTS_HEAVY_CUDA_TAG</code>. No rebuild, just a host
+          with the NVIDIA Container Toolkit.
         </p>
         <p className="text-muted">
           The full step-by-step for both routes lives in{' '}
           <code className="bs-code-inline">docs/gpu-tts.md</code> in the repo, including the
-          exact build args and the compose GPU reservation. The DJ itself is unchanged
+          tag for each card and a local-build fallback. The DJ itself is unchanged
           either way; this only swaps where the Chatterbox voice is rendered. For the model
           that <em>writes</em> the show rather than speaks it, see{' '}
           <Link href="/manual/llm">Models &amp; Tokens</Link>.

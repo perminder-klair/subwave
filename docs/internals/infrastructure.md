@@ -182,12 +182,18 @@ and starts FastAPI with `/opt/server/venv/bin/uvicorn` to preserve that isolatio
 
 <a id="aio-cuda-tags"></a>
 **CUDA tags: an architecture tag names a GPU, not a wheel (#2265, #2280).**
-`subwave-aio-cuda` and `subwave-analyzer-cuda` are each published once per
-torch wheel, and operators pick one by their card's architecture: the AIO by
-its container tag, the split stack by `ANALYZER_CUDA_TAG`, which
-`docker-compose.analyzer-gpu.yml` reads ahead of `SUBWAVE_VERSION`, so an
-install that leaves it unset pulls exactly the image it did before. Both
-images carry the same tags with the same builds behind them. This table is the
+`subwave-aio-cuda`, `subwave-analyzer-cuda` and `subwave-tts-heavy-cuda` are
+each published once per torch wheel, and operators pick one by their card's
+architecture: the AIO by its container tag, the split stack's analyzer by
+`ANALYZER_CUDA_TAG`, which `docker-compose.analyzer-gpu.yml` reads ahead of
+`SUBWAVE_VERSION`, so an install that leaves it unset pulls exactly the image
+it did before, and its Chatterbox sidecar by `TTS_HEAVY_CUDA_TAG`, which
+`docker-compose.tts-heavy-gpu.yml` reads the same way. The AIO and the analyzer
+carry the same tags with the same builds behind them. `subwave-tts-heavy-cuda`
+uses the same tags and today the same builds, but stays out of that lockstep
+(#2527): its torch is Chatterbox's own upstream pin, torch 2.6.0 on cu124 and
+the 2.9.1 Blackwell override on cu128 (`docs/gpu-tts.md`), so a wheel may move
+for it alone. This table is the
 one place that maps a tag to a build; the README, `docs/unraid.md`,
 `docs/tts-heavy.md` and the in-app guides link here or name a tag by its card
 rather than restate it. The analyze worker names a card's tag too, when its
@@ -224,20 +230,22 @@ GPUs, or `:latest`, would strand the older cards the day a newer wheel drops
 them. Never point an architecture tag at a build that dropped its GPU, and
 never fold several GPUs into one tag.
 
-`publish-images.yml` encodes this per matrix entry. Each `subwave-aio-cuda`
-and `subwave-analyzer-cuda` entry sets `cuda_family`, `primary` and
-`arch_tags`, so moving a GPU to another build moves one word between two
-`arch_tags` lines, on both images together: otherwise the AIO and the split
-stack disagree about a card. `cuda_family` is also the wheel: the build step
-passes it to `Dockerfile.aio` or `Dockerfile.analyzer` as `TORCH_CUDA`, whose
-`case` fails on a family it has no index for, so a build's tags and its
-wheel can't disagree. Each job sees only its own entry, so the `tagplan` step
+`publish-images.yml` encodes this per matrix entry. Each `subwave-aio-cuda`,
+`subwave-analyzer-cuda` and `subwave-tts-heavy-cuda` entry sets
+`cuda_family`, `primary` and `arch_tags`, so moving a GPU to another build
+moves one word between two `arch_tags` lines, on the AIO and the analyzer
+together: otherwise the AIO and the split stack disagree about a card.
+`cuda_family` is also the wheel: the build step passes it to `Dockerfile.aio`,
+`Dockerfile.analyzer` or `Dockerfile.tts-heavy` as `TORCH_CUDA`, whose `case`
+fails on a family it has no index for, so a build's tags and its wheel can't
+disagree. Each job sees only its own entry, so the `tagplan` step
 checks only that entry's shape (a `cuda_family` build says `primary: true` or
 `false`, and `arch_tags` needs a `cuda_family`). The rules across entries run
 in `lint.yml` on every PR: `controller/scripts/check-publish-matrix.ts` fails an
 image with no primary or two, and a build or architecture tag on more than one
 entry, because either races two jobs for one tag on a release. It also fails
-the two CUDA images out of lockstep: a tag one carries and the other lacks, or
+the AIO and analyzer CUDA images out of lockstep (`LOCKSTEP_IMAGES`, which
+leaves `subwave-tts-heavy-cuda` out): a tag one carries and the other lacks, or
 a tag (`:latest` included) on a different `cuda_family` in each. Only the
 primary build takes `:latest`, the plain version tags and the plain `sha-`
 commit tag; another build's commit tag is `sha-<family>-`. A non-primary build
