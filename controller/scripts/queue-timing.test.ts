@@ -322,6 +322,36 @@ test('the seam rule, directly', async () => {
   assert.equal(pendingStemCueInSec({ stemSeam: true }), 0);
 });
 
+// A whole-track grid cross shortens the outgoing's exit to start on a
+// downbeat; the mixer takes the shorter of it and the stamp (cross_stamps).
+test('a grid cross shortens the seam overlap, and only a cross the mixer took is kept', async () => {
+  const { seamStartSec, exitOverlapSec, keptGridCrossSec } = await import('../src/broadcast/queue/pure.js');
+  const stamped = (crossSec?: number, gridCrossSec?: number) =>
+    ({ track: { id: 't', title: 't', ...(crossSec == null ? {} : { crossSec }) }, gridCrossSec }) as any;
+  assert.equal(exitOverlapSec(stamped(9, 8.6), 12), 8.6);
+  assert.equal(exitOverlapSec(stamped(undefined, 8.6), 12), 8.6, 'shorter than the station crossfade too');
+  assert.equal(exitOverlapSec(stamped(6, 8.6), 12), 6, 'never longer than the stamp');
+  assert.equal(exitOverlapSec(stamped(9, 0), 12), 9, 'zero is no proposal');
+  assert.equal(seamStartSec(100, stamped(9, 8.6), {}, 12), 91.4);
+  assert.equal(seamStartSec(100, stamped(9, 8.6), { bedded: true, bedDelaySec: 10 }, 12), 110, 'a bed replaces the seam');
+  assert.equal(keptGridCrossSec(8.6, 8.6), 8.6);
+  assert.equal(keptGridCrossSec(8.6, 8.6004), 8.6, 'the mixer reads three decimals');
+  assert.equal(keptGridCrossSec(8.6, 0), undefined, 'a refused proof');
+  assert.equal(keptGridCrossSec(8.6, undefined), undefined, 'an older mixer reports nothing');
+  assert.equal(keptGridCrossSec(undefined, 8.6), undefined);
+});
+
+test('the forecast walk reads the shortened grid cross', async () => {
+  onAir(200, 50);
+  await push('a', 180);
+  await push('b', 240);
+  queue.upcoming[0].track.crossSec = 6;
+  const plain = airsInSec(upcomingRows()[1].airsAt)!;
+  queue.upcoming[0].gridCrossSec = 4.5;
+  const shortened = airsInSec(upcomingRows()[1].airsAt)!;
+  assert.ok(Math.abs(shortened - plain - 1.5) < 0.5, `b moved ${shortened - plain}s`);
+});
+
 // The steer's lead is the same walk as airsAt: a track queued behind the tail
 // is forecast where the lead said it would start.
 test("a steer's lead is where a track queued behind the tail is forecast", async () => {

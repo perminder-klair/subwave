@@ -2918,7 +2918,10 @@ def on_meta(m) =
       subsonic_id = subsonic_id,
       filename = filename,
       timestamp = ts,
-      cueOutSec = float_of_string(default=0., m["liq_cue_out"])
+      cueOutSec = float_of_string(default=0., m["liq_cue_out"]),
+      # The verified grid cross for this track's exit (0. = none), so the
+      # controller's seam forecast drops a proposal the proof refused.
+      gridCrossSec = verified_grid_cross(m)
     })
     # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
     # failure as null, so an in-place write blanks now-playing for a tick.

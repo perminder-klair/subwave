@@ -706,9 +706,16 @@ export function requestWaitClause(input: {
 // behind it is judged on the station crossfade. Every stamp is capped at that
 // figure (music/mix.ts), so a row behind an unsent track reads early by what
 // its stamp turns out to fall short, never late.
+//   * a whole-track grid cross (grid-transition-policy.ts, kind cross or loop)
+//     shortens the outgoing's exit to start on a downbeat. The drain records
+//     the proposal as `gridCrossSec`, and the overlap is the shorter of it and
+//     the stamp, because the mixer takes the shorter (radio.liq cross_stamps).
+//     The mixer applies it only after its hash proof, and reports what it
+//     applied in now-playing.json as the track starts; the watcher drops a
+//     proposal the mixer did not take, so the forecast follows the seam.
 export function seamStartSec(
   outgoingEndSec: number,
-  outgoing: Pick<QueueItem, 'track'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
   incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'>,
   stationCrossSec: number,
 ): number {
@@ -725,12 +732,22 @@ export function seamStartSec(
 // carries one, else the station crossfade. Unknown outgoing (an untracked
 // auto.m3u play) carries no stamp, so the mixer uses its crossfade there too.
 export function exitOverlapSec(
-  outgoing: Pick<QueueItem, 'track'> | null | undefined,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
   stationCrossSec: number,
 ): number {
   const own = outgoing?.track?.crossSec;
-  if (typeof own === 'number' && Number.isFinite(own) && own >= 0) return own;
-  return stationOverlapSec(stationCrossSec);
+  const stamp = typeof own === 'number' && Number.isFinite(own) && own >= 0 ? own : stationOverlapSec(stationCrossSec);
+  const grid = outgoing?.gridCrossSec;
+  return typeof grid === 'number' && Number.isFinite(grid) && grid > 0 && grid < stamp ? grid : stamp;
+}
+
+// The grid cross a started track keeps: the drain's proposal only when the
+// mixer reported applying that same figure (now-playing.json gridCrossSec,
+// written to three decimals). A failed proof reports 0 and an older mixer
+// reports nothing; either way the exit falls back to the track's own stamp.
+export function keptGridCrossSec(proposedSec: number | undefined, reported: unknown): number | undefined {
+  if (proposedSec == null) return undefined;
+  return typeof reported === 'number' && Math.abs(reported - proposedSec) < 0.002 ? proposedSec : undefined;
 }
 
 function stationOverlapSec(stationCrossSec: number): number {

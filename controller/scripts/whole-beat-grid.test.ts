@@ -358,9 +358,12 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     const probe = verified.match(/subwave_grid_probe="([a-f0-9]{16})"/)?.[1];
     assert.ok(probe);
     assert.ok(verified.endsWith(`#subwave_probe=${probe}&subwave_grid=${'d'.repeat(64)}:123:8.600`));
+    // The cross proposal is what the seam forecast reads (queue/pure.ts).
+    assert.equal(queue.upcoming[0].gridCrossSec, 8.6);
     assert.match(await handoff({ chop: true }), /:9\.000:chop:0\.500000:8\.600$/);
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
+    assert.equal(queue.upcoming[0].gridCrossSec, undefined, 'a washout keeps its full overlap');
     assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
     const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
     db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0

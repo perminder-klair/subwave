@@ -113,7 +113,7 @@ test('GET /state carries no booth log, so no operator line reaches it', async ()
 
 test('GET /now-playing omits the internal cue-out stamp', async () => {
   const prior = { value: queue._nowPlaying, fresh: queue._nowPlayingFresh };
-  queue._nowPlaying = { title: 'Fixture', artist: 'Fixture', cueOutSec: 112.75 } as never;
+  queue._nowPlaying = { title: 'Fixture', artist: 'Fixture', cueOutSec: 112.75, gridCrossSec: 8.75 } as never;
   queue._nowPlayingFresh = true;
   try {
     const res = await fetch(`${base}/now-playing`);
@@ -121,6 +121,7 @@ test('GET /now-playing omits the internal cue-out stamp', async () => {
     const body = await res.json() as { nowPlaying: Record<string, unknown> };
     assert.equal(body.nowPlaying.title, 'Fixture');
     assert.ok(!('cueOutSec' in body.nowPlaying));
+    assert.ok(!('gridCrossSec' in body.nowPlaying));
   } finally {
     queue._nowPlaying = prior.value;
     queue._nowPlayingFresh = prior.fresh;

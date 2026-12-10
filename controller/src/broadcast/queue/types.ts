@@ -246,6 +246,11 @@ export interface QueueItem {
   // A streamed grid exit reserves the earlier cue until the mixer reports
   // whether it applied the proposal or used this original cutoff.
   gridExitBaselineSec?: number;
+  // A streamed grid cross (or loop) the drain proposed: the shorter exit
+  // overlap the mixer takes once its hash proof passes. The seam forecast
+  // reads it (queue/pure.ts exitOverlapSec); dropped when the mixer reports
+  // it did not apply it.
+  gridCrossSec?: number;
   // Stem-blend seam (feature: stem-blend transitions). `stemBlend` rides the
   // OUTGOING item: a rendered clip airs after it (written to next.txt right
   // behind its own URI). `stemSeam`/`stemCueInSec` ride the INCOMING item:
@@ -296,6 +301,8 @@ export interface NowPlaying {
   album?: string | null;
   subsonic_id?: string | null;
   cueOutSec?: number;
+  // The grid cross the mixer verified for this track's exit (0 = none).
+  gridCrossSec?: number;
   [k: string]: unknown;
 }
 

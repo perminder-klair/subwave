@@ -263,8 +263,12 @@ router.get('/now-playing', async (req, res) => {
         }
       }
     }
-    // cueOutSec is mixer/queue coordination state, not listener metadata.
-    if (nowPlaying) delete nowPlaying.cueOutSec;
+    // cueOutSec and gridCrossSec are mixer/queue coordination state, not
+    // listener metadata.
+    if (nowPlaying) {
+      delete nowPlaying.cueOutSec;
+      delete nowPlaying.gridCrossSec;
+    }
     // From the 15s listener-monitor cache; no per-request Icecast hit.
     const stream = getStreamStatus();
     const stationSettings = settings.get();

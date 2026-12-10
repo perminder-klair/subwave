@@ -151,6 +151,7 @@ import {
   exchangeSegment,
   formatAgo,
   heldAnchorPlayableSec,
+  keptGridCrossSec,
   knownDurationSec,
   linkClockDrifted,
   nextTransitionLabel,
@@ -2612,6 +2613,7 @@ class Queue {
             liveMax && itemDurSec > liveMax ? liveMax : null]);
           item.cueOutSec = earlyEnds.length ? Math.min(...earlyEnds) : undefined;
           item.gridExitBaselineSec = undefined;
+          item.gridCrossSec = undefined;
           if (!liveMax && item.track.washoutAuto) {
             delete item.track.washout;
             delete item.track.washoutAuto;
@@ -2661,6 +2663,12 @@ class Queue {
                   // Reserve for the earlier end until the mixer reports its actual cue.
                   item.gridExitBaselineSec = decision.baselineSec;
                   item.cueOutSec = decision.transition.seconds;
+                }
+                // A cross or loop proposal shortens this track's exit overlap;
+                // the seam forecast reads it until the mixer says otherwise.
+                if ((decision.transition.kind === 'cross' || decision.transition.kind === 'loop')
+                  && crossSec != null && decision.transition.seconds < crossSec) {
+                  item.gridCrossSec = decision.transition.seconds;
                 }
               }
             }
@@ -4760,6 +4768,10 @@ class Queue {
         && (np.cueOutSec === item.cueOutSec || np.cueOutSec === item.gridExitBaselineSec)) {
         this.current.cueOutSec = np.cueOutSec;
       }
+      // The mixer reports the grid cross it verified for this track's exit. A
+      // proposal it did not take (a failed hash proof, an older mixer that
+      // reports nothing) leaves the exit on the track's own stamp.
+      this.current.gridCrossSec = keptGridCrossSec(item.gridCrossSec, np.gridCrossSec);
       // A timed-out intro pre-render is keyed by the queued item. The current
       // item is a spread clone, so carry the lifecycle across that identity
       // hand-off before airIntro tries to reuse it.
