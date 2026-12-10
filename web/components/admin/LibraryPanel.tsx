@@ -13,6 +13,8 @@ import EraReviewSection from './library/EraReviewSection';
 import TracksTab from './library/tabs/TracksTab';
 import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
+import CatalogueTab from './library/tabs/CatalogueTab';
+import MixesTab from './library/tabs/MixesTab';
 import { Tabs } from './library/Tabs';
 import { AddToPlaylistBar } from './library/AddToPlaylistBar';
 
@@ -162,6 +164,10 @@ function LibraryBody() {
           urlRestored={urlRestored}
         />
       )}
+
+      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} />}
+
+      {tab === 'mixes' && <MixesTab />}
 
       {tab === 'era' && <EraReviewSection />}
 

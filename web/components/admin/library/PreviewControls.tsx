@@ -8,7 +8,8 @@ import { Play, Pause, Loader2, AlertTriangle, X, Volume1, Volume2, VolumeX } fro
 import { Btn } from '../ui';
 import { cn } from '../../../lib/cn';
 import { useAdminAuth, ADMIN_API_URL } from '../../../lib/adminAuth';
-import { adminJson } from '../../../lib/admin-query';
+import { adminJson, useAdminQuery } from '../../../lib/admin-query';
+import { fetchTrackPeaks, libraryKeys } from './queries';
 import { Thumb } from './bits';
 import { canSetVolume, fmtClock, usePreviewPlayer, type PreviewLink, type PreviewPlayer, type PreviewSnapshot } from './preview-player';
 import type { Track } from './types';
@@ -70,24 +71,74 @@ export function PreviewBar({ track, snap, player }: { track: Track; snap: Previe
   return (
     <div className="lib-preview">
       <span className="lib-preview-time">{fmtClock(snap.time)}</span>
-      <input
-        type="range"
-        min={0}
-        max={duration || 1}
-        step={0.1}
-        value={Math.min(snap.time, duration || 1)}
-        disabled={!duration}
-        onChange={e => player.seek(Number(e.target.value))}
-        aria-label={`Position in ${track.title || 'track'}`}
-        aria-valuetext={`${fmtClock(snap.time)} of ${fmtClock(duration)}`}
-        className="min-w-0 flex-1 accent-[var(--accent)]"
-      />
+      <SeekBar track={track} time={snap.time} duration={duration} onSeek={t => player.seek(t)} />
       <span className="lib-preview-time">{snap.status === 'error' ? 'error' : fmtClock(duration)}</span>
       <VolumeControl snap={snap} player={player} />
       <Btn sm onClick={() => player.stop()} title="Stop the preview" aria-label="Stop the preview">
         <X size={12} />
       </Btn>
     </div>
+  );
+}
+
+// The seek bar, drawn over the track's loudness bars when the station has
+// read them (GET /library/track/:id/peaks: a stored curve, never a decode).
+// The range input stays the control, keyboard and screen reader included: over
+// the bars it is transparent, and the bars show where the preview is. A track
+// the whole-file pass has not read keeps the plain bar.
+function SeekBar({ track, time, duration, onSeek }: {
+  track: Track;
+  time: number;
+  duration: number;
+  onSeek: (t: number) => void;
+}) {
+  const { adminFetch, needsAuth, hydrated } = useAdminAuth();
+  const peaksQuery = useAdminQuery<number[] | null>({
+    key: libraryKeys.peaks(track.id),
+    adminFetch,
+    enabled: hydrated && !needsAuth && !!track.id,
+    // One stored curve per file; a new measurement is a new visit's read.
+    staleTime: Infinity,
+    request: (fetcher, signal) => fetchTrackPeaks(fetcher, track.id, signal),
+  });
+  const peaks = peaksQuery.data ?? null;
+  const at = duration ? Math.min(1, Math.max(0, time / duration)) : 0;
+  const input = (
+    <input
+      type="range"
+      min={0}
+      max={duration || 1}
+      step={0.1}
+      value={Math.min(time, duration || 1)}
+      disabled={!duration}
+      onChange={e => onSeek(Number(e.target.value))}
+      aria-label={`Position in ${track.title || 'track'}`}
+      aria-valuetext={`${fmtClock(time)} of ${fmtClock(duration)}`}
+      className={peaks
+        ? 'absolute inset-0 h-full w-full cursor-pointer opacity-0'
+        : 'min-w-0 flex-1 accent-[var(--accent)]'}
+    />
+  );
+  if (!peaks) return input;
+  return (
+    <span className="relative flex h-7 min-w-0 flex-1 items-center outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--accent)]">
+      <svg aria-hidden viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" className="h-full w-full">
+        {peaks.map((p, i) => {
+          const h = Math.max(8, Math.round(p * 100));
+          return (
+            <rect
+              key={i}
+              x={i + 0.15}
+              width={0.7}
+              y={(100 - h) / 2}
+              height={h}
+              className={(i + 0.5) / peaks.length <= at ? 'fill-[var(--accent)]' : 'fill-[var(--separator-strong)]'}
+            />
+          );
+        })}
+      </svg>
+      {input}
+    </span>
   );
 }
 
