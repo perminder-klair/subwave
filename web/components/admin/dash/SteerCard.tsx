@@ -362,7 +362,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                   name="minutes"
                   label="Minutes"
                   numeric
-                  className="w-20 min-w-0 [&_[data-slot=field-label]]:sr-only"
+                  className="w-16 min-w-0 [&_[data-slot=field-label]]:sr-only [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
                   min={STEER_MIN_MINUTES}
                   max={STEER_MAX_MINUTES}
                 />
