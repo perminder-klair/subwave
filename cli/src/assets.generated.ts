@@ -1756,10 +1756,11 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
-# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! small0 on CPU for the head
-#                         # and tail bar grids and enable explicit whole-track
-#                         # preparation. Included in standard and heavy analyzer
-#                         # and AIO images. Unset keeps the original timing and
+# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! on CPU for the head and
+#                         # tail bar grids. Whole-track grids are their own
+#                         # switch in Admin -> Library -> Beat Grids, which
+#                         # this variable never turns on. Included in the
+#                         # standard and heavy analyzer and AIO images. Unset keeps the original timing and
 #                         # preserves saved grids. See docs/tts-heavy.md.
 #                         # Opt-in also for licence reasons: code and weights
 #                         # are MIT, but some training audio is copyrighted
