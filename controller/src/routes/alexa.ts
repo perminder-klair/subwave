@@ -67,6 +67,8 @@ import {
   type AlexaReminderClient,
 } from '../alexa/reminders.js';
 import { logEvent } from '../observability/events.js';
+import { BoundedKeyMap } from '../util/bounded-key-map.js';
+import { LIMITER_MAX_KEYS } from '../middleware/ratelimit.js';
 
 const router = express.Router();
 const ALEXA_SKILL_ID_RE = /^amzn1\.ask\.skill\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -539,8 +541,14 @@ async function playbackDirectiveResponse(
     .getResponse();
 }
 
-const playbackFailureRetries = new Map<string, number>();
 const PLAYBACK_FAILURE_RETRY_WINDOW_MS = 30_000;
+// Last retry time per AudioPlayer token. Every play mints a fresh token, so a
+// plain Map would grow for the life of the process; a record is spent once its
+// retry window has passed.
+const playbackFailureRetries = new BoundedKeyMap<number>({
+  maxKeys: LIMITER_MAX_KEYS,
+  isLive: (lastRetry, now) => now - lastRetry < PLAYBACK_FAILURE_RETRY_WINDOW_MS,
+});
 
 function emptyPlaybackResponse(input: any) {
   return input.responseBuilder.withShouldEndSession(true).getResponse();
@@ -572,7 +580,7 @@ function playbackEventHandler(runtime: AlexaRuntime) {
         const now = Date.now();
         const last = playbackFailureRetries.get(token) || 0;
         if (now - last >= PLAYBACK_FAILURE_RETRY_WINDOW_MS) {
-          playbackFailureRetries.set(token, now);
+          playbackFailureRetries.set(token, now, now);
           return playbackDirectiveResponse(input, runtime);
         }
         return emptyPlaybackResponse(input);
