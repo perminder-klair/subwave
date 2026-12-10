@@ -360,6 +360,13 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     assert.ok(verified.endsWith(`#subwave_probe=${probe}&subwave_grid=${'d'.repeat(64)}:123:8.600`));
     // The cross proposal is what the seam forecast reads (queue/pure.ts).
     assert.equal(queue.upcoming[0].gridCrossSec, 8.6);
+    // A pair with no BPM analysis gets no pair-blend stamp, but the mixer still
+    // crossfades on the station's 9 s, and the grid needs no analysis: it is
+    // judged on the stamp the annotation writes.
+    const unanalysed = await handoff({ bpm: null, musicalKey: null }, 9, { bpm: null, musicalKey: null });
+    assert.equal(queue.upcoming[0].track.crossSec, undefined, 'no pair-blend stamp');
+    assert.ok(unanalysed.endsWith(`subwave_grid=${'d'.repeat(64)}:123:8.600`), unanalysed);
+    assert.equal(queue.upcoming[0].gridCrossSec, 8.6);
     assert.match(await handoff({ chop: true }), /:9\.000:chop:0\.500000:8\.600$/);
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);

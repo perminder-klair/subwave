@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridTransitionPolicy, type GridSeamFacts } from '../src/broadcast/grid-transition-policy.js';
+import { gridSeamDecision, gridTransitionPolicy, type GridSeamFacts } from '../src/broadcast/grid-transition-policy.js';
 
 const beatsMs = Array.from({ length: 242 }, (_, i) => 250 + i * 500);
 const grid = {
@@ -98,4 +98,19 @@ test('a cross or loop shorter than the stamp names the overlap the forecast read
 
 test('no grid, no proposal', () => {
   assert.equal(gridTransitionPolicy(plain, () => null), null);
+});
+
+test('a refused seam names the rule that refused it, for the drain log', () => {
+  const refusal = (change: Partial<GridSeamFacts>, read: () => typeof grid | null = () => grid) =>
+    gridSeamDecision({ ...plain, ...change }, read).refusal;
+  assert.equal(refusal({}), null);
+  assert.equal(refusal({ streamed: false }), 'library-mount');
+  assert.equal(refusal({ stemBlend: true }), 'stem-blend');
+  assert.equal(refusal({ crossSec: undefined }), 'no-cross-stamp');
+  assert.equal(refusal({ showFade: true }), 'show-fade');
+  assert.equal(refusal({ durationCapSec: 200 }), 'length-cap');
+  assert.equal(refusal({ successor: null }), 'no-pair');
+  assert.equal(refusal({ successor: { sweep: true } }), 'incoming-gesture');
+  assert.equal(refusal({}, () => null), 'no-grid');
+  assert.equal(refusal({ nextIntroMs: 8500 }), 'grid-timing');
 });

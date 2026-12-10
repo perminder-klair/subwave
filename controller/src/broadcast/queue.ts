@@ -128,7 +128,7 @@ import {
 import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
 import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
-import { gridTransitionPolicy } from './grid-transition-policy.js';
+import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as pickStems from './pick-stems.js';
 import type {
@@ -2147,6 +2147,15 @@ class Queue {
   // widened — the pair value wins only when SHORTER, so a cold ending's tight
   // cut survives a clash's long wash and a measured fade never doubles under a
   // locked pair's 4s blend.
+  // The successor's instrumental runway on air: its measured intro, moved onto
+  // the trimmed timeline, so a blend is sized against the runway it will
+  // actually have, not the one its file starts with. null when unmeasured.
+  successorIntroMs(successor: QueueItem): number | null {
+    let introMs = successor.track.introMs;
+    if (introMs == null && successor.track.id) introMs = library.get(successor.track.id)?.introMs ?? null;
+    return silenceTrim.shiftOnsetMs(successor.track, introMs);
+  }
+
   applyPairStamps(item: QueueItem, successor: QueueItem) {
     if (!settings.getEffectivePersona()?.djMode) return;
     if (item.track.washout || item.track.loop) return;
@@ -2154,11 +2163,7 @@ class Queue {
     const next = this.mixAnalysisFor(successor.track);
     let energyDelta = 0;
     try { energyDelta = energyForDaypart().speed - 1; } catch { /* context optional */ }
-    let nextIntroMs = successor.track.introMs;
-    if (nextIntroMs == null && successor.track.id) nextIntroMs = library.get(successor.track.id)?.introMs ?? null;
-    // Onto the trimmed timeline: the blend is sized against the runway the
-    // successor will actually have on air, not the one its file starts with.
-    nextIntroMs = silenceTrim.shiftOnsetMs(successor.track, nextIntroMs);
+    const nextIntroMs = this.successorIntroMs(successor);
     const maxSec = settings.get()?.crossfadeDuration ?? null;
     const secs = mix.crossSecondsFor(cur, next, { energyDelta, nextIntroMs, maxSec });
     if (secs == null) return;
@@ -2629,9 +2634,15 @@ class Queue {
           // Whole-track grid timing: grid-transition-policy.ts decides which
           // seams qualify and what they propose. The mixer uses it only after
           // its hash proof of the downloaded recording.
-          const nextTrack = pairTiming && successor === this.upcoming[this.upcoming.indexOf(item) + 1]
-            ? successor?.track ?? null : null;
-          const gridDecision = gridTransitionPolicy({
+          // The facts are what the mixer will do, not what the pair blend
+          // stamped: a pair handoff is a pair whether or not DJ mode sized its
+          // blend, and the exit runs on the stamp the annotation writes (the
+          // station crossfade when the track carries none, as for a track
+          // with no BPM analysis). The grid needs neither.
+          const pairedSuccessor = successor && successor === this.upcoming[this.upcoming.indexOf(item) + 1]
+            ? successor : null;
+          const stationCrossSec = settings.get()?.crossfadeDuration ?? null;
+          const gridVerdict = gridSeamDecision({
             streamed: !localPath,
             stemBlend: !!item.stemBlend,
             showFade: !!item.track.showFade,
@@ -2639,16 +2650,22 @@ class Queue {
             boundaryCueSec: boundaryCueSec ?? null,
             cueOutSec: item.cueOutSec,
             cueInSec: item.cueInSec,
-            crossSec: item.track.crossSec,
-            maxCrossSec: settings.get()?.crossfadeDuration ?? null,
+            crossSec: item.track.crossSec ?? stationCrossSec ?? undefined,
+            maxCrossSec: stationCrossSec,
             washout: !!item.track.washout,
             washoutAuto: !!item.track.washoutAuto,
             loop: !!item.track.loop,
-            successor: nextTrack,
-            nextIntroMs: pairTiming?.nextIntroMs ?? null,
+            successor: pairedSuccessor?.track ?? null,
+            nextIntroMs: pairTiming?.nextIntroMs ?? (pairedSuccessor ? this.successorIntroMs(pairedSuccessor) : null),
             minPlaySec: { cap: settings.minTrackSeconds(), boundary: showBoundary.BOUNDARY_MIN_PLAY_SEC },
           }, () => cachedWholeBeatGrid(item.track.id));
+          const gridDecision = gridVerdict.decision;
           const gridTransition = gridDecision?.transition;
+          if (wholeBeatGridEnabled()) {
+            this.log('mix', gridDecision
+              ? `grid timing: ${gridDecision.transition.kind} ${gridDecision.transition.seconds.toFixed(3)}s proposed for "${item.track.title}"`
+              : `grid timing: none for "${item.track.title}" (${gridVerdict.refusal})`);
+          }
           if (gridDecision?.baselineSec != null) {
             // Reserve for the earlier end until the mixer reports its actual cue.
             item.gridExitBaselineSec = gridDecision.baselineSec;

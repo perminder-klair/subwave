@@ -72,11 +72,21 @@ export interface GridDecision {
   exitOverlapSec?: number;
 }
 
-export function gridTransitionPolicy(
+// Why a seam gets no grid timing: the first rule that refused it, or the
+// grid's own answer. The drain logs it for a streamed handoff, so an operator
+// can see why grid timing did not reach air.
+export type GridSeamRefusal =
+  | 'library-mount' | 'stem-blend' | 'no-cross-stamp' | 'show-fade' | 'length-cap'
+  | 'no-pair' | 'incoming-gesture' | 'no-grid' | 'grid-timing';
+
+export function gridSeamDecision(
   facts: GridSeamFacts,
   readGrid: () => WholeTrackBeatGrid | null,
-): GridDecision | null {
-  if (!facts.streamed || facts.stemBlend) return null;
+): { decision: GridDecision; refusal: null } | { decision: null; refusal: GridSeamRefusal } {
+  const refuse = (refusal: GridSeamRefusal) => ({ decision: null, refusal } as const);
+  const accept = (decision: GridDecision | null) => (decision ? { decision, refusal: null } as const : refuse('grid-timing'));
+  if (!facts.streamed) return refuse('library-mount');
+  if (facts.stemBlend) return refuse('stem-blend');
   const cutoff = facts.cueOutSec != null
     && (facts.cueOutSec === facts.durationCapSec || facts.cueOutSec === facts.boundaryCueSec)
     ? facts.cueOutSec : undefined;
@@ -85,36 +95,46 @@ export function gridTransitionPolicy(
   const next = facts.successor;
   const pair = !!next && !(next.sweep || next.dissolve || next.blend);
   const crossSec = facts.crossSec;
-  const ordinary = crossSec != null && !facts.showFade && facts.durationCapSec == null && (washout || loop || pair);
-  if (cutoff == null && !ordinary) return null;
+  if (cutoff == null) {
+    if (crossSec == null) return refuse('no-cross-stamp');
+    if (facts.showFade) return refuse('show-fade');
+    if (facts.durationCapSec != null) return refuse('length-cap');
+    if (!(washout || loop || pair)) return refuse(next ? 'incoming-gesture' : 'no-pair');
+  }
 
   const grid = readGrid();
-  if (!grid) return null;
+  if (!grid) return refuse('no-grid');
 
   if (cutoff != null) {
     const minPlaySec = cutoff === facts.boundaryCueSec ? facts.minPlaySec.boundary : facts.minPlaySec.cap;
     const seconds = mix.gridEarlyExitSec(grid, cutoff, facts.cueInSec ?? 0, minPlaySec);
-    return seconds == null ? null : {
+    return accept(seconds == null ? null : {
       transition: { kind: 'exit', source: grid.source, seconds, baselineSec: cutoff },
       baselineSec: cutoff,
-    };
+    });
   }
-  if (crossSec == null) return null;
+  if (crossSec == null) return refuse('no-cross-stamp');
   const window = { crossSec, cueInSec: facts.cueInSec, cueOutSec: facts.cueOutSec, maxSec: facts.maxCrossSec };
   const shortens = (seconds: number) => (seconds < crossSec ? { exitOverlapSec: seconds } : {});
   if (washout) {
     const timing = mix.gridWashoutTiming(grid, window);
-    return timing ? { transition: { kind: 'washout', source: grid.source, ...timing } } : null;
+    return accept(timing ? { transition: { kind: 'washout', source: grid.source, ...timing } } : null);
   }
   if (loop) {
     const timing = mix.gridLoopTiming(grid, window);
-    return timing ? { transition: { kind: 'loop', source: grid.source, ...timing }, ...shortens(timing.seconds) } : null;
+    return accept(timing ? { transition: { kind: 'loop', source: grid.source, ...timing }, ...shortens(timing.seconds) } : null);
   }
-  if (!pair) return null;
   if (next?.chop) {
     const timing = mix.gridChopTiming(grid, window);
-    return timing ? { transition: { kind: 'chop', source: grid.source, ...timing } } : null;
+    return accept(timing ? { transition: { kind: 'chop', source: grid.source, ...timing } } : null);
   }
   const seconds = mix.downbeatCrossSeconds(grid, { ...window, nextIntroMs: facts.nextIntroMs });
-  return seconds == null ? null : { transition: { kind: 'cross', source: grid.source, seconds }, ...shortens(seconds) };
+  return accept(seconds == null ? null : { transition: { kind: 'cross', source: grid.source, seconds }, ...shortens(seconds) });
+}
+
+export function gridTransitionPolicy(
+  facts: GridSeamFacts,
+  readGrid: () => WholeTrackBeatGrid | null,
+): GridDecision | null {
+  return gridSeamDecision(facts, readGrid).decision;
 }
