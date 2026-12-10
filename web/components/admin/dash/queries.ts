@@ -14,6 +14,7 @@ import {
 } from './types';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
+import type { QueueEditAnswer } from './queue-edit';
 
 export const dashKeys = {
   all: ['dash'] as const,
@@ -78,6 +79,38 @@ export async function removeQueuedRow(client: QueryClient, id: string): Promise<
         },
       }
     : current);
+}
+
+/** Drop one row, named by its qid, ahead of a checked remove. */
+export async function removeQueuedQid(client: QueryClient, qid: string): Promise<void> {
+  await client.cancelQueries({ queryKey: dashKeys.status(), exact: true }, { silent: true });
+  client.setQueryData<DashStatus>(dashKeys.status(), current => current
+    ? {
+        ...current,
+        queue: {
+          ...(current.queue || {}),
+          upcoming: (current.queue?.upcoming || []).filter(item => item.qid !== qid),
+        },
+      }
+    : current);
+}
+
+/** One queue edit (S2): move, clear or a checked remove. A refusal is an
+ *  answer, not a throw, because it carries the order now (queue-edit.ts). */
+export async function sendQueueEdit(
+  fetcher: AdminFetch,
+  path: string,
+  init: { method: 'POST' | 'DELETE'; body?: unknown },
+): Promise<{ status: number; answer: QueueEditAnswer }> {
+  const response = await fetcher(path, {
+    method: init.method,
+    ...(init.body === undefined ? {} : {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(init.body),
+    }),
+  });
+  const answer = await response.json().catch(() => ({})) as QueueEditAnswer;
+  return { status: response.status, answer: { ...answer, ok: response.ok } };
 }
 
 export async function fetchConnections(fetcher: AdminFetch, signal: AbortSignal): Promise<ConnectionsState> {
