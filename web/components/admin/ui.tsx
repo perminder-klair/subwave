@@ -224,7 +224,9 @@ export interface SegProps extends AriaAttributes {
    *  top and left rules and each tab its own right and bottom ones, so a wrapped
    *  row keeps every border, which flex-wrap with `border-l` does not, and an
    *  unselected tab stays the card's own background, as in the plain layout.
-   *  Tabs stretch to their row, so a two-line label never leaves a band. */
+   *  Tabs stretch to their row, so a two-line label never leaves a band, and
+   *  the grid hugs its tabs with the plain layout's padding (pass `auto`
+   *  columns, e.g. `grid-cols-[repeat(6,auto)]`, to keep tabs their own width). */
   fill?: string;
 }
 
@@ -240,7 +242,7 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
       // w-fit/max-w-full keep the control hugging its tabs; a parent `.field`
       // (align-items:stretch) would otherwise stretch it to full width.
       className={fill
-        ? cn('grid w-full items-stretch gap-0 border-t border-l border-ink', fill)
+        ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
         : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink'}
     >
       {options.map((o, i) => (
@@ -251,7 +253,7 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
           className={cn(
             'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
             'hover:bg-[var(--ink-soft)] hover:text-ink',
-            fill ? 'h-full w-full border-r border-b border-ink bg-transparent px-2' : i > 0 && 'border-l border-ink',
+            fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
             accent
               ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
               : 'data-[state=on]:bg-ink data-[state=on]:text-bg',

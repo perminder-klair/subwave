@@ -335,7 +335,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
               render={({ field }) => (
                 <Seg
                   aria-label="Steer duration"
-                  fill="grid-cols-3 @min-[440px]:grid-cols-6"
+                  fill="grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]"
                   value={field.value === 'once' ? ONCE_SEG : field.value === 'schedule-change' ? SCHEDULE_SEG : String(minutes ?? '')}
                   options={[
                     { id: ONCE_SEG, label: 'once', title: 'Queue one track and store no steer' },
