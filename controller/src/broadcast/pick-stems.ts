@@ -62,6 +62,14 @@ function enabled(): boolean {
   return settings.get()?.transitions?.pickTimeStems === true;
 }
 
+// Whether pick-time separation can claim the analyzer on this station at all:
+// its station-level gates with the queue's shape taken as ready. Background
+// beat-grid preparation stands down while this holds, so a speculative grid
+// never takes the slot from a separation (beat-grid-background-policy.ts).
+export function mayClaimAnalyzer(): boolean {
+  return policy.stationVeto(stationFacts({ pairDrainActive: true, held: true })) === null;
+}
+
 // The tracks whose stem dirs a sweep evicts last (policy.sweepKeepLast), for
 // the hourly sweep (scheduler.ts), from the live queue.
 export function sweepKeepLast(queuedTrackIds: Iterable<unknown>): ReadonlySet<string> | undefined {
@@ -97,7 +105,7 @@ export type PickStemsOutcome =
   | { ran: false; error: string }
   | { ran: true; ok: boolean; ms: number };
 
-function stationFacts(opts: PickStemsOpts): policy.PickStemsStation {
+function stationFacts(opts: Pick<PickStemsOpts, 'pairDrainActive' | 'held'>): policy.PickStemsStation {
   const s = settings.get();
   return {
     enabled: s?.transitions?.pickTimeStems === true,

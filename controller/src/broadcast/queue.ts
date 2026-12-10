@@ -12,6 +12,8 @@ import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
+import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
+import { bulkPassRunning } from '../music/tagger-lock.js';
 import * as library from '../music/library.js';
 import * as lyricsSources from '../music/lyrics-sources.js';
 import * as loudness from '../music/loudness.js';
@@ -127,6 +129,7 @@ import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
 import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import { gridTransitionPolicy } from './grid-transition-policy.js';
+import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as pickStems from './pick-stems.js';
 import type {
   DjLogEntry,
@@ -6676,10 +6679,22 @@ class Queue {
     })();
   }
 
+  // Background whole-track grid preparation, one track per tick at most. The
+  // gates are beat-grid-background-policy.ts's: settings and the queue first,
+  // then the worker's owners (the tagger, a CLI pass's pidfile).
   async maybePrepareQueuedBeatGrid(): Promise<void> {
-    if (!wholeBeatGridEnabled() || settings.get().audio.beatGridBackgroundPaused || !(this.upcoming[0] || this.current)) return;
+    const audio = settings.get().audio;
+    if (beatGridBackground.stationVeto({
+      enabled: wholeBeatGridEnabled(),
+      paused: audio.beatGridBackgroundPaused,
+      queued: !!(this.upcoming[0] || this.current),
+      quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),
+      pickTimeStems: pickStems.mayClaimAnalyzer(),
+    })) return;
     const { tagger } = await import('./tagger.js');
-    if (!tagger.running && !settings.get().audio.beatGridBackgroundPaused) await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
+    if (beatGridBackground.busyVeto({ taggerRunning: tagger.running, bulkPassRunning: bulkPassRunning() })) return;
+    if (settings.get().audio.beatGridBackgroundPaused) return;
+    await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
   }
 
   // Poll now-playing.json every 1.5s and dispatch track changes. Each tick also
