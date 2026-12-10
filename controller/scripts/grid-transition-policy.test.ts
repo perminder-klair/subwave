@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridTransitionPolicy } from '../src/broadcast/grid-transition-policy.js';
+import { gridTransitionPolicy, type GridSeamFacts } from '../src/broadcast/grid-transition-policy.js';
 
 const beatsMs = Array.from({ length: 242 }, (_, i) => 250 + i * 500);
 const grid = {
@@ -10,19 +10,92 @@ const grid = {
   source: { sha256: 'd'.repeat(64), bytes: 123, complete: true as const },
   beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0),
 };
-const window = { crossSec: 9, cueInSec: 4, cueOutSec: 118.85, maxSec: 10 };
 
-test('grid-transition policy selects each available seam and preserves priority', () => {
-  assert.equal(gridTransitionPolicy(grid, { window, washout: true, loop: true })?.transition.kind, 'washout');
-  assert.equal(gridTransitionPolicy(grid, { window, loop: true, chopPair: true })?.transition.kind, 'loop');
-  assert.equal(gridTransitionPolicy(grid, { window, chopPair: true })?.transition.kind, 'chop');
-  assert.equal(gridTransitionPolicy(grid, { window, hasPair: true, nextIntroMs: 9500 })?.transition.kind, 'cross');
-  assert.equal(gridTransitionPolicy(grid, { window, hasPair: true, nextIntroMs: 8500 }), null);
+// A plain streamed pair seam on a 9 s stamp, the grid's downbeats every 2 s.
+const plain: GridSeamFacts = {
+  streamed: true, stemBlend: false, showFade: false,
+  durationCapSec: null, boundaryCueSec: null,
+  cueOutSec: 118.85, cueInSec: 4, crossSec: 9, maxCrossSec: 10,
+  washout: false, washoutAuto: false, loop: false,
+  successor: {}, nextIntroMs: 9500,
+  minPlaySec: { cap: 4, boundary: 30 },
+};
 
-  const exit = gridTransitionPolicy(grid, { cutoff: 112.7, minPlaySec: 4, window, washout: true });
-  assert.ok(exit);
-  assert.equal(exit?.transition.kind, 'exit');
-  assert.equal(exit?.baselineSec, 112.7);
-  assert.ok(exit.transition.kind === 'exit' && exit.transition.seconds < 112.7);
-  assert.equal(gridTransitionPolicy(grid, { cutoff: 4, minPlaySec: 4, window, nextIntroMs: 9500 }), null);
+function decide(change: Partial<GridSeamFacts>) {
+  let reads = 0;
+  const decision = gridTransitionPolicy({ ...plain, ...change }, () => {
+    reads++;
+    return grid;
+  });
+  return { kind: decision?.transition.kind ?? null, reads, decision };
+}
+
+test('a seam the policy excludes never reads the grid', () => {
+  const excluded: Array<[string, Partial<GridSeamFacts>]> = [
+    ['played from the library mount', { streamed: false }],
+    ['a stem blend owns the exit', { stemBlend: true }],
+    ['a show fade', { showFade: true }],
+    ['a length cap in force', { durationCapSec: 200 }],
+    ['no cross stamp', { crossSec: undefined }],
+    ['not a pair handoff', { successor: null }],
+    ['incoming sweep', { successor: { sweep: true } }],
+    ['incoming dissolve', { successor: { dissolve: true } }],
+    ['incoming blend', { successor: { blend: true } }],
+    ['an automatic washout, no pair', { washout: true, washoutAuto: true, successor: null }],
+    ['a loop under an automatic washout, no pair', { loop: true, washout: true, washoutAuto: true, successor: null }],
+    ['a stem blend with a cutoff', { stemBlend: true, durationCapSec: 112.7, cueOutSec: 112.7 }],
+    ['streamed off with a boundary cut', { streamed: false, boundaryCueSec: 112.7, cueOutSec: 112.7 }],
+  ];
+  for (const [name, change] of excluded) {
+    const { kind, reads } = decide(change);
+    assert.equal(kind, null, name);
+    assert.equal(reads, 0, `${name}: no grid read`);
+  }
+});
+
+test('each qualifying seam takes its gesture, in precedence order', () => {
+  const table: Array<[string, Partial<GridSeamFacts>, string | null]> = [
+    ['plain pair', {}, 'cross'],
+    ['plain pair whose intro is too short to cover the cross', { nextIntroMs: 8500 }, null],
+    ['washout outranks loop', { washout: true, loop: true }, 'washout'],
+    ['washout without a pair', { washout: true, successor: null }, 'washout'],
+    ['loop outranks an incoming chop', { loop: true, successor: { chop: true } }, 'loop'],
+    ['loop without a pair', { loop: true, successor: null }, 'loop'],
+    ['incoming chop', { successor: { chop: true } }, 'chop'],
+    ['an incoming sweep still lets the outgoing loop', { loop: true, successor: { sweep: true } }, 'loop'],
+    ['an automatic washout leaves the plain pair', { washout: true, washoutAuto: true }, 'cross'],
+  ];
+  for (const [name, change, expected] of table) assert.equal(decide(change).kind, expected, name);
+});
+
+test('a cutoff outranks every gesture and keeps its baseline', () => {
+  const cap = decide({ durationCapSec: 112.7, cueOutSec: 112.7, washout: true });
+  assert.equal(cap.kind, 'exit');
+  assert.equal(cap.decision?.baselineSec, 112.7);
+  assert.ok(cap.decision?.transition.kind === 'exit' && cap.decision.transition.seconds < 112.7);
+  const boundary = decide({ boundaryCueSec: 112.7, cueOutSec: 112.7, showFade: true });
+  assert.equal(boundary.kind, 'exit', 'a show fade still ends on a downbeat');
+  // The boundary's own minimum play, not the station's.
+  assert.equal(decide({ boundaryCueSec: 20.3, cueOutSec: 20.3, minPlaySec: { cap: 4, boundary: 30 } }).kind, null);
+  assert.equal(decide({ durationCapSec: 20.3, cueOutSec: 20.3, minPlaySec: { cap: 4, boundary: 30 } }).kind, 'exit');
+  // A cue the item ends on for another reason (the silence trim) is no cutoff.
+  assert.equal(decide({ durationCapSec: 112.7, cueOutSec: 110 }).kind, null);
+  // A cutoff the grid cannot support proposes nothing else.
+  assert.equal(decide({ durationCapSec: 4, cueOutSec: 4, minPlaySec: { cap: 4, boundary: 30 } }).kind, null);
+});
+
+test('a cross or loop shorter than the stamp names the overlap the forecast reads', () => {
+  const cross = decide({}).decision;
+  assert.ok(cross?.transition.kind === 'cross');
+  assert.equal(cross.exitOverlapSec, cross.transition.seconds);
+  assert.ok(cross.transition.seconds < 9);
+  const loop = decide({ loop: true }).decision;
+  assert.equal(loop?.exitOverlapSec, loop?.transition.seconds);
+  assert.equal(decide({ washout: true }).decision?.exitOverlapSec, undefined, 'a washout keeps its overlap');
+  assert.equal(decide({ successor: { chop: true } }).decision?.exitOverlapSec, undefined, 'a chop keeps its overlap');
+  assert.equal(decide({ durationCapSec: 112.7, cueOutSec: 112.7 }).decision?.exitOverlapSec, undefined);
+});
+
+test('no grid, no proposal', () => {
+  assert.equal(gridTransitionPolicy(plain, () => null), null);
 });

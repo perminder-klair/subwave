@@ -2613,7 +2613,6 @@ class Queue {
             liveMax && itemDurSec > liveMax ? liveMax : null]);
           item.cueOutSec = earlyEnds.length ? Math.min(...earlyEnds) : undefined;
           item.gridExitBaselineSec = undefined;
-          item.gridCrossSec = undefined;
           if (!liveMax && item.track.washoutAuto) {
             delete item.track.washout;
             delete item.track.washoutAuto;
@@ -2627,52 +2626,36 @@ class Queue {
             localPath = null;
             item.resolveProbeId = randomBytes(8).toString('hex');
           }
-          // The stream resolver verifies the outgoing recording before the
-          // mixer uses any of this timing.
-          let gridTransition: subsonic.GridTransition | undefined;
-          const crossSec = item.track.crossSec;
-          const nextTrack = successor === this.upcoming[this.upcoming.indexOf(item) + 1] ? successor?.track : null;
-          const washout = item.track.washout && !item.track.washoutAuto;
-          const loop = item.track.loop && !item.track.washout;
-          const pair = pairTiming && nextTrack && !(nextTrack.sweep || nextTrack.dissolve || nextTrack.blend);
-          const cutoff = item.cueOutSec != null && (item.cueOutSec === durationCap || item.cueOutSec === boundaryCueSec)
-            ? item.cueOutSec : undefined;
-          const ordinarySeam = crossSec != null && !item.track.showFade && durationCap == null && (washout || loop || pair);
-          if (!localPath && !item.stemBlend && (cutoff != null || ordinarySeam)) {
-            const grid = cachedWholeBeatGrid(item.track.id);
-            if (grid) {
-              const decision = gridTransitionPolicy(grid, {
-                cutoff,
-                minPlaySec: cutoff == null ? undefined : cutoff === boundaryCueSec
-                  ? showBoundary.BOUNDARY_MIN_PLAY_SEC : settings.minTrackSeconds(),
-                window: crossSec == null ? undefined : {
-                crossSec,
-                cueInSec: item.cueInSec,
-                cueOutSec: item.cueOutSec,
-                maxSec: settings.get()?.crossfadeDuration ?? null,
-                },
-                washout,
-                loop,
-                chopPair: !!(pair && nextTrack?.chop),
-                hasPair: !!pairTiming,
-                nextIntroMs: pairTiming?.nextIntroMs,
-              });
-              if (decision) {
-                gridTransition = decision.transition;
-                if (decision.baselineSec != null) {
-                  // Reserve for the earlier end until the mixer reports its actual cue.
-                  item.gridExitBaselineSec = decision.baselineSec;
-                  item.cueOutSec = decision.transition.seconds;
-                }
-                // A cross or loop proposal shortens this track's exit overlap;
-                // the seam forecast reads it until the mixer says otherwise.
-                if ((decision.transition.kind === 'cross' || decision.transition.kind === 'loop')
-                  && crossSec != null && decision.transition.seconds < crossSec) {
-                  item.gridCrossSec = decision.transition.seconds;
-                }
-              }
-            }
+          // Whole-track grid timing: grid-transition-policy.ts decides which
+          // seams qualify and what they propose. The mixer uses it only after
+          // its hash proof of the downloaded recording.
+          const nextTrack = pairTiming && successor === this.upcoming[this.upcoming.indexOf(item) + 1]
+            ? successor?.track ?? null : null;
+          const gridDecision = gridTransitionPolicy({
+            streamed: !localPath,
+            stemBlend: !!item.stemBlend,
+            showFade: !!item.track.showFade,
+            durationCapSec: durationCap,
+            boundaryCueSec: boundaryCueSec ?? null,
+            cueOutSec: item.cueOutSec,
+            cueInSec: item.cueInSec,
+            crossSec: item.track.crossSec,
+            maxCrossSec: settings.get()?.crossfadeDuration ?? null,
+            washout: !!item.track.washout,
+            washoutAuto: !!item.track.washoutAuto,
+            loop: !!item.track.loop,
+            successor: nextTrack,
+            nextIntroMs: pairTiming?.nextIntroMs ?? null,
+            minPlaySec: { cap: settings.minTrackSeconds(), boundary: showBoundary.BOUNDARY_MIN_PLAY_SEC },
+          }, () => cachedWholeBeatGrid(item.track.id));
+          const gridTransition = gridDecision?.transition;
+          if (gridDecision?.baselineSec != null) {
+            // Reserve for the earlier end until the mixer reports its actual cue.
+            item.gridExitBaselineSec = gridDecision.baselineSec;
+            item.cueOutSec = gridDecision.transition.seconds;
           }
+          // The seam forecast reads a shortened exit until the mixer says otherwise.
+          item.gridCrossSec = gridDecision?.exitOverlapSec;
           return subsonic.getAnnotatedUri(item.track, {
             localPath,
             gridTransition,
