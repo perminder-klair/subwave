@@ -1,6 +1,7 @@
 // Verify the complete recording before reusing a grid during preparation and
 // before saving new evidence. Playback verifies against the resolved audio.
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { logEvent } from '../observability/events.js';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import * as settings from '../settings.js';
@@ -59,9 +60,18 @@ export function wholeBeatGridEnabled(): boolean {
     ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
 }
 
+// The analyzer reads in this container, so this is findLibraryFile(), never
+// getLocalPath(), whose proof is the mixer's. A file at another size is not
+// the recording the library row describes: the URL route measures that one.
 function localAudioPath(row: TrackSnapshot | undefined, trackId: string): string | null {
   if (!row?.path || row.bytes == null || !row.title) return null;
-  return subsonic.getLocalPath({ id: trackId, path: row.path, size: row.bytes, title: row.title });
+  const path = subsonic.findLibraryFile({ id: trackId, path: row.path, size: row.bytes, title: row.title });
+  if (!path) return null;
+  try {
+    return statSync(path).size === row.bytes ? path : null;
+  } catch {
+    return null;
+  }
 }
 
 function savedGridFor(row: TrackSnapshot | undefined): WholeTrackBeatGrid | null {

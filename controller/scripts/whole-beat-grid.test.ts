@@ -112,9 +112,8 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   const mount = join(state, 'library-mount');
   await mkdir(mount, { recursive: true });
   await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+  // The analyzer reads in the controller's container: no mixer proof needed.
   process.env.MUSIC_LIBRARY_PATH = mount;
-  const libraryMount = await import('../src/music/library-mount.js');
-  libraryMount._markLibraryMountProven(mount);
   db.upsertTrackMeta(legacy, { ...file, filePath: 'Fixture.flac' });
   const beforeMeasurement = facetRequests;
   const first = await prepareWholeBeatGrid(legacy, 'gpu');
@@ -124,7 +123,6 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(lastGridComplete, true);
   assert.equal(facetRequests, beforeMeasurement + 1);
   delete process.env.MUSIC_LIBRARY_PATH;
-  libraryMount._resetLibraryMount();
   delete process.env.ANALYZE_DOWNBEATS;
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   db.close();
