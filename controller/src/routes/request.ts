@@ -864,7 +864,11 @@ interface ListenerRequestInput {
   dedication?: RequestDedication;
 }
 
-export function submitListenerRequest(input: ListenerRequestInput): Promise<ListenerRequestSubmission> {
+export async function submitListenerRequest(input: ListenerRequestInput): Promise<ListenerRequestSubmission> {
+  if (input.source === 'alexa') {
+    const closed = alexaAdmissionClosed();
+    if (closed) return closed;
+  }
   return input.source === 'alexa' && input.alexaIdentity
     ? withAlexaRequestLock(input.alexaIdentity, () => admitListenerRequest(input))
     : admitListenerRequest(input);
@@ -1175,7 +1179,9 @@ async function withAlexaRequestLock<T>(identity: string, action: () => Promise<T
   }
 }
 
-export function replaceLatestAlexaRequest(identity: string, text: string): Promise<ListenerRequestSubmission> {
+export async function replaceLatestAlexaRequest(identity: string, text: string): Promise<ListenerRequestSubmission> {
+  const closed = alexaAdmissionClosed();
+  if (closed) return closed;
   return withAlexaRequestLock(identity, () => admitListenerRequest({
     text, name: '', ip: `alexa:${identity}`, source: 'alexa', alexaIdentity: identity,
   }, requestLedger.latestForAlexa(identity)?.id));
@@ -1185,6 +1191,33 @@ export async function reconcileRequestLedger(): Promise<void> {
   const known = new Set<string>();
   for (const item of [...queue.upcoming, queue.current, ...queue.history]) if (item?.requestId) known.add(item.requestId);
   await requestLedger.interruptUnresolved(known);
+}
+
+// Set when boot could not settle the Alexa request ledger. State bootstrap is
+// never fatal, so the station boots anyway; only Alexa admission closes, since
+// a new Alexa receipt could otherwise race a replacement swap the journal still
+// holds. interruptUnresolved() rolls its own changes back on a failed write, so
+// the journal stays on disk as it was and the next boot settles it.
+let alexaLedgerUnsettled = false;
+
+export async function reconcileRequestLedgerAtBoot(): Promise<boolean> {
+  try {
+    await reconcileRequestLedger();
+    alexaLedgerUnsettled = false;
+    return true;
+  } catch (err) {
+    alexaLedgerUnsettled = true;
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[request-ledger] startup recovery failed; Alexa requests stay closed until a restart settles the ledger: ${message}`);
+    queue.log('error', `Alexa request ledger could not be settled at startup (${message}); Alexa requests are closed until the next restart`);
+    return false;
+  }
+}
+
+function alexaAdmissionClosed(): ListenerRequestSubmission | null {
+  return alexaLedgerUnsettled
+    ? { accepted: false, statusCode: 503, message: 'Alexa requests are unavailable right now. Please try again later.' }
+    : null;
 }
 
 // Validates + rate-limits synchronously, then resolves in the background.
