@@ -329,6 +329,9 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                     : <span className="text-[12px] text-muted">—</span>}
               </span>
             </div>
+            {/* The strip and its exact-minutes box share a row, the box right-justified
+                into the space the strip leaves; a narrow card wraps it below. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Controller
               control={form.control}
               name="until"
@@ -355,7 +358,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
               )}
             />
             {until === 'fixed' && (
-              <div className="flex items-center gap-2 text-[10px] text-muted">
+              <div className="ml-auto flex items-center gap-2 text-[10px] text-muted">
                 <span>or exactly</span>
                 <TextField
                   control={form.control}
@@ -369,6 +372,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                 <span>min</span>
               </div>
             )}
+            </div>
             {untilSchedule && (
               <span className="text-[10px] text-muted">
                 {windowQuery.isError
