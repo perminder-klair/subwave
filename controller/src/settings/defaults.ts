@@ -412,6 +412,13 @@ export const DEFAULTS = {
       // invents. Stored as text and coerced to JSON types at send time. Rules
       // live in settings/compat-params.ts.
       compatParams: [] as { key: string; value: string }[],
+      // openai-compatible only: add the speaking persona's language as an ISO
+      // 639-1 `language` body field (deliveryHint in cloud-speech.ts), for
+      // multilingual servers such as Chatterbox that otherwise read every
+      // language with their own default accent. Off by default, so an untouched
+      // station's requests stay byte-identical; an operator `language` row in
+      // compatParams wins over it.
+      compatSendLanguage: false,
     },
     // Self-hosted TTS endpoint over HTTP (POST /speak → audio body, gated on a
     // /health probe) — the TTS equivalent of the LLM's custom base URL.

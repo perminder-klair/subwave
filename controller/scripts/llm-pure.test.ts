@@ -1280,6 +1280,36 @@ async function main() {
     assert.match(deliveryHint({ alsoSpeaks: ['Japanese'] }, 'openai', 'gpt-4o-mini-tts').instructions || '', /mixes English, Japanese/);
   });
 
+  await test('deliveryHint: openai-compatible sends nothing unless compatSendLanguage is on', () => {
+    // Off (absent or false): exactly the pre-switch {} for every input.
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox'), {});
+    assert.deepEqual(deliveryHint({ language: 'French', soul: 'warm' }, 'openai-compatible', 'chatterbox', { compatSendLanguage: false }), {});
+    const on = { compatSendLanguage: true };
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'Greek' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: ' brazilian portuguese ' }, 'openai-compatible', 'chatterbox', on), { language: 'pt' });
+    // An already-ISO value passes, but only a code the map knows.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'EL' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: 'xx' }, 'openai-compatible', 'chatterbox', on), {});
+    // Unknown or absent language → server default; the soul never rides here.
+    assert.deepEqual(deliveryHint({ language: 'Klingon' }, 'openai-compatible', 'chatterbox', on), {});
+    assert.deepEqual(deliveryHint({ soul: 'warm' }, 'openai-compatible', 'chatterbox', on), {});
+    // A mixed-language line is never pinned to one language.
+    assert.deepEqual(deliveryHint({ language: 'French', alsoSpeaks: ['English'] }, 'openai-compatible', 'chatterbox', on), {});
+  });
+
+  await test('deliveryHint: compatSendLanguage never changes another provider', () => {
+    const on = { compatSendLanguage: true };
+    for (const [provider, model] of [['openai', 'gpt-4o-mini-tts'], ['openai', 'tts-1'], ['elevenlabs', 'eleven_v3'], ['fish-audio', 's1']]) {
+      for (const input of [{ language: 'French' }, { language: 'fr' }, { language: 'Greek', soul: 'warm' }, { language: 'French', alsoSpeaks: ['English'] }]) {
+        assert.deepEqual(deliveryHint(input, provider, model, on), deliveryHint(input, provider, model), `${provider} ${JSON.stringify(input)}`);
+      }
+    }
+    // ElevenLabs keeps its name-only lookup: an ISO-shaped language still sends nothing.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'elevenlabs', 'eleven_v3', on), {});
+  });
+
   // At most one of body/atempo is non-null: send `speed` upstream or stretch locally.
   console.log('speedDirective (send `speed` upstream vs. local ffmpeg atempo):');
   await test('openai-compatible + sendSpeed off → stretch locally, body omitted', () => {
