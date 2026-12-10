@@ -71,6 +71,11 @@ const defaultOwnershipRegistry = [
     consumers: [{ file: 'DashPanel.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
   },
   {
+    file: 'dash/queries.ts', function: 'fetchSeam',
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/dj/seam', signal: 'signal' }],
+    consumers: [{ file: 'dash/SeamCard.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+  },
+  {
     file: 'dash/queries.ts', function: 'fetchSteer',
     reads: [{ callee: 'adminJson', method: 'GET', path: '/steer', signal: 'signal' }],
     consumers: [

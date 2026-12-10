@@ -48,6 +48,7 @@ import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
+import { SeamCard } from './dash/SeamCard';
 import QueueHeldBadge from './dash/QueueHeldBadge';
 import {
   blockPlayingTrack,
@@ -648,7 +649,7 @@ export default function DashPanel() {
       {err && <ErrorState error={err} />}
 
       <div className="stack-mobile grid grid-cols-[1.4fr_1fr] gap-4">
-        <div className="grid grid-rows-[auto_1fr] gap-4">
+        <div className="grid grid-rows-[auto_auto_1fr] gap-4">
           <Card
             title="Queue"
             sub={`${upcoming.length} upcoming`}
@@ -837,6 +838,8 @@ export default function DashPanel() {
               )}
             </Queue>
           </Card>
+
+          <SeamCard tz={tz} locale={locale} />
 
           <Card
             title="Booth log"
