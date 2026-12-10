@@ -1413,7 +1413,6 @@ export const privacyPatchSchema = settingsBlockOf({
 export const ALEXA_STREAM_MOUNTS = [
   '/stream.mp3',
   '/stream.opus',
-  '/stream.flac',
   '/stream.aac',
 ] as const;
 export type AlexaStreamMount = typeof ALEXA_STREAM_MOUNTS[number];

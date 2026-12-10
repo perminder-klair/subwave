@@ -430,7 +430,6 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           streamOptions: [
             { mount: '/stream.mp3', label: 'MP3', enabled: true },
             { mount: '/stream.opus', label: 'Opus', enabled: false },
-            { mount: '/stream.flac', label: 'FLAC', enabled: false },
             { mount: '/stream.aac', label: 'AAC', enabled: false },
           ],
           listenerAuth: false,

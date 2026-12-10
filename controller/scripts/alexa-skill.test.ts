@@ -12,6 +12,7 @@ process.env.SITE_URL = 'https://radio.example';
 const { DEFAULTS } = await import('../src/settings/defaults.js');
 const { alexaPatchSchema } = await import('../src/schemas/settings.js');
 const { verifyAlexaStreamToken } = await import('../src/alexa/token.js');
+const { alexaStreamOptions, effectiveAlexaStreamMount } = await import('../src/alexa/stream.js');
 const { AlexaListenerFeatureService } = await import('../src/alexa/listener-features.js');
 const {
   alexaIntentCapabilities,
@@ -780,8 +781,8 @@ test('Alexa connection test validates the unsaved draft instead of saved setting
   assert.equal(webhookBody?.session.application.applicationId, 'amzn1.ask.skill.22222222-2222-4222-8222-222222222222');
 });
 
-test('Alexa connection test accepts Ogg content types for Opus and FLAC streams', async () => {
-  for (const streamMount of ['/stream.opus', '/stream.flac']) {
+test('Alexa connection test accepts the Ogg content type for Opus streams', async () => {
+  for (const streamMount of ['/stream.opus']) {
     const result = await testAlexaConnection(runtime, async (input, init) => {
       if (init?.method === 'POST') return new Response('Request verification failed', { status: 400 });
       assert.equal(String(input), `https://radio.example${streamMount}`);
@@ -813,7 +814,13 @@ test('Alexa connection test rejects a malformed draft Skill ID', async () => {
 });
 
 test('Alexa stream mount validation accepts every exposed format', () => {
-  for (const streamMount of ['/stream.mp3', '/stream.opus', '/stream.flac', '/stream.aac']) {
+  for (const streamMount of ['/stream.mp3', '/stream.opus', '/stream.aac']) {
     assert.deepEqual(alexaPatchSchema.parse({ streamMount }), { streamMount });
   }
+});
+
+test('Alexa never offers the FLAC mount, and a stored FLAC choice falls back to MP3', () => {
+  assert.equal(alexaPatchSchema.safeParse({ streamMount: '/stream.flac' }).success, false);
+  assert.equal(effectiveAlexaStreamMount('/stream.flac', { opusEnabled: true, aacEnabled: true }), '/stream.mp3');
+  assert.ok(!alexaStreamOptions({ opusEnabled: true, aacEnabled: true }).some(option => option.mount === '/stream.flac'));
 });

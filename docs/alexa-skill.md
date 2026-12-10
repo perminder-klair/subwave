@@ -22,8 +22,8 @@ the invocation name or Skill ID.
 - `SITE_URL` must be set to the public station origin, for example
   `https://radio.example.com`.
 - The selected stream mount must be publicly playable. SUB/WAVE exposes
-  `/stream.mp3` always, plus optional `/stream.opus`, `/stream.flac`, and
-  `/stream.aac` mounts.
+  `/stream.mp3` always, plus optional `/stream.opus` and `/stream.aac` mounts.
+  The FLAC mount is not offered to Alexa.
 - Stream password/listener authentication must be off. Alexa cannot provide the
   station’s listener password to an Echo through this integration.
 - Create one Alexa Custom Skill and use its Skill ID for this deployment. A

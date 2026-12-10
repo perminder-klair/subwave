@@ -83,9 +83,9 @@ Alexa fetches the stream directly from the station
           <li>
             Enable the selected stream mount in SUB/WAVE before choosing it in the Alexa
             panel. MP3 is the safest choice for Echo playback; AAC is another conventional
-            Alexa option. Opus and FLAC are exposed by SUB/WAVE for capable players, but Ogg
-            is not listed in Alexa's standard long-form AudioPlayer formats, so verify those
-            formats on the exact device before relying on them.
+            Alexa option. Opus is exposed by SUB/WAVE for capable players, but Ogg is not
+            listed in Alexa's standard long-form AudioPlayer formats, so verify it on the
+            exact device before relying on it. The FLAC mount is not offered to Alexa.
           </li>
         </ul>
       </section>
@@ -384,7 +384,7 @@ ask deploy --profile my-radio --target skill-metadata`}</CodeBlock>
             </tr>
             <tr>
               <td>Unexpected <code className="bs-code-inline">application/ogg</code></td>
-              <td>That is the normal container type for Ogg Opus and Ogg FLAC. The SUB/WAVE probe accepts it as reachable audio, but MP3 is the reliable Alexa choice because Ogg is not in Alexa's standard long-form format list.</td>
+              <td>That is the normal container type for Ogg Opus. The SUB/WAVE probe accepts it as reachable audio, but MP3 is the reliable Alexa choice because Ogg is not in Alexa's standard long-form format list.</td>
             </tr>
             <tr>
               <td>Invocation works in the console but not on an Echo</td>

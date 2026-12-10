@@ -5,7 +5,6 @@ import {
 
 type StreamSettings = {
   opusEnabled?: boolean;
-  flacEnabled?: boolean;
   aacEnabled?: boolean;
 };
 
@@ -25,10 +24,6 @@ const STREAM_DETAILS: Record<AlexaStreamMount, Omit<AlexaStreamOption, 'mount' |
     label: 'Opus',
     description: 'Ogg-Opus stream; enable the Opus mount before selecting it.',
   },
-  '/stream.flac': {
-    label: 'FLAC',
-    description: 'Ogg FLAC lossless stream; enable the FLAC mount before selecting it.',
-  },
   '/stream.aac': {
     label: 'AAC',
     description: 'AAC-LC ADTS stream; enable the AAC mount before selecting it.',
@@ -47,7 +42,6 @@ export function isAlexaStreamMountEnabled(
 ): boolean {
   if (mount === '/stream.mp3') return true;
   if (mount === '/stream.opus') return stream?.opusEnabled === true;
-  if (mount === '/stream.flac') return stream?.flacEnabled === true;
   return stream?.aacEnabled === true;
 }
 
