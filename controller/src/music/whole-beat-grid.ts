@@ -6,7 +6,6 @@ import { logEvent } from '../observability/events.js';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import * as settings from '../settings.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
-import { envStr } from '../util/env.js';
 import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
@@ -65,9 +64,13 @@ function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodi
   }
 }
 
+// Whole-track grids (preparation and on-air timing) are the operator's own
+// switch, off unless audio.wholeTrackBeatGrids is set on. ANALYZE_DOWNBEATS
+// opts the analyzer's head and tail window grids in to Beat This and never
+// turns this on: a station that tried window grids has not asked for new
+// timing on air.
 export function wholeBeatGridEnabled(): boolean {
-  return settings.get().audio.wholeTrackBeatGrids
-    ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
+  return settings.get().audio.wholeTrackBeatGrids === true;
 }
 
 // The analyzer reads in this container, so this is findLibraryFile(), never

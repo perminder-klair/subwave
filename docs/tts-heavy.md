@@ -637,10 +637,10 @@ measurements and use them for transitions. The same panel can prepare or
 re-measure grids. Switching back to Legacy keeps saved whole-track grids for
 later use.
 
-Existing deployments with `ANALYZE_DOWNBEATS=beat-this` stay opted in until an
-operator picks a grid style. On the analyzer, that variable also enables
+`ANALYZE_DOWNBEATS=beat-this` does not choose Whole-track: it enables
 [Beat This!](https://github.com/CPJKU/beat_this) for the existing head and tail
-windows. The standard analyzer and AIO images include the CPU `small0` model.
+windows only, and a station that set it keeps Legacy timing on air until an
+operator picks Whole-track here. The standard analyzer and AIO images include the CPU `small0` model.
 Whole-track records accept the pinned `small0` and `final0` exports. `small0`
 is the default. `final0` is not baked into the common images: its ONNX export
 is about 82 MB, versus 9.6 MB for `small0`. The analyzer can use it when the

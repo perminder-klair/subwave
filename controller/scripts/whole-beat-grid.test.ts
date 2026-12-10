@@ -21,6 +21,12 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 delete process.env.ANALYZE_DOWNBEATS;
 
+// Whole-track grids are the audio.wholeTrackBeatGrids setting alone.
+async function wholeTrack(on: boolean) {
+  const settings = await import('../src/settings.js');
+  await settings.update({ audio: { wholeTrackBeatGrids: on } });
+}
+
 const fingerprint = (hex: string) => ({ sha256: hex.repeat(64), bytes: 123, complete: true });
 let current = fingerprint('a');
 let changedDuringMeasurement = false;
@@ -99,7 +105,11 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   await prepareQueuedWholeBeatGrid([{ id: legacy, duration: 120 }]);
   assert.equal(facetRequests, 0);
+  // The analyzer's window-grid switch does not turn whole-track grids on.
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  assert.equal(facetRequests, 0);
+  await wholeTrack(true);
 
   const slot = await import('../src/music/analyzer-job-slot.js');
   assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
@@ -124,11 +134,11 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(lastGridComplete, true);
   assert.equal(facetRequests, beforeMeasurement + 1);
   delete process.env.MUSIC_LIBRARY_PATH;
-  delete process.env.ANALYZE_DOWNBEATS;
+  await wholeTrack(false);
   assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   db.close();
   await db.open({ embeddingDim: 8 });
-  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  await wholeTrack(true);
   assert.deepEqual(await prepareWholeBeatGrid(legacy), { ...first, outcome: 'reused' });
   assert.equal(measured, 1);
   const record = db.requireDb().prepare(`SELECT grid_json, grid_blob, encoding_version, status, source_bytes,
@@ -288,7 +298,7 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     return uri;
   };
   try {
-    process.env.ANALYZE_DOWNBEATS = 'beat-this';
+    await wholeTrack(true);
     const before = measured;
     setPair({}, { duration: 901 });
     await queue.maybePrepareQueuedBeatGrid();
@@ -375,10 +385,12 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     } finally {
       queue.resolveBoundaryCut = resolveBoundaryCut;
     }
-    delete process.env.ANALYZE_DOWNBEATS;
+    // Off, a saved grid is kept and nothing airs on it, whatever the
+    // analyzer's own window-grid switch says.
+    await wholeTrack(false);
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
-    process.env.ANALYZE_DOWNBEATS = 'beat-this';
+    await wholeTrack(true);
     db.clearTrackAudio(id);
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
@@ -472,6 +484,11 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
 test('station defaults to Legacy and persists an explicit Whole-track choice', async () => {
   const settings = await import('../src/settings.js');
   const { wholeBeatGridEnabled } = await import('../src/music/whole-beat-grid.js');
+  const { DEFAULTS } = await import('../src/settings/defaults.js');
+  assert.equal(DEFAULTS.audio.wholeTrackBeatGrids, false);
+  await wholeTrack(false);
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  assert.equal(wholeBeatGridEnabled(), false, 'the window-grid switch never turns it on');
   delete process.env.ANALYZE_DOWNBEATS;
   assert.equal(wholeBeatGridEnabled(), false);
   await settings.update({ audio: { wholeTrackBeatGrids: true } });

@@ -732,7 +732,7 @@ export const DEFAULTS = {
     vocalActivity: false,
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
-    wholeTrackBeatGrids: null as boolean | null,
+    wholeTrackBeatGrids: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
     // mix instead of a fresh separation. Needs the demucs stack like
