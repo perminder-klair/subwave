@@ -333,7 +333,7 @@ export function TakeoverCard({ tz, locale }: { tz?: string; locale?: StationLoca
                 name="minutes"
                 label="Takeover minutes"
                 numeric
-                className="min-w-0"
+                className="min-w-0 [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
                 min={OVERRIDE_MIN_MINUTES}
                 max={OVERRIDE_MAX_MINUTES}
               />
