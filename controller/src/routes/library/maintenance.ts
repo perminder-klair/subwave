@@ -24,7 +24,11 @@ import { queue } from '../../broadcast/queue.js';
 import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
-import { validateBodyAsync } from '../../middleware/validate.js';
+import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import {
+  beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
+  type BeatGridBackfillBody, type BeatGridSettingsBody,
+} from '../../schemas/beat-grid.js';
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
@@ -52,14 +56,8 @@ export const router = express.Router();
 
 router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
-router.patch('/library/beat-grids', requireAdmin, async (req, res) => {
-  const { paused, enabled, pickTimeDevice } = req.body ?? {};
-  if ((paused === undefined && enabled === undefined && pickTimeDevice === undefined) ||
-    (pickTimeDevice !== undefined && pickTimeDevice !== 'cpu' && pickTimeDevice !== 'gpu') ||
-    (paused !== undefined && typeof paused !== 'boolean') ||
-    (enabled !== undefined && typeof enabled !== 'boolean')) {
-    return res.status(400).json({ error: 'Invalid Beat grids setting.' });
-  }
+router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
+  const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
   await settings.update({ audio: {
     ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
     ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
@@ -68,11 +66,8 @@ router.patch('/library/beat-grids', requireAdmin, async (req, res) => {
   return res.json(beatGridStatus());
 });
 
-router.post('/library/beat-grids/backfill', requireAdmin, (req, res) => {
-  const { limit = 100, refresh = false } = req.body ?? {};
-  if (!Number.isInteger(limit) || limit < 0 || typeof refresh !== 'boolean') {
-    return res.status(400).json({ error: 'Invalid beat grid backfill limit or mode.' });
-  }
+router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, refresh } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
   if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
@@ -80,9 +75,8 @@ router.post('/library/beat-grids/backfill', requireAdmin, (req, res) => {
   return res.status(202).json(beatGridStatus());
 });
 
-router.patch('/library/beat-grids/backfill', requireAdmin, (req, res) => {
-  const paused = req.body?.paused;
-  if (typeof paused !== 'boolean') return res.status(400).json({ error: 'paused must be a boolean' });
+router.patch('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillPauseBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { paused } = req.body as { paused: boolean };
   if (!pauseBeatGridBackfill(paused)) return res.status(409).json({ error: 'No beat grid backfill is running.' });
   return res.json(beatGridStatus());
 });

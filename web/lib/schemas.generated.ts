@@ -126,6 +126,43 @@ export const wholeTrackBeatGridSchema = z.object({
 
 export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
 
+// Admin bodies for the Beat Grids panel (routes/library/maintenance.ts). An
+// absent body reads as {}, as the hand checks these replace did; the messages
+// are those checks' own, sent verbatim.
+const BEAT_GRID_SETTING_ERROR = 'Invalid Beat grids setting.';
+const BEAT_GRID_BACKFILL_ERROR = 'Invalid beat grid backfill limit or mode.';
+
+/** PATCH /library/beat-grids: at least one of the three. */
+export const beatGridSettingsBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    paused: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    enabled: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    pickTimeDevice: z.enum(['cpu', 'gpu'], { error: BEAT_GRID_SETTING_ERROR }).optional(),
+  }, { error: BEAT_GRID_SETTING_ERROR }).refine(
+    body => body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
+    { error: BEAT_GRID_SETTING_ERROR },
+  ),
+);
+export type BeatGridSettingsBody = z.infer<typeof beatGridSettingsBodySchema>;
+
+/** POST /library/beat-grids/backfill: `limit` 0 means the whole library. */
+export const beatGridBackfillBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
+      .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
+    refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+  }, { error: BEAT_GRID_BACKFILL_ERROR }),
+);
+export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
+
+/** PATCH /library/beat-grids/backfill. */
+export const beatGridBackfillPauseBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({ paused: z.boolean({ error: 'paused must be a boolean' }) }, { error: 'paused must be a boolean' }),
+);
+
 // ─── from controller/src/schemas/blocklist.ts ────────────────────────────
 
 // Shared never-play blocklist schema (#1300 FR 1): the rule-entry shape
