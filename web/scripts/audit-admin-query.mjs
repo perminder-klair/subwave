@@ -130,6 +130,11 @@ const defaultOwnershipRegistry = [
       { file: 'themes-queries.ts', owner: 'fetchQuery', property: 'queryFn', count: 1 },
     ],
   },
+  {
+    file: 'library/queries.ts', function: 'fetchTrackPeaks',
+    reads: [{ callee: 'adminJson', method: 'GET', path: '/library/track/${}/peaks?n=${}', signal: 'signal' }],
+    consumers: [{ file: 'library/PreviewControls.tsx', owner: 'useAdminQuery', property: 'request', count: 1 }],
+  },
 ];
 
 const ownershipRegistry = ownershipArg === -1
