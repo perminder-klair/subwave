@@ -89,16 +89,22 @@ export function publicListenerRequestStatus(status: ListenerRequestStatus): Publ
 const lastByIp = new Map<string, any>();
 const replacementLocks = new Map<string, Promise<void>>();
 
+// An Alexa receipt outlives the TTL while it is resolving or queued: its
+// resolver and its cancellation must see the same entry until it settles, and
+// a queued receipt owns its listener's slot until the item leaves. A web
+// request keeps develop's rule: entry and IP hold are both dropped at the TTL.
+function heldPastTtl(id: string, entry: any, queuedRequests: Set<unknown>): boolean {
+  return entry.source === 'alexa' && (entry.status === 'pending' || queuedRequests.has(id));
+}
+
 function pruneRequests() {
   const cutoff = Date.now() - REQUEST_TTL_MS;
-  const queuedRequests = new Set(queue.upcoming.map(item => item.requestId));
+  const queuedRequests = new Set<unknown>(queue.upcoming.map(item => item.requestId));
   for (const [id, entry] of requests) {
-    // The resolver and cancellation must see the same entry until it settles.
-    // A queued receipt also owns its listener's slot until the item leaves.
-    if (entry.createdAt < cutoff && entry.status !== 'pending' && !queuedRequests.has(id)) requests.delete(id);
+    if (entry.createdAt < cutoff && !heldPastTtl(id, entry, queuedRequests)) requests.delete(id);
   }
   for (const [ip, entry] of lastByIp) {
-    if (!requests.has(entry.id)) lastByIp.delete(ip);
+    if (entry.source === 'alexa' ? !requests.has(entry.id) : entry.createdAt < cutoff) lastByIp.delete(ip);
   }
 }
 
