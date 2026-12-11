@@ -860,7 +860,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // review weighs more than one lane. This route's review gets the same
   // companions, controller-run and only when a review could use them; the
   // run's own `seen` stays as discovery left it for the guards and re-picks.
-  const reviewSeen = !useShortlist && audioWaypoint?.length && editorialLeanings.promptValue && !health.modelFailed
+  const reviewSeen = audioWaypoint?.length && editorialLeanings.promptValue && !health.modelFailed
     ? await withJourneyCompanions(extras.seen, planningInputs(), (line) => queue.log('picker', line))
     : extras.seen;
   // A model that just failed the pick is not asked to review one: the review
@@ -1380,7 +1380,10 @@ async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: 
   // tempo/key target instead of the pick-cycle anchor. null → today's behaviour.
   // A sonic journey (Phase 2) additionally anchors the audio-KNN source to the
   // run's current waypoint vector, drifting the pool toward the destination.
-  ctx = await prepareEpisodeContext(ctx);
+  // Pool fallback must resolve show filters at the predicted air time too.
+  // The Agentic path's livePickerScope already does this; using the current
+  // show here can exclude tracks that will be eligible when this pick airs.
+  ctx = await prepareEpisodeContext(showAt ? { ...ctx, at: showAt.toISOString() } : ctx);
   const result = await picker.pickViaPool(queue, ctx, rankTarget, audioWaypoint, opts);
   if (!result) {
     queue.log('picker', 'pool produced no pick');

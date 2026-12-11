@@ -1777,5 +1777,5 @@ export function startScheduler() {
     syncGeneratedShowPreparationTask();
   });
 
-  queue.log('scheduler', `Scheduler started · auto-playlist: ${refreshCron} · generated shows: 0 5 * * * (${getStationTimezone()}) · cleanup: 2 * * * * · skills: ${skillCatalog().map((s: any) => s.name).join(', ')}`);
+  queue.log('scheduler', `Scheduler started · auto-playlist: ${refreshCron} · cleanup: 2 * * * * · generated shows: 0 5 * * * (${getStationTimezone()}) · skills: ${skillCatalog().map((s: any) => s.name).join(', ')}`);
 }

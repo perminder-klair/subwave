@@ -1924,10 +1924,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     );
   }
   if ('subShows' in patch) {
-    next.subShows = parseSettingsPatchKey('subShows', patch.subShows, {
+    const subShowsPatch = parseSettingsPatchKey<Partial<ReturnType<typeof normalizeSubShowsSettings>>>('subShows', patch.subShows, {
       ...moodCtx,
       personaIds: (next.personas || []).map((persona: { id: string }) => persona.id),
     });
+    const rawSubShowsPatch = patch.subShows as Record<string, unknown>;
+    next.subShows = {
+      ...next.subShows,
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleHostPersonaIds') ? { eligibleHostPersonaIds: subShowsPatch.eligibleHostPersonaIds } : {}),
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleGuestPersonaIds') ? { eligibleGuestPersonaIds: subShowsPatch.eligibleGuestPersonaIds } : {}),
+      ...(Object.hasOwn(rawSubShowsPatch, 'eligibleSkillNames') ? { eligibleSkillNames: subShowsPatch.eligibleSkillNames } : {}),
+    };
   }
   if ('shows' in patch) {
     // Snapshot the theme registry once so the validator can stay sync.

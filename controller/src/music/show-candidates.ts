@@ -65,7 +65,7 @@ export function buildShowCandidateDiagnostic({ show, libraryRows, playlistRows, 
 }
 
 export async function diagnoseShowCandidates(show: any, opts: { at?: number; showId?: string | null } = {}): Promise<ShowCandidateDiagnostic> {
-  await Promise.all([library.load(), blocklist.load()]);
+  await library.load();
   if (blocklist.listRules().some(rule => rule.field === 'playlist')) await blocklist.refreshPlaylistMembers();
   const at = opts.at ?? Date.now();
   const showId = opts.showId === undefined ? show?.id ?? null : opts.showId;

@@ -279,7 +279,7 @@ export const SETTINGS_PATCH_SCHEMAS: Readonly<Partial<Record<SettingsPatchKey, S
   // gives the Personas panel its `fieldErrors` channel; the strict validators
   // stay the authoritative chokepoint, and both run one implementation.
   personas: personasSchema,
-  subShows: (ctx) => subShowsSettingsSchema(ctx.personaIds),
+  subShows: (ctx) => subShowsSettingsSchema(ctx.personaIds).partial(),
   djPrompts: djPromptsSchema,
   // Shape and bounds only — each of these keeps a genuinely stateful half in
   // update(), named on its schema: theme's async "does this id exist" fallback,
@@ -487,7 +487,14 @@ export function validateSettingsPatch(patch: unknown): SettingsPatchFailure | nu
     // First failure in BRANCH order owns the flat string, so the route and
     // update() agree on which problem to name.
     if (!error) error = flattenFor(key, r.error);
-    fieldErrors = { ...fieldErrors, ...prefixed(key, flattenIssues(r.error)) };
+    const issues = flattenIssues(r.error);
+    const rootedIssues = SETTINGS_PATCH_ROOTED_KEYS.has(key)
+      ? Object.fromEntries(Object.entries(issues).map(([path, message]) => [
+          path,
+          path ? message : `${key}: ${message}`,
+        ]))
+      : issues;
+    fieldErrors = { ...fieldErrors, ...prefixed(key, rootedIssues) };
   }
   return error ? { error, fieldErrors } : null;
 }

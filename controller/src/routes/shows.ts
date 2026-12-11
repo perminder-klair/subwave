@@ -411,10 +411,14 @@ router.post('/schedule/takeover/prepare', requireAdmin, validateBody(takeoverPre
     res.status(502).json({ error: message });
   }
 });
-router.post('/schedule/takeover/activate', requireAdmin, validateBody(z.object({ token: z.string().uuid() })), async (req, res) => {
+router.post('/schedule/takeover/activate', requireAdmin, operatorOnAir, validateBody(z.object({ token: z.string().uuid() })), async (req, res) => {
   try {
     const result = await activateTakeoverPreview(req.body.token);
-    if (result.newlyActivated) void rollSessionNow({ manual: true, reason: 'prepared Sub/Show takeover started' });
+    if (result.newlyActivated) {
+      const show = result.shows.find(item => item.id === result.override.showId);
+      recordOperatorPress({ action: 'takeover-start', show: show?.name ?? null });
+      void rollSessionNow({ manual: true, reason: 'prepared Sub/Show takeover started' });
+    }
     res.json(result);
   } catch (err: unknown) {
     res.status(409).json({ error: err instanceof Error ? err.message : String(err) });
