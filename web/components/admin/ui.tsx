@@ -221,10 +221,14 @@ export interface SegProps extends AriaAttributes {
   options: SegOption[];
   accent?: boolean;
   onChange?: (id: string) => void;
-  /** Lay the tabs out as an even grid filling the width (columns set by the
-   *  caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-6`). Hairline rules come
-   *  from a 1px gap over the ink background, so a wrapped row keeps every
-   *  border, which flex-wrap with `border-l` does not. */
+  /** Lay the tabs out as a hairline grid that hugs its tabs, with the columns
+   *  set by the caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]`
+   *  (`auto` columns keep each tab its own width; `grid-cols-N` makes them
+   *  equal). The group draws the top and left rules and each tab its own right
+   *  and bottom ones, so a wrapped row keeps every border, which flex-wrap with
+   *  `border-l` does not, and an unselected tab stays the card's own
+   *  background, as in the plain layout. Tabs stretch to their row, so a
+   *  two-line label never leaves a band. */
   fill?: string;
 }
 
@@ -240,7 +244,7 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
       // w-fit/max-w-full keep the control hugging its tabs; a parent `.field`
       // (align-items:stretch) would otherwise stretch it to full width.
       className={fill
-        ? cn('grid w-full gap-px border border-ink bg-ink', fill)
+        ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
         : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink'}
     >
       {options.map((o, i) => (
@@ -251,7 +255,7 @@ export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProp
           className={cn(
             'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
             'hover:bg-[var(--ink-soft)] hover:text-ink',
-            fill ? 'w-full bg-[var(--card-bg)]' : i > 0 && 'border-l border-ink',
+            fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
             accent
               ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
               : 'data-[state=on]:bg-ink data-[state=on]:text-bg',

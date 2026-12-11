@@ -673,9 +673,11 @@ export async function agenticTick(ctx) {
     }
 
     if (exchange) {
+      // A co-hosted skill takes a pauseTalk show's silent break like a solo
+      // one (#2435); banter and programme beats keep their ducked delivery.
       const delivery = await queue.deliverExchange(
         exchange.lines.map(line => ({ ...line, meta: { ...line.meta, ...lookAheadSourceMeta(ctx, exchange.kind) } })),
-        exchange.kind, { castNames: exchange.castNames },
+        exchange.kind, { castNames: exchange.castNames, pauseTalkEligible: true },
       );
       // Losing the boundary is a stand-down, not a render failure (#2259).
       if (!delivery.accepted && delivery.reason === 'boundary-taken') {
@@ -913,9 +915,11 @@ export async function runCapability(
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }
+    // The caller's opt-in, as the solo announce below takes it: a programme
+    // beat passes false and keeps its ducked placement on a co-hosted show too.
     const delivery = await queue.deliverExchange(
       result.lines.map(line => ({ ...line, meta: { ...line.meta, ...lookAheadSourceMeta(ctx, cap.kind) } })),
-      cap.kind, { castNames: [host, ...guests].map(p => p.name) },
+      cap.kind, { castNames: [host, ...guests].map(p => p.name), pauseTalkEligible },
     );
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.

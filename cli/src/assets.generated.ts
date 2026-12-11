@@ -60,6 +60,14 @@ services:
         condition: service_healthy
     ports:
       - "\${CADDY_PORT:-7700}:80"
+    # The compose network, and the tunnel network below that \`subwave tunnel\`'s
+    # cloudflared joins. The tunnel listener (docker/Caddyfile :8080) trusts
+    # only that network's container range, handed to it here.
+    networks:
+      - default
+      - tunnel
+    environment:
+      - SUBWAVE_TUNNEL_PEERS=\${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
     volumes:
       - caddy-data:/data
       - caddy-config:/config
@@ -315,8 +323,9 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only): point at a CUDA wheel index and layer
-        # on docker-compose.tts-heavy-gpu.yml. See docs/gpu-tts.md.
+        # GPU: layer on docker-compose.tts-heavy-gpu.yml, which pulls the
+        # published subwave-tts-heavy-cuda image. These two are for a local
+        # build against a wheel index of your own. See docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin (no sm_120
         # kernels), e.g. CHATTERBOX_TORCH_SPEC="torch==2.9.1 torchaudio==2.9.1".
@@ -452,6 +461,32 @@ services:
       - *stems-mount
       # Persist the CLAP/Demucs HF cache across recreates.
       - analyzer-cache:/opt/analyzer/hf-cache
+
+# Caddy and \`subwave tunnel\`'s cloudflared, nothing else (#2513). cloudflared
+# runs outside this project and joins it by name, so it depends on no other
+# container: at boot it starts whenever docker gets to it and finds Caddy by
+# name once Caddy is up, and a Caddy restart or recreate leaves it connected.
+# The subnet is fixed so the tunnel listener can trust its peers by address,
+# and containers draw only from \`ip_range\`, the upper half. Traffic from this
+# host arrives from the gateway, so the gateway is pinned to the subnet's
+# first address, outside that range: left to docker it is the range's first
+# address, and the host would be trusted. Outside docker's default pools
+# (172.17-31.x, 192.168.x). If it clashes with a network of yours, set all
+# three in .env, then \`docker network rm sub-wave-tunnel-net\` with the stack
+# down and the tunnel stopped. \`docker compose down\` leaves the network while
+# the tunnel runs ("Resource is still in use"). IPv4 only, whatever the
+# daemon's default network options say: the listener trusts the peers by their
+# IPv4 range, so a tunnel reaching Caddy over IPv6 would have every listener's
+# CF-Connecting-IP dropped and share one address.
+networks:
+  tunnel:
+    name: sub-wave-tunnel-net
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: \${SUBWAVE_TUNNEL_SUBNET:-10.217.250.0/29}
+          gateway: \${SUBWAVE_TUNNEL_GATEWAY:-10.217.250.1}
+          ip_range: \${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
 
 volumes:
   caddy-data:
@@ -755,7 +790,8 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only) — see docs/gpu-tts.md.
+        # GPU: docker-compose.tts-heavy-gpu.yml pulls subwave-tts-heavy-cuda;
+        # these are for a local build of your own — see docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin.
         CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
@@ -1236,30 +1272,53 @@ volumes:
 // docker-compose.tts-heavy-gpu.yml
 export const COMPOSE_TTS_HEAVY_GPU_YML = `# GPU opt-in overlay for the tts-heavy sidecar — Chatterbox on CUDA.
 # A device reservation can't live in the base compose (\`up\` errors on hosts
-# without the NVIDIA runtime). This overlay adds it, switches the engine to
-# cuda, and forces a local build (the published image ships CPU-only torch).
+# without the NVIDIA runtime), so this overlay swaps in the published
+# \`subwave-tts-heavy-cuda\` image (Chatterbox on CUDA torch; PocketTTS stays on
+# CPU), switches the engine to cuda and reserves the GPU.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124' >> .env
 #   docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \\
-#     --profile tts-heavy up -d --build
+#     --profile tts-heavy up -d
 #   (BYO hosts: swap in docker-compose.byo.yml.)
 #
-# RTX 50-series (Blackwell / sm_120): chatterbox-tts pins torch==2.6.0, which
-# has no sm_120 kernels — the cu124 build loads but 500s at synthesis. Use a
-# cu128 index AND override the pin:
+# Requirements: NVIDIA driver + Container Toolkit only (the CUDA wheels vendor
+# the CUDA runtime). Full guide: docs/gpu-tts.md.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128' >> .env
-#   echo 'CHATTERBOX_TORCH_SPEC=torch==2.9.1 torchaudio==2.9.1' >> .env
+# UPGRADING FROM A LOCAL BUILD with a GTX 10-series, GTX 900-series or older,
+# or a Volta card (Titan V, V100): this overlay no longer builds, it pulls,
+# and the default pull is the cu128 build, which has no kernels for those
+# cards. Set TTS_HEAVY_CUDA_TAG=pascal (or maxwell, or volta) in .env before
+# you \`up\`. A CHATTERBOX_TORCH_INDEX_URL left in .env from the old recipe is
+# ignored. Without the tag the worker finds the card it cannot run on, falls
+# back to cpu and logs the TTS_HEAVY_CUDA_TAG to set.
 #
-# Requirements: NVIDIA driver + Container Toolkit; pick the cuXXX wheel tag
-# matching your driver (https://pytorch.org/get-started/locally/). Full guide:
-# docs/gpu-tts.md.
+# The image is built once per torch wheel (#2527). Unset, TTS_HEAVY_CUDA_TAG
+# follows SUBWAVE_VERSION like every other image: the cu128 build, for Turing
+# (RTX 20-series, GTX 16-series) and newer. An older card needs the cu124
+# build: set TTS_HEAVY_CUDA_TAG in .env to its architecture tag (maxwell,
+# pascal or volta), or to <version>-cu124 to pin a release. The tag table is in
+# docs/internals/infrastructure.md (#aio-cuda-tags).
+#
+# Local build instead (an unreleased branch, or a wheel index of your own): add
+# \`--build\` to the command above. It builds what the published cu128 image
+# holds; TTS_HEAVY_TORCH_CUDA=cu124 in .env builds the cu124 one instead. For
+# your own index set TTS_HEAVY_TORCH_CUDA= (empty) plus
+# CHATTERBOX_TORCH_INDEX_URL, and CHATTERBOX_TORCH_SPEC for a cu128 index
+# (docs/gpu-tts.md). The build tags its result with this overlay's image name,
+# so plain \`up\` keeps running it until a pull replaces it.
 services:
   tts-heavy:
-    # Build the CUDA image locally instead of pulling the published CPU one.
-    pull_policy: build
+    image: ghcr.io/perminder-klair/subwave-tts-heavy-cuda:\${TTS_HEAVY_CUDA_TAG:-\${SUBWAVE_VERSION:-latest}}
+    build:
+      args:
+        # \`-\`, not \`:-\`: an empty value is kept, and leaves the wheel to the
+        # CHATTERBOX_TORCH_* args the base compose file passes.
+        TORCH_CUDA: \${TTS_HEAVY_TORCH_CUDA-cu128}
     environment:
-      # The worker falls back to cpu if CUDA isn't actually visible.
+      # The worker falls back to cpu when it cannot use the card, and its log
+      # says why: a CPU-only torch ("this build has CPU-only torch"), a host
+      # that hands it no GPU ("sees no GPU"), or a card this build has no
+      # kernels for ("cannot run on the <card>", naming the TTS_HEAVY_CUDA_TAG
+      # to set).
       - TTS_HEAVY_DEVICE=cuda
     # The deploy.resources reservation is the modern (CDI) path. On hosts where
     # the NVIDIA runtime is registered in LEGACY mode it fails with "could not
@@ -1397,6 +1456,13 @@ SITE_URL=
 # docs/internals/infrastructure.md#aio-cuda-tags.
 # ANALYZER_CUDA_TAG=pascal
 
+# The CUDA Chatterbox sidecar's tag, read only by docker-compose.tts-heavy-gpu.yml.
+# The same tags as the analyzer's: unset follows SUBWAVE_VERSION, the cu128
+# build, for Turing and newer. A Maxwell, Pascal (GTX 10-series) or Volta card
+# needs its architecture tag here, or the worker falls back to cpu and logs
+# this line to set. Upgrading from a local cu124 build: set it before \`up\`.
+# TTS_HEAVY_CUDA_TAG=pascal
+
 # ───────── Ports (byo-proxy compose only) ─────────
 # CADDY_PORT=7700
 # WEB_PORT=7700
@@ -1461,6 +1527,14 @@ SITE_URL=
 # proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
+
+# The network \`subwave tunnel\` shares with Caddy (docker-compose.yml, prod
+# only). Change these only if the default clashes with a network of yours, and
+# all three together: the gateway is how this host reaches a container, so it
+# must sit outside the peers, the container range the tunnel listener trusts.
+# SUBWAVE_TUNNEL_SUBNET=10.217.250.0/29
+# SUBWAVE_TUNNEL_GATEWAY=10.217.250.1
+# SUBWAVE_TUNNEL_PEERS=10.217.250.4/30
 
 # The admin brute-force lockout: ten DIFFERENT wrong passwords lock sign-in for
 # 15 minutes, and the right password is refused until it lifts. A client

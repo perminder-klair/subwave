@@ -291,7 +291,8 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only) — see docs/gpu-tts.md.
+        # GPU: docker-compose.tts-heavy-gpu.yml pulls subwave-tts-heavy-cuda;
+        # these are for a local build of your own — see docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: ${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin.
         CHATTERBOX_TORCH_SPEC: ${CHATTERBOX_TORCH_SPEC:-}
