@@ -18,7 +18,7 @@ to work.
 
 | | Easy route (OpenAI layer) | Native route (sidecar on GPU) |
 |---|---|---|
-| Image rebuild | **None** | Required (CUDA PyTorch) |
+| Image rebuild | **None** | **None** (published CUDA image) |
 | SUB/WAVE config | Admin UI only | one env var + a compose overlay |
 | Voice cloning | Yes, server-side, selected by **voice name** | Yes, per-persona reference WAVs in SUB/WAVE |
 | Drop a WAV into `state/voices/` per persona | No (register it on the server instead) | Yes |
@@ -132,67 +132,103 @@ route.
 ## Native route: GPU-enable the bundled sidecar
 
 This keeps the full Chatterbox feature set (reference-WAV cloning,
-paralinguistic tags, speed) inside SUB/WAVE's own `tts-heavy` container. No
-Dockerfile editing: the Chatterbox torch wheel index is a build arg
-(`CHATTERBOX_TORCH_INDEX_URL`), and an opt-in compose overlay
-(`docker-compose.tts-heavy-gpu.yml`) carries the GPU device reservation, the
-`cuda` device flag, and a forced local build. You need the
+paralinguistic tags, speed) inside SUB/WAVE's own `tts-heavy` container. Every
+release publishes a CUDA build of it, `subwave-tts-heavy-cuda` (#2527), and an
+opt-in compose overlay (`docker-compose.tts-heavy-gpu.yml`) swaps it in, sets
+the `cuda` device flag and carries the GPU device reservation. Nothing is
+rebuilt. You need the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
 installed on the host so Docker can pass the GPU through.
 
-### 1. Point the build at CUDA wheels
+Only the Chatterbox venv gets CUDA torch. PocketTTS is fast on CPU and stays
+there, so the image only grows by the one CUDA torch it actually needs.
 
-In your root `.env`, set the wheel index to a `cuXXX` tag that matches your host
-driver (see <https://pytorch.org/get-started/locally/>):
+### 1. Pick the build for your card
+
+The image is built once per torch wheel, and you pick one by your card's
+architecture tag in `TTS_HEAVY_CUDA_TAG`, the same tags the CUDA analyzer and
+the all-in-one image use ([the tag table](internals/infrastructure.md#aio-cuda-tags)).
+Unset, it follows `SUBWAVE_VERSION`: the **cu128** build, for Turing
+(RTX 20-series, GTX 16-series) through Blackwell (RTX 50-series). An older card
+needs the **cu124** build:
 
 ```bash
-echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124' >> .env
+echo 'TTS_HEAVY_CUDA_TAG=pascal' >> .env   # or maxwell, volta, or <version>-cu124 to pin
 ```
 
-This is scoped to the Chatterbox venv. PocketTTS and the analyzer stay on CPU
-wheels, so the image only grows by the one CUDA torch it actually needs.
+> **Upgrading from a local build on an older card?** Before this image existed
+> the overlay built the sidecar locally, and Maxwell, Pascal and Volta cards
+> (GTX 900- and 10-series, Titan V, V100) built it against the cu124 index.
+> The overlay now pulls, and the default it pulls is the cu128 build, which
+> has no kernels for those cards; the old `CHATTERBOX_TORCH_INDEX_URL` line in
+> `.env` is ignored. Set `TTS_HEAVY_CUDA_TAG=pascal` (or `maxwell`, or
+> `volta`) before your next `up`. If you miss it, the voice still works: the
+> worker test-runs one op on the card, finds no kernels for it and falls back
+> to the CPU, with a log line that names the tag to set:
+>
+> ```
+> [chatterbox-worker] CUDA requested, but torch 2.9.1+cu128 cannot run on the NVIDIA GeForce GTX 1060 6GB (sm_61; built for [...]): this image's torch has no kernels for sm_61. Set TTS_HEAVY_CUDA_TAG=pascal in .env, the build for this card, and pull again (docs/gpu-tts.md) — falling back to cpu
+> ```
 
-#### RTX 50-series (Blackwell / sm_120)
+The two builds differ in torch. `chatterbox-tts` hard-pins `torch==2.6.0`,
+whose CUDA kernels stop at sm_90 and which has no cu128 wheel. The cu124 build
+keeps that pin; its wheel still ships Maxwell, Pascal and Volta kernels. The
+cu128 build overrides it with torch 2.9.1, which is what Blackwell needs (on
+2.6.0 a 50-series card loads the model but every synthesis fails with
+`CUDA error: no kernel image is available`, a 500 from the sidecar). The
+worker (`chatterbox_worker.py`) carries the two shims torch 2.9 needs against
+a 2.6-era chatterbox: it writes WAVs via `soundfile` instead of
+`torchaudio.save` (which on torch ≥ 2.8 wants the absent `torchcodec`), and it
+coerces librosa's audio output back to `float32` (2.9 rejects the `float64`
+that chatterbox's loudness-normalisation introduces). Both are no-ops on CPU
+and on older cards.
 
-The index swap alone is **not enough** on a 50-series card. `chatterbox-tts`
-hard-pins `torch==2.6.0`, whose CUDA kernels stop at sm_90 — so on Blackwell the
-model loads but every synthesis fails with `CUDA error: no kernel image is
-available`, surfacing as a 500 from the sidecar. pip won't bump torch past that
-exact pin in a single resolve, even with a cu128 index. Set **both** a cu128
-index and a newer torch spec to override the pin:
+### 2. Start with the GPU overlay
+
+Layer `docker-compose.tts-heavy-gpu.yml` on top of your prod compose file:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \
+  --profile tts-heavy up -d
+```
+
+(BYO reverse-proxy hosts: swap `docker-compose.yml` for `docker-compose.byo.yml`.)
+
+#### Building it yourself instead
+
+A local build is still there for an unreleased branch or a wheel index of your
+own. Add `--build` to the command above; with the overlay applied it builds
+what the published cu128 image holds (`TTS_HEAVY_TORCH_CUDA=cu124` in `.env`
+builds the cu124 one). For your own index, set `TTS_HEAVY_TORCH_CUDA` empty
+and name the index, matching your driver
+(<https://pytorch.org/get-started/locally/>):
+
+```bash
+echo 'TTS_HEAVY_TORCH_CUDA=' >> .env
+echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124' >> .env
+docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \
+  --profile tts-heavy up -d --build
+```
+
+A cu128 index has no torch 2.6.0, so pair it with a newer torch spec, which is
+reinstalled over chatterbox's deps (kept intact) once the normal install
+finishes, so the matching `nvidia-*` cu128 runtime libs come with it:
 
 ```bash
 echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128' >> .env
 echo 'CHATTERBOX_TORCH_SPEC=torch==2.9.1 torchaudio==2.9.1' >> .env
 ```
 
-`CHATTERBOX_TORCH_SPEC` is reinstalled over chatterbox's deps (kept intact) once
-the normal install finishes, so the matching `nvidia-*` cu128 runtime libs come
-with it. The worker (`chatterbox_worker.py`) carries the two shims torch 2.9
-needs against a 2.6-era chatterbox: it writes WAVs via `soundfile` instead of
-`torchaudio.save` (which on torch ≥ 2.8 wants the absent `torchcodec`), and it
-coerces librosa's audio output back to `float32` (2.9 rejects the `float64` that
-chatterbox's loudness-normalisation introduces). Both are no-ops on CPU and on
-older cards.
-
-### 2. Build + start with the GPU overlay
-
-Layer `docker-compose.tts-heavy-gpu.yml` on top of your prod compose file. The
-overlay adds the GPU device reservation, sets `TTS_HEAVY_DEVICE=cuda`, and
-forces a local build (the published image ships CPU-only torch):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \
-  --profile tts-heavy up -d --build
-```
-
-(BYO reverse-proxy hosts: swap `docker-compose.yml` for `docker-compose.byo.yml`.)
+The local build is tagged with the overlay's image name, so a plain `up` keeps
+running it until a pull replaces it.
 
 ### 3. Confirm it grabbed the card
 
 The sidecar log should show `loading ChatterboxTurboTTS on device=cuda` with no
 `CUDA requested, but …` warning before it. `CPU-only torch` there means the
-build did not pick up the CUDA index; `sees no GPU` means the card isn't
+build did not pick up the CUDA index; `cannot run on the <card>` means this
+build has no kernels for the card, and the line names the
+`TTS_HEAVY_CUDA_TAG` to set; `sees no GPU` means the card isn't
 reaching the container:
 
 ```bash
@@ -223,7 +259,7 @@ page in the in-app manual for the cloning workflow).
   rebuild?** Easy route. Register the reference clip on your Chatterbox server
   and select it by name.
 - **Want SUB/WAVE to manage a reference WAV per persona, plus paralinguistic
-  tags and daypart speed?** Native route, with the custom CUDA build.
+  tags and daypart speed?** Native route, with the published CUDA image.
 
 - **Want a different engine entirely** — a language Chatterbox and Kokoro don't
   cover, or a server you already run? Neither route: use the **Remote** engine

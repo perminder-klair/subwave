@@ -315,8 +315,9 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only): point at a CUDA wheel index and layer
-        # on docker-compose.tts-heavy-gpu.yml. See docs/gpu-tts.md.
+        # GPU: layer on docker-compose.tts-heavy-gpu.yml, which pulls the
+        # published subwave-tts-heavy-cuda image. These two are for a local
+        # build against a wheel index of your own. See docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin (no sm_120
         # kernels), e.g. CHATTERBOX_TORCH_SPEC="torch==2.9.1 torchaudio==2.9.1".
@@ -755,7 +756,8 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only) — see docs/gpu-tts.md.
+        # GPU: docker-compose.tts-heavy-gpu.yml pulls subwave-tts-heavy-cuda;
+        # these are for a local build of your own — see docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin.
         CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
@@ -1236,30 +1238,53 @@ volumes:
 // docker-compose.tts-heavy-gpu.yml
 export const COMPOSE_TTS_HEAVY_GPU_YML = `# GPU opt-in overlay for the tts-heavy sidecar — Chatterbox on CUDA.
 # A device reservation can't live in the base compose (\`up\` errors on hosts
-# without the NVIDIA runtime). This overlay adds it, switches the engine to
-# cuda, and forces a local build (the published image ships CPU-only torch).
+# without the NVIDIA runtime), so this overlay swaps in the published
+# \`subwave-tts-heavy-cuda\` image (Chatterbox on CUDA torch; PocketTTS stays on
+# CPU), switches the engine to cuda and reserves the GPU.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124' >> .env
 #   docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \\
-#     --profile tts-heavy up -d --build
+#     --profile tts-heavy up -d
 #   (BYO hosts: swap in docker-compose.byo.yml.)
 #
-# RTX 50-series (Blackwell / sm_120): chatterbox-tts pins torch==2.6.0, which
-# has no sm_120 kernels — the cu124 build loads but 500s at synthesis. Use a
-# cu128 index AND override the pin:
+# Requirements: NVIDIA driver + Container Toolkit only (the CUDA wheels vendor
+# the CUDA runtime). Full guide: docs/gpu-tts.md.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128' >> .env
-#   echo 'CHATTERBOX_TORCH_SPEC=torch==2.9.1 torchaudio==2.9.1' >> .env
+# UPGRADING FROM A LOCAL BUILD with a GTX 10-series, GTX 900-series or older,
+# or a Volta card (Titan V, V100): this overlay no longer builds, it pulls,
+# and the default pull is the cu128 build, which has no kernels for those
+# cards. Set TTS_HEAVY_CUDA_TAG=pascal (or maxwell, or volta) in .env before
+# you \`up\`. A CHATTERBOX_TORCH_INDEX_URL left in .env from the old recipe is
+# ignored. Without the tag the worker finds the card it cannot run on, falls
+# back to cpu and logs the TTS_HEAVY_CUDA_TAG to set.
 #
-# Requirements: NVIDIA driver + Container Toolkit; pick the cuXXX wheel tag
-# matching your driver (https://pytorch.org/get-started/locally/). Full guide:
-# docs/gpu-tts.md.
+# The image is built once per torch wheel (#2527). Unset, TTS_HEAVY_CUDA_TAG
+# follows SUBWAVE_VERSION like every other image: the cu128 build, for Turing
+# (RTX 20-series, GTX 16-series) and newer. An older card needs the cu124
+# build: set TTS_HEAVY_CUDA_TAG in .env to its architecture tag (maxwell,
+# pascal or volta), or to <version>-cu124 to pin a release. The tag table is in
+# docs/internals/infrastructure.md (#aio-cuda-tags).
+#
+# Local build instead (an unreleased branch, or a wheel index of your own): add
+# \`--build\` to the command above. It builds what the published cu128 image
+# holds; TTS_HEAVY_TORCH_CUDA=cu124 in .env builds the cu124 one instead. For
+# your own index set TTS_HEAVY_TORCH_CUDA= (empty) plus
+# CHATTERBOX_TORCH_INDEX_URL, and CHATTERBOX_TORCH_SPEC for a cu128 index
+# (docs/gpu-tts.md). The build tags its result with this overlay's image name,
+# so plain \`up\` keeps running it until a pull replaces it.
 services:
   tts-heavy:
-    # Build the CUDA image locally instead of pulling the published CPU one.
-    pull_policy: build
+    image: ghcr.io/perminder-klair/subwave-tts-heavy-cuda:\${TTS_HEAVY_CUDA_TAG:-\${SUBWAVE_VERSION:-latest}}
+    build:
+      args:
+        # \`-\`, not \`:-\`: an empty value is kept, and leaves the wheel to the
+        # CHATTERBOX_TORCH_* args the base compose file passes.
+        TORCH_CUDA: \${TTS_HEAVY_TORCH_CUDA-cu128}
     environment:
-      # The worker falls back to cpu if CUDA isn't actually visible.
+      # The worker falls back to cpu when it cannot use the card, and its log
+      # says why: a CPU-only torch ("this build has CPU-only torch"), a host
+      # that hands it no GPU ("sees no GPU"), or a card this build has no
+      # kernels for ("cannot run on the <card>", naming the TTS_HEAVY_CUDA_TAG
+      # to set).
       - TTS_HEAVY_DEVICE=cuda
     # The deploy.resources reservation is the modern (CDI) path. On hosts where
     # the NVIDIA runtime is registered in LEGACY mode it fails with "could not
@@ -1396,6 +1421,13 @@ SITE_URL=
 # <version>-cu124 to pin one (\`subwave update\` does not move that pin). Tags:
 # docs/internals/infrastructure.md#aio-cuda-tags.
 # ANALYZER_CUDA_TAG=pascal
+
+# The CUDA Chatterbox sidecar's tag, read only by docker-compose.tts-heavy-gpu.yml.
+# The same tags as the analyzer's: unset follows SUBWAVE_VERSION, the cu128
+# build, for Turing and newer. A Maxwell, Pascal (GTX 10-series) or Volta card
+# needs its architecture tag here, or the worker falls back to cpu and logs
+# this line to set. Upgrading from a local cu124 build: set it before \`up\`.
+# TTS_HEAVY_CUDA_TAG=pascal
 
 # ───────── Ports (byo-proxy compose only) ─────────
 # CADDY_PORT=7700

@@ -306,8 +306,9 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only): point at a CUDA wheel index and layer
-        # on docker-compose.tts-heavy-gpu.yml. See docs/gpu-tts.md.
+        # GPU: layer on docker-compose.tts-heavy-gpu.yml, which pulls the
+        # published subwave-tts-heavy-cuda image. These two are for a local
+        # build against a wheel index of your own. See docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: ${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin (no sm_120
         # kernels), e.g. CHATTERBOX_TORCH_SPEC="torch==2.9.1 torchaudio==2.9.1".
