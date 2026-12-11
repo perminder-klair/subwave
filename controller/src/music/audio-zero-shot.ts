@@ -56,6 +56,9 @@ export interface ZeroShotSpec {
   // (#2313); the rest of the relabel forgets, as writeLabels does.
   writeRelabelledNewLabels?(rows: Array<{ id: string; labels: string[] }>): void;
   select(scores: Record<string, number>, baselines: MoodBaselines | null): string[];
+  // The operator selection setting select() reads, as a state-hash key
+  // (moodSelectionKey). A change relabels from disk. Absent = '' (none).
+  selection?(): string;
   // select() returns nothing without baselines, so a library still under the
   // floor has no labels to re-derive. Moods fall back to raw and leave this off.
   needsBaselines?: boolean;
@@ -125,11 +128,12 @@ export async function runZeroShotPass(spec: ZeroShotSpec): Promise<ZeroShotStats
   }
 
   const hash = spec.vocabHash();
+  const selection = spec.selection?.() ?? '';
   const stored = spec.readState();
   // Two reasons to redo work, at very different cost: a vocabulary change
   // invalidates the cosines (full CLAP re-score), a calibration change only the
   // labels (re-derive from disk).
-  const action = moodPassAction(stored, hash, spec.version);
+  const action = moodPassAction(stored, hash, spec.version, selection);
   const vocabChanged = action === 'rescore';
   const ids = vocabChanged ? db.audioVectorIds() : spec.idsNeedingScores();
 
@@ -144,7 +148,7 @@ export async function runZeroShotPass(spec: ZeroShotSpec): Promise<ZeroShotStats
       return { scored: 0, scope: 0, skipped: null, calibrated: false };
     }
     const relabelled = relabelAllFromStoredScores(spec, baselines);
-    spec.writeState(moodStateHashFor(hash, !!baselines, spec.version));
+    spec.writeState(moodStateHashFor(hash, !!baselines, spec.version, selection));
     spec.logEvent('success', spec.say.relabelled(relabelled, !!baselines));
     return { scored: 0, scope: 0, skipped: null, relabelled, calibrated: !!baselines };
   }
@@ -223,7 +227,7 @@ export async function runZeroShotPass(spec: ZeroShotSpec): Promise<ZeroShotStats
     writeNew(batchLabels);
   }
 
-  spec.writeState(moodStateHashFor(hash, !!baselines, spec.version));
+  spec.writeState(moodStateHashFor(hash, !!baselines, spec.version, selection));
   spec.logEvent('success', spec.say.scored(scored, !!baselines));
   return { scored, scope: ids.length, skipped: null, relabelled, calibrated: !!baselines };
 }

@@ -22,6 +22,7 @@ import {
   parseMoodStateHash,
   moodPassAction,
   moodStateHashFor,
+  moodSelectionKey,
   prunedBaselines,
   CALIBRATION_VERSION,
   UNCALIBRATED_VERSION,
@@ -196,6 +197,44 @@ function topMood(labels: string[]): string | null {
   return labels[0] ?? null;
 }
 
+// ── selectAudioMoods — the operator's minimum z ─────────────────────────────
+
+test('minZ off is the shipped selection, every track keeps a mood', () => {
+  const lib = syntheticLibrary(400);
+  const b = computeBaselines(lib);
+  for (const s of lib) {
+    const shipped = selectAudioMoods(s, b);
+    assert.deepEqual(selectAudioMoods(s, b, { minZ: 0 }), shipped);
+    assert.deepEqual(selectAudioMoods(s, b, { minZ: undefined }), shipped);
+    assert.ok(shipped.length >= 1);
+  }
+});
+
+test('minZ drops a mood that does not stand out, and may leave none', () => {
+  const b = computeBaselines(syntheticLibrary(400));
+  // Every mood at its library mean: z = 0 across the board.
+  const average = { energetic: 0.345, calm: 0.095, night: 0.11 };
+  assert.ok(selectAudioMoods(average, b).length >= 1, 'precondition: top-K still picks one');
+  assert.deepEqual(selectAudioMoods(average, b, { minZ: 1 }), []);
+  // The top of the calm range clears 1 sd; energetic sits below its mean.
+  const calm = { energetic: 0.31, calm: 0.149, night: 0.11 };
+  assert.deepEqual(selectAudioMoods(calm, b, { minZ: 1 }), ['calm']);
+});
+
+test('minZ narrows how much of a library each mood can reach', () => {
+  const lib = syntheticLibrary(400);
+  const b = computeBaselines(lib);
+  const reach = (minZ: number) => lib.filter((s) => selectAudioMoods(s, b, { minZ }).includes('calm')).length;
+  assert.ok(reach(1.5) < reach(0), `${reach(1.5)} should be fewer than ${reach(0)}`);
+});
+
+test('minZ never applies on the raw fallback, which has no z axis', () => {
+  const scores = { energetic: 0.35, calm: 0.10 };
+  assert.deepEqual(selectAudioMoods(scores, null, { minZ: 2 }), selectAudioMoods(scores, null));
+  const thin = computeBaselines(syntheticLibrary(5));
+  assert.deepEqual(selectAudioMoods(scores, thin, { minZ: 2 }), selectAudioMoods(scores, null));
+});
+
 // ── audio-derived energy ────────────────────────────────────────────────────
 
 // A library where the arousal moods vary enough to build real baselines.
@@ -338,6 +377,34 @@ test('a vocabulary change re-scores; a calibration change only re-labels', () =>
     'cosines fine, labels stale — must not need the analyzer',
   );
   assert.equal(moodPassAction(composeMoodStateHash(vocab), vocab), 'none');
+});
+
+test('the selection key is empty when off, so the stored string is unchanged', () => {
+  assert.equal(moodSelectionKey(0), '');
+  assert.equal(moodSelectionKey(null), '');
+  assert.equal(moodSelectionKey(Number.NaN), '');
+  assert.equal(moodSelectionKey(1.5), 'minz=1.5');
+  assert.equal(composeMoodStateHash('abc', 2, ''), 'abc:2');
+  assert.equal(moodStateHashFor('abc', true, 2, ''), 'abc:2');
+});
+
+test('a selection suffix round-trips and leaves the rest of the parse alone', () => {
+  assert.equal(composeMoodStateHash('abc123', 2, 'minz=1.5'), 'abc123:2|minz=1.5');
+  assert.deepEqual(parseMoodStateHash('abc123:2|minz=1.5'), { vocabHash: 'abc123', version: 2, selection: 'minz=1.5' });
+  assert.deepEqual(parseMoodStateHash('abc123|minz=1'), { vocabHash: 'abc123', version: 0, selection: 'minz=1' });
+  assert.equal(moodStateHashFor('abc', false, 2, 'minz=1'), 'abc:0|minz=1', 'uncalibrated still stamps 0');
+});
+
+test('a selection change only re-labels, in either direction', () => {
+  const vocab = 'vocabhash';
+  const off = composeMoodStateHash(vocab);
+  const on = composeMoodStateHash(vocab, CALIBRATION_VERSION, 'minz=1.5');
+  assert.equal(moodPassAction(off, vocab, CALIBRATION_VERSION, 'minz=1.5'), 'relabel', 'switched on');
+  assert.equal(moodPassAction(on, vocab, CALIBRATION_VERSION, 'minz=2'), 'relabel', 'raised');
+  assert.equal(moodPassAction(on, vocab, CALIBRATION_VERSION, ''), 'relabel', 'switched off');
+  assert.equal(moodPassAction(on, vocab, CALIBRATION_VERSION, 'minz=1.5'), 'none');
+  assert.equal(moodPassAction(off, vocab), 'none', 'never set: nothing owed on upgrade');
+  assert.equal(moodPassAction(on, 'other', CALIBRATION_VERSION, 'minz=1.5'), 'rescore', 'vocabulary still wins');
 });
 
 test('an install upgrading from pre-calibration relabels rather than re-scoring', () => {

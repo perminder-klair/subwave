@@ -314,6 +314,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       confidenceThreshold: String(v.embedding?.confidenceThreshold ?? 0.35),
       maxActiveLearningRounds: String(v.embedding?.maxActiveLearningRounds ?? 3),
       audioFusionWeight: String(v.embedding?.audioFusionWeight ?? 0.5),
+      audioMoodMinZ: String(v.embedding?.audioMoodMinZ ?? 0),
       audioEnergy: {
         fillEmpty: v.embedding?.audioEnergy?.fillEmpty === true,
         overruleLlm: v.embedding?.audioEnergy?.overruleLlm === true,
