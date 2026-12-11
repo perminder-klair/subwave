@@ -59,6 +59,9 @@ export interface QueueState {
    *  absent on an older controller. */
   mode?: StationModePublic;
   pickerBusy?: boolean;
+  /** The revision of the upcoming order (S2): every queue edit sends the one
+   *  it read. Absent on an older controller, which takes no edits. */
+  queueRev?: string;
 }
 
 export interface DashStatus {

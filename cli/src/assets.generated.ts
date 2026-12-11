@@ -166,6 +166,8 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -436,6 +438,11 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
       # as tts-heavy — set once and both sidecars pick it up.
       - HF_TOKEN=\${HF_TOKEN:-}
@@ -601,6 +608,8 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -850,6 +859,11 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -990,6 +1004,8 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
@@ -1199,6 +1215,11 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -1430,11 +1451,14 @@ SITE_URL=
 # identity every per-IP limit keys on: the request cooldown and hourly caps,
 # the admin brute-force lockout, the station-password throttle, and like dedup.
 #
-# Leave it unset unless Cloudflare (proxied DNS or a tunnel) is the ONLY way
-# traffic reaches this stack. Unset, the controller uses X-Forwarded-For, which
-# the bundled Caddy only passes through for peers in its trusted_proxies list
-# and otherwise replaces with the real peer — sound on its own. CF-Connecting-IP
-# gets no such filtering, so trusting it when anyone can reach the origin
+# Not needed for \`subwave tunnel\`: Caddy's tunnel listener already hands the
+# controller each listener's address. Unset, the controller uses
+# X-Forwarded-For, which the bundled Caddy only passes through for peers in its
+# trusted_proxies list and otherwise replaces with the real peer — sound on its
+# own. The bundled Caddy also drops CF-Connecting-IP from any other peer, so
+# with it in front this is safe for proxied DNS. Behind any other proxy, leave
+# it unset unless Cloudflare is the ONLY way traffic reaches this stack or the
+# proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
 
@@ -1641,6 +1665,12 @@ SITE_URL=
 #                        # server; the first library pass reads every file once.
 #                        # Unset = off. On demand instead:
 #                        #   npm run analyze -- --facets loudness,edges
+# ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
+#                        # re-measures once their edges can place the window
+#                        # (1-100000). Each is a tail-window request (plus a
+#                        # Demucs pass with vocal detection on); the rest go
+#                        # next run, so the first run after an upgrade does
+#                        # not queue the whole backlog at once.
 # ANALYZE_WHOLE_FILE_CONCURRENCY=4  # whole-file facet jobs in flight (1-32).
 #                        # The analyzer runs them in their own lane (one ffmpeg
 #                        # process each, no model), outside ANALYZE_CONCURRENCY's
@@ -1735,6 +1765,21 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
+# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! on CPU for the head and
+#                         # tail bar grids. Whole-track grids are their own
+#                         # switch in Admin -> Library -> Beat Grids, which
+#                         # this variable never turns on. Included in the
+#                         # standard and heavy analyzer and AIO images.
+#                         # Unset keeps the original timing and
+#                         # preserves saved grids. See docs/tts-heavy.md.
+#                         # Opt-in also for licence reasons: code and weights
+#                         # are MIT, but some training audio is copyrighted
+#                         # (CPJKU/beat_this#18, #21); see CREDITS.md
+# BEAT_THIS_MODEL=/opt/analyzer/models/beat_this-small0.onnx
+#                         # optional model path inside the analyzer container;
+#                         # final0 is supported when its pinned ONNX export is
+#                         # bind-mounted there. small0 is shipped and default.
+# ANALYZE_DOWNBEAT_THREADS=2 # onnxruntime threads per analyzer worker
 #
 # Which heavy-TTS engines the tts-heavy sidecar loads. Chatterbox AND PocketTTS
 # are both baked into the image, but each costs RAM + a first-boot weight

@@ -27,6 +27,7 @@ import {
   type SectionProps,
 } from './shared';
 import { useHosted } from '../HostedContext';
+import { BeatGridAdvanced } from '../library/BeatGridControls';
 
 const LLM_BATCH_SIZES = [5, 10, 25] as const;
 
@@ -651,7 +652,10 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
       )}
 
 
-      <Advanced note="seed count, propagation thresholds and enrichment">
+      <Advanced note="beat grids, seed count, propagation thresholds and enrichment">
+      <Card title="Beat grids">
+        <BeatGridAdvanced adminFetch={adminFetch} busy={busy} chooseMode />
+      </Card>
       <Card title="Seed phase" sub="how many tracks to LLM-tag">
         <div className="grid gap-[18px]">
           <div className="field">

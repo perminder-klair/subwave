@@ -61,5 +61,5 @@ test('station-history facts distinguish an unaired release from a twice-played t
   assert.doesNotMatch(prompt, /^- First station play\.$/m,
     'a played track must not receive the unaired station-history fact');
   assert.match(prompt, /Track on air:\n- Second Spin by The Fixtures\./);
-  assert.match(prompt, /Sleeve Notes:\n- Release year: 2026\./);
+  assert.match(prompt, /Sleeve Notes:\n- Release year: 2026 \(this year\)\./);
 });

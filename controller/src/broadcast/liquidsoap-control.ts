@@ -13,6 +13,8 @@ import {
 // Liquidsoap shares the `broadcast` container with icecast2; the legacy
 // `liquidsoap` hostname still works as a pinned .env override.
 const HOST = process.env.LIQUIDSOAP_HOST || 'broadcast';
+/** The mixer's host, for its other ports (the live mic's harbor, S20). */
+export const MIXER_HOST = HOST;
 const PORT = parseInt(process.env.LIQUIDSOAP_PORT || '1234', 10);
 
 export async function flowPlaybackStatus(): Promise<{ version: number; pending: string; playing: string }> {

@@ -28,6 +28,7 @@ const ROUTES = [
   '/manual/clients',
   '/manual/skills',
   '/manual/themes',
+  '/manual/alexa',
   '/manual/analysis',
   '/manual/music-sources',
   '/manual/observatory',

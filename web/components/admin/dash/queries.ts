@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
+import type { ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -14,6 +14,7 @@ import {
 } from './types';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
+import type { QueueEditAnswer } from './queue-edit';
 
 export const dashKeys = {
   all: ['dash'] as const,
@@ -27,6 +28,9 @@ export const dashKeys = {
   // and the preview it invalidates alongside is stale the moment one lands.
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
   steer: () => ['dash', 'steer'] as const,
+  // The admin seam read (GET /dj/seam). A queue edit or a transition ask
+  // invalidates it: either can change what is armed.
+  seam: () => ['dash', 'seam'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,
   // for the auto-return clock (DashPanel).
@@ -59,6 +63,17 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
 }
 
+/** The seam read, or null on a station from before it (404), which then
+ *  shows no seam card. */
+export async function fetchSeam(fetcher: AdminFetch, signal: AbortSignal): Promise<SeamRead | null> {
+  try {
+    return await adminJson<SeamRead>(fetcher, '/dj/seam', undefined, signal);
+  } catch (error) {
+    if (error instanceof AdminResponseError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /**
  * Drop a queued row from the cached status ahead of its DELETE; the poll
  * confirms. An in-flight status read is cancelled first so it cannot land over
@@ -78,6 +93,38 @@ export async function removeQueuedRow(client: QueryClient, id: string): Promise<
         },
       }
     : current);
+}
+
+/** Drop one row, named by its qid, ahead of a checked remove. */
+export async function removeQueuedQid(client: QueryClient, qid: string): Promise<void> {
+  await client.cancelQueries({ queryKey: dashKeys.status(), exact: true }, { silent: true });
+  client.setQueryData<DashStatus>(dashKeys.status(), current => current
+    ? {
+        ...current,
+        queue: {
+          ...(current.queue || {}),
+          upcoming: (current.queue?.upcoming || []).filter(item => item.qid !== qid),
+        },
+      }
+    : current);
+}
+
+/** One queue edit (S2): move, clear or a checked remove. A refusal is an
+ *  answer, not a throw, because it carries the order now (queue-edit.ts). */
+export async function sendQueueEdit(
+  fetcher: AdminFetch,
+  path: string,
+  init: { method: 'POST' | 'DELETE'; body?: unknown },
+): Promise<{ status: number; answer: QueueEditAnswer }> {
+  const response = await fetcher(path, {
+    method: init.method,
+    ...(init.body === undefined ? {} : {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(init.body),
+    }),
+  });
+  const answer = await response.json().catch(() => ({})) as QueueEditAnswer;
+  return { status: response.status, answer: { ...answer, ok: response.ok } };
 }
 
 export async function fetchConnections(fetcher: AdminFetch, signal: AbortSignal): Promise<ConnectionsState> {

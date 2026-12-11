@@ -1,12 +1,15 @@
 // Pins the SFX layer's mix level in radio.liq (#1689).
 //
-// `smooth_add` adds `special` at its own level and only scales `normal` by `p`
-// while the special source has signal. The stinger used to be pre-scaled with
-// `amplify(0.7, sfx_queue)`, which put it ~-3 dB under a programme that was
-// itself only ~-3 dB down and carried the mic_chain-boosted DJ: an explicit
-// POST /sfx/:name/play answered {"ok":true} and was all but inaudible. The fix
-// airs the stinger at unity and leaves the light duck (`p={0.7}`) alone, so
-// both halves are pinned. The SFX level is a literal by design (see
+// `smooth_add_track` holds `normal` at `p` while the special source has
+// signal and plays the special at `1 - p`. The sound-effects layer ducks
+// lightly (p = 0.7), so a stinger left alone airs at 0.3: 10.5 dB under its
+// own file and 7.4 dB under the music it sits on. An explicit
+// POST /sfx/:name/play answered {"ok":true} and was not heard, first with a
+// 0.7 pre-gain and still with the 1.0 that #1689 replaced it with. The layer's
+// pre-gain is `1 / (1 - sfx_duck)`, which makes the `1 - p` up, so the two
+// are pinned together here. `scripts/fx-render-test.sh sfxlevel` renders the
+// same lines in Docker and measures the level; this is the check that runs
+// without it. The SFX level is a literal by design (see
 // docs/internals/broadcast.md), not a setting, so the only place a regression
 // can land is this text.
 
@@ -20,27 +23,28 @@ const here = dirname(fileURLToPath(import.meta.url));
 const RADIO_LIQ = join(here, '..', '..', 'liquidsoap', 'radio.liq');
 const liq = readFileSync(RADIO_LIQ, 'utf8');
 
-test('the stinger airs at unity gain', () => {
+test('the stinger airs at its own level: the pre-gain makes up the 1 - p', () => {
   assert.ok(
-    /^sfx_bed = amplify\(1\.0, sfx_queue\)$/m.test(liq),
-    'radio.liq must define sfx_bed = amplify(1.0, sfx_queue)',
+    /^sfx_bed = amplify\(1\. \/ \(1\. - sfx_duck\), sfx_queue\)$/m.test(liq),
+    'radio.liq must define sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)',
   );
 });
 
-test('no 0.7 pre-scale on the sfx_queue survives', () => {
+test('no fixed pre-gain on the sfx_queue survives', () => {
   assert.ok(
-    !/amplify\(\s*0\.7\s*,\s*sfx_queue\s*\)/.test(liq),
-    'amplify(0.7, sfx_queue) buries stingers under the DJ (#1689)',
+    !/amplify\(\s*[0-9.]+\s*,\s*sfx_queue\s*\)/.test(liq),
+    'a fixed gain on sfx_queue leaves the stinger at 1 - p, buried under the music (#1689)',
   );
 });
 
-test('the SFX smooth_add keeps its light p={0.7} duck', () => {
+test('the SFX smooth_add keeps its light 0.7 duck, the one the pre-gain reads', () => {
+  assert.match(liq, /^sfx_duck = 0\.7$/m);
   // Scope to the one smooth_add whose special is sfx_bed, so edits to the
   // voice/intro layers or the dissolve wash cannot trip this. The ducks are
   // `smooth_add_track`, the stdlib smooth_add with `normal` on tracks.
   const calls = [...liq.matchAll(/smooth_add(?:_track)?\(([^)]*)\)/g)].map((m) => m[1]);
   const sfx = calls.filter((args) => /special\s*=\s*sfx_bed\b/.test(args));
   assert.equal(sfx.length, 1, 'exactly one smooth_add mixes sfx_bed');
-  assert.match(sfx[0], /\bp\s*=\s*\{\s*0\.7\s*\}/);
+  assert.match(sfx[0], /\bp\s*=\s*\{\s*sfx_duck\s*\}/);
   assert.match(sfx[0], /\bnormal\s*=\s*radio\b/);
 });

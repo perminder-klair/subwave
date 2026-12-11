@@ -349,6 +349,11 @@ export interface PrivacyForm {
   publishPersonaSouls: boolean;
 }
 
+export interface AlexaForm {
+  enabled: boolean;
+  skillId: string;
+}
+
 /** Every field applies live and the controller clamps on save, so the UI doesn't
  *  need to. Numbers are held as strings and parsed on save (the weather lat/lng
  *  idiom). */
@@ -429,6 +434,9 @@ export interface FormState {
   /** Minutes a Manual station may sit with no DJ track queued before it goes
    *  back to Auto (S19). Never off: 1 to 120. */
   autoReturn: { minutes: string };
+  /** The live mic (S20): a paired console's DJ on air between tracks. Off by
+   *  default; turning it on restarts the mixer. The limit is never off. */
+  mic: { enabled: boolean; maxSeconds: string };
   djBehaviour: DjBehaviourForm;
   weather: WeatherCfg;
   tts: TtsForm;
@@ -438,6 +446,7 @@ export interface FormState {
   embedding: EmbeddingForm;
   scrobble: ScrobbleForm;
   privacy: PrivacyForm;
+  alexa: AlexaForm;
   likes: LikesForm;
   lyrics: LyricsForm;
   requests: RequestsForm;
@@ -528,6 +537,8 @@ export interface SettingsData {
     handover?: { offsetMinutes?: number };
     /** Absent from a controller older than S19: the form reads it as 10. */
     autoReturn?: { minutes?: number };
+    /** Absent from a controller older than S20: the form reads it as off. */
+    mic?: { enabled?: boolean; maxSeconds?: number };
     theme?: { active?: string };
     weather?: {
       lat?: number;
@@ -588,6 +599,10 @@ export interface SettingsData {
       listenerAuth?: boolean;
       password?: string;
       publishPersonaSouls?: boolean;
+    };
+    alexa?: {
+      enabled?: boolean;
+      skillId?: string;
     };
     requests?: {
       enabled?: boolean;

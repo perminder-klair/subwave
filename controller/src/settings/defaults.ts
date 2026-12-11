@@ -14,12 +14,15 @@ import {
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
   BEDS_THRESHOLD_SEC_BOUNDS,
+  ALEXA_INTENT_POLICY_DEFAULT_ALLOWED,
   SHORTLIST_PASSES_DEFAULT,
   CROSSFADE_DURATION_BOUNDS,
   DUCK_DEPTH_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
   AUTO_RETURN_MINUTES_BOUNDS,
   AUTO_RETURN_MINUTES_DEFAULT,
+  MIC_MAX_SECONDS_BOUNDS,
+  MIC_MAX_SECONDS_DEFAULT,
   JINGLE_RATIO_BOUNDS,
   LOUDNESS_MAX_BOOST_DB_BOUNDS,
   LOUDNESS_TARGET_LUFS_BOUNDS,
@@ -214,6 +217,21 @@ export const DEFAULTS = {
   // handing over every one at once is opt-in. GET /dj is deliberately unaffected:
   // it has always published the ON-AIR soul, one at a time.
   privacy: { privatePlayer: false, listenerAuth: false, password: '', publishPersonaSouls: false },
+  // Optional direct Alexa Custom Skill integration. Disabled until the operator
+  // supplies the one Skill ID created in the Alexa Developer Console. When
+  // listener auth is on, Alexa receives a short-lived signed URL whose lifetime
+  // is controlled by tokenTtlHours.
+  alexa: {
+    enabled: false,
+    skillId: '',
+    streamMount: '/stream.mp3',
+    tokenTtlHours: 24,
+    intentPolicy: {
+      version: 1,
+      mode: 'allowlist' as const,
+      allowed: [...ALEXA_INTENT_POLICY_DEFAULT_ALLOWED],
+    },
+  },
   // Listener-request gates, all applied live. They bound the rate from several
   // angles at once: queue depth, requests/hour station-wide, per-track repeat
   // cooldown (0 = off), minimum gap between any two, and a single IP's share.
@@ -307,6 +325,9 @@ export const DEFAULTS = {
   // a mode outside Auto runs the clock, so a station that never leaves Auto
   // behaves exactly as before whatever this holds.
   autoReturn: { minutes: AUTO_RETURN_MINUTES_DEFAULT },
+  // Live mic (S20, routes/mic.ts): off until the operator turns it on,
+  // which builds the mixer's harbor input at its next restart.
+  mic: { enabled: false, maxSeconds: MIC_MAX_SECONDS_DEFAULT },
   // One persona is active at a time; a scheduled show can override who is on air.
   personas: SEED_PERSONAS,
   activePersonaId: SEED_PERSONAS[0].id,
@@ -494,7 +515,9 @@ export const DEFAULTS = {
     // truncates the front of a ~8k+ picker prompt — dropping the system
     // instructions and tool defs — so the model never calls `done` (#291). 16384
     // holds a full turn on a 7–9B model / 12GB GPU; reasoning models need more.
-    // 0 → don't send num_ctx. Ignored for `:cloud` models and other providers.
+    // 0 → don't send num_ctx. Ignored for Ollama cloud legs (a `:cloud` or
+    // `-cloud` tag, or ollama.com as the server: capabilities.ts
+    // isOllamaCloudLeg) and for other providers.
     numCtx: 16384,
     // Repetition penalty for local openai-compatible / locca servers. llama.cpp
     // defaults to 1.0 = OFF, which lets the tool-loop picker repeat a token block
@@ -725,6 +748,9 @@ export const DEFAULTS = {
     // vocal-absence intro detector. Needs the demucs stack; expensive, so opt-in.
     // ANALYZE_VOCAL_ACTIVITY=1 also enables it.
     vocalActivity: false,
+    beatGridBackgroundPaused: false,
+    beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
+    wholeTrackBeatGrids: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
     // mix instead of a fresh separation. Needs the demucs stack like
@@ -943,6 +969,7 @@ export const BOUNDS = {
   duckingIntro: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   handoverOffsetMinutes: { ...HANDOVER_OFFSET_BOUNDS, type: 'int' },
   autoReturnMinutes: { ...AUTO_RETURN_MINUTES_BOUNDS, type: 'int' },
+  micMaxSeconds: { ...MIC_MAX_SECONDS_BOUNDS, type: 'int' },
   bedsThresholdSec: { ...BEDS_THRESHOLD_SEC_BOUNDS, type: 'float' },
   bedsCrossSec: { ...BEDS_CROSS_SEC_BOUNDS, type: 'float' },
   bedsTailSec: { ...BEDS_TAIL_SEC_BOUNDS, type: 'float' },

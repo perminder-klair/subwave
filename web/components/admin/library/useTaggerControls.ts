@@ -60,7 +60,7 @@ export function useTaggerControls() {
   const { adminFetch, ready, coverage, reloadCoverage, tagger } = useLibrary();
   const qc = useQueryClient();
 
-  const [batch, setBatch] = useState<Batch>('500');
+  const [batch, setBatch] = useState<Batch>('100');
   const [logOpen, setLogOpen] = useState(false);
 
   // Slow loop for the settings-derived bits; silent on failure.
