@@ -5,6 +5,7 @@
 // bitrates, to size each burst, and hand them on as SUBWAVE_*_BITRATE (#2143);
 // radio.liq reads those files itself only when run without that handoff.
 
+import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { STATE_DIR } from '../config.js';
@@ -38,6 +39,36 @@ export const LIQ_STREAM_BUFFER_SECONDS_PATH = `${STATE_DIR}/liquidsoap_stream_bu
 // LOSE: env ICECAST_MAX_CLIENTS wins, and the entrypoint logs which it took.
 export const LIQ_ICECAST_MAX_CLIENTS_PATH = `${STATE_DIR}/liquidsoap_icecast_max_clients.txt`;
 const LIQ_STATION_NAME_PATH = `${STATE_DIR}/liquidsoap_station_name.txt`;
+// Live mic (S20): whether radio.liq builds its harbor input, and the password
+// the controller connects with. The password is made once and never shown:
+// only the controller and the mixer read it, and the harbor port is never
+// published outside the station's own network.
+export const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
+export const LIQ_MIC_PASSWORD_PATH = `${STATE_DIR}/liquidsoap_mic_password.txt`;
+
+/** The harbor password the mixer was started with, or null when there is none.
+ *  The relay reads it this way: one made here now would not be the one the
+ *  running mixer holds, and the harbor would refuse it. */
+export async function readMicPassword(): Promise<string | null> {
+  try {
+    const kept = (await readFile(LIQ_MIC_PASSWORD_PATH, 'utf8')).trim();
+    return kept.length >= 16 ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The mixer's harbor password for the live mic, made on first need (written
+ *  with the settings, before the mixer that reads it starts). */
+export async function micPassword(): Promise<string> {
+  const kept = await readMicPassword();
+  if (kept) return kept;
+  const made = randomBytes(24).toString('hex');
+  // Readable like the other liquidsoap_*.txt files: the mixer runs as its own
+  // user. The port it opens is internal to the station's network.
+  await writeFile(LIQ_MIC_PASSWORD_PATH, made, { mode: 0o644 });
+  return made;
+}
 // Entrypoint + AIO supervisor, not liquidsoap: only the literal 'true' renders
 // the per-mount <authentication type="url"> blocks into icecast.xml.
 export const ICECAST_LISTENER_AUTH_PATH = `${STATE_DIR}/icecast_listener_auth.txt`;
@@ -103,6 +134,8 @@ export async function writeLiquidsoapSettings(s) {
   await writeFile(LIQ_STREAM_BUFFER_SECONDS_PATH, String(s.stream.bufferSeconds));
   await writeFile(LIQ_ICECAST_MAX_CLIENTS_PATH, String(s.stream.maxListeners));
   await writeFile(LIQ_STATION_NAME_PATH, s.station || DEFAULTS.station);
+  if (s.mic?.enabled === true) await micPassword();
+  await writeFile(LIQ_MIC_ENABLED_PATH, s.mic?.enabled === true ? 'true' : 'false');
   await writeFile(
     ICECAST_LISTENER_AUTH_PATH,
     s.privacy?.listenerAuth ? 'true' : 'false',

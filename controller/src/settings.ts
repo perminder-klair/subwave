@@ -98,6 +98,8 @@ import {
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
+import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
+import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
 // beside the engine that enforces it (web/lib/geminiLimits.ts mirrors it for the
 // admin field, pinned by scripts/gemini-tts-settings.test.ts).
@@ -137,6 +139,7 @@ import {
   normalizeDuckDepth,
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
+  normalizeMicMaxSeconds,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -720,6 +723,11 @@ export async function load() {
     autoReturn: {
       minutes: normalizeAutoReturnMinutes(stored.autoReturn?.minutes, DEFAULTS.autoReturn.minutes),
     },
+    // Only a literal true turns the live mic on: a hand edit must not open it.
+    mic: {
+      enabled: stored.mic?.enabled === true,
+      maxSeconds: normalizeMicMaxSeconds(stored.mic?.maxSeconds, DEFAULTS.mic.maxSeconds),
+    },
     station:
       typeof stored.station === 'string' && stored.station.trim()
         ? stored.station.trim().slice(0, 80)
@@ -791,6 +799,28 @@ export async function load() {
         typeof stored.privacy?.publishPersonaSouls === 'boolean'
           ? stored.privacy.publishPersonaSouls
           : DEFAULTS.privacy.publishPersonaSouls,
+    },
+    alexa: {
+      enabled:
+        typeof stored.alexa?.enabled === 'boolean'
+          ? stored.alexa.enabled
+          : DEFAULTS.alexa.enabled,
+      skillId:
+        typeof stored.alexa?.skillId === 'string'
+          ? stored.alexa.skillId.trim().slice(0, 200)
+          : DEFAULTS.alexa.skillId,
+      streamMount: effectiveAlexaStreamMount(
+        stored.alexa?.streamMount,
+        stored.stream,
+      ),
+      tokenTtlHours:
+        typeof stored.alexa?.tokenTtlHours === 'number'
+          && Number.isInteger(stored.alexa.tokenTtlHours)
+          && stored.alexa.tokenTtlHours >= 1
+          && stored.alexa.tokenTtlHours <= 168
+          ? stored.alexa.tokenTtlHours
+          : DEFAULTS.alexa.tokenTtlHours,
+      intentPolicy: normalizeAlexaIntentPolicy(stored.alexa?.intentPolicy),
     },
     // Listener-request pipeline gates. Absent/malformed settings.json (every
     // install predating this key) coerces field-by-field to DEFAULTS.requests,
@@ -1281,6 +1311,9 @@ export async function load() {
     },
     audio: {
       embeddings: typeof stored.audio?.embeddings === 'boolean' ? stored.audio.embeddings : DEFAULTS.audio.embeddings,
+      beatGridBackgroundPaused: stored.audio?.beatGridBackgroundPaused === true,
+      beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
+      wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
       stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
@@ -1854,6 +1887,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // at each programme tick, not handed to liquidsoap as a startup file.
     const hv = parseSettingsPatchKey<{ offsetMinutes?: number }>('handover', patch.handover);
     if (hv.offsetMinutes !== undefined) next.handover.offsetMinutes = hv.offsetMinutes;
+  }
+  if ('mic' in patch) {
+    // `enabled` is a liquidsoap_mic_enabled.txt handoff, read at the mixer's
+    // next start; `maxSeconds` is read live by routes/mic.ts.
+    const mc = parseSettingsPatchKey<{ enabled?: boolean; maxSeconds?: number }>('mic', patch.mic);
+    next.mic = { ...next.mic };
+    if (mc.enabled !== undefined && mc.enabled !== cur.mic.enabled) {
+      next.mic.enabled = mc.enabled;
+      restart = true;
+    }
+    if (mc.maxSeconds !== undefined) next.mic.maxSeconds = mc.maxSeconds;
   }
   if ('autoReturn' in patch) {
     // No restart: broadcast/auto-return-policy.ts reads it on every tick.
@@ -2579,6 +2623,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     for (const k of [
       'embeddings',
       'vocalActivity',
+      'beatGridBackgroundPaused',
+      'beatGridPickTimeDevice',
+      'wholeTrackBeatGrids',
       'stemCache',
       'stemCacheGb',
       'analyzeQuietOnly',
@@ -2668,6 +2715,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (ui[k] !== undefined) (next.ui as Record<string, unknown>)[k] = ui[k];
     }
   }
+  if ('alexa' in patch) {
+    const ax = parseSettingsPatchKey<Record<string, unknown>>('alexa', patch.alexa);
+    if (ax.enabled !== undefined) next.alexa.enabled = ax.enabled as boolean;
+    if (ax.skillId !== undefined) next.alexa.skillId = ax.skillId as string;
+    if (ax.streamMount !== undefined) next.alexa.streamMount = ax.streamMount as string;
+    if (ax.tokenTtlHours !== undefined) next.alexa.tokenTtlHours = ax.tokenTtlHours as number;
+    if (ax.intentPolicy !== undefined) next.alexa.intentPolicy = normalizeAlexaIntentPolicy(ax.intentPolicy);
+    if (next.alexa.enabled && !next.alexa.skillId) {
+      throw new Error('Alexa integration requires a Skill ID before it can be enabled');
+    }
+  }
   if ('privacy' in patch) {
     // Field rules on the shared schema; the lock-needs-a-password invariant
     // below is NOT one of them — it reads the MERGED state, so a lock turned on
@@ -2710,6 +2768,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     ) {
       throw new Error('set a station password before turning on a privacy lock');
     }
+  }
+  if (next.alexa.enabled && !isAlexaStreamMountEnabled(next.alexa.streamMount, next.stream)) {
+    throw new Error('enable the selected Alexa stream mount before using it');
   }
   if ('requests' in patch) {
     // The schema decides "usable or absent" per field; the fallback to the

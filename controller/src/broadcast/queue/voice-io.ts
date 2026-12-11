@@ -8,7 +8,7 @@ import { isUtf8 } from 'node:buffer';
 import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
 import * as settings from '../../settings.js';
-import { sleep, type Interposed } from './pure.js';
+import { sleep, type Interposed, type JingleSeamMarker } from './pure.js';
 import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS, VOICE_MARKER_POLL_MS } from './voice-marker.js';
 import { mpegLayer3Frame, mp3FrameOffset } from '../../audio/mp3-frames.js';
 import { levelledGainDb, voiceLevellingEnabled } from '../../audio/clip-level.js';
@@ -460,6 +460,27 @@ export function jingleAiredAtMs(filename: string): number {
     return Number.isFinite(startedMs) && startedMs > 0 ? startedMs : 0;
   } catch {
     return 0;
+  }
+}
+
+// The latest jingle marker as queue/pure.ts heardDelayMs reads it, or null when
+// the file is absent, unreadable or carries no usable stamp. One read, not a
+// window: the caller judges the stamp against the track's own.
+export function readJingleMarker(): JingleSeamMarker | null {
+  try {
+    const m = JSON.parse(readFileSync(config.liquidsoap.jinglePlayingFile, 'utf8'));
+    const startedAtMs = Number(m?.startedAt) * 1000; // liquidsoap time() is unix seconds
+    if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) return null;
+    const durationSec = Number(m?.durationSec);
+    const queuedSec = Number(m?.queuedSec);
+    return {
+      startedAtMs,
+      durationSec: Number.isFinite(durationSec) ? durationSec : null,
+      queuedSec: Number.isFinite(queuedSec) ? queuedSec : null,
+      placement: m?.placement === 'over' ? 'over' : 'between',
+    };
+  } catch {
+    return null;
   }
 }
 

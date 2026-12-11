@@ -114,6 +114,7 @@ const { runRequest } = await import('../src/broadcast/dj-agent.js');
 const { buildPickerTools, pickerScope } = await import('../src/llm/internal/tools/picker/index.js');
 const { toolDeadlineResult } = await import('../src/llm/internal/tools/picker/defs.js');
 const { requestedRecording } = await import('../src/music/request-match.js');
+const { exactRequestStop, readExactRequest } = await import('../src/llm/tools.js');
 const { misnamedRequestLines, requestLookups, requestStandIn } = await import('../src/util/request-claim.js');
 
 const embeddingSettings = { enabled: true, provider: 'openai-compatible', model: 'fake-embed', providerBaseUrls: { 'openai-compatible': `${base}/v1` } };
@@ -181,6 +182,36 @@ const ISSUE_FORMS: Array<[string, string]> = [
 ];
 
 // --- the pure reading -----------------------------------------------------------
+
+test('exactRequestStop reads only a step that returned the mark', () => {
+  assert.equal(exactRequestStop([]), false);
+  assert.equal(exactRequestStop([{ toolResults: [{ output: [{ id: 'x' }] }] }]), false);
+  const rows = [{ id: 'disturbia' }];
+  Object.defineProperty(rows, 'exactRequest', { value: { id: 'disturbia' }, enumerable: true });
+  assert.equal(exactRequestStop([{ toolResults: [{ output: rows }] }]), true);
+  assert.deepEqual(readExactRequest(rows), { id: 'disturbia' });
+});
+
+// #2528's review: an exact hit is evidence, and ending the search on it needs
+// the words to ask for the track. A greeting that is also a title must stay
+// the model's to answer as chat.
+test('asksToPlay: a title alone or a turned-away ask never ends the search', () => {
+  const easy = row('easy', 'Easy', 'Commodores');
+  const thanks = row('thanks', 'Thank You', 'Dido');
+  for (const [text, song] of [['hello', HELLO], ['hello!', HELLO], ['thank you', thanks], ['Stand by Me', STAND],
+    ['Disturbia by Rihanna? no thanks, something else', DISTURBIA], ['Disturbia by Rihanna. Actually, play something calmer', DISTURBIA],
+    ['Disturbia by Rihanna, no thanks', DISTURBIA], ['Hello by Adele, or something like it', HELLO]] as Array<[string, any]>) {
+    const ask = requestedRecording(text);
+    assert.equal(ask?.isExact(song), true, `${text}: still pinned as evidence`);
+    assert.equal(ask?.asksToPlay(song), false, text);
+  }
+  for (const [text, song] of [['Easy by the Commodores', easy], ['easy commodores', easy], ['play hello', HELLO], ['Thank You by Dido', thanks],
+    ['Hello by Adele, it is my birthday', HELLO], ['Hello by Adele for my mum', HELLO], ['Stand by Me by Ben E. King', STAND],
+    ['can you play Disturbia please', DISTURBIA], ['Hello by Adele. Thanks!', HELLO], ['No Diggity by Blackstreet', row('nd', 'No Diggity', 'Blackstreet')],
+    ...ISSUE_FORMS.map(([t]) => [t, DISTURBIA])] as Array<[string, any]>) {
+    assert.equal(requestedRecording(text)?.asksToPlay(song), true, text);
+  }
+});
 
 test('requestedRecording: every form in the issue names Disturbia and no other Rihanna track', () => {
   for (const [text, query] of ISSUE_FORMS) {
@@ -296,6 +327,7 @@ test('route 1: the model passes the listener\'s phrase and search3 finds nothing
     const answer = await exec(searchTool({ requestText: text }), text);
     assert.ok(Array.isArray(answer), `${text}: a literal answer, not a labelled neighbour list`);
     assert.equal(answer[0].id, 'disturbia', text);
+    assert.deepEqual(readExactRequest(answer), { id: 'disturbia' }, text);
     assert.deepEqual(asks().map((c) => c.query), [query], `${text}: one search, by the title`);
     assert.equal(embeddingCalls, 0, `${text}: a pinned hit means no vibe fallback`);
     assert.equal(artistSearches().length, 0, `${text}: nor the artist-respelling retry`);
@@ -375,6 +407,7 @@ test('an ask for another cut never heads the answer with the studio one', async 
 test('every exact hit is pinned, not only the first', async () => {
   const answer = await exec(searchTool({ requestText: 'Bohemian Rhapsody' }), 'Rihanna');
   assert.deepEqual(titles(answer).slice(0, 2), ['Bohemian Rhapsody', 'Bohemian Rhapsody']);
+  assert.equal(readExactRequest(answer), null, 'two exact recordings stay the model\'s choice');
 });
 
 test('an artist-only ask spends no look-up and pins nothing', async () => {
@@ -409,6 +442,7 @@ test('an exact hit on cooldown or in the queue stays offered, and the answer say
     embeddingCalls = 0;
     const answer = await exec(searchTool({ requestText: 'disturbia by rihanna', recentIds: new Set(['disturbia']) }), query);
     assert.equal(answer.tracks[0].id, 'disturbia', query);
+    assert.deepEqual(readExactRequest(answer), { id: 'disturbia' }, `${query}: a held hit still stops the search, and the request path refuses it`);
     assert.match(answer.note, /1 matching track\(s\) exist/, query);
     assert.match(answer.note, /played too recently or is already queued/, query);
     assert.match(answer.note, /never that it is missing/, query);
@@ -550,10 +584,14 @@ test('the pick path: no look-up, no retry change, no new shape', async () => {
 
 // --- through the real request agent ----------------------------------------------
 
-type Answer = { kind: 'track'; id: string; ack: string; intro: string };
+type Answer = { kind: 'track' | 'chat'; id: string | null; ack: string; intro: string };
+
+// The exact-request path's one speech call is the only prompt that says this.
+const isSpeechCall = (body: any) => JSON.stringify(body.messages ?? []).includes('already chosen and will play');
 
 // The model half of the loop: one searchLibrary call, then the answer.
-async function withModel<T>(query: string, answer: Answer, fn: (bodies: any[]) => Promise<T>): Promise<T> {
+// `failSpeech` answers the exact-request speech call with a 400.
+async function withModel<T>(query: string, answer: Answer, fn: (bodies: any[]) => Promise<T>, { failSpeech = false } = {}): Promise<T> {
   const realFetch = globalThis.fetch;
   const bodies: any[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -562,6 +600,7 @@ async function withModel<T>(query: string, answer: Answer, fn: (bodies: any[]) =
     if (!url.includes('/chat/completions')) return new Response('not here', { status: 404 });
     const body = JSON.parse(String(init?.body ?? '{}'));
     bodies.push(body);
+    if (failSpeech && isSpeechCall(body)) return new Response(JSON.stringify({ error: { message: 'speech refused' } }), { status: 400, headers: { 'content-type': 'application/json' } });
     const names: string[] = (body.tools ?? []).map((t: any) => t.function?.name);
     const forced = body.tool_choice?.function?.name ?? null;
     const explored = (body.messages ?? []).some((m: any) => m.role === 'tool');
@@ -581,9 +620,43 @@ async function withModel<T>(query: string, answer: Answer, fn: (bodies: any[]) =
   }
 }
 
-const DISTURBIA_ANSWER: Answer = { kind: 'track', id: 'disturbia', ack: 'Disturbia, coming right up.', intro: "Here's Rihanna with Disturbia." };
-const toolAnswers = (bodies: any[]) => bodies.flatMap((b) => (b.messages ?? []).filter((m: any) => m.role === 'tool').map((m: any) => JSON.stringify(m.content)));
+// The same scripted model behind Ollama's /api/chat: search first, then
+// whichever answer tool the step offers (`done` on the agent run, the object
+// tool on a tools-free call), else the answer as text.
+async function withOllamaModel<T>(query: string, answer: Answer, fn: (bodies: any[]) => Promise<T>): Promise<T> {
+  const realFetch = globalThis.fetch;
+  const bodies: any[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith('http://127.0.0.1:9/')) return realFetch(input as any, init);
+    if (!url.endsWith('/api/chat')) return new Response('not here', { status: 404 });
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    bodies.push(body);
+    const names: string[] = (body.tools ?? []).map((t: any) => t.function?.name);
+    const explored = (body.messages ?? []).some((m: any) => m.role === 'tool');
+    const call = names.includes('searchLibrary') && !explored ? { name: 'searchLibrary', arguments: { query } }
+      : names.includes('done') ? { name: 'done', arguments: answer }
+        : names.length === 1 ? { name: names[0], arguments: answer } : null;
+    const message = call
+      ? { role: 'assistant', content: '', tool_calls: [{ function: call }] }
+      : { role: 'assistant', content: JSON.stringify(answer) };
+    return new Response(JSON.stringify({
+      model: body.model, created_at: new Date().toISOString(), message,
+      done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 5,
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    return await fn(bodies);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
+const useLlm = (llm: Record<string, unknown>) => settings.update({ llm: { ...llm, fallback: { enabled: false } } } as never);
+const toolTurns = (bodies: any[]) => bodies.filter((b) => (b.messages ?? []).some((m: any) => m.role === 'tool')).length;
+
+const DISTURBIA_ANSWER: Answer = { kind: 'track', id: 'disturbia', ack: 'Disturbia, coming right up.', intro: "Here's Rihanna with Disturbia." };
+const CHAT_ANSWER: Answer = { kind: 'chat', id: null, ack: 'Hey, good to have you with us.', intro: '' };
 test('through the real agent: both routes queue the ask, with no guard or corrective call', async () => {
   for (const query of ['Rihanna', 'disturbia by rihanna']) {
     calls.length = 0;
@@ -592,7 +665,7 @@ test('through the real agent: both routes queue the ask, with no guard or correc
     queue.current = { track: MAN_DOWN } as any;
     const result = await withModel(query, DISTURBIA_ANSWER, async (bodies) => {
       const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
-      assert.match(toolAnswers(bodies).join('\n'), /Disturbia/, `${query}: the model was shown the ask`);
+      assert.equal(bodies.some((b) => (b.messages ?? []).some((m: any) => m.role === 'tool')), false, `${query}: the loop stopped before another search turn`);
       assert.ok(!bodies.some((b) => JSON.stringify(b.messages).includes('You chose')), `${query}: no corrective call`);
       return out;
     });
@@ -610,12 +683,93 @@ test('through the real agent: an ask already queued is refused by name, never sw
   queue.upcoming = [{ track: DISTURBIA }] as any;
   const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
     const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
-    assert.match(toolAnswers(bodies).join('\n'), /played too recently or is already queued/);
+    assert.equal(bodies.length, 1, 'no speech call and no further search once the exact track cannot air');
     return out;
   });
   assert.equal(result?.refused, 'already-queued');
   assert.equal(result?.track?.id, 'disturbia');
   assert.equal(queue.upcoming.length, 1, 'nothing new was queued');
+});
+
+test('through the real agent: a greeting that is also a title queues nothing', async () => {
+  // Adele's "Hello" and a lone "Thank You" are in the library; the forced
+  // first step still makes the model search.
+  for (const text of ['hello', 'hello!', 'thank you']) {
+    queue.upcoming = [];
+    const result = await withModel(text, CHAT_ANSWER, async (bodies) => {
+      const out = await runRequest(queue, { requester: 'anon', text });
+      assert.ok(toolTurns(bodies) > 0, `${text}: the model answered after its search, the loop did not stop on the title`);
+      assert.ok(!bodies.some(isSpeechCall), `${text}: no exact-request speech call`);
+      return out;
+    });
+    assert.equal(result?.track, null, text);
+    assert.equal(result?.ack, CHAT_ANSWER.ack, `${text}: the model's chat reply stands`);
+    assert.equal(queue.upcoming.length, 0, `${text}: nothing queued`);
+  }
+});
+
+test('through the real agent: an ask that turns the named song away is not stopped on it', async () => {
+  queue.upcoming = [];
+  const text = 'Disturbia by Rihanna? no thanks, something else';
+  const answer: Answer = { kind: 'track', id: 'letter', ack: 'Something else it is.', intro: 'Here are The Proclaimers with Letter from America.' };
+  const result = await withModel('Letter from America', answer, async (bodies) => {
+    const out = await runRequest(queue, { requester: 'anon', text });
+    assert.ok(toolTurns(bodies) > 0, 'the model chose after its search');
+    assert.ok(!bodies.some(isSpeechCall), 'no exact-request speech call');
+    return out;
+  });
+  assert.equal(result?.track?.id, 'letter');
+  assert.equal(queue.upcoming[0]?.track.id, 'letter', 'the model\'s choice queued, not the pinned Disturbia');
+});
+
+test('through the real agent: a failed speech call still queues the exact track with the fallback ack', async () => {
+  queue.upcoming = [];
+  const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
+    const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
+    assert.ok(bodies.some(isSpeechCall), 'the speech call was made and refused');
+    assert.ok(bodies.every((b) => isSpeechCall(b) || !(b.messages ?? []).some((m: any) => m.role === 'tool')), 'only the speech call followed the search');
+    assert.equal(toolTurns(bodies), 0, 'the loop stopped on the exact hit');
+    return out;
+  }, { failSpeech: true });
+  assert.equal(result?.track?.id, 'disturbia');
+  assert.equal(result?.refused, undefined);
+  assert.equal(result?.ack, 'Coming up for you.', 'screenAck\'s fallback');
+  assert.equal(queue.upcoming[0]?.track.id, 'disturbia');
+  assert.ok(!queue.upcoming[0]?.introScript, 'no intro to air');
+});
+
+test('through the real agent: an exact ask on cooldown is refused by name with no speech call', async (t) => {
+  queue.upcoming = [];
+  t.mock.method(queue, 'recentlyPlayedIds', () => new Set(['disturbia']));
+  const result = await withModel('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
+    const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
+    assert.equal(bodies.length, 1, 'one search turn, then the refusal');
+    return out;
+  });
+  assert.equal(result?.refused, 'cooldown');
+  assert.equal(result?.track?.id, 'disturbia');
+  assert.match(result?.ack ?? '', /Disturbia/, 'named in the refusal');
+  assert.equal(queue.upcoming.length, 0);
+});
+
+test('through the real agent: the native and the Ollama paths stop on the exact hit too', async () => {
+  const legs: Array<[string, Record<string, unknown>, typeof withModel]> = [
+    ['native (hosted openai-compatible)', { provider: 'openai-compatible', model: 'fixture-model', compatibleMode: 'hosted', baseUrl: 'http://127.0.0.1:9/v1' }, withModel],
+    ['done-tool, stable list (local Ollama)', { provider: 'ollama', model: 'gemma4:26b', ollamaUrl: 'http://127.0.0.1:9' }, withOllamaModel as typeof withModel],
+  ];
+  for (const [label, llm, model] of legs) {
+    await useLlm(llm);
+    queue.upcoming = [];
+    const result = await model('Rihanna', DISTURBIA_ANSWER, async (bodies) => {
+      const out = await runRequest(queue, { requester: 'anon', text: 'disturbia by rihanna' });
+      assert.equal(toolTurns(bodies), 0, `${label}: no turn after the search`);
+      assert.equal(bodies.length, 2, `${label}: the search turn and the speech call`);
+      return out;
+    });
+    assert.equal(result?.track?.id, 'disturbia', label);
+    assert.equal(queue.upcoming[0]?.track.id, 'disturbia', label);
+    assert.equal(queue.upcoming[0]?.introScript, DISTURBIA_ANSWER.intro, `${label}: the speech call's intro`);
+  }
 });
 
 test('a pinned track reads as the ask to the stand-in and claim guards', async () => {

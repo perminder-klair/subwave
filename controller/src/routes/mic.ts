@@ -1,0 +1,294 @@
+// The live mic between tracks (S20, getsubwave/desktop#20 section 3; the
+// transport from the spike, getsubwave/desktop#25): a DJ's own voice on air
+// while the music holds at a track change.
+//
+//   GET /dj/mic        the mic's state for any console (read)
+//   WS  /dj/mic        the DJ's own: arm, close, and the audio (a token with
+//                      the `mic` scope, never the admin password)
+//
+// The socket carries JSON text frames for control and binary frames for the
+// audio, which is Ogg Opus. The flow:
+//
+//   console {type:'arm'}      → the station queues a mic hold at the next change
+//                               (queue.armMicHold) and answers `armed`
+//   the hold reaches air      → the mixer's on_meta marks it; polled here
+//                               (`mic_status`), it answers `open` with `until`
+//   console sends Ogg pages   → relayed into the mixer's harbor input (SOURCE),
+//                               starting with the stream's own headers, so the
+//                               console starts a fresh Ogg stream on `open`.
+//                               Each page goes as it is made (a page or two of
+//                               20 ms packets): a gap of 300 ms closes the mic
+//   console {type:'close'}    → the hold ends (`mic_hold_end`), the next track
+//                               starts, and the answer is `closed`. Before the
+//                               change it disarms: the hold is taken back
+//
+// The station closes a mic by itself, and says why: its limit (the hold ran
+// out), its audio stopped arriving for 300 ms (the spike's watchdog), no audio
+// came within 5 s of opening, the socket dropped or stopped answering pings,
+// or the mixer refused it. The rules are broadcast/mic-policy.ts.
+//
+// One mic at a time. While a mic is armed or open no autonomous talk starts
+// (mic-state.ts, voice-policy.ts) and the track after the break has no link.
+
+import express from 'express';
+import net from 'node:net';
+import { randomBytes } from 'node:crypto';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import { runAs } from '../access/actor.js';
+import { scopesMeet } from '../access/scope-policy.js';
+import { verifyToken } from '../access/tokens.js';
+import { MIXER_HOST, sendCommand } from '../broadcast/liquidsoap-control.js';
+import { micPublic, setMicState, type MicState } from '../broadcast/mic-state.js';
+import { micCloseDue, micHoldTurn, MIC_TIMING, type MicCloseReason, type MicTiming } from '../broadcast/mic-policy.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { queue } from '../broadcast/queue.js';
+import { ADMIN_AUTH_REQUIRED, requireAdmin } from '../middleware/auth.js';
+import * as settings from '../settings.js';
+import { readMicPassword } from '../settings/liquidsoap.js';
+import { MIC_MAX_SECONDS_DEFAULT } from '../schemas/settings.js';
+import { envInt } from '../util/env.js';
+
+export const router = express.Router();
+
+/** The mixer's harbor port for the mic (radio.liq MIC_PORT). */
+const MIC_PORT = envInt('LIQUIDSOAP_MIC_PORT', 7703, { max: 65_535 });
+let timing: MicTiming = MIC_TIMING;
+
+interface Session {
+  holdId: string;
+  ws: WebSocket;
+  by: { id: string | null; name: string | null };
+  phase: Exclude<MicState, 'idle'>;
+  limitSec: number;
+  armedAt: number;
+  openedAt: number | null;
+  before: string | null;
+  harbor: net.Socket | null;
+  harborReady: boolean;
+  pending: Buffer[];
+  lastAudioAt: number;
+  lastPingAt: number;
+  lastPongAt: number;
+  timer: NodeJS.Timeout;
+  polling: boolean;
+}
+
+let session: Session | null = null;
+
+/** The mic's state for a console: never the audio, only who and when. */
+function micView() {
+  const s = session;
+  const mic = settings.get()?.mic;
+  return {
+    enabled: mic?.enabled === true,
+    limitSec: mic?.maxSeconds ?? MIC_MAX_SECONDS_DEFAULT,
+    ...micPublic(),
+    ...(s ? { by: s.by.name, before: s.before, limitSecNow: s.limitSec } : {}),
+    ...(s?.openedAt ? { until: new Date(s.openedAt + s.limitSec * 1000).toISOString() } : {}),
+  };
+}
+
+router.get('/dj/mic', requireAdmin, (_req, res) => {
+  res.json(micView());
+});
+
+function send(ws: WebSocket, message: Record<string, unknown>) {
+  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
+}
+
+function sendState(s: Session) {
+  send(s.ws, { type: 'state', ...micView() });
+}
+
+async function mixerMic(): Promise<{ enabled: boolean; holdOnAir: boolean; holdId: string } | null> {
+  try {
+    const raw = await sendCommand('mic_status', 1000);
+    const parsed = JSON.parse(raw.split('\n')[0]!.trim());
+    return typeof parsed?.enabled === 'boolean' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function arm(ws: WebSocket, by: Session['by']) {
+  const mic = settings.get()?.mic;
+  if (!mic?.enabled) return send(ws, { type: 'state', state: 'closed', reason: 'off' });
+  if (session) {
+    return send(ws, { type: 'state', state: session.ws === ws ? session.phase : 'busy', by: session.by.name });
+  }
+  const status = await mixerMic();
+  // An older mixer answers no status, and one not restarted since the mic was
+  // turned on has none built: refused, with the reason the console shows.
+  if (!status?.enabled) return send(ws, { type: 'state', state: 'closed', reason: 'mixer' });
+  const holdId = randomBytes(8).toString('hex');
+  const now = Date.now();
+  const s: Session = {
+    holdId, ws, by, phase: 'armed', limitSec: mic.maxSeconds, armedAt: now, openedAt: null,
+    before: null, harbor: null, harborReady: false, pending: [], lastAudioAt: 0,
+    lastPingAt: now, lastPongAt: now,
+    timer: setInterval(() => void tick(), timing.pollMs), polling: false,
+  };
+  session = s;
+  setMicState('armed');
+  // An on-air press: the auto-return clock starts again (S19).
+  queue.noteOperatorOnAir();
+  const armed = await queue.armMicHold(holdId, mic.maxSeconds);
+  if (session !== s) {
+    // Closed, dropped or expired while the hold was being armed: finish() may
+    // have run before armMicHold recorded the hold, and found none to undo.
+    // Undone now, or it airs as a silent break with nobody on the mic and
+    // every later arm is refused as busy. (A no-op when finish() got it.)
+    if (armed.ok) await queue.endMicHold(holdId);
+    return;
+  }
+  if (!armed.ok) return finish(s, 'mixer');
+  s.before = armed.before?.track?.title ?? null;
+  queue.log('scheduler', `live mic armed${by.name ? ` by "${by.name}"` : ''}: on air at the change${s.before ? ` into "${s.before}"` : ''}`);
+  sendState(s);
+}
+
+function open(s: Session) {
+  s.phase = 'open';
+  s.openedAt = Date.now();
+  s.lastAudioAt = s.openedAt;
+  setMicState('open');
+  sendState(s);
+  queue.log('scheduler', `live mic open${s.by.name ? ` ("${s.by.name}")` : ''}, up to ${s.limitSec}s`);
+  const press = () => recordOperatorPress({ action: 'mic' }, { airedAt: s.openedAt });
+  if (s.by.id && s.by.name) runAs({ kind: 'token', id: s.by.id, name: s.by.name, scopes: ['mic'] }, press);
+  else press();
+}
+
+async function tick() {
+  const s = session;
+  if (!s || s.polling) return;
+  const now = Date.now();
+  const due = micCloseDue(s, now, timing);
+  if (due) {
+    if (due === 'disconnected') s.ws.terminate();
+    return finish(s, due);
+  }
+  if (now - s.lastPingAt >= timing.pingMs) {
+    s.lastPingAt = now;
+    try { s.ws.ping(); } catch { /* the close handler finishes it */ }
+  }
+  s.polling = true;
+  const status = await mixerMic();
+  s.polling = false;
+  if (session !== s || !status) return;
+  // The hold reached air, or left it without a close from here (its limit).
+  const turn = micHoldTurn(s.phase, status, s.holdId);
+  if (turn === 'open') open(s);
+  else if (turn === 'limit') finish(s, 'limit');
+}
+
+function onAudio(s: Session, data: Buffer) {
+  if (s.phase !== 'open') return;
+  s.lastAudioAt = Date.now();
+  if (!s.harbor) connectHarbor(s);
+  if (s.harborReady) s.harbor!.write(data);
+  else s.pending.push(data);
+}
+
+function connectHarbor(s: Session) {
+  const harbor = net.connect(MIC_PORT, MIXER_HOST);
+  harbor.setNoDelay(true);
+  s.harbor = harbor;
+  harbor.once('connect', async () => {
+    const password = await readMicPassword();
+    if (session !== s) return;
+    if (!password) return finish(s, 'mixer');
+    harbor.write(`SOURCE /mic HTTP/1.0\r\nAuthorization: Basic ${Buffer.from(`source:${password}`).toString('base64')}\r\nContent-Type: audio/ogg\r\n\r\n`);
+  });
+  harbor.once('data', (answer) => {
+    if (session !== s) return;
+    if (!/^HTTP\/1\.[01] 200/.test(answer.toString())) return finish(s, 'mixer');
+    s.harborReady = true;
+    for (const page of s.pending.splice(0)) harbor.write(page);
+  });
+  harbor.on('error', () => session === s && finish(s, 'mixer'));
+  harbor.on('close', () => session === s && s.phase === 'open' && finish(s, 'mixer'));
+}
+
+async function finish(s: Session, reason: MicCloseReason) {
+  if (session !== s) return;
+  session = null;
+  clearInterval(s.timer);
+  setMicState('idle');
+  s.harbor?.end();
+  s.harbor?.destroy();
+  await queue.endMicHold(s.holdId);
+  const spoke = s.openedAt ? Math.round((Date.now() - s.openedAt) / 1000) : null;
+  queue.log('scheduler', `live mic closed (${reason})${spoke !== null ? ` after ${spoke}s on air` : ''}`);
+  send(s.ws, { type: 'state', ...micView(), state: 'closed', reason });
+}
+
+// ------------------------------------------------------------------ socket
+
+/** Who may open the socket: a token with the `mic` scope (S6). Never the
+ *  password: a live voice on air is the presenter's own, under a name. With no
+ *  admin gate (a dev station) anyone may. */
+function authorize(req: IncomingMessage): { ok: true; by: Session['by'] } | { ok: false; status: number; error: string } {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const token = verifyToken(header.slice(7).trim());
+    if (!token) return { ok: false, status: 401, error: 'unknown or revoked token' };
+    if (!scopesMeet(token.scopes, 'mic')) return { ok: false, status: 403, error: 'this device\'s token needs the mic scope' };
+    return { ok: true, by: { id: token.id, name: token.name } };
+  }
+  if (!ADMIN_AUTH_REQUIRED) return { ok: true, by: { id: null, name: null } };
+  return { ok: false, status: 401, error: 'the live mic needs a paired device, not the admin password' };
+}
+
+function refuse(socket: Duplex, status: number, error: string) {
+  const body = JSON.stringify({ error });
+  socket.end(`HTTP/1.1 ${status} ${status === 403 ? 'Forbidden' : 'Unauthorized'}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+}
+
+/** Takes WebSocket upgrades for /dj/mic on the controller's HTTP server. */
+export function attachMicSocket(server: Server) {
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 });
+  server.on('upgrade', (req, socket, head) => {
+    if (new URL(req.url ?? '/', 'http://x').pathname !== '/dj/mic') return;
+    const auth = authorize(req);
+    if (!auth.ok) return refuse(socket, auth.status, auth.error);
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, auth.by));
+  });
+}
+
+function onConnection(ws: WebSocket, by: Session['by']) {
+  send(ws, { type: 'state', ...micView() });
+  ws.on('pong', () => {
+    if (session?.ws === ws) session.lastPongAt = Date.now();
+  });
+  ws.on('message', (data: RawData, binary: boolean) => {
+    if (binary) {
+      if (session?.ws === ws) onAudio(session, Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
+      return;
+    }
+    let message: { type?: string };
+    try {
+      message = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    if (message.type === 'arm') void arm(ws, by);
+    else if (message.type === 'close' && session?.ws === ws) void finish(session, 'closed');
+  });
+  ws.on('close', () => {
+    if (session?.ws === ws) void finish(session, 'disconnected');
+  });
+}
+
+/** Test seam: the session in hand. */
+export function _micSessionForTests() {
+  return session;
+}
+
+/** Test seam: shorter clocks for the heartbeat and the watchdogs. Applies to
+ *  the next arm (its poll interval is set when it starts). */
+export function _setMicTimingForTests(next: Partial<MicTiming> | null) {
+  timing = next ? { ...MIC_TIMING, ...next } : MIC_TIMING;
+}

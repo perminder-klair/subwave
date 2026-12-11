@@ -145,7 +145,7 @@ test('a drop placed before a row shows on it, and its link goes', async () => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.placed.before, 'q-B');
   const shown = await rowOf('q-B');
-  assert.deepEqual(shown.drops, [{ id: r.body.placed.id, durationSec: r.body.placed.durationSec }]);
+  assert.deepEqual(shown.drops, [{ id: r.body.placed.id, kind: 'drop', durationSec: r.body.placed.durationSec }]);
   assert.equal((await rowOf('q-A')).drops, undefined);
   assert.equal(item('q-B').introScript, null, 'the host does not talk at that change');
   assert.equal(existsSync(join(root, 'link-b.wav')), false, 'the rendered link is deleted');

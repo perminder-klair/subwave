@@ -79,10 +79,10 @@ intent-shaped tools.
 | `subwave_similar_tracks` | `GET /similar-tracks` | station | no |
 | `subwave_queue_track` | `POST /dj/queue-track` | admin | queues a track |
 | `subwave_skip_track` | `POST /dj/skip` | admin | ends the current track (optional `expectId`: only that track, else refused) |
-| `subwave_dj_announce` | `POST /dj/say` | admin | speaks now |
-| `subwave_dj_segment` | `POST /dj/segment` | admin | speaks now |
+| `subwave_dj_announce` | `POST /dj/say` | admin | speaks now, or at the change into a queued track with `before` |
+| `subwave_dj_segment` | `POST /dj/segment` | admin | speaks now, or at the change into a queued track with `before` (`station-id`, `programme-feature`) |
 | `subwave_list_skills` | `GET /dj/skills` | admin | no |
-| `subwave_run_skill` | `POST /dj/skill` | admin | speaks now |
+| `subwave_run_skill` | `POST /dj/skill` | admin | speaks now, or at the change into a queued track with `before` |
 | `subwave_list_sfx` | `GET /sfx` | admin | no |
 | `subwave_play_sfx` | `POST /sfx/:name/play` | admin | plays a stinger now |
 | `subwave_list_jingles` | `GET /jingles` | admin | no |

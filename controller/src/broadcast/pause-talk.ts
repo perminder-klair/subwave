@@ -4,6 +4,12 @@
 /** The next song's ramp-in under the tail of the break. Stamped on the silence
  *  item, so `cross` sizes the transition OUT of it from this. */
 export const PAUSE_TALK_EXIT_CROSS_SEC = 1.5;
+// A live mic hold (S20) runs past the DJ's limit by the crossfades that
+// overlap its silence: the station's own into it and the hold's exit, plus a
+// second of slack. The limit is the time on air, not the file's length.
+export function micHoldCrossAllowanceSec(crossfadeSec: number): number {
+  return Math.max(0, crossfadeSec) + PAUSE_TALK_EXIT_CROSS_SEC + 1;
+}
 /** now-playing.json tick — how long the marker can sit before we see it. */
 export const PAUSE_TALK_MARKER_POLL_MS = 1_500;
 /** radio.liq's say.txt poll. */

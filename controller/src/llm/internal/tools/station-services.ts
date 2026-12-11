@@ -21,6 +21,7 @@ import { randomLibraryArtist } from '../../../music/episode-source.js';
 // timeout at the call site, but it still shouldn't be handed the whole booth.
 
 import { queue } from '../../../broadcast/queue.js';
+import { writingForLater } from '../../../broadcast/placed-line.js';
 import { searchWeb, searchReady } from '../../../skills/web-search.js';
 import { fetchOnThisDay, curiositySeen, recordCuriosity } from '../../../skills/curiosity.js';
 import { fetchHeadlines, hashHeadline } from '../../../skills/feed.js';
@@ -84,7 +85,9 @@ export function buildStationServices({ speakerPersonaId = null, notebookSnapshot
     schedule: { laterToday: () => laterTodayProgramming() },
     searchWeb,
     searchReady,
-    nowPlaying: () => queue.current?.track ?? null,
+    // Nothing, for a skill writing a line placed in the queue
+    // (broadcast/placed-line.ts): the track on air now is gone by its change.
+    nowPlaying: () => (writingForLater() ? null : queue.current?.track ?? null),
     recentPlays: (hours: number) => queue.recentlyPlayed(hours),
     library: { getArtist, getAlbum, searchArtists, randomArtist: randomLibraryArtist },
     onThisDay: () => fetchOnThisDay(),

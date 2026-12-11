@@ -9,7 +9,7 @@ import { generateText, APICallError, ToolChoiceViolationError } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
 import { stripThinking, truncationError, extractJson, usageOf, perfOf, warningsOf, budgetMode, isGenerationControlError, isProviderRequestTimeout, isUnreachable, isTransient, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isConnectionRefused, errReason, nearestId, isElevenLabsV3, isFishS21Model, cloudExpressionCueFamily, elevenLabsTtsModelIds, snapV3Stability, modelTolerant, schemaHint, clipText, soulBrief, SOUL_BRIEF_MAX, renderTerminalPrompt, messageText } from '../src/llm/internal/core/pure.js';
 import { withDeadline, withTransientRetry, retryAfterMs } from '../src/llm/internal/core/retry.js';
-import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
+import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, isOllamaCloudLeg, declaresStableToolList, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
 import { agentPlan } from '../src/llm/internal/strategy/plan.js';
 import { objectViaToolCall, emitInstructions, EMIT_ANSWER_INSTRUCTION } from '../src/llm/internal/strategy/object-via-tool.js';
 import { NATIVE_JSON_INSTRUCTION } from '../src/llm/internal/strategy/object.js';
@@ -662,6 +662,26 @@ async function main() {
     assert.equal(appliedNumCtx({ provider: 'ollama', model: 'qwen3', numCtx: 8192 }), 8192);
     assert.equal(appliedNumCtx({ provider: 'openai', model: 'gpt-4.1-mini', numCtx: 8192 }), null);
     assert.equal(appliedNumCtx({ provider: 'locca', model: 'qwen3', numCtx: 8192 }), null);
+  });
+  await test('one Ollama cloud test for num_ctx and the stable tool list (#2513)', () => {
+    const cases: Array<[string, string, boolean, string]> = [
+      ['glm-4.6:cloud', '', true, ':cloud tag'],
+      ['gpt-oss:120b-cloud', '', true, '-cloud tag'],
+      ['GPT-OSS:120B-CLOUD', '', true, 'any case'],
+      ['gpt-oss:120b', 'https://ollama.com', true, 'ollama.com as the server'],
+      ['gpt-oss:120b', 'https://api.ollama.com/', true, 'an ollama.com subdomain'],
+      ['qwen3:8b', 'http://ollama:11434', false, 'a local model'],
+      ['qwen3:8b', '', false, 'a blank server is the env default, read as local'],
+      ['cloudy-model:7b', 'not a url', false, 'cloud not at the end, and an unparseable server'],
+      ['qwen3:8b', 'https://ollama.com.example.net', false, 'a host that only starts with ollama.com'],
+    ];
+    for (const [model, ollamaUrl, cloud, why] of cases) {
+      assert.equal(isOllamaCloudLeg(model, ollamaUrl), cloud, why);
+      const leg = { provider: 'ollama', model, ollamaUrl, numCtx: 8192 };
+      // The two readers agree: a cloud leg gets no num_ctx and keeps the pinned gate.
+      assert.equal(appliedNumCtx(leg), cloud ? null : 8192, `num_ctx: ${why}`);
+      assert.equal(declaresStableToolList(leg), !cloud, `stable tool list: ${why}`);
+    }
   });
   await test('appliedRepeatPenalty: body-injection providers only, and only when > 1.0', () => {
     // openai-compatible + locca inject via the request body (the openai

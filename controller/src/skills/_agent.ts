@@ -16,6 +16,7 @@ import { preparationSkillAt, prepareEpisodeContext } from '../broadcast/show-pre
 // persona-unowned capabilities, and window/provider gating.
 
 import { lookAheadSourceMeta } from './look-ahead.js';
+import { writingForLater } from '../broadcast/placed-line.js';
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';
 import * as session from '../broadcast/session.js';
@@ -398,7 +399,9 @@ export const directorAgent = defineAgent({
   // declined" trail on providers that don't comply first time, and burned the
   // full agentTimeoutMs before recovery got a turn. The per-provider discovery
   // widening is opt-in precisely so it can't override this; the director does
-  // not opt in.
+  // not opt in. On a stable-tool-list leg (local Ollama, #2483) the cap grows
+  // only by refused early `done`s (at most two, commit-gate-policy.ts); a
+  // declined, invalid or late answer still hands off to recovery at once.
   maxSteps: 2,
   // Deciding to stay silent reads no data, so a native "air: false" with no
   // tool call is a finished answer, not a miss. Only silence: a line that
@@ -427,7 +430,9 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
   const lines = ['The current moment:'];
   const ctxLines = buildContextLines(ctx, { contextFields, steer: true, date });
   if (ctxLines.length) lines.push(...ctxLines);
-  const cur = queue.current?.track;
+  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
+  // when this track is long gone, so it is not written around it.
+  const cur = writingForLater() ? null : queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
   // Scale the recap cap with the persona's verbosity: at the default 140 chars
   // a long persona's segment is cut after its first sentence, hiding a repeated

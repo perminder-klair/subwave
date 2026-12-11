@@ -32,6 +32,24 @@ assert.deepEqual(selectSleeveNotes(sleeveNotesFor(track()), false), [
   'Album: After Laughter Comes Tears.',
 ]);
 
+// The release year counts from the station's year (#2513): never the host clock.
+assert.deepEqual(sleeveNotesFor(track(), 2026), [
+  'Album: After Laughter Comes Tears.', 'Release year: 1964 (62 years ago).',
+]);
+assert.deepEqual(sleeveNotesFor(track({ originalYear: 2026, year: 2026 }), 2026).at(-1), 'Release year: 2026 (this year).');
+assert.deepEqual(sleeveNotesFor(track({ originalYear: 2025, year: 2025 }), 2026).at(-1), 'Release year: 2025 (last year).');
+assert.ok(!sleeveNotesFor(track({ originalYear: 2027, year: 2027 }), 2026).some((n) => n.startsWith('Release year:')),
+  'a year after the station\'s is bad metadata, dropped');
+// No station year: the bare year, judged against no clock at all, so a host
+// clock still in the old year never drops a release the station already has.
+assert.deepEqual(sleeveNotesFor(track({ originalYear: 2999, year: 2999 })).at(-1), 'Release year: 2999.');
+assert.deepEqual(contextSleeveNotesFor(track(), null, 2026), [
+  'Album: After Laughter Comes Tears.', 'Release year: 1964 (62 years ago).',
+]);
+assert.deepEqual(selectSleeveNotes(sleeveNotesFor(track(), 2026), false), [
+  'Album: After Laughter Comes Tears.',
+], 'a counted year is still the release-year note the gate withholds');
+
 const yearGateContext = { date: { iso: '2026-09-08' }, clock: { hhmm: '11:30' } };
 assert.equal(releaseYearMentionEligible(track(), yearGateContext, 'regular'), true);
 assert.equal(

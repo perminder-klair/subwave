@@ -65,6 +65,96 @@ export const SEAM_EFFECTS = ['sweep', 'washout', 'blend', 'dissolve', 'chop', 'l
 
 const seamEffectSchema = z.enum(SEAM_EFFECTS);
 
+// Which side of a track each gesture shapes: an ENTRY gesture the seam into
+// it, an EXIT gesture the seam out of it (its own end). Restated from
+// broadcast/queue/pure.ts ENTRY_EFFECTS for the same reason as SEAM_EFFECTS;
+// pinned equal by seam-ask.test.ts.
+export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as const;
+export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
+export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
+export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
+export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
+export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
+
+/** The operator's ask on one track, one per side (POST /dj/seam/ask).
+ *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
+ *  gesture on that side off. Absent side: the DJ's ask stands. */
+export const seamOperatorAskSchema = z.object({
+  entry: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]).optional(),
+  exit: z.union([z.enum(SEAM_EXIT_EFFECTS), z.literal('normal')]).optional(),
+  /** The id of the track the entry ask was pressed behind (null: nothing was
+   *  before it). The entry ask is for that one seam and lapses once the track
+   *  follows another (seam-ask-policy.ts standingAsk). Absent on an ask from
+   *  before this field, which never lapses. */
+  entryAfter: z.string().nullable().optional(),
+  /** Who asked: an operator token's name (S6). Absent for the password. */
+  by: z.string().optional(),
+});
+export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
+
+/** Why an operator ask stopped standing. One today: the track now follows
+ *  another than the one the entry ask was pressed behind (a move, a remove or
+ *  a Play next put it there). */
+export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
+export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
+
+/** An operator ask that lapsed (#2518): which side, what was asked, and why.
+ *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
+ *  ask was for another pair, so it was never judged on this one. */
+export const seamAskLapseSchema = z.object({
+  side: z.literal('entry'),
+  effect: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]),
+  reason: z.enum(SEAM_ASK_LAPSE_REASONS),
+  /** The id of the track the ask was pressed behind (null: nothing was). */
+  pressedAfter: z.string().nullable(),
+  /** The drain dropped it: the row was sent without it. Absent while the row
+   *  waits, when an order that comes back still brings the ask back. */
+  drained: z.literal(true).optional(),
+});
+export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
+
+/** Who decides one side of a track's seams: the AI DJ or an operator. */
+export const SEAM_ASKERS = ['dj', 'operator'] as const;
+export type SeamAsker = (typeof SEAM_ASKERS)[number];
+export const seamAskedBySchema = z.object({
+  entry: z.enum(SEAM_ASKERS).optional(),
+  exit: z.enum(SEAM_ASKERS).optional(),
+});
+export type SeamAskedBy = z.infer<typeof seamAskedBySchema>;
+
+/**
+ * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on an
+ * upcoming track the drain has not reached, named by `expectId` (on a station
+ * whose seam read says `asksAhead`; before that, upcoming[0] only). The ask
+ * lands on that track, as the seam read's `armed` does: an
+ * entry gesture (sweep, blend, dissolve, chop) shapes the seam INTO it, an exit
+ * gesture (washout, loop) the seam OUT of it. The gesture names its own side;
+ * `normal` (a plain crossfade) and `null` (clear the operator's ask, back to
+ * the DJ's) name none, so they take `side`, default `entry`. A `side` that
+ * contradicts the gesture is refused.
+ */
+export const seamAskBodySchema = z.object({
+  expectId: z.string().trim().min(1).max(200),
+  effect: z.union([seamEffectSchema, z.literal('normal')]).nullable(),
+  side: z.enum(SEAM_ASK_SIDES).optional(),
+}).refine(
+  b => b.side == null || b.effect == null || b.effect === 'normal'
+    || (b.side === 'entry') === (SEAM_ENTRY_EFFECTS as readonly string[]).includes(b.effect),
+  { message: 'side does not match the effect: sweep, blend, dissolve and chop are entry gestures, washout and loop exit ones', path: ['side'] },
+);
+export type SeamAskBody = z.infer<typeof seamAskBodySchema>;
+
+/** Why an operator ask changed nothing (the `reason` of its 409): the target
+ *  guard's two, then the drain's own strip codes for a gesture it would take
+ *  back, in its words (MIX_DROP_REASON_LABELS). */
+export const SEAM_ASK_REFUSALS = [
+  'track-changed', // expectId is no longer queued
+  'handed-over',   // the drain has reached it: its stamp is written
+  'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
+  'yields-to-exit', 'pair-fit', 'no-tempo',
+] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
+export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
+
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
   reason: z.enum(MIX_DROP_REASONS),
@@ -114,8 +204,29 @@ export const seamItemSchema = z.object({
   stemBlend: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
-  /** Who asked. Only the AI DJ's picks carry an ask today. */
-  askedBy: z.literal('dj').optional(),
+  /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
+   *  `operator` on a side an operator ask holds, else `dj` on an AI pick
+   *  whose `transitionAsk` is recorded (the DJ chose that side, a plain
+   *  crossfade included). A side neither decided is absent; so is the whole
+   *  field when neither side was. */
+  askedBy: seamAskedBySchema.optional(),
+  /** The operator's ask on this track (POST /dj/seam/ask), per side, as it
+   *  stands: an entry ask that lapsed (the track now follows another) is not
+   *  listed. */
+  operatorAsk: seamOperatorAskSchema.optional(),
+  /** The operator's entry ask that lapsed on this track, and why (#2518):
+   *  pending while the row waits for the drain, `drained` once it was sent
+   *  without it. Absent when no ask lapsed, or a later press replaced it. */
+  operatorAskLapsed: seamAskLapseSchema.optional(),
+  /** An operator ask can still land on this upcoming track: the drain has not
+   *  reached it. True or absent, and only on a station that says `asksAhead`.
+   *  Not `!sent`: a row a queue edit took back is unsent and still set, except
+   *  for the one case `takesAskSide` names. */
+  takesAsk: z.literal(true).optional(),
+  /** `entry`: only an entry ask can land. A row a queue edit took back after
+   *  its drain, whose operator entry ask lapsed with the move, takes a fresh
+   *  one for its new pair; its exit stays the drain's. Absent: either side. */
+  takesAskSide: z.literal('entry').optional(),
   mixDrops: z.array(seamDropSchema),
   /** A bed was pushed ahead of this track; its link airs over the bed. */
   bedded: z.literal(true).optional(),
@@ -139,20 +250,36 @@ export const seamMarkersSchema = z.object({
     queuedSec: z.number().optional(),
     placement: z.enum(['between', 'over']),
   }).optional(),
-  /** bed-playing.json. */
-  bed: z.object({ startedAt: z.number(), filename: z.string().optional() }).optional(),
+  /** bed-playing.json. A bed is cut to a length, not played to its file's
+   *  end: it is on air from startedAt for durationSec, its first entrySec
+   *  under the outgoing track's exit and its last crossSec under the incoming
+   *  song. Each is absent when the mixer did not report it (an older mixer). */
+  bed: z.object({
+    startedAt: z.number(),
+    filename: z.string().optional(),
+    durationSec: z.number().optional(),
+    crossSec: z.number().optional(),
+    entrySec: z.number().optional(),
+  }).optional(),
   /** voice-playing.json: the latest spoken clip. */
   voice: z.object({
     startedAt: z.number(),
     voiceId: z.string(),
     channel: z.enum(['say', 'intro']).optional(),
     filename: z.string().optional(),
+    /** The clip's own measured length, from startedAt (no lead-in or duck
+     *  tail added); absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
   /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
   pauseTalk: z.object({
     startedAt: z.number(),
     pauseId: z.string().optional(),
     filename: z.string().optional(),
+    /** The whole silence item's measured length, from startedAt: its head
+     *  under the outgoing track's exit, its tail under the incoming song.
+     *  Absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
 });
 
@@ -186,14 +313,31 @@ export const seamReadSchema = z.object({
    *  startedAt, with each seam's overlap already taken off. Absent on a
    *  station from before that, whose airsAt is the previous item's end. */
   airsAtIs: z.literal('fade-start').optional(),
+  /** What the on-air track's clock counts from (#2519): 'heard' is when the
+   *  track was first heard, so after a between-tracks jingle (stamped as the
+   *  outgoing track's tail was fed, heard a tail and a jingle later) every
+   *  airsAt already holds that wait, and current.heardAt says when. A console
+   *  that corrects for the jingle itself drops its correction on seeing this.
+   *  Absent on a station from before it, whose clock counts from the stamp. */
+  airsAtFrom: z.literal('heard').optional(),
+  /** Asks ahead: POST /dj/seam/ask takes any upcoming track marked `takesAsk`,
+   *  not only upcoming[0], so a console can aim at the first open seam when
+   *  the next track is already handed over. Absent on a station from before
+   *  that, which refuses any track but upcoming[0] as `track-changed`. */
+  asksAhead: z.literal(true).optional(),
   /** The saved station crossfade, for a seam with no crossSec of its own. The
    *  mixer reads it at startup, so a change since needs /restart-mixer. */
   crossfadeSec: z.number().optional(),
   /** Gestures the operator switched off (transitions.effects). */
   switchedOff: z.array(seamEffectSchema),
   current: seamItemSchema.extend({
-    /** Air start, shifted past idle pauses as /state's is. */
+    /** Air start, shifted past idle pauses and a jingle ahead of it as
+     *  /state's is, never past asOf. */
     startedAt: z.number().optional(),
+    /** When the track was first heard after a between-tracks jingle (#2519),
+     *  the anchor the forecasts count from; can be past asOf while the jingle
+     *  plays. Absent when nothing delayed it. */
+    heardAt: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

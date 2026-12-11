@@ -51,6 +51,7 @@ starve_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/starve")
 voice_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/voice")
 intro_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/intro")
 jingle_overlay_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle-overlay")
+mic_hold_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/mic-hold")
 
 # MUSIC STARVE GUARD (#1300 bug 7) — the latch only; its tick is registered far
 # below, after idle_mode exists. Declared here because the jingles gate reads it
@@ -72,6 +73,26 @@ bed_on_air = ref(false)
 # on voice_queue. Keep jingles unavailable across BOTH halves; voice_until then
 # carries the gate from the first spoken sample through its tail.
 pause_talk_on_air = ref(false)
+
+# LIVE MIC (S20) — a DJ live between tracks. The controller queues a silent
+# `subwave_kind="mic-hold"` item as long as the mic's limit, the same shape as
+# a pause-talk silence, and the DJ's voice joins from input.harbor (below) as
+# its own duck layer. Closing the mic skips the hold (`mic_hold_end`), so the
+# next track starts; a hold nobody ends runs out on its own, so a controller
+# that dies leaves at most one limit of silence. Jingles stay off for the hold.
+mic_hold_on_air = ref(false)
+mic_hold_id = ref("")
+# A hold cancelled where `mic_hold_cancel` could not reach it: its next.txt
+# write not yet polled (the controller's write returns before poll_queue takes
+# it, up to a second), or taken as the next source and out of dj_queue's
+# visible list. Its id is remembered and `on_meta` skips the hold as it airs,
+# so a disarmed mic costs a short gap, never a whole limit of silence
+# (scripts/liquidsoap-mic-hold.py). Kept to the last few ids.
+mic_hold_cancelled = ref([])
+# The skip that ends a cancelled hold, and the id it is for. on_meta clears the
+# id on every new item, so a delayed skip never cuts the track after the hold.
+mic_hold_skip_id = ref("")
+mic_hold_skip = ref(fun () -> ())
 
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
@@ -202,6 +223,23 @@ end
 
 opus_bitrate := burst_bitrate("SUBWAVE_OPUS_BITRATE", "liquidsoap_opus_bitrate.txt", 96)
 
+# Opt IN to the live mic (S20): builds input.harbor on MIC_PORT, inside the
+# station's network only (no compose file publishes it), with the password the
+# controller writes. Off, or with no password, nothing listens.
+MIC_PORT = 7703
+mic_enabled = ref(false)
+mic_password = ref("")
+if file.exists("#{state_dir}/liquidsoap_mic_enabled.txt") then
+  mic_enabled := (string.trim(file.contents("#{state_dir}/liquidsoap_mic_enabled.txt")) == "true")
+end
+if file.exists("#{state_dir}/liquidsoap_mic_password.txt") then
+  mic_password := string.trim(file.contents("#{state_dir}/liquidsoap_mic_password.txt"))
+end
+if mic_enabled() and string.length(mic_password()) < 16 then
+  log("live mic: enabled but no password file, so it stays off")
+  mic_enabled := false
+end
+
 # Opt IN to the AAC-LC mount — for external players that decode AAC but not
 # Opus. No resample.
 if file.exists("#{state_dir}/liquidsoap_aac_enabled.txt") then
@@ -245,6 +283,40 @@ log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossf
 # origin that errors with no usable content type.
 subhttp_min_bytes = 4096
 
+# Match resolver evidence to both the handoff nonce and the file that will
+# play. Bound the list even when a resolved request is cancelled before play.
+subhttp_grid_proofs = ref([])
+no_grid = {kind="", seconds=0., interval=0., beat_before_end=0.}
+
+def verified_grid(m, fname) =
+  probe = m["subwave_grid_probe"]
+  if probe == "" then
+    no_grid
+  else
+    list.assoc(default=no_grid, "#{probe}:#{fname}", subhttp_grid_proofs())
+  end
+end
+
+def verified_grid_cross(m) =
+  grid = verified_grid(m, m["filename"])
+  if grid.kind == "" or grid.kind == "loop" then grid.seconds else 0. end
+end
+
+# This runs during request resolution, after subhttp has verified the bytes
+# and before the decoder applies its cue. Unmatched requests keep their cue.
+decoder.metadata.add(priority=100, "subwave_grid_exit", fun (~metadata, fname) -> begin
+  grid = verified_grid(metadata, fname)
+  limit = float_of_string(default=0., metadata["liq_cue_out"])
+  if grid.kind == "exit" and limit == grid.interval and grid.seconds > 0.
+    and grid.seconds < limit and limit - grid.seconds <= 0.500001 then
+    probe = metadata["subwave_grid_probe"]
+    log(label="protocol.subhttp", level=2, "whole-track grid applied: probe=#{probe} kind=exit cue_out=#{grid.seconds}s (was #{limit}s)")
+    [("liq_cue_out", string(grid.seconds))]
+  else
+    []
+  end
+end)
+
 # Per-handoff completion outcomes consumed by the controller over telnet. The
 # probe token rides in a URL fragment (never sent to the origin), so a stale
 # result for the same song id cannot satisfy a later push. Entries are removed
@@ -281,6 +353,48 @@ end
 def redact_subhttp_uri(uri) =
   no_query = string.replace(pattern="\\?[^#]*", fun(_) -> "?[redacted]", uri)
   string.replace(pattern="#.*$", fun(_) -> "", no_query)
+end
+
+# Check the actual audio the request will open, within its existing deadline.
+# An unverified proposal leaves the timing in the request annotations in charge.
+def remember_subhttp_grid(uri, outfile, size, maxtime) =
+  fields = string.extract(pattern="#subwave_probe=([a-f0-9]{16})&subwave_grid=([a-f0-9]{64}):([0-9]+):([0-9]+\\.[0-9]{3})(?::(loop|chop|washout|exit):([0-9]+(?:\\.[0-9]+)?)(?::([0-9]+\\.[0-9]{3}))?)?$", uri)
+  probe = subhttp_probe_id(uri)
+  supplied_probe = list.assoc(default="", 1, fields)
+  expected = list.assoc(default="", 2, fields)
+  budget = min(0.25, maxtime - time() - 0.1)
+  # Every streamed handoff carries a probe id, but only one the controller
+  # proposed grid timing for carries a subwave_grid fragment: a handoff
+  # without one has nothing to prove and logs nothing.
+  if probe != "" and string.match(pattern="[#&]subwave_grid=", uri) then
+    if supplied_probe == "" or supplied_probe != probe or expected == "" then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof miss: malformed handoff metadata")
+    elsif string(size) != list.assoc(default="", 3, fields) then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof miss: downloaded size changed")
+    elsif budget <= 0. then
+      log(label="protocol.subhttp", level=2, "whole-track grid proof skipped: no hash-check time remained")
+    else
+      ret = process.run(timeout=budget, "timeout --signal=KILL #{budget}s sha256sum -- #{process.quote(outfile)}")
+      digest = list.hd(default="", string.split(separator=" ", ret.stdout))
+      if ret.status == "exit" and ret.status.code == 0 and digest == expected then
+        grid = {
+          seconds=float_of_string(default=0., list.assoc(default="", 4, fields)),
+          kind=list.assoc(default="", 5, fields),
+          interval=float_of_string(default=0., list.assoc(default="", 6, fields)),
+          beat_before_end=float_of_string(default=0., list.assoc(default="", 7, fields))
+        }
+        subhttp_grid_proofs := [("#{probe}:#{outfile}", grid), ...list.slice(length=127, subhttp_grid_proofs())]
+        kind_name = if grid.kind == "" then "cross" else grid.kind end
+        log(label="protocol.subhttp", level=2, "whole-track grid proof verified: probe=#{probe} kind=#{kind_name} seconds=#{grid.seconds}")
+      elsif ret.status != "exit" then
+        log(label="protocol.subhttp", level=2, "whole-track grid proof timed out: status=#{ret.status}")
+      elsif ret.status.code != 0 then
+        log(label="protocol.subhttp", level=2, "whole-track grid proof failed: hash command exited #{ret.status.code}")
+      else
+        log(label="protocol.subhttp", level=2, "whole-track grid proof miss: downloaded audio hash changed")
+      end
+    end
+  end
 end
 
 def proto_subhttp(~rlog, ~maxtime, arg) =
@@ -327,6 +441,7 @@ def proto_subhttp(~rlog, ~maxtime, arg) =
     file.remove(outfile)
     null
   else
+    remember_subhttp_grid(uri, outfile, size, maxtime)
     remember_subhttp_outcome(uri, "ready")
     outfile
   end
@@ -660,7 +775,7 @@ music = fallback(
 # through its internal simple_transition and ignores a custom callback. `a`/`b`
 # are records with .source/.metadata/.db_level.
 #
-# CROSS STAMPS — the controller stamps ONE value per track, liq_cross_duration,
+# CROSS STAMPS — the controller stamps a baseline liq_cross_duration per track,
 # meaning "how long the transition OUT of this track lasts". `cross` needs it
 # twice: as the END duration of this track and as the START duration of the
 # next one. This rewrite runs on the source feeding `cross`, so it sees tracks
@@ -685,7 +800,7 @@ cross_last_file = ref("")
 cross_last_rid = ref("")
 cross_last_stamps = ref([])
 
-def cross_stamps(m) =
+def cross_stamps(~grid=0., m) =
   # `fname`, not `file`: a local `file` shadows the stdlib file.* module
   # (Liquidsoap Warning 6 at startup).
   fname = m["filename"]
@@ -695,6 +810,13 @@ def cross_stamps(m) =
   else
     own = float_of_string(default=crossfade_duration(), m["liq_cross_duration"])
     own = if own < 0. then crossfade_duration() else own end
+    if grid > 0. and grid < own then
+      probe = m["subwave_grid_probe"]
+      kind = verified_grid(m, fname).kind
+      kind_name = if kind == "" then "cross" else kind end
+      log(label="protocol.subhttp", level=2, "whole-track grid applied: probe=#{probe} kind=#{kind_name} cross=#{grid}s (was #{own}s)")
+    end
+    own = if grid > 0. and grid < own then grid else own end
     lead = float_of_string(default=-1., m["liq_clip_lead"])
     own = if lead >= 0. then lead + clip_seam_slack else own end
     stamps = [
@@ -717,7 +839,8 @@ def strip_cross_stamps(s) =
   metadata.map(update=true, strip=true, fun (_) -> [
     ("liq_cross_duration", ""),
     ("liq_cross_start_duration", ""),
-    ("liq_cross_end_duration", "")
+    ("liq_cross_end_duration", ""),
+    ("subwave_grid_probe", "")
   ], s)
 end
 
@@ -893,6 +1016,10 @@ def dj_transition(a, b) =
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
+  grid = if washing or looping or chopping then verified_grid(a.metadata, a.metadata["filename"]) else no_grid end
+  # A shortened buffer (for example after a skip) lacks the source tail the
+  # grid described. Allow two mixer frames of buffer rounding.
+  grid_covers_buffer = buffered > 0. and abs(buffered - grid.seconds) <= 2. * frame.duration() + 0.001
   # A plain song-to-song seam: no gesture flag on either side (a flag the queue
   # stripped as a loser never reaches here, so any flag present means a gesture
   # owns the fades), no jingle, no stem-blend clip, no bed or pause break
@@ -1066,8 +1193,9 @@ def dj_transition(a, b) =
   # work; it costs operators on the single streaming thread (#1565).
   a_source =
     if washing then
-      wd = float_of_string(default=0.30, a.metadata["liq_washout_delay"])
-      log("DJ washout: dissolving the outgoing track, tap=#{wd}s (d=#{d}s)")
+      measured = grid_covers_buffer and grid.kind == "washout" and grid.interval >= 0.18 and grid.interval <= 0.45
+      wd = if measured then grid.interval else float_of_string(default=0.30, a.metadata["liq_washout_delay"]) end
+      log("DJ washout: dissolving the outgoing track, tap=#{wd}s (d=#{d}s, grid=#{measured})")
       wash_src = a_source
       # The swell must beat the exp fade: swelling at 25% echoes an
       # already-faded signal and the echo is inaudible. Level is bounded by the
@@ -1283,10 +1411,15 @@ def dj_transition(a, b) =
   chop_dd = if d > 10. then 10. else d end
   a_source =
     if chopping then
-      p = float_of_string(default=0.5, b.metadata["liq_chop_period"])
+      measured = grid_covers_buffer and grid.kind == "chop"
+        and grid.interval >= 0.25 and grid.interval <= 0.75 and grid.beat_before_end > 0.
+      p = if measured then grid.interval else float_of_string(default=0.5, b.metadata["liq_chop_period"]) end
       p = if p <= 0.05 then 0.5 else p end
       dd = chop_dd
-      log("DJ chop: cutting the outgoing track on the beat (p=#{p}s, dd=#{dd}s, d=#{d}s)")
+      # The measured beat is d - beat_before_end seconds into this buffer.
+      # Adding two whole beats keeps the clock nonnegative at every rate.
+      phase_offset = if measured then 2. * p + grid.beat_before_end - d else 0. end
+      log("DJ chop: cutting the outgoing track on the beat (p=#{p}s, dd=#{dd}s, d=#{d}s, grid=#{measured})")
       chop_src = a_source
       def chop_gain() =
         e = source.elapsed(chop_src)
@@ -1297,8 +1430,8 @@ def dj_transition(a, b) =
           elsif e < 0.72 * dd then 0.5 * p
           else 0.25 * p
           end
-        beat = int_of_float(e / pp)
-        ph = e / pp - float_of_int(beat)         # phase within the gate
+        cycles = (e + phase_offset) / pp
+        ph = cycles - float_of_int(int_of_float(cycles))
         t1 = 0.15 * dd
         t2 = 0.72 * dd
         duty =
@@ -1383,15 +1516,16 @@ def dj_transition(a, b) =
   # snap moves the loop's tempo by at most 10 ms a bar; it is a tape loop with
   # no beat phase anyway (below).
   #
-  # Known compromise: the analyzer gives tempo, not beat PHASE, so this is a
-  # tape-loop, not a gridded loop; the ride-out lowpass softens the splice tick.
+  # Verified grid timing puts the buffer start on a downbeat and supplies the
+  # measured bar. The BPM fallback captures a bar-length slice of the tail.
   a_source =
     if looping then
-      bar = float_of_string(default=2.0, a.metadata["liq_loop_bar"])
+      measured = grid_covers_buffer and grid.kind == "loop" and grid.interval >= 1.2 and grid.interval <= 3.4
+      bar = if measured then grid.interval else float_of_string(default=2.0, a.metadata["liq_loop_bar"]) end
       bar = if bar <= 0.2 then 2.0 else bar end
       fd = frame.duration()
       bar = fd * float_of_int(int_of_float(bar / fd + 0.5))
-      log("DJ loop: catching the last bar of the outgoing track (bar=#{bar}s, d=#{d}s)")
+      log("DJ loop: catching a bar of the outgoing track (bar=#{bar}s, d=#{d}s, grid=#{measured})")
       loop_src = a_source
       # Dry gate: unity through the capture pass plus the one frame the combs
       # drop (FRAME RULES above), then the hard cut. Everything after is the
@@ -1745,7 +1879,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not jingle_now_on_air() and
+      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -1779,7 +1913,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -1960,7 +2094,7 @@ def fade_out_transition(a, b) =
   end
 end
 
-music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = metadata.map(update=true, strip=true, fun(m) -> cross_stamps(grid=verified_grid_cross(m), m), music)
 music = cross(
   duration=crossfade_duration(),
   persist_override=true,
@@ -1984,7 +2118,7 @@ intro_queue = request.queue(id="intro_queue")
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
   stream_on() and not idle_mode() and not music_starved() and
-  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and
+  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
 
@@ -2487,18 +2621,53 @@ radio = smooth_add_track(
   special=intro
 )
 
-# SFX on top. smooth_add adds the stinger at its own level and only pulls the
-# programme under it to p (~-3 dB), so the stinger airs at unity. 0.7 here
-# buried stingers under the mic_chain-boosted DJ (#1689); the bus limiter below
-# catches the sum's peaks.
-sfx_bed = amplify(1.0, sfx_queue)
+# SFX on top, with a light duck: the programme is held at sfx_duck (~-3 dB)
+# while a stinger plays. smooth_add_track plays its special at 1 - p, so at
+# this p a stinger left alone airs at 0.3: 10.5 dB under its own file and
+# 7.4 dB under the music it sits on (measured, scripts/fx-render-test.sh
+# sfxlevel). An operator's press answered ok and was not heard (#1689 raised
+# the pre-gain from 0.7 to 1.0, which this still buried). The pre-gain makes
+# the 1 - p up, so the stinger airs at its own level; the bus limiter below
+# catches the sum's peaks. Change sfx_duck and the pre-gain follows.
+sfx_duck = 0.7
+sfx_bed = amplify(1. / (1. - sfx_duck), sfx_queue)
 radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
-  p={0.7},          # ~-3 dB
+  p={sfx_duck},     # ~-3 dB
   clock=music_bus,
   normal=radio,
   special=sfx_bed
 )
+# LIVE MIC (S20) on top: the DJ's own voice from input.harbor, through the
+# same mic_chain as the host's clips. The controller connects only while a
+# mic hold is on air, so between breaks the layer is silent and the music is
+# never ducked by it. Built only when the mic is enabled. A small buffer: the
+# spike (getsubwave/desktop#25) measured no dropouts at 0.1 s locally, so
+# 0.25 s leaves room for a real network's jitter; a source that runs dry is
+# simply unready, so a stalled mic never stops the streaming thread.
+radio =
+  if mic_enabled() then
+    live_mic = input.harbor(
+      "mic",
+      port=MIC_PORT,
+      user="source",
+      password=mic_password(),
+      buffer=0.25,
+      max=1.25,
+      timeout=2.
+    )
+    live_mic.on_connect(synchronous=false, fun (_) -> log("live mic: connected"))
+    live_mic.on_disconnect(synchronous=false, fun () -> log("live mic: disconnected"))
+    smooth_add_track(
+      duration=0.3,
+      p={duck_voice()},
+      clock=music_bus,
+      normal=radio,
+      special=mic_chain(live_mic)
+    )
+  else
+    radio
+  end
 radio = source(bus_tracks.{audio = radio})
 
 # Neither the jingle rotate nor the emergency dead-air fallback can sit here —
@@ -2659,6 +2828,21 @@ radio = compress(
 radio = metadata.map(update=false, strip=true, fun(_) -> [], radio)
 radio = insert_metadata(radio)
 
+# The delayed skip of a cancelled live mic hold (on_meta): only while that hold
+# is still the item on the music chain, so it never cuts the track after it.
+# Never raises: it runs in a thread.run callback.
+def skip_cancelled_mic_hold(hold) =
+  if mic_hold_skip_id() == hold then
+    mic_hold_skip_id := ""
+    skip_hold = mic_hold_skip()
+    try
+      skip_hold()
+    catch err do
+      log(label="subwave", "cancelled mic hold skip failed (#{err})")
+    end
+  end
+end
+
 def on_meta(m) =
   # Something new reached the music chain: whatever a fade was ending is over.
   # Not while a fade's own skip waits for its seam: that seam resets the gain.
@@ -2668,13 +2852,46 @@ def on_meta(m) =
   album = m["album"]
   filename = m["filename"]
   subsonic_id = m["subsonic_id"]
+  # A live mic's hold is on air until the next item's metadata arrives.
+  mic_hold_on_air := false
+  mic_hold_skip_id := ""
   # BEDS — an instrumental the controller pushed into dj_queue for the DJ to
   # talk over BETWEEN songs (broadcast/beds.ts). It rides the music chain but is
   # NOT a song: never reaches now-playing.json, never pushes an ICY title. It
   # carries no title/artist, so it must branch BEFORE the gate below, which
   # would drop it silently — this marker is the only way the controller learns
   # "bed on air, air the link now".
-  if m["subwave_kind"] == "pause-talk" then
+  if m["subwave_kind"] == "mic-hold" and list.mem(m["subwave_mic_id"], mic_hold_cancelled()) then
+    # A hold cancelled while the mixer already held it: not a break. Skipped
+    # once the crossfade into it has run, so the skip lands on the hold itself.
+    hold = m["subwave_mic_id"]
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_cancelled := list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+    mic_hold_skip_id := hold
+    log("on_meta: live mic hold #{hold} was cancelled, skipping it")
+    thread.run(delay=crossfade_duration() + 1., fun () -> skip_cancelled_mic_hold(hold))
+  elsif m["subwave_kind"] == "mic-hold" then
+    # LIVE MIC: the music holds while the DJ talks. Not a song: no
+    # now-playing.json, no ICY title. The marker is how the controller learns
+    # the break has started and opens the mic.
+    jingle_now_on_air := false
+    bed_on_air := false
+    pause_talk_on_air := false
+    mic_hold_on_air := true
+    mic_hold_id := m["subwave_mic_id"]
+    log("on_meta: live mic hold started (#{mic_hold_id()})")
+    file.write(
+      data=json.stringify(compact=true, {
+        holdId = m["subwave_mic_id"],
+        startedAt = time()
+      }),
+      atomic=true,
+      temp_dir=mic_hold_tmp_dir,
+      "#{state_dir}/mic-hold-playing.json"
+    )
+  elsif m["subwave_kind"] == "pause-talk" then
     jingle_now_on_air := false
     bed_on_air := false
     pause_talk_on_air := true
@@ -2694,10 +2911,18 @@ def on_meta(m) =
     pause_talk_on_air := false
     log("on_meta: bed started (#{filename})")
     bed_on_air := true
+    # The lengths the controller cut this bed to (beds.ts bedUri), copied so
+    # the admin seam read can say how long it is on air (#2517). An absent
+    # field (a bed pushed by an older controller) is written as 0. for the
+    # length and -1. for the two fades, whose 0. is real: the reader drops
+    # both as unknown.
     file.write(
       data=json.stringify(compact=true, {
         filename = filename,
-        startedAt = time()
+        startedAt = time(),
+        durationSec = float_of_string(default=0., m["subwave_bed_sec"]),
+        crossSec = float_of_string(default=-1., m["subwave_bed_cross_sec"]),
+        entrySec = float_of_string(default=-1., m["subwave_bed_entry_sec"])
       }),
       atomic=true,
       temp_dir=bed_tmp_dir,
@@ -2718,7 +2943,11 @@ def on_meta(m) =
       album = album,
       subsonic_id = subsonic_id,
       filename = filename,
-      timestamp = ts
+      timestamp = ts,
+      cueOutSec = float_of_string(default=0., m["liq_cue_out"]),
+      # The verified grid cross for this track's exit (0. = none), so the
+      # controller's seam forecast drops a proposal the proof refused.
+      gridCrossSec = verified_grid_cross(m)
     })
     # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
     # failure as null, so an in-place write blanks now-playing for a tick.
@@ -3110,6 +3339,9 @@ def fade_out_skip() =
   end)
 end
 
+# The cancelled mic hold's skip (on_meta above), as `skip` takes it.
+mic_hold_skip := fun () -> if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+
 server.register(
   "skip",
   description="Skip the currently playing track",
@@ -3244,4 +3476,66 @@ server.register(
       "OK"
     end
   end
+)
+
+# LIVE MIC (S20). `mic_hold_end <id>` ends the hold on air, so the next track
+# starts: only the hold named, so a close that races the hold's own end can
+# never skip a song. `mic_hold_cancel <id>` takes a hold not yet on air out of
+# dj_queue, matched on the id in its URI (a pending request may not be resolved
+# yet, so its metadata is not there to read). One not in that list, still in
+# next.txt or already the next source, is remembered and on_meta skips it as it
+# airs (`DEFERRED`). A hold on air answers `ON_AIR` and is the
+# controller's to end. `mic_status` is what the controller polls while a mic is
+# armed or open.
+server.register(
+  "mic_hold_end",
+  description="End the live mic hold on air, if it is this one",
+  usage="mic_hold_end <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    if mic_hold_on_air() and mic_hold_id() == hold then
+      log("Live mic hold #{hold} ended via server command")
+      if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+      "OK"
+    else
+      "NOT_ON_AIR"
+    end
+  end
+)
+
+server.register(
+  "mic_hold_cancel",
+  description="Take a live mic hold not yet on air out of dj_queue",
+  usage="mic_hold_cancel <hold-id>",
+  fun(arg) -> begin
+    hold = string.trim(arg)
+    q = dj_queue.queue()
+    matches = list.filter(fun(r) -> hold != "" and string.contains(substring="subwave_mic_id=\"#{hold}\"", request.uri(r)), q)
+    if hold == "" then
+      "NOT_FOUND"
+    elsif mic_hold_on_air() and mic_hold_id() == hold then
+      "ON_AIR"
+    elsif list.length(matches) == 0 then
+      kept = list.filter(fun (h) -> h != hold, mic_hold_cancelled())
+      mic_hold_cancelled := list.prefix(8, [hold, ...kept])
+      log("Live mic hold #{hold} not in dj_queue: it is skipped if it reaches air")
+      "DEFERRED"
+    else
+      list.iter(fun(r) -> dj_queue.remove(r), matches)
+      list.iter(fun(r) -> request.destroy(r), matches)
+      log("Live mic hold #{hold} taken out of dj_queue via server command")
+      "OK"
+    end
+  end
+)
+
+server.register(
+  "mic_status",
+  description="Live mic: whether it is built and which hold is on air",
+  usage="mic_status",
+  fun(_) -> json.stringify(compact=true, {
+    enabled = mic_enabled(),
+    holdOnAir = mic_hold_on_air(),
+    holdId = mic_hold_id()
+  })
 )

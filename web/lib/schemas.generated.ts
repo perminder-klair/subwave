@@ -56,6 +56,113 @@ export interface TokensRead {
   pairCode: { scopes: TokenScope[]; expiresAt: string; triesLeft: number } | null;
 }
 
+// ─── from controller/src/schemas/beat-grid.ts ────────────────────────────
+
+// Optional evidence attached to a measured window. Neither this metadata nor
+// agreement with librosa qualifies a track for any kind of stem transition.
+
+export const beatGridProvenanceSchema = z.object({
+  version: z.literal(1),
+  backend: z.literal('beat-this-onnx'),
+  model: z.enum(['small0', 'final0', 'custom']),
+  modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  preprocessingVersion: z.literal(1),
+  windowStartMs: z.number().int().nonnegative(),
+  windowEndMs: z.number().int().positive(),
+  evidence: z.object({
+    medianBpm: z.number().positive().nullable(),
+    intervalSupport: z.number().min(0).max(1).nullable(),
+    librosaBeatSupport: z.number().min(0).max(1).nullable(),
+  }),
+  source: z.object({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    bytes: z.number().int().nonnegative(),
+    complete: z.boolean().nullable(),
+  }).optional(),
+}).refine(v => v.windowEndMs > v.windowStartMs);
+
+export type BeatGridProvenance = z.infer<typeof beatGridProvenanceSchema>;
+
+export function parseBeatGridProvenance(value: unknown): BeatGridProvenance | null {
+  const result = beatGridProvenanceSchema.safeParse(value);
+  return result.success ? result.data : null;
+}
+
+export const beatGridSourceSchema = z.object({
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().positive(),
+  complete: z.literal(true),
+});
+
+export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
+
+export const beatThisModelSha256 = {
+  small0: ['5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'],
+  final0: ['6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965'],
+} as const;
+export const beatThisModelSchema = z.enum(['small0', 'final0']);
+
+export const wholeTrackBeatGridSchema = z.object({
+  status: z.enum(['ready', 'sparse']),
+  version: z.literal(1),
+  backend: z.literal('beat-this-onnx'),
+  model: beatThisModelSchema,
+  modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  preprocessingVersion: z.literal(1),
+  durationMs: z.number().int().positive(),
+  beatsMs: z.array(z.number().int().nonnegative()),
+  downbeatsMs: z.array(z.number().int().nonnegative()),
+  source: beatGridSourceSchema,
+}).refine(grid => {
+  const beats = new Set(grid.beatsMs);
+  const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
+  const pinnedHashes: readonly string[] = beatThisModelSha256[grid.model];
+  return pinnedHashes.includes(grid.modelSha256)
+    && ready === (grid.status === 'ready')
+    && [grid.beatsMs, grid.downbeatsMs].every(times =>
+      times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
+    && grid.downbeatsMs.every(time => beats.has(time));
+});
+
+export type WholeTrackBeatGrid = z.infer<typeof wholeTrackBeatGridSchema>;
+
+// Admin bodies for the Beat Grids panel (routes/library/maintenance.ts). An
+// absent body reads as {}, as the hand checks these replace did; the messages
+// are those checks' own, sent verbatim.
+const BEAT_GRID_SETTING_ERROR = 'Invalid Beat grids setting.';
+const BEAT_GRID_BACKFILL_ERROR = 'Invalid beat grid backfill limit or mode.';
+
+/** PATCH /library/beat-grids: at least one of the three. */
+export const beatGridSettingsBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    paused: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    enabled: z.boolean({ error: BEAT_GRID_SETTING_ERROR }).optional(),
+    pickTimeDevice: z.enum(['cpu', 'gpu'], { error: BEAT_GRID_SETTING_ERROR }).optional(),
+  }, { error: BEAT_GRID_SETTING_ERROR }).refine(
+    body => body.paused !== undefined || body.enabled !== undefined || body.pickTimeDevice !== undefined,
+    { error: BEAT_GRID_SETTING_ERROR },
+  ),
+);
+export type BeatGridSettingsBody = z.infer<typeof beatGridSettingsBodySchema>;
+
+/** POST /library/beat-grids/backfill: `limit` 0 means the whole library. */
+export const beatGridBackfillBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({
+    limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
+      .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
+    refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+  }, { error: BEAT_GRID_BACKFILL_ERROR }),
+);
+export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
+
+/** PATCH /library/beat-grids/backfill. */
+export const beatGridBackfillPauseBodySchema = z.preprocess(
+  body => body ?? {},
+  z.object({ paused: z.boolean({ error: 'paused must be a boolean' }) }, { error: 'paused must be a boolean' }),
+);
+
 // ─── from controller/src/schemas/blocklist.ts ────────────────────────────
 
 // Shared never-play blocklist schema (#1300 FR 1): the rule-entry shape
@@ -373,6 +480,22 @@ export type DjSegmentType = (typeof DJ_SEGMENT_TYPES)[number];
 export function isDjSegmentType(value: unknown): value is DjSegmentType {
   return typeof value === 'string' && (DJ_SEGMENT_TYPES as readonly string[]).includes(value);
 }
+
+/**
+ * Why a press placed before a queued track was refused: `before` on
+ * `POST /dj/drop`, `/dj/say`, `/dj/segment` and `/dj/skill`, and the take-back
+ * `DELETE /dj/drop/:id` (broadcast/placed-line.ts). Sent as `reason`:
+ *   * `not-queued` (409) — no queued row has that qid (or, on a take-back, the
+ *     press is no longer in the queue);
+ *   * `airing` (409) — the change into that track has started;
+ *   * `break-armed` (409) — a pause-and-talk break is in the mixer behind the
+ *     row, so the bed ahead of it can't be resized;
+ *   * `mixer-busy` (503) — the mixer did not answer in time; try again;
+ *   * `not-placeable` (400) — a segment about the moment it is written in (a
+ *     time check, a link, banter, a programme intro or outro).
+ */
+export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable'] as const;
+export type PlaceRefusalReason = (typeof PLACE_REFUSAL_REASONS)[number];
 
 /**
  * Body for `POST /dj/skip`.
@@ -3088,6 +3211,7 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
 // is an alias of this.
 export const REQUEST_TEXT_MAX = 280;
 export const REQUEST_NAME_MAX = 40;
+export const DEDICATION_TARGET_MAX = 60;
 
 // Explicit null reads as absent. (Named per-module: the mirror is one flat file.)
 const requestNullToUndefined = (v: unknown) => (v == null ? undefined : v);
@@ -3116,6 +3240,17 @@ export const listenerRequestSchema = z.object({
       .default(''),
   ),
 });
+
+export const listenerDedicationSchema = z.object({
+  target: z
+    .string({ error: 'Tell me who the dedication is for.' })
+    .trim()
+    .min(1, 'Tell me who the dedication is for.')
+    .max(DEDICATION_TARGET_MAX, `Keep the dedication under ${DEDICATION_TARGET_MAX} characters.`),
+  locale: z.enum(['en-US', 'en-IN', 'hi-IN']).default('en-IN'),
+});
+
+export type ListenerDedication = z.infer<typeof listenerDedicationSchema>;
 
 // ─── from controller/src/schemas/schedule.ts ─────────────────────────────
 
@@ -4241,6 +4376,24 @@ export const autoReturnPatchSchema = settingsBlockOf({
   minutes: autoReturnMinutesSchema,
 });
 
+// The live mic (S20, routes/mic.ts). `enabled` builds the mixer's harbor
+// input, so it takes a mixer restart and is off by default: a station that
+// never turns it on runs exactly as before. `maxSeconds` is how long a DJ may
+// hold the music for one break; the hold is that long, so the mixer ends a
+// break nobody closes by itself. It can change, never turn off.
+export const MIC_MAX_SECONDS_BOUNDS: SettingsNumericBound = { min: 30, max: 600 };
+export const MIC_MAX_SECONDS_DEFAULT = 180;
+
+export const micMaxSecondsSchema = settingsIntLike(
+  MIC_MAX_SECONDS_BOUNDS,
+  `mic.maxSeconds must be int in [${MIC_MAX_SECONDS_BOUNDS.min}, ${MIC_MAX_SECONDS_BOUNDS.max}]`,
+);
+
+export const micPatchSchema = settingsBlockOf({
+  enabled: settingsBoolLike(),
+  maxSeconds: micMaxSecondsSchema,
+});
+
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
 // rather than six flat keys beside pairDrain/stemBlends: those two are drain
 // SCHEDULING, these are which gestures may air, and one operator turning off
@@ -4692,6 +4845,9 @@ export const localeSchema = z
 export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
+  beatGridBackgroundPaused: settingsBoolLike(),
+  beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
+  wholeTrackBeatGrids: settingsBoolLike(),
   stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
@@ -4889,6 +5045,62 @@ export const privacyPatchSchema = settingsBlockOf({
       }
     })
     .transform((raw) => String(raw ?? '').trim()),
+});
+
+// Alexa is a direct, station-owned integration. The merged-state check that
+// requires a Skill ID lives in settings.update(), because enabled and skillId
+// may arrive in the same patch. Protected listener streams use a temporary
+// signed URL, so listener authentication is intentionally compatible with Alexa.
+export const ALEXA_STREAM_MOUNTS = [
+  '/stream.mp3',
+  '/stream.opus',
+  '/stream.aac',
+] as const;
+export type AlexaStreamMount = typeof ALEXA_STREAM_MOUNTS[number];
+
+export const ALEXA_INTENT_POLICY_CAPABILITIES = [
+  'playback.start',
+  'request.status',
+  'track.now',
+  'track.previous',
+  'track.upcoming',
+  'queue.preview',
+  'station.status',
+  'track.recent',
+  'track.details',
+  'show.current',
+  'request.song',
+  'request.similar',
+  'request.same-artist',
+  'request.dedication',
+  'request.replace',
+  'request.cancel',
+  'request.reminder',
+] as const;
+export type AlexaIntentPolicyCapabilityId = typeof ALEXA_INTENT_POLICY_CAPABILITIES[number];
+export const ALEXA_INTENT_POLICY_DEFAULT_ALLOWED = [...ALEXA_INTENT_POLICY_CAPABILITIES] as const;
+
+const alexaIntentPolicyCapabilitySchema = z.enum(ALEXA_INTENT_POLICY_CAPABILITIES);
+export const alexaIntentPolicySchema = z.object({
+  version: z.literal(1),
+  mode: z.literal('allowlist'),
+  allowed: z.array(alexaIntentPolicyCapabilitySchema)
+    .max(ALEXA_INTENT_POLICY_CAPABILITIES.length)
+    .refine(values => new Set(values).size === values.length, 'Alexa intent policy contains duplicate capabilities.'),
+});
+
+export const alexaPatchSchema = settingsBlockOf({
+  enabled: settingsBoolLike(),
+  skillId: settingsTrimmedString(200, 'alexa.skillId must be 200 chars or fewer'),
+  streamMount: settingsStrictOneOf(
+    ALEXA_STREAM_MOUNTS,
+    `alexa.streamMount must be one of: ${ALEXA_STREAM_MOUNTS.join(', ')}`,
+  ),
+  tokenTtlHours: settingsIntLike(
+    { min: 1, max: 168 },
+    'alexa.tokenTtlHours must be an integer from 1 to 168',
+  ),
+  intentPolicy: alexaIntentPolicySchema,
 });
 
 /**
@@ -7195,6 +7407,96 @@ export const SEAM_EFFECTS = ['sweep', 'washout', 'blend', 'dissolve', 'chop', 'l
 
 const seamEffectSchema = z.enum(SEAM_EFFECTS);
 
+// Which side of a track each gesture shapes: an ENTRY gesture the seam into
+// it, an EXIT gesture the seam out of it (its own end). Restated from
+// broadcast/queue/pure.ts ENTRY_EFFECTS for the same reason as SEAM_EFFECTS;
+// pinned equal by seam-ask.test.ts.
+export const SEAM_ENTRY_EFFECTS = ['sweep', 'blend', 'dissolve', 'chop'] as const;
+export const SEAM_EXIT_EFFECTS = ['washout', 'loop'] as const;
+export const SEAM_ASK_SIDES = ['entry', 'exit'] as const;
+export type SeamAskSide = (typeof SEAM_ASK_SIDES)[number];
+export type SeamEntryEffect = (typeof SEAM_ENTRY_EFFECTS)[number];
+export type SeamExitEffect = (typeof SEAM_EXIT_EFFECTS)[number];
+
+/** The operator's ask on one track, one per side (POST /dj/seam/ask).
+ *  `normal` is a plain crossfade asked for on purpose: it takes the DJ's
+ *  gesture on that side off. Absent side: the DJ's ask stands. */
+export const seamOperatorAskSchema = z.object({
+  entry: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]).optional(),
+  exit: z.union([z.enum(SEAM_EXIT_EFFECTS), z.literal('normal')]).optional(),
+  /** The id of the track the entry ask was pressed behind (null: nothing was
+   *  before it). The entry ask is for that one seam and lapses once the track
+   *  follows another (seam-ask-policy.ts standingAsk). Absent on an ask from
+   *  before this field, which never lapses. */
+  entryAfter: z.string().nullable().optional(),
+  /** Who asked: an operator token's name (S6). Absent for the password. */
+  by: z.string().optional(),
+});
+export type SeamOperatorAsk = z.infer<typeof seamOperatorAskSchema>;
+
+/** Why an operator ask stopped standing. One today: the track now follows
+ *  another than the one the entry ask was pressed behind (a move, a remove or
+ *  a Play next put it there). */
+export const SEAM_ASK_LAPSE_REASONS = ['predecessor-changed'] as const;
+export type SeamAskLapseReason = (typeof SEAM_ASK_LAPSE_REASONS)[number];
+
+/** An operator ask that lapsed (#2518): which side, what was asked, and why.
+ *  Not a strip (mixDrops are the drain's vetoes on a gesture it judged): the
+ *  ask was for another pair, so it was never judged on this one. */
+export const seamAskLapseSchema = z.object({
+  side: z.literal('entry'),
+  effect: z.union([z.enum(SEAM_ENTRY_EFFECTS), z.literal('normal')]),
+  reason: z.enum(SEAM_ASK_LAPSE_REASONS),
+  /** The id of the track the ask was pressed behind (null: nothing was). */
+  pressedAfter: z.string().nullable(),
+  /** The drain dropped it: the row was sent without it. Absent while the row
+   *  waits, when an order that comes back still brings the ask back. */
+  drained: z.literal(true).optional(),
+});
+export type SeamAskLapse = z.infer<typeof seamAskLapseSchema>;
+
+/** Who decides one side of a track's seams: the AI DJ or an operator. */
+export const SEAM_ASKERS = ['dj', 'operator'] as const;
+export type SeamAsker = (typeof SEAM_ASKERS)[number];
+export const seamAskedBySchema = z.object({
+  entry: z.enum(SEAM_ASKERS).optional(),
+  exit: z.enum(SEAM_ASKERS).optional(),
+});
+export type SeamAskedBy = z.infer<typeof seamAskedBySchema>;
+
+/**
+ * Body for `POST /dj/seam/ask` (#2511): the operator's transition ask on an
+ * upcoming track the drain has not reached, named by `expectId` (on a station
+ * whose seam read says `asksAhead`; before that, upcoming[0] only). The ask
+ * lands on that track, as the seam read's `armed` does: an
+ * entry gesture (sweep, blend, dissolve, chop) shapes the seam INTO it, an exit
+ * gesture (washout, loop) the seam OUT of it. The gesture names its own side;
+ * `normal` (a plain crossfade) and `null` (clear the operator's ask, back to
+ * the DJ's) name none, so they take `side`, default `entry`. A `side` that
+ * contradicts the gesture is refused.
+ */
+export const seamAskBodySchema = z.object({
+  expectId: z.string().trim().min(1).max(200),
+  effect: z.union([seamEffectSchema, z.literal('normal')]).nullable(),
+  side: z.enum(SEAM_ASK_SIDES).optional(),
+}).refine(
+  b => b.side == null || b.effect == null || b.effect === 'normal'
+    || (b.side === 'entry') === (SEAM_ENTRY_EFFECTS as readonly string[]).includes(b.effect),
+  { message: 'side does not match the effect: sweep, blend, dissolve and chop are entry gestures, washout and loop exit ones', path: ['side'] },
+);
+export type SeamAskBody = z.infer<typeof seamAskBodySchema>;
+
+/** Why an operator ask changed nothing (the `reason` of its 409): the target
+ *  guard's two, then the drain's own strip codes for a gesture it would take
+ *  back, in its words (MIX_DROP_REASON_LABELS). */
+export const SEAM_ASK_REFUSALS = [
+  'track-changed', // expectId is no longer queued
+  'handed-over',   // the drain has reached it: its stamp is written
+  'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
+  'yields-to-exit', 'pair-fit', 'no-tempo',
+] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
+export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
+
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
   reason: z.enum(MIX_DROP_REASONS),
@@ -7244,8 +7546,29 @@ export const seamItemSchema = z.object({
   stemBlend: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
-  /** Who asked. Only the AI DJ's picks carry an ask today. */
-  askedBy: z.literal('dj').optional(),
+  /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
+   *  `operator` on a side an operator ask holds, else `dj` on an AI pick
+   *  whose `transitionAsk` is recorded (the DJ chose that side, a plain
+   *  crossfade included). A side neither decided is absent; so is the whole
+   *  field when neither side was. */
+  askedBy: seamAskedBySchema.optional(),
+  /** The operator's ask on this track (POST /dj/seam/ask), per side, as it
+   *  stands: an entry ask that lapsed (the track now follows another) is not
+   *  listed. */
+  operatorAsk: seamOperatorAskSchema.optional(),
+  /** The operator's entry ask that lapsed on this track, and why (#2518):
+   *  pending while the row waits for the drain, `drained` once it was sent
+   *  without it. Absent when no ask lapsed, or a later press replaced it. */
+  operatorAskLapsed: seamAskLapseSchema.optional(),
+  /** An operator ask can still land on this upcoming track: the drain has not
+   *  reached it. True or absent, and only on a station that says `asksAhead`.
+   *  Not `!sent`: a row a queue edit took back is unsent and still set, except
+   *  for the one case `takesAskSide` names. */
+  takesAsk: z.literal(true).optional(),
+  /** `entry`: only an entry ask can land. A row a queue edit took back after
+   *  its drain, whose operator entry ask lapsed with the move, takes a fresh
+   *  one for its new pair; its exit stays the drain's. Absent: either side. */
+  takesAskSide: z.literal('entry').optional(),
   mixDrops: z.array(seamDropSchema),
   /** A bed was pushed ahead of this track; its link airs over the bed. */
   bedded: z.literal(true).optional(),
@@ -7269,20 +7592,36 @@ export const seamMarkersSchema = z.object({
     queuedSec: z.number().optional(),
     placement: z.enum(['between', 'over']),
   }).optional(),
-  /** bed-playing.json. */
-  bed: z.object({ startedAt: z.number(), filename: z.string().optional() }).optional(),
+  /** bed-playing.json. A bed is cut to a length, not played to its file's
+   *  end: it is on air from startedAt for durationSec, its first entrySec
+   *  under the outgoing track's exit and its last crossSec under the incoming
+   *  song. Each is absent when the mixer did not report it (an older mixer). */
+  bed: z.object({
+    startedAt: z.number(),
+    filename: z.string().optional(),
+    durationSec: z.number().optional(),
+    crossSec: z.number().optional(),
+    entrySec: z.number().optional(),
+  }).optional(),
   /** voice-playing.json: the latest spoken clip. */
   voice: z.object({
     startedAt: z.number(),
     voiceId: z.string(),
     channel: z.enum(['say', 'intro']).optional(),
     filename: z.string().optional(),
+    /** The clip's own measured length, from startedAt (no lead-in or duck
+     *  tail added); absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
   /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
   pauseTalk: z.object({
     startedAt: z.number(),
     pauseId: z.string().optional(),
     filename: z.string().optional(),
+    /** The whole silence item's measured length, from startedAt: its head
+     *  under the outgoing track's exit, its tail under the incoming song.
+     *  Absent when its file can't be read. */
+    durationSec: z.number().optional(),
   }).optional(),
 });
 
@@ -7316,14 +7655,31 @@ export const seamReadSchema = z.object({
    *  startedAt, with each seam's overlap already taken off. Absent on a
    *  station from before that, whose airsAt is the previous item's end. */
   airsAtIs: z.literal('fade-start').optional(),
+  /** What the on-air track's clock counts from (#2519): 'heard' is when the
+   *  track was first heard, so after a between-tracks jingle (stamped as the
+   *  outgoing track's tail was fed, heard a tail and a jingle later) every
+   *  airsAt already holds that wait, and current.heardAt says when. A console
+   *  that corrects for the jingle itself drops its correction on seeing this.
+   *  Absent on a station from before it, whose clock counts from the stamp. */
+  airsAtFrom: z.literal('heard').optional(),
+  /** Asks ahead: POST /dj/seam/ask takes any upcoming track marked `takesAsk`,
+   *  not only upcoming[0], so a console can aim at the first open seam when
+   *  the next track is already handed over. Absent on a station from before
+   *  that, which refuses any track but upcoming[0] as `track-changed`. */
+  asksAhead: z.literal(true).optional(),
   /** The saved station crossfade, for a seam with no crossSec of its own. The
    *  mixer reads it at startup, so a change since needs /restart-mixer. */
   crossfadeSec: z.number().optional(),
   /** Gestures the operator switched off (transitions.effects). */
   switchedOff: z.array(seamEffectSchema),
   current: seamItemSchema.extend({
-    /** Air start, shifted past idle pauses as /state's is. */
+    /** Air start, shifted past idle pauses and a jingle ahead of it as
+     *  /state's is, never past asOf. */
     startedAt: z.number().optional(),
+    /** When the track was first heard after a between-tracks jingle (#2519),
+     *  the anchor the forecasts count from; can be past asOf while the jingle
+     *  plays. Absent when nothing delayed it. */
+    heardAt: z.number().optional(),
   }).nullable(),
   upcoming: z.array(seamItemSchema.extend({
     /** The forecast fade-start (see airsAtIs), the same clock as /state's. */

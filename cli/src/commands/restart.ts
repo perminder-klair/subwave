@@ -8,6 +8,7 @@ import { isCloneMode } from '../home.ts';
 import { getSubwaveHome } from '../util.ts';
 import { exitIfCancelled, ok, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { maybeStartWebDev, stopWebDev } from '../web-dev.ts';
+import { reportTunnelRepair } from './tunnel.ts';
 
 // Sentinels, not compose services. WEB_DEV_SERVICE doubles as its picker label.
 const WEB_DEV_SERVICE = 'web (dev)';
@@ -52,6 +53,7 @@ export async function runRestartCommand(opts: RestartOpts = {}): Promise<void> {
     const code = await composeUpRecreate(current.file);
     if (code !== 0) err(`docker compose exited ${code}`);
     else ok('full stack recreated.');
+    if (current.env === 'prod') reportTunnelRepair();
     await pauseForEnter();
     return;
   }
@@ -110,6 +112,9 @@ export async function runRestartCommand(opts: RestartOpts = {}): Promise<void> {
     const past = action === 'build' ? 'rebuilt + recreated' : action === 'recreate' ? 'recreated' : 'restarted';
     ok(`${service} ${past}.`);
   }
+  // Caddy, or a service `up` recreated Caddy beside, takes the tunnel's
+  // namespace with it. A no-op while the tunnel is still attached.
+  if (current.env === 'prod') reportTunnelRepair();
   await pauseForEnter();
 }
 
