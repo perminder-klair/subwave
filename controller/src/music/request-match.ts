@@ -1016,6 +1016,21 @@ export function asksForKindOfMusic(text: string): boolean {
   return KIND_OF_MUSIC.test(text) && !leadingQuotedName(text);
 }
 
+// Words saying the recording may not exist ("play X, no such song").
+const NO_MATCH_CUE = /\b(?:no\s+such|doesn['’]?t\s+exist|does\s+not\s+exist|not\s+in\s+(?:the\s+)?(?:library|catalog(?:ue)?))\b/iu;
+
+// A framed, unquoted title-only ask whose title carries that cue: the listener
+// named a recording and said it may not be there, so it is held to that title,
+// whatever an interpreter reads, and no artist widens the lookup.
+export function isForcedNamedTitle(text: string, literal: RequestMatch): boolean {
+  return NO_MATCH_CUE.test(literal.title || '')
+    && literal.kind === 'track'
+    && Boolean(literal.title?.trim())
+    && !literal.artist && !literal.album
+    && /^(?:please\s+)?(?:play|queue|request|put\s+on)\b/iu.test(text)
+    && !/["'“‘]/u.test(text);
+}
+
 export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): boolean {
   const lyricLike = looksLikeLyricRequest(text);
   return lyricLike

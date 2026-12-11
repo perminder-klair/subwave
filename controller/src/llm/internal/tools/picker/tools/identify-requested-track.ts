@@ -313,9 +313,11 @@ export default definePickerTool({
           }
           // Web results and library tags often use translated aliases for the
           // same song, such as "Chitte Suit Te" versus "White Suit". When every
-          // title lookup misses, an identified artist with exactly one library
-          // track is unambiguous. Do not broaden when that artist has multiple
-          // tracks because the web title would no longer identify which one.
+          // title lookup misses, an identified artist's only library track is
+          // offered to verifyCandidate, which still needs title evidence for it
+          // (an alias, lyric overlap or an explicit web title pair): the artist
+          // alone never verifies a track. An artist with several tracks is not
+          // broadened at all, since the web title would not say which one.
           if (songs.length === 0 && (resolvedArtistName || artistHints.length)) {
             const artistName = resolvedArtistName || artistHints[0];
             const artistSongs = await subsonic.search(artistName, { songCount: 25, signal });

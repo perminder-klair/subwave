@@ -570,10 +570,10 @@ export const DEFAULTS = {
     // no extra reads or calls; unknown tags and unavailable alternatives never
     // cost a slot.
     genreVarietyWindow: 0,
-    // Gives the listener-request agent (never the per-track picker) an
-    // `identifyRequestedTrack` resolves described tracks and pasted lyrics via
-    // web search, then verifies the result against this library. Keep this
-    // opt-in for existing installations: it needs a search provider and costs
+    // Gives the listener-request agent (never the per-track picker) the
+    // `identifyRequestedTrack` tool, which resolves described tracks and pasted
+    // lyrics via web search, then verifies the result against this library.
+    // Opt-in for existing installations: it needs a search provider and costs
     // a web round-trip plus a small extraction call per described request.
     requestWebResolve: false,
     // Hard wall-clock ceiling on a single DJ-agent generation, enforced by

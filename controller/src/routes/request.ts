@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isForcedNamedTitle, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -700,22 +700,16 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // pasted verse from bypassing lyric search and selecting a random track by a
   // parser-invented artist.
   const explicitNamedRequest = !lyricLike && Boolean(literal.title?.trim() && literal.artist?.trim());
-  const explicitNoMatchCue = /\b(?:no\s+such|doesn['’]?t\s+exist|does\s+not\s+exist|not\s+in\s+(?:the\s+)?(?:library|catalog(?:ue)?))\b/iu.test(literal.title || '');
   // The listener saying outright that the recording may not exist is a named
-  // title, whatever an interpreter makes of it.
-  const forcedNamedTitle = explicitNoMatchCue
-    && literal.kind === 'track'
-    && Boolean(literal.title?.trim())
-    && !literal.artist && !literal.album
-    && /^(?:please\s+)?(?:play|queue|request|put\s+on)\b/iu.test(text)
-    && !/["'“‘]/u.test(text);
+  // title, whatever an interpreter makes of it (request-match.ts).
+  const forcedNamedTitle = isForcedNamedTitle(text, literal);
   const quotedName = Boolean(leadingQuotedName(text));
 
   // Conversational DJ agent. On any non-evidence failure fall through to the
   // stateless cascade below, so a request is never dropped. Agentic mode is
   // intentionally agent-first for the shipped request-matching contract;
   // deterministic-first routing belongs to a separate follow-up policy.
-  const needsEvidenceIdentification = isLyricOrFilmDescription(text) && !framedTitleOnly;
+  const needsEvidenceIdentification = lyricLike && !framedTitleOnly;
   if (djAgent.requestMatchingEnabled()) {
     // A miss ends the request only when identifyRequestedTrack actually looked.
     // With requestWebResolve off the tool is never offered, and without this a
