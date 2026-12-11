@@ -16,6 +16,7 @@ import { envInt } from '../util/env.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
+import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource } from '../schemas/beat-grid.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -58,6 +59,7 @@ export interface AnalysisResult {
   // Beat and downbeat (bar) timestamps in ms.
   beats: number[] | null;
   bars: number[] | null;
+  gridProvenance?: BeatGridProvenance | null;
   // Per-region key; the scalar musicalKey stays the back-compat dominant key.
   keyRanges: KeyRange[] | null;
   // Integrated loudness (LUFS, BS.1770) + peak (dBFS); needs pyloudnorm. null
@@ -131,6 +133,7 @@ export interface OutroInfo {
   bpm: number | null;          // tail tempo (outros drift/ritard vs the lead)
   beats: number[] | null;
   bars: number[] | null;
+  gridProvenance?: BeatGridProvenance | null;
   // Tail vocal spans. [] = analysed instrumental tail; the key must be OMITTED
   // (not null) when detection didn't run — outro_json is the JSON.stringify of
   // this object and the vocal backfill probes the raw text for '"vocalRanges"'.
@@ -226,6 +229,7 @@ function parseOutro(v: unknown): OutroInfo | null {
   // "vocalRanges" for the backfill probe.
   const vocalRanges = parseVocalRanges(o?.vocalRanges);
   const loudnessCurve = parseLoudnessCurve(o?.loudnessCurve);
+  const gridProvenance = parseBeatGridProvenance(o?.gridProvenance);
   return {
     startMs: Math.round(startMs),
     ending,
@@ -235,6 +239,7 @@ function parseOutro(v: unknown): OutroInfo | null {
     bars: parseMsList(o?.bars),
     ...(vocalRanges !== null ? { vocalRanges } : {}),
     ...(loudnessCurve ? { loudnessCurve } : {}),
+    ...(gridProvenance ? { gridProvenance } : {}),
   };
 }
 
@@ -265,6 +270,8 @@ function localConfigured(): boolean {
 
 // A line of JSON from the stdio worker, or the sidecar's /analyze body — same
 // payload; ready/fatal/id are worker-only.
+type WorkerFacetAnswer = { status?: string; reason?: string; data?: WorkerMessage };
+
 interface WorkerMessage {
   id?: string;
   ok?: boolean;
@@ -300,7 +307,11 @@ interface WorkerMessage {
   tail_window?: unknown;
   tail_curve_unavailable?: unknown;
   // Facet-shape answer.
-  facets?: Record<string, { status?: string; reason?: string; data?: WorkerMessage }>;
+  facets?: Record<string, WorkerFacetAnswer>;
+  whole_beat_grid?: unknown;
+  beat_grid_source?: unknown;
+  beat_grid_device?: 'cpu' | 'gpu';
+  beat_grid_fallback_reason?: string | null;
   source?: Record<string, unknown>;
   // Capabilities advertised at ready but lost when the model was asked to load.
   // Rides on EVERY message: the failure it exists for answers ok=true with the
@@ -317,6 +328,7 @@ interface WorkerMessage {
   pace_curve?: unknown;
   beats?: unknown;
   bars?: unknown;
+  grid_provenance?: unknown;
   key_ranges?: unknown;
   audio_embedding?: unknown;
   outro?: unknown;
@@ -502,6 +514,7 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
           paceCurve: parsePaceCurve(msg.pace_curve),
           beats: parseMsList(msg.beats),
           bars: parseMsList(msg.bars),
+          gridProvenance: parseBeatGridProvenance(msg.grid_provenance),
           keyRanges: parseKeyRanges(msg.key_ranges),
           audioEmbedding: parseAudioEmbedding(msg.audio_embedding),
           outro,
@@ -737,6 +750,7 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
     paceCurve: parsePaceCurve(resBody.pace_curve),
     beats: parseMsList(resBody.beats),
     bars: parseMsList(resBody.bars),
+    gridProvenance: parseBeatGridProvenance(resBody.grid_provenance),
     keyRanges: parseKeyRanges(resBody.key_ranges),
     audioEmbedding: parseAudioEmbedding(resBody.audio_embedding),
     outro,
@@ -1294,7 +1308,8 @@ const readsWholeFile = (body: Record<string, unknown>) =>
   Array.isArray(body.facets) && body.facets.some(f => (WHOLE_FILE_FACET_NAMES as readonly unknown[]).includes(f));
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
 // reach it), so it needs the URL and the whole-file timeout too.
-const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null;
+const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
+  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1419,10 +1434,10 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
   };
 }
 
-async function facetRequest(
+async function rawFacetRequest(
   body: Record<string, unknown>,
   deadlineMs?: number,
-): Promise<FacetAnalysis> {
+): Promise<WorkerMessage> {
   const backend = await resolveBackend();
   if (!backend) throw new Error('no analysis backend available');
   const timeoutMs = analyzeRequestTimeoutMs(body, deadlineMs);
@@ -1443,7 +1458,38 @@ async function facetRequest(
     msg = await localRequestRaw(body, timeoutMs);
   }
   if (!msg.ok) throw new Error(msg.error || 'analysis failed');
-  return parseFacetAnswer(msg);
+  return msg;
+}
+
+async function facetRequest(body: Record<string, unknown>, deadlineMs?: number): Promise<FacetAnalysis> {
+  return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
+}
+
+export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
+
+export async function requestWholeBeatGrid(
+  songId: string,
+  facet: 'beat_grid' | 'beat_grid_source',
+  cachedSource?: BeatGridSource,
+  device: BeatGridDevice = 'cpu',
+  localPath?: string,
+): Promise<WorkerFacetAnswer | undefined> {
+  if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
+  const body = {
+    ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    facets: [facet],
+    whole_beat_grid_opt_in: true,
+    ...(facet === 'beat_grid' ? { beat_grid_device: device } : {}),
+    ...(cachedSource ? { beat_grid_source: cachedSource } : {}),
+  };
+  let result: WorkerMessage;
+  try {
+    result = await rawFacetRequest(body);
+  } catch (err) {
+    if (!localPath || !(err instanceof AnalyzerPathUnavailableError)) throw err;
+    result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) });
+  }
+  return result.facets?.[facet];
 }
 
 // Facet request for one track. A pre-fetched `localPath` is preferred, with

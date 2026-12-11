@@ -730,6 +730,9 @@ export const DEFAULTS = {
     // vocal-absence intro detector. Needs the demucs stack; expensive, so opt-in.
     // ANALYZE_VOCAL_ACTIVITY=1 also enables it.
     vocalActivity: false,
+    beatGridBackgroundPaused: false,
+    beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
+    wholeTrackBeatGrids: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
     // mix instead of a fresh separation. Needs the demucs stack like
