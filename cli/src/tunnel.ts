@@ -23,7 +23,7 @@
 //           restarts and loses the race with Caddy at boot, so repairTunnel()
 //           still re-attaches it after `subwave start`, `restart` and
 //           `update`, and moves it once the dashboard already names the new
-//           address.
+//           address and Caddy is on the network (repairPlan()).
 //   legacy  before #2462: on the default bridge, through the host port, so
 //           every listener shares one address.
 // Status says how to move either, and a `subwave tunnel start` does it.
@@ -488,27 +488,37 @@ export function pauseTunnel(): 'removed' | 'stopped' | null {
 //               address can't be kept, so `subwave tunnel start --quick` gets
 //               a new one
 //   failed      it needed recreating and docker refused (`error`), or the token
-//               it needs is no longer saved in .env
+//               it needs is no longer saved in .env, or `docker start` refused
+//               one it can't make again (the container is left as it is)
 export type TunnelRepair =
   | { kind: 'resumed' | 'reattached' | 'moved'; url: string | null }
   | { kind: 'closed' }
   | { kind: 'failed'; error: string };
 
 // What repairTunnel() should do, from what docker says about the tunnel and,
-// for a cut-off #2462 one, the dashboard services it last logged. Pure, so the
-// rule is pinned without docker.
+// for a cut-off #2462 one, the dashboard services it last logged and whether
+// Caddy serves the tunnel listener on the tunnel network (`edgeServes`,
+// caddyServesTunnelEdge()). Pure, so the rule is pinned without docker.
 //   start   start it (a stopped tunnel on the network, or a legacy one)
 //   rejoin  recreate a #2462 named one in Caddy's namespace, as it was
 //   move    recreate a #2462 named one on the tunnel network
 //   close   remove a #2462 quick one
 // Null when there is nothing to do. A tunnel on the network has nothing to
 // repair while it runs: Caddy restarting or being recreated never touches it.
+//
+// A move needs both halves: the dashboard naming http://caddy:8080, and a
+// Caddy on the network to answer it. A binary newer than the install's compose
+// file (`self-update` replaces only the binary, and `start` and `restart` sync
+// nothing) leaves Caddy off the network, where `docker run` would refuse the
+// network after the old container was already removed. Unknown is no: the
+// tunnel is put back as it was.
 export type RepairPlan = 'start' | 'rejoin' | 'move' | 'close';
 
 export function repairPlan(
   t: { mode: TunnelMode | null; running: boolean; startFailed: boolean; link: TunnelLink },
   opts: { resume?: boolean } = {},
   ingress: string[] | null = null,
+  edgeServes = false,
 ): RepairPlan | null {
   if (!t.mode) return null;
   // A stopped tunnel was stopped by someone, and stays so, unless this is
@@ -518,7 +528,21 @@ export function repairPlan(
   if (t.link === 'attached' || t.link === 'legacy') return t.running ? null : 'start';
   if (t.link === 'joined' && t.running) return null;
   if (t.mode === 'quick') return 'close';
-  return ingress && ingress.length > 0 && ingress.every(reachesTunnelEdge) ? 'move' : 'rejoin';
+  return dashboardNamesTunnelEdge(ingress) && edgeServes ? 'move' : 'rejoin';
+}
+
+// Whether every public hostname a named tunnel last logged dials the tunnel
+// listener on the tunnel network. None logged is no.
+function dashboardNamesTunnelEdge(ingress: string[] | null): boolean {
+  return Boolean(ingress && ingress.length > 0 && ingress.every(reachesTunnelEdge));
+}
+
+// When `docker start` refused a stopped tunnel repairPlan() said to start:
+// whether to make it again on the tunnel network. Only one already on it, and
+// only when Caddy serves the listener there; anything else is left as it is
+// and reported, never removed for a `docker run` that can't answer.
+export function remakeAfterFailedStart(link: TunnelLink, edgeServes: boolean): boolean {
+  return link === 'attached' && edgeServes;
 }
 
 // Brings the tunnel back after `subwave start`, `restart` and `update`. Null
@@ -530,7 +554,9 @@ export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | nu
   if (!c || !c.mode) return null;
   const link = linkOf(c);
   const cutOff = link === 'joined' || link === 'detached';
-  const plan = repairPlan({ ...c, link }, opts, cutOff && c.mode === 'named' ? tunnelIngressServices(tunnelLogs()) : null);
+  const ingress = cutOff && c.mode === 'named' ? tunnelIngressServices(tunnelLogs()) : null;
+  // Asked only when a move hangs on it: it costs two docker calls.
+  const plan = repairPlan({ ...c, link }, opts, ingress, dashboardNamesTunnelEdge(ingress) && caddyServesTunnelEdge());
   if (!plan) return null;
 
   if (plan === 'close') {
@@ -541,8 +567,11 @@ export function repairTunnel(opts: { resume?: boolean } = {}): TunnelRepair | nu
     const r = spawnSync('docker', ['start', TUNNEL_CONTAINER], { stdio: 'ignore', timeout: 30000 });
     if (r.status === 0) return { kind: 'resumed', url: c.labelUrl };
     // A tunnel on the network can't start once the network it was attached to
-    // was removed and made again (by id): it is made again on the new one.
-    if (link === 'legacy') return { kind: 'failed', error: 'docker start failed' };
+    // was removed and made again (by id): it is made again on the new one,
+    // when Caddy is on it to answer.
+    if (!remakeAfterFailedStart(link, link === 'attached' && caddyServesTunnelEdge())) {
+      return { kind: 'failed', error: 'docker start failed' };
+    }
   }
 
   const saved = readSavedTunnel();

@@ -490,7 +490,9 @@ points out how to move it:
   reboot it can lose the race with Caddy and stay down. `subwave start`,
   `restart` and `update` still put such a tunnel back as it was (a quick one is
   closed, since its address can't be kept), and once its hostname's service is
-  already `http://caddy:8080` they move it to the tunnel network instead.
+  already `http://caddy:8080` and Caddy is on the tunnel network (run `subwave
+  update` first if your CLI is newer than your compose file) they move it there
+  instead.
 - Before #2462 the tunnel came in through the host port, at
   `http://host.docker.internal:7700`, and every listener shares one address
   (below).

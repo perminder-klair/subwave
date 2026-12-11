@@ -123,6 +123,9 @@ test('the tunnel network holds the trusted range, with this host\'s gateway outs
   assert.ok(caddyfile.includes(`{$SUBWAVE_TUNNEL_PEERS:${peers}}`), 'the Caddyfile defaults to the same range');
   assert.ok(compose.includes(`SUBWAVE_TUNNEL_PEERS=\${SUBWAVE_TUNNEL_PEERS:-${peers}}`), 'compose hands Caddy the range');
   assert.ok(net.includes('ip_range: ${SUBWAVE_TUNNEL_PEERS:-'), 'one variable for the range on both sides');
+  // The trusted peers are an IPv4 range: a tunnel reaching Caddy over IPv6
+  // would be untrusted, and every listener would share its address.
+  assert.match(net, /^ {4}enable_ipv6: false\s*$/m, 'IPv4 only, whatever the daemon defaults to');
 });
 
 test('only Caddy joins the tunnel network from the compose file', () => {

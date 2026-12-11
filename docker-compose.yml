@@ -464,10 +464,14 @@ services:
 # (172.17-31.x, 192.168.x). If it clashes with a network of yours, set all
 # three in .env, then `docker network rm sub-wave-tunnel-net` with the stack
 # down and the tunnel stopped. `docker compose down` leaves the network while
-# the tunnel runs ("Resource is still in use").
+# the tunnel runs ("Resource is still in use"). IPv4 only, whatever the
+# daemon's default network options say: the listener trusts the peers by their
+# IPv4 range, so a tunnel reaching Caddy over IPv6 would have every listener's
+# CF-Connecting-IP dropped and share one address.
 networks:
   tunnel:
     name: sub-wave-tunnel-net
+    enable_ipv6: false
     ipam:
       config:
         - subnet: ${SUBWAVE_TUNNEL_SUBNET:-10.217.250.0/29}

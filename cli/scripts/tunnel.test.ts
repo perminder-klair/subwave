@@ -13,6 +13,7 @@ import {
   CADDY_CONTAINER,
   TUNNEL_NETWORK,
   reachesTunnelEdge,
+  remakeAfterFailedStart,
   repairPlan,
   tunnelIngressServices,
   tunnelLink,
@@ -236,16 +237,35 @@ test('repair: a tunnel on the network needs nothing while it runs, and is starte
 
 test('repair: a cut-off #2462 tunnel is put back as it was, or moved once its dashboard names the new address', () => {
   const cutOff = facts({ link: 'detached' });
-  assert.equal(repairPlan(cutOff, {}, ['http://127.0.0.1:8080']), 'rejoin');
-  assert.equal(repairPlan(cutOff, {}, null), 'rejoin', 'no configuration logged: as it was');
-  assert.equal(repairPlan(cutOff, {}, []), 'rejoin', 'no hostname yet: as it was');
-  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080', 'http://127.0.0.1:8080']), 'rejoin', 'every hostname must reach it');
-  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080']), 'move');
+  assert.equal(repairPlan(cutOff, {}, ['http://127.0.0.1:8080'], true), 'rejoin');
+  assert.equal(repairPlan(cutOff, {}, null, true), 'rejoin', 'no configuration logged: as it was');
+  assert.equal(repairPlan(cutOff, {}, [], true), 'rejoin', 'no hostname yet: as it was');
+  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080', 'http://127.0.0.1:8080'], true), 'rejoin', 'every hostname must reach it');
+  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080'], true), 'move');
   // Paused by `subwave stop`, or lost the boot race: the same choice.
-  assert.equal(repairPlan(facts({ link: 'joined', running: false }), { resume: true }, ['http://caddy:8080']), 'move');
+  assert.equal(repairPlan(facts({ link: 'joined', running: false }), { resume: true }, ['http://caddy:8080'], true), 'move');
   assert.equal(repairPlan(facts({ link: 'joined', running: false, startFailed: true })), 'rejoin');
   // Still in the live namespace: left alone.
-  assert.equal(repairPlan(facts({ link: 'joined' }), {}, ['http://caddy:8080']), null);
+  assert.equal(repairPlan(facts({ link: 'joined' }), {}, ['http://caddy:8080'], true), null);
+});
+
+test('repair: a dashboard already on the new address is not enough; Caddy must be on the tunnel network to move', () => {
+  // A binary newer than the install's compose file: Caddy is off the network,
+  // and `docker run --network` would refuse it after the old one was removed.
+  const cutOff = facts({ link: 'detached' });
+  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080'], false), 'rejoin');
+  assert.equal(repairPlan(cutOff, {}, ['http://caddy:8080']), 'rejoin', 'unknown is no');
+  assert.equal(repairPlan(facts({ link: 'joined', running: false }), { resume: true }, ['http://caddy:8080'], false), 'rejoin');
+  assert.equal(repairPlan(facts({ link: 'joined', running: false, startFailed: true }), {}, ['http://sub-wave-caddy:8080'], false), 'rejoin');
+  // The edge alone never moves one whose dashboard still names the old address.
+  assert.equal(repairPlan(cutOff, {}, ['http://127.0.0.1:8080'], true), 'rejoin');
+});
+
+test('repair: a refused `docker start` is made again only on the network, with Caddy on it', () => {
+  assert.equal(remakeAfterFailedStart('attached', true), true, 'its network was made again: made again on the new one');
+  assert.equal(remakeAfterFailedStart('attached', false), false, 'Caddy off the network: left as it is');
+  assert.equal(remakeAfterFailedStart('legacy', true), false, 'a legacy tunnel is only ever resumed');
+  assert.equal(remakeAfterFailedStart('legacy', false), false);
   // A quick one's address can't be kept.
   assert.equal(repairPlan(facts({ mode: 'quick', link: 'detached' })), 'close');
 });
