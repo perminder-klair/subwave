@@ -94,6 +94,12 @@ for (const plate of PRESS_RUN_PLATES) {
     localStorage.removeItem('subwave-theme-tokens');
     localStorage.removeItem('subwave-mode-override');
     localStorage.removeItem('subwave-skin-station');
+    // A plate shows the skin's own face. The Lyrics panel is on by default
+    // since an upgrade turned it on, and would print the song on air's words
+    // over it, on the public landing page; Drift's unfocus mode hides the
+    // cover and the DJ line.
+    localStorage.setItem('subwave:lyrics', '0');
+    localStorage.setItem('subwave:drift-unfocus', '0');
   }, [plate.skinId, plate.themeId]);
   const page = await context.newPage();
   await page.goto(`${BASE}/listen`, { waitUntil: 'domcontentloaded' });
