@@ -60,6 +60,14 @@ services:
         condition: service_healthy
     ports:
       - "\${CADDY_PORT:-7700}:80"
+    # The compose network, and the tunnel network below that \`subwave tunnel\`'s
+    # cloudflared joins. The tunnel listener (docker/Caddyfile :8080) trusts
+    # only that network's container range, handed to it here.
+    networks:
+      - default
+      - tunnel
+    environment:
+      - SUBWAVE_TUNNEL_PEERS=\${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
     volumes:
       - caddy-data:/data
       - caddy-config:/config
@@ -453,6 +461,32 @@ services:
       - *stems-mount
       # Persist the CLAP/Demucs HF cache across recreates.
       - analyzer-cache:/opt/analyzer/hf-cache
+
+# Caddy and \`subwave tunnel\`'s cloudflared, nothing else (#2513). cloudflared
+# runs outside this project and joins it by name, so it depends on no other
+# container: at boot it starts whenever docker gets to it and finds Caddy by
+# name once Caddy is up, and a Caddy restart or recreate leaves it connected.
+# The subnet is fixed so the tunnel listener can trust its peers by address,
+# and containers draw only from \`ip_range\`, the upper half. Traffic from this
+# host arrives from the gateway, so the gateway is pinned to the subnet's
+# first address, outside that range: left to docker it is the range's first
+# address, and the host would be trusted. Outside docker's default pools
+# (172.17-31.x, 192.168.x). If it clashes with a network of yours, set all
+# three in .env, then \`docker network rm sub-wave-tunnel-net\` with the stack
+# down and the tunnel stopped. \`docker compose down\` leaves the network while
+# the tunnel runs ("Resource is still in use"). IPv4 only, whatever the
+# daemon's default network options say: the listener trusts the peers by their
+# IPv4 range, so a tunnel reaching Caddy over IPv6 would have every listener's
+# CF-Connecting-IP dropped and share one address.
+networks:
+  tunnel:
+    name: sub-wave-tunnel-net
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: \${SUBWAVE_TUNNEL_SUBNET:-10.217.250.0/29}
+          gateway: \${SUBWAVE_TUNNEL_GATEWAY:-10.217.250.1}
+          ip_range: \${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
 
 volumes:
   caddy-data:
@@ -1493,6 +1527,14 @@ SITE_URL=
 # proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
+
+# The network \`subwave tunnel\` shares with Caddy (docker-compose.yml, prod
+# only). Change these only if the default clashes with a network of yours, and
+# all three together: the gateway is how this host reaches a container, so it
+# must sit outside the peers, the container range the tunnel listener trusts.
+# SUBWAVE_TUNNEL_SUBNET=10.217.250.0/29
+# SUBWAVE_TUNNEL_GATEWAY=10.217.250.1
+# SUBWAVE_TUNNEL_PEERS=10.217.250.4/30
 
 # The admin brute-force lockout: ten DIFFERENT wrong passwords lock sign-in for
 # 15 minutes, and the right password is refused until it lifts. A client

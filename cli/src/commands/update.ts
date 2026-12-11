@@ -83,8 +83,8 @@ export async function runUpdateCommand(): Promise<void> {
     ['compose', ...composeFileArgs(compose.file), 'up', '-d', '--remove-orphans'],
     home,
   );
-  // A recreated Caddy leaves the tunnel in its old namespace, and an `up` that
-  // failed partway may already have recreated it, so this runs either way.
+  // A recreated Caddy leaves a #2462 tunnel in its old namespace, and an `up`
+  // that failed partway may already have recreated it, so this runs either way.
   if (upCode !== 0) {
     err(`docker compose up exited ${upCode}`);
     if (compose.env === 'prod') reportTunnelRepair();

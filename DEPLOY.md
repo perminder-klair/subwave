@@ -146,17 +146,18 @@ Alternative: skip the public IP entirely and use **Cloudflare Tunnel**
 inbound ports. Same end result, no firewall fiddling. On a `prod` install the
 CLI runs it for you: `subwave tunnel start --quick` for a temporary
 `trycloudflare.com` address, or `subwave tunnel start` with a tunnel token from
-the Cloudflare dashboard for your own hostname, which the CLI keeps (after a
-reboot, the next `subwave` command brings it back if it came up too early). See
+the Cloudflare dashboard for your own hostname, which the CLI keeps and docker
+brings back after a reboot. See
 [`docs/reverse-proxy.md`](docs/reverse-proxy.md#cloudflare-tunnel) for the
 dashboard steps, `SITE_URL`, and the per-listener limits.
 
 With proxied DNS, the Caddyfile already trusts Cloudflare's IP ranges, so
 `X-Forwarded-For` gives you real listener IPs in logs. The `subwave tunnel`
-tunnel runs inside Caddy's container and comes in on a loopback-only listener
-that takes each listener's address from Cloudflare, so per-IP limits and the
-Listeners table see real listener IPs there too, with nothing to set
-([#2462](https://github.com/perminder-klair/subwave/issues/2462)).
+tunnel shares a private network with Caddy only and comes in on a listener that
+trusts it alone and takes each listener's address from Cloudflare, so per-IP
+limits and the Listeners table see real listener IPs there too, with nothing to
+set ([#2462](https://github.com/perminder-klair/subwave/issues/2462),
+[#2513](https://github.com/perminder-klair/subwave/issues/2513)).
 
 ### Make the station private (Cloudflare Access)
 
