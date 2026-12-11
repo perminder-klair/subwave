@@ -499,7 +499,9 @@ export const DEFAULTS = {
     // truncates the front of a ~8k+ picker prompt — dropping the system
     // instructions and tool defs — so the model never calls `done` (#291). 16384
     // holds a full turn on a 7–9B model / 12GB GPU; reasoning models need more.
-    // 0 → don't send num_ctx. Ignored for `:cloud` models and other providers.
+    // 0 → don't send num_ctx. Ignored for Ollama cloud legs (a `:cloud` or
+    // `-cloud` tag, or ollama.com as the server: capabilities.ts
+    // isOllamaCloudLeg) and for other providers.
     numCtx: 16384,
     // Repetition penalty for local openai-compatible / locca servers. llama.cpp
     // defaults to 1.0 = OFF, which lets the tool-loop picker repeat a token block
