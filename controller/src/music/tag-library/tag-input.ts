@@ -20,8 +20,8 @@
 // BPM within its tempo band, or a vocal span by a few ms, asks the model exactly
 // what it was asked before, so it is not asked again.
 // One writer, `recordTagAnswer`, stores every LLM answer, from the bulk batch
-// loop and the admin Retag route alike, so neither can save an empty answer as
-// a tag.
+// loop and the admin Retag route alike, so neither can save an empty answer, or
+// one with no energy, as a tag.
 //
 // `model` is the label of the leg the caller asked: in dual-LLM mode each pinned
 // leg's own, otherwise the primary's, even when the unpinned call failed over and
@@ -90,14 +90,20 @@ export interface TagStamp {
 
 // Store one LLM answer for `id`, asked with `input`. An answer with no usable
 // mood is untaggable: the row is left untagged and marked, never written as a
-// `moods='[]'` tag.
+// `moods='[]'` tag. An answer with moods but no energy is a failed answer, not
+// a tag (#2488): nothing is written, so a stored energy is never replaced with
+// NULL and no untaggable marker is set, and the next run asks again. The caller
+// counts it as an error.
+export type TagAnswerOutcome = 'tagged' | 'untaggable' | 'no-energy';
+
 export function recordTagAnswer(
   id: string, input: TaggableSong, result: TagResult, stamp: TagStamp,
-): 'tagged' | 'untaggable' {
+): TagAnswerOutcome {
   if (result.moods.length === 0) {
     db.markTrackUntaggable(id, untaggableKey(input, stamp.promptHash, stamp.model));
     return 'untaggable';
   }
+  if (result.energy == null) return 'no-energy';
   db.upsertTrackTags(id, {
     moods: result.moods,
     energy: result.energy,

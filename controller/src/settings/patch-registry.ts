@@ -30,6 +30,7 @@
 import { ZodError, type ZodType } from 'zod';
 import {
   archivePatchSchema,
+  alexaPatchSchema,
   audioPatchSchema,
   backupsPatchSchema,
   taggerPatchSchema,
@@ -170,6 +171,7 @@ export const SETTINGS_PATCH_KEYS = [
   'beds',
   'silenceTrim',
   'ui',
+  'alexa',
   'privacy',
   'requests',
   'webhooks',
@@ -264,6 +266,7 @@ export const SETTINGS_PATCH_SCHEMAS: Readonly<Partial<Record<SettingsPatchKey, S
   weatherMoods: weatherMoodsSchema,
   festivals: festivalsSchema,
   timezone: timezoneSchema,
+  alexa: alexaPatchSchema,
   privacy: privacyPatchSchema,
   requests: requestsPatchSchema,
   tts: ttsPatchSchema,

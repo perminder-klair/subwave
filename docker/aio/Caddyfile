@@ -1,7 +1,11 @@
 # Caddy edge for the all-in-one image (docker/Dockerfile.aio). Same route
 # table as the split-stack docker/Caddyfile, but every backend is loopback in
 # this same container. No Cloudflare trusted_proxies block — the AIO is aimed
-# at LAN / behind whatever proxy the operator already runs.
+# at LAN / behind whatever proxy the operator already runs. Unlike
+# docker/Caddyfile, no tunnel listener (`subwave tunnel` doesn't run the AIO)
+# and no CF-Connecting-IP drop: with no trusted proxies it would drop the header
+# for every peer, and an AIO behind a tunnel of the operator's own keys its
+# per-IP limits on it through TRUST_CF_CONNECTING_IP.
 {
 	auto_https off
 }

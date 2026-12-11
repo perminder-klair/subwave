@@ -17,11 +17,13 @@ import McpTab from './McpTab';
 import IntegrationsTab from './IntegrationsTab';
 import WebhooksPanel from '../WebhooksPanel';
 import AccessTab from './AccessTab';
+import AlexaTab from './AlexaTab';
+import AlexaIcon from './AlexaIcon';
 import { useConnectCatalogQuery } from './queries';
 
-type TabId = 'endpoints' | 'mcp' | 'integrations' | 'webhooks' | 'access';
+type TabId = 'endpoints' | 'mcp' | 'integrations' | 'webhooks' | 'access' | 'alexa';
 
-const TAB_IDS = ['integrations', 'endpoints', 'mcp', 'webhooks', 'access'] as const;
+const TAB_IDS = ['integrations', 'endpoints', 'mcp', 'webhooks', 'access', 'alexa'] as const;
 
 // Stream URLs leads, and is the default. Three "where is the stream URL?"
 // reports arrived while this panel already answered it — on the third tab,
@@ -35,6 +37,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'mcp', label: 'MCP', icon: Boxes },
   { id: 'webhooks', label: 'Webhooks', icon: Webhook },
   { id: 'access', label: 'Access', icon: KeyRound },
+  { id: 'alexa', label: 'Alexa', icon: AlexaIcon },
 ];
 
 export default function ConnectPanel() {
@@ -128,6 +131,7 @@ export default function ConnectPanel() {
       {tab === 'integrations' && <IntegrationsTab catalog={catalog} />}
       {tab === 'webhooks' && <WebhooksPanel />}
       {tab === 'access' && <AccessTab />}
+      {tab === 'alexa' && <AlexaTab adminFetch={adminFetch} />}
     </div>
   );
 }

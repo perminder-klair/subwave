@@ -655,7 +655,74 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // it, so it never takes a number from upstream's migration sequence. Runs
   // last because the seed reads track_audio_vectors.
   ensureFacetStatus(d);
+  // Whole-track beat grids: outside the user_version chain like the facet
+  // status above, so the table never takes a number from upstream's migration
+  // sequence. Never throws, and an open with nothing to do writes nothing.
+  ensureWholeTrackBeatGrids(d);
   return effectiveDim;
+}
+
+const WHOLE_BEAT_GRID_COLUMNS: Array<[string, string]> = [
+  ['grid_blob', 'BLOB'], ['encoding_version', 'INTEGER'], ['status', 'TEXT'],
+  ['source_bytes', 'INTEGER'], ['model', 'TEXT'], ['model_sha256', 'TEXT'], ['measured_at', 'TEXT'],
+];
+
+// What an open owes the whole-track grid table, read without a write lock: the
+// table, its added columns, its status index, legacy JSON rows whose indexed
+// columns are unset (encoding_version stamps a row as done), and orphan rows. foreign_keys is off in library.db, so
+// ON DELETE CASCADE never fires, and older prune and adoption paths left grid
+// rows behind; the orphan check is an anti-join on tracks' primary key.
+function wholeBeatGridWork(d: Database.Database): boolean {
+  const table = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_beat_grids'`).get();
+  if (!table) return true;
+  const have = new Set((d.pragma('table_info(whole_track_beat_grids)') as Array<{ name: string }>).map(c => c.name));
+  if (WHOLE_BEAT_GRID_COLUMNS.some(([name]) => !have.has(name))) return true;
+  const index = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_whole_track_beat_grids_status'`).get();
+  if (!index) return true;
+  const legacy = d.prepare(`SELECT 1 FROM whole_track_beat_grids
+    WHERE encoding_version IS NULL AND grid_blob IS NULL AND json_valid(grid_json) LIMIT 1`).get();
+  if (legacy) return true;
+  return !!d.prepare(`SELECT 1 FROM whole_track_beat_grids g
+    WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = g.track_id) LIMIT 1`).get();
+}
+
+function ensureWholeTrackBeatGrids(d: Database.Database): void {
+  try {
+    if (!wholeBeatGridWork(d)) return;
+    d.transaction(() => {
+      // Recheck under the lock: another opener may have done it meanwhile.
+      if (!wholeBeatGridWork(d)) return;
+      d.exec(`CREATE TABLE IF NOT EXISTS whole_track_beat_grids (
+        track_id TEXT NOT NULL PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL,
+        grid_json TEXT NOT NULL,
+        grid_blob BLOB,
+        encoding_version INTEGER,
+        status TEXT,
+        source_bytes INTEGER,
+        model TEXT,
+        model_sha256 TEXT,
+        measured_at TEXT
+      )`);
+      const have = new Set((d.pragma('table_info(whole_track_beat_grids)') as Array<{ name: string }>).map(c => c.name));
+      for (const [name, type] of WHOLE_BEAT_GRID_COLUMNS) {
+        if (!have.has(name)) runDdl(d, `ALTER TABLE whole_track_beat_grids ADD COLUMN ${name} ${type}`);
+      }
+      d.exec(`UPDATE whole_track_beat_grids SET
+        status = json_extract(grid_json, '$.status'),
+        source_bytes = json_extract(grid_json, '$.source.bytes'),
+        model = json_extract(grid_json, '$.model'),
+        model_sha256 = json_extract(grid_json, '$.modelSha256'),
+        encoding_version = 0
+        WHERE encoding_version IS NULL AND grid_blob IS NULL AND json_valid(grid_json)`);
+      d.exec('CREATE INDEX IF NOT EXISTS idx_whole_track_beat_grids_status ON whole_track_beat_grids(status, source_bytes)');
+      const removed = d.prepare(`DELETE FROM whole_track_beat_grids
+        WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = whole_track_beat_grids.track_id)`).run().changes;
+      if (removed) console.log(`[library-db] removed ${removed} orphan whole-track beat grid row(s)`);
+    }).immediate();
+  } catch (err) {
+    console.warn(`[library-db] whole-track beat grids not ensured (${(err as Error).message}); the next open tries again`);
+  }
 }
 
 // Drop the album-tag original years that only echo the release year (#1418).
@@ -818,6 +885,9 @@ function vecCount(d: Database.Database): number {
 //     walked since, or a server that reported no album artist id; either way
 //     episode-source cannot judge the row's credit and keeps the pre-column
 //     rule. Its index is a read accelerator (stats.ts STATS_INDEXES).
+//   - `grid_provenance_json`: where a Beat This grid came from (model,
+//     window, source fingerprint, timing evidence), written beside beats_json
+//     and bars_json. NULL until a learned grid is measured.
 //   - `stems_tail_misses`: stem passes in a row whose proven tail did not land
 //     (#2238, music/stem-stamp-policy.ts). Such a pass leaves stems_at unset so
 //     the backfill tries again, up to a bound. NULL = none; reset with stems_at.
@@ -857,6 +927,7 @@ function ensureNamedColumns(d: Database.Database): void {
     // answer for it yet (a failure, a pass that ended early, --limit): later
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
+    ['grid_provenance_json', 'TEXT'],
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

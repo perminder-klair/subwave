@@ -100,6 +100,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       password: v.privacy?.password ?? '',
       publishPersonaSouls: v.privacy?.publishPersonaSouls ?? false,
     },
+    alexa: {
+      enabled: v.alexa?.enabled === true,
+      skillId: v.alexa?.skillId ?? '',
+    },
     requests: {
       enabled: v.requests?.enabled !== false,
       maxPending: String(v.requests?.maxPending ?? 6),
@@ -192,6 +196,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatParams: Array.isArray(v.tts?.cloud?.compatParams)
           ? v.tts.cloud.compatParams.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') }))
           : [],
+        compatSendLanguage: v.tts?.cloud?.compatSendLanguage === true,
       },
       remote: { url: v.tts?.remote?.url ?? '' },
       // Per-engine voice level (dB), keyed by engine id — `pocket-tts` (hyphen).

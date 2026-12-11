@@ -145,7 +145,10 @@ test('djAgent keeps earlier legs\' spend when a later leg throws', async (t) => 
 });
 
 test('the done-only recovery carries every discovery step, not just the last', async (t) => {
-  const leg = configure(t, 'ollama', { discoverySteps: 2 });
+  // A cloud model keeps the pinned gate this test scripts against: a local
+  // Ollama model declares a stable tool list instead (#2483,
+  // agent-stable-tool-list.test.ts).
+  const leg = configure(t, 'ollama', { discoverySteps: 2, model: 'usage-primary:cloud' });
   let recoveryPrompt: Options['prompt'] | null = null;
   mockModel(t, leg, (o, n) => {
     if (toolNames(o) === 'sample') return call('sample', {}, `sample-${n}`);

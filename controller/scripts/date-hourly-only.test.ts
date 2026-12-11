@@ -20,8 +20,9 @@ const session = await import('../src/broadcast/session.js');
 const { linkPrompt, stationIdPrompt, signoffPrompt, handoffGreetingPrompt } = await import('../src/llm/internal/prompts/scripts.js');
 const { generateHourlyTime, generateIntro, generateAdLib, generateSaySuggestions } = await import('../src/llm/dj.js');
 const { buildSituation } = await import('../src/skills/_agent.js');
-const { buildSegmentTools, withSkillDate } = await import('../src/llm/internal/tools/segment-tools.js');
-const { dateDetailFor, skillDateDetail, skillWantsFullDate } = await import('../src/broadcast/date-policy.js');
+const { buildSegmentTools, fetchSegmentData, withSkillDate } = await import('../src/llm/internal/tools/segment-tools.js');
+const { englishDateLine } = await import('../src/llm/internal/prompts/context.js');
+const { dateDetailFor, daysAgoText, fullDateText, releaseYearAgo, skillDateDetail, skillWantsFullDate, withPublishedAgo } = await import('../src/broadcast/date-policy.js');
 const { findDatePhrases, stripDateSentences } = await import('../src/broadcast/date-phrases.js');
 const { HOURLY_CHECK_STRIPPED, promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
 const { queue } = await import('../src/broadcast/queue.js');
@@ -34,8 +35,9 @@ const moment = () => ({
   time: { period: 'afternoon', vibe: 'steady' },
 });
 const persona = (language: string) => ({ id: `p_${language || 'en'}`, name: 'Niko', language });
-// The day of the month or the month.
-const FULL_DATE = /\b30\b|November/;
+// The day of the month, the month or the year: a weekday-only writer is never
+// handed the year either (#2503).
+const FULL_DATE = /\b30\b|November|\b2026\b/;
 
 const prompts: string[] = [];
 const realFetch = globalThis.fetch;
@@ -75,7 +77,7 @@ test('the policy: the hourly check and operator prompts get the full date, every
   }
 });
 
-test('a link prompt names the weekday, never the day or month', () => {
+test('a link prompt names the weekday, never the day, month or year', () => {
   const english = linkPrompt({ context: moment(), persona: persona('English'), clockIsAirTime: true });
   assert.match(english, /^- Day: Monday\.$/m);
   assert.doesNotMatch(english, FULL_DATE);
@@ -106,9 +108,29 @@ test('a song intro and an ad-lib get the weekday alone', async () => {
   assert.doesNotMatch(adlib, FULL_DATE);
 });
 
-test('the hourly time check prompt still carries the full date, byte for byte', async () => {
+test('the hourly time check prompt carries the full date, the station year included (#2503)', async () => {
   const hourly = await promptOf(() => generateHourlyTime({ context: moment(), persona: persona('English') }));
-  assert.match(hourly, /^Day: Monday, 30 November \(autumn\)$/m);
+  assert.match(hourly, /^Day: Monday, 30 November 2026 \(autumn\)$/m);
+});
+
+test('the prompt line and a skill\'s today are one full-date string', () => {
+  assert.equal(fullDateText(moment().date), 'Monday, 30 November 2026');
+  assert.equal(englishDateLine(moment().date, 'full'), `Day: ${fullDateText(moment().date)} (autumn)`);
+  assert.equal(withSkillDate({ kind: 'curiosity', config: {} }, moment(), { items: [] }).today, fullDateText(moment().date));
+  // Missing the day or month: no full date, and the line falls back to the weekday.
+  const { dayOfMonth: _d, ...noDay } = moment().date;
+  assert.equal(fullDateText(noDay), null);
+  assert.equal(englishDateLine(noDay, 'full'), 'Day: Monday (autumn)');
+  assert.equal('today' in withSkillDate({ kind: 'curiosity', config: {} }, { date: noDay }, { items: [] }), false);
+});
+
+test('the full date line takes the year from the station-zone day, and a context without one keeps day and month', () => {
+  // 31 December at the station while the host clock is already in the new year.
+  const eve = { ...moment().date, iso: '2026-12-31', dayLabel: 'Thursday', dayOfMonth: 31, monthLabel: 'December', season: 'winter' };
+  assert.equal(englishDateLine(eve, 'full'), 'Day: Thursday, 31 December 2026 (winter)');
+  const { iso: _none, ...noIso } = moment().date;
+  assert.equal(englishDateLine(noIso, 'full'), 'Day: Monday, 30 November (autumn)');
+  assert.equal(englishDateLine(moment().date, 'weekday'), 'Day: Monday (autumn)');
 });
 
 test('the operator\'s say suggestions, never spoken, keep the full date', async () => {
@@ -117,7 +139,7 @@ test('the operator\'s say suggestions, never spoken, keep the full date', async 
   prompts.length = 0;
   await generateSaySuggestions(moment()).catch(() => []);
   const say = prompts[0];
-  assert.match(say, /Day: Monday, 30 November \(autumn\)/);
+  assert.match(say, /Day: Monday, 30 November 2026 \(autumn\)/);
 });
 
 test('a skill whose subject is the date keeps it; any other skill and the director get the weekday', () => {
@@ -133,7 +155,7 @@ test('a skill whose subject is the date keeps it; any other skill and the direct
 
   const fields = ['date', 'time'];
   const exempt = buildSituation(moment(), { contextFields: fields, date: skillDateDetail(curiosity) });
-  assert.match(exempt, /Day: Monday, 30 November \(autumn\)/);
+  assert.match(exempt, /Day: Monday, 30 November 2026 \(autumn\)/);
   const plain = buildSituation(moment(), { contextFields: fields, date: skillDateDetail(news) });
   assert.match(plain, /Day: Monday \(autumn\)/);
   assert.doesNotMatch(plain, FULL_DATE);
@@ -144,8 +166,9 @@ test('a skill whose subject is the date keeps it; any other skill and the direct
 test('a date-subject skill\'s tool data carries the date for the director; other skills\' data is untouched', () => {
   const items = { available: true, items: [{ year: 1950, text: 'An invented event.' }] };
   const dated = withSkillDate({ kind: 'curiosity', config: {} }, moment(), items);
-  assert.equal(dated.today, 'Monday, 30 November');
-  assert.deepEqual({ ...dated, today: undefined }, { ...items, today: undefined });
+  assert.equal(dated.today, 'Monday, 30 November 2026');
+  assert.deepEqual(dated.items, [{ year: 1950, text: 'An invented event.', yearsAgo: 76 }]);
+  assert.deepEqual(items.items, [{ year: 1950, text: 'An invented event.' }], 'the tool\'s own result is not mutated');
   assert.equal(withSkillDate({ kind: 'news', config: {} }, moment(), items), items);
   const failed = { error: 'timeout' };
   assert.equal(withSkillDate({ kind: 'curiosity', config: {} }, moment(), failed), failed);
@@ -157,8 +180,110 @@ test('the director\'s tool call hands a date-subject skill\'s result the date', 
   const tools = buildSegmentTools(moment(), {}, [cap('curiosity'), cap('news')], { onResult: (kind, data) => { seen[kind] = data; } });
   await tools.curiosity_tool.execute({}, {} as never);
   await tools.news_tool.execute({}, {} as never);
-  assert.equal(seen.curiosity.today, 'Monday, 30 November');
+  assert.equal(seen.curiosity.today, 'Monday, 30 November 2026');
+  assert.equal(seen.curiosity.items[0].yearsAgo, 76);
   assert.equal('today' in seen.news, false);
+});
+
+test('a recent "on this day" item is placed in the past, never the future (#2503)', () => {
+  const winter = { ...moment(), date: { ...moment().date, iso: '2026-12-07', dayLabel: 'Monday', dayOfMonth: 7, monthLabel: 'December', season: 'winter' } };
+  const data = { available: true, items: [{ year: 2025, text: 'A championship is won.' }, { year: 2027, text: 'A typo.' }, { year: 'n/a', text: 'No year.' }] };
+  const dated = withSkillDate({ kind: 'curiosity', config: {} }, winter, data);
+  assert.equal(dated.today, 'Monday, 7 December 2026');
+  assert.equal(dated.items[0].yearsAgo, 1);
+  // A year after the station's, or no year at all, gets no count.
+  assert.equal('yearsAgo' in dated.items[1], false);
+  assert.equal('yearsAgo' in dated.items[2], false);
+});
+
+test('album-anniversary keeps its own years and gets no second count; a tool\'s own today and count are kept', () => {
+  // A seeded copy counting from the host clock (UTC already in 2027, the
+  // station still on 31 December 2026): its `years` is the count, and a
+  // `yearsAgo` from the station year beside it would disagree.
+  const eve = { ...moment(), date: { ...moment().date, iso: '2026-12-31', dayLabel: 'Thursday', dayOfMonth: 31, monthLabel: 'December', season: 'winter' } };
+  const anniversary = withSkillDate({ kind: 'album-anniversary', config: {} }, eve, { available: true, album: 'A', artist: 'B', years: 25, releasedYear: 2002 });
+  assert.equal('yearsAgo' in anniversary, false);
+  assert.equal(anniversary.years, 25);
+  assert.equal(anniversary.today, 'Thursday, 31 December 2026');
+  // A result with a release year and no count of its own gets one.
+  const bare = withSkillDate({ kind: 'album-anniversary', config: {} }, moment(), { available: true, releasedYear: 2001 });
+  assert.equal(bare.yearsAgo, 25);
+  const own = withSkillDate({ kind: 'curiosity', config: {} }, moment(), { today: '2026-11-30', items: [{ year: 2000, yearsAgo: 26 }] });
+  assert.equal(own.today, '2026-11-30');
+  assert.equal(own.items[0].yearsAgo, 26);
+  // Another skill whose data has years is not counted.
+  const news = { available: true, items: [{ year: 2000 }] };
+  assert.equal(withSkillDate({ kind: 'news', config: {} }, moment(), news), news);
+  // An operator's fullDate skill gets the dated `today` but no per-kind count.
+  const custom = withSkillDate({ kind: 'holidays', config: { fullDate: 'true' } }, moment(), { items: [{ year: 2000 }] });
+  assert.equal(custom.today, 'Monday, 30 November 2026');
+  assert.equal('yearsAgo' in custom.items[0], false);
+});
+
+test('the direct (pool) path hands a date-subject skill\'s result the date too (#2503)', async () => {
+  const cap = (kind: string) => ({ kind, toolName: `${kind}_tool`, toolDesc: kind, config: {}, toolFn: async () => ({ available: true, items: [{ year: 2025 }] }) });
+  const curiosity = await fetchSegmentData(cap('curiosity'), moment(), {});
+  assert.equal(curiosity.today, 'Monday, 30 November 2026');
+  assert.equal(curiosity.items[0].yearsAgo, 1);
+  const news = await fetchSegmentData(cap('news'), moment(), {});
+  assert.equal('today' in news, false);
+  const failing = { kind: 'curiosity', config: {}, toolFn: async () => { throw new Error('boom'); } };
+  assert.deepEqual(await fetchSegmentData(failing, moment(), {}), { error: 'boom' });
+});
+
+test('a feed item keeps its published day and gains how long ago it was, from the station day (#2513)', () => {
+  const headlines = {
+    headlines: [
+      { title: 'Today', published: '2026-11-30' },
+      { title: 'Yesterday', published: '2026-11-29' },
+      { title: 'Across a month', published: '2026-10-31' },
+      { title: 'Across a year', published: '2025-11-30' },
+      { title: 'Ahead of our clock', published: '2026-12-01' },
+      { title: 'A moment, not a day', published: '2026-11-29T10:00:00Z' },
+      { title: 'Undated' },
+      { title: 'Its own', published: '2026-11-01', publishedAgo: 'a while back' },
+    ],
+  };
+  const dated = withSkillDate({ kind: 'news', config: {} }, moment(), headlines);
+  assert.deepEqual(dated.headlines.map((h: { publishedAgo?: string }) => h.publishedAgo ?? null), [
+    'today', '1 day ago', '30 days ago', '365 days ago', null, null, null, 'a while back',
+  ]);
+  assert.equal(dated.headlines[1].published, '2026-11-29', 'the absolute day stays beside it');
+  assert.equal('today' in dated, false, 'a weekday-only skill is still handed no year');
+  assert.equal('publishedAgo' in headlines.headlines[0], false, 'the tool\'s own result is not mutated');
+  // No station day, no count; and data without headlines is returned as it came.
+  assert.equal(withPublishedAgo(headlines, undefined), headlines);
+  const plain = { available: true, items: [{ published: '2026-11-29' }] };
+  assert.equal(withSkillDate({ kind: 'news', config: {} }, moment(), plain), plain);
+  assert.equal(daysAgoText('2026-03-01', '2026-03-02'), '1 day ago', 'across a month end');
+  assert.equal(daysAgoText('2024-02-28', '2024-03-01'), '2 days ago', 'across a leap day');
+});
+
+test('both tool paths hand a feed skill its relative days, and the director never the year (#2513)', async () => {
+  const cap = { kind: 'news', toolName: 'news_tool', toolDesc: 'news', config: {}, toolFn: async () => ({ headlines: [{ title: 'A', detail: null, published: '2026-11-29' }] }) };
+  const seen: Record<string, { headlines: Array<{ publishedAgo?: string }> }> = {};
+  const tools = buildSegmentTools(moment(), {}, [cap], { onResult: (kind, data) => { seen[kind] = data; } });
+  await tools.news_tool.execute({}, {} as never);
+  assert.equal(seen.news.headlines[0].publishedAgo, '1 day ago');
+  assert.equal('today' in seen.news, false);
+  const direct = await fetchSegmentData(cap, moment(), {});
+  assert.equal(direct.headlines[0].publishedAgo, '1 day ago');
+});
+
+test('a release year counts from the station year (#2513)', () => {
+  assert.equal(releaseYearAgo(2026, 2026), 'this year');
+  assert.equal(releaseYearAgo(2025, 2026), 'last year');
+  assert.equal(releaseYearAgo('1964', 2026), '62 years ago');
+  assert.equal(releaseYearAgo(2027, 2026), null, 'after the station year');
+  assert.equal(releaseYearAgo(2025, null), null, 'no station year');
+});
+
+test('the album-anniversary tool counts from the station year, not the host clock', async () => {
+  const { default: checkAlbumAnniversary } = await import('../src/skills/builtins/album-anniversary/tool.mjs');
+  const services = { nowPlaying: () => ({ album: 'A', artist: 'B', year: 2001 }) };
+  const at = (iso: string) => ({ date: { iso } });
+  assert.equal((await checkAlbumAnniversary(at('2026-12-31'), {}, services)).years, 25);
+  assert.equal((await checkAlbumAnniversary(at('2027-01-01'), {}, services)).available, false);
 });
 
 test('stated dates are found in every supported shape and language, and nothing else is', () => {

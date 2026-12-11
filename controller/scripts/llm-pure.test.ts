@@ -9,7 +9,7 @@ import { generateText, APICallError, ToolChoiceViolationError } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
 import { stripThinking, truncationError, extractJson, usageOf, perfOf, warningsOf, budgetMode, isGenerationControlError, isProviderRequestTimeout, isUnreachable, isTransient, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isConnectionRefused, errReason, nearestId, isElevenLabsV3, isFishS21Model, cloudExpressionCueFamily, elevenLabsTtsModelIds, snapV3Stability, modelTolerant, schemaHint, clipText, soulBrief, SOUL_BRIEF_MAX, renderTerminalPrompt, messageText } from '../src/llm/internal/core/pure.js';
 import { withDeadline, withTransientRetry, retryAfterMs } from '../src/llm/internal/core/retry.js';
-import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
+import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, isOllamaCloudLeg, declaresStableToolList, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
 import { agentPlan } from '../src/llm/internal/strategy/plan.js';
 import { objectViaToolCall, emitInstructions, EMIT_ANSWER_INSTRUCTION } from '../src/llm/internal/strategy/object-via-tool.js';
 import { NATIVE_JSON_INSTRUCTION } from '../src/llm/internal/strategy/object.js';
@@ -663,6 +663,26 @@ async function main() {
     assert.equal(appliedNumCtx({ provider: 'openai', model: 'gpt-4.1-mini', numCtx: 8192 }), null);
     assert.equal(appliedNumCtx({ provider: 'locca', model: 'qwen3', numCtx: 8192 }), null);
   });
+  await test('one Ollama cloud test for num_ctx and the stable tool list (#2513)', () => {
+    const cases: Array<[string, string, boolean, string]> = [
+      ['glm-4.6:cloud', '', true, ':cloud tag'],
+      ['gpt-oss:120b-cloud', '', true, '-cloud tag'],
+      ['GPT-OSS:120B-CLOUD', '', true, 'any case'],
+      ['gpt-oss:120b', 'https://ollama.com', true, 'ollama.com as the server'],
+      ['gpt-oss:120b', 'https://api.ollama.com/', true, 'an ollama.com subdomain'],
+      ['qwen3:8b', 'http://ollama:11434', false, 'a local model'],
+      ['qwen3:8b', '', false, 'a blank server is the env default, read as local'],
+      ['cloudy-model:7b', 'not a url', false, 'cloud not at the end, and an unparseable server'],
+      ['qwen3:8b', 'https://ollama.com.example.net', false, 'a host that only starts with ollama.com'],
+    ];
+    for (const [model, ollamaUrl, cloud, why] of cases) {
+      assert.equal(isOllamaCloudLeg(model, ollamaUrl), cloud, why);
+      const leg = { provider: 'ollama', model, ollamaUrl, numCtx: 8192 };
+      // The two readers agree: a cloud leg gets no num_ctx and keeps the pinned gate.
+      assert.equal(appliedNumCtx(leg), cloud ? null : 8192, `num_ctx: ${why}`);
+      assert.equal(declaresStableToolList(leg), !cloud, `stable tool list: ${why}`);
+    }
+  });
   await test('appliedRepeatPenalty: body-injection providers only, and only when > 1.0', () => {
     // openai-compatible + locca inject via the request body (the openai
     // provider can't carry repeat_penalty in providerOptions).
@@ -1278,6 +1298,36 @@ async function main() {
     assert.deepEqual(deliveryHint({ language: 'English' }, 'elevenlabs', 'eleven_v3'), { language: 'en' });
     assert.deepEqual(deliveryHint({ language: 'English', alsoSpeaks: ['Japanese'] }, 'elevenlabs', 'eleven_v3'), {});
     assert.match(deliveryHint({ alsoSpeaks: ['Japanese'] }, 'openai', 'gpt-4o-mini-tts').instructions || '', /mixes English, Japanese/);
+  });
+
+  await test('deliveryHint: openai-compatible sends nothing unless compatSendLanguage is on', () => {
+    // Off (absent or false): exactly the pre-switch {} for every input.
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox'), {});
+    assert.deepEqual(deliveryHint({ language: 'French', soul: 'warm' }, 'openai-compatible', 'chatterbox', { compatSendLanguage: false }), {});
+    const on = { compatSendLanguage: true };
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'Greek' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: ' brazilian portuguese ' }, 'openai-compatible', 'chatterbox', on), { language: 'pt' });
+    // An already-ISO value passes, but only a code the map knows.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'EL' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: 'xx' }, 'openai-compatible', 'chatterbox', on), {});
+    // Unknown or absent language → server default; the soul never rides here.
+    assert.deepEqual(deliveryHint({ language: 'Klingon' }, 'openai-compatible', 'chatterbox', on), {});
+    assert.deepEqual(deliveryHint({ soul: 'warm' }, 'openai-compatible', 'chatterbox', on), {});
+    // A mixed-language line is never pinned to one language.
+    assert.deepEqual(deliveryHint({ language: 'French', alsoSpeaks: ['English'] }, 'openai-compatible', 'chatterbox', on), {});
+  });
+
+  await test('deliveryHint: compatSendLanguage never changes another provider', () => {
+    const on = { compatSendLanguage: true };
+    for (const [provider, model] of [['openai', 'gpt-4o-mini-tts'], ['openai', 'tts-1'], ['elevenlabs', 'eleven_v3'], ['fish-audio', 's1']]) {
+      for (const input of [{ language: 'French' }, { language: 'fr' }, { language: 'Greek', soul: 'warm' }, { language: 'French', alsoSpeaks: ['English'] }]) {
+        assert.deepEqual(deliveryHint(input, provider, model, on), deliveryHint(input, provider, model), `${provider} ${JSON.stringify(input)}`);
+      }
+    }
+    // ElevenLabs keeps its name-only lookup: an ISO-shaped language still sends nothing.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'elevenlabs', 'eleven_v3', on), {});
   });
 
   // At most one of body/atempo is non-null: send `speed` upstream or stretch locally.

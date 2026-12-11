@@ -367,7 +367,19 @@ export interface RequestedRecording {
   isExact(song: RequestSong): boolean;
   // The exact hits on one page of that search.
   exactIn(songs: RequestSong[]): RequestSong[];
+  // Do the words ask for this exact hit to be played, plainly enough that the
+  // request agent stops searching on it? Stricter than isExact.
+  asksToPlay(song: RequestSong): boolean;
 }
+
+// The framing that asks for music outright: "play X", "could you put on X".
+const PLAY_LEAD = /^\s*(?:(?:please\s+)?(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:play|put on|queue|request)\b/i;
+
+// Words that turn a named song away or point past it: "Disturbia by Rihanna? no
+// thanks, something else", "… Actually, play something calmer". English only,
+// read with the track's names masked out, so "No Diggity" is still an ask.
+const TURNS_AWAY = new Set(['no', 'not', 'nah', 'nope', 'dont', 'never', 'instead', 'rather', 'else', 'other', 'except',
+  'skip', 'without', 'but', 'or', 'stop', 'enough', 'hate', 'overplayed', 'besides', 'actually', 'something', 'anything', 'maybe']);
 
 // A lone generic word is no title: "play something" does not ask for the
 // Beatles' "Something", nor "more please" for Usher's "More".
@@ -430,9 +442,27 @@ export function requestedRecording(text: string | null | undefined): RequestedRe
       || (!framingOnly(name) && namedInRequest(said, name, credits));
     return named && !asksBeyond(said, name, credits);
   };
+  // An exact hit is evidence; ending the search on it is a decision, so it asks
+  // for more (#2528). A title alone is no ask for music: "hello", "thank you" and
+  // "who is this?" are titles too, and the model must stay free to answer them
+  // as chat. So the words name one of the track's credits, or open with a play
+  // verb. And nothing past the names turns it away or moves on: a word that
+  // declines it ("Disturbia by Rihanna? no thanks, something else") leaves the
+  // choice to the model, with the pin still in view. A second sentence alone
+  // does not ("PLAY DISTURBIA BY RIHANNA. I want it loud").
+  const asksToPlay = (song: RequestSong) => {
+    if (!isExact(song)) return false;
+    const name = String(song.title ?? '');
+    const credits = creditKeys(song).filter(Boolean);
+    const untitled = maskNames(said, [name], ' ', false);
+    if (!PLAY_LEAD.test(said) && !credits.some(credit => inRequest(untitled, credit))) return false;
+    const rest = maskNames(said, [name, ...credits], ' ', false);
+    return !requestName(rest).split(' ').some(word => TURNS_AWAY.has(word));
+  };
   return {
     query: reversible ? `${artist} ${title}` : title,
     isExact,
+    asksToPlay,
     // A bare name that is also an act on the page names the act: "play Queen"
     // is not a request for Perfume Genius's "Queen".
     exactIn: songs => (!artist && songs.some(song => requestArtistMatches(title, song)) ? [] : songs.filter(isExact)),

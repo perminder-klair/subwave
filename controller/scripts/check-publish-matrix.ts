@@ -1,7 +1,8 @@
 // Whole-matrix check for .github/workflows/publish-images.yml (#2265).
 //
-// An image built by more than one matrix entry (today subwave-aio-cuda and
-// subwave-analyzer-cuda, one entry per torch wheel) carries rules that no
+// An image built by more than one matrix entry (today subwave-aio-cuda,
+// subwave-analyzer-cuda and subwave-tts-heavy-cuda, one entry per torch wheel)
+// carries rules that no
 // single job can check, because each job sees only its own entry:
 //   1. Exactly one entry is primary. The primary alone takes :latest, the plain
 //      version tags and the plain sha- tag, so two primaries race for :latest
@@ -17,6 +18,9 @@
 //      architecture tag on the same cuda_family in both. An operator's card
 //      names one tag for the AIO and the split stack alike, so a tag moved in
 //      one image only would send the same card to different wheels.
+//      subwave-tts-heavy-cuda is outside the lockstep on purpose (#2527): its
+//      torch is Chatterbox's own upstream pin, not the analyzer's, so a wheel
+//      can move for one without the other. Rules 1 and 2 still hold for it.
 // The workflow's tagplan step checks only what one entry can show (a
 // cuda_family build says primary: true or false; arch_tags needs a
 // cuda_family). This checks the rest, from the controller leg of lint.yml:
@@ -54,7 +58,10 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** The images that keep the same tags on the same builds (rule 3). */
+/**
+ * The images that keep the same tags on the same builds (rule 3). Not
+ * subwave-tts-heavy-cuda: Chatterbox's torch follows its own pin (#2527).
+ */
 export const LOCKSTEP_IMAGES = ['subwave-aio-cuda', 'subwave-analyzer-cuda'] as const;
 
 /**

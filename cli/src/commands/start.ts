@@ -11,7 +11,7 @@ import {
   type ComposeFile,
 } from '../compose.ts';
 import { composeUp, dockerSocketPermissionDenied } from '../docker.ts';
-import { resumeTunnel } from '../tunnel.ts';
+import { reportTunnelRepair } from './tunnel.ts';
 import { waitForHealth, checkNeedsSetup } from '../api.ts';
 import { loadConfig, saveConfig } from '../config.ts';
 import { getRootEnv, readEnvValue } from '../util.ts';
@@ -83,11 +83,9 @@ export async function runStartCommand(opts: StartOpts = {}): Promise<void> {
   if (healthy) ok('stack ready');
   else warn('stack started but /health is not yet returning on-air');
 
-  // A named tunnel `subwave stop` paused.
-  if (target.env === 'prod') {
-    const tunnelUrl = resumeTunnel();
-    if (tunnelUrl !== null) ok(`tunnel back up${tunnelUrl ? ` — ${pc.bold(tunnelUrl)}` : ''}`);
-  }
+  // A named tunnel `subwave stop` paused, back on the tunnel network (or a
+  // #2462 one into the new Caddy's namespace).
+  if (target.env === 'prod') reportTunnelRepair({ resume: true });
 
   // In dev the web UI is a host-side `npm run dev`, not a compose service —
   // start it here so the operator doesn't need a second command.

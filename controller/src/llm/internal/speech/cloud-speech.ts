@@ -177,9 +177,11 @@ export function speedDirective(
   return { body: speed, atempo: null };
 }
 
-// Language-name → ISO 639-1 for the ElevenLabs `language` param. Best-effort:
-// an unknown name falls through to no code, and the script text still carries
-// the language. OpenAI takes a free-text instruction instead and needs no map.
+// Language-name → ISO 639-1 for the ElevenLabs `language` param, and for an
+// openai-compatible server's when `tts.cloud.compatSendLanguage` is on. One map
+// for both. Best-effort: an unknown name falls through to no code, and the
+// script text still carries the language. OpenAI takes a free-text instruction
+// instead and needs no map.
 const LANG_ISO: Record<string, string> = {
   english: 'en', french: 'fr', spanish: 'es', german: 'de', italian: 'it',
   portuguese: 'pt', dutch: 'nl', polish: 'pl', russian: 'ru', turkish: 'tr',
@@ -200,19 +202,35 @@ function isoCodeFor(name: string): string | null {
   return LANG_ISO[last] || null;
 }
 
+const ISO_CODES = new Set(Object.values(LANG_ISO));
+
+// The compat path also takes a persona language already written as a code
+// ("fr"), but only one the map knows, so a typo still sends nothing. ElevenLabs
+// keeps the name-only lookup: widening it would change requests an upgraded
+// station already sends.
+function isoCodeOrCodeFor(value: string): string | null {
+  const key = value.trim().toLowerCase();
+  if (ISO_CODES.has(key)) return key;
+  return isoCodeFor(key);
+}
+
 // Per-provider delivery hint from the persona's `soul` and language. OpenAI's
 // gpt-4o*-tts honours a free-text `instructions` field (#579), with language
 // layered on as a pronunciation directive (#558). ElevenLabs honours only an ISO
-// `language` code, so the soul can't ride there, and openai-compatible servers
-// vary too much to hint at all. No soul and no language → {}.
+// `language` code, so the soul can't ride there. openai-compatible servers vary
+// too much to hint at by default; with `compatSendLanguage` (the station's
+// `tts.cloud.compatSendLanguage`) they get the same ISO code ElevenLabs does,
+// for multilingual servers such as Chatterbox that otherwise read every
+// language with their default accent. No soul and no language → {}.
 //
 // A multilingual persona (`alsoSpeaks`, resolved by settings.personaLanguages)
-// must not be pinned to one language: an ElevenLabs code is omitted so the
-// model reads each script as written, and OpenAI is told the line is mixed.
+// must not be pinned to one language: an ISO code is omitted so the model reads
+// each script as written, and OpenAI is told the line is mixed.
 export function deliveryHint(
   { language, soul, alsoSpeaks = [] }: { language?: string; soul?: string; alsoSpeaks?: string[] },
   provider: string,
   model: string,
+  { compatSendLanguage = false }: { compatSendLanguage?: boolean } = {},
 ): { instructions?: string; language?: string } {
   const lang = String(language || '').trim();
   // Brief, not the full soul: this rides every spoken line and only steers tone
@@ -233,6 +251,11 @@ export function deliveryHint(
     const iso = isoCodeFor(lang);
     return iso ? { language: iso } : {};
   }
+  if (provider === 'openai-compatible' && compatSendLanguage === true) {
+    if (alsoSpeaks.length) return {};
+    const iso = isoCodeOrCodeFor(lang);
+    return iso ? { language: iso } : {};
+  }
   return {};
 }
 
@@ -249,6 +272,17 @@ function cloudCfg() {
 // doesn't make it costs an un-tuned render, an exception costs the whole segment.
 // Extras merge LAST so an SDK default can be corrected; the fields SUB/WAVE owns
 // are reserved in settings/compat-params.ts.
+//
+// The persona's ISO code (`compatSendLanguage`) rides here too, because the AI
+// SDK's OpenAI speech model drops a `language` argument with only a warning. It
+// goes in first, so an operator's own `language` row overrides it.
+export function compatRequestExtras(
+  language: string | undefined,
+  compatParams: unknown,
+): Record<string, unknown> {
+  return { ...(language ? { language } : {}), ...compatParamsBody(compatParams) };
+}
+
 function compatBodyFetch(extras: Record<string, unknown>): FetchFunction | undefined {
   if (!Object.keys(extras).length) return undefined;
   return async (input, init) => {
@@ -267,7 +301,7 @@ function compatBodyFetch(extras: Record<string, unknown>): FetchFunction | undef
   };
 }
 
-function speechModel(c: any) {
+function speechModel(c: any, compatLanguage?: string) {
   if (c.provider === 'elevenlabs') {
     const provider = createElevenLabs(c.apiKey ? { apiKey: c.apiKey } : {});
     return provider.speech(c.model);
@@ -280,7 +314,7 @@ function speechModel(c: any) {
       apiKey: c.apiKey || 'unused',
       name: 'openai-compatible',
       // Undefined with no extras configured, so the request shape is unchanged.
-      fetch: compatBodyFetch(compatParamsBody(c.compatParams)),
+      fetch: compatBodyFetch(compatRequestExtras(compatLanguage, c.compatParams)),
     });
     return provider.speech(c.model);
   }
@@ -419,14 +453,22 @@ export async function speak(
     }, { signal });
   }
 
+  // Persona character (soul) + language → provider-native delivery hint
+  // (issues #579 / #558). The switch is station-wide, read from the saved cloud
+  // block, never from a persona or preview override.
+  const hint = deliveryHint({ language, soul, alsoSpeaks }, c.provider, c.model, {
+    compatSendLanguage: base.compatSendLanguage === true,
+  });
+  // A compat server's code goes in the request body (compatRequestExtras), since
+  // the SDK's OpenAI speech model would drop it.
+  const { language: compatLanguage, ...compatHint } = isCompat ? hint : {} as typeof hint;
+
   const result = await generateSpeech({
-    model: speechModel(c),
+    model: speechModel(c, compatLanguage),
     text,
     voice: c.voice || undefined,
     ...(rate.body != null ? { speed: rate.body } : {}),
-    // Persona character (soul) + language → provider-native delivery hint
-    // (issues #579 / #558).
-    ...deliveryHint({ language, soul, alsoSpeaks }, c.provider, c.model),
+    ...(isCompat ? compatHint : hint),
     // ElevenLabs gates 44.1 kHz PCM/WAV behind paid tiers — a free/lower-tier
     // key 403s ("Forbidden") on pcm_44100. mp3 is allowed on every tier and
     // OpenAI honours it too, so it's the safe cross-provider request.

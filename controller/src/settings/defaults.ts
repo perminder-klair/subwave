@@ -15,6 +15,7 @@ import {
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
   BEDS_THRESHOLD_SEC_BOUNDS,
+  ALEXA_INTENT_POLICY_DEFAULT_ALLOWED,
   SHORTLIST_PASSES_DEFAULT,
   CROSSFADE_DURATION_BOUNDS,
   DUCK_DEPTH_BOUNDS,
@@ -217,6 +218,21 @@ export const DEFAULTS = {
   // handing over every one at once is opt-in. GET /dj is deliberately unaffected:
   // it has always published the ON-AIR soul, one at a time.
   privacy: { privatePlayer: false, listenerAuth: false, password: '', publishPersonaSouls: false },
+  // Optional direct Alexa Custom Skill integration. Disabled until the operator
+  // supplies the one Skill ID created in the Alexa Developer Console. When
+  // listener auth is on, Alexa receives a short-lived signed URL whose lifetime
+  // is controlled by tokenTtlHours.
+  alexa: {
+    enabled: false,
+    skillId: '',
+    streamMount: '/stream.mp3',
+    tokenTtlHours: 24,
+    intentPolicy: {
+      version: 1,
+      mode: 'allowlist' as const,
+      allowed: [...ALEXA_INTENT_POLICY_DEFAULT_ALLOWED],
+    },
+  },
   // Listener-request gates, all applied live. They bound the rate from several
   // angles at once: queue depth, requests/hour station-wide, per-track repeat
   // cooldown (0 = off), minimum gap between any two, and a single IP's share.
@@ -425,6 +441,13 @@ export const DEFAULTS = {
       // invents. Stored as text and coerced to JSON types at send time. Rules
       // live in settings/compat-params.ts.
       compatParams: [] as { key: string; value: string }[],
+      // openai-compatible only: add the speaking persona's language as an ISO
+      // 639-1 `language` body field (deliveryHint in cloud-speech.ts), for
+      // multilingual servers such as Chatterbox that otherwise read every
+      // language with their own default accent. Off by default, so an untouched
+      // station's requests stay byte-identical; an operator `language` row in
+      // compatParams wins over it.
+      compatSendLanguage: false,
     },
     // Self-hosted TTS endpoint over HTTP (POST /speak → audio body, gated on a
     // /health probe) — the TTS equivalent of the LLM's custom base URL.
@@ -512,7 +535,9 @@ export const DEFAULTS = {
     // truncates the front of a ~8k+ picker prompt — dropping the system
     // instructions and tool defs — so the model never calls `done` (#291). 16384
     // holds a full turn on a 7–9B model / 12GB GPU; reasoning models need more.
-    // 0 → don't send num_ctx. Ignored for `:cloud` models and other providers.
+    // 0 → don't send num_ctx. Ignored for Ollama cloud legs (a `:cloud` or
+    // `-cloud` tag, or ollama.com as the server: capabilities.ts
+    // isOllamaCloudLeg) and for other providers.
     numCtx: 16384,
     // Repetition penalty for local openai-compatible / locca servers. llama.cpp
     // defaults to 1.0 = OFF, which lets the tool-loop picker repeat a token block
@@ -743,6 +768,9 @@ export const DEFAULTS = {
     // vocal-absence intro detector. Needs the demucs stack; expensive, so opt-in.
     // ANALYZE_VOCAL_ACTIVITY=1 also enables it.
     vocalActivity: false,
+    beatGridBackgroundPaused: false,
+    beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
+    wholeTrackBeatGrids: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
     // mix instead of a fresh separation. Needs the demucs stack like

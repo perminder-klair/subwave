@@ -1,22 +1,20 @@
 # Caddy edge router for SUB/WAVE production. Cloudflare terminates TLS in
-# front, so plain HTTP on :80 only; broadcast/controller/web have no host ports
-# and are routed by URL prefix.
+# front, so plain HTTP only: :80 behind the host port, and :8080 for
+# `subwave tunnel`, never published. broadcast/controller/web have no host
+# ports and are routed by URL prefix.
 {
 	auto_https off
-	# Trust Cloudflare's X-Forwarded-* so logs and rate-limits see real IPs.
-	# Hardcoded — refresh by hand from https://www.cloudflare.com/ips-v4 and
-	# /ips-v6. These are the peers that CONNECT TO CADDY, which with proxied
-	# DNS really are Cloudflare edges.
+	# The public listener. Trust Cloudflare's X-Forwarded-* so logs and
+	# rate-limits see real IPs. Hardcoded: refresh by hand from
+	# https://www.cloudflare.com/ips-v4 and /ips-v6. These are the peers that
+	# CONNECT TO CADDY, which with proxied DNS really are Cloudflare edges.
 	#
-	# A Cloudflare TUNNEL is different: cloudflared is a container beside this
-	# one, so the peer is a private Docker address and Caddy discards the
-	# forwarded header — tunnel operators must append `private_ranges`. NOT the
-	# default, because anything reaching Caddy from private address space could
-	# then forge X-Forwarded-For, faking admin → Listeners rows and defeating
-	# every per-IP limit in middleware/ratelimit.ts. Safe when the tunnel is the
-	# only ingress; not when the host port is also reachable from a shared LAN.
-	# See docs/deployment.md.
-	servers {
+	# Nothing private is trusted here, on purpose: anything reaching Caddy from
+	# private address space (the LAN, this host's own localhost, a container)
+	# could then forge X-Forwarded-For, faking admin → Listeners rows and
+	# defeating every per-IP limit in middleware/ratelimit.ts. A Cloudflare
+	# TUNNEL comes in on the listener below instead. See docs/deployment.md.
+	servers :80 {
 		trusted_proxies static \
  173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
  141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
@@ -25,9 +23,32 @@
  2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 \
  2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
 	}
+	# The tunnel listener (#2462, #2513). `subwave tunnel` runs cloudflared on
+	# the compose file's tunnel network, which holds only Caddy and it, pointed
+	# at http://caddy:8080. Its port is never published, so the LAN and
+	# host-port traffic never reach it; that lands on :80, which trusts no
+	# private range. The peers trusted here are the tunnel network's container
+	# range (SUBWAVE_TUNNEL_PEERS, set by docker-compose.yml): not the
+	# subnet's gateway, which is how this host reaches a container, and not the
+	# compose network, whose containers reach :8080 too but are only their own
+	# client. Loopback is trusted as well, for a tunnel still in Caddy's network
+	# namespace (the #2462 shape, until `subwave tunnel start` moves it): only a
+	# process in this namespace has it. IPv4 only, as the network is.
+	#
+	# cloudflared's X-Forwarded-For is not the identity: Cloudflare APPENDS to
+	# whatever chain the client sent, so its left-most entry is the client's
+	# choice. CF-Connecting-IP is the one Cloudflare sets itself, so it is the
+	# client address here, and the site block below hands it on as the whole
+	# X-Forwarded-For.
+	servers :8080 {
+		trusted_proxies static {$SUBWAVE_TUNNEL_PEERS:10.217.250.4/30} 127.0.0.1/32
+		client_ip_headers CF-Connecting-IP
+	}
 }
 
-:80 {
+# The routes, shared by both listeners below. Everything a request can reach
+# is here, so the two can't drift apart.
+(station) {
 	# Security headers on every response — inert metadata, so they don't fight
 	# the streams' flush_interval -1 live path. SAMEORIGIN is safe: the app
 	# never embeds itself cross-origin.
@@ -132,4 +153,31 @@
 		output stdout
 		format console
 	}
+}
+
+# The public listener: the host port (CADDY_PORT), from Cloudflare's edges,
+# the LAN and this host. CF-Connecting-IP is dropped unless the peer is one
+# `trusted_proxies` names: anyone else could send their own, and the
+# controller keys every per-IP limit on it when TRUST_CF_CONNECTING_IP is
+# set. Caddy marks a request from a trusted peer with the `trusted_proxy` var.
+:80 {
+	@cf_unvouched not vars {http.vars.trusted_proxy} true
+	request_header @cf_unvouched -CF-Connecting-IP
+	import station
+}
+
+# The tunnel listener: the tunnel network's peers (see the global block). The
+# client is CF-Connecting-IP (`client_ip_headers` above), and it replaces
+# whatever X-Forwarded-For cloudflared passed, so the controller's and
+# Icecast's left-most entry is the listener. reverse_proxy then appends the
+# tunnel's address, which is trusted here. With no CF-Connecting-IP the client
+# is the peer, so every such request shares the tunnel's address: the safe
+# direction. Any other peer (a container on the compose network) is its own
+# client, and its CF-Connecting-IP is dropped as on :80, since the controller
+# reads that header when TRUST_CF_CONNECTING_IP is set.
+:8080 {
+	@cf_unvouched not vars {http.vars.trusted_proxy} true
+	request_header @cf_unvouched -CF-Connecting-IP
+	request_header X-Forwarded-For {client_ip}
+	import station
 }
