@@ -1,6 +1,7 @@
 'use client';
 
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import { adminJson, type AdminFetch } from '../../../lib/admin-query';
 import type { BlockRef, Energy, LikedSort, SearchMode, Sort, TagEvent, Track, Vocal } from './types';
 
 // Query-key factory plus the cache-wide row operations. Imports nothing from
@@ -50,8 +51,37 @@ export const libraryKeys = {
   sceneReferences: (from: readonly string[], to: string) =>
     ['library', 'scene-references', [...from].sort().join('\u0000'), to] as const,
   playlists: () => ['library', 'playlists'] as const,
+  // Albums and Artists listings: catalogue rows, not Tracks, so outside the
+  // `rows` family patchAllRows walks.
+  albums: (q: string, sort: string, page: number) => ['library', 'catalogue', 'albums', q, sort, page] as const,
+  artists: (q: string, sort: string, page: number) => ['library', 'catalogue', 'artists', q, sort, page] as const,
+  // An album's or artist's page and the Mixes list hold Tracks, normalised to
+  // { rows, total, ... }, so a like or a block patches them with the rest.
+  album: (id: string) => ['library', 'rows', 'album', id] as const,
+  artist: (id: string, page: number) => ['library', 'rows', 'artist', id, page] as const,
+  mixes: (after: string) => ['library', 'rows', 'mixes', after] as const,
+  // The on-air order, for the Mixes tab's default target.
+  mixTarget: () => ['library', 'mix-target'] as const,
+  // A track's preview waveform: one stored curve, never re-read.
+  peaks: (id: string) => ['library', 'peaks', id] as const,
   rulePlaylists: () => ['library', 'rule-playlists'] as const,
 };
+
+/** A track's preview waveform (GET /library/track/:id/peaks): bars 0–1, or
+ *  null when the whole-file pass has not read it yet (the plain seek bar). */
+export async function fetchTrackPeaks(fetcher: AdminFetch, id: string, signal: AbortSignal): Promise<number[] | null> {
+  const body = await adminJson<{ peaks?: unknown }>(fetcher, `/library/track/${encodeURIComponent(id)}/peaks?n=${PEAK_BARS}`, undefined, signal);
+  return normalisePeaks(body?.peaks);
+}
+
+/** How many bars the preview bar draws. */
+export const PEAK_BARS = 120;
+
+/** Bars as the station sent them, each held to 0–1; null for none. */
+export function normalisePeaks(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  return raw.map(v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
+}
 
 // Row lists cache in two shapes and both must be handled here: { rows, total }
 // (browse, liked) and useInfiniteQuery's { pages } (search, untagged, recent).

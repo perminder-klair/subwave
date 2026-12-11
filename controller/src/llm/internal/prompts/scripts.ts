@@ -17,7 +17,7 @@ import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, decoratePrompt, pickTimePhrase, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
-import { dateDetailFor } from '../../../broadcast/date-policy.js';
+import { dateDetailFor, stationYear } from '../../../broadcast/date-policy.js';
 import { isNamedRequester } from '../../../util/request-guard.js';
 import { introBudgetPhrase, introMsFor, firstVocalMsFor } from './intro-budget.js';
 import { trackEraYear } from '../../../music/show-filter.js';
@@ -130,7 +130,7 @@ function verifiedContextPacket(context: {
     : null;
   const releaseYearMentions = settings.get().djBehaviour.releaseYearMentions;
   const sleeves = selectSleeveNotes(
-    contextSleeveNotesFor(current, stationHistoryNote),
+    contextSleeveNotesFor(current, stationHistoryNote, stationYear(context?.date)),
     releaseYearMentionEligible(current, context, releaseYearMentions),
   );
   const sections = [

@@ -82,6 +82,15 @@ export interface ProviderCapabilities {
   //   'openai-models'  — GET <chat base url>/models (llama.cpp, vLLM, LM Studio)
   // Absent = a hosted provider with no cheap probe, assumed reachable.
   reachabilityProbe?: 'ollama-version' | 'openai-models';
+  // True when a done-tool run on this leg should declare every tool on every
+  // step, in one fixed order, and enforce the commit point on the model's
+  // answer (strategy/commit-gate-policy.ts) instead of narrowing activeTools
+  // per step (#2483). Within one pick a local llama.cpp runner then reuses the
+  // previous step's cached prompt; with the list changing per step it could
+  // reuse only the system text. The next pick's first step still diverges after
+  // the tools, so this is within-pick reuse only. Absent → the pinned gate.
+  // Read through declaresStableToolList, never directly.
+  stableToolList?: (leg: { model: string; ollamaUrl: string; baseUrl: string }) => boolean;
 }
 
 // Floor is the historical global value and what every forced-tool provider keeps.
@@ -169,6 +178,11 @@ const CAPS: Record<string, ProviderCapabilities> = {
     // models that only accept a boolean.
     reasoningLevel: ({ reasoning }) => (reasoning ? undefined : 'none'),
     reachabilityProbe: 'ollama-version',
+    // Ollama is sent no tool_choice, so the commit gate is enforced on the
+    // answer. Local models only: a cloud model (isOllamaCloudLeg) runs on
+    // hardware whose cache we don't drive, and the cloud models are the ones
+    // that ignore everything but activeTools.
+    stableToolList: ({ model, ollamaUrl }) => !isOllamaCloudLeg(model, ollamaUrl),
   },
   openai: {
     objectStrategy: 'native',
@@ -192,6 +206,12 @@ const CAPS: Record<string, ProviderCapabilities> = {
     embeddingEndpoint: 'configured',
     reachabilityProbe: 'openai-models',
   },
+  // No stableToolList for openai-compatible or locca (#2483): they are sent
+  // tool_choice, so pinning `done` through a named tool_choice would keep the
+  // list whole on the commit step, but llama.cpp parses a named tool_choice
+  // only since ggml-org/llama.cpp#31564 (2026-11-25) and an older build
+  // answers it with a 400 ("Invalid tool_choice"). They keep the pinned gate.
+  //
   // locca is the self-hosted llama.cpp transport (same builder as
   // openai-compatible, its own default base URL), so it is probed like one.
   locca: {
@@ -369,6 +389,37 @@ function capabilitiesForCfg(cfg: any): ProviderCapabilities {
   return capabilitiesFor(cfg?.provider);
 }
 
+// An Ollama leg that runs on Ollama's cloud: a cloud model tag (`glm-4.6:cloud`,
+// `gpt-oss:120b-cloud`) pulled through a local daemon, or ollama.com itself as
+// the leg's own server URL. The one test for it (#2513): the stable tool list
+// and num_ctx both ask here, so a model is never cloud for one and local for
+// the other. `serverUrl` is the leg's `ollamaUrl` (registry.ts ollamaBaseUrl),
+// never `baseUrl`, which may hold a stale value from an earlier
+// OpenAI-compatible setup; a blank one is the env default, read as local.
+//
+// Not compat-detect.ts isCloudModelId, which asks a different question: whether
+// an OpenAI-compatible server fronts a hosted model family (claude, gpt-…).
+export function isOllamaCloudLeg(model: string, serverUrl: string): boolean {
+  if (/[:-]cloud$/i.test(model)) return true;
+  try {
+    const host = new URL(serverUrl).hostname.toLowerCase();
+    return host === 'ollama.com' || host.endsWith('.ollama.com');
+  } catch {
+    return false;
+  }
+}
+
+// Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in
+// the leg's cfg, so the primary and the fallback decide independently.
+export function declaresStableToolList(cfg: any): boolean {
+  const rule = capabilitiesForCfg(cfg).stableToolList;
+  return typeof rule === 'function' && rule({
+    model: String(cfg?.model || ''),
+    ollamaUrl: String(cfg?.ollamaUrl || ''),
+    baseUrl: String(cfg?.baseUrl || ''),
+  });
+}
+
 // True when the active provider needs the tool-call structured-output path.
 export function needsToolCallObject(cfg: any): boolean {
   return capabilitiesForCfg(cfg).objectStrategy === 'tool';
@@ -483,12 +534,13 @@ export function appliedRepeatPenalty(cfg: any): number | null {
 // The num_ctx that will be sent for this leg, or null. Local Ollama only:
 // Ollama's 4096 default truncates the front of a ~8k+ DJ prompt — dropping the
 // system instructions and tool defs — so the model never calls `done` (#291).
-// `:cloud` models manage their own context. 0 → don't send it.
+// A cloud leg (isOllamaCloudLeg: a `:cloud` or `-cloud` tag, or ollama.com as
+// the server) manages its own context. 0 → don't send it.
 export function appliedNumCtx(cfg: any): number | null {
   const llm = cfg || {};
-  const model = llm.model || '';
   const numCtx = Number(llm.numCtx);
-  if (llm.provider === 'ollama' && !/:cloud$/i.test(model) && Number.isFinite(numCtx) && numCtx > 0) {
+  if (llm.provider === 'ollama' && !isOllamaCloudLeg(String(llm.model || ''), String(llm.ollamaUrl || ''))
+    && Number.isFinite(numCtx) && numCtx > 0) {
     return numCtx;
   }
   return null;

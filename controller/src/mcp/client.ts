@@ -99,12 +99,22 @@ export interface DjSayResult {
   spoken: string;
   /** Sound effect aired under the announcement, when one was requested. */
   sfx?: string | null;
+  /** With `before`: where the line waits (it airs at the change into it). */
+  placed?: PlacedPress;
+}
+
+/** A press placed before a queued track (`before`, placed-line.ts). */
+export interface PlacedPress {
+  id: string;
+  before: string;
+  durationSec: number;
 }
 
 export interface DjSegmentResult {
   ok: boolean;
   type: string;
   spoken: string;
+  placed?: PlacedPress;
 }
 
 export interface DjSkillResult {
@@ -112,6 +122,8 @@ export interface DjSkillResult {
   name: string;
   /** What went to air — null when the skill chose to stay silent. */
   spoken: string | null;
+  /** With `before`: where the line waits, or null when nothing was written. */
+  placed?: PlacedPress | null;
 }
 
 export interface QueueTrackResult {
@@ -354,20 +366,22 @@ export class SubwaveClient {
     mode: "raw" | "styled",
     kind: "dj-speak" | "link",
     sfx?: string,
+    before?: string,
   ): Promise<DjSayResult> {
     return this.call<DjSayResult>("/dj/say", {
       method: "POST",
       admin: true,
-      body: { text, mode, kind, ...(sfx ? { sfx } : {}) },
+      body: { text, mode, kind, ...(sfx ? { sfx } : {}), ...(before ? { before } : {}) },
     });
   }
 
-  /** POST /dj/segment — fire a scripted voice segment on demand. */
-  async djSegment(type: string): Promise<DjSegmentResult> {
+  /** POST /dj/segment — fire a scripted voice segment on demand, or place it
+   *  before a queued track (`before`, a row's qid). */
+  async djSegment(type: string, before?: string): Promise<DjSegmentResult> {
     return this.call<DjSegmentResult>("/dj/segment", {
       method: "POST",
       admin: true,
-      body: { type },
+      body: { type, ...(before ? { before } : {}) },
     });
   }
 
@@ -377,11 +391,11 @@ export class SubwaveClient {
   }
 
   /** POST /dj/skill — run a named skill segment now (operator override). */
-  async runSkill(name: string): Promise<DjSkillResult> {
+  async runSkill(name: string, before?: string): Promise<DjSkillResult> {
     return this.call<DjSkillResult>("/dj/skill", {
       method: "POST",
       admin: true,
-      body: { name },
+      body: { name, ...(before ? { before } : {}) },
     });
   }
 

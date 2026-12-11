@@ -23,6 +23,8 @@ const PUBLIC_QUEUE_KEYS = [
   'current',
   'upcoming',
   'airsAtIs',
+  // What the on-air clock counts from (#2519): a constant, like airsAtIs.
+  'airsAtFrom',
   // The upcoming order's revision (S2 queue editing). A hash of row ids, no
   // more than the order already on this read says.
   'queueRev',

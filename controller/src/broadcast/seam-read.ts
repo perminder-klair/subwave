@@ -4,8 +4,12 @@
 // A console reads it once a second while a seam is near, so it answers from the
 // queue's memory: the items' own stamped flags, the label the queue already
 // keeps for the seam on air, the queue's own running-order clock, and the four
-// marker files the mixer writes (each a few dozen bytes). It never searches the
-// library and never asks the mixer over telnet.
+// marker files the mixer writes (each a few dozen bytes). The voice marker's
+// clip and the pause-and-talk silence are measured once per file and
+// remembered (clipSec): a cloud engine's mp3 is measured by reading the whole
+// file, which a once-a-second poll must not repeat. A bed's length is the one
+// the controller cut it to, which the mixer copies into its marker. It never
+// searches the library and never asks the mixer over telnet.
 //
 // Every label comes from the queue's own precedence (queue/pure.ts
 // nextTransitionLabel, and seamRecordAtPlay for the seam on air) and every drop
@@ -17,14 +21,20 @@ import { config } from '../config.js';
 import { MIX_DROP_REASON_LABELS, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { nextTransitionLabel } from './queue/pure.js';
+import { measuredClipDurationMs } from './queue/voice-io.js';
 import { parseVoiceMarker } from './queue/voice-marker.js';
 import type { QueueItem } from './queue/types.js';
+import { askedBySide, pendingLapse, standingAsk } from './seam-ask-policy.js';
 
 export interface SeamReadInput {
   nowMs: number;
   current: QueueItem | null;
-  /** effectiveStartedAtMs(current): the on-air start past any idle pause. */
+  /** effectiveStartedAtMs(current): the on-air start past any idle pause,
+   *  and past a jingle ahead of it, capped at now. */
   currentStartedAtMs: number | null;
+  /** heardAtMs(current): when it was first heard after a between-tracks
+   *  jingle (#2519), uncapped; null when nothing delayed it. */
+  currentHeardAtMs?: number | null;
   /** The label recorded for the seam into `current` when it started, or
    *  undefined when the queue has none (a restart since it started). */
   currentSeamLabel: string | null | undefined;
@@ -39,6 +49,11 @@ export interface SeamReadInput {
   fadeOutSec?: number;
   /** The fade running now (queue.fadeOnAir), or null. */
   fade?: FadeState | null;
+  /** Index-aligned with `upcoming`: an operator ask can still land on the row
+   *  (the drain has not reached it), `entry` when only an entry ask can (a row
+   *  reopened by a queue edit, seam-ask-policy.ts entryReopened). Absent: none
+   *  is marked. */
+  takesAsk?: (boolean | 'entry')[];
 }
 
 const num = (v: unknown): number | undefined =>
@@ -47,10 +62,18 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v 
 const yes = (v: unknown): true | undefined => (v === true ? true : undefined);
 const tenth = (v: number | null | undefined) => (v == null ? undefined : Math.round(v * 10) / 10);
 
-function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem, 'seamIn'> {
+// `prev` is the track an upcoming item follows, which decides whether its
+// entry ask still stands; undefined for the item on air, whose ask is history.
+// A sent row's ask is read as stored too: its stamps are in the mixer, and a
+// lapse its `armed` contradicts would misreport the seam (#2518).
+function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueItem | null): Omit<SeamItem, 'seamIn'> {
   const t = item.track;
   const sent = item.sent === true;
   const ask = t.transitionAsk;
+  const waiting = prev !== undefined && !sent;
+  const prevId = prev?.track?.id ?? null;
+  const operatorAsk = waiting ? standingAsk(t.operatorAsk, prevId) : t.operatorAsk;
+  const operatorAskLapsed = (waiting ? pendingLapse(t.operatorAsk, prevId) : null) ?? t.operatorAskLapsed;
   return {
     id: t.id ?? null,
     title: t.title ?? null,
@@ -72,8 +95,12 @@ function projectItem(item: QueueItem, durationSec: number | null): Omit<SeamItem
     stemSeam: yes(item.stemSeam),
     stemBlend: item.stemBlend ? true : undefined,
     transitionAsk: ask,
-    // applyMixTransition records an ask only on an AI pick (aiPicked).
-    askedBy: ask && item.aiPicked ? 'dj' : undefined,
+    // Per side: an operator ask outranks the DJ's on its own side only
+    // (seam-ask-policy.ts askedBySide). applyMixTransition records the DJ's
+    // ask only on an AI pick (aiPicked).
+    askedBy: askedBySide(operatorAsk, !!ask && item.aiPicked === true) ?? undefined,
+    operatorAsk: operatorAsk ? { ...operatorAsk } : undefined,
+    operatorAskLapsed: operatorAskLapsed ? { ...operatorAskLapsed } : undefined,
     mixDrops: (t.mixDrops ?? []).map(d => ({
       effect: d.effect,
       reason: d.reason,
@@ -95,12 +122,15 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
   return {
     asOf: nowMs,
     airsAtIs: 'fade-start',
+    airsAtFrom: 'heard',
+    asksAhead: true,
     crossfadeSec: input.crossfadeSec ?? undefined,
     switchedOff: TRANSITION_EFFECTS.filter(k => !enabled.has(k)),
     current: current
       ? {
           ...projectItem(current, input.currentDurationSec),
           startedAt: input.currentStartedAtMs ?? undefined,
+          ...(input.currentHeardAtMs != null ? { heardAt: Math.round(input.currentHeardAtMs) } : {}),
           seamIn: { label: input.currentSeamLabel ?? null, source: 'recorded' },
         }
       : null,
@@ -108,7 +138,9 @@ export function buildSeamRead(input: SeamReadInput): SeamRead {
       const prev = n === 0 ? current : upcoming[n - 1];
       const airsInSec = timing[n]?.airsInSec;
       return {
-        ...projectItem(item, timing[n]?.durationSec ?? null),
+        ...projectItem(item, timing[n]?.durationSec ?? null, prev),
+        ...(input.takesAsk?.[n] ? { takesAsk: true as const } : {}),
+        ...(input.takesAsk?.[n] === 'entry' ? { takesAskSide: 'entry' as const } : {}),
         airsAt: airsInSec == null ? undefined : Math.round(nowMs + airsInSec * 1000),
         seamIn: { label: nextTransitionLabel(prev, item), source: 'armed' },
       };
@@ -137,6 +169,36 @@ function readJson(file: string): Record<string, unknown> | null {
   }
 }
 
+// A rendered clip's measured length in seconds, from its own header. A clip
+// (a spoken line, a pause-and-talk silence) never changes once written, and its
+// marker keeps naming the last one after it ends, so the answer for the latest
+// path of each kind is remembered: one entry per kind, replaced when its marker
+// names a new file. An unreadable clip is remembered as unmeasured.
+type ClipKind = 'voice' | 'pauseTalk';
+const clipLen = new Map<ClipKind, { path: string; sec: number | undefined }>();
+
+function clipSec(kind: ClipKind, path: unknown): number | undefined {
+  if (typeof path !== 'string' || !path) return undefined;
+  let hit = clipLen.get(kind);
+  if (hit?.path !== path) {
+    const ms = measuredClipDurationMs(path);
+    hit = { path, sec: ms && ms > 0 ? tenth(ms / 1000) : undefined };
+    clipLen.set(kind, hit);
+  }
+  return hit.sec;
+}
+
+// The mixer writes an unannotated length as 0 and an unannotated fade as -1
+// (radio.liq's bed branch), so a length must be positive and a fade may be 0.
+const positive = (v: unknown): number | undefined => {
+  const n = num(v);
+  return n != null && n > 0 ? n : undefined;
+};
+const nonNegative = (v: unknown): number | undefined => {
+  const n = num(v);
+  return n != null && n >= 0 ? n : undefined;
+};
+
 // The latest start of each marker the mixer writes. A file that is absent,
 // unreadable or carries no usable stamp leaves its kind absent.
 export function readSeamMarkers(): SeamMarkers {
@@ -159,7 +221,18 @@ export function readSeamMarkers(): SeamMarkers {
 
   const b = readJson(config.liquidsoap.bedPlayingFile);
   const bAt = stampMs(b?.startedAt);
-  if (b && bAt) out.bed = { startedAt: bAt, filename: basename(b.filename) };
+  if (b && bAt) {
+    out.bed = {
+      startedAt: bAt,
+      filename: basename(b.filename),
+      // The length the controller cut it to (bedUri's subwave_bed_*), not
+      // the file's: on air from startedAt for durationSec. Absent from a
+      // mixer that does not copy them.
+      durationSec: positive(b.durationSec),
+      crossSec: nonNegative(b.crossSec),
+      entrySec: nonNegative(b.entrySec),
+    };
+  }
 
   try {
     const v = parseVoiceMarker(readFileSync(config.liquidsoap.voicePlayingFile, 'utf8'));
@@ -169,6 +242,10 @@ export function readSeamMarkers(): SeamMarkers {
         voiceId: v.voiceId,
         channel: v.channel ?? undefined,
         filename: basename(v.filename),
+        // Measured from the clip's own header (the path the mixer was handed
+        // is one the controller wrote); absent when it can't be read, never
+        // a guess: a consumer drawing the clip's length falls back itself.
+        durationSec: clipSec('voice', v.filename),
       };
     }
   } catch {
@@ -177,7 +254,16 @@ export function readSeamMarkers(): SeamMarkers {
 
   const p = readJson(config.liquidsoap.pauseTalkPlayingFile);
   const pAt = stampMs(p?.startedAt);
-  if (p && pAt) out.pauseTalk = { startedAt: pAt, pauseId: str(p.pauseId), filename: basename(p.filename) };
+  if (p && pAt) {
+    out.pauseTalk = {
+      startedAt: pAt,
+      pauseId: str(p.pauseId),
+      filename: basename(p.filename),
+      // The silence WAV the controller wrote (audio/wav-silence.ts), read
+      // from its header; it is kept an hour, past any seam it belongs to.
+      durationSec: clipSec('pauseTalk', p.filename),
+    };
+  }
 
   return out;
 }

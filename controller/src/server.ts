@@ -35,7 +35,8 @@ import { createStartupGate } from './middleware/startup.js';
 import { assertAdminConfigured } from './middleware/auth.js';
 import { router as publicRoutes } from './routes/public.js';
 import { router as authRoutes } from './routes/auth.js';
-import { router as requestRoutes } from './routes/request.js';
+import { router as alexaRoutes } from './routes/alexa.js';
+import { reconcileRequestLedgerAtBoot, router as requestRoutes } from './routes/request.js';
 import { router as settingsRoutes } from './routes/settings.js';
 import { router as jingleRoutes } from './routes/jingles.js';
 import { router as sfxRoutes } from './routes/sfx.js';
@@ -142,6 +143,9 @@ configureHttp(app);
 // CORS preflight stays available while the controller initializes.
 const startup = createStartupGate();
 app.use(startup.middleware);
+
+// configureHttp leaves the webhook body for the ASK adapter to parse and verify.
+app.use(alexaRoutes);
 
 // Routes. `requireAdmin` is applied per-route inside the admin modules.
 app.use(publicRoutes);
@@ -398,6 +402,11 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Before the watcher starts, so tracks already handed to Liquidsoap stay
   // tracked across a restart.
   queue.recover();
+
+  // Resolve any interrupted Alexa replacement transaction against the restored
+  // queue before opening the startup gate. A failure warns and closes only
+  // Alexa admission; the journal is kept for the next boot.
+  await reconcileRequestLedgerAtBoot();
 
   // Terminate a tagger/analyzer child orphaned by a restart: it is detached and
   // keeps running, so a second Start would double-write the library DB.

@@ -1291,6 +1291,9 @@ export const localeSchema = z
 export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
+  beatGridBackgroundPaused: settingsBoolLike(),
+  beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
+  wholeTrackBeatGrids: settingsBoolLike(),
   stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,
@@ -1488,6 +1491,62 @@ export const privacyPatchSchema = settingsBlockOf({
       }
     })
     .transform((raw) => String(raw ?? '').trim()),
+});
+
+// Alexa is a direct, station-owned integration. The merged-state check that
+// requires a Skill ID lives in settings.update(), because enabled and skillId
+// may arrive in the same patch. Protected listener streams use a temporary
+// signed URL, so listener authentication is intentionally compatible with Alexa.
+export const ALEXA_STREAM_MOUNTS = [
+  '/stream.mp3',
+  '/stream.opus',
+  '/stream.aac',
+] as const;
+export type AlexaStreamMount = typeof ALEXA_STREAM_MOUNTS[number];
+
+export const ALEXA_INTENT_POLICY_CAPABILITIES = [
+  'playback.start',
+  'request.status',
+  'track.now',
+  'track.previous',
+  'track.upcoming',
+  'queue.preview',
+  'station.status',
+  'track.recent',
+  'track.details',
+  'show.current',
+  'request.song',
+  'request.similar',
+  'request.same-artist',
+  'request.dedication',
+  'request.replace',
+  'request.cancel',
+  'request.reminder',
+] as const;
+export type AlexaIntentPolicyCapabilityId = typeof ALEXA_INTENT_POLICY_CAPABILITIES[number];
+export const ALEXA_INTENT_POLICY_DEFAULT_ALLOWED = [...ALEXA_INTENT_POLICY_CAPABILITIES] as const;
+
+const alexaIntentPolicyCapabilitySchema = z.enum(ALEXA_INTENT_POLICY_CAPABILITIES);
+export const alexaIntentPolicySchema = z.object({
+  version: z.literal(1),
+  mode: z.literal('allowlist'),
+  allowed: z.array(alexaIntentPolicyCapabilitySchema)
+    .max(ALEXA_INTENT_POLICY_CAPABILITIES.length)
+    .refine(values => new Set(values).size === values.length, 'Alexa intent policy contains duplicate capabilities.'),
+});
+
+export const alexaPatchSchema = settingsBlockOf({
+  enabled: settingsBoolLike(),
+  skillId: settingsTrimmedString(200, 'alexa.skillId must be 200 chars or fewer'),
+  streamMount: settingsStrictOneOf(
+    ALEXA_STREAM_MOUNTS,
+    `alexa.streamMount must be one of: ${ALEXA_STREAM_MOUNTS.join(', ')}`,
+  ),
+  tokenTtlHours: settingsIntLike(
+    { min: 1, max: 168 },
+    'alexa.tokenTtlHours must be an integer from 1 to 168',
+  ),
+  intentPolicy: alexaIntentPolicySchema,
 });
 
 /**
