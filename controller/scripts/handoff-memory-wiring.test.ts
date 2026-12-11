@@ -46,7 +46,8 @@ const template = settings.get().personas[0];
 const WREN = { ...template, id: 'p_wren', name: 'Wren' };
 const GIGI = { ...template, id: 'p_gigi', name: 'Gigi' };
 
-function context(show: { id: string; name: string }, atMs: number) {
+// A null show is autonomous play: no show on air at that moment.
+function context(show: { id: string; name: string } | null, atMs: number) {
   return {
     at: new Date(atMs).toISOString(),
     time: { period: 'morning', vibe: 'morning', mood: 'calm' },
@@ -56,7 +57,7 @@ function context(show: { id: string; name: string }, atMs: number) {
     date: {},
     clock: {},
     listeners: 1,
-    activeShow: { ...show, topic: '', moods: ['calm'] },
+    activeShow: show ? { ...show, topic: '', moods: ['calm'] } : null,
   } as any;
 }
 
@@ -82,19 +83,22 @@ async function scheduleIncoming() {
   });
 }
 
+// `incomingShow: null` arms a show → autonomous boundary.
 async function armIncoming({
   atMs = Date.now(), finalTrack, scheduled = false,
+  incomingShow = { id: 's_incoming', name: 'Cultural Currents' },
   patch = {},
 }: {
   atMs?: number;
   finalTrack?: Parameters<typeof session.armBoundaryHandoff>[1];
   scheduled?: boolean;
+  incomingShow?: { id: string; name: string } | null;
   patch?: Parameters<typeof settings.update>[0];
 } = {}) {
   await settings.update({ personas: [WREN, GIGI], activePersonaId: WREN.id, ...patch } as never);
   session.start(context({ id: 's_outgoing', name: 'The Soft Start Procedure' }, atMs));
   await settings.update({ activePersonaId: GIGI.id } as never);
-  const incoming = context({ id: 's_incoming', name: 'Cultural Currents' }, atMs + 60_000);
+  const incoming = context(incomingShow, atMs + 60_000);
   if (scheduled) await scheduleIncoming();
   assert.equal(session.armBoundaryHandoff(incoming, finalTrack), true);
   return incoming;
@@ -324,6 +328,42 @@ test('a final-track handoff uses the incoming identity captured at arm time', as
   await settings.update({ shows: priorShows, schedule: priorSchedule } as never);
 });
 
+test('a show-to-autonomous final-track handoff does not reopen the outgoing show', async (t) => {
+  queue.djLog = [];
+  restorePromptSettingsAfter(t);
+  // No show on the incoming side: the station falls back to autonomous play.
+  const incoming = await armIncoming({ incomingShow: null });
+
+  const { seen, deps } = generators();
+  t.mock.method(queue, 'announceExchange', async () => true);
+  await djAgent.runPersonaHandoff(queue, incoming, deps);
+
+  assert.equal(seen.signoff.showOut, 'The Soft Start Procedure');
+  assert.equal(seen.signoff.showIn, null, 'the sign-off must not hand over to the show that is ending');
+  assert.equal(seen.greeting.showIn, null, 'the greeting must not kick off the show that is ending');
+  assert.doesNotMatch(seen.greeting.prompt, /The Soft Start Procedure/);
+});
+
+test('a final-track handoff whose incoming persona was deleted never hands the mic back to the outgoing host', async (t) => {
+  queue.djLog = [];
+  restorePromptSettingsAfter(t);
+  const incoming = await armIncoming();
+  // Removed between arming and airing. Before the roll, both the live session
+  // and the clock still name the outgoing host, so neither may stand in.
+  await settings.update({ personas: [WREN], activePersonaId: WREN.id } as never);
+
+  const { seen, deps } = generators();
+  const aired: string[] = [];
+  t.mock.method(queue, 'announceExchange', async () => { aired.push('exchange'); return true; });
+  t.mock.method(queue, 'announce', async () => { aired.push('solo'); return { accepted: true }; });
+  await djAgent.runPersonaHandoff(queue, incoming, deps);
+
+  assert.equal(seen.signoff, undefined, 'no sign-off is written to a deleted incoming DJ');
+  assert.equal(seen.greeting, undefined, 'the outgoing host does not greet their own show');
+  assert.deepEqual(aired, []);
+  assert.equal(session.pendingHandoff(), null, 'the dropped mic-pass is settled, not retried');
+});
+
 test('a final-track handoff grounds both rendered prompts at the stored boundary clock', async (t) => {
   restorePromptSettingsAfter(t);
   const generatedAt = Date.parse('2026-09-18T13:57:00.000Z'); // 14:57 Europe/London
@@ -371,9 +411,11 @@ test('a final-track handoff grounds both rendered prompts at the stored boundary
   await djAgent.runPersonaHandoff(queue, incoming, deps);
 
   for (const half of [seen.signoff, seen.greeting]) {
-    assert.match(half.prompt, /Day: Friday, 18 September \(autumn\)/);
+    // The weekday only: the full date is the hourly check's (date-policy.ts).
+    assert.match(half.prompt, /Day: Friday \(autumn\)/);
+    assert.doesNotMatch(half.prompt, /18 September/);
     assert.match(half.prompt, /Local time: 15:00/);
-    assert.match(half.prompt, /Period: afternoon/);
+    assert.match(half.prompt, /Time of day: in the afternoon/);
     assert.doesNotMatch(half.prompt, /Local time: 15:03/);
   }
   assert.equal(seen.greeting.showIn, 'Cultural Currents');
@@ -393,14 +435,14 @@ test('boundary prompt clocks stay on the stored side of calendar and daypart tra
     {
       boundaryAt: Date.parse('2026-09-18T22:59:00.000Z'), // Friday 23:59 BST
       contextAt: Date.parse('2026-09-18T23:02:00.000Z'),  // Saturday 00:02 BST
-      expected: [/^Day: Friday, 18 September \(autumn\)$/m, /^Local time: 23:59/m, /^Period: late-evening$/m],
-      rejected: [/^Day: Saturday, 19 September/m, /^Local time: 00:02/m],
+      expected: [/^Day: Friday \(autumn\)$/m, /^Local time: 23:59/m, /^Time of day: at night$/m],
+      rejected: [/^Day: Saturday/m, /^Local time: 00:02/m, /^Time of day: late at night$/m],
     },
     {
-      boundaryAt: Date.parse('2026-09-18T12:59:00.000Z'), // 13:59 BST, midday
-      contextAt: Date.parse('2026-09-18T13:02:00.000Z'),  // 14:02 BST, afternoon
-      expected: [/^Local time: 13:59/m, /^Period: midday$/m],
-      rejected: [/^Local time: 14:02/m, /^Period: afternoon$/m],
+      boundaryAt: Date.parse('2026-09-18T10:59:00.000Z'), // 11:59 BST, morning
+      contextAt: Date.parse('2026-09-18T11:02:00.000Z'),  // 12:02 BST, afternoon
+      expected: [/^Local time: 11:59/m, /^Time of day: in the morning$/m],
+      rejected: [/^Local time: 12:02/m, /^Time of day: in the afternoon$/m],
     },
   ];
 
@@ -463,7 +505,7 @@ test('a boundary handoff omits all temporal prompt facts when its stored boundar
     for (const half of [seen.signoff, seen.greeting]) {
       assert.doesNotMatch(half.prompt, /^Day:/m, String(invalid));
       assert.doesNotMatch(half.prompt, /^Local time:/m, String(invalid));
-      assert.doesNotMatch(half.prompt, /^Period:/m, String(invalid));
+      assert.doesNotMatch(half.prompt, /^Time of day:/m, String(invalid));
       assert.equal(half.context.activeShow.name, 'Cultural Currents');
     }
   }
@@ -495,8 +537,8 @@ test('the station clock switch still withholds boundary numerals after normaliza
   for (const half of [seen.signoff, seen.greeting]) {
     assert.doesNotMatch(half.prompt, /^Local time:/m);
     assert.match(half.prompt, /^Vibe: after dark/m);
-    assert.match(half.prompt, /^Day: Friday, 18 September \(autumn\)$/m);
-    assert.match(half.prompt, /^Period: afternoon$/m);
+    assert.match(half.prompt, /^Day: Friday \(autumn\)$/m);
+    assert.match(half.prompt, /^Time of day: in the afternoon$/m);
   }
 });
 

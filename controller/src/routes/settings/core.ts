@@ -2,6 +2,7 @@
 // Navidrome) that land outside settings.json.
 
 import express from 'express';
+import { isHosted, stripManagedSecrets, stripManagedSettings } from '../../setup/hosted.js';
 import { navidromeEnvLocks } from '../../setup/navidrome-policy.js';
 import { config, NAVIDROME_ENV_ENABLED } from '../../config.js';
 import * as subsonic from '../../music/subsonic.js';
@@ -10,7 +11,8 @@ import type { RealPathStatus } from '../../music/navidrome-players-policy.js';
 import { clearPoolCache } from '../../music/picker.js';
 import { clearNavidromeCache } from '../../doctor.js';
 import { refreshAutoPlaylist } from '../../broadcast/scheduler.js';
-import { applyNavidromeToLiveConfig, saveSetupConfig } from '../../setup/config.js';
+import { applyNavidromeToLiveConfig, saveSetupConfig, storedNavidrome } from '../../setup/config.js';
+import { currentSelection } from '../../setup/music-source.js';
 import * as library from '../../music/library.js';
 import * as jingles from '../../broadcast/jingles.js';
 import * as settings from '../../settings.js';
@@ -21,13 +23,17 @@ import * as chatterbox from '../../audio/chatterbox.js';
 import * as piper from '../../audio/piper.js';
 import * as llmProvider from '../../llm/provider.js';
 import { queue } from '../../broadcast/queue.js';
+import { updateEndingSteer } from '../../broadcast/takeover-steer.js';
 import { handoverOffsetMinutes } from '../../broadcast/handover-policy.js';
+import { autoReturnMinutes } from '../../broadcast/auto-return-policy.js';
 import { streamStatus } from '../../broadcast/liquidsoap-control.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { validateSettingsBody } from '../../middleware/validate.js';
 import { saveSecrets, SECRET_ENV_KEYS } from '../../setup/secrets.js';
+import { forgetDiscogsRefusal } from '../../music/discogs.js';
 import { stripSecretControlChars } from '../../schemas/settings.js';
 import { taggerView } from '../../broadcast/tagger.js';
+import { scheduledTagView } from '../../broadcast/tag-schedule.js';
 import { currentMode as budgetCurrentMode } from '../../broadcast/dj-budget.js';
 import { skillCatalog } from '../../skills/_agent.js';
 import { firecrawlKeySource, keenableKeySource, searchKeyRefusedBy } from '../../skills/web-search.js';
@@ -37,6 +43,11 @@ import { recentCalls } from '../../llm/log.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
+
+async function storedNavidromeView() {
+  const nv = await storedNavidrome();
+  return { url: nv.url, user: nv.user, passSet: !!nv.password };
+}
 
 // Everything the /settings UI needs, in one response.
 router.get('/settings', requireAdmin, async (req, res) => {
@@ -63,24 +74,27 @@ router.get('/settings', requireAdmin, async (req, res) => {
     const piperVoices = await piper.listPiperVoices();
     const voiceDir = chatterbox.voiceDir();
     res.json({
-      autoPick: queue.autoPick,
+      autoPick: queue.effectiveAutoPick(),
       pickerBusy: queue.pickerBusy,
       streamOnAir,
       onAir,
       jingles: await jingles.list(),
       libraryStats: library.stats(),
       tagger: taggerView(),
+      // The scheduled run's own record (#2282): last start, outcome, a hold.
+      taggerSchedule: await scheduledTagView().catch(() => null),
       // Daily-token-budget tier (normal|soft|hard); 'normal' when the cap is off.
       budget: { mode: budgetCurrentMode() },
       ollama: { url: config.ollama.url, model: config.ollama.model },
       // Password never leaves the process (passSet only). Env flags are
-      // per-field because server.ts applies setup-config per-field.
+      // per-field because server.ts applies setup-config per-field. This is
+      // the DIRECT Navidrome connection: in music-router mode the live
+      // connection points at the router, and these stay on file (#692).
       navidrome: {
-        url: config.navidrome.url,
-        user: config.navidrome.user,
-        passSet: !!config.navidrome.password,
+        ...(await storedNavidromeView()),
         env: navidromeEnvLocks(NAVIDROME_ENV_ENABLED),
       },
+      musicMode: currentSelection().mode,
       // What timezone '' (Auto) resolves to, for the UI's Auto label.
       serverTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       values: {
@@ -94,6 +108,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // Repaired on the way out via the same function the air path uses: a
         // profile switch or backup restore can seed an off-step value (#1576).
         handover: { offsetMinutes: handoverOffsetMinutes() },
+        // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
+        autoReturn: { minutes: autoReturnMinutes() },
         djBehaviour: s.djBehaviour,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,
@@ -103,6 +119,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         archive: s.archive,
         // Edited from the Backup panel, but saved through POST /settings.
         backups: s.backups,
+        // Scheduled tagging (#2282), edited on the Library Tagger's Run tab.
+        tagger: s.tagger,
         stream: s.stream,
         loudness: s.loudness,
         silenceTrim: s.silenceTrim,
@@ -150,6 +168,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         scrobble: s.scrobble,
         // privacy.password arrives redacted ('set'/'').
         privacy: s.privacy,
+        alexa: s.alexa,
         requests: s.requests,
       },
       defaults: {
@@ -199,7 +218,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // The same answer for Firecrawl; null with a key on file means that key
         // is another provider's, and searches refuse it.
         firecrawlKeySource: firecrawlKeySource(),
-        // The keyed providers (Tavily, Brave, Firecrawl) that would refuse the
+        // The keyed providers (Tavily, Brave, Firecrawl, Outcrawl, SpecStream) that would refuse the
         // key on file, so the page can warn for whichever one is picked.
         keyRefusedBy: searchKeyRefusedBy(),
       },
@@ -241,8 +260,23 @@ export async function logCompatDetection(): Promise<void> {
 // settings.update(): backup restore hands update() a whole settings.json, and
 // a key from a newer version must cost one setting, not the whole restore.
 router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) => {
+  // A steer starts and ends through /steer, which serialises the write, works
+  // out its opening tracks, clears a takeover and refuses a window that has
+  // already run out. Through here it would do none of that.
+  if (req.body && typeof req.body === 'object' && 'steer' in req.body) {
+    return res.status(400).json({ error: 'start or clear a steer with POST or DELETE /steer' });
+  }
   try {
-    const result = await settings.update(req.body || {});
+    // A hosted station's LLM route and voice engine belong to its box agent
+    // (setup/hosted.ts): those keys are dropped, the rest of the save applies.
+    const { patch: body, dropped } = stripManagedSettings(req.body || {}, {
+      defaultEngine: (settings.get() as any)?.tts?.defaultEngine,
+    });
+    // A takeover saved here ends a running steer, as one pinned through
+    // /schedule/override does (broadcast/takeover-steer.ts).
+    const result = 'scheduleOverride' in body
+      ? (await updateEndingSteer(body)).result
+      : await settings.update(body);
     // context.ts reads the live settings cache, so the update already applies;
     // the route only owns the operator-facing log.
     if ('weather' in (req.body || {})) {
@@ -256,12 +290,12 @@ router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) 
     }
     // Re-detect a changed LLM connection in the background: the save must not
     // wait on a probe of a server that may be down.
-    if (req.body?.llm !== undefined) void logCompatDetection();
+    if (body?.llm !== undefined) void logCompatDetection();
     // Re-probe now so the admin badge doesn't wait out the 30s probe tick.
-    if (req.body?.tts?.remote?.url !== undefined) {
+    if (body?.tts?.remote?.url !== undefined) {
       await remoteTts.refresh();
     }
-    res.json(result);
+    res.json(dropped.length ? { ...result, managed: dropped } : result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -316,6 +350,7 @@ router.get('/settings/llm/swap/fit', requireAdmin, async (_req, res) => {
 // admin UI only ever sees a leg's headers redacted. Answers only the receipt —
 // never update()'s raw `saved`, which carries unredacted keys and header values.
 router.post('/settings/llm/swap', requireAdmin, async (_req, res) => {
+  if (isHosted()) return res.status(403).json({ error: 'The LLM is managed by SUB/WAVE Cloud on this station.' });
   try {
     await settings.load();
     const plan = planSwap();
@@ -353,11 +388,17 @@ router.post('/settings/secrets', requireAdmin, async (req, res) => {
       if (trimmed.length > 4096) continue;
       patch[key] = trimmed;
     }
-    if (Object.keys(patch).length === 0) {
-      return res.json({ saved: [] });
+    // Hosted: the LLM, voice and embedding keys are the box agent's
+    // (setup/hosted.ts); the reply names the ones it dropped, as POST /settings does.
+    const { patch: allowed, dropped } = stripManagedSecrets(patch);
+    const managed = dropped.length ? { managed: dropped } : {};
+    if (Object.keys(allowed).length === 0) {
+      return res.json({ saved: [], ...managed });
     }
-    await saveSecrets(patch);
-    res.json({ saved: Object.keys(patch) });
+    await saveSecrets(allowed);
+    // A saved Discogs token is asked again, even one Discogs refused before.
+    if ('DISCOGS_TOKEN' in allowed) forgetDiscogsRefusal();
+    res.json({ saved: Object.keys(allowed), ...managed });
   } catch (err: unknown) {
     console.error('[settings/secrets]', err);
     res.status(400).json({ error: 'Failed to save secrets' });
@@ -393,16 +434,22 @@ router.post('/settings/navidrome', requireAdmin, async (req, res) => {
 
     // The merged connection must stay complete; a blank url/user is a cleared
     // field, not "keep".
+    const stored = await storedNavidrome();
     const merged = {
-      url: submitted.url ?? config.navidrome.url,
-      user: submitted.user ?? config.navidrome.user,
-      pass: submitted.pass ?? config.navidrome.password,
+      url: submitted.url ?? stored.url,
+      user: submitted.user ?? stored.user,
+      pass: submitted.pass ?? stored.password,
     };
     if (!merged.url || !merged.user || !merged.pass) {
       return res.status(400).json({ ok: false, error: 'url, user, and pass are all required' });
     }
 
     await saveSetupConfig({ navidrome: submitted });
+    // In music-router mode the router is the live connection; the Navidrome
+    // credentials are kept for switching back and must not hijack it.
+    if (currentSelection().mode === 'router') {
+      return res.json({ ok: true, live: false });
+    }
     applyNavidromeToLiveConfig(submitted);
     // Both caches describe the OLD server; drop them so the picker can't draw
     // song ids that no longer resolve.
@@ -462,12 +509,13 @@ router.post('/settings/navidrome/players/real-path', requireAdmin, async (_req, 
 // no stored-cred fallback on purpose.
 router.post('/settings/navidrome/test', requireAdmin, async (req, res) => {
   const b = req.body || {};
+  const stored = await storedNavidrome();
   const url =
     typeof b.url === 'string' && b.url.trim()
       ? b.url.trim().replace(/\/$/, '')
-      : config.navidrome.url;
-  const user = typeof b.user === 'string' && b.user.trim() ? b.user.trim() : config.navidrome.user;
-  const pass = typeof b.pass === 'string' && b.pass ? b.pass : config.navidrome.password;
+      : stored.url;
+  const user = typeof b.user === 'string' && b.user.trim() ? b.user.trim() : stored.user;
+  const pass = typeof b.pass === 'string' && b.pass ? b.pass : stored.password;
   if (!url || !user || !pass) {
     return res.json({ ok: false, error: 'url, user, and pass are required' });
   }

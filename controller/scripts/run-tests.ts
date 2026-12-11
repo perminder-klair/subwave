@@ -48,6 +48,9 @@
 // on by default, so any test that queues or airs a library track would
 // otherwise send its title to lrclib.net. Port 9 has no listener, so such a
 // lookup fails at once and backs off. A file that tests LRCLIB sets its own.
+//
+// MUSICBRAINZ_URL is cleared, so a shell that points the station at a mirror
+// still runs the tests against the musicbrainz.org default their fakes expect.
 
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -87,6 +90,9 @@ const swept = sweepStaleStateDirs(tmpdir());
 if (swept.length > 0) console.log(`Removed ${swept.length} stale test STATE_DIR(s) left by a killed run.\n`);
 const stateDir = mkdtempSync(join(tmpdir(), STATE_DIR_PREFIX));
 
+const testEnv: NodeJS.ProcessEnv = { ...process.env, STATE_DIR: stateDir, SUBWAVE_TEST_RUN_STATE_DIR: stateDir, LRCLIB_URL: 'http://127.0.0.1:9' };
+delete testEnv.MUSICBRAINZ_URL;
+
 // `--import tsx` loads .ts directly and is inherited by each subprocess, as is
 // the state-dir preload. The spec reporter is forced so a non-TTY doesn't fall
 // back to TAP.
@@ -104,7 +110,7 @@ const { status } = spawnSync(
   ],
   {
     stdio: 'inherit',
-    env: { ...process.env, STATE_DIR: stateDir, SUBWAVE_TEST_RUN_STATE_DIR: stateDir, LRCLIB_URL: 'http://127.0.0.1:9' },
+    env: testEnv,
   },
 );
 

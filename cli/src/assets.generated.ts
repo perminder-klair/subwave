@@ -132,6 +132,9 @@ services:
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
     container_name: sub-wave-controller
     restart: unless-stopped
+    # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
+    # \`docker exec … tsx\` helper) that Node would leave as zombies.
+    init: true
     logging: *default-logging
     depends_on:
       broadcast:
@@ -144,8 +147,9 @@ services:
       # Enables the production-only admin gate (refuses to boot without
       # ADMIN_USER + ADMIN_PASS).
       - NODE_ENV=production
-      # Schedule slots are day-of-week + hour via date.getHours(); without TZ
-      # the container runs UTC and fires shows an hour early during BST.
+      # Schedule slots follow the station timezone (Settings, \`timezone\`);
+      # left on Auto they follow this TZ, and without it the container runs
+      # UTC and fires shows an hour early during BST.
       - TZ=\${TZ:-Europe/London}
       - STATE_DIR=/var/sub-wave
       - SOUNDS_DIR=/sounds
@@ -162,6 +166,13 @@ services:
       # Acoustic-analysis sidecar (default-on below). Probed first, then a
       # local venv; falls through to NULL analysis. See music/analyzer.ts.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Per-container stats for the admin Stats panel, via the socket-proxy —
       # the controller never touches the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -181,6 +192,53 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Speaks the Subsonic API the controller already uses and answers it from
+  # music-source plugins: Jellyfin, Plex, Navidrome, the demo library, and any
+  # plugin dropped into state/router/plugins/. Idle until Admin → Music source
+  # selects it — a Navidrome station never routes through it.
+  # Internal only: the controller, Liquidsoap and the analyzer reach it on the
+  # compose network as http://router:4534. It mounts ONLY state/router (its
+  # config, plugins and plugin data): plugins are code, and must not see the
+  # station's other secrets.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: \${ROUTER_MEM_LIMIT:-512m}
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      # Optional per-field overrides for the built-in sources. Env always wins
+      # over the admin form and locks the field there; blank = the form decides.
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      # A Jellyfin or Plex running on the Docker host itself.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 10s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -217,6 +275,8 @@ services:
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
     container_name: sub-wave-web
     restart: unless-stopped
+    # tini as PID 1, as on the controller: reaps orphaned children.
+    init: true
     logging: *default-logging
     depends_on:
       # The homepage renders per-request against the controller — starting web
@@ -227,7 +287,6 @@ services:
       - NODE_ENV=production
       - SUBWAVE_HOMEPAGE=\${SUBWAVE_HOMEPAGE:-player}
       - SUBWAVE_DISCOVERY_BENCH=\${SUBWAVE_DISCOVERY_BENCH:-}
-      - SUBWAVE_DJ_BRAIN_ENABLED=\${SUBWAVE_DJ_BRAIN_ENABLED:-false}
       # RUNTIME source of truth for absolute URLs (canonicals, og:url,
       # robots.txt, sitemap.xml) — the generic image serves any domain.
       - SITE_URL=\${SITE_URL:-}
@@ -374,8 +433,16 @@ services:
       - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
+      # Whole-file facets (loudness v2, edges): their own lane width on this host.
+      - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
+      - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # CLAP isn't gated, but anonymous HF downloads are rate-limited. Same var
       # as tts-heavy — set once and both sidecars pick it up.
       - HF_TOKEN=\${HF_TOKEN:-}
@@ -513,6 +580,9 @@ services:
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
     container_name: sub-wave-controller
     restart: unless-stopped
+    # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
+    # \`docker exec … tsx\` helper) that Node would leave as zombies.
+    init: true
     logging: *default-logging
     depends_on:
       broadcast:
@@ -538,6 +608,13 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Admin Stats panel via the socket-proxy — the controller never touches
       # the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -558,6 +635,53 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Speaks the Subsonic API the controller already uses and answers it from
+  # music-source plugins: Jellyfin, Plex, Navidrome, the demo library, and any
+  # plugin dropped into state/router/plugins/. Idle until Admin → Music source
+  # selects it — a Navidrome station never routes through it.
+  # Internal only: the controller, Liquidsoap and the analyzer reach it on the
+  # compose network as http://router:4534. It mounts ONLY state/router (its
+  # config, plugins and plugin data): plugins are code, and must not see the
+  # station's other secrets.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: \${ROUTER_MEM_LIMIT:-512m}
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      # Optional per-field overrides for the built-in sources. Env always wins
+      # over the admin form and locks the field there; blank = the form decides.
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      # A Jellyfin or Plex running on the Docker host itself.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 10s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -592,6 +716,8 @@ services:
         - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
     container_name: sub-wave-web
     restart: unless-stopped
+    # tini as PID 1, as on the controller: reaps orphaned children.
+    init: true
     logging: *default-logging
     depends_on:
       # The homepage renders per-request against the controller — starting web
@@ -602,7 +728,6 @@ services:
       - NODE_ENV=production
       - SUBWAVE_HOMEPAGE=\${SUBWAVE_HOMEPAGE:-player}
       - SUBWAVE_DISCOVERY_BENCH=\${SUBWAVE_DISCOVERY_BENCH:-}
-      - SUBWAVE_DJ_BRAIN_ENABLED=\${SUBWAVE_DJ_BRAIN_ENABLED:-false}
       - SITE_URL=\${SITE_URL:-}
       # Set to 1 to keep the shared product pages (landing, docs, news,
       # catalogs) self-canonical + in this install's sitemap instead of
@@ -729,8 +854,16 @@ services:
       - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
+      # Whole-file facets (loudness v2, edges): their own lane width on this host.
+      - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
+      - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -844,6 +977,9 @@ services:
     platform: linux/amd64
     container_name: sub-wave-controller
     restart: unless-stopped
+    # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
+    # \`docker exec … tsx\` helper) that Node would leave as zombies.
+    init: true
     logging: *default-logging
     depends_on:
       broadcast:
@@ -868,6 +1004,13 @@ services:
       - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
+      # The music router (below). Only used when Admin → Music source selects it.
+      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
+      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
+      - ROUTER_UID=\${ROUTER_UID:-1000}
+      - ROUTER_GID=\${ROUTER_GID:-1000}
       # Admin Stats panel via the socket-proxy — the controller never touches
       # the raw Docker socket. Unset to disable.
       - DOCKER_HOST=tcp://docker-socket-proxy:2375
@@ -897,6 +1040,51 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------------------
+  # ROUTER — music sources beyond Navidrome (#692)
+  # -------------------------------------------------------------------------
+  # Idle until Admin → Music source selects it. Dev runs \`tsx watch\`
+  # against bind-mounted source, like the controller. To develop SUB/WAVE with
+  # no music server at all, pick "Demo library" in the onboarding wizard (or
+  # set ROUTER_SOURCE=mock here for a router that serves it before setup).
+  # Bound to loopback only, for poking it with curl; mounts only state/router.
+  router:
+    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.router
+    container_name: sub-wave-router
+    restart: unless-stopped
+    logging: *default-logging
+    # Plugins are third-party code: unprivileged, no capabilities, no way to
+    # regain them. The controller hands config.json and data/ to this uid.
+    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - TZ=\${TZ:-Europe/London}
+      - ROUTER_LOG_REQUESTS=\${ROUTER_LOG_REQUESTS:-}
+      - JELLYFIN_URL=\${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
+      - JELLYFIN_USER=\${JELLYFIN_USER:-}
+      - PLEX_URL=\${PLEX_URL:-}
+      - PLEX_TOKEN=\${PLEX_TOKEN:-}
+      - PLEX_SECTION=\${PLEX_SECTION:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:\${ROUTER_PORT:-4534}:4534"
+    command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
+    volumes:
+      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
+      - ./router/src:/app/src
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
 
   # -------------------------------------------------------------------------
   # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
@@ -1022,8 +1210,16 @@ services:
       - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
+      # Whole-file facets (loudness v2, edges): their own lane width on this host.
+      - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
+      - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=\${HF_TOKEN:-}
     volumes:
@@ -1095,18 +1291,28 @@ export const COMPOSE_ANALYZER_GPU_YML = `# GPU opt-in overlay for the analyzer �
 #
 # Requirements: NVIDIA driver + Container Toolkit only (cu128 wheels vendor the
 # CUDA runtime). The worker picks the device itself (ANALYZE_DEVICE=auto: cuda
-# when torch sees a GPU, else cpu with a warning — a misconfigured host
-# degrades, not fails). ANALYZE_DEVICE=cpu in .env forces CPU without dropping
-# the overlay.
+# when torch sees a GPU and a test op runs on it, else cpu with a warning — a
+# misconfigured host, or a card this build has no kernels for, degrades, not
+# fails). An explicit ANALYZE_DEVICE=cuda falls back the same way, and
+# ANALYZE_DEVICE=cpu in .env forces CPU without dropping the overlay.
 #
 # After ~5 idle minutes the worker drops its models out of VRAM so a
 # co-resident TTS/LLM gets the card back (ANALYZE_IDLE_UNLOAD_S tunes it;
 # 0 keeps them resident). A few hundred MB of CUDA context remain until the
 # container stops.
+#
+# The image is built once per torch wheel (#2280). Unset, ANALYZER_CUDA_TAG
+# follows SUBWAVE_VERSION like every other image: the cu128 build, for Turing
+# (RTX 20-series, GTX 16-series) and newer. An older card needs the cu124
+# build: set ANALYZER_CUDA_TAG in .env to its architecture tag (maxwell,
+# pascal or volta), or to <version>-cu124 to pin a release. The tag table is in
+# docs/internals/infrastructure.md (#aio-cuda-tags).
 services:
   analyzer:
-    image: ghcr.io/perminder-klair/subwave-analyzer-cuda:\${SUBWAVE_VERSION:-latest}
-    # Local build with this overlay applied mirrors the published cuda image.
+    image: ghcr.io/perminder-klair/subwave-analyzer-cuda:\${ANALYZER_CUDA_TAG:-\${SUBWAVE_VERSION:-latest}}
+    # Local build with this overlay applied mirrors the published cu128 image,
+    # whatever ANALYZER_CUDA_TAG says; for the cu124 one, build with
+    # --build-arg TORCH_CUDA=cu124.
     build:
       args:
         WITH_CLAP: 1
@@ -1135,7 +1341,7 @@ export const ENV_EXAMPLE = `# ════════════════�
 # ═══════════════════════════════════════════════════════════════
 #
 # Just three vars are required to boot the stack. Everything else
-# (Navidrome, LLM, TTS engine, DJ persona, …) is collected by the
+# (music source, LLM, TTS engine, DJ persona, …) is collected by the
 # first-run wizard at http://<your-host>/onboarding after the stack is up.
 #
 # The wizard writes those to state/settings.json, which is the
@@ -1167,8 +1373,6 @@ SITE_URL=
 # TZ=Europe/London
 
 # Web
-# SUBWAVE_DJ_BRAIN_ENABLED=false   # true reveals the alpha DJ Brain admin settings
-#                                  # Runtime flag; recreate the web container after changing.
 # SUBWAVE_HOMEPAGE=player          # or 'landing' for the marketing host
 # SUBWAVE_INDEX_ALL=1              # index the shared docs/news/catalog pages on
 #                                  # THIS domain too; default points their
@@ -1184,6 +1388,14 @@ SITE_URL=
 # release) and moves it forward on \`subwave update\`. Published tags are bare
 # semver (e.g. 0.35.0 or 0.35), plus \`latest\`.
 # SUBWAVE_VERSION=latest
+
+# The CUDA analyzer's tag, read only by docker-compose.analyzer-gpu.yml. Unset
+# follows SUBWAVE_VERSION: the cu128 build, for Turing (RTX 20-series, GTX
+# 16-series) and newer. A Maxwell, Pascal (GTX 10-series) or Volta card needs
+# the cu124 build: set its architecture tag, which moves with each release, or
+# <version>-cu124 to pin one (\`subwave update\` does not move that pin). Tags:
+# docs/internals/infrastructure.md#aio-cuda-tags.
+# ANALYZER_CUDA_TAG=pascal
 
 # ───────── Ports (byo-proxy compose only) ─────────
 # CADDY_PORT=7700
@@ -1239,11 +1451,14 @@ SITE_URL=
 # identity every per-IP limit keys on: the request cooldown and hourly caps,
 # the admin brute-force lockout, the station-password throttle, and like dedup.
 #
-# Leave it unset unless Cloudflare (proxied DNS or a tunnel) is the ONLY way
-# traffic reaches this stack. Unset, the controller uses X-Forwarded-For, which
-# the bundled Caddy only passes through for peers in its trusted_proxies list
-# and otherwise replaces with the real peer — sound on its own. CF-Connecting-IP
-# gets no such filtering, so trusting it when anyone can reach the origin
+# Not needed for \`subwave tunnel\`: Caddy's tunnel listener already hands the
+# controller each listener's address. Unset, the controller uses
+# X-Forwarded-For, which the bundled Caddy only passes through for peers in its
+# trusted_proxies list and otherwise replaces with the real peer — sound on its
+# own. The bundled Caddy also drops CF-Connecting-IP from any other peer, so
+# with it in front this is safe for proxied DNS. Behind any other proxy, leave
+# it unset unless Cloudflare is the ONLY way traffic reaches this stack or the
+# proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
 
@@ -1296,6 +1511,23 @@ SITE_URL=
 # title, would still play. With "Keep Report Real Path on" set, the Doctor samples a few tracks
 # under "real file paths" to show whether they line up.
 # MUSIC_LIBRARY_PATH=
+#
+# Music router (#692) — Jellyfin, Plex or a plugin instead of Navidrome. Pick
+# the source in Admin → Music source (or the onboarding wizard);
+# these only pin a field from env, which then locks it in the form. They reach
+# the \`router\` service, never the controller.
+# JELLYFIN_URL=http://host.docker.internal:8096
+# JELLYFIN_API_KEY=
+# JELLYFIN_USER=
+# PLEX_URL=http://host.docker.internal:32400
+# PLEX_TOKEN=
+# PLEX_SECTION=
+# Where the controller reaches the router. Only for a router you run yourself.
+# MUSIC_ROUTER_URL=http://router:4534
+# The unprivileged uid:gid the router (and its plugins) run as. The controller
+# hands it state/router/config.json and state/router/data; change both together.
+# ROUTER_UID=1000
+# ROUTER_GID=1000
 # TTS_SPEED=0.85
 # Routine fallback refresh uses hourly minute-step cadence, rotated off :00/:02:
 # default 60 (and values >=60) runs hourly at :07, not every N elapsed minutes.
@@ -1317,24 +1549,53 @@ SITE_URL=
 # GOOGLE_GENERATIVE_AI_API_KEY=
 # OPENROUTER_API_KEY=
 # REQUESTY_API_KEY=
+# CHEAPER_INFERENCE_API_KEY=
 # DEEPSEEK_API_KEY=
 # AI_GATEWAY_API_KEY=
 # ELEVENLABS_API_KEY=
 # FISH_API_KEY=
 # SEARCH_API_KEY=tvly-...           # Tavily or Brave Search key (optional, paid/metered),
 #                                   # or a keen_... Keenable key (optional, raises its free limit),
-#                                   # or an fc-... Firecrawl key
+#                                   # or an fc-... Firecrawl key,
+#                                   # or an ock_... Outcrawl key,
+#                                   # or an ss_... SpecStream key
 # SearXNG: no env var. Configure base URL in admin UI → Settings → Search.
 # Embedding key — only when embeddings use a different provider/key than chat
 # (e.g. OpenRouter for embeddings, a local proxy for chat). Blank → inherit the
 # chat key. OpenRouter embeddings also fall back to OPENROUTER_API_KEY above.
 # EMBEDDING_API_KEY=
 
+# ───────── Last.fm (optional — also configurable in admin UI) ─────────
+# Tags need only the API key. Paste it in Settings → Listeners → Last.fm, or
+# set it here; from there Last.fm tags are on by default (Library tagger →
+# Advanced → Enrichment is Auto). Scrobbling is separate and stays off until
+# you enable it in that card; only then are the secret and session key needed.
+# LASTFM_API_KEY=
+# LASTFM_API_SECRET=                # scrobbling only
+# LASTFM_SESSION_KEY=               # scrobbling only; or use Connect in the card
+
 # ───────── Scrobbling (optional — also configurable in admin UI) ─────────
 # LISTENBRAINZ_USER_TOKEN=          # ListenBrainz or LB-compatible scrobbler token
 # LISTENBRAINZ_API_URL=             # optional full submit-listens URL override
 #                                   # e.g. http://koito:4110/apis/listenbrainz/1/submit-listens
-#                                   # otherwise set base URL in admin → Settings → Scrobbling
+#                                   # otherwise set base URL in admin → Settings → Listeners → ListenBrainz
+
+# ───────── Original years (optional — also configurable in admin UI) ─────────
+# Era-bounded shows ask MusicBrainz (keyless) for the original year of reissues
+# and compilations. With a Discogs personal access token (Discogs → Settings →
+# Developers, free), Discogs is asked when MusicBrainz has no year: one search
+# per track, sending its artist and title. Admin → Settings → Library → Enrichment.
+# The same token serves "Tags from Discogs" (off by default, same card): one or
+# two searches per album, sending its artist and album title.
+# DISCOGS_TOKEN=
+# Point this at a MusicBrainz mirror's root (\`/ws/2\` is added) and the
+# MusicBrainz lookups go there instead (Discogs, if set, is still asked on a
+# miss). musicbrainz.org is asked at its 1 request a second limit; a mirror is
+# asked as fast as it answers, one request at a time. The mirror needs its
+# search indexes built: without them a search finds nothing, and each track is
+# stamped "not found" and asked again only by
+# \`npm run analyze -- --facets year --where unmeasurable:not-found\`.
+# MUSICBRAINZ_URL=https://musicbrainz.org
 
 # ───────── Lyrics (optional) ─────────
 # The LRCLIB fallback (admin → Settings → Listeners → Lyrics panel, on by
@@ -1343,6 +1604,15 @@ SITE_URL=
 # this at your own instance and no track names leave your network, or switch
 # the fallback off in that panel.
 # LRCLIB_URL=https://lrclib.net
+
+# ───────── LLM prices (optional) ─────────
+# The Stats page estimates LLM cost from models.dev's public price catalogue
+# (a plain download, no key), cached in state/llm-pricing.json. It is fetched
+# only once the station has used a cloud model, at most once a day; local and
+# self-hosted models never fetch it. Point this at a mirror of
+# https://models.dev/api.json, or set it to \`off\` to fetch nothing and use the
+# built-in price table.
+# LLM_PRICING_URL=https://models.dev/api.json
 
 # ───────── Acoustic analysis (CLAP audio-similarity + Demucs vocals) ─────────
 # The analysis pass (npm run analyze / admin "Analyze audio") computes bpm, key,
@@ -1386,6 +1656,34 @@ SITE_URL=
 #                        # both station and GPU hosts. Each worker can load its
 #                        # own models, increasing CPU/RAM/VRAM plus network and
 #                        # source-server demand; tune to the smaller host limit.
+# ANALYZE_WHOLE_FILE=1   # opt-in: every analysis run also measures the
+#                        # whole-file facets for tracks that need them —
+#                        # loudness v2 (integrated loudness + true peak over the
+#                        # WHOLE file at its own rate) and edges (silence at both
+#                        # ends + the decoded length, used by silence trim). One
+#                        # ffmpeg decode per track, streamed from the music
+#                        # server; the first library pass reads every file once.
+#                        # Unset = off. On demand instead:
+#                        #   npm run analyze -- --facets loudness,edges
+# ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
+#                        # re-measures once their edges can place the window
+#                        # (1-100000). Each is a tail-window request (plus a
+#                        # Demucs pass with vocal detection on); the rest go
+#                        # next run, so the first run after an upgrade does
+#                        # not queue the whole backlog at once.
+# ANALYZE_WHOLE_FILE_CONCURRENCY=4  # whole-file facet jobs in flight (1-32).
+#                        # The analyzer runs them in their own lane (one ffmpeg
+#                        # process each, no model), outside ANALYZE_CONCURRENCY's
+#                        # pool; set the SAME value on station and analyzer
+#                        # hosts. The bound is mostly reading files from the
+#                        # music server.
+# ANALYZE_WHOLE_FILE_TIMEOUT_S=900  # analyzer host: wall-clock limit for ONE
+#                        # whole-file run, in seconds (30-7200). Raise it for
+#                        # DJ sets of several hours streamed from a slow server.
+# ANALYZE_WHOLE_FILE_TIMEOUT_MS=960000  # station host: how long the controller
+#                        # waits for that answer (90000-7260000). Keep it 60 s
+#                        # above the analyzer's limit, so the analyzer reports
+#                        # its own timeout first.
 # ANALYZE_PROBE_MS=60000  # how long "no analyzer at all" is cached before the
 #                         # /health probe runs again. A backend that ANSWERED is
 #                         # remembered until restart; only the miss is timed, so
@@ -1393,7 +1691,9 @@ SITE_URL=
 #                         # still found within this window. Lower it if you start
 #                         # analyzers by hand and want them picked up sooner.
 # ANALYZE_DEVICE=    # auto (default) / cpu / cuda — torch device for CLAP/Demucs;
-#                    # only meaningful on the cuda analyzer flavour
+#                    # only meaningful on the cuda analyzer flavour. auto and
+#                    # cuda both fall back to cpu, with a warning, when the card
+#                    # fails a one-op self-test (no GPU, or no kernels for it)
 # ANALYZE_IDLE_UNLOAD_S=  # seconds of no CLAP/Demucs use before the models are
 #                         # dropped (0 = keep resident). Defaults per device:
 #                         # 300 on cuda (frees the GPU for co-resident TTS/LLM
@@ -1422,20 +1722,26 @@ SITE_URL=
 # Building from source instead of pulling? \`docker compose build analyzer\` with
 # ANALYZER_HEAVY=1 bakes the stack (or pass WITH_CLAP=1 / WITH_DEMUCS=1 directly).
 #
-# Vocal-gate tuning (#1125). The Demucs vocal stem is thresholded against BOTH
-# its own loud level AND a fraction of the FULL-MIX loud level — the mix floor
-# stops separation bleed on instrumentals from reading as vocals. Raise the
-# floor if instrumentals still slip through (over-compressed masters leak more);
+# Vocal-gate tuning (#1125, #2237). The Demucs vocal stem is thresholded against
+# BOTH its own loud level AND a fraction of the FULL-MIX loud level — the mix
+# floor stops separation bleed on instrumentals from reading as vocals. Each
+# window has its own floor: the opening's was raised on real audio (#2237), the
+# ending's is unchanged. Raise a floor if instrumentals still slip through;
 # lower it if quiet vocals get dropped. Defaults shown.
-# VOCAL_MIX_FLOOR=0.06     # vocal stem must reach >=6% of the full-mix loud level
-# VOCAL_STEM_REL=0.15      # ...OR >=15% of the vocal stem's own loud level
+# VOCAL_HEAD_MIX_FLOOR=0.15  # opening: stem must reach >=15% of the mix's loud level
+# VOCAL_MIX_FLOOR=0.06       # ending: >=6%. Set alone, it sets the opening too
+# VOCAL_STEM_REL=0.15        # ...OR >=15% of the vocal stem's own loud level
 #
 # Optional model overrides (sensible defaults shown):
 # CLAP_MODEL=laion-clap
 # DEMUCS_MODEL=htdemucs   # vocal separation is the slow pass, and the default
 #                         # is also the fastest on CPU we've measured — the
-#                         # mdx*/*_q alternatives are bags of 4 sub-models and
-#                         # run ~3x SLOWER despite the smaller download
+#                         # mdx* alternatives are bags of 4 sub-models and
+#                         # run ~3x SLOWER. The quantised *_q models (mdx_q,
+#                         # mdx_extra_q) aren't supported: the analyzer doesn't
+#                         # ship diffq, so a *_q name loads htdemucs instead
+#                         # and logs one line saying so. mdx and mdx_extra are
+#                         # the same models unquantised
 # DEMUCS_OVERLAP=0.25     # share of each Demucs chunk that overlaps the next
 #                         # (0-0.9; anything else warns and uses 0.25). 0.1
 #                         # measured ~14% faster on CPU with near-identical
@@ -1459,6 +1765,21 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
+# ANALYZE_DOWNBEATS=      # beat-this = use Beat This! on CPU for the head and
+#                         # tail bar grids. Whole-track grids are their own
+#                         # switch in Admin -> Library -> Beat Grids, which
+#                         # this variable never turns on. Included in the
+#                         # standard and heavy analyzer and AIO images.
+#                         # Unset keeps the original timing and
+#                         # preserves saved grids. See docs/tts-heavy.md.
+#                         # Opt-in also for licence reasons: code and weights
+#                         # are MIT, but some training audio is copyrighted
+#                         # (CPJKU/beat_this#18, #21); see CREDITS.md
+# BEAT_THIS_MODEL=/opt/analyzer/models/beat_this-small0.onnx
+#                         # optional model path inside the analyzer container;
+#                         # final0 is supported when its pinned ONNX export is
+#                         # bind-mounted there. small0 is shipped and default.
+# ANALYZE_DOWNBEAT_THREADS=2 # onnxruntime threads per analyzer worker
 #
 # Which heavy-TTS engines the tts-heavy sidecar loads. Chatterbox AND PocketTTS
 # are both baked into the image, but each costs RAM + a first-boot weight
@@ -1519,12 +1840,30 @@ SITE_URL=
 # like Gemini TTS). It's a station setting, not env: admin → Settings → Voices →
 # Remote. Contract + a 20-line reference server: docs/custom-tts.md
 #
+# A shared Kokoro server for the built-in *Kokoro* engine. Set it and the
+# controller renders Kokoro there instead of loading the model itself (about
+# 880 MiB resident), so several stations on one box hold one model between
+# them. Voices, language and speed work as before. The server answers
+# POST /v1/speak { text, voice, lang, speed } with WAV bytes and
+# GET /v1/health with { "ok": true }; while it's unreachable, Kokoro speech
+# falls back to Piper. Unset (the default) runs Kokoro in the controller.
+# KOKORO_URL=http://kokoro:8880
+#
 # Memory ceilings for the model-loading sidecars (OOM containment — keeps a
 # runaway model load from taking down the host's other services). Defaults are
 # generous; raise for the heavy analyzer on large libraries, lower on a
 # constrained host. TTS_HEAVY_MEM_LIMIT only matters with --profile tts-heavy.
 # ANALYZER_MEM_LIMIT=6g
 # TTS_HEAVY_MEM_LIMIT=10g
+#
+# JavaScript heap, in MB, for the Observatory's sound-map projection child.
+# Unset uses Node's default, which scales with the host's memory. The child
+# fits as many tracks as that heap holds (at most 40,000, about 52 KB each)
+# and places the rest, so a smaller heap fits a coarser map instead of running
+# out during the fit; loading and placing a very large library still need
+# room. Values below 512 are raised to 512. Raise this for a finer map on a
+# small host, or if the Observatory reports the run ran out of memory.
+# SUBWAVE_MAP_HEAP_MB=4096
 #
 # HuggingFace token — lets the tts-heavy sidecar lazily download gated model
 # weights at runtime (PocketTTS cloning weights; some CLAP/Demucs checkpoints).
@@ -1533,4 +1872,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.29.0`; // x-release-please-version
+export const CLI_VERSION = `1.35.0`; // x-release-please-version

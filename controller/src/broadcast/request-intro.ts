@@ -10,6 +10,8 @@ import { requestsAllowed } from './dj-budget.js';
 import * as session from './session.js';
 import type { Persona } from './queue/types.js';
 import type { HostSpeechStamp } from './session.js';
+import { dedicationSpeech } from '../alexa/dedications.js';
+import type { RequestDedication } from './request-ledger.js';
 
 export interface QueuedRequestIntro {
   introScript: string | null;
@@ -26,6 +28,8 @@ export async function generateQueuedRequestIntro(
   options: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<QueuedRequestIntro> {
   const owner = session.captureAutomaticHostSpeech(session.onAirPersona());
+  const dedication = args.dedication as RequestDedication | null | undefined;
+  const { dedication: _dedication, ...promptArgs } = args;
   const deadlineAt = options.timeoutMs == null ? null : Date.now() + Math.max(0, options.timeoutMs);
   const runGenerate = async (input: Record<string, unknown>): Promise<string> => {
     const withSignal = options.signal ? { ...input, signal: options.signal } : input;
@@ -43,23 +47,36 @@ export async function generateQueuedRequestIntro(
   // queues and acks; it just airs without a written intro.
   try {
     const script = autoVoiceAllowed() && requestsAllowed()
-      ? await runGenerate({ ...args, requestText, persona: owner.persona })
+      ? await runGenerate({ ...promptArgs, requestText, persona: owner.persona })
       : null;
     // The retry must see no listener-derived text at all, or it can echo again:
     // the request text is withheld, and so is the missed artist's NAME (the miss
     // itself stays flagged, so the retry is still honest about the stand-in).
-    const { missedArtist: _missedArtist, ...withoutListenerText } = args;
+    const { missedArtist: _missedArtist, ...withoutListenerText } = promptArgs;
     const guarded = await guardIntro(script, requestText, () =>
       runGenerate({ ...withoutListenerText, persona: owner.persona }));
     const current = session.finalizeAutomaticHostSpeech(guarded.script, owner);
+    const introScript = dedication?.target
+      ? [dedicationSpeech(dedication.target, dedication.locale), current.text].filter(Boolean).join(' ')
+      : current.text;
     return {
-      introScript: current.text,
+      introScript: introScript || null,
       introPersona: current.persona,
       introHostSpeech: current.hostSpeech,
       guard: guarded.guard,
     };
   } catch (err) {
     console.error(`[request] optional intro failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { introScript: null, introPersona: null, introHostSpeech: null, guard: null, failure: 'intro-failed' };
+    // A dedication is user-visible request metadata, not optional LLM copy.
+    // Keep the deterministic announcement when intro generation is unavailable.
+    return {
+      introScript: dedication?.target
+        ? dedicationSpeech(dedication.target, dedication.locale)
+        : null,
+      introPersona: null,
+      introHostSpeech: null,
+      guard: null,
+      failure: 'intro-failed',
+    };
   }
 }

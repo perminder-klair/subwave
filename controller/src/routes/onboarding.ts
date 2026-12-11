@@ -25,9 +25,12 @@ import * as settings from '../settings.js';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { refreshAutoPlaylist } from '../broadcast/scheduler.js';
-import { applyNavidromeToLiveConfig, saveSetupConfig, clearSetupConfigCache } from '../setup/config.js';
+import { applyNavidromeToLiveConfig, loadSetupConfig, saveSetupConfig, clearSetupConfigCache } from '../setup/config.js';
+import { currentSelection, readSelection } from '../setup/music-source.js';
+import { applySelection, prepareSelection } from '../setup/music-source-save.js';
 import { saveSecrets, SECRET_ENV_KEYS, secretValueIssue } from '../setup/secrets.js';
 import { getSetupStatus } from '../setup/firstRun.js';
+import { stripManagedSecrets, stripManagedSettings } from '../setup/hosted.js';
 import { pingWith } from '../music/subsonic.js';
 
 export const router = express.Router();
@@ -154,6 +157,12 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
     const fishIssue = fishAudioIssue(b.tts?.cloud);
     if (fishIssue) throw new Error(fishIssue);
 
+    // A music-source choice (#692) is validated against the router's plugin
+    // manifests up front for the same reason: nothing is written if it fails.
+    const prevSelection = readSelection(await loadSetupConfig());
+    const music = b.music && typeof b.music === 'object' ? await prepareSelection(b.music, prevSelection) : null;
+    if (music && !music.ok) throw new Error(music.error);
+
     // Wizard-managed overlay only; never mutates the live env. Unlike the probe,
     // save does not require the fields (skipping Navidrome is supported). A blank
     // field is "not provided", never "clear": the web wizard sends an empty block
@@ -162,10 +171,20 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
       const nv = providedNavidromeFields(normalizeNavidromeCredentials(b.navidrome));
       if (Object.keys(nv).length) {
         await saveSetupConfig({ navidrome: nv });
-        applyNavidromeToLiveConfig(nv);
+        // Router mode keeps these on file; the router stays the live connection.
+        if (currentSelection().mode !== 'router' && music?.ok !== true) applyNavidromeToLiveConfig(nv);
         clearSetupConfigCache();
       }
     }
+
+    if (music?.ok) {
+      const applied = await applySelection(music.selection, prevSelection, music.status?.plugins ?? []);
+      if (applied.routerError) throw new Error(applied.routerError);
+    }
+
+    // What hosted mode dropped from this save (setup/hosted.ts), so the reply
+    // can say so, as POST /settings does.
+    const managed: string[] = [];
 
     // state/secrets.env (0600), also set on process.env for immediate use.
     if (b.apiKeys && typeof b.apiKeys === 'object') {
@@ -173,7 +192,9 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
       for (const k of SECRET_ENV_KEYS) {
         if (typeof b.apiKeys[k] === 'string') patch[k] = b.apiKeys[k];
       }
-      if (Object.keys(patch).length) await saveSecrets(patch);
+      const { patch: allowed, dropped } = stripManagedSecrets(patch);
+      managed.push(...dropped.map(k => `apiKeys.${k}`));
+      if (Object.keys(allowed).length) await saveSecrets(allowed);
     }
 
     const settingsPatch: any = {};
@@ -184,7 +205,12 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
     if (b.weather && typeof b.weather === 'object') settingsPatch.weather = b.weather;
     if (typeof b.station === 'string') settingsPatch.station = b.station;
     if (typeof b.timezone === 'string') settingsPatch.timezone = b.timezone;
-    if (Object.keys(settingsPatch).length) await settings.update(settingsPatch);
+    // A hosted station's LLM route and voice engine belong to its box agent.
+    const { patch: allowedPatch, dropped } = stripManagedSettings(settingsPatch, {
+      defaultEngine: (settings.get() as any)?.tts?.defaultEngine,
+    });
+    managed.push(...dropped);
+    if (Object.keys(allowedPatch).length) await settings.update(allowedPatch);
 
     // Mark setup complete so the wizard exits even if Navidrome was skipped.
     await saveSetupConfig({ setupCompletedAt: new Date().toISOString() });
@@ -196,7 +222,7 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
       queue.log('error', `Post-onboarding playlist refresh failed: ${err.message}`),
     );
 
-    res.json({ ok: true, status: await getSetupStatus() });
+    res.json({ ok: true, status: await getSetupStatus(), ...(managed.length ? { managed } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, error: err.message || 'save failed' });
   }

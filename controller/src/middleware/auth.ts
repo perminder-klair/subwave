@@ -2,6 +2,9 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { clientIp, LIMITER_MAX_KEYS } from './ratelimit.js';
 import { BoundedKeyMap } from '../util/bounded-key-map.js';
 import { envEnum } from '../util/env.js';
+import { runAs } from '../access/actor.js';
+import { routeNeed, scopesMeet } from '../access/scope-policy.js';
+import { verifyToken } from '../access/tokens.js';
 
 // Admin basic auth. In production ADMIN_USER/ADMIN_PASS are MANDATORY and the
 // controller refuses to start without them; in dev the gate is opt-in.
@@ -13,6 +16,12 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 // address must survive a few typos.
 const MAX_AUTH_FAILURES = 10;
 const AUTH_LOCKOUT_MS = 15 * 60 * 1000;
+// A sign-in form's wrong-password 401 says how many guesses are left once this
+// few remain, so the form can warn before the lock ("2 tries left"). Not sooner:
+// a count on every 401 would hand a guesser a running countdown, and the first
+// typos need no warning. Read cross-origin through middleware/cors.ts.
+const ATTEMPTS_REMAINING_HEADER = 'X-Admin-Attempts-Remaining';
+const ATTEMPTS_WARN_AT = 3;
 // The operator's final say over the lock. Env only: a switch inside the console
 // is out of reach at the one moment it is needed, and setting this takes the
 // same host access that reads ADMIN_PASS. Anything but `off` keeps the lock.
@@ -130,6 +139,14 @@ export function assertAdminConfigured() {
   }
 }
 
+// Whether the route in hand is an on-air press: its stack carries
+// operatorOnAir (middleware/operator-on-air.ts). Read by name so this module
+// imports nothing from the broadcast side.
+function routeIsOnAir(req): boolean {
+  const stack = req.route?.stack;
+  return Array.isArray(stack) && stack.some(layer => layer?.name === 'operatorOnAir');
+}
+
 function authenticateAdmin(req, res, next, challenge = true) {
   if (!ADMIN_AUTH_REQUIRED) return next();
 
@@ -139,7 +156,31 @@ function authenticateAdmin(req, res, next, challenge = true) {
   // in depth, not a guarantee. Durable enforcement belongs at the edge.
   const now = Date.now();
   const device = deviceIdFrom(req);
-  const key = device ? `device:${device}` : `ip:${clientIp(req)}`;
+  const header = req.headers.authorization || '';
+  // An operator token (S6) is checked against its own counter, so an app
+  // holding a revoked or mistyped token can never lock the password out of the
+  // web console, nor the console's typos lock out a paired app.
+  // The scheme name is case-insensitive (RFC 7235).
+  const bearer = /^bearer /i.test(header);
+
+  // A valid token is answered before the lock. Its secret is 192 random bits,
+  // so the lock never stood between a guesser and a token; checked after it,
+  // one bad app behind an address (most apps send no device cookie) would lock
+  // out every good one there for 15 minutes.
+  if (bearer) {
+    const token = verifyToken(header.slice(7).trim());
+    if (token) {
+      const need = routeNeed({ method: req.method, path: req.route?.path ?? req.path, onAir: routeIsOnAir(req) });
+      if (!scopesMeet(token.scopes, need)) {
+        // A refusal by scope is no guess: the token is right, the route is not
+        // its to use.
+        return res.status(403).json({ error: `this device's token can't do that: it needs the ${need} scope`, code: 'scope', needs: need });
+      }
+      return runAs({ kind: 'token', id: token.id, name: token.name, scopes: token.scopes }, next);
+    }
+  }
+
+  const key = `${bearer ? 'bearer:' : ''}${device ? `device:${device}` : `ip:${clientIp(req)}`}`;
   const rec = LOCKOUT_ENABLED ? authStrikes.get(key) : undefined;
 
   if (rec && rec.lockedUntil > now) {
@@ -149,7 +190,6 @@ function authenticateAdmin(req, res, next, challenge = true) {
     return res.status(429).json({ error: 'too many failed attempts, try again later', code: 'admin_locked' });
   }
 
-  const header = req.headers.authorization || '';
   if (header.startsWith('Basic ')) {
     try {
       // First colon only: per RFC 7617 the password may contain colons.
@@ -160,15 +200,15 @@ function authenticateAdmin(req, res, next, challenge = true) {
       if (safeEqual(u, ADMIN_USER) && safeEqual(p, ADMIN_PASS)) {
         // Deliberately touches no counter — see rule 1 above.
         if (!device) issueDeviceCookie(req, res);
-        return next();
+        return runAs({ kind: 'admin' }, next);
       }
     } catch {}
   }
 
-  // Only a presented password is a guess. A request with no Basic header tested
-  // nothing, and counting it let any page that probes an admin route unsigned
-  // spend a shared address's strikes.
-  if (LOCKOUT_ENABLED && header.startsWith('Basic ')) {
+  // Only a presented password or token is a guess. A request with neither
+  // tested nothing, and counting it let any page that probes an admin route
+  // unsigned spend a shared address's strikes.
+  if (LOCKOUT_ENABLED && (header.startsWith('Basic ') || bearer)) {
     // A lapsed lock starts a fresh window, or the next wrong attempt re-locks
     // immediately and the operator gets one try every 15 minutes.
     const entry: StrikeRecord = rec && rec.lockedUntil === 0 ? rec : { failures: [], lockedUntil: 0 };
@@ -176,17 +216,22 @@ function authenticateAdmin(req, res, next, challenge = true) {
     // A repeat keeps its original timestamp, so a stale poller's one strike
     // still decays by time like any other (rule 1).
     const guess = guessMac(header);
-    if (!entry.failures.some(s => s.guess === guess)) {
-      entry.failures.push({ at: now, guess });
-      if (entry.failures.length >= MAX_AUTH_FAILURES) {
-        entry.lockedUntil = now + AUTH_LOCKOUT_MS;
-        entry.failures = [];
-      }
+    if (!entry.failures.some(s => s.guess === guess)) entry.failures.push({ at: now, guess });
+    // Counted before a lock clears the strikes, so the guess that locks reads 0.
+    const remaining = Math.max(0, MAX_AUTH_FAILURES - entry.failures.length);
+    if (remaining === 0) {
+      entry.lockedUntil = now + AUTH_LOCKOUT_MS;
+      entry.failures = [];
     }
     authStrikes.set(key, entry, now);
+    // Only on a console form's own check (requireAdminUi), and only for the
+    // password guess this 401 refuses: a request with no password, a token
+    // included, learns nothing of the count.
+    if (!challenge && !bearer && remaining <= ATTEMPTS_WARN_AT) res.setHeader(ATTEMPTS_REMAINING_HEADER, String(remaining));
   }
 
-  if (challenge && !req.headers[CONSOLE_HEADER]) res.setHeader('WWW-Authenticate', 'Basic realm="SUB/WAVE admin"');
+  // An app with a token never wants the password dialog.
+  if (challenge && !req.headers[CONSOLE_HEADER] && !bearer) res.setHeader('WWW-Authenticate', 'Basic realm="SUB/WAVE admin"');
   return res.status(401).json({ error: 'admin auth required' });
 }
 

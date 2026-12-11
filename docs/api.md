@@ -22,7 +22,8 @@ tabs:
   setup is offered as the local-only alternative.
 - **Integrations** — the stream URLs (with live on/off state per mount),
   now-playing feeds, and paste-ready recipes for **Music Assistant** and **Home
-  Assistant**.
+  Assistant**. To send listener requests from a Home Assistant dashboard or
+  from Assist, see [Request a song from Home Assistant](./homeassistant/README.md).
 - **Webhooks** — the push direction: register outbound HTTP POSTs that fire on
   station events (track changes, requests, on-air segments), with every payload
   shape documented.
@@ -45,6 +46,14 @@ an admin credential:
   live show's host and guests already hydrated.
 - `GET /lyrics/current` — lyrics for the track a listener is hearing, when the
   operator has the Lyrics panel on (see **Lyrics** below).
+
+**Show text for listeners.** A show carries two pieces of text. `description`
+(up to 300 characters, `''` when the operator has not set one) is written for
+listeners. `topic` is the DJ's brief: instructions written for the model, often
+long. Show `description` when it is non-empty and fall back to `topic` when it is
+empty, which is what the web player does. Both `/schedule`'s shows and
+`/now-playing`'s `context.activeShow` carry both fields; `description` is absent
+from an older controller, so treat a missing key as empty.
 
 **Persona souls are opt-in.** A persona's `soul` is its system prompt rather
 than a written bio, so the roster-wide reads above publish it only when the
@@ -71,7 +80,14 @@ each one:
   `/settings`, `/sfx`, `/jingles`, and everything else operational.
   Ten different wrong passwords lock the client for 15 minutes: a `429` with
   `Retry-After` and `{"code":"admin_locked"}`, which refuses the right password
-  too. Re-sending one wrong password counts once. See
+  too. Re-sending one wrong password counts once. A client that draws its own
+  sign-in form checks a password with `GET /admin-auth` (`204` when right, a
+  `401` with no Basic challenge when wrong). Once three or fewer tries are left,
+  that `401` carries `X-Admin-Attempts-Remaining` (`3` down to `0`, where `0` is
+  the try that locked), so the form can warn before the lock. Earlier wrong
+  tries carry no count. Every route behind the same sign-in gate
+  (`requireAdminUi`) sends it the same way, which is `GET /admin-auth` and the
+  console's `GET /geocode`; no ordinary admin route does. See
   [the login recovery notes](updating.md#the-admin-console-wont-accept-your-login).
 
 A station-gated read takes the password in any of three carriers, tried in that
@@ -94,6 +110,63 @@ them here would quietly widen the gate.
 Failed attempts on a station-gated read are rate-limited per IP (20 per 15
 minutes) in their **own** counter — spending them cannot lock a listener out of
 the player's password box, which has a separate one.
+
+## Listener requests
+
+`POST /request` takes a listener's free-text request (see the Connect page for
+the receipt and `GET /request/:id` polling). A client can tell whether the
+request line is open **before** a listener types, from `GET /state` →
+`requests`. This field is a public contract:
+
+```json
+{ "requests": { "open": true } }
+```
+
+```json
+{
+  "requests": {
+    "open": false,
+    "reason": "show",
+    "message": "Requests are closed during Harbour Session. They reopen when the show ends."
+  }
+}
+```
+
+- `open: true` carries nothing else. `open: false` always carries `reason`
+  and `message`, and nothing else.
+- `reason` is `"station"` (the operator turned requests off for the station:
+  **Settings → Station → Listener requests**, or `REQUESTS_DISABLED`) or
+  `"show"` (the show on air, by schedule or takeover, has **Close listener
+  requests** on). The station switch wins when both apply.
+- `message` is the line to show in place of the request form: one line of
+  plain text, never markup, ready to show as it is. Render it as text, not
+  HTML, since it can carry the operator's show name. The lines are
+  `Requests are temporarily closed.` for `station`, and
+  `Requests are closed during <show>. They reopen when the show ends.` for
+  `show` (`Requests are closed during this show. They reopen when it ends.`
+  for a show with no name). When the show after it closes requests too, the
+  `show` line makes no promise to reopen:
+  `Requests are closed during <show>, and the show after it keeps them closed.`
+  Show the line you are given rather than rebuilding it from `reason`.
+- **A missing `requests` field means open.** A controller from before this
+  field publishes none, and its `POST /request` still answers for itself.
+- The field follows the clock and the schedule: when a closing show starts or
+  ends, by the weekly grid or a takeover, the next `GET /state` says so, with
+  no restart. A request accepted before a closing show starts that would air
+  inside it is dropped before it airs, though its `GET /request/:id` status
+  still reads as accepted. Players poll `/state` every 5 s, so a client's copy can lag by
+  its own poll interval.
+
+`GET /state` and `POST /request` read one decision. Whenever `requests.open`
+is `false`, `POST /request` answers `503 { "success": false, "message" }` with
+the same `message`, before it looks anything up. The reverse does **not** make
+every request succeed: `POST /request` can still answer `503` while `/state`
+says open, when nobody is tuned in (the DJ is on autopilot and the request
+line reopens the moment someone listens). That pause is left out of
+`requests` on purpose: the client asking is often the first listener, and
+showing them a closed line would be wrong the moment they tune in. Handle a
+`503` from `POST /request` by showing its `message`, whatever `/state` said.
+The usual `400` and `429` answers apply as well.
 
 ## Lyrics
 

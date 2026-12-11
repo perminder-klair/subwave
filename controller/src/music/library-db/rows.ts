@@ -3,7 +3,10 @@
 // version must degrade to null rather than throw a query.
 
 import type { ExplicitStatus, MoodPoolRecord, MoodPoolRow, EnergyPoolRecord, EnergyPoolRow, TrackKeyRange, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
+import { parseBeatGridProvenance } from '../../schemas/beat-grid.js';
 import { parseOutroVocalJson, parseTailVocalRangesJson, parseVocalRangesJson } from '../lyric-vocal.js';
+import { parseLoudnessCurve } from '../loudness-curve.js';
+import { storedYearUntrusted } from '../era-suspect.js';
 
 export function rowToTrack(row: TrackRow): TrackRecord {
   return {
@@ -19,17 +22,18 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     originalYearCheckedAt: row.original_year_checked_at ?? null,
     isCompilation: row.is_compilation == null ? null : !!row.is_compilation,
     eraUntrusted: row.era_untrusted == null ? null : !!row.era_untrusted,
-    // The composed answer every era consumer reads. OR, not COALESCE: the two
-    // columns are independent evidence and either alone is enough. A row not yet
-    // re-walked since the #1418 migration behaves exactly as it did under #842.
-    yearUntrusted: (row.is_compilation === 1 || row.era_untrusted === 1)
-      ? true
-      : (row.is_compilation == null && row.era_untrusted == null ? null : false),
+    // The composed answer every era consumer reads (era-suspect's stored
+    // verdict: the walk's, else the raw flag on a row not yet re-walked since
+    // the #1418 migration, which behaves exactly as it did under #842).
+    yearUntrusted: storedYearUntrusted(row.is_compilation, row.era_untrusted),
     genres: row.genres ? safeParseArray(row.genres) : [],
     genre: row.genre,
     durationSec: row.duration_sec,
     lastfmTags: row.lastfm_tags ? safeParseArray(row.lastfm_tags) : null,
     lastfmTrackTagsAt: row.lastfm_track_tags_at ?? null,
+    discogsTags: row.discogs_tags ? safeParseArray(row.discogs_tags) : null,
+    discogsRef: row.discogs_ref ?? null,
+    discogsTagsAt: row.discogs_tags_at ?? null,
     lyricExcerpt: row.lyric_excerpt,
     enrichedAt: row.enriched_at,
     moods: row.moods ? safeParseArray(row.moods) : [],
@@ -40,6 +44,7 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     promptHash: row.prompt_hash,
     model: row.model,
     taggedAt: row.tagged_at,
+    taggedMeasured: row.tagged_measured == null ? null : !!row.tagged_measured,
     bpm: row.bpm ?? null,
     musicalKey: row.musical_key ?? null,
     introMs: row.intro_ms ?? null,
@@ -52,6 +57,7 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     pace: row.pace_json ? parsePaceSpans(row.pace_json) : null,
     beats: row.beats_json ? parseMsArray(row.beats_json) : null,
     bars: row.bars_json ? parseMsArray(row.bars_json) : null,
+    gridProvenance: parseGridProvenanceJson(row.grid_provenance_json),
     keyRanges: row.key_ranges_json ? parseKeyRanges(row.key_ranges_json) : null,
     audioMoods: row.audio_moods ? safeParseArray(row.audio_moods) : [],
     audioDescriptors: row.audio_descriptors ? safeParseArray(row.audio_descriptors) : [],
@@ -60,6 +66,9 @@ export function rowToTrack(row: TrackRow): TrackRecord {
     leadSilenceMs: row.lead_silence_ms ?? null,
     tailSilenceMs: row.tail_silence_ms ?? null,
     tailStartMs: row.tail_start_ms ?? null,
+    edgeLeadMs: row.edge_lead_ms ?? null,
+    edgeTailMs: row.edge_tail_ms ?? null,
+    decodedDurationMs: row.decoded_duration_ms ?? null,
     mapX: row.map_x ?? null,
     mapY: row.map_y ?? null,
     explicitStatus: row.explicit_status ?? null,
@@ -89,6 +98,10 @@ export function parseOutroJson(s: string): TrackOutro | null {
         if (Number.isFinite(s) && Number.isFinite(e) && e > s) vocalRanges.push({ startMs: s, endMs: e });
       }
     }
+    // The tail's loudness curve (tail v3): kept when valid, ABSENT when
+    // missing or malformed (a bad point would shift every later one).
+    const loudnessCurve = parseLoudnessCurve(v?.loudnessCurve);
+    const gridProvenance = parseBeatGridProvenance(v?.gridProvenance);
     return {
       startMs: Math.round(startMs),
       ending,
@@ -97,6 +110,8 @@ export function parseOutroJson(s: string): TrackOutro | null {
       beats: msList(v?.beats),
       bars: msList(v?.bars),
       vocalRanges,
+      ...(loudnessCurve ? { loudnessCurve } : {}),
+      ...(gridProvenance ? { gridProvenance } : {}),
     };
   } catch {
     return null;
@@ -222,8 +237,7 @@ export function rowToEnergyPool(row: EnergyPoolRow): EnergyPoolRecord {
     ...rowToMoodPool(row),
     originalYear: row.original_year ?? null,
     isCompilation: row.is_compilation == null ? null : !!row.is_compilation,
-    yearUntrusted: (row.is_compilation === 1 || row.era_untrusted === 1)
-      ? true : (row.is_compilation == null && row.era_untrusted == null ? null : false),
+    yearUntrusted: storedYearUntrusted(row.is_compilation, row.era_untrusted),
     audioMoods: row.audio_moods ? safeParseArray(row.audio_moods) : [],
     bpm: row.bpm ?? null, musicalKey: row.musical_key ?? null,
     introMs: row.intro_ms ?? null, loudnessLufs: row.loudness_lufs ?? null,
@@ -232,4 +246,9 @@ export function rowToEnergyPool(row: EnergyPoolRow): EnergyPoolRecord {
     ...parseTailVocalRangesJson(row.tail_vocal_ranges_json),
     pace: row.pace_json ? parsePaceSpans(row.pace_json) : null,
   };
+}
+
+function parseGridProvenanceJson(value: string | null | undefined) {
+  try { return value ? parseBeatGridProvenance(JSON.parse(value)) : null; }
+  catch { return null; }
 }

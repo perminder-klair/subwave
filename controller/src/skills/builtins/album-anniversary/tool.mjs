@@ -10,7 +10,11 @@ export default async function checkAlbumAnniversary(ctx, state, services) {
   const artistName = track?.artist;
   if (!albumName || !artistName) return { available: false };
   if (!Number.isFinite(albumYear) || albumYear < 1900) return { available: false };
-  const years = new Date().getFullYear() - albumYear;
+  // The station's year (ctx.date.iso is station-zone), not the host clock's:
+  // the two differ for a few hours around New Year (#2503).
+  const stationYear = Number(/^(\d{4})-/.exec(String(ctx?.date?.iso ?? ''))?.[1]);
+  const thisYear = Number.isInteger(stationYear) ? stationYear : new Date().getFullYear();
+  const years = thisYear - albumYear;
   if (years < 5) return { available: false };
   if (years % 5 !== 0) return { available: false };
   return { available: true, album: albumName, artist: artistName, years, releasedYear: albumYear };

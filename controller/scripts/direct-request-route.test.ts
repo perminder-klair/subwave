@@ -1299,7 +1299,8 @@ test('an agent that fails at its deadline still leaves the interpreter 20 s and 
   const entry = listenerEntry('Bohemian Rhapsody by Queen');
   const settled = resolveListenerRequest(entry);
   await advanceUntilSettled(t, entry, 70_000);
-  assert.equal((await settled).outcome, 'matched');
+  await settled;
+  assert.equal(entry.outcome, 'matched');
   assert.equal(queue.upcoming[0].track.id, exact.id);
   assert.equal(bodies.length, 1, 'the interpreter was given its time');
   agentError = null;
@@ -1313,7 +1314,8 @@ test('a raised Agent deadline is honoured: an answer at 70 s still queues', asyn
   const entry = listenerEntry('Bohemian Rhapsody by Queen');
   const settled = resolveListenerRequest(entry);
   await advanceUntilSettled(t, entry, 75_000);
-  assert.equal((await settled).outcome, 'matched');
+  await settled;
+  assert.equal(entry.outcome, 'matched');
   assert.equal(queue.upcoming[0].track.id, exact.id);
 });
 
@@ -1325,7 +1327,8 @@ test('requestTimeoutMs bounds one generation and never shortens the request', as
   const entry = listenerEntry('Bohemian Rhapsody by Queen');
   const settled = resolveListenerRequest(entry);
   await advanceUntilSettled(t, entry, 35_000);
-  assert.equal((await settled).outcome, 'matched');
+  await settled;
+  assert.equal(entry.outcome, 'matched');
 });
 
 test('the interpreter is capped by the time left, so the literal parse runs instead of a timeout', async t => {
@@ -1359,6 +1362,26 @@ test('the ceiling is the agent deadline plus a fallback reserve, and it still en
   assert.equal(entry.status, 'failed');
   assert.equal(entry.outcome, 'timeout');
   assert.equal(queue.upcoming.length, 0);
+});
+
+test('a deadline that passes while push() runs still records the queued track, never a timeout', async t => {
+  catalogueSongs = [filler, exact];
+  // push() inserts in its synchronous part and settles after the ceiling.
+  const realPush = queue.push.bind(queue);
+  t.mock.method(queue, 'push', async (args: any) => {
+    const pos = realPush(args);
+    await new Promise(resolve => setTimeout(resolve, 100_000));
+    return pos;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + 10_800_000 });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 110_000);
+  await settled;
+  assert.ok(requestResolutionTimeoutMs() < 100_000, 'the ceiling passed while push() ran');
+  assert.equal(entry.status, 'resolved');
+  assert.equal(entry.outcome, 'matched');
+  assert.equal(queue.upcoming[0].track.id, exact.id);
 });
 
 for (const [text, song, fields] of [

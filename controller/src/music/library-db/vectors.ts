@@ -51,6 +51,12 @@ export function knnByAudioVector(vec: number[] | Float32Array, k: number, opts: 
 // Sizing by the raw set size over-reads; the exact pass below covers the rest.
 const EXCLUDE_WIDEN_K_FACTOR = 3;
 
+// sqlite-vec refuses a KNN `k` above this ("k value in knn query too large").
+// Every read is clamped to it, so a large exclusion set or a wide read asks for
+// as many neighbours as the index will give and returns fewer than k, never a
+// throw (#2441).
+export const VEC_KNN_MAX_K = 4096;
+
 // `table` is a hardcoded vec0 table name, never user input, so interpolating it
 // is safe; the MATCH buffer is still bound.
 function knnByBuffer(
@@ -66,7 +72,7 @@ function knnByBuffer(
     `SELECT id, distance FROM ${table} WHERE embedding MATCH ? ORDER BY distance LIMIT ?`,
   );
   const run = (limit: number): KnnHit[] => {
-    const rows = stmt.all(buf, limit) as Array<{ id: string; distance: number }>;
+    const rows = stmt.all(buf, Math.min(limit, VEC_KNN_MAX_K)) as Array<{ id: string; distance: number }>;
     const hits: KnnHit[] = [];
     for (const r of rows) {
       if (excludeId && r.id === excludeId) continue;
@@ -80,7 +86,7 @@ function knnByBuffer(
   const widened = Math.min(want, k * EXCLUDE_WIDEN_K_FACTOR);
   const hits = run(base + widened);
   // Short of k means the overlap is larger than assumed; pay for full widening.
-  if (hits.length < k && widened < want) return run(base + want);
+  if (hits.length < k && widened < want && base + widened < VEC_KNN_MAX_K) return run(base + want);
   return hits;
 }
 

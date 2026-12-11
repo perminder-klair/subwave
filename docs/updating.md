@@ -18,8 +18,9 @@ Two minutes, once, and rollback stops being a research project.
 **Admin → Settings → Backup → Export** downloads a zip containing
 `settings.json`, the
 show schedule, the library tag database (`library.db` — a consistent online
-copy, not a raw file grab), your jingles, SFX, custom voices, themes, skills
-and persona avatars.
+copy, not a raw file grab), the never-play list (`blocklist.json`: blocked
+tracks, albums, artists and rules), your jingles, SFX, custom voices, themes,
+skills and persona avatars.
 
 Two things it deliberately does **not** contain:
 
@@ -35,7 +36,10 @@ backup you share shows your folder layout.
 Restoring runs the archive through the same checks the dedicated imports
 use. `jingles.m3u` is never copied: it is rebuilt from the restored
 `jingles.json`, keeping only entries with an ordinary audio filename.
-`sfx.json` keeps only rows of the shape the effect library writes. A skill's
+`sfx.json` keeps only rows of the shape the effect library writes. The
+never-play list replaces the station's and takes effect at once, without a
+restart; a backup made before it was included leaves the current list alone.
+A skill's
 `tool.mjs` that isn't already live on this station is held for review rather
 than loaded — see [custom skills](custom-skills.md#restoring-a-backup). The
 restore reports anything it left out. Still: restore backups you made, or that
@@ -127,6 +131,12 @@ Run them in that order:
 CLI's own release, then pulls and recreates. It only moves a **concrete**
 version pin — an install deliberately following `latest` stays on `latest`.
 
+`subwave update` exits non-zero when any step fails: the stack isn't running,
+`git pull` (clone installs), the image pull, the build, or `up`. A script or
+cron job can check `$?` to tell that an update didn't land. A failed image pull
+still recreates what it can, but ends with a warning that images may be stale
+instead of "update complete". Re-run once the registry is reachable.
+
 If `update` warns that your compose files are behind the CLI, `sync` was
 skipped: run it, then run `subwave update` again.
 
@@ -140,6 +150,11 @@ docker compose up -d
 Pin `SUBWAVE_VERSION` in `.env` first if you want a repeatable version rather
 than whatever `latest` resolves to today. Same flow with
 `-f docker-compose.byo.yml`.
+
+`pull` only refreshes images for the services your compose file already lists.
+When a release adds a service (the music `router`, for one), download the
+release's `docker-compose.yml` (or `.byo.yml`) over yours first, keeping your
+`.env`, then pull and `up -d`. The CLI's `subwave sync` does this for you.
 
 ### Clone install
 
@@ -251,6 +266,12 @@ with them. Two consequences worth knowing before you do it:
   migrations. An older build opening a newer database mostly just ignores the
   extra columns, but a few historical steps rebuilt tables outright, and across
   one of those a downgrade is not a supported path.
+- **A station playing from Jellyfin, Plex or a plugin needs the router.** A
+  version from before the music router knows only Navidrome: it ignores the
+  saved source and plays the Navidrome connection on file, if there is one,
+  with your library's tags still on the other source's track ids. Switch back
+  to Navidrome in Admin → Music source *before* rolling back past it, so the
+  re-link runs while the newer version is still there to do it.
 
 So: rolling back **one release** is routine. Rolling back **several**, or
 across a release whose notes mention a schema change, is the case where you

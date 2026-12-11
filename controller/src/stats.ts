@@ -8,6 +8,10 @@
 // helpers below roll those rings (plus the DJ-log ring) into the shape the
 // /stats route returns.
 
+import { LLM_PROVIDER_CATALOG, llmProviderEntry } from './schemas/providers.js';
+import { lookupPrice, pricingIndex, scheduleStalePriceRefresh, type ModelPrice, type PriceIndex } from './llm-pricing.js';
+import { sentAwayFromVendor } from './llm/provider.js';
+
 const MAX_TTS_CALLS = 120;
 export const ttsCalls: any[] = [];
 const MAX_SHORTLIST_PICKS = 40;
@@ -74,21 +78,25 @@ export function summarizeShortlistPicks(calls: any[]) {
 // estimate, not a bill). Local Ollama is free; anything unmatched is reported
 // `priced: false` so the UI can flag the total as partial rather than imply $0.
 const PRICING = [
-  { provider: 'anthropic', match: 'opus',        in: 15,    out: 75 },
-  { provider: 'anthropic', match: 'sonnet',      in: 3,     out: 15 },
-  { provider: 'anthropic', match: 'haiku',       in: 1,     out: 5 },
-  { provider: 'openai',    match: 'gpt-4o-mini', in: 0.15,  out: 0.6 },
-  { provider: 'openai',    match: 'gpt-4o',      in: 2.5,   out: 10 },
-  { provider: 'openai',    match: 'o3',          in: 2,     out: 8 },
-  { provider: 'openai',    match: 'o1',          in: 15,    out: 60 },
-  { provider: 'google',    match: 'flash',       in: 0.075, out: 0.3 },
-  { provider: 'google',    match: 'pro',         in: 1.25,  out: 5 },
+  { provider: 'anthropic', match: 'opus',        input: 15,    output: 75 },
+  { provider: 'anthropic', match: 'sonnet',      input: 3,     output: 15 },
+  { provider: 'anthropic', match: 'haiku',       input: 1,     output: 5 },
+  { provider: 'openai',    match: 'gpt-4o-mini', input: 0.15,  output: 0.6 },
+  { provider: 'openai',    match: 'gpt-4o',      input: 2.5,   output: 10 },
+  { provider: 'openai',    match: 'o3',          input: 2,     output: 8 },
+  { provider: 'openai',    match: 'o1',          input: 15,    output: 60 },
+  { provider: 'google',    match: 'flash',       input: 0.075, output: 0.3 },
+  { provider: 'google',    match: 'pro',         input: 1.25,  output: 5 },
 ];
 
 // A gateway serves someone else's model, so it is priced as the family its
 // model id names. Only the model part is read: "openai-compatible" itself
-// names no family.
-const GATEWAYS = new Set(['openai-compatible', 'openrouter', 'requesty', 'gateway']);
+// names no family. Every catalogue gateway counts, so a new one is priced
+// without an edit here.
+const GATEWAYS = new Set([
+  'openai-compatible',
+  ...LLM_PROVIDER_CATALOG.filter(p => p.group === 'gateway').map(p => p.id),
+]);
 
 function gatewayFamily(model: string): string | null {
   if (model.includes('claude')) return 'anthropic';
@@ -97,16 +105,58 @@ function gatewayFamily(model: string): string | null {
   return null;
 }
 
+// A gateway's own entry may key a model as SUB/WAVE writes it
+// (anthropic/claude-sonnet-4.5) or bare (Requesty's claude-sonnet-4-5), and
+// may list a routing suffix (Requesty's @eu) at its own price. An id the
+// gateway lacks is priced at its maker's, without the suffix.
+//
+// A self-hosted server (openai-compatible) has no catalogue entry of its own,
+// and its maker is only ever the family gatewayFamily names, as in the
+// built-in table: an id's org prefix (moonshotai/kimi-k2) can name a
+// models.dev provider whose list price a model run on the operator's own box
+// does not cost.
+function withoutRoute(id: string): string {
+  return id.replace(/@[^/@]*$/, '');
+}
+
+function cataloguePrice(index: PriceIndex, provider: string, model: string): ModelPrice | null {
+  const entry = llmProviderEntry(provider);
+  const own = entry?.modelsDevId ?? provider;
+  if (!GATEWAYS.has(provider)) return lookupPrice(index, own, model);
+  const cloud = entry?.kind === 'cloud';
+  const slash = model.indexOf('/');
+  const bare = model.slice(slash + 1);
+  if (cloud) {
+    for (const id of [model, bare, withoutRoute(model), withoutRoute(bare)]) {
+      const price = lookupPrice(index, own, id);
+      if (price) return price;
+    }
+  }
+  const vendor = slash < 0 || !cloud ? gatewayFamily(model) : model.slice(0, slash);
+  return vendor ? lookupPrice(index, vendor, withoutRoute(bare)) : null;
+}
+
+const CLOUD = new Set(LLM_PROVIDER_CATALOG.filter(p => p.kind === 'cloud').map(p => p.id));
+
+function isCloud(modelLabel): boolean {
+  const provider = (modelLabel || '').toLowerCase().split(':')[0];
+  return CLOUD.has(provider) && !sentAwayFromVendor(provider);
+}
+
+function tablePrice(provider: string, model: string): ModelPrice | null {
+  const family = GATEWAYS.has(provider) ? gatewayFamily(model) : provider;
+  return (family && PRICING.find(p => p.provider === family && model.includes(p.match))) || null;
+}
+
 // modelLabel is "<provider>:<model>[:…]" as built by llm/provider.js.
-export function estimateCost(modelLabel, usage) {
+export function estimateCost(modelLabel, usage, index: PriceIndex | null = pricingIndex()) {
   const label = (modelLabel || '').toLowerCase();
   const [provider, ...rest] = label.split(':');
   const model = rest.join(':');
   if (provider === 'ollama') return { usd: 0, priced: true };
-  const family = GATEWAYS.has(provider) ? gatewayFamily(model) : provider;
-  const row = family && PRICING.find(p => p.provider === family && model.includes(p.match));
-  if (!row) return { usd: 0, priced: false };
-  const usd = (usage.input / 1e6) * row.in + (usage.output / 1e6) * row.out;
+  const price = (index && cataloguePrice(index, provider, model)) || tablePrice(provider, model);
+  if (!price) return { usd: 0, priced: false };
+  const usd = (usage.input / 1e6) * price.input + (usage.output / 1e6) * price.output;
   return { usd, priced: true };
 }
 
@@ -145,11 +195,13 @@ export function summarizeLlm(calls, { agentTimeoutMs }: { agentTimeoutMs?: numbe
   let cost = 0;
   let allPriced = true;
   let anyTokens = false;
+  let anyCloud = false;
 
   for (const c of ok) {
     const u = c.usage;
     if (u && u.total) {
       anyTokens = true;
+      anyCloud ||= isCloud(c.model);
       tokens.input += u.input || 0;
       tokens.output += u.output || 0;
       tokens.total += u.total || 0;
@@ -158,6 +210,7 @@ export function summarizeLlm(calls, { agentTimeoutMs }: { agentTimeoutMs?: numbe
       if (!e.priced) allPriced = false;
     }
   }
+  if (anyCloud) scheduleStalePriceRefresh();
 
   const kinds = new Map();
   for (const c of calls) {

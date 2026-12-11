@@ -21,7 +21,7 @@ interface PlayRecord {
   artist: string | null;
   album: string | null;
   playedAt: string;
-  source: string | null;       // 'ai' | 'request' | 'auto' at write time
+  source: string | null;       // 'ai' | 'request' | 'operator' | 'auto' at write time (play-source-policy.ts); rows before 'operator' say 'request'
   requestedBy: string | null;
   showId: string | null;
   showName: string | null;
@@ -159,6 +159,16 @@ export function artistPlayIndex(): Map<string, ArtistPlayStats> {
     if (!Number.isFinite(at)) continue;
     out.set(r.artist, { count: r.n, lastPlayedAtMs: at });
   }
+  return out;
+}
+
+// Lifetime plays per track id, read from idx_plays_track alone. For the
+// Library catalogue's "most-aired album" (library-catalogue.ts).
+export function playCountsByTrack(): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of requireDb().prepare(
+    'SELECT track_id AS id, COUNT(*) AS n FROM plays WHERE track_id IS NOT NULL GROUP BY track_id',
+  ).all() as Array<{ id: string; n: number }>) out.set(r.id, r.n);
   return out;
 }
 

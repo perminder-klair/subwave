@@ -9,7 +9,7 @@ import { generateText, APICallError, ToolChoiceViolationError } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
 import { stripThinking, truncationError, extractJson, usageOf, perfOf, warningsOf, budgetMode, isGenerationControlError, isProviderRequestTimeout, isUnreachable, isTransient, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isConnectionRefused, errReason, nearestId, isElevenLabsV3, isFishS21Model, cloudExpressionCueFamily, elevenLabsTtsModelIds, snapV3Stability, modelTolerant, schemaHint, clipText, soulBrief, SOUL_BRIEF_MAX, renderTerminalPrompt, messageText } from '../src/llm/internal/core/pure.js';
 import { withDeadline, withTransientRetry, retryAfterMs } from '../src/llm/internal/core/retry.js';
-import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
+import { reasoningFor, needsToolCallObject, repeatPenaltyApplies, appliedNumCtx, appliedRepeatPenalty, isOllamaCloudLeg, declaresStableToolList, forcedToolChoice, nativeFirstStepToolChoice, thinkingMandatoryModel, discoveryStepsFor, gatedMaxStepsFor, runDiscoverySteps, DISCOVERY_STEPS_MIN, DISCOVERY_STEPS_MAX } from '../src/llm/internal/provider/capabilities.js';
 import { agentPlan } from '../src/llm/internal/strategy/plan.js';
 import { objectViaToolCall, emitInstructions, EMIT_ANSWER_INSTRUCTION } from '../src/llm/internal/strategy/object-via-tool.js';
 import { NATIVE_JSON_INSTRUCTION } from '../src/llm/internal/strategy/object.js';
@@ -20,7 +20,7 @@ import { personaToneDirectives, validatePersonasStrict, clampTtsSpeed, TTS_SPEED
 import { lengthMode, lengthPhrase } from '../src/llm/internal/prompts/system.js';
 import { showMusicLean } from '../src/llm/internal/prompts/picker.js';
 import { planSchema } from '../src/llm/internal/prompts/programme.js';
-import { modelForCloudRequest, resolveCloudModel, resolveCloudProvider, sharedCloudApiKeyForRequest, speedDirective } from '../src/llm/internal/speech/cloud-speech.js';
+import { deliveryHint, modelForCloudRequest, resolveCloudModel, resolveCloudProvider, sharedCloudApiKeyForRequest, speedDirective } from '../src/llm/internal/speech/cloud-speech.js';
 
 async function main() {
   console.log('isUnreachable vs isTransient (the failover gate):');
@@ -663,6 +663,26 @@ async function main() {
     assert.equal(appliedNumCtx({ provider: 'openai', model: 'gpt-4.1-mini', numCtx: 8192 }), null);
     assert.equal(appliedNumCtx({ provider: 'locca', model: 'qwen3', numCtx: 8192 }), null);
   });
+  await test('one Ollama cloud test for num_ctx and the stable tool list (#2513)', () => {
+    const cases: Array<[string, string, boolean, string]> = [
+      ['glm-4.6:cloud', '', true, ':cloud tag'],
+      ['gpt-oss:120b-cloud', '', true, '-cloud tag'],
+      ['GPT-OSS:120B-CLOUD', '', true, 'any case'],
+      ['gpt-oss:120b', 'https://ollama.com', true, 'ollama.com as the server'],
+      ['gpt-oss:120b', 'https://api.ollama.com/', true, 'an ollama.com subdomain'],
+      ['qwen3:8b', 'http://ollama:11434', false, 'a local model'],
+      ['qwen3:8b', '', false, 'a blank server is the env default, read as local'],
+      ['cloudy-model:7b', 'not a url', false, 'cloud not at the end, and an unparseable server'],
+      ['qwen3:8b', 'https://ollama.com.example.net', false, 'a host that only starts with ollama.com'],
+    ];
+    for (const [model, ollamaUrl, cloud, why] of cases) {
+      assert.equal(isOllamaCloudLeg(model, ollamaUrl), cloud, why);
+      const leg = { provider: 'ollama', model, ollamaUrl, numCtx: 8192 };
+      // The two readers agree: a cloud leg gets no num_ctx and keeps the pinned gate.
+      assert.equal(appliedNumCtx(leg), cloud ? null : 8192, `num_ctx: ${why}`);
+      assert.equal(declaresStableToolList(leg), !cloud, `stable tool list: ${why}`);
+    }
+  });
   await test('appliedRepeatPenalty: body-injection providers only, and only when > 1.0', () => {
     // openai-compatible + locca inject via the request body (the openai
     // provider can't carry repeat_penalty in providerOptions).
@@ -815,7 +835,7 @@ async function main() {
     }
   });
   await test('native-strategy providers get room to seed, refine, cross-check', () => {
-    for (const provider of ['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'requesty', 'gateway']) {
+    for (const provider of ['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'requesty', 'cheaperinference', 'gateway']) {
       assert.equal(discoveryStepsFor({ provider }), 3, provider);
       assert.equal(gatedMaxStepsFor({ provider }), 4, provider);
     }
@@ -840,7 +860,7 @@ async function main() {
     // A zero/negative budget would force `done` at step 0 with an empty `seen`
     // map — the model could only fabricate an id. Every real descriptor sits
     // inside the band, so the clamp is the backstop, not the mechanism.
-    for (const provider of Object.keys({ ollama: 0, openai: 0, anthropic: 0, google: 0, deepseek: 0, openrouter: 0, requesty: 0, gateway: 0, locca: 0, 'openai-compatible': 0 })) {
+    for (const provider of Object.keys({ ollama: 0, openai: 0, anthropic: 0, google: 0, deepseek: 0, openrouter: 0, requesty: 0, cheaperinference: 0, gateway: 0, locca: 0, 'openai-compatible': 0 })) {
       const n = discoveryStepsFor({ provider });
       assert.ok(n >= DISCOVERY_STEPS_MIN && n <= DISCOVERY_STEPS_MAX, `${provider} budget ${n} out of band`);
       assert.equal(Number.isInteger(n), true, `${provider} budget must be a whole step count`);
@@ -1272,6 +1292,12 @@ async function main() {
     assert.equal(clampTtsSpeed(1.23), 1.25);
     assert.equal(clampTtsSpeed(0.87), 0.85);
     assert.equal(clampTtsSpeed(1.0), 1.0);
+  });
+
+  await test('deliveryHint never pins a multilingual persona to one language', () => {
+    assert.deepEqual(deliveryHint({ language: 'English' }, 'elevenlabs', 'eleven_v3'), { language: 'en' });
+    assert.deepEqual(deliveryHint({ language: 'English', alsoSpeaks: ['Japanese'] }, 'elevenlabs', 'eleven_v3'), {});
+    assert.match(deliveryHint({ alsoSpeaks: ['Japanese'] }, 'openai', 'gpt-4o-mini-tts').instructions || '', /mixes English, Japanese/);
   });
 
   // At most one of body/atempo is non-null: send `speed` upstream or stretch locally.

@@ -1,6 +1,6 @@
 {
   "name": "sub-wave-controller",
-  "version": "1.29.0",
+  "version": "1.35.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "tag": "tsx src/music/tag-library.ts",
     "analyze": "tsx src/music/analyze-library.ts",
     "facets": "tsx src/music/facets-cli.ts",
+    "curve-ab": "tsx src/music/curve-ending-ab.ts",
     "lastfm-session": "tsx scripts/lastfm-session.ts",
     "test:embed": "tsx scripts/embedding-preflight-test.ts",
     "test:llm": "tsx scripts/run-tests.ts llm-pure.test.ts",
@@ -20,6 +21,7 @@
     "leanings:replay": "tsx scripts/agentic-leanings-replay.ts",
     "llm-bench": "tsx scripts/llm-bench/cli.ts",
     "llm-bench:publish": "tsx scripts/llm-bench/publish-manual.ts",
+    "tts-bench": "tsx scripts/tts-bench/cli.ts",
     "leanings-eval": "tsx scripts/leanings-eval.ts",
     "leanings:review-replay": "tsx scripts/agentic-leanings-review-replay.ts",
     "soul-library-eval": "tsx scripts/soul-library-eval.ts",
@@ -27,7 +29,8 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
     "gen:themes": "tsx scripts/gen-theme-tokens.ts",
-    "gen:schemas": "tsx scripts/gen-schemas.ts"
+    "gen:schemas": "tsx scripts/gen-schemas.ts",
+    "check:publish-matrix": "tsx scripts/check-publish-matrix.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.74",
@@ -44,6 +47,9 @@
     "dotenv": "^18.0.6",
     "express": "^5.2.1",
     "fast-xml-parser": "^5.11.2",
+    "ask-sdk-core": "^2.14.0",
+    "ask-sdk-express-adapter": "^2.14.0",
+    "ask-sdk-model": "^1.86.0",
     "helmet": "^8.3.0",
     "liqe": "^3.8.7",
     "mmdb-lib": "^3.0.3",
@@ -54,13 +60,15 @@
     "transliteration": "^2.6.2",
     "tsx": "^4.23.15",
     "umap-js": "^1.4.0",
+    "ws": "^8.23.1",
     "yaml": "^2.9.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.20.5",
+    "@types/ws": "^8.18.2",
     "eslint": "^10.12.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.1"

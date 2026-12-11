@@ -15,8 +15,11 @@ import * as playlistRecipes from './playlist-recipes.js';
 import * as likes from '../broadcast/likes.js';
 import * as settings from '../settings.js';
 import { canonicalId } from './id-canonical.js';
-import { reportRotation } from './tagger-progress.js';
+import { reportRotation, reportSwitchBlocks } from './tagger-progress.js';
 import { decidePrune, type PruneDecision } from './prune-policy.js';
+import { clearSwitchVouched, recordHeldRows, recordSwitchVouched } from './held-rows.js';
+import { clearSourceSwitch, pendingSourceSwitch, strandedTrackBlocks, switchedAfter } from './source-switch.js';
+import { currentSelectionSince } from '../setup/music-source.js';
 
 export interface RotationManifest {
   version: 1;
@@ -44,26 +47,66 @@ async function readManifest(): Promise<RotationManifest | null> {
   return parsed;
 }
 
+// Each rename is bracketed in the stem cache's usage journal (both names), so
+// the stored cache size follows the move and a walk running meanwhile knows
+// to measure both dirs again (#2317).
 async function moveStemDirs(map: ReadonlyMap<string, string>): Promise<void> {
+  const writes = new stemCache.StemDirWrites();
   for (const [old, neu] of map) {
     try {
       const from = stemCache.dirFor(old);
       const to = stemCache.dirFor(neu);
-      if (existsSync(from) && !existsSync(to)) await rename(from, to);
+      if (existsSync(from) && !existsSync(to)) {
+        await writes.touch(path.basename(from));
+        await writes.touch(path.basename(to));
+        await rename(from, to);
+      }
     } catch { /* best-effort cache: a miss can be recomputed */ }
   }
+  await writes.settle().catch(() => {});
 }
 
 // A complete walk calls this before pruning. No filesystem write is needed to
 // make recovery possible: adoptRotatedIds commits its journal with the rows.
 // The prune itself goes through music/prune-policy.ts: nothing is removed
-// while Navidrome is scanning, and a mass removal is held until the operator
-// confirms it. `held` carries the operator-facing reason when it is.
+// while the music source is scanning, and a mass removal is held until the
+// operator confirms it. `held` carries the operator-facing reason when it is.
 export async function adoptAndPrune(
   liveIds: ReadonlySet<string>,
   opts: { confirmMassPrune?: boolean } = {},
 ): Promise<{ adopted: number; pruned: number; held?: Extract<PruneDecision, { prune: false }> }> {
-  const { adopted } = db.adoptRotatedIds(liveIds);
+  // After a music-source switch, the first complete walk also carries rows
+  // across by metadata (#692). The marker is spent here: the pairs are
+  // journalled in the same transaction, so recovery no longer needs it.
+  // A walk whose connection was loaded before the switch was recorded walked
+  // the old library; it leaves the marker for the walk that follows it.
+  const marker = pendingSourceSwitch();
+  const switched = marker && !switchedAfter(marker, currentSelectionSince()) ? marker : null;
+  // A walk of the old library cannot say which rows the new source serves, so
+  // it leaves both records alone: the switch's (nothing vouched for yet) and
+  // the walk hold, which it would otherwise fill with the new source's rows.
+  const stale = marker !== null && switched === null;
+  if (stale) {
+    console.log('[id-rotation] music-source switch recorded after this walk began — left for the next walk');
+  }
+  // A source still scanning serves rows whose tags it has not read yet (a new
+  // Jellyfin lists every file at once and fills artist, album and length in
+  // over minutes), so a metadata match now finds a fraction of the library.
+  // Carry what matches, but keep the switch open: the controller re-walks once
+  // the scan is over (broadcast/tagger.ts awaitScanThenReconcile).
+  const scanning = switched ? await subsonic.getScanStatus() : undefined;
+  const { adopted } = db.adoptRotatedIds(liveIds, { matchByMetadata: switched !== null });
+  if (switched && scanning === true) {
+    // What this walk saw is on the new source (carried rows included, under
+    // their new ids), so it can be picked while the rest waits for the scan.
+    recordSwitchVouched(switched.at, liveIds);
+    console.log(`[id-rotation] music-source switch: carried ${adopted} track(s) so far; the source is still scanning, so the switch stays open until a walk after the scan`);
+  } else if (switched) {
+    clearSourceSwitch();
+    clearSwitchVouched();
+    console.log(`[id-rotation] music-source switch: carried ${adopted} track(s) across by id or metadata`);
+    await reportStrandedBlocks(liveIds);
+  }
   const pending = db.pendingIdRotations();
   if (pending.size) {
     await moveStemDirs(pending);
@@ -71,17 +114,48 @@ export async function adoptAndPrune(
     // A stopped child may have missed the previous notification entirely.
     reportRotation({ adopted });
   }
+  // Nor may it prune: the rows it did not see are the new source's. The
+  // reconcile that follows it (source-switch.ts afterMaintenanceRun) decides.
+  if (stale) return { adopted, pruned: 0 };
   const missing = db.countMissingTracks(liveIds);
-  if (missing === 0) return { adopted, pruned: 0 };
+  if (missing === 0) {
+    recordHeldRows([]);
+    return { adopted, pruned: 0 };
+  }
   const decision = decidePrune({
     missing,
     knownTracks: db.trackCount(),
-    scanning: await subsonic.getScanStatus(),
+    scanning: scanning !== undefined ? scanning : await subsonic.getScanStatus(),
     confirmed: opts.confirmMassPrune === true,
   });
-  if (!decision.prune) return { adopted, pruned: 0, held: decision };
+  if (!decision.prune) {
+    // Kept, but not served: the pick and analysis paths leave these out
+    // until a walk sees them again or the removal is confirmed (held-rows.ts).
+    const rows = db.requireDb().prepare('SELECT id FROM tracks').all() as Array<{ id: string }>;
+    recordHeldRows(rows.map((r) => r.id).filter((id) => !liveIds.has(id)));
+    return { adopted, pruned: 0, held: decision };
+  }
   const pruned = db.pruneMissingTracks(liveIds);
+  recordHeldRows([]);
   return { adopted, pruned };
+}
+
+// Track blocks the switch could not place. Never fails the walk: the report is
+// advice, and the adoption it describes is already committed.
+async function reportStrandedBlocks(liveIds: ReadonlySet<string>): Promise<void> {
+  try {
+    // Read, never load(): this runs in the walk child (blocklist.readStoredEntries).
+    const blocks = (await blocklist.readStoredEntries()).filter((e) => e.type === 'track');
+    if (!blocks.length) return;
+    const rows = db.requireDb().prepare('SELECT id, title, artist, album FROM tracks').all() as Array<{ id: string; title: string | null; artist: string | null; album: string | null }>;
+    const live = rows.filter((r) => liveIds.has(r.id));
+    const stranded = strandedTrackBlocks(blocks, live, db.pendingIdRotations(), blocklist.trackNameKey);
+    if (!stranded.length) return;
+    console.warn(`[id-rotation] ${stranded.length} blocked track(s) not found on the new source`);
+    reportSwitchBlocks({ count: stranded.length, tracks: stranded.slice(0, 5).map((b) => ({ name: b.name, artist: b.artist })) });
+  } catch (err: any) {
+    console.warn(`[id-rotation] could not check the blocklist after the switch: ${err?.message || err}`);
+  }
 }
 
 export interface RotationApplyResult {
@@ -91,6 +165,11 @@ export interface RotationApplyResult {
    *  the track half landed but the playlist half is deferred, so the recovery map
    *  is still durable and the caller must NOT run the playlist sync. */
   complete: boolean;
+}
+
+/** A rotation map is still waiting to be applied or acknowledged (the legacy manifest, or the journal). */
+export function rotationPending(): boolean {
+  return existsSync(manifestPath()) || db.pendingIdRotations().size > 0;
 }
 
 // Serialize boot, sentinel and exit callers through one owner. A rejection

@@ -3,6 +3,12 @@ import { z } from 'zod';
 import * as library from '../../../../../music/library.js';
 import { definePickerTool } from '../defs.js';
 
+// How many waypoint neighbours one journey read takes (before a show filter's
+// widening), and how many fresh ones it offers. The genre guard's waypoint
+// read (`../waypoint-steer.ts`) uses the same two.
+export const JOURNEY_READ = 60;
+export const JOURNEY_OFFER = 8;
+
 // Only registered while a sonic journey is active (the event message tells the
 // agent when that is). Closes over the journey's current waypoint, so calling it
 // returns the tracks that carry the sound one step along the arc toward the
@@ -23,8 +29,8 @@ export default definePickerTool({
     execute: async () => {
       try {
         await library.load();
-        const list = library.tracksByAudioVector(scope.audioWaypoint as number[], candidateLimit(60), { excludeIds: knnExclude });
-        const out = collect(list, 8, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
+        const list = library.tracksByAudioVector(scope.audioWaypoint as number[], candidateLimit(JOURNEY_READ), { excludeIds: knnExclude });
+        const out = collect(list, JOURNEY_OFFER, { similarity: { kind: 'audio', reference: 'journey waypoint' } });
         return out.length ? out : emptyResult(list.length, 'the journey has no fresh tracks near this waypoint — pick via the library mood/genre/audio tools and keep the energy heading the same way');
       }
       catch (err) { return { error: (err as Error).message }; }

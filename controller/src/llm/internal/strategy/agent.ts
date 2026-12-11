@@ -8,14 +8,16 @@ import { Output, isStepCount, hasToolCall, ToolLoopAgent, ToolChoiceViolationErr
 import type { ModelMessage, ToolSet, ToolLoopAgentSettings } from 'ai';
 import { z } from 'zod';
 import { PICKER_TOOL_TIMEOUT_MS as TOOL_TIMEOUT_MS } from '../tools/picker/defs.js';
+import { exactRequestAnswer, exactRequestIn, exactRequestStop } from '../tools/picker/exact-request.js';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
 import { stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
-import { needsToolCallObject, reasoningFor, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, googleSafetyOptions } from '../provider/capabilities.js';
+import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
 import type { Leg } from '../provider/legs.js';
 import { objectViaToolCall } from './object-via-tool.js';
 import { agentPlan } from './plan.js';
+import { createCommitGate } from './commit-gate.js';
 import { resolveMaxOutputTokens } from '../../../settings.js';
 import { recordAgentRetry } from '../telemetry/log.js';
 
@@ -124,6 +126,11 @@ const MAX_TOKENS_AGENT = 8000;
 // is the one place that decision lives. The step cap is DERIVED (budget + 1),
 // so the run always makes exactly ONE forced `done` attempt before recovery;
 // extra `done` steps on a polluted trail make compliance worse, not better.
+//
+// A leg that declares a stable tool list (capabilities.ts
+// declaresStableToolList, local Ollama, #2483) skips the pinning: every step
+// declares every tool, so consecutive calls share their prompt prefix, and
+// strategy/commit-gate.ts enforces the same commit point on the model's answer.
 
 function buildDoneTool(schema: z.ZodTypeAny) {
   return tool({
@@ -164,10 +171,9 @@ function buildRecoveryAgent(leg: Leg, system: string, allTools: ToolSet | undefi
     stopWhen: [isStepCount(2), hasToolCall('done')],
     temperature,
     maxOutputTokens,
-    ...googleSafetyOptions(leg.cfg),
     // Recovery forces done-only every step, so it has the same
     // Anthropic/DeepSeek thinking conflict as the main run — suppress here too.
-    reasoning: reasoningFor(leg.cfg, { forceNoThink: true }),
+    ...llmCallOptions(leg.cfg, { forceNoThink: true }),
     toolChoice: forcedChoice,
     prepareStep: async () => ({ activeTools: ['done'], toolChoice: forcedChoice }),
   } as any);
@@ -341,6 +347,9 @@ export async function djAgent({
         // found: a listener asking for a track the library holds was told it
         // was not there. Carrying the trail keeps those results in view.
         let nativeTrailOf: (() => { steps: StepLike[]; messages: ModelMessage[] }) | null = null;
+        // A native run that stopped on an exact named recording (#2528) has no
+        // object by design: that is an answer, not a miss.
+        const nativeExactOf = () => (nativeTrailOf ? exactRequestIn(flattenToolCalls(nativeTrailOf())) : null);
 
         // Native-first structured output. A miss falls through to the done-tool
         // path below, which takes the attribution over from here.
@@ -359,14 +368,13 @@ export async function djAgent({
               // No `done` tool to force here, so the cap is every discovery step
               // plus one to emit. Max with the caller's value so a deliberately
               // taller loop isn't shrunk by a narrow descriptor.
-              stopWhen: [isStepCount(nativeCap)],
+              stopWhen: [isStepCount(nativeCap), ({ steps }: { steps: Array<{ toolResults?: Array<{ output?: unknown }> }> }) => exactRequestStop(steps)],
               temperature,
               maxOutputTokens,
-              ...googleSafetyOptions(leg.cfg),
               timeout: { toolMs: TOOL_TIMEOUT_MS },
               // Thinking off — the pick is structured extraction; djText's
               // free text still reasons.
-              reasoning: reasoningFor(leg.cfg, { forceNoThink: true }),
+              ...llmCallOptions(leg.cfg, { forceNoThink: true }),
               output: Output.object({ schema: schema! }),
               // The schema rides every step, so an open step 0 lets the model
               // answer before it has explored; that run is discarded below and
@@ -414,7 +422,8 @@ export async function djAgent({
                 extra: { system, messages, toolCalls, steps: nSteps, response: JSON.stringify(nObj, null, 2), ...telemetry },
               };
             }
-            console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap)}) — falling back to done-tool`);
+            if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
+            else console.log(`[${kind}] native output produced no usable answer (explored=${explored}, accepted=${accepted}; ${describeNativeMiss(null, nativeAttempt.trail().steps, nativeCap)}) — falling back to done-tool`);
           } catch (e) {
             // The native leg's own cap is not the pick's deadline: while shared
             // time remains, the done-tool path runs with what native finished.
@@ -422,7 +431,8 @@ export async function djAgent({
               && deadlineAt != null && nativeDeadlineAt != null && nativeDeadlineAt < deadlineAt
               && Date.now() < deadlineAt;
             if (!nativeCapHit && (isGenerationControlError(e) || isModelUnavailable(e))) throw e;
-            console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
+            if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
+            else console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
           }
         }
 
@@ -430,6 +440,19 @@ export async function djAgent({
         // answers (or fails). Left at ':native', a pick the done-tool run rescued
         // read as a first-pass answer, and the stats hid how often native missed.
         lastVia = 'ai-sdk:agent';
+        const nativeExact = nativeExactOf();
+        if (nativeExact) {
+          const object = exactRequestAnswer(nativeExact);
+          const toolCalls = flattenToolCalls(nativeTrailOf!());
+          return {
+            value: { object, steps: nativeTrailOf!().steps.length, toolCalls },
+            via: 'ai-sdk:agent:exact',
+            sampling: samplingWithLocalKnobs(leg.cfg, { temperature }),
+            usage: meter.usage(),
+            contextPeakInput,
+            extra: { system, messages, toolCalls, steps: nativeTrailOf!().steps.length, response: JSON.stringify(object), ...telemetry },
+          };
+        }
 
         // Unified main agent: done-tool (Ollama-with-tools, or a native miss),
         // native-no-tools (agent-level Output.object), or free text (no schema).
@@ -454,12 +477,20 @@ export async function djAgent({
         // Spent in full, the run commits at step 0 with the carried results in
         // view, which is the shape recovery already succeeds with.
         const runDiscoveryBudget = remainingDiscoverySteps(discoverySteps, nativeToolMessages.length ? nativeTrail.steps : []);
-        const prepareStep = useGatedDiscovery ? gatedDiscoveryPrepareStep(discoveryToolNames, forcedChoice, runDiscoveryBudget) : undefined;
+        // The stable list replaces the pinning on a leg that asks for it; the
+        // commit point is then judged on the answer (strategy/commit-gate.ts).
+        const gate = useGatedDiscovery && declaresStableToolList(leg.cfg)
+          ? createCommitGate(tools!, allTools!.done, runDiscoveryBudget, forcedChoice)
+          : null;
+        const prepareStep = gate
+          ? gate.prepareStep
+          : useGatedDiscovery ? gatedDiscoveryPrepareStep(discoveryToolNames, forcedChoice, runDiscoveryBudget) : undefined;
         // On a gated run the cap is DERIVED, not the caller's: exactly the
         // run's discovery budget + 1. Lower ends the loop before the forced
         // `done` step runs; higher hands the model extra `done` steps to
-        // decline in. Ungated runs keep the caller's value.
-        const effectiveMaxSteps = useGatedDiscovery ? runDiscoveryBudget + 1 : maxSteps;
+        // decline in. Ungated runs keep the caller's value. A stable-list run
+        // adds room for its bounded early dones (commit-gate-policy.ts).
+        const effectiveMaxSteps = gate ? gate.maxSteps : useGatedDiscovery ? runDiscoveryBudget + 1 : maxSteps;
         const mainAttempt = createAgentAttempt(meter);
         const agent = new ToolLoopAgent({
           ...mainAttempt.callbacks,
@@ -467,14 +498,17 @@ export async function djAgent({
           // and free-text legs keep the operator's reasoning choice.
           model: useDoneTool ? (leg.noThinkModel ?? leg.model) : leg.model,
           instructions: system,
-          tools: allTools,
-          stopWhen: [isStepCount(effectiveMaxSteps), hasToolCall('done')],
+          tools: gate ? gate.tools : allTools,
+          ...(gate ? { toolOrder: gate.toolOrder } : {}),
+          // A refused early `done` must not end the run, so the stable list
+          // stops on the gate's own verdict, never on hasToolCall('done').
+          // An exact named recording ends the loop either way.
+          stopWhen: [isStepCount(effectiveMaxSteps), gate ? gate.stopWhen : hasToolCall('done'), ({ steps }: { steps: Array<{ toolResults?: Array<{ output?: unknown }> }> }) => exactRequestStop(steps)],
           temperature,
           maxOutputTokens,
-          ...googleSafetyOptions(leg.cfg),
           timeout: { toolMs: TOOL_TIMEOUT_MS },
           // Suppress thinking on providers that reject forced tools mid-reasoning.
-          reasoning: reasoningFor(leg.cfg, { forceNoThink: useDoneTool }),
+          ...llmCallOptions(leg.cfg, { forceNoThink: useDoneTool }),
           ...(useDoneTool ? { toolChoice: forcedChoice } : {}),
           ...(prepareStep ? { prepareStep } : {}),
           // On the done-tool path the schema lives on `done`, so no agent output.
@@ -482,6 +516,17 @@ export async function djAgent({
         } as any);
         let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt, abortSignal);
         let steps = result.steps?.length ?? 0;
+        // Only an accepted `done` is an answer. In ai@7 `staticToolCalls`
+        // collects the calls of EVERY step, so on a stable-list run each early
+        // `done` the gate refused is in there too, ahead of the accepted one,
+        // and its made-up id was never checked against a tool result: the
+        // filter is what keeps it out, keyed on the call id (Ollama gives each
+        // call its own). Judged here rather than by rebuilding `result`: its
+        // trail fields are getters a spread drops.
+        const mainResult = result;
+        const doneCallOf = (r: AgentGenerateResult) => (r.staticToolCalls || []).find((c) => c.toolName === 'done'
+          && (!gate || r !== mainResult || gate.acceptedDone(c.toolCallId)));
+        if (gate?.stoppedOnLateDiscovery()) console.log(`[${kind}] agent searched past its discovery budget — handing the trail to done-only recovery`);
 
         // The trail belongs to the MAIN run: `result` is reassigned by the
         // done-only recovery below, so reading it off the final result loses it
@@ -504,7 +549,7 @@ export async function djAgent({
         // failover.ts prints to the container log.
         const declinedAttempts: string[] = [];
         const noteIfDeclined = (label: string, r: AgentGenerateResult) => {
-          if (!(r.staticToolCalls || []).some((c) => c.toolName === 'done')
+          if (!doneCallOf(r)
             && typeof r.text === 'string' && r.text.trim()) {
             declinedAttempts.push(`[${label}] ${r.text.trim()}`);
           }
@@ -516,7 +561,8 @@ export async function djAgent({
         // and tool-result messages forward — replaying the bare `messages`
         // strips the candidates it surfaced, leaving a cornered agent able only
         // to fabricate an id.
-        if (useDoneTool && !(result.staticToolCalls || []).some((c) => c.toolName === 'done')) {
+        const exact = exactRequestIn(discoveryTrail);
+        if (useDoneTool && !exact && !doneCallOf(result)) {
           console.log(`[${kind}] agent stopped without calling done — retrying with done-only`);
           recordAgentRetry();
           lastVia = 'ai-sdk:agent:recovery';
@@ -539,7 +585,7 @@ export async function djAgent({
           // single user prompt, so the fix is conversation SHAPE. Do not add a
           // fourth leg: every attempt draws on the same shared deadline, so it
           // would never be reached on the slow rigs that need this most.
-          if (!(result.staticToolCalls || []).some((c) => c.toolName === 'done')) {
+          if (!doneCallOf(result)) {
             console.log(`[${kind}] recovery also stopped without calling done — collapsing to a single-turn terminal call`);
             recordAgentRetry();
             lastVia = 'ai-sdk:agent:terminal';
@@ -564,11 +610,19 @@ export async function djAgent({
           }
         }
 
+        // A `done` in the step that returned the mark is still the model's
+        // answer: a chat reply stands, and so do lines it wrote for the track.
+        // The caller judges it against the mark (runRequestViaAgent).
         let object;
-        if (useDoneTool) {
-          // staticToolCalls carries the FINAL step's tool calls — the SDK surfaces
-          // calls that weren't executed (like our no-execute `done`) here.
-          const doneCall = (result.staticToolCalls || []).find((c) => c.toolName === 'done');
+        if (exact && !(useDoneTool && doneCallOf(result))) {
+          object = exactRequestAnswer(exact);
+          lastVia = `${lastVia}:exact`;
+        } else if (useDoneTool) {
+          // staticToolCalls carries every step's valid tool calls, executed or
+          // not (the pinned gate's `done` has no execute); doneCallOf takes the
+          // first `done` among them, and on a stable-list main run only the one
+          // the gate accepted.
+          const doneCall = doneCallOf(result);
           if (doneCall) {
             object = doneCall.input;
           } else if (terminalObject !== undefined) {

@@ -64,10 +64,10 @@ in the `package.json` files, lockfiles, and `docker/Dockerfile.*`, not here.
 | [NumPy](https://numpy.org) and [SciPy](https://scipy.org) | Numerical work in the analyzer and TTS workers | BSD-3-Clause |
 | [PyTorch](https://pytorch.org) and torchaudio | Model runtime for CLAP, Demucs, Chatterbox, and Pocket TTS | BSD-3-Clause |
 | [Hugging Face Transformers](https://github.com/huggingface/transformers) | Loads the CLAP model | Apache-2.0 |
-| [ONNX Runtime](https://onnxruntime.ai) | Runs Kokoro and custom CLAP exports | MIT |
+| [ONNX Runtime](https://onnxruntime.ai) | Runs Kokoro, the Beat This downbeat model and custom CLAP exports | MIT |
 | [CLAP](https://github.com/LAION-AI/CLAP) (LAION): [`laion/clap-htsat-unfused`](https://huggingface.co/laion/clap-htsat-unfused) | Audio embeddings for mood tagging (heavy analyzer tier) | Apache-2.0 |
 | [Demucs](https://github.com/facebookresearch/demucs) (Meta AI): `htdemucs` | Vocal detection and stem blends (heavy analyzer tier) | MIT |
-| [diffq](https://github.com/facebookresearch/diffq) (Meta AI) | Decompresses Demucs' quantised checkpoints (heavy analyzer tier) | CC BY-NC 4.0 |
+| [Beat This!](https://github.com/CPJKU/beat_this) (CPJKU, Johannes Kepler University Linz): `small0`, exported to ONNX by `tools/beat-this` | Downbeats for the bar grid in the heavy analyzer images, opt-in with `ANALYZE_DOWNBEATS=beat-this` | Code and weights MIT. The maintainers say commercial use and redistribution are fine ([#21](https://github.com/CPJKU/beat_this/issues/21)); the training data includes commercial recordings, and that question is still open ([#18](https://github.com/CPJKU/beat_this/issues/18)). That open question is why `ANALYZE_DOWNBEATS` stays opt-in; revisit it before the switch is ever on by default |
 | [FastAPI](https://fastapi.tiangolo.com), [Uvicorn](https://www.uvicorn.org), [Pydantic](https://docs.pydantic.dev) | HTTP front of the analyzer and `tts-heavy` sidecars | MIT / BSD-3-Clause / MIT |
 | [Cython](https://cython.org) | Build-time only, for Chatterbox's dependencies | Apache-2.0 |
 
@@ -175,7 +175,8 @@ when a skill or feature they enable needs them.
 **Language models.** [Ollama](https://ollama.com), [Anthropic](https://www.anthropic.com),
 [OpenAI](https://openai.com), [Google Gemini](https://ai.google.dev),
 [DeepSeek](https://www.deepseek.com), [OpenRouter](https://openrouter.ai),
-[Requesty](https://www.requesty.ai), [Vercel AI Gateway](https://vercel.com/ai-gateway),
+[Requesty](https://www.requesty.ai), [Cheaper Inference](https://cheaperinference.com),
+[Vercel AI Gateway](https://vercel.com/ai-gateway),
 and any OpenAI-compatible server.
 
 **Cloud speech.** [OpenAI](https://platform.openai.com/docs/guides/text-to-speech),
@@ -191,7 +192,9 @@ and any OpenAI-compatible server.
 **Search and reference.** [Brave Search](https://brave.com/search/api/),
 [Tavily](https://tavily.com), [DuckDuckGo](https://duckduckgo.com),
 [Keenable](https://keenable.ai), [SearXNG](https://github.com/searxng/searxng),
-[Firecrawl](https://www.firecrawl.dev), and [Wikimedia](https://api.wikimedia.org).
+[Firecrawl](https://www.firecrawl.dev), [Outcrawl](https://outcrawl.ai),
+[Parallel](https://parallel.ai), [SpecStream](https://specstream.ai), and
+[Wikimedia](https://api.wikimedia.org).
 
 **Edge and distribution.** [Cloudflare](https://www.cloudflare.com) for TLS in
 the documented deployment and Workers for the CLI installer,
@@ -208,7 +211,7 @@ the documented deployment and Workers for the CLI installer,
 | `eslint-config-next`, `eslint-config-expo`, `eslint-plugin-react`, `eslint-plugin-better-tailwindcss` | Framework lint rules | MIT |
 | [DefinitelyTyped](https://github.com/DefinitelyTyped/DefinitelyTyped) (`@types/*`) | Type definitions | MIT |
 | `babel-preset-expo` | App build transform | MIT |
-| [patch-package](https://github.com/ds300/patch-package) | Patches to app dependencies (`app/patches/`) | MIT |
+| [patch-package](https://github.com/ds300/patch-package) | Patches to app dependencies (`patches/` in getsubwave/app) | MIT |
 | [Playwright](https://playwright.dev) | Browser checks in `web/scripts/verify-*.py` | Apache-2.0 |
 | [deepsec](https://www.npmjs.com/package/deepsec) | Security scanning (`.deepsec/`) | Apache-2.0 |
 | [GitHub Actions](https://github.com/features/actions): `actions/checkout`, `actions/setup-node`, `actions/upload-artifact`, `actions/download-artifact` | CI | MIT |
@@ -225,9 +228,6 @@ the documented deployment and Workers for the CLI installer,
   processes. SUB/WAVE talks to them over files, telnet, and HTTP.
 - eSpeak NG (GPL-3.0) is loaded by the Kokoro worker, a separate Python
   process the controller spawns.
-- diffq is licensed for non-commercial use only. It ships only in the heavy
-  analyzer images (`ANALYZER_HEAVY=1`, `subwave-aio-heavy`, `subwave-aio-cuda`),
-  not in the default build.
 - Pocket TTS model weights are CC-BY-4.0, which requires attribution to Kyutai.
 - Tracks pulled with `tools/jamendo` carry their own Creative Commons licences.
   The tool writes a separate attribution file for them.

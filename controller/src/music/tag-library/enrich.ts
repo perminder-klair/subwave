@@ -1,22 +1,33 @@
 // Phase 0 - enrichment: Last.fm tags (artist-level, plus the opt-in track-level
-// lookups), lyric excerpts, and MusicBrainz original-year resolution for
-// compilation tracks. See ../tag-library.ts for main().
+// lookups), the opt-in Discogs album genres and styles (./discogs-tags-pass.ts),
+// lyric excerpts, and MusicBrainz original-year resolution for compilation
+// tracks. See ../tag-library.ts for main().
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
-import * as musicbrainz from '../musicbrainz.js';
+import { runYearLookups } from '../original-year.js';
 import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
-import { selectTrackTagIds } from '../enrich-scope.js';
+import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
+import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
+import { discogsTagsEnabled } from '../discogs-tags.js';
+import { discogsReAsks } from '../discogs-tags-policy.js';
+import { backfillDiscogsTags, discogsScopeLine, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
+// `discogsBackfill` (--discogs-backfill): the Discogs pass takes every track
+// of the library still without an answer, not only this run's
+// (discogs-tags-policy.discogsTrackInScope). `rescan` (--rescan): a re-enrich
+// over the already-enriched library, which keeps the stored Discogs answers
+// (discogs-tags-policy.discogsReAsks).
 export async function phaseEnrich(
   ids: string[],
   reEnrich: boolean,
   limit: number = Infinity,
+  opts: { discogsBackfill?: boolean; rescan?: boolean } = {},
 ): Promise<void> {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   // With a Last.fm api_key we hit the API directly (it returns tags); the
@@ -27,12 +38,26 @@ export async function phaseEnrich(
   const lyricsEnabled = enrichCfg.lyrics !== false;
   // Scoped in SQL, not by the tagger's untagged/enriched id set: gating on the
   // enrich scope would never backfill an already-tagged library.
-  const yearIds = pendingOriginalYearIds(reEnrich);
+  const yearIds = pendingOriginalYearIds(reEnrich, ids);
   const trackTagIds = trackTagsOn
     ? selectTrackTagIds({ reEnrich, limit, ids, owed: db.idsNeedingLastfmTrackTags() })
     : [];
-  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0) return;
-  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0) {
+  // Only read with the opt-in on and a usable token, so a station without it
+  // runs exactly as before. Scoped before the loop below stamps this run's
+  // tracks enriched: the pass takes the tracks the loop enriches.
+  const discogsBackfill = opts.discogsBackfill === true;
+  const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
+    ? discogsTagScope(db.discogsAlbumRows(), {
+      reEnrich: discogsReAsks({ reEnrich, rescan: opts.rescan === true }), ids, limit, backfill: discogsBackfill,
+    })
+    : null;
+  const discogsWork = (discogsScope?.albums.length ?? 0) > 0 || (discogsScope?.copies.length ?? 0) > 0;
+  if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {
+    logEvent('warning', 'Discogs genres and styles are on but there is no usable Discogs token: ' +
+      'add or re-test it under Settings → Library → Enrichment');
+  }
+  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) return;
+  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
     console.log('[tag] phase-0 skipped: lastfmTags and lyrics disabled, no original-year lookups pending');
     return;
   }
@@ -42,11 +67,15 @@ export async function phaseEnrich(
       `[tag] phase-0 Last.fm tags via ${hasKey ? `direct API (${methods})` : 'Navidrome getArtistInfo2 (no api_key — likely empty)'}`,
     );
   }
+  if (discogsScope?.albums.length) logEvent('info', discogsScopeLine(discogsScope, discogsBackfill));
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
+  // One key gate for the whole step, artist and track lookups alike: a key Last.fm
+  // refuses is asked once and reported once.
+  const gate = createStepKeyGate();
   // Memoize on the in-flight PROMISE, not the value, so the pool below shares one
   // API call per artist.
   const artistTags = memoizeByKey<string[]>(artist =>
-    lastfm.getArtistTags(artist, { count: 10 }).then(t => t ?? []).catch(() => []),
+    lastfm.getArtistTags(artist, { count: 10, gate }).then(t => t ?? []).catch(() => []),
   );
 
   let enrichedTracks = 0;
@@ -66,8 +95,7 @@ export async function phaseEnrich(
   const metaIds = lastfmEnabled || lyricsEnabled ? ids : [];
   await mapPool(metaIds, concurrency, async (id) => {
     const t = db.getTrack(id);
-    if (!t) return;
-    if (!reEnrich && t.enrichedAt) return;
+    if (!t || !enrichOwed(t, reEnrich)) return;
 
     // The track pass below owns a stored list on this path. It must find the row
     // as it stands: an artist-only rewrite here would read as a change to every
@@ -75,10 +103,15 @@ export async function phaseEnrich(
     // list still gets the artist's, as it would with track tags off. The pass can
     // end short of it, this write marks it enriched so no later run fills it, and
     // a never-play rule on the act would miss it. The pass adds to what it finds.
-    let lastfmTags: string[] | null = trackTagsOn ? t.lastfmTags : null;
-    if (lastfmEnabled && t.artist && !lastfmTags?.length) {
+    // With track tags off the artist is asked every time the row is visited, and only tags replace
+    // the list (listAfterArtistLookup, Retag's rule too): an outage, an empty
+    // answer or Last.fm tags off leave it as it was (#2295).
+    let lastfmTags: string[] | null = t.lastfmTags;
+    let fetchedTags = false;
+    if (lastfmEnabled && t.artist && (!trackTagsOn || !lastfmTags?.length)) {
       const tags = await artistTags(t.artist);
-      if (tags.length) lastfmTags = tags;
+      fetchedTags = tags.length > 0;
+      lastfmTags = listAfterArtistLookup(lastfmTags, tags);
     }
 
     let lyricExcerpt: string | null = null;
@@ -93,7 +126,7 @@ export async function phaseEnrich(
 
     db.upsertTrackEnrichment(id, { lastfmTags, lyricExcerpt });
     enrichedTracks += 1;
-    if (!trackTagsOn && lastfmTags && lastfmTags.length) enrichedTags += 1;
+    if (!trackTagsOn && fetchedTags) enrichedTags += 1;
     if (lyricExcerpt) enrichedLyrics += 1;
     if (enrichedTracks % 100 === 0) {
       console.log(
@@ -103,14 +136,21 @@ export async function phaseEnrich(
     }
   });
 
-  enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency);
+  enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
   enrichedYears = await backfillOriginalYears(yearIds, reEnrich, concurrency);
+  if (discogsScope) await backfillDiscogsTags(discogsScope);
 
   logEvent(
-    'info',
+    gate.refusal ? 'warning' : 'info',
     `Metadata fetched for ${enrichedTracks.toLocaleString('en-GB')} tracks ` +
-      `(${enrichedTags} Last.fm, ${enrichedLyrics} lyrics, ${enrichedYears} original years)`,
+      `(${gate.refusal ? 'Last.fm tags skipped' : `${enrichedTags} Last.fm`}, ` +
+      `${enrichedLyrics} lyrics, ${enrichedYears} original years)`,
   );
+}
+
+// The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
+function createStepKeyGate(): lastfm.LastfmKeyGate {
+  return lastfm.createLastfmKeyGate((refusal) => logEvent('warning', lastfmKeyRefusedLine(refusal)));
 }
 
 // Track-level Last.fm tags, opt-in (embedding.enrichment.lastfmTrackTags). One
@@ -119,23 +159,25 @@ export async function phaseEnrich(
 // stamped, hit or miss, and a failure stamps nothing, so a stopped or failed pass
 // picks up where it left off (lastfm_track_tags_at). Runs over the whole of its
 // scope rather than inside the loop above, since most of a backfill is rows that
-// loop never sees. Returns the rows that ended up with a list.
+// loop never sees. A refused key ends it at once, owed rows and all. Returns the
+// rows that ended up with a list.
 export async function backfillLastfmTrackTags(
   ids: string[],
   concurrency: number,
   pacer: LastfmPacer = createLastfmPacer(),
+  gate: lastfm.LastfmKeyGate = createStepKeyGate(),
 ): Promise<number> {
-  if (!ids.length) return 0;
+  if (!ids.length || gate.refusal) return 0;
   console.log(`[tag] track tags: ${ids.length} tracks to look up via Last.fm (~4/s)`);
   reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: 0, total: ids.length });
-  const source = lastfm.pacedTagSource(pacer);
+  const source = lastfm.pacedTagSource(pacer, gate);
   let checked = 0;
   let answered = 0;
   let ownTags = 0;
   let listed = 0;
   let unaskable = 0;
   await mapPool(ids, Math.min(concurrency, 4), async (id) => {
-    if (pacer.gaveUp) return;
+    if (pacer.gaveUp || gate.refusal) return;
     const t = db.getTrack(id);
     if (!t?.artist || !t.title) {
       unaskable += 1;
@@ -152,6 +194,8 @@ export async function backfillLastfmTrackTags(
       reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: checked, total: ids.length });
     }
   });
+  // The gate's own line already says why nothing was answered.
+  if (gate.refusal) return listed;
   const left = ids.length - answered - unaskable;
   logEvent(
     pacer.gaveUp ? 'warning' : 'info',
@@ -164,46 +208,36 @@ export async function backfillLastfmTrackTags(
   return listed;
 }
 
-// Ids still owed a MusicBrainz original-year lookup (#842). Keyless, so default-on;
+// Ids owed a MusicBrainz original-year lookup (#842). Keyless, so default-on;
 // [] when settings.embedding.enrichment.originalYear is false.
-export function pendingOriginalYearIds(retryMisses: boolean): string[] {
+//
+// Always the year facet's due set: tracks never asked, and failed lookups past
+// their retry delay (original-year-policy.ts), library-wide. An answered "not
+// found" is settled and is re-asked only by `--facets year --where
+// unmeasurable` — or, with `retryMisses` (--re-enrich), for the misses inside
+// `scope`, the run's own tracks. With --limit that is a bounded set; without
+// it the run's scope is the whole library, and so are its misses.
+export function pendingOriginalYearIds(retryMisses: boolean, scope: readonly string[] = []): string[] {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   if (enrichCfg.originalYear === false) return [];
-  return db.idsNeedingOriginalYear(retryMisses);
+  const due = db.yearLookupDueIds(Date.now());
+  if (!retryMisses) return due;
+  const inScope = new Set(scope);
+  const seen = new Set(due);
+  const misses = db.idsNeedingOriginalYear(true).filter(id => inScope.has(id) && !seen.has(id));
+  return [...due, ...misses];
 }
 
 // Original-year backfill (#842) for era-suspect tracks whose `year` is the
-// reissue's release date. Effectively serial whatever the pool width (MusicBrainz
-// throttles to 1 req/s), so every track gets a checked_at stamp on hit OR miss to
-// keep later passes cheap. Also run by --reconcile-only: that walk stamps
-// era_untrusted and clears stale album-tag years, so it must re-answer them
-// (#1418). Returns the number of years resolved.
+// reissue's release date. Also run by --reconcile-only: that walk stamps
+// era_untrusted and clears stale album-tag years, so it must answer the tracks
+// it has just made suspect (#1418). `retryMisses` lets the run's own misses be
+// asked again (see pendingOriginalYearIds). Returns the number resolved.
 export async function backfillOriginalYears(
   yearIds: string[],
   retryMisses: boolean,
   concurrency: number,
 ): Promise<number> {
-  if (!yearIds.length) return 0;
-  let resolvedYears = 0;
-  console.log(`[tag] original years: ${yearIds.length} era-suspect tracks to resolve via MusicBrainz (~1/s)`);
-  reportProgress({ phase: 'enrich', label: 'Resolving original years', done: 0, total: yearIds.length });
-  let checkedYears = 0;
-  await mapPool(yearIds, Math.min(concurrency, 4), async (id) => {
-    const t = db.getTrack(id);
-    if (!t || !musicbrainz.needsOriginalYearLookup(t, retryMisses)) return;
-    let mbid: string | null = null;
-    try {
-      mbid = (await subsonic.getSong(id))?.musicBrainzId || null;
-    } catch { /* MBID is optional — the search path covers it */ }
-    const year = await musicbrainz.lookupOriginalYear({ title: t.title, artist: t.artist, mbid, year: t.year });
-    db.setOriginalYear(id, year);
-    if (year != null) resolvedYears += 1;
-    checkedYears += 1;
-    if (checkedYears % 25 === 0) {
-      console.log(`[tag] original years ${checkedYears}/${yearIds.length} (${resolvedYears} resolved)`);
-      reportProgress({ phase: 'enrich', label: 'Resolving original years', done: checkedYears, total: yearIds.length });
-    }
-  });
-  return resolvedYears;
+  const stats = await runYearLookups(yearIds, { force: retryMisses, concurrency });
+  return stats.found;
 }
-

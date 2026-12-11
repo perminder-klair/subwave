@@ -15,6 +15,7 @@ import { DJ_DOC_KNOWLEDGE } from '../doctor-knowledge.js';
 import type { DoctorReport, DoctorReview, FixId, StationSettings } from './types.js';
 import { fmtTokens, isSchemaErrorMessage } from './util.js';
 import { rememberReview } from './cache.js';
+import { advertisedMounts } from '../setup/hosted.js';
 
 // ---------------------------------------------------------------------------
 // reviewReport — hand the report to the LLM for a plain-English read.
@@ -127,10 +128,12 @@ export function renderSettingsSnapshot(): string {
   try { s = settings.get(); } catch { return ''; }
   const llm: NonNullable<StationSettings['llm']> = s?.llm || {};
   const st: NonNullable<StationSettings['stream']> = s?.stream || {};
+  // Through a hosted station's ceiling, as the mixer files get them.
+  const running = advertisedMounts(st);
   const mounts = ['mp3'];
-  if (st.opusEnabled) mounts.push('opus');
-  if (st.flacEnabled) mounts.push('flac');
-  if (st.aacEnabled) mounts.push('aac');
+  if (running.opusEnabled) mounts.push('opus');
+  if (running.flacEnabled) mounts.push('flac');
+  if (running.aacEnabled) mounts.push('aac');
 
   let budget = 'unlimited';
   try {
@@ -168,6 +171,7 @@ function renderAvailableFixes(report: DoctorReport): string {
   const seen = new Map<FixId, string>();
   for (const sec of report.sections) {
     for (const f of sec.findings) {
+      if (f.dismissed) continue;
       if (f.fix && !seen.has(f.fix.id)) seen.set(f.fix.id, f.fix.label);
     }
   }
@@ -184,13 +188,15 @@ function renderAvailableFixes(report: DoctorReport): string {
 }
 
 // Compact, prompt-friendly rendering of the report — labels/status/detail/hint
-// only, no big blobs.
+// only, no big blobs. Dismissed warnings are omitted so DJ Doc does not nag the
+// operator about advisories they explicitly acknowledged (#2406).
 function renderReportText(report: DoctorReport): string {
   const lines: string[] = [];
   lines.push(`Summary: ${report.counts.ok} ok, ${report.counts.warn} warn, ${report.counts.fail} fail, ${report.counts.skip} skip.`);
   for (const sec of report.sections) {
     lines.push(`\n## ${sec.name}`);
     for (const f of sec.findings) {
+      if (f.dismissed) continue;
       let line = `- [${f.status.toUpperCase()}] ${f.label}`;
       if (f.detail) line += `: ${f.detail}`;
       if (f.hint) line += ` — hint: ${f.hint}`;

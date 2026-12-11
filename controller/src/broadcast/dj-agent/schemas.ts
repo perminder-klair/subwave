@@ -13,6 +13,7 @@ import { autoVoiceAllowed } from '../voice-policy.js';
 import { SEED_NOT_A_PICK_CLAUSE } from '../../util/pick-seed.js';
 import { instruction } from '../../llm/dj.js';
 import { MUSICAL_REASON_UNAVAILABLE, EDITORIAL_LEANINGS_FIELDS, type AgenticLeaningsOption } from './leanings-review.js';
+import { pickNoteLanguage, pickNoteLanguageClause, type PickNoteLanguage } from './pick-reason-language.js';
 
 // Plain .nullable() fields, deliberately — GLM's malformed spellings of
 // "nothing" (the string "null", an omitted key, a double-JSON-encoded object)
@@ -147,8 +148,11 @@ export function agenticLeaningsReviewSchema(ids: string[], leaningsOptions: stri
   }), { objectFallbacks: { editorialEvidence: null, leaningsBasis: NO_AGENTIC_LEANINGS_INFLUENCE, musicalReason: MUSICAL_REASON_UNAVAILABLE } });
 }
 
-export function agenticLeaningsReviewSystem(): string {
-  return 'Perform one private music-editor review. Keep the baseline by default. Musical Leanings are a soft tie-breaker: swap only for a supported preference advantage and comparable flow. Interpret descriptive preferences using supplied facts about BOTH tracks; literal tag matches are not required. A shared preference alone never justifies a swap. Host preferences are primary. A matching challenger never obliges a change. Never invent tracks, evidence or musical traits. Record interpreted comparisons as editorial judgement, not proven musical quality.';
+// `noteLanguage`: the on-air persona's note language (pick-reason-language.ts);
+// null (English) leaves the instruction as it was.
+export function agenticLeaningsReviewSystem(noteLanguage: PickNoteLanguage = null): string {
+  return 'Perform one private music-editor review. Keep the baseline by default. Musical Leanings are a soft tie-breaker: swap only for a supported preference advantage and comparable flow. Interpret descriptive preferences using supplied facts about BOTH tracks; literal tag matches are not required. A shared preference alone never justifies a swap. Host preferences are primary. A matching challenger never obliges a change. Never invent tracks, evidence or musical traits. Record interpreted comparisons as editorial judgement, not proven musical quality.'
+    + pickNoteLanguageClause(noteLanguage, '"musicalReason"');
 }
 
 export function agenticLeaningsReviewPrompt({
@@ -323,6 +327,11 @@ export function pickSystem(
   // persona recorded with a frozen session so a replay is not re-voiced by
   // whoever happens to be on air now.
   personaOverride: ReturnType<typeof session.onAirPersona> = null,
+  // The note language the pick route already read once (pick-note.ts
+  // onAirPickNoteLanguage), so this prompt and the Booth line it produces
+  // cannot disagree. Omitted (benches, tests, the replay), it follows the
+  // persona this prompt is voiced by.
+  noteLanguage?: PickNoteLanguage,
 ) {
   const persona = personaOverride ?? session.onAirPersona();
   // In DJ mode, lean on the live session history: a working DJ runs threads
@@ -336,7 +345,7 @@ export function pickSystem(
   // opening message: the session window (~40 turns) scrolls past the opener
   // within the first hour, after which the picker would lose every show
   // constraint mid-show and revert to generic picks.
-  const activeShow = settings.resolveActiveShow(showAt ?? undefined);
+  const activeShow = settings.resolvePickShow(showAt ?? new Date());
   const showLine = activeShow?.topic
     ? `\n\n${instruction('picker', 'show-brief', { topic: activeShow.topic })}`
     : '';
@@ -395,7 +404,7 @@ ${dj.PICKER_CRITERIA}${nativeShortlist ? '' : `\n\n${instruction('picker', 'simi
 
 ${instruction('picker', nativeShortlist ? 'shortlist-listener-text' : 'listener-requests', { listenerText: LISTENER_TEXT_CLAUSE })}${dj.REQUESTER_NAME_CLAUSE}
 
-${findingCandidates}${dj.effectsGuidance()}${editorialLeaningsPrompt}`;
+${findingCandidates}${dj.effectsGuidance()}${editorialLeaningsPrompt}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}`;
 }
 
 // Exported for scripts/llm-bench, like requestSchema above.

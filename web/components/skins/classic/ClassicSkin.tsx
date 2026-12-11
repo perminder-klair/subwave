@@ -15,6 +15,8 @@ import TransportBar from './TransportBar';
 import TuneInOverlay from './TuneInOverlay';
 import DotRail from './DotRail';
 import CoverAmbient from './CoverAmbient';
+import CoverZoom from './CoverZoom';
+import { coverZoomDismissed, skinShortcutsDisabled } from './coverZoom';
 import AmbientLyrics from './AmbientLyrics';
 import CommandPalette, { type PlayerDrawer } from './CommandPalette';
 import ShortcutsDialog from './ShortcutsDialog';
@@ -31,9 +33,10 @@ import {
 import { useTuneInGate } from '@/components/player/useTuneInGate';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useLyricsPreference, useTrackLyrics } from '@/components/skins/lyrics';
-import { useStationClient } from '@/lib/stationClient';
+import { requestsClosedMessage } from '@/lib/requestsOpen';
 import type { SkinProps } from '@/components/skins/types';
 import type { QueueEntry, RequestResult } from '@/lib/types';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 const DRAWER_TITLES: Record<PlayerDrawer, string> = {
   timeline: 'Timeline',
@@ -50,7 +53,6 @@ const BOOTH_ICON = <Mic size={18} strokeWidth={1.5} />;
 const SCHEDULE_ICON = <CalendarClock size={18} strokeWidth={1.5} />;
 
 export default function ClassicSkin({ portalNode }: SkinProps) {
-  const client = useStationClient();
   const {
     nowPlaying, context, dj, activeShow, listeners, llmTokens,
     state, session, trackStartedAt, timezone, locale,
@@ -68,12 +70,16 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
   // Same coverSrc shape as CenterStage so the extraction hits the controller's
   // cached proxy.
   const coverSubsonicId = nowPlaying?.subsonic_id ?? null;
-  const coverSrc = coverSubsonicId ? client.coverUrl(coverSubsonicId) : null;
+  const coverSrc = useCoverSrc(coverSubsonicId);
 
   const [requestText, setRequestText] = useState('');
   const [requesterName, setRequesterName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [drawer, setDrawer] = useState<PlayerDrawer | null>(null);
+  // The enlarged cover (CoverZoom): the thumbnail it grows out of while open.
+  const [zoomFrom, setZoomFrom] = useState<HTMLElement | null>(null);
+  const openCover = useCallback((thumbnail: HTMLElement) => setZoomFrom(thumbnail), []);
+  const closeCover = useCallback(() => setZoomFrom(null), []);
 
   // Stable handlers + counts for the memoized layout components, so a feed
   // update that doesn't touch them costs no re-render.
@@ -100,6 +106,11 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
   const [tickerOn, setTickerOn] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Nothing left to show (off air, no art), or a drawer or the palette opening
+  // over it: the enlarged cover simply goes (coverZoomDismissed).
+  useEffect(() => {
+    if (coverZoomDismissed({ hasCover: !!coverSrc, offline, drawerOpen: drawer != null, paletteOpen })) setZoomFrom(null);
+  }, [coverSrc, offline, drawer, paletteOpen]);
 
   // Lyrics show on the stage itself (AmbientLyrics), never in a drawer. The
   // operator's switch rides GET /state; within it, L toggles this listener's
@@ -169,7 +180,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
       '?': () => setShortcutsOpen(true),
       'mod+k': () => setPaletteOpen(o => !o),
     },
-    { disabled: paletteOpen || shortcutsOpen },
+    { disabled: skinShortcutsDisabled({ paletteOpen, shortcutsOpen, coverOpen: zoomFrom != null }) },
   );
 
   // The controller returns a request id immediately; matching runs in the booth
@@ -216,6 +227,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         lyrics={stageLyrics}
         onOpenBooth={openBooth}
         onOpenTimeline={openTimeline}
+        onOpenCover={openCover}
       />
 
       {showLyrics && (
@@ -270,10 +282,22 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
             onClose={() => setDrawer(null)}
             nowPlaying={nowPlaying}
             context={context}
+            closedMessage={requestsClosedMessage(state)}
           />
         )}
         {drawer === 'schedule' && <ScheduleDrawer activeShow={activeShow} context={context} />}
       </Sheet>
+
+      {zoomFrom && coverSrc && !offline && (
+        <CoverZoom
+          src={coverSrc}
+          title={nowPlaying?.title}
+          artist={nowPlaying?.artist}
+          album={nowPlaying?.album}
+          origin={zoomFrom}
+          onClosed={closeCover}
+        />
+      )}
 
       <AnimatePresence>
         {showOverlay && !offline && (

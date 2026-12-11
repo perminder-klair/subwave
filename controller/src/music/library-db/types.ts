@@ -1,6 +1,9 @@
 // Record shapes library-db reads and writes. TrackRow is the raw SQLite row;
 // the rest are the consumer-facing shapes rows.ts maps it to.
 
+import type { LoudnessCurve } from '../loudness-curve.js';
+import type { BeatGridProvenance } from '../../schemas/beat-grid.js';
+
 export type EnergyValue = 'low' | 'medium' | 'high' | null;
 export type TagSource = 'llm' | 'propagated' | 'uncertain-llm' | 'legacy-v1' | 'manual';
 
@@ -17,7 +20,7 @@ export interface TrackRecord {
   // True first-release year when it differs from the file tag (#842). null =
   // unresolved; era filtering then falls back to `year`.
   originalYear: number | null;
-  originalYearSource: string | null;      // 'album-tag' | 'musicbrainz' | 'manual'
+  originalYearSource: string | null;      // 'album-tag' | 'musicbrainz' | 'discogs' | 'manual'
   originalYearCheckedAt: string | null;   // last lookup attempt, hit or miss
   isCompilation: boolean | null;          // Navidrome album FLAG; null = unknown
   // Derived era suspicion (#1418). Separate from isCompilation, which is false on
@@ -34,6 +37,15 @@ export interface TrackRecord {
   // Last genuine track.getTopTags answer, hit or miss. Set only while the opt-in
   // is on; null = owed a lookup then.
   lastfmTrackTagsAt: string | null;
+  // The album's Discogs styles then genres, lower-cased (discogs-tags.ts); null
+  // = none known. Read through crowd-tags-policy.crowdTags, never alone.
+  discogsTags: string[] | null;
+  // Which Discogs record answered ("master/1234", "release/5678"); null on a
+  // miss or before any lookup.
+  discogsRef: string | null;
+  // When Discogs last answered for this row's album, match or miss; null =
+  // owed a lookup while the opt-in is on.
+  discogsTagsAt: string | null;
   lyricExcerpt: string | null;
   enrichedAt: string | null;
   moods: string[];
@@ -44,6 +56,9 @@ export interface TrackRecord {
   promptHash: string | null;
   model: string | null;
   taggedAt: string | null;
+  // The LLM saw the track's measured acoustics when it decided these tags
+  // (#2281): false = blind, null = not an LLM decision under the stamp.
+  taggedMeasured: boolean | null;
   // Acoustic analysis; null means no signal and consumers fall back to their
   // unanalysed behaviour.
   bpm: number | null;
@@ -59,6 +74,7 @@ export interface TrackRecord {
   pace: TrackPaceSpan[] | null;     // perceptual energy curve (0..1 per span)
   beats: number[] | null;           // per-beat timestamps (ms)
   bars: number[] | null;            // downbeat (bar) timestamps (ms)
+  gridProvenance?: BeatGridProvenance | null; // absent/null = unknown origin
   keyRanges: TrackKeyRange[] | null; // per-region key (tonic + mode) over time
   // Zero-shot audio moods; [] until scored. Complement the LLM `moods`.
   audioMoods: string[];
@@ -79,6 +95,12 @@ export interface TrackRecord {
   // Where the trailing gap opens, absolute ms from byte zero (the cue_out). null
   // on pre-column rows; silence-trim.ts falls back to duration - tailSilenceMs.
   tailStartMs: number | null;
+  // Whole-file facet `edges`: silence at each end against the same absolute
+  // floor, and the decoded length (not the container tag). null = not
+  // measured; silence-trim.ts prefers them over the window figures above.
+  edgeLeadMs: number | null;
+  edgeTailMs: number | null;
+  decodedDurationMs: number | null;
   // 2D UMAP of the CLAP audio vector, normalised to [0,1] per axis. null = not
   // projected.
   mapX: number | null;
@@ -94,11 +116,20 @@ export interface TrackOutro {
   bpm: number | null;        // tail tempo (outros drift/ritard vs the lead)
   beats: number[] | null;    // tail beat grid (ms)
   bars: number[] | null;     // tail downbeat grid (ms)
+  gridProvenance?: BeatGridProvenance | null;
   // Tail vocal-activity spans, absolute ms. [] = no detected tail vocals,
   // null/absent = not computed. Optional because the analyzer OMITS the key when
   // not computed (the backfill probes the raw JSON for it); parseOutroJson
   // materialises it as null on read.
   vocalRanges?: Array<{ startMs: number; endMs: number }> | null;
+  // Short-term loudness over the tail window (tail v3; music/loudness-curve.ts
+  // has the stored form). ABSENT when not measured or malformed, never null.
+  loudnessCurve?: LoudnessCurve;
+  // The whole-track curve's 1 s series, set only at read time when
+  // transitions.tailFromCurve is on (music/tail-levels.ts); never stored. The
+  // audible-end cut searches it when `loudnessCurve` never reaches the
+  // threshold.
+  wholeLoudnessCurve?: LoudnessCurve;
 }
 
 // Tonic note (sharps) + mode over a time range.
@@ -151,6 +182,11 @@ export interface TrackRow {
   duration_sec: number | null;
   lastfm_tags: string | null;
   lastfm_track_tags_at: string | null;
+  discogs_tags?: string | null;
+  discogs_ref?: string | null;
+  discogs_tags_at?: string | null;
+  discogs_via?: string | null;
+  discogs_due?: number | null;
   lyric_excerpt: string | null;
   enriched_at: string | null;
   moods: string | null;
@@ -161,6 +197,7 @@ export interface TrackRow {
   prompt_hash: string | null;
   model: string | null;
   tagged_at: string | null;
+  tagged_measured: number | null;
   bpm: number | null;
   musical_key: string | null;
   intro_ms: number | null;
@@ -173,6 +210,7 @@ export interface TrackRow {
   pace_json: string | null;
   beats_json: string | null;
   bars_json: string | null;
+  grid_provenance_json?: string | null;
   key_ranges_json: string | null;
   audio_moods: string | null;
   audio_descriptors: string | null;
@@ -180,6 +218,9 @@ export interface TrackRow {
   lead_silence_ms: number | null;
   tail_silence_ms: number | null;
   tail_start_ms: number | null;
+  edge_lead_ms?: number | null;
+  edge_tail_ms?: number | null;
+  decoded_duration_ms?: number | null;
   map_x: number | null;
   map_y: number | null;
   explicit_status: ExplicitStatus | null;
@@ -198,11 +239,25 @@ export interface TrackMeta {
   duration?: number | null;
   // The album's originalReleaseDate.year, source 'album-tag' (#842/#1418). Passed
   // only when informative: not on an era-suspect album, and not when it echoes the
-  // release year. Never overwrites a 'musicbrainz' or 'manual' value.
+  // release year. Never overwrites a 'musicbrainz', 'discogs' or 'manual' value.
   originalYear?: number | null;
   isCompilation?: boolean | null;
   /** music/era-suspect.albumEraSuspect's verdict for this track's album. */
   eraUntrusted?: boolean | null;
+  /** Which marker produced that verdict ('compilation-flag', 'title-year-range',
+   *  ...). Walk-time audit truth; null when the walk flagged nothing. COALESCEd
+   *  like the ids, so a non-walk writer never clears it. */
+  eraReason?: string | null;
+  /** The album's effective kind (era-review.eraWalkFields): the operator's,
+   *  else the title's suggestion; null when the album is not flagged. Travels
+   *  with eraUntrusted like eraReason. */
+  albumKind?: string | null;
+  /** The ALBUM artist the era judgement keyed on (Navidrome's album record),
+   *  not the per-track `artist`. Walk only. */
+  albumArtist?: string | null;
+  /** The first album artist's Subsonic id (artist-credit.firstAlbumArtistId).
+   *  COALESCEd like the other ids: the walks are its only writers. */
+  albumArtistId?: string | null;
   /** The walk's answer, normalised on write. Unlike the ids, null CLEARS: only
    *  a walk can see a tag was removed, and it always passes a value. A writer
    *  with no opinion leaves it undefined and the stored value stands. */
@@ -234,6 +289,9 @@ export interface TagWrite {
   confidence?: number | null;
   promptHash?: string | null;
   model?: string | null;
+  // tracks.tagged_measured: only an LLM decision knows this; omitted
+  // (propagated, manual) writes NULL.
+  taggedMeasured?: boolean | null;
 }
 
 export interface FilterOpts {

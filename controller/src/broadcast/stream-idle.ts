@@ -52,6 +52,9 @@ export function createStreamIdleMonitor(overrides: Partial<{
   log: (kind: string, message: string) => void;
   showKeyAt: (ms: number) => string;
   frozenTrackShowKey: () => string | null;
+  onPause: () => void;
+  onPauseEnd: (pausedMs: number) => void;
+  onLiveBoot: () => void;
   onResume: (info: ResumeInfo) => Promise<void>;
   clock: () => number;
 }> = {}) {
@@ -69,6 +72,9 @@ export function createStreamIdleMonitor(overrides: Partial<{
     // the show it was chosen for; a track the fallback started does not, and
     // is judged by when it started.
     frozenTrackShowKey: () => programmeShowKey(queue.current),
+    onPause: () => {},
+    onPauseEnd: (_pausedMs: number) => {},
+    onLiveBoot: () => {},
     onResume: async (_info: ResumeInfo) => {},
     ...overrides,
   };
@@ -171,11 +177,14 @@ export function createStreamIdleMonitor(overrides: Partial<{
     // without waiting for the original status read to finish.
     const action = startupReleasePending ? 'resume' : plannedAction;
     // An unknown startup gate needs releasing, but proves no programme was paused.
-    const showChanged = action === 'resume' && state.idle && frozenTrackIsFromAnotherShow();
+    const wasIdle = state.idle;
+    const showChanged = action === 'resume' && wasIdle && frozenTrackIsFromAnotherShow();
+    let resumedPauseMs = 0;
     try {
       if (action === 'pause') {
         await deps.idleOn();
         stampPause();
+        deps.onPause();
         restampOnReassert = false;
         deps.log(
           'scheduler',
@@ -186,7 +195,10 @@ export function createStreamIdleMonitor(overrides: Partial<{
         // resume first, and a /state read landing in between must not see the
         // pause still running. One the mixer does not confirm is withdrawn
         // below.
-        if (state.idle && pauseWindow) pauseWindow.endedAt = deps.clock();
+        if (wasIdle && pauseWindow) {
+          pauseWindow.endedAt = deps.clock();
+          resumedPauseMs = Math.max(0, Math.round(pauseWindow.endedAt - pauseWindow.startedAt));
+        }
         await deps.idleOff();
         restampOnReassert = false;
         // Warm the tts-heavy sidecar (#1579): a cold Chatterbox reload is
@@ -202,7 +214,13 @@ export function createStreamIdleMonitor(overrides: Partial<{
         );
       } else if (action === 'reassert') {
         await deps.idleOn();
-        if (restampOnReassert) stampPause();
+        // A restarted mixer boots live and may have started another track, so
+        // the re-stamped pause freezes it too: mark it paused (#2403). A stamp
+        // already on the track is kept.
+        if (restampOnReassert) {
+          stampPause();
+          deps.onPause();
+        }
         restampOnReassert = false;
       }
     } catch {
@@ -215,12 +233,16 @@ export function createStreamIdleMonitor(overrides: Partial<{
     // A forced release overrides the whole transition, not just its command.
     // Start the empty-room clock only after idle_off succeeds, even if retries
     // (or the command itself) lasted longer than the previous grace window.
-    state = startupReleasePending
+    const wasStartupRelease = startupReleasePending;
+    state = wasStartupRelease
       ? nextIdleState({ idle: false, zeroSince: null }, { ...input, now: Date.now() }).state
       : next;
     startupReleasePending = false;
     deps.setStreamIdle(state.idle);
     if (action === 'resume') {
+      // Settle the frozen track's elapsed clock synchronously before any
+      // subsequent /state poll or resume work reads it (#2403).
+      if (wasIdle || wasStartupRelease) deps.onPauseEnd(resumedPauseMs);
       // Playback is already live. Failures here must not roll the idle state
       // back, delay the frozen track, or prevent later monitor ticks.
       void Promise.resolve()
@@ -251,7 +273,12 @@ export function createStreamIdleMonitor(overrides: Partial<{
       state = { idle, zeroSince: null };
       startupReleasePending = false;
       // An adopted pause began no later than now.
-      if (idle) stampPause();
+      if (idle) {
+        stampPause();
+        deps.onPause();
+      } else {
+        deps.onLiveBoot();
+      }
       deps.setStreamIdle(idle);
     } catch {
       // The surviving mixer may still be paused. Boot stays bounded and
@@ -306,8 +333,11 @@ export function noteMountsRestarted() {
   monitor.mountsRestarted();
 }
 
-export async function startStreamIdleMonitor(onResume: (info: ResumeInfo) => Promise<void> = async () => {}) {
-  monitor = createStreamIdleMonitor({ onResume });
+export async function startStreamIdleMonitor(
+  onResume: (info: ResumeInfo) => Promise<void> = async () => {},
+  hooks: { onPause?: () => void; onPauseEnd?: (pausedMs: number) => void; onLiveBoot?: () => void } = {},
+) {
+  monitor = createStreamIdleMonitor({ onResume, ...hooks });
   await monitor.initialize();
   scheduleStreamIdleMonitor(monitor);
 }

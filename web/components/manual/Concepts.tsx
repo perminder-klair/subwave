@@ -14,7 +14,7 @@ const DIALS: { dial: string; low: string; high: string }[] = [
   {
     dial: 'Local Colour',
     low: 'Keeps it universal; skips local references and place-specific colour.',
-    high: 'Leans on the local setting — the town, the weather, the hour — as texture.',
+    high: 'Leans on the local setting — the town, the hour — as texture.',
   },
   {
     dial: 'Warmth',
@@ -37,7 +37,7 @@ const DAYPARTS: { period: string; hours: string }[] = [
 export default function Concepts() {
   return (
     <ManualPage
-      eyebrow="MANUAL · 15"
+      eyebrow="MANUAL · 16"
       title="Concepts, explained."
       intro="Seven things that get asked over and over — not because they're broken, but because the name doesn't tell you what's underneath. What each one is, what changes when you move it, and where the control lives."
       current="/manual/concepts"
@@ -78,14 +78,18 @@ export default function Concepts() {
         </table>
         <p>
           <strong>Local Colour</strong> is the one people ask about. It governs how much
-          the DJ reaches for <em>where and when you are</em> &mdash; your town,
-          today&rsquo;s weather, the hour &mdash; as raw material. Turned up, links open
-          with the drizzle outside. Turned down, the same DJ could be broadcasting from
-          anywhere.
+          the DJ reaches for <em>where and when you are</em> &mdash; your town and
+          the hour &mdash; as raw material. Turned up, a link might open on the late hour
+          or the town. Turned down, the same DJ could be broadcasting from anywhere. It
+          leaves the weather out on purpose: links, idents and handoffs are given no
+          forecast, so a dial that asked for it got invented weather. The weather skill
+          is where the forecast goes on air.
         </p>
         <p className="text-muted">
-          It doesn&rsquo;t add facts: the place, the weather and the clock reach the DJ
-          either way, and the dial only decides whether it leans on them. It can&rsquo;t
+          It doesn&rsquo;t add facts: the place and the clock reach the DJ either way,
+          the weather only the segments given it (the weather skill, or any skill whose{' '}
+          <code className="bs-code-inline">context:</code> lists it), and the dial only
+          decides whether it leans on them. It can&rsquo;t
           invent a second location either &mdash; exactly one place name reaches any
           script, the on-air location under Settings &rarr; Station, and none does once you
           drop <code className="bs-code-inline">{'{location}'}</code> from the DJ prompt
@@ -219,6 +223,14 @@ export default function Concepts() {
           source while leaving the DJ free to reach outside for a better fit. Anchored
           with <strong>strict</strong>{' '}on makes them the show&rsquo;s entire universe, and
           everything off-playlist is dropped before the DJ ever sees it.
+        </p>
+        <p>
+          A show can also <strong>close listener requests</strong>{' '}while it is on air
+          (the show editor&rsquo;s <em>Close listener requests</em>), for a live set or an
+          album played start to finish. Every player says so before anyone types, and a
+          request sent anyway is turned away with the same line. A listener request taken
+          before the show starts that would air inside it is dropped before it reaches the
+          mixer, and the booth log says so. What you queue yourself still plays.
         </p>
         <p className="text-muted">
           If a show pins playlists that no longer resolve &mdash; deleted and recreated in

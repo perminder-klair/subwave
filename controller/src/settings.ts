@@ -96,7 +96,10 @@ import {
   coerceMinTrackLengthSeconds,
   rawMaxTrackSec,
 } from './settings/defaults.js';
-import { validateCompatParams } from './settings/compat-params.js';
+import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
+import { normalizeReasoningEffort } from './schemas/reasoning.js';
+import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
+import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
 // beside the engine that enforces it (web/lib/geminiLimits.ts mirrors it for the
 // admin field, pinned by scripts/gemini-tts-settings.test.ts).
@@ -119,24 +122,30 @@ import {
   normalizeGeminiLibraryLanguage,
   ttsVoiceLevellingSchema,
   type ScheduledBackupSettings,
+  type TaggerAutoSettings,
   type JingleRotateOwner,
   type TtsPatch,
   stripSecretControlChars,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
+import { scheduleArmChanged } from './music/tag-schedule-policy.js';
 import { minTrackSeconds, peek, setCache } from './settings/store.js';
 import {
   SKILL_RENAMES,
   normalizeArchiveRetentionDays,
   normalizeBackups,
+  normalizeTaggerAuto,
   normalizeDjPrompts,
   normalizeDuckDepth,
   normalizeHandoverOffsetMinutes,
+  normalizeAutoReturnMinutes,
+  normalizeMicMaxSeconds,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
   normalizeScheduleOverride,
   normalizeShows,
+  normalizeSteer,
   normalizeWebhooks,
 } from './settings/normalize.js';
 import {
@@ -146,6 +155,7 @@ import {
   validateScheduleOverrideStrict,
   validateScheduleStrict,
   validateShowsStrict,
+  validateSteerStrict,
   validateTtsBlock,
   validateWebhooksStrict,
 } from './settings/validate.js';
@@ -158,6 +168,7 @@ import {
   LIQ_OPUS_ENABLED_PATH,
   LIQ_STREAM_BITRATE_PATH,
   LIQ_STREAM_BUFFER_SECONDS_PATH,
+  reconcileStreamMountFiles,
   writeLiquidsoapSettings,
 } from './settings/liquidsoap.js';
 
@@ -257,15 +268,18 @@ export {
   getActivePersona,
   getEffectivePersona,
   getOnAirRoster,
+  activeSteer,
   getScheduleOverride,
   guestEditorialNudge,
   guestEditorialNudgeFromGuests,
   languageDirective,
   onAirRosterClause,
+  personaLanguages,
   personaMusicLeanings,
   pickOnAirSpeaker,
   renderDjPrompt,
   resolveActiveShow,
+  resolvePickShow,
   resolveOnAirLocation,
   resolvePersonaById,
   resolveShowById,
@@ -512,6 +526,10 @@ export async function load() {
     // THREE edits), which for a cadence means backups silently stopping.
     // Pinned by a cold-load round trip in scripts/backup-schedule.test.ts.
     backups: normalizeBackups(stored.backups),
+    // Scheduled tagging (#2282): absent reads as `{ mode: 'off' }`, the
+    // pre-existing station. Composed explicitly like every block here; pinned
+    // by the cold-load round trip in scripts/tag-schedule.test.ts.
+    tagger: { auto: normalizeTaggerAuto(stored.tagger?.auto) },
     stream: {
       opusEnabled:
         typeof stored.stream?.opusEnabled === 'boolean'
@@ -668,6 +686,8 @@ export async function load() {
       sameHostAcknowledgement: typeof stored.djBehaviour?.sameHostAcknowledgement === 'boolean'
         ? stored.djBehaviour.sameHostAcknowledgement
         : DEFAULTS.djBehaviour.sameHostAcknowledgement,
+      holdDuckBetweenSpeakers: typeof stored.djBehaviour?.holdDuckBetweenSpeakers === 'boolean'
+        ? stored.djBehaviour.holdDuckBetweenSpeakers : DEFAULTS.djBehaviour.holdDuckBetweenSpeakers,
       extendedSleeveNotes: typeof stored.djBehaviour?.extendedSleeveNotes === 'boolean'
         ? stored.djBehaviour.extendedSleeveNotes : DEFAULTS.djBehaviour.extendedSleeveNotes,
       releaseYearMentions: ['regular', 'occasional', 'rare'].includes(stored.djBehaviour?.releaseYearMentions)
@@ -695,6 +715,15 @@ export async function load() {
       offsetMinutes: normalizeHandoverOffsetMinutes(
         stored.handover?.offsetMinutes, DEFAULTS.handover.offsetMinutes,
       ),
+    },
+    // Repaired like the handover offset: a hand-edited 0 must not read as off.
+    autoReturn: {
+      minutes: normalizeAutoReturnMinutes(stored.autoReturn?.minutes, DEFAULTS.autoReturn.minutes),
+    },
+    // Only a literal true turns the live mic on: a hand edit must not open it.
+    mic: {
+      enabled: stored.mic?.enabled === true,
+      maxSeconds: normalizeMicMaxSeconds(stored.mic?.maxSeconds, DEFAULTS.mic.maxSeconds),
     },
     station:
       typeof stored.station === 'string' && stored.station.trim()
@@ -768,6 +797,28 @@ export async function load() {
           ? stored.privacy.publishPersonaSouls
           : DEFAULTS.privacy.publishPersonaSouls,
     },
+    alexa: {
+      enabled:
+        typeof stored.alexa?.enabled === 'boolean'
+          ? stored.alexa.enabled
+          : DEFAULTS.alexa.enabled,
+      skillId:
+        typeof stored.alexa?.skillId === 'string'
+          ? stored.alexa.skillId.trim().slice(0, 200)
+          : DEFAULTS.alexa.skillId,
+      streamMount: effectiveAlexaStreamMount(
+        stored.alexa?.streamMount,
+        stored.stream,
+      ),
+      tokenTtlHours:
+        typeof stored.alexa?.tokenTtlHours === 'number'
+          && Number.isInteger(stored.alexa.tokenTtlHours)
+          && stored.alexa.tokenTtlHours >= 1
+          && stored.alexa.tokenTtlHours <= 168
+          ? stored.alexa.tokenTtlHours
+          : DEFAULTS.alexa.tokenTtlHours,
+      intentPolicy: normalizeAlexaIntentPolicy(stored.alexa?.intentPolicy),
+    },
     // Listener-request pipeline gates. Absent/malformed settings.json (every
     // install predating this key) coerces field-by-field to DEFAULTS.requests,
     // never undefined/NaN — later tasks gate on settings.get()?.requests.
@@ -806,6 +857,7 @@ export async function load() {
     shows,
     schedule,
     scheduleOverride,
+    steer: normalizeSteer(stored.steer),
     tts: {
       voiceLevelling: ttsVoiceLevellingSchema.catch(DEFAULTS.tts.voiceLevelling).parse(stored.tts?.voiceLevelling),
       // Station-wide voice switch. Coerce missing/non-boolean (every settings.json
@@ -1010,12 +1062,17 @@ export async function load() {
       // settings.json written before the field existed loads as {}, which sends
       // no extra headers at all.
       headers: normalizeLlmHeaders(stored.llm?.headers),
+      // Extra request-body fields (#2296); same cold-load trap as headers.
+      bodyParams: normalizeLlmBodyParams(stored.llm?.bodyParams, 'llm.bodyParams'),
+      toolCallBodyParams: normalizeLlmBodyParams(stored.llm?.toolCallBodyParams, 'llm.toolCallBodyParams'),
       // A stored llm block without the key predates 'auto' and keeps the
       // historical 'local'; only a station with no llm block yet gets the
       // 'auto' default. Same rule for the fallback leg below.
       compatibleMode: storedCompatibleMode(stored.llm?.compatibleMode, !!stored.llm, DEFAULTS.llm.compatibleMode),
       reasoning:
         typeof stored.llm?.reasoning === 'boolean' ? stored.llm.reasoning : DEFAULTS.llm.reasoning,
+      // Absent or unknown → 'default', today's "On" (#2296).
+      reasoningEffort: normalizeReasoningEffort(stored.llm?.reasoningEffort),
       // Only 'auto' downgrades the forced tool_choice; anything else (incl. a
       // pre-field settings.json) lands on the 'required' default. See issue #570.
       toolChoice: stored.llm?.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.toolChoice,
@@ -1122,9 +1179,12 @@ export async function load() {
           baseUrl: fbBaseUrls[fbProvider]
             ?? (typeof fb.baseUrl === 'string' ? fb.baseUrl.trim() : DEFAULTS.llm.fallback.baseUrl),
           headers: normalizeLlmHeaders(fb.headers),
+          bodyParams: normalizeLlmBodyParams(fb.bodyParams, 'llm.fallback.bodyParams'),
+          toolCallBodyParams: normalizeLlmBodyParams(fb.toolCallBodyParams, 'llm.fallback.toolCallBodyParams'),
           compatibleMode: storedCompatibleMode(fb.compatibleMode, !!stored.llm?.fallback, DEFAULTS.llm.fallback.compatibleMode),
           reasoning:
             typeof fb.reasoning === 'boolean' ? fb.reasoning : DEFAULTS.llm.fallback.reasoning,
+          reasoningEffort: normalizeReasoningEffort(fb.reasoningEffort),
           toolChoice: fb.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.fallback.toolChoice,
           numCtx: clampNumCtx(fb.numCtx, DEFAULTS.llm.fallback.numCtx),
           repeatPenalty: clampRepeatPenalty(fb.repeatPenalty, DEFAULTS.llm.fallback.repeatPenalty),
@@ -1196,6 +1256,16 @@ export async function load() {
         Number.isFinite(stored.embedding?.audioFusionWeight)
           ? clamp01(stored.embedding.audioFusionWeight)
           : DEFAULTS.embedding.audioFusionWeight,
+      audioEnergy: {
+        fillEmpty:
+          typeof stored.embedding?.audioEnergy?.fillEmpty === 'boolean'
+            ? stored.embedding.audioEnergy.fillEmpty
+            : DEFAULTS.embedding.audioEnergy.fillEmpty,
+        overruleLlm:
+          typeof stored.embedding?.audioEnergy?.overruleLlm === 'boolean'
+            ? stored.embedding.audioEnergy.overruleLlm
+            : DEFAULTS.embedding.audioEnergy.overruleLlm,
+      },
       batchSize:
         Number.isFinite(stored.embedding?.batchSize) && stored.embedding.batchSize >= 1
           ? Math.max(1, Math.min(50, Math.floor(stored.embedding.batchSize)))
@@ -1209,6 +1279,10 @@ export async function load() {
           typeof stored.embedding?.enrichment?.lastfmTrackTags === 'boolean'
             ? stored.embedding.enrichment.lastfmTrackTags
             : DEFAULTS.embedding.enrichment.lastfmTrackTags,
+        discogsTags:
+          typeof stored.embedding?.enrichment?.discogsTags === 'boolean'
+            ? stored.embedding.enrichment.discogsTags
+            : DEFAULTS.embedding.enrichment.discogsTags,
         lyrics:
           typeof stored.embedding?.enrichment?.lyrics === 'boolean'
             ? stored.embedding.enrichment.lyrics
@@ -1230,6 +1304,9 @@ export async function load() {
     },
     audio: {
       embeddings: typeof stored.audio?.embeddings === 'boolean' ? stored.audio.embeddings : DEFAULTS.audio.embeddings,
+      beatGridBackgroundPaused: stored.audio?.beatGridBackgroundPaused === true,
+      beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
+      wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
       stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
@@ -1252,6 +1329,15 @@ export async function load() {
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
       pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
+      fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
+      // A hand edit out of range (or not a number) repairs to the default.
+      fadeAudibleEndDb:
+        typeof stored.transitions?.fadeAudibleEndDb === 'number' &&
+        stored.transitions.fadeAudibleEndDb >= BOUNDS.fadeAudibleEndDb.min &&
+        stored.transitions.fadeAudibleEndDb <= BOUNDS.fadeAudibleEndDb.max
+          ? stored.transitions.fadeAudibleEndDb
+          : DEFAULTS.transitions.fadeAudibleEndDb,
+      tailFromCurve: typeof stored.transitions?.tailFromCurve === 'boolean' ? stored.transitions.tailFromCurve : DEFAULTS.transitions.tailFromCurve,
       // Per-effect kill switches (#1565) — same absent-means-default repair as
       // every sibling, and the default is `true`, so a stored block missing a
       // field (or missing entirely) normalises to the whole kit on.
@@ -1525,6 +1611,25 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     if (b.cadence !== undefined) next.backups.cadence = b.cadence;
     if (b.keep !== undefined) next.backups.keep = b.keep;
   }
+  if ('tagger' in patch) {
+    const t = parseSettingsPatchKey<{
+      auto?: Partial<Omit<TaggerAutoSettings, 'steps'>> & { steps?: Partial<TaggerAutoSettings['steps']> };
+    }>('tagger', patch.tagger);
+    // Read live by the scheduler's tick: no Liquidsoap file, no restart.
+    const a = t.auto;
+    if (a) {
+      const auto = { ...next.tagger.auto, steps: { ...next.tagger.auto.steps } };
+      if (a.mode !== undefined) auto.mode = a.mode;
+      if (a.time !== undefined) auto.time = a.time;
+      if (a.limit !== undefined) auto.limit = a.limit;
+      if (a.steps) {
+        for (const [k, v] of Object.entries(a.steps)) {
+          if (v !== undefined) auto.steps[k as keyof TaggerAutoSettings['steps']] = v;
+        }
+      }
+      next.tagger = { ...next.tagger, auto };
+    }
+  }
   if ('stream' in patch) {
     const st = parseSettingsPatchKey<Record<string, number | boolean | undefined>>(
       'stream',
@@ -1751,6 +1856,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       showWelcome?: boolean;
       previewNextShow?: boolean;
       sameHostAcknowledgement?: boolean;
+      holdDuckBetweenSpeakers?: boolean;
       extendedSleeveNotes?: boolean;
       releaseYearMentions?: string;
       recapLimit?: number;
@@ -1759,7 +1865,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     }>(
       'djBehaviour', patch.djBehaviour,
     );
-    for (const key of ['showWelcome', 'previewNextShow', 'sameHostAcknowledgement', 'extendedSleeveNotes'] as const) {
+    for (const key of ['showWelcome', 'previewNextShow', 'sameHostAcknowledgement', 'holdDuckBetweenSpeakers', 'extendedSleeveNotes'] as const) {
       if (behaviour[key] !== undefined) next.djBehaviour[key] = behaviour[key];
     }
     if (behaviour.releaseYearMentions !== undefined) {
@@ -1774,6 +1880,22 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // at each programme tick, not handed to liquidsoap as a startup file.
     const hv = parseSettingsPatchKey<{ offsetMinutes?: number }>('handover', patch.handover);
     if (hv.offsetMinutes !== undefined) next.handover.offsetMinutes = hv.offsetMinutes;
+  }
+  if ('mic' in patch) {
+    // `enabled` is a liquidsoap_mic_enabled.txt handoff, read at the mixer's
+    // next start; `maxSeconds` is read live by routes/mic.ts.
+    const mc = parseSettingsPatchKey<{ enabled?: boolean; maxSeconds?: number }>('mic', patch.mic);
+    next.mic = { ...next.mic };
+    if (mc.enabled !== undefined && mc.enabled !== cur.mic.enabled) {
+      next.mic.enabled = mc.enabled;
+      restart = true;
+    }
+    if (mc.maxSeconds !== undefined) next.mic.maxSeconds = mc.maxSeconds;
+  }
+  if ('autoReturn' in patch) {
+    // No restart: broadcast/auto-return-policy.ts reads it on every tick.
+    const ar = parseSettingsPatchKey<{ minutes?: number }>('autoReturn', patch.autoReturn);
+    if (ar.minutes !== undefined) next.autoReturn = { ...next.autoReturn, minutes: ar.minutes };
   }
   // Show-boundary fade (#1574). Read live by the drain (it stamps liq_cue_out
   // on the next pick that would cross a show change), so no restart and no
@@ -1796,6 +1918,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
   }
   if ('scheduleOverride' in patch) {
     next.scheduleOverride = validateScheduleOverrideStrict(patch.scheduleOverride, next.shows);
+  }
+  if ('steer' in patch) {
+    next.steer = validateSteerStrict(patch.steer);
   }
   // In-use removal guard: run once the vocabulary AND any same-patch shows are
   // validated, so a mood dropped from the vocab is rejected only if something
@@ -2393,6 +2518,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       next.embedding.audioFusionWeight = v;
     }
+    if (e.audioEnergy !== undefined) {
+      const ae = e.audioEnergy;
+      if (!ae || typeof ae !== 'object' || Array.isArray(ae)) {
+        throw new Error('embedding.audioEnergy must be an object');
+      }
+      for (const key of ['fillEmpty', 'overruleLlm'] as const) {
+        if (ae[key] === undefined) continue;
+        if (typeof ae[key] !== 'boolean') throw new Error(`embedding.audioEnergy.${key} must be true or false`);
+        next.embedding.audioEnergy = { ...next.embedding.audioEnergy, [key]: ae[key] };
+      }
+    }
     // LLM tag batch size — how many tracks per tagging call. Weaker models
     // truncate/error on large batches, so operators can drop this. Clamp kept in
     // sync with the CLI --batch flag + load() normalisation (music/tag-library.ts).
@@ -2413,6 +2549,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.lastfmTrackTags !== undefined) {
         next.embedding.enrichment.lastfmTrackTags = !!en.lastfmTrackTags;
+      }
+      if (en.discogsTags !== undefined) {
+        next.embedding.enrichment.discogsTags = !!en.discogsTags;
       }
       if (en.lyrics !== undefined) {
         next.embedding.enrichment.lyrics = !!en.lyrics;
@@ -2467,6 +2606,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     for (const k of [
       'embeddings',
       'vocalActivity',
+      'beatGridBackgroundPaused',
+      'beatGridPickTimeDevice',
+      'wholeTrackBeatGrids',
       'stemCache',
       'stemCacheGb',
       'analyzeQuietOnly',
@@ -2478,7 +2620,10 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
   }
   if ('transitions' in patch) {
     const tr = parseSettingsPatchKey<Record<string, unknown>>('transitions', patch.transitions);
-    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems'] as const) {
+    // fadeAudibleEnd(Db) are controller-side cue points read per queued track
+    // (music/silence-trim.ts), and tailFromCurve picks which measurement the
+    // queue reads (music/tail-levels.ts), so they need no mixer restart.
+    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),
@@ -2553,6 +2698,17 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (ui[k] !== undefined) (next.ui as Record<string, unknown>)[k] = ui[k];
     }
   }
+  if ('alexa' in patch) {
+    const ax = parseSettingsPatchKey<Record<string, unknown>>('alexa', patch.alexa);
+    if (ax.enabled !== undefined) next.alexa.enabled = ax.enabled as boolean;
+    if (ax.skillId !== undefined) next.alexa.skillId = ax.skillId as string;
+    if (ax.streamMount !== undefined) next.alexa.streamMount = ax.streamMount as string;
+    if (ax.tokenTtlHours !== undefined) next.alexa.tokenTtlHours = ax.tokenTtlHours as number;
+    if (ax.intentPolicy !== undefined) next.alexa.intentPolicy = normalizeAlexaIntentPolicy(ax.intentPolicy);
+    if (next.alexa.enabled && !next.alexa.skillId) {
+      throw new Error('Alexa integration requires a Skill ID before it can be enabled');
+    }
+  }
   if ('privacy' in patch) {
     // Field rules on the shared schema; the lock-needs-a-password invariant
     // below is NOT one of them — it reads the MERGED state, so a lock turned on
@@ -2595,6 +2751,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     ) {
       throw new Error('set a station password before turning on a privacy lock');
     }
+  }
+  if (next.alexa.enabled && !isAlexaStreamMountEnabled(next.alexa.streamMount, next.stream)) {
+    throw new Error('enable the selected Alexa stream mount before using it');
   }
   if ('requests' in patch) {
     // The schema decides "usable or absent" per field; the fallback to the
@@ -2744,6 +2903,7 @@ export async function update(patch) {
     }
   }
 
+  const savedAt = new Date();
   setCache(next);
   // Applied-on-save, same pattern as the liquidsoap_*.txt files below —
   // minus the restart: the next zonedParts() call picks it up.
@@ -2775,12 +2935,28 @@ export async function update(patch) {
     ),
   );
   await writeLiquidsoapSettings(next);
+  // Scheduled tagging (#2282): a save that turns the schedule on or moves its
+  // time stamps the moment, so a time already past today waits for tomorrow
+  // instead of starting within minutes. The schedule keeps it in its own
+  // record; a failed stamp only loses that, never the save.
+  if (scheduleArmChanged(cur.tagger?.auto, next.tagger?.auto)) {
+    try {
+      await (await import('./broadcast/tag-schedule.js')).scheduleArmed(savedAt);
+    } catch (err) {
+      console.warn(`[settings] could not note the tagging schedule change: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   return { saved: next, requiresRestart: restart };
 }
 
 // Called from server.js startup so the files exist before Liquidsoap reads
-// them on its next start. Idempotent.
-export async function ensureLiquidsoapSettingsFile() {
+// them on its next start. Idempotent. A missing file writes them all; files
+// already there keep what they say (the jingle ratio's reason is in
+// broadcast/jingle-rotate.ts), except the six listener-mount files, which are
+// reconciled with the saved stream settings under a hosted station's ceiling
+// (settings/liquidsoap.ts reconcileStreamMountFiles). Returns the mount files
+// that boot rewrote, so the caller can say the mixer needs a restart.
+export async function ensureLiquidsoapSettingsFile(): Promise<{ rewroteMountFiles: string[] }> {
   const s = await load();
   if (
     !existsSync(LIQ_JINGLE_RATIO_PATH) ||
@@ -2793,5 +2969,7 @@ export async function ensureLiquidsoapSettingsFile() {
     !existsSync(ICECAST_LISTENER_AUTH_PATH)
   ) {
     await writeLiquidsoapSettings(s);
+    return { rewroteMountFiles: [] };
   }
+  return { rewroteMountFiles: await reconcileStreamMountFiles(s) };
 }

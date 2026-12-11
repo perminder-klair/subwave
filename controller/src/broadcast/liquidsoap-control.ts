@@ -13,6 +13,8 @@ import {
 // Liquidsoap shares the `broadcast` container with icecast2; the legacy
 // `liquidsoap` hostname still works as a pinned .env override.
 const HOST = process.env.LIQUIDSOAP_HOST || 'broadcast';
+/** The mixer's host, for its other ports (the live mic's harbor, S20). */
+export const MIXER_HOST = HOST;
 const PORT = parseInt(process.env.LIQUIDSOAP_PORT || '1234', 10);
 
 export function sendCommand(cmd: string, timeoutMs = 3000, { requireComplete = false }: { requireComplete?: boolean } = {}): Promise<string> {
@@ -124,6 +126,18 @@ export async function skipTrack() {
   return sendCommand('skip', 2000);
 }
 
+// Fade out now (S7, radio.liq `fade_out`): ramp the music to silence over
+// `seconds`, then the mixer skips the track itself. 'busy' while a fade runs;
+// 'unsupported' from a mixer older than the command, which answers
+// "ERROR: unknown command"; 'error' for anything else it says.
+export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'unsupported' | 'error'> {
+  const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
+  if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
+  if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
+  return 'error';
+}
+
 // What a skip would air next from dj_queue. 'unknown' covers a telnet failure
 // and an older radio.liq without the command, so the commit-then-skip wait
 // degrades to its grace path rather than throwing mid-skip.
@@ -183,14 +197,33 @@ export async function reloadAutoPlaylist(): Promise<boolean> {
   return reloadPlaylist('auto');
 }
 
-// Re-read jingles.m3u, the mixer's own rotate (radio.liq `id="jingles"`). Its
-// reload_mode="watch" follows the file's inode on Liquidsoap 2.4.5, so it goes
-// deaf after the first atomic rewrite (#2008). 2.4.6 watches the directory, and
-// there the watch and this both reload, which only reshuffles the rotate. A
-// mixer without the rotate (jingleRatio 0, or the controller drawing jingles)
-// answers "unknown command": false, with nothing to reload.
+// Re-read jingles.m3u, the mixer's own rotate (radio.liq `jingles.reload`). A
+// file watch alone cannot be trusted with it (on Liquidsoap 2.4.5 it followed
+// the inode the first atomic rewrite replaced, #2008), so every write sends
+// this; radio.liq's own watch is only the backup. Between stingers the mixer
+// replaces its playlist, dropping the clip the old list had prepared, so the
+// on-air show's new list airs at the next stinger (#2367); during one it reloads
+// in place. A mixer without the rotate (jingleRatio 0, or the controller drawing
+// jingles) answers "unknown command": false, with nothing to reload.
 export async function reloadJinglesPlaylist(): Promise<boolean> {
   return reloadPlaylist('jingles');
+}
+
+// Whether the running mixer replaces its jingle playlist between stingers
+// (radio.liq `jingle_list_swap`, #2367). radio.liq registers the command whatever
+// the rotate, so a complete "unknown command" is a mixer older than the swap,
+// which applies a show's jingle list one stinger late: 'no'. 'unknown' is a
+// telnet failure, a timeout or any other reply, and says nothing either way.
+export type JingleListSwap = 'yes' | 'no' | 'unknown';
+
+export async function jingleListSwap(timeoutMs = 2000): Promise<JingleListSwap> {
+  try {
+    const reply = await sendCommand('jingle_list_swap', timeoutMs, { requireComplete: true });
+    if (reply === 'yes') return 'yes';
+    return /^ERROR: unknown command/i.test(reply) ? 'no' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
 }
 
 // Whether the fallback has a track ready to air: after auto.reload the mixer's
@@ -272,6 +305,10 @@ interface DjQueueSnapshot {
   ids: Set<string>;
   // subsonic_id → Liquidsoap request id; first occurrence wins.
   ridBySubsonicId: Map<string, string>;
+  // subsonic_id → every Liquidsoap request id carrying it, oldest first. A
+  // block can queue one track twice, and a cancel or a queue edit must reach
+  // the copy it means, not the first one.
+  ridsBySubsonicId: Map<string, string[]>;
   // Pre-rendered transition clips carry the INCOMING track's subsonic_id and
   // sit earlier in dj_queue, so first-occurrence would bind that id to the
   // clip's rid and a cancel would remove the clip, not the track. Kept here
@@ -296,6 +333,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
   const rids = res.trim().split(/\s+/).filter(Boolean);
   const ids = new Set<string>();
   const ridBySubsonicId = new Map<string, string>();
+  const ridsBySubsonicId = new Map<string, string[]>();
   const clipRidBySubsonicId = new Map<string, string>();
   const bedRids = new Set<string>();
 
@@ -313,6 +351,9 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
         } else {
           ids.add(match[1]);
           if (!ridBySubsonicId.has(match[1])) ridBySubsonicId.set(match[1], rid);
+          const copies = ridsBySubsonicId.get(match[1]);
+          if (copies) copies.push(rid);
+          else ridsBySubsonicId.set(match[1], [rid]);
         }
       }
       if (/subwave_kind=\\?"bed/.test(meta)) bedRids.add(rid);
@@ -321,7 +362,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
     }
   }
 
-  return { ids, ridBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
+  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
 }
 
 // Returns a Set of subsonic_ids currently in the queue (cached ~4s).
@@ -349,12 +390,20 @@ export async function getDjQueueIds(): Promise<Set<string>> {
 // The rid for a queued track plus the bed queued immediately ahead of it.
 // Always a fresh read — cancel decisions can't ride the 4s cache. A bed has no
 // subsonic_id, so this is the only way an id-keyed cancel can find it.
+//
+// `fromEnd` names which copy of a track queued more than once: 0 the last, 1
+// the one before it. Counted from the end because the queue is FIFO: every
+// copy behind the one meant is still in dj_queue whenever that one is, while
+// a copy ahead of it may already have left for air. Null when there is no
+// such copy, which is the answer for a row that has left dj_queue.
 export async function resolveDjQueueRidWithBed(
   subsonicId: string,
+  fromEnd = 0,
 ): Promise<{ rid: string | null; bedRid: string | null }> {
   const snap = await fetchDjQueue();
   _djQueueCache = { timestamp: Date.now(), ...snap };
-  const rid = snap.ridBySubsonicId.get(subsonicId) ?? null;
+  const copies = snap.ridsBySubsonicId.get(subsonicId) ?? [];
+  const rid = copies[copies.length - 1 - fromEnd] ?? null;
   if (!rid) return { rid: null, bedRid: null };
   const prev = snap.orderedRids[snap.orderedRids.indexOf(rid) - 1];
   return { rid, bedRid: prev && snap.bedRids.has(prev) ? prev : null };

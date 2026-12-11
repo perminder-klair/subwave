@@ -7,7 +7,7 @@ import test from 'node:test';
 process.env.ADMIN_USER = 'test-admin';
 process.env.ADMIN_PASS = 'test-pass';
 process.env.ADMIN_LOCKOUT = 'off';
-const { requireAdmin } = await import('../src/middleware/auth.js');
+const { requireAdmin, requireAdminUi } = await import('../src/middleware/auth.js');
 
 const basic = (pass: string) => `Basic ${Buffer.from(`test-admin:${pass}`).toString('base64')}`;
 
@@ -24,4 +24,13 @@ test('no number of wrong passwords locks anyone out', () => {
 
 test('the password is still checked', () => {
   assert.equal(call(basic('nope')), 401);
+});
+
+test('with no lock to warn of, a sign-in form is sent no count', () => {
+  for (let i = 0; i < 30; i++) {
+    const req = { headers: { 'x-forwarded-for': '198.51.100.78', authorization: basic(`form-${i}`) }, socket: { remoteAddress: '127.0.0.1' }, secure: false };
+    const out = runMiddleware(requireAdminUi, req);
+    assert.equal(out.status, 401);
+    assert.equal(out.headers['x-admin-attempts-remaining'], undefined);
+  }
 });

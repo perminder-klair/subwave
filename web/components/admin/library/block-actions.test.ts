@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
-import { deleteBlockEntry, liftedText, postBlock, restampCachedBlockMarks } from './block-actions';
+import { deleteBlockEntry, liftedText, postBlock, restampCachedBlockMarks, settleBlockedCounts } from './block-actions';
+import { blockSettle } from './coverage-poll';
 import { libraryKeys, rowsOf } from './queries';
 import type { Track } from './types';
 
@@ -73,7 +74,10 @@ test('restamp: cached rows are re-marked from one check, never invalidated', asy
   const qc = new QueryClient();
   const a: Track = { id: 'a', title: 'Blindspot', artist: 'Bomb the Bass', album: 'Unknown Territory' };
   const b: Track = { id: 'b', title: 'Winter in July', artist: 'Bomb the Bass', album: 'Unknown Territory' };
-  qc.setQueryData(libraryKeys.recent(), [a, b]);
+  qc.setQueryData(libraryKeys.recent(), {
+    pages: [{ rows: [a, b], albums: [], nextOffset: null }],
+    pageParams: [0],
+  });
   const mark = { type: 'track', id: 'a', name: 'Blindspot' };
   const s = stubFetch(200, { blocked: { a: mark, b: null } });
   await restampCachedBlockMarks(qc, s.fetcher);
@@ -81,6 +85,10 @@ test('restamp: cached rows are re-marked from one check, never invalidated', asy
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0]?.path, '/library/blocklist/check');
   assert.deepEqual(JSON.parse(String(s.calls[0]?.init?.body)).tracks.map((t: { id: string }) => t.id), ['a', 'b']);
+  // The title rides along, so an entry that followed its file to a new id
+  // still marks the row (the controller's track name tier needs all three).
+  assert.deepEqual(JSON.parse(String(s.calls[0]?.init?.body)).tracks[0],
+    { id: 'a', title: 'Blindspot', artist: 'Bomb the Bass', album: 'Unknown Territory' });
   const rows = rowsOf(qc.getQueryData(libraryKeys.recent()));
   assert.deepEqual(rows.find(r => r.id === 'a')?.blockedBy, mark);
   assert.equal(rows.find(r => r.id === 'b')?.blockedBy, null);
@@ -90,4 +98,13 @@ test('restamp: cached rows are re-marked from one check, never invalidated', asy
 test('the lifted copy names the entry, falling back to its id', () => {
   assert.equal(liftedText({ id: 'a', name: 'Blindspot' }), '“Blindspot” can play again');
   assert.equal(liftedText({ id: 'a', name: null }), '“a” can play again');
+});
+
+test('a block write re-reads coverage and notes the overview it must catch up with', async () => {
+  const qc = new QueryClient();
+  qc.setQueryData(libraryKeys.coverage(), { overview: { computedAt: '2026-10-31T02:00:00.000Z' } });
+  settleBlockedCounts(qc, 1_000);
+  assert.equal(qc.getQueryState(libraryKeys.coverage())?.isInvalidated, true);
+  assert.deepEqual(blockSettle(qc.getQueryState(libraryKeys.coverage())?.dataUpdateCount ?? 0),
+    { writeAt: 1_000, baseline: '2026-10-31T02:00:00.000Z', reads: 0 });
 });

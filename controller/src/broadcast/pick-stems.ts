@@ -28,8 +28,10 @@ import { readFile, rm } from 'node:fs/promises';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
 import * as analyzer from '../music/analyzer.js';
+import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
 import * as db from '../music/library-db.js';
 import * as stemCache from '../music/stem-cache.js';
+import { stemStampDecision } from '../music/stem-stamp-policy.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import * as policy from './pick-stems-policy.js';
@@ -38,7 +40,6 @@ import * as policy from './pick-stems-policy.js';
 let claimed: string | null = null;
 // Set only while the worker request is out: a capability probe, a cache walk
 // or the download hold no worker, so the render need not stand down for them.
-let separating = false;
 // The station-level notice already in the booth log (policy.noticeStep).
 let lastNotice: policy.PickStemsNotice | null = null;
 // Tests shorten the request deadline to reach its timeout.
@@ -54,11 +55,19 @@ function requestDeadlineMs(): number {
 
 // Whether a pick-time separation holds the analyzer worker right now.
 export function separationInFlight(): boolean {
-  return separating;
+  return analyzerJobActive('pick-time-stems');
 }
 
 function enabled(): boolean {
   return settings.get()?.transitions?.pickTimeStems === true;
+}
+
+// Whether pick-time separation can claim the analyzer on this station at all:
+// its station-level gates with the queue's shape taken as ready. Background
+// beat-grid preparation stands down while this holds, so a speculative grid
+// never takes the slot from a separation (beat-grid-background-policy.ts).
+export function mayClaimAnalyzer(): boolean {
+  return policy.stationVeto(stationFacts({ pairDrainActive: true, held: true })) === null;
 }
 
 // The tracks whose stem dirs a sweep evicts last (policy.sweepKeepLast), for
@@ -96,7 +105,7 @@ export type PickStemsOutcome =
   | { ran: false; error: string }
   | { ran: true; ok: boolean; ms: number };
 
-function stationFacts(opts: PickStemsOpts): policy.PickStemsStation {
+function stationFacts(opts: Pick<PickStemsOpts, 'pairDrainActive' | 'held'>): policy.PickStemsStation {
   const s = settings.get();
   return {
     enabled: s?.transitions?.pickTimeStems === true,
@@ -111,7 +120,7 @@ function stationFacts(opts: PickStemsOpts): policy.PickStemsStation {
 // Settings first, then the pidfile read: a station with this off reads nothing.
 function gate(opts: PickStemsOpts, inFlight: boolean): policy.PickStemsVeto | null {
   return policy.stationVeto(stationFacts(opts))
-    ?? policy.busyVeto({ bulkPassRunning: bulkPassRunning(), inFlight });
+    ?? policy.busyVeto({ bulkPassRunning: bulkPassRunning(), inFlight, beatGridInFlight: analyzerJobActive('beat-grid') });
 }
 
 // Never rejects: the drain calls this with `void`.
@@ -174,6 +183,9 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
 
   const row = db.isOpen() ? db.getTrack(id) : null;
   if (!row) return veto('no-grid');
+  // A window cut from another recording than the row's file is missing, not
+  // cached (#2238, stem-cache.hasWindow): a stale head is separated again
+  // with the tail.
   const [hasHead, hasTail] = await Promise.all([
     stemCache.hasWindow(id, 'head'),
     stemCache.hasWindow(id, 'tail'),
@@ -200,6 +212,7 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
     usedBytes: used.bytes,
     budgetBytes: stemCache.budgetBytes(),
     estTrackBytes: used.estTrackBytes,
+    unevictableBytes: used.unevictableBytes,
   });
   if (overBudget) return veto(overBudget);
 
@@ -219,16 +232,28 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
     const again = gate(opts, false);
     if (again) return veto(again);
 
-    const before = await stemCache.trackDirBytes(id);
+    if (!claimAnalyzerJob('pick-time-stems')) return veto(analyzerJobActive('beat-grid') ? 'beat-grid' : 'in-flight');
+    let before: Awaited<ReturnType<typeof stemCache.beginTrackWrite>>;
+    try {
+      before = await stemCache.beginTrackWrite(id);
+    } catch (err) {
+      releaseAnalyzerJob('pick-time-stems');
+      throw err;
+    }
     const what = policy.describeNeed(need);
     const t0 = Date.now();
     opts.log('mix', `pick-time stems: separating "${title}" (${what}) while it waits`);
     let res: analyzer.FacetAnalysis;
-    separating = true;
     try {
       res = await analyzer.analyzeFacets(
         id,
-        { facets: ['stems'], stems_dir: dir, complete: staged.complete, timeoutMs: requestDeadlineMs() },
+        {
+          facets: ['stems'],
+          stems_dir: dir,
+          stems_windows: policy.stemsWindowsFor(need),
+          complete: staged.complete,
+          timeoutMs: requestDeadlineMs(),
+        },
         staged.path,
       );
     } catch (err) {
@@ -238,10 +263,10 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
         : `pick-time stems: "${title}" failed after ${secs}s: ${(err as Error).message}`);
       // A request that timed out may still be separating on the worker, so
       // the dir can grow after any measure taken now: let the next read walk.
-      await stemCache.markUsageStale();
+      await stemCache.abandonTrackWrite(before);
       return { ran: true, ok: false, ms: Date.now() - t0 };
     } finally {
-      separating = false;
+      releaseAnalyzerJob('pick-time-stems');
     }
     const ms = Date.now() - t0;
     const secs = (ms / 1000).toFixed(1);
@@ -253,12 +278,20 @@ async function separate(id: string, title: string, opts: PickStemsOpts): Promise
       return { ran: true, ok: false, ms };
     }
     // The stamp records the attempt, as the pass's does (stems_at), so the
-    // backfill doesn't separate this track again.
+    // backfill doesn't separate this track again; a proven tail that did not
+    // land leaves it for the backfill, up to a bound (stem-stamp-policy.ts).
+    const stemStamp = stemStampDecision({
+      stemsCached: answer.result.stemsCached,
+      tailStems: answer.result.tailStemsLanded ?? null,
+      priorTailMisses: db.trackStemTailMisses(id),
+      okAnswer: true,
+    });
     db.writeFacetResults(id, {
       source: res.source.kind === 'capped-download'
         ? (res.source.complete === false ? 'capped' : 'url')
         : staged.complete ? 'full' : 'capped',
-      stems: { attempted: true },
+      ...(stemStamp.stamp ? { stems: { attempted: true as const } } : {}),
+      ...(stemStamp.tailMisses !== undefined ? { stemsTailMisses: stemStamp.tailMisses } : {}),
     });
     const [head, tail] = await Promise.all([
       stemCache.hasWindow(id, 'head'),

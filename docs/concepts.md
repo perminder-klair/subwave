@@ -42,25 +42,27 @@ dial picks one of two style directives:
 | Dial | Low band says | High band says |
 | --- | --- | --- |
 | **Humour** | Play it straight; keep any wit rare and understated. | Lean into dry, playful wit; an aside or a wink is welcome. |
-| **Local Colour** | Keep it universal; skip local references and place-specific colour. | Lean on the local setting (the town, the weather, the hour) as texture. |
+| **Local Colour** | Keep it universal; skip local references and place-specific colour. | Lean on the local setting (the town, the hour) as texture. |
 | **Warmth** | Keep a cool, dry distance; let the music carry the warmth. | Be warm and earnest; speak to the listener like a friend. |
 
 **Local Colour specifically** governs how much the DJ reaches for *where and
-when you are* — your town, today's weather, the hour — as material. Turned up,
-links start with the drizzle outside; turned down, the same DJ could be
-broadcasting from anywhere.
+when you are* — your town and the hour — as material. Turned up, a link
+might open on the late hour or the town; turned down, the same DJ could be
+broadcasting from anywhere. It leaves the weather out on purpose: links,
+idents and handoffs are given no forecast, so a dial that asked for it got
+invented weather. The weather skill is where the forecast goes on air.
 
 Three things it does **not** do:
 
-- It doesn't add facts. The place name, weather and clock come from the station
-  context regardless; the dial only decides whether the DJ leans on them.
+- It doesn't add facts. The place name and the clock come from the station
+  context regardless, and the weather reaches only the segments given it (the
+  weather skill, or any skill whose `context:` lists it); the dial only decides whether the DJ leans on them.
 - It doesn't invent a second location. Exactly one place name reaches any
   prompt (the on-air location you set under Settings → Station). If the DJ names
   a different city, that's the model improvising, not the dial. Drop
   `{location}` from the DJ prompt template and the station hands that place to
   no prompt: the weather arrives without it, and every prompt tells the DJ not
-  to say where you are, so a high dial leans on the weather and the hour
-  instead.
+  to say where you are, so a high dial leans on the hour instead.
 - A persona left at the defaults renders a **byte-identical** prompt to a
   station that never had the dials, which is why upgrading changes nothing.
 
@@ -171,6 +173,13 @@ If a show pins playlists that resolve to nothing (deleted and recreated in
 Navidrome, so the id moved), the anchor is **ignored and logged** — including a
 note that the strict toggle had no effect. The show still airs; it just airs
 unanchored. Re-select the playlists in the show editor to fix it.
+
+A show can also **close listener requests** while it is on air (the show
+editor's *Close listener requests*), for a live set or an album played start to
+finish. Every player says so before anyone types, and a request sent anyway is
+turned away with the same line. A listener request taken before the show
+starts that would air inside it is dropped before it reaches the mixer, and
+the booth log says so. What you queue yourself still plays.
 
 ### Rules of thumb
 
@@ -341,14 +350,19 @@ curation you set by hand, which is not.
 
 ### Clearing them
 
-Yes. Per track, from the row actions in **Admin → Library**:
+Yes. Per track, in **Admin → Library**:
 
-- **Un-heart** as the operator — removes only your heart. If it was the last
-  like standing and Navidrome starring is on, the track is unstarred there too.
-- **Clear likes** — drops the listener likes on that track as well.
+- **Un-heart** (the row's heart) as the operator — removes only your heart. If
+  it was the last like standing and Navidrome starring is on, the track is
+  unstarred there too.
+- **Clear all likes** — drops the listener likes on that track as well. It sits
+  in the track editor (the row's pencil, "Edit infos manually"; "Edit infos" in
+  the phone row menu) beside **Clear tags**, shown while the track has likes,
+  and in the phone row menu.
 
 Note the asymmetry: un-hearting as the operator leaves listener likes in place;
-**Clear likes** removes both.
+**Clear all likes** removes both, and is how a track that only listeners liked
+leaves the Liked list, even after it has left the library.
 
 To wipe the whole store there is no button — it's `DELETE /likes` on the admin
 API:

@@ -4,11 +4,15 @@ import express from 'express';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { jingleImportSchema } from '../schemas/imaging.js';
 import { jingleCreateBodySchema } from '../schemas/imaging-server.js';
 import type { TtsVoiceSlot } from '../schemas/persona.js';
+import { hostedVoiceSlot } from '../setup/hosted.js';
+import * as settings from '../settings.js';
 import { sendAudioFile } from '../util/audio-response.js';
 import { tagger, startTagger, stopTagger } from '../broadcast/tagger.js';
 
@@ -23,11 +27,14 @@ router.get('/jingles', requireAdmin, async (req, res) => {
 });
 
 router.post('/jingles', requireAdmin, validateBody(jingleCreateBodySchema), async (req, res) => {
-  const { text, tts } = req.body as { text: string; tts?: TtsVoiceSlot };
+  const { text, tts: requested } = req.body as { text: string; tts?: TtsVoiceSlot };
+  // Hosted: the persona engine rule (setup/hosted.ts), so a jingle can't pin
+  // an engine the box doesn't run; that slot follows the station default.
+  const { slot: tts, changed } = hostedVoiceSlot(requested, settings.get()?.tts?.defaultEngine);
   try {
     const created = await jingles.create(text, { tts });
     queue.log('scheduler', `New jingle created: "${text.slice(0, 60)}…"`);
-    res.json(created);
+    res.json(changed ? { ...created, managed: ['tts.engine'] } : created);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -74,7 +81,7 @@ router.get('/jingles/:filename/audio', requireAdmin, async (req, res) => {
 // /sfx/:name/play, which ducks under the programme and is capped). Manual
 // trigger, so it ignores jingleRatio. Queued, not immediate: it takes the next
 // safe track boundary, deferring behind speech or a bed/track pair.
-router.post('/jingles/:filename/play', requireAdmin, async (req, res) => {
+router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     if (!(await jingles.getPath(req.params.filename))) {
       const names = (await jingles.list()).map(j => j.filename).join(', ');
@@ -89,6 +96,7 @@ router.post('/jingles/:filename/play', requireAdmin, async (req, res) => {
         : 'too many jingles are already queued and haven\'t aired yet';
       return res.status(409).json({ error: msg, reason: result.reason });
     }
+    recordOperatorPress({ action: 'jingle' });
     res.json({ ok: true, filename: req.params.filename });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -103,6 +111,7 @@ router.post('/tag-library', requireAdmin, (req, res) => {
   const reEnrich = req.body?.reEnrich === true;
   const reAnalyze = req.body?.reAnalyze === true;
   const upgrade = req.body?.upgrade === true;
+  const upgradeBlind = req.body?.upgradeBlind === true;
   // "Re-embed, then continue tagging". Only acted on when reseed is the sole re-*
   // pass, which startTagger enforces.
   const thenTag = req.body?.thenTag === true;
@@ -115,12 +124,15 @@ router.post('/tag-library', requireAdmin, (req, res) => {
     reEnrich,
     reAnalyze,
     upgrade,
+    upgradeBlind,
     thenTag,
     reconcile: stepBool(req.body?.reconcile),
     enrich: stepBool(req.body?.enrich),
     tagMoods: stepBool(req.body?.tagMoods),
     analyze: stepBool(req.body?.analyze),
     vocal: stepBool(req.body?.vocal),
+    // Discogs tags for the whole library, not only this run's new tracks.
+    discogsBackfill: req.body?.discogsBackfill === true,
     confirmReplaced: req.body?.confirmReplaced === true,
     acceptReplaced: req.body?.acceptReplaced === true,
   });

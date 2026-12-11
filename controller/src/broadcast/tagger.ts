@@ -2,6 +2,7 @@
 import { spawn, ChildProcess } from 'node:child_process';
 import { queue } from './queue.js';
 import * as coverage from '../music/library-coverage.js';
+import { requestBeatGridCoverageRefresh } from '../music/beat-grid-coverage.js';
 import * as subsonic from '../music/subsonic.js';
 import * as library from '../music/library.js';
 import * as libraryDb from '../music/library-db.js';
@@ -10,12 +11,16 @@ import { clearPoolCache } from '../music/picker.js';
 import { clearPlaylistCache } from '../music/show-playlist.js';
 import { syncAllAfterTag } from '../music/playlist-sync.js';
 import { applyPendingRotation } from '../music/id-rotation.js';
+import { afterMaintenanceRun, pendingSourceSwitch } from '../music/source-switch.js';
+import { followMovedHearts } from '../music/heart-follow.js';
+import { recordWalk } from '../music/library-walk.js';
 import { createIdRotationRecovery, type RotationRecoveryResult, type RotatedIdEvidence } from '../music/id-rotation-recovery.js';
 import { refreshTaggerFallback, runTaggerFollowups, type MaintenanceMode } from './tagger-followups.js';
-import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, type TaggerProgress, type TaggerEvent, type TaggerRotation } from '../music/tagger-progress.js';
+import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, SWITCH_BLOCKS_PREFIX, type TaggerProgress, type TaggerEvent, type TaggerRotation, type SwitchBlocksReport } from '../music/tagger-progress.js';
 import { writePidfile, clearPidfile, readPidfile, isPidAlive, MANAGED_ENV } from '../music/tagger-lock.js';
 import path from 'node:path';
 import { STATE_DIR } from '../config.js';
+import { heldIds } from '../music/held-rows.js';
 import {
   openRunLog, listRunLogs, runLogPath, RUN_LOG_DIR_NAME,
   type RunLog, type RunLogPage, type RunLogFileInfo,
@@ -111,8 +116,21 @@ export function considerIdRotationRecovery(track: {
 const TAGGER_LOG_TAIL = 30;
 
 // Single snapshot source so GET /settings and GET /library/tagger can't drift.
-export function taggerView(): TaggerState {
-  return { ...tagger, lastLog: tagger.lastLog.slice(-TAGGER_LOG_TAIL) };
+export function taggerView(): TaggerState & { heldRows: number; switchPending: boolean; switchAwaitingScan: boolean } {
+  // heldRows: library rows the last complete walk kept but did not see, out of
+  // the pick paths until a walk sees them or the operator confirms the removal
+  // (music/held-rows.ts). Read from the file, so it outlives a restart.
+  // switchPending: a music-source switch whose carry-across walk has not
+  // finished yet (the marker file), so the Music source page can show the
+  // re-link in progress rather than only a toast.
+  return {
+    ...tagger,
+    lastLog: tagger.lastLog.slice(-TAGGER_LOG_TAIL),
+    heldRows: heldIds().size,
+    switchPending: pendingSourceSwitch() !== null,
+    // The re-link is waiting for the new source to finish scanning (awaitScanThenReconcile).
+    switchAwaitingScan: scanWait !== null,
+  };
 }
 
 function stripLogPrefix(s: string): string {
@@ -153,14 +171,75 @@ async function applyRotationNow(): Promise<boolean> {
   }
 }
 
+// How a run ended, for a caller that started it and wants to know (the
+// scheduled run, broadcast/tag-schedule.ts). Called once, after the slot is
+// free; `holds` is what the run held back for the operator, in its words.
+export type TaggerRunEnd = TaggerLastRun & { holds: string[]; runLogId: string | null };
+type OnExit = (end: TaggerRunEnd) => void;
+
+// How long a run's end waits for 'close' after 'exit' before it is reported
+// with the output it has. 'close' comes once every pipe has drained, which is
+// normally milliseconds; a grandchild still holding a pipe open must not keep
+// the caller waiting for ever.
+export const RUN_END_CLOSE_GRACE_MS = 60_000;
+
+/**
+ * One run's end, reported once to `onExit`. A hold is read from the child's
+ * stdout, and 'exit' can fire while its last lines are still in the pipe, so
+ * an exit is reported on 'close', when every line is in; a spawn that failed
+ * has no output coming and is reported at once. The holds are this run's own,
+ * not `tagger.holds`, which the next run resets as soon as 'exit' frees the
+ * slot.
+ */
+export function createRunEndReporter(
+  onExit: OnExit | undefined,
+  runLogId: string | null,
+  logError: (message: string) => void,
+  closeGraceMs = RUN_END_CLOSE_GRACE_MS,
+) {
+  const holds: string[] = [];
+  let exited: TaggerLastRun | null = null;
+  let reported = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const report = (last: TaggerLastRun) => {
+    if (reported) return;
+    reported = true;
+    if (timer) clearTimeout(timer);
+    if (!onExit) return;
+    try {
+      onExit({ ...last, holds: [...holds], runLogId });
+    } catch (err: any) {
+      logError(`exit callback failed: ${err?.message || err}`);
+    }
+  };
+  return {
+    hold(text: string) { holds.push(text); },
+    /** The spawn failed ('error' with no process): nothing more is coming. */
+    failed(last: TaggerLastRun) { report(last); },
+    /** 'exit': the slot is free, but output may still be in the pipes. */
+    exited(last: TaggerLastRun) {
+      if (reported || exited) return;
+      exited = last;
+      if (onExit) {
+        timer = setTimeout(() => report(last), closeGraceMs);
+        timer.unref?.();
+      }
+    },
+    /** 'close': every line of output is in. */
+    closed() { if (exited) report(exited); },
+  };
+}
+
 // The operator's answer to a replaced-file hold (music/replaced-file-policy.ts),
 // for the two runs that walk. The admin UI sends neither: both are API-only.
-type ReplacedAnswer = { confirmReplaced?: boolean; acceptReplaced?: boolean };
+type ReplacedAnswer = { confirmReplaced?: boolean; acceptReplaced?: boolean; confirmPrune?: boolean };
 
-function replacedFlags({ confirmReplaced, acceptReplaced }: ReplacedAnswer): string[] {
+function replacedFlags({ confirmReplaced, acceptReplaced, confirmPrune }: ReplacedAnswer): string[] {
   return [
     ...(confirmReplaced ? ['--confirm-replaced'] : []),
     ...(acceptReplaced ? ['--accept-replaced'] : []),
+    // The operator's answer to a held mass removal (music/prune-policy.ts).
+    ...(confirmPrune ? ['--confirm-prune'] : []),
   ];
 }
 
@@ -169,7 +248,8 @@ function replacedFlags({ confirmReplaced, acceptReplaced }: ReplacedAnswer): str
 // The re-* flags map straight to music/tag-library.ts: `reseed` drops + rebuilds
 // track_vectors and re-embeds from scratch (embedding-model-swap recovery),
 // `reEnrich` re-fetches Last.fm tags + lyrics, `reAnalyze` redoes acoustic
-// bpm/key, `upgrade` re-LLM-tags rows whose prompt/model is stale. A "full
+// bpm/key, `upgrade` re-LLM-tags rows whose prompt/model is stale (with
+// `upgradeBlind`, only the rows tagged blind and measured since, #2281). A "full
 // re-scan" from the admin UI is reseed + reEnrich + reAnalyze together.
 export function startTagger(
   opts: {
@@ -178,6 +258,8 @@ export function startTagger(
     reEnrich?: boolean;
     reAnalyze?: boolean;
     upgrade?: boolean;
+    // Narrows `upgrade` to blind rows (--upgrade-blind); ignored without it.
+    upgradeBlind?: boolean;
     // "Re-embed, then continue tagging". Only honoured when reseed is the sole re-* pass.
     thenTag?: boolean;
     // Step toggles: undefined = run the step; false emits the skip flag.
@@ -187,15 +269,24 @@ export function startTagger(
     analyze?: boolean;
     // Per-run Demucs override; undefined defers to the setting.
     vocal?: boolean;
+    // With Discogs tags on, the enrich step looks up every track still
+    // without a Discogs answer (--discogs-backfill), not only the new ones.
+    // Meaningless without the enrich step, so it is dropped with it.
+    discogsBackfill?: boolean;
+    onExit?: OnExit;
   } & ReplacedAnswer = {},
 ) {
-  const { limit, reseed, reEnrich, reAnalyze, upgrade, thenTag, reconcile, enrich, tagMoods, analyze, vocal } = opts;
+  const {
+    limit, reseed, reEnrich, reAnalyze, upgrade, upgradeBlind, thenTag, reconcile, enrich, tagMoods, analyze, vocal,
+    discogsBackfill,
+  } = opts;
   const args = ['src/music/tag-library.ts'];
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (reseed) args.push('--reseed');
   if (reEnrich) args.push('--re-enrich');
   if (reAnalyze) args.push('--re-analyze');
   if (upgrade) args.push('--upgrade');
+  if (upgrade && upgradeBlind === true) args.push('--upgrade-blind');
   // Any re-* pass adds --rescan, which scopes every pass to already-done tracks and
   // suppresses forward discovery. Exception: a reseed-only "then tag" chain drops
   // --rescan so the forward pass also tags the untagged remainder. Any other re-*
@@ -211,6 +302,8 @@ export function startTagger(
   if (reconcile === false) args.push('--no-prune');
   if (analyze !== false && vocal === true) args.push('--vocal');
   if (analyze !== false && vocal === false) args.push('--no-vocal');
+  const backfill = discogsBackfill === true && enrich !== false;
+  if (backfill) args.push('--discogs-backfill');
   const replaced = replacedFlags(opts);
   args.push(...replaced);
 
@@ -222,17 +315,19 @@ export function startTagger(
     reEnrich ? 're-enrich' : null,
     reAnalyze ? 're-analyze' : null,
     upgrade ? 'upgrade' : null,
+    upgrade && upgradeBlind === true ? 'upgrade-blind' : null,
     enrich === false ? 'skip-enrich' : null,
     tagMoods === false ? 'skip-tag' : null,
     analyze === false ? 'skip-analyze' : null,
     reconcile === false ? 'no-prune' : null,
     analyze !== false && vocal === true ? 'vocal' : null,
     analyze !== false && vocal === false ? 'no-vocal' : null,
+    backfill ? 'discogs-backfill' : null,
     ...replaced,
   ]
     .filter(Boolean)
     .join(', ');
-  spawnChild('tag', args, detail);
+  spawnChild('tag', args, detail, { onExit: opts.onExit });
 }
 
 // Standalone analysis pass (bpm/key/intro + CLAP audio embeddings). `audio` and
@@ -257,7 +352,7 @@ export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: b
 // Walk Navidrome and prune library rows it no longer contains. No embeddings, no
 // LLM. The walk stamps era verdicts (#1418) and chains the incremental MusicBrainz
 // original-year backfill. Same single-flight slot; caller rejects when running.
-export function startReconcile(opts: { automaticIdRotation?: RotatedIdEvidence } & ReplacedAnswer = {}) {
+export function startReconcile(opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } & ReplacedAnswer = {}) {
   const replaced = replacedFlags(opts);
   spawnChild(
     'reconcile',
@@ -267,11 +362,36 @@ export function startReconcile(opts: { automaticIdRotation?: RotatedIdEvidence }
   );
 }
 
+// The booth line for track blocks a source switch could not place.
+export function switchBlocksMessage(r: SwitchBlocksReport): string {
+  const named = r.tracks.map((t) => [t.name, t.artist].filter(Boolean).join(' — ')).filter(Boolean);
+  const more = r.count > named.length ? ` and ${r.count - named.length} more` : '';
+  return `Music source switch: ${r.count} blocked track${r.count === 1 ? ' was' : 's were'} not found on the new source` +
+    (named.length ? ` (${named.join('; ')}${more})` : '') +
+    ' — if they are there under different names, block them again';
+}
+
+// A music-source switch saved while a run was going (#692) answered "pending":
+// that run walked the library it loaded at start, so its own adoption leaves
+// the marker alone. Carry the library across now that the slot is free.
+function resumeSourceSwitch(startedAt: string, outcome: TaggerLastRun['outcome']): void {
+  const next = afterMaintenanceRun(pendingSourceSwitch(), { startedAt, outcome });
+  if (next === 'await-scan') {
+    awaitScanThenReconcile();
+  } else if (next === 'stopped') {
+    queue.log('scheduler', 'The music source changed during the stopped run — run Reconcile to re-link the library');
+  } else if (next === 'reconcile' && !tagger.running) {
+    // A run started meanwhile began after the switch, so its walk carries it.
+    queue.log('scheduler', 'The music source changed during the last run — re-linking the library now');
+    startReconcile();
+  }
+}
+
 function spawnChild(
   mode: TaggerMode,
   args: string[],
   detail: string,
-  opts: { automaticIdRotation?: RotatedIdEvidence } = {},
+  opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } = {},
 ) {
   const label = mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
   // detached:true makes the child a process-GROUP leader so stopTagger can signal the
@@ -285,6 +405,10 @@ function spawnChild(
   });
   activeChild = child;
   const startedAt = new Date().toISOString();
+  // Tag and reconcile runs walk the whole catalogue: until one ends cleanly the
+  // table may be part-walked (music/library-walk.ts).
+  const walks = mode !== 'analyze';
+  if (walks) recordWalk(mode, 'running');
   tagger.running = true;
   tagger.startedAt = startedAt;
   tagger.pid = child.pid ?? null;
@@ -300,6 +424,13 @@ function spawnChild(
   runLog = openRunLog(RUN_LOG_DIR, new Date(startedAt), mode, runLog?.runId ?? null);
   tagger.runLogId = runLog.runId;
   const thisRunLog = runLog;
+
+  // One report per run, on 'close' (createRunEndReporter says why).
+  const runEnd = createRunEndReporter(
+    opts.onExit,
+    thisRunLog.runId,
+    (message) => queue.log('error', `${label} ${message}`),
+  );
 
   let catalogueReady = false;
   let earlyRefresh: Promise<boolean> | null = null;
@@ -347,9 +478,17 @@ function spawnChild(
         if (line.startsWith(ROTATION_PREFIX)) {
           try {
             const rot = JSON.parse(line.slice(ROTATION_PREFIX.length)) as TaggerRotation;
-            queue.log('scheduler', `id-rotation: adopted ${rot.adopted} rotated Navidrome id(s) — migrating state files`);
+            queue.log('scheduler', `id-rotation: re-linked ${rot.adopted} track id(s) — migrating state files`);
             void applyRotationNow();
           } catch { /* malformed sentinel — drop; the exit handler retries */ }
+          continue;
+        }
+        if (line.startsWith(SWITCH_BLOCKS_PREFIX)) {
+          try {
+            const text = switchBlocksMessage(JSON.parse(line.slice(SWITCH_BLOCKS_PREFIX.length)) as SwitchBlocksReport);
+            queue.log('scheduler', text);
+            tagger.lastLog.push({ kind: 'warning', text, at: new Date().toISOString() });
+          } catch { /* malformed sentinel — drop */ }
           continue;
         }
         if (line.startsWith(CATALOGUE_PREFIX)) {
@@ -375,7 +514,10 @@ function spawnChild(
             const last = tagger.lastLog[tagger.lastLog.length - 1];
             if (typeof last === 'string' && stripLogPrefix(last) === ev.text) tagger.lastLog.pop();
             tagger.lastLog.push({ kind: ev.kind, text: ev.text, at: ev.at });
-            if (ev.hold) tagger.holds.push(ev.text);
+            if (ev.hold) {
+              tagger.holds.push(ev.text);
+              runEnd.hold(ev.text);
+            }
             thisRunLog.event(ev, (raw) => stripLogPrefix(raw) === ev.text);
           } catch { /* malformed sentinel — drop */ }
           continue;
@@ -400,6 +542,7 @@ function spawnChild(
     tagger.lastLog.push(`[error] ${err.message}`);
     thisRunLog.raw(`[error] ${err.message}`);
     thisRunLog.close();
+    if (walks) recordWalk(mode, 'failed');
     tagger.lastRun = {
       mode,
       outcome: 'failed',
@@ -410,12 +553,14 @@ function spawnChild(
       finishedAt: new Date().toISOString(),
     };
     queue.log('error', `${label} could not start: ${err.message}`);
+    runEnd.failed(tagger.lastRun);
   });
   // The run log closes on 'close', not 'exit': 'exit' can fire while the
   // child's last output is still in the pipes, and the file must hold it.
   child.on('close', (code, signal) => {
     thisRunLog.raw(`[exit ${signal || code}]`);
     thisRunLog.close();
+    runEnd.closed();
   });
   child.on('exit', (code, signal) => {
     tagger.running = false;
@@ -425,6 +570,7 @@ function spawnChild(
     // Signal (incl. Stop / restart-kill) → 'stopped'; exit 0 → 'ok'; else 'failed'.
     const outcome: TaggerLastRun['outcome'] = signal ? 'stopped' : code === 0 ? 'ok' : 'failed';
     if (opts.automaticIdRotation && outcome !== 'ok') idRotationRecovery.automaticReconcileFailed();
+    if (walks) recordWalk(mode, outcome);
     tagger.lastRun = {
       mode,
       outcome,
@@ -437,6 +583,8 @@ function spawnChild(
     // The run just walked the catalogue, and nothing else recounts unattended
     // (#1570), so this is the one moment the total can refresh unasked.
     coverage.refresh().catch(() => {});
+    // The run walked, pruned and analysed: the Beat Grids figure moved too.
+    requestBeatGridCoverageRefresh({ now: true });
     // Apply even after Stop/failure: adoption may already have committed.
     // Recipes must be migrated before sync can classify a playlist as missing.
     // Await an early build before the exit fallback; otherwise an older build
@@ -449,6 +597,13 @@ function spawnChild(
           if (opts.automaticIdRotation && outcome === 'ok') idRotationRecovery.automaticReconcileFailed();
           return;
         }
+        // The walk may have pruned a hearted song's old id: move the heart to
+        // the same song under its new one (music/heart-follow.ts), which stands
+        // down unless the last walk finished cleanly. Not awaited, as at boot:
+        // its Navidrome lookups must not hold the fallback refresh and the
+        // playlist sync below behind a timeout. It runs one pass at a time.
+        void followMovedHearts().catch((err: unknown) =>
+          queue.log('error', `following moved hearts failed (will retry): ${err instanceof Error ? err.message : String(err)}`));
         const fallbackRestored = await runTaggerFollowups({
           mode,
           outcome,
@@ -473,10 +628,62 @@ function spawnChild(
       })
       .catch(() => {
         if (opts.automaticIdRotation && outcome === 'ok') idRotationRecovery.automaticReconcileFailed();
-      });
+      })
+      .finally(() => resumeSourceSwitch(startedAt, outcome));
     queue.log('scheduler', `${label} finished (${signal ? `signal ${signal}` : `exit ${code}`})`);
+    runEnd.exited(tagger.lastRun);
   });
   queue.log('scheduler', `${label} started${detail ? ` (${detail})` : ''}`);
+}
+
+// The walk after a switch found the new source still scanning (a server set
+// up minutes ago lists every file at once and reads their tags over the next
+// while), carried what already matched and kept the switch open. Re-walk once
+// the scan is over, so the rest of the library is matched on real tags.
+// Polled, because nothing tells the controller when a backend's scan ends.
+export const SWITCH_SCAN_POLL_MS = 60_000;
+export const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
+let scanWait: { timer: NodeJS.Timeout; since: number } | null = null;
+
+export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
+  if (scanWait) return;
+  const tick = async () => {
+    scanWait = null;
+    if (!pendingSourceSwitch() || tagger.running) return; // done meanwhile, or a run whose exit decides
+    const scanning = await subsonic.getScanStatus().catch(() => null);
+    if (scanning === true) {
+      if (Date.now() - since > SWITCH_SCAN_GIVE_UP_MS) {
+        queue.log('scheduler', 'The music source is still scanning after six hours — run Reconcile once it finishes to re-link the library');
+        return;
+      }
+      scanWait = { timer: setTimeout(() => void tick(), pollMs), since };
+      scanWait.timer.unref();
+      return;
+    }
+    queue.log('scheduler', 'The music source finished scanning — re-linking the library now');
+    startReconcile();
+  };
+  queue.log('scheduler', 'The music source is still scanning — the library is re-linked once the scan finishes');
+  scanWait = { timer: setTimeout(() => void tick(), pollMs), since };
+  scanWait.timer.unref();
+}
+
+// A switch marker still pending at boot is a carry-across walk that never ran
+// to the end: saved while a run held the slot and the controller restarted
+// before that run's exit could resume it, or the walk itself was cut off by
+// the restart (recoverFromRestart reports it as stopped, which the exit path
+// rightly does not follow). Either way the library is still on the old ids,
+// and picks and analysis are working from rows the source does not serve.
+// So boot owes it one reconcile, once the restart's own cleanup has settled.
+export const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
+
+export function resumeSourceSwitchAtBoot(delayMs = BOOT_SWITCH_RESUME_DELAY_MS): void {
+  if (!pendingSourceSwitch()) return;
+  setTimeout(() => {
+    if (!pendingSourceSwitch() || tagger.running) return; // done meanwhile, or a run that will resume it
+    queue.log('scheduler', 'The music source changed before the last restart — re-linking the library now');
+    startReconcile();
+  }, delayMs).unref();
 }
 
 // Called once from server.ts startup. A pidfile naming a live process group is a

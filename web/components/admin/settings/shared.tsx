@@ -15,7 +15,7 @@ import { useSectionChrome, useReportDirty } from './section-chrome';
 import { ownsErrorPath } from './form-diff';
 import { Button } from '../../ui/button';
 import { FieldError } from '../../ui/field';
-import type { TransitionEffect, JingleRotateOwner, JinglePlacement, GeminiSafety } from '../../../lib/schemas.generated';
+import type { TransitionEffect, JingleRotateOwner, JinglePlacement, GeminiSafety, TaggerAutoSettings } from '../../../lib/schemas.generated';
 import { LLM_PROVIDER_CATALOG } from '../../../lib/schemas.generated';
 export type { TransitionEffect } from '../../../lib/schemas.generated';
 
@@ -139,8 +139,13 @@ export interface LlmFallbackForm {
   repeatPenalty: number;
   providerBaseUrls: Record<string, string>;
   headers: LlmHeaderRow[];
+  // Extra request-body fields (#2296), per leg like headers.
+  bodyParams: { key: string; value: string }[];
+  toolCallBodyParams: { key: string; value: string }[];
   compatibleMode: 'local' | 'hosted' | 'auto';
   reasoning: boolean;
+  // The level On asks for, per leg (#2296); read only where the leg can express one.
+  reasoningEffort: 'default' | 'low' | 'medium' | 'high';
   // Per-leg, like the primary's: a swap moves it between the legs.
   toolChoice: string;
   discoverySteps: number;
@@ -161,8 +166,12 @@ export interface LlmForm {
   repeatPenalty: number;
   providerBaseUrls: Record<string, string>;
   headers: LlmHeaderRow[];
+  bodyParams: { key: string; value: string }[];
+  toolCallBodyParams: { key: string; value: string }[];
   compatibleMode: 'local' | 'hosted' | 'auto';
   reasoning: boolean;
+  // The level On asks for, per leg (#2296); read only where the leg can express one.
+  reasoningEffort: 'default' | 'low' | 'medium' | 'high';
   toolChoice: string;
   pickerAgent: boolean;
   trackSelection: 'agentic' | 'shortlist';
@@ -200,7 +209,15 @@ export interface EmbeddingEnrichmentForm {
   /** null is auto: on when a Last.fm key is set (lastfm.lastfmEnrichEnabled). */
   lastfmTags: boolean | null;
   lastfmTrackTags: boolean;
+  /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
+  discogsTags: boolean;
   lyrics: boolean;
+}
+
+/** Energy from the measured audio (music/propagated-energy.ts); both opt-in. */
+export interface AudioEnergyForm {
+  fillEmpty: boolean;
+  overruleLlm: boolean;
 }
 
 export interface EmbeddingForm {
@@ -216,6 +233,7 @@ export interface EmbeddingForm {
   confidenceThreshold: string;
   maxActiveLearningRounds: string;
   audioFusionWeight: string; // '0' = text-only vote (fusion off)
+  audioEnergy: AudioEnergyForm;
   batchSize: string;         // '5', '10', or '25'
   enrichment: EmbeddingEnrichmentForm;
 }
@@ -309,6 +327,9 @@ export interface TransitionsForm {
   stemBlends: boolean;  // pre-rendered stem-blend seams (needs pairDrain + stem cache)
   pickTimeStems: boolean;  // separate a held pick's missing stems while it waits (#2197)
   equalPowerCrossfade: boolean;  // plain crossfade curve: false = linear, true = equal-power (mixer restart)
+  fadeAudibleEnd: boolean;  // cut a fade ending at its audible end (controller cue point, no restart)
+  fadeAudibleEndDb: string; // dB under the track's loudness where a fade stops being audible (15..35)
+  tailFromCurve: boolean;   // read the ending's levels off the whole-file loudness curve (no restart)
   stemCache: boolean;   // settings.audio.stemCache — persist Demucs stems during analysis
   stemCacheGb: string;  // settings.audio.stemCacheGb — byte budget the LRU sweep enforces
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
@@ -325,6 +346,11 @@ export interface PrivacyForm {
   /** Disclosure, not a lock: publish every persona's soul on the roster-wide
    *  public reads (/schedule, /personas). Takes no part in the password rule. */
   publishPersonaSouls: boolean;
+}
+
+export interface AlexaForm {
+  enabled: boolean;
+  skillId: string;
 }
 
 /** Every field applies live and the controller clamps on save, so the UI doesn't
@@ -357,6 +383,9 @@ export interface DjBehaviourForm {
   showWelcome: boolean;
   previewNextShow: boolean;
   sameHostAcknowledgement: boolean;
+  /** Keep the music ducked for the whole multi-voice exchange instead of
+   *  letting it lift between speakers. */
+  holdDuckBetweenSpeakers: boolean;
   extendedSleeveNotes: boolean;
   releaseYearMentions: 'regular' | 'occasional' | 'rare';
   recapLimit: string;
@@ -370,6 +399,7 @@ export interface DjBehaviourValues {
   showWelcome?: boolean;
   previewNextShow?: boolean;
   sameHostAcknowledgement?: boolean;
+  holdDuckBetweenSpeakers?: boolean;
   extendedSleeveNotes?: boolean;
   releaseYearMentions?: 'regular' | 'occasional' | 'rare';
   recapLimit?: number;
@@ -400,6 +430,12 @@ export interface FormState {
   djTalkOnlyBetweenTracks: boolean;
   /** Station-wide minimum length before a show may use pause-and-talk. */
   pauseTalkMinSeconds: string;
+  /** Minutes a Manual station may sit with no DJ track queued before it goes
+   *  back to Auto (S19). Never off: 1 to 120. */
+  autoReturn: { minutes: string };
+  /** The live mic (S20): a paired console's DJ on air between tracks. Off by
+   *  default; turning it on restarts the mixer. The limit is never off. */
+  mic: { enabled: boolean; maxSeconds: string };
   djBehaviour: DjBehaviourForm;
   weather: WeatherCfg;
   tts: TtsForm;
@@ -409,6 +445,7 @@ export interface FormState {
   embedding: EmbeddingForm;
   scrobble: ScrobbleForm;
   privacy: PrivacyForm;
+  alexa: AlexaForm;
   likes: LikesForm;
   lyrics: LyricsForm;
   requests: RequestsForm;
@@ -442,11 +479,17 @@ export interface SettingsData {
      *  the schedule is edited from the Backup panel, beside Export/Restore, and
      *  posts `{ backups }` through the same POST /settings chokepoint. */
     backups?: { cadence?: string; keep?: number };
+    /** Scheduled tagging (#2282), edited on the Library Tagger's Run tab and
+     *  posted as `{ tagger: { auto } }`. Absent on an older controller. */
+    tagger?: { auto?: TaggerAutoSettings };
     transitions?: {
       pairDrain?: boolean;
       stemBlends?: boolean;
       pickTimeStems?: boolean;
       equalPowerCrossfade?: boolean;
+      fadeAudibleEnd?: boolean;
+      fadeAudibleEndDb?: number;
+      tailFromCurve?: boolean;
       effects?: Partial<Record<TransitionEffect, boolean>>;
     };
     audio?: {
@@ -491,6 +534,10 @@ export interface SettingsData {
     /** Absent on a settings.json predating the key — the controller's own
      *  coercion reads it as the 5-minute default. */
     handover?: { offsetMinutes?: number };
+    /** Absent from a controller older than S19: the form reads it as 10. */
+    autoReturn?: { minutes?: number };
+    /** Absent from a controller older than S20: the form reads it as off. */
+    mic?: { enabled?: boolean; maxSeconds?: number };
     theme?: { active?: string };
     weather?: {
       lat?: number;
@@ -539,6 +586,7 @@ export interface SettingsData {
       confidenceThreshold?: number;
       maxActiveLearningRounds?: number;
       audioFusionWeight?: number;
+      audioEnergy?: Partial<AudioEnergyForm>;
       batchSize?: number;
       enrichment?: Partial<EmbeddingEnrichmentForm>;
     };
@@ -550,6 +598,10 @@ export interface SettingsData {
       listenerAuth?: boolean;
       password?: string;
       publishPersonaSouls?: boolean;
+    };
+    alexa?: {
+      enabled?: boolean;
+      skillId?: string;
     };
     requests?: {
       enabled?: boolean;
@@ -615,7 +667,7 @@ export interface SettingsData {
     // Where the key a Firecrawl search sends comes from; null when the slot holds
     // none, or holds another provider's, which searches refuse.
     firecrawlKeySource?: 'settings' | 'env' | null;
-    // The keyed providers (Tavily, Brave, Firecrawl) whose searches would refuse
+    // The keyed providers (Tavily, Brave, Firecrawl, Outcrawl, SpecStream) whose searches would refuse
     // the key on file, because it is another provider's. Empty with no key.
     keyRefusedBy?: string[];
   };
@@ -632,6 +684,8 @@ export interface SettingsData {
     embeddingMeta?: { model: string; dim: number } | null;
   };
   tagger?: { running?: boolean };
+  /** The scheduled run's own record (#2282); null when it could not be read. */
+  taggerSchedule?: TaggerScheduleView | null;
   env?: Record<string, unknown>;
   // passSet only — the password value never reaches the browser. Env flags are
   // per-field: url can be env-managed while user/pass come from the wizard.
@@ -641,9 +695,30 @@ export interface SettingsData {
     passSet?: boolean;
     env?: { url?: boolean; user?: boolean; pass?: boolean };
   };
+  // Which backend the station plays from (#692); chosen in Admin → Music source.
+  musicMode?: 'navidrome' | 'router';
   streamOnAir?: boolean;
   // What timezone '' (Auto) resolves to — the controller's own zone.
   serverTimezone?: string;
+}
+
+/** GET /settings `taggerSchedule`: controller/src/broadcast/tag-schedule.ts
+ *  TagScheduleView. `waiting` is a hold standing today (quiet times, a run
+ *  already going, a Navidrome scan). */
+export interface TaggerScheduleView {
+  lastDay: string | null;
+  startedAt: string | null;
+  outcome: 'running' | 'ok' | 'failed' | 'stopped' | 'held' | 'skipped' | 'missed' | 'interrupted' | null;
+  detail: string | null;
+  at: string | null;
+  runLogId: string | null;
+  /** The baseline the running run's clean finish raises to. */
+  raiseTo: number | null;
+  /** The new-music baseline the schedule compares Navidrome's count with. */
+  walkedCount: number | null;
+  /** When a save last turned the schedule on or moved its time. */
+  armedAt: string | null;
+  waiting: string | null;
 }
 
 export type Patch = Record<string, unknown>;

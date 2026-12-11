@@ -9,9 +9,12 @@ import { useLibraryUrlState } from './library/useLibraryUrlState';
 import { useTaggerControls } from './library/useTaggerControls';
 import BrowseTab from './library/tabs/BrowseTab';
 import SearchTab from './library/tabs/SearchTab';
+import EraReviewSection from './library/EraReviewSection';
 import TracksTab from './library/tabs/TracksTab';
 import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
+import CatalogueTab from './library/tabs/CatalogueTab';
+import MixesTab from './library/tabs/MixesTab';
 import { Tabs } from './library/Tabs';
 import { AddToPlaylistBar } from './library/AddToPlaylistBar';
 
@@ -110,13 +113,20 @@ function LibraryBody() {
         onStop={tag.stopTagger}
         onRescan={tag.rescanTagger}
         onReconcile={tag.reconcile}
+        onConfirmPrune={tag.confirmPrune}
+        pruning={tag.pruning}
         onCountLibrary={tag.countLibrary}
+        onOpenTab={setTab}
+        musicServerUrl={tag.musicServerUrl}
         countingLibrary={tag.countingLibrary}
+        onMarkStaleSound={tag.markStaleSound}
+        markingStaleSound={tag.markingStaleSound}
         onReset={tag.resetLibrary}
         audioEnabled={tag.audioEnabled}
         onToggleAudio={tag.toggleAudio}
         onAnalyzeAudio={tag.analyzeAudio}
         vocalEnabled={tag.vocalEnabled}
+        discogsTagsOn={tag.discogsTagsOn}
         onToggleVocal={tag.toggleVocal}
         onVocalBackfill={tag.vocalBackfill}
         quietEnabled={tag.quietEnabled}
@@ -154,6 +164,12 @@ function LibraryBody() {
           urlRestored={urlRestored}
         />
       )}
+
+      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} />}
+
+      {tab === 'mixes' && <MixesTab />}
+
+      {tab === 'era' && <EraReviewSection />}
 
       {tab !== 'blocked' && tab !== 'history' && selected.size > 0 && (
         <AddToPlaylistBar

@@ -15,6 +15,7 @@ import { preparationSkillAt, prepareEpisodeContext } from '../broadcast/show-pre
 // frequency-derived floor on the gap between ANY two segments, disabled or
 // persona-unowned capabilities, and window/provider gating.
 
+import { writingForLater } from '../broadcast/placed-line.js';
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';
 import * as session from '../broadcast/session.js';
@@ -26,10 +27,16 @@ import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-t
 import { recordCuriosity, recentAiredCuriosity } from './curiosity.js';
 import { loadedCapabilities } from './loader.js';
 import { searchKeyProblem } from './web-search.js';
+import { searchKeyRequired } from './search-key-policy.js';
+import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
 import { requiresGrounding, standDownReason } from './abstain-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import * as sfx from '../broadcast/sfx.js';
+import { getWeatherOutlook } from '../context.js';
+import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
+import type { WeatherCondition } from '../weather-codes.js';
+import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -173,7 +180,10 @@ interface SegmentState {
   // Burn-on-read memory for the generic feed tool (skills/feed.ts), keyed by
   // kind so two feed skills can't suppress each other's items.
   feedSeen: Map<string, Set<string>>;
-  lastWeatherCondition: string | null;
+  lastWeatherCondition: WeatherCondition | null;
+  // The outlook key (weather-policy.ts outlookKey) the last aired weather
+  // segment's tool returned; null until one returned an outlook.
+  lastWeatherOutlook: string | null;
   lastSearchedArtist: string | null;
   lastAnySegment: number;
 }
@@ -182,9 +192,54 @@ const segmentState: SegmentState = {
   seenHeadlines: new Set<string>(),
   feedSeen: new Map<string, Set<string>>(),
   lastWeatherCondition: null,
+  lastWeatherOutlook: null,
   lastSearchedArtist: null,
   lastAnySegment: 0,
 };
+
+// Whether the weather is news this tick: the sky or its outlook changed since
+// the last aired weather segment. Both gates below ask this, and the weather
+// tool asks the same helper through services.weatherNews (weather-policy.ts).
+function weatherIsNews(ctx) {
+  return isWeatherNews({ condition: ctx?.weather?.condition, kinds: getWeatherOutlook().kinds }, segmentState);
+}
+
+// One run's view of the weather tool. `onData` sees every tool result the run
+// gets (the agent's tool loop, or the direct fetch), and `aired` records what
+// the weather tool actually returned, rather than re-reading a forecast that the
+// model call and TTS may have given time to move on. One per run, since an
+// operator press can overlap a tick.
+function weatherRun() {
+  let mention: WeatherMention | null = null;
+  return {
+    onData: (kind: string, data: unknown) => {
+      if (kind !== 'weather') return;
+      const seen = weatherMention(data);
+      if (seen) mention = seen;
+    },
+    aired: (ctx) => recordWeatherAired(segmentState, ctx?.weather?.condition, mention),
+  };
+}
+
+// What one run was handed to write from, as text: the situation it was briefed
+// with and every tool result it got. queue.announce() hands these to the speech
+// gate as the line's `names`, so a name the skill's data carries in another
+// script (a headline, an artist fact) airs, and only a word the model slipped
+// in from another writing system is dropped (util/script-leak-policy.ts). The
+// agent path's counterpart of what djText remembers for a free-text writer.
+function runSources(...briefs: unknown[]) {
+  const texts: string[] = [];
+  const add = (value: unknown) => {
+    if (value == null) return;
+    if (typeof value === 'string') { if (value) texts.push(value); return; }
+    try {
+      const json = JSON.stringify(value);
+      if (json) texts.push(json);
+    } catch { /* an unserialisable result names nothing */ }
+  };
+  for (const brief of briefs) add(brief);
+  return { texts, add, onData: (_kind: string, data: unknown) => add(data) };
+}
 
 // Minimum gap between ANY two segments, by station frequency. Infinity for
 // silent: the auto tick never airs (forced runs bypass this).
@@ -194,6 +249,61 @@ function frequencyFloorMs(freq: string) {
   if (freq === 'chatty') return 8 * 60 * 1000;
   if (freq === 'aggressive') return 0;
   return 15 * 60 * 1000; // moderate
+}
+
+// A skill's own TTS voice override (SKILL.md voiceEngine/voiceId/voiceProvider).
+// Returns the speaker with only its tts engine, voice and provider replaced, for
+// this clip: id, name, gain and speed stay the speaker's. With no override,
+// `overridden` is false and the speaker comes back as the same object. Both
+// solo sites always have a speaker (a Run now that names none speaks as the
+// on-air persona); the `|| {}` only keeps a missing one from throwing.
+// `cap.voice` is the loader's normalizeSkillVoice output, so all three of its
+// fields are set. Co-hosted skills never reach here: each line speaks in its
+// own roster persona's voice. Exported for scripts/skill-voice.test.ts.
+//
+// The speaker's language MIX (`alsoSpeaks`) does not ride along: it was declared
+// for the speaker's own voice, and the pinned one may be an English-only local
+// voice that reads kana as character names. Dropping it here puts tts.speak()'s
+// CJK scrub and single-language cloud hint back on the primary language alone,
+// the same rule a rescue voice gets (audio/tts.ts). The prompt that WRITES the
+// segment follows the same rule (skillWriterFor), so write time and speak time
+// agree: a mix written for a voice that then scrubs it airs with holes.
+// A co-hosted skill never pins: it is written by skills/cohosted.ts and each
+// line airs in its own roster voice, so its `voice` never reaches speech.
+export function skillPinsVoice(cap): boolean {
+  return Boolean(cap?.voice?.engine) && !cap?.cohosts;
+}
+
+const andList = new Intl.ListFormat('en', { type: 'conjunction' });
+
+// The persona a skill's segment prompt is written as: the speaker, minus its
+// language mix when the skill pins a voice. A speaker with no mix comes back
+// as the same object, so every one-language prompt is byte-identical.
+export function skillWriterFor(cap, speaker) {
+  if (!speaker || !skillPinsVoice(cap) || !settings.personaLanguages(speaker).mix.length) return speaker;
+  return { ...speaker, alsoSpeaks: '' };
+}
+
+export function skillVoiceFor(cap, speaker) {
+  const v = cap?.voice;
+  if (!skillPinsVoice(cap)) return { persona: speaker, overridden: false };
+  const base = speaker || {};
+  const baseTts = (base.tts && typeof base.tts === 'object' ? base.tts : {});
+  return {
+    persona: {
+      ...base,
+      alsoSpeaks: '',
+      tts: {
+        ...baseTts,
+        engine: v.engine,
+        voice: v.voice,
+        cloudProvider: v.cloudProvider,
+        gainDb: typeof baseTts.gainDb === 'number' ? baseTts.gainDb : 0,
+        speed: typeof baseTts.speed === 'number' ? baseTts.speed : 1,
+      },
+    },
+    overridden: true,
+  };
 }
 
 // Capabilities on offer this tick: enabled, owned by the on-air persona,
@@ -234,9 +344,20 @@ function availableCapabilities(ctx, now: Date) {
 // tool exploration are conveyed through the AI SDK's own channels (tool and
 // schema field descriptions, the done tool, the buildSituation() user message),
 // same principle as pickSystem.
-export function directorSystem(persona, caps, freq: string, sfxCatalog) {
+export function directorSystem(speaker, caps, freq: string, sfxCatalog) {
   const capList = caps.map((c) => `- ${c.kind}: ${c.desc}`).join('\n');
   const tone = stationTone(freq);
+  // The director writes before it picks a kind, so a pinned skill voice
+  // (skillWriterFor) is settled per tick: every offered kind pinned writes
+  // without the mix; a mix of pinned and unpinned keeps it and names the
+  // pinned kinds as primary-language only. No mix: byte-identical.
+  const { primary, mix } = settings.personaLanguages(speaker);
+  const pinned = mix.length ? caps.filter(skillPinsVoice).map((c) => c.kind) : [];
+  const allPinned = pinned.length > 0 && pinned.length === caps.length;
+  const persona = allPinned && speaker ? { ...speaker, alsoSpeaks: '' } : speaker;
+  const pinnedClause = pinned.length && !allPinned
+    ? `\n\nException: ${andList.format(pinned)} air${pinned.length === 1 ? 's' : ''} in a different voice that reads only ${primary}. If you pick ${pinned.length === 1 ? 'it' : 'one of those'}, write the "text" line entirely in ${primary}, with no other language and no script ${primary} does not use.`
+    : '';
 
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
@@ -244,7 +365,7 @@ ${onAirLocationGrounding()}
 Your job: decide whether to air ONE between-track segment, or stay silent. You are NOT choosing music. ${tone}
 
 Capabilities available this tick (pick one of these kinds, or stay silent):
-${capList}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
+${capList}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}${pinnedClause}`;
 }
 
 // 'silent' never reaches the auto tick (the frequency floor blocks it); a
@@ -275,7 +396,9 @@ export const directorAgent = defineAgent({
   // declined" trail on providers that don't comply first time, and burned the
   // full agentTimeoutMs before recovery got a turn. The per-provider discovery
   // widening is opt-in precisely so it can't override this; the director does
-  // not opt in.
+  // not opt in. On a stable-tool-list leg (local Ollama, #2483) the cap grows
+  // only by refused early `done`s (at most two, commit-gate-policy.ts); a
+  // declined, invalid or late answer still hands off to recovery at once.
   maxSteps: 2,
   // Deciding to stay silent reads no data, so a native "air: false" with no
   // tool call is a finished answer, not a miss. Only silence: a line that
@@ -287,20 +410,26 @@ export const directorAgent = defineAgent({
   timeoutMs: segmentDeadline,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
-  buildTools: ({ ctx, segmentState, caps }) => ({
+  buildTools: ({ ctx, segmentState, caps, onData }) => ({
     // Co-hosted skills run their own cast-shaped tool loop after selection.
     // Their data tools must not be called in this generic selection pass.
-    tools: buildSegmentTools(ctx, segmentState, caps.filter((cap) => !cap.cohosts)),
+    tools: buildSegmentTools(ctx, segmentState, caps.filter((cap) => !cap.cohosts), { onResult: onData }),
   }),
 });
 
 // The situation handed to the agent as its single user turn: what is on air plus
 // queue.getDjRecap(), never the track-pick session history.
-export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[] } = {}) {
+// `date` is the situation's date detail (broadcast/date-policy.ts): a prompt
+// written for one skill asks skillDateDetail(cap); the director, offering
+// many, gets the weekday, and a date-subject skill's tool data carries the
+// date instead (segment-tools.ts withSkillDate).
+export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, date }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; date?: DateDetail } = {}) {
   const lines = ['The current moment:'];
-  const ctxLines = buildContextLines(ctx, { contextFields });
+  const ctxLines = buildContextLines(ctx, { contextFields, steer: true, date });
   if (ctxLines.length) lines.push(...ctxLines);
-  const cur = queue.current?.track;
+  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
+  // when this track is long gone, so it is not written around it.
+  const cur = writingForLater() ? null : queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
   // Scale the recap cap with the persona's verbosity: at the default 140 chars
   // a long persona's segment is cut after its first sentence, hiding a repeated
@@ -326,7 +455,7 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
 
 function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { forced?: boolean; brief?: string | null } = {}) {
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity });
+  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
   if (brief) situation += `\n\n${brief}`;
@@ -340,16 +469,15 @@ function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { fo
 // model still gets to choose silence. Everything downstream is shared with
 // agenticTick.
 
-// Which capability the simple path airs. Weather wins when the condition
-// actually changed (the one segment with a hard freshness signal) and is dropped
-// entirely when it hasn't; otherwise the least-recently-aired capability, random
-// among ties so the rotation spreads across the catalogue.
+// Which capability the simple path airs. Weather wins when it is news (the sky
+// or its outlook changed: the one segment with a hard freshness signal) and is
+// dropped entirely when it isn't; otherwise the least-recently-aired
+// capability, random among ties so the rotation spreads across the catalogue.
 export function chooseCapability(caps, ctx) {
-  const condition = ctx.weather?.condition || null;
-  const weatherChanged = !!condition && condition !== segmentState.lastWeatherCondition;
-  const pool = caps.filter(c => c.kind !== 'weather' || weatherChanged);
+  const weatherNew = weatherIsNews(ctx);
+  const pool = caps.filter(c => c.kind !== 'weather' || weatherNew);
   if (!pool.length) return null;
-  if (weatherChanged) {
+  if (weatherNew) {
     const weather = pool.find(c => c.kind === 'weather');
     if (weather) return weather;
   }
@@ -374,7 +502,8 @@ export function simpleSegmentSchema() {
   }));
 }
 
-export function simpleSystem(persona, cap, freq: string, sfxCatalog) {
+export function simpleSystem(speaker, cap, freq: string, sfxCatalog) {
+  const persona = skillWriterFor(cap, speaker);
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
 
@@ -405,7 +534,7 @@ async function deadlinedSegmentObject(args: Record<string, unknown>) {
 // usable or the skill permits free generation — one djObject call. Returns the
 // same shape agenticTick consumes from the agent, seg null for silence. Unusable
 // data is silence with no model call at all.
-async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog }) {
+async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief = (_brief: string) => {} }) {
   const cap = chooseCapability(caps, ctx);
   if (!cap) return { seg: null, exchange: null, reason: 'nothing fresh to say' };
   if (cap.cohosts) {
@@ -414,7 +543,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog }) {
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx,
       situation: buildCohostedSituation(ctx, cap),
-      segmentState, forced: false,
+      segmentState, forced: false, onData,
     });
     if (result.aired) lastUnavailable.delete(cap.kind);
     else lastUnavailable.set(cap.kind, Date.now());
@@ -426,6 +555,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog }) {
     };
   }
   const data = await fetchSegmentData(cap, ctx, segmentState);
+  onData(cap.kind, data);
   const blocked = standDownReason(cap, data);
   if (blocked || data?.error) {
     lastUnavailable.set(cap.kind, Date.now());
@@ -438,9 +568,11 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog }) {
   }
   lastUnavailable.delete(cap.kind);
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
+  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
+  onBrief(situation);
   const out = await deadlinedSegmentObject({
     system: simpleSystem(speaker, cap, freq, sfxCatalog),
-    prompt: buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity }) + dataBlock(data),
+    prompt: situation + dataBlock(data),
     schema: simpleSegmentSchema(),
     temperature: 0.9,
     kind: 'generateSegment',
@@ -479,12 +611,16 @@ export async function agenticTick(ctx) {
   const caps = availableCapabilities(ctx, now);
   if (caps.length === 0) return;
 
-  // Weather alone and unchanged is provably nothing to say; skip the LLM call.
-  if (caps.length === 1 && caps[0].kind === 'weather'
-      && ctx.weather?.condition && ctx.weather.condition === segmentState.lastWeatherCondition) {
-    return;
-  }
+  // Weather alone and not news (neither the sky nor its outlook changed, or no
+  // reading at all) is provably nothing to say; skip the LLM call.
+  if (caps.length === 1 && caps[0].kind === 'weather' && !weatherIsNews(ctx)) return;
 
+  const weather = weatherRun();
+  const sources = runSources();
+  const onData = (kind: string, data: unknown) => {
+    weather.onData(kind, data);
+    sources.onData(kind, data);
+  };
   tickBusy = true;
   try {
     // Empty catalogue when SFX are disabled — the agent is never offered effects.
@@ -495,15 +631,17 @@ export async function agenticTick(ctx) {
     let silentReason: string | undefined;
     let skippedBeforeLlm: string | undefined;
     if (settings.get().llm?.segmentRuntime === 'direct') {
-      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog }));
+      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief: sources.add }));
     } else {
       // Brief the agent with aired curiosity so a pool-exhausted fallback
       // doesn't repeat itself (#577).
       const recentCuriosity = caps.some(c => c.kind === 'curiosity') ? recentAiredCuriosity() : undefined;
+      const situation = buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity });
+      sources.add(situation);
       const { object } = await directorAgent.run({
-        messages: [{ role: 'user', content: buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity }) }],
+        messages: [{ role: 'user', content: situation }],
         persona: speaker, caps, freq, sfxCatalog,
-        ctx, segmentState,
+        ctx, segmentState, onData,
       });
       // `air: false` is the explicit silence signal; a missing segment despite
       // air=true degrades to silence rather than erroring.
@@ -520,7 +658,7 @@ export async function agenticTick(ctx) {
           const result = await runCohostedCapability({
             capability: selected, host, guests, context: ctx,
             situation: buildCohostedSituation(ctx, selected),
-            segmentState, forced: false,
+            segmentState, forced: false, onData: weather.onData,
           });
           exchange = result.aired ? { kind: selected.kind, lines: result.lines || [], castNames: [host, ...guests].map(p => p.name) } : null;
           if (result.aired) lastUnavailable.delete(selected.kind);
@@ -532,11 +670,16 @@ export async function agenticTick(ctx) {
     }
 
     if (exchange) {
-      const aired = await queue.announceExchange(exchange.lines, exchange.kind, { castNames: exchange.castNames });
-      if (!aired) throw new Error(`co-hosted skill "${exchange.kind}" failed to render`);
+      const delivery = await queue.deliverExchange(exchange.lines, exchange.kind, { castNames: exchange.castNames });
+      // Losing the boundary is a stand-down, not a render failure (#2259).
+      if (!delivery.accepted && delivery.reason === 'boundary-taken') {
+        queue.log('scheduler', `[segment] ${exchange.kind} stood down — the next track boundary is already taken`);
+        return;
+      }
+      if (!delivery.accepted) throw new Error(`co-hosted skill "${exchange.kind}" failed to render`);
       lastFired.set(exchange.kind, Date.now());
       segmentState.lastAnySegment = Date.now();
-      if (exchange.kind === 'weather' && ctx.weather?.condition) segmentState.lastWeatherCondition = ctx.weather.condition;
+      if (exchange.kind === 'weather') weather.aired(ctx);
       if (exchange.kind === 'curiosity') recordCuriosity(exchange.lines.map((line) => line.text).join(' '), { aired: true });
       return;
     }
@@ -564,13 +707,16 @@ export async function agenticTick(ctx) {
     }
 
     // The speaker's id rides in meta so session.windowMessages names a guest's
-    // turn as theirs rather than the host's own words.
+    // turn as theirs rather than the host's own words. A skill voice override
+    // changes only the voice (skillVoiceFor).
+    const voiced = skillVoiceFor(cap, speaker);
     const delivery = await queue.announce(seg.text.trim(), seg.kind, {
-      persona: speaker,
+      persona: voiced.persona,
       meta: { personaId: speaker?.id, personaName: speaker?.name },
       pauseTalkEligible: true,
       sfx: selectedSfx,
       hostSpeech,
+      names: sources.texts,
     });
     if (!delivery.accepted) {
       // A stand-in means the skill had nothing to say: back off like the
@@ -584,9 +730,7 @@ export async function agenticTick(ctx) {
     // generated twice. Durable "aired" facts wait for the voice lifecycle.
     lastFired.set(seg.kind, Date.now());
     segmentState.lastAnySegment = Date.now();
-    if (seg.kind === 'weather' && ctx.weather?.condition) {
-      segmentState.lastWeatherCondition = ctx.weather.condition;
-    }
+    if (seg.kind === 'weather') weather.aired(ctx);
 
     // Record what aired so the durable ledger keeps both the tool and the
     // fallback path from repeating it after a restart (#577).
@@ -636,7 +780,8 @@ function isBareNullSilent(err) {
 
 // Operator-override variant of directorSystem: exactly one capability, and the
 // segment is mandatory unless mayAbstain. Same ultra-minimal treatment.
-export function forcedSystem(persona, cap, sfxCatalog, { mayAbstain = false }: { mayAbstain?: boolean } = {}) {
+export function forcedSystem(speaker, cap, sfxCatalog, { mayAbstain = false }: { mayAbstain?: boolean } = {}) {
+  const persona = skillWriterFor(cap, speaker);
   // The mandatory phrasing is right for a segment written from the moment
   // itself. A grounded skill gets the opposite instruction: "you must produce a
   // line" turned an empty search into a recycled hallucination (#1412), and the
@@ -714,16 +859,17 @@ export async function runCapability(
     return { aired: false, queued: false, deferred: false, text: null, reason: 'reserved for episode preparation' };
   }
   ctx = await prepareEpisodeContext(ctx);
+  const weather = weatherRun();
   if (cap.ready && !cap.ready()) {
     // Hint at the missing key when the capability is keyed.
     let hint = '';
-    const searchProvider = settings.get().search?.provider;
+    const searchProvider = settings.get().search?.provider || 'duckduckgo';
     const keyProblem = refusedKeyProblem(cap);
     if (keyProblem) {
       hint = ` — ${keyProblem}. Paste one into Settings → Web search`;
-    } else if (cap.kind === 'web-search' && (searchProvider === 'tavily' || searchProvider === 'brave' || searchProvider === 'firecrawl')) {
-      const name = searchProvider === 'brave' ? 'Brave Search' : searchProvider === 'firecrawl' ? 'Firecrawl' : 'Tavily';
-      hint = ` — set SEARCH_API_KEY or paste a ${name} key into the admin UI`;
+    } else if (cap.kind === 'web-search' && searchKeyRequired(searchProvider)) {
+      const name = searchProviderEntry(searchProvider)?.keyName || searchProvider;
+      hint = ` — set SEARCH_API_KEY or paste ${withIndefiniteArticle(name)} key into the admin UI`;
     } else if (cap.toolPending && !cap.toolFn) {
       hint = ' — its tool.mjs is awaiting your review in /admin/skills';
     } else if (cap.requiresKey) {
@@ -745,6 +891,7 @@ export async function runCapability(
     const situation = buildCohostedSituation(ctx, cap, { forced: true, brief });
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx, situation, segmentState, forced: true,
+      onData: weather.onData,
     });
     if (!result.aired || !result.lines) {
       // The same backoff as a solo forced run that wrote a stand-in, below.
@@ -753,11 +900,18 @@ export async function runCapability(
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }
-    const aired = await queue.announceExchange(result.lines, cap.kind, { castNames: [host, ...guests].map(p => p.name) });
-    if (!aired) throw new Error(`skill "${cap.skill}" co-hosted exchange failed to render`);
+    const delivery = await queue.deliverExchange(result.lines, cap.kind, { castNames: [host, ...guests].map(p => p.name) });
+    // Losing the boundary is a stand-down, not a render failure (#2259): a cron
+    // fire or a programme beat whose exchange met a clip already waiting there.
+    if (!delivery.accepted && delivery.reason === 'boundary-taken') {
+      const reason = 'the next track boundary is already taken';
+      queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
+      return { aired: false, queued: false, deferred: false, text: null, reason };
+    }
+    if (!delivery.accepted) throw new Error(`skill "${cap.skill}" co-hosted exchange failed to render`);
     lastFired.set(cap.kind, Date.now());
     segmentState.lastAnySegment = Date.now();
-    if (cap.kind === 'weather' && ctx.weather?.condition) segmentState.lastWeatherCondition = ctx.weather.condition;
+    if (cap.kind === 'weather') weather.aired(ctx);
     if (cap.kind === 'curiosity') recordCuriosity(result.lines.map((line) => line.text).join(' '), { aired: true });
     const text = result.lines.map((line) => `${line.persona.name || 'DJ'}: ${line.text}`).join('\n');
     return { aired: true, queued: true, deferred: false, text, reason: result.reason };
@@ -771,8 +925,9 @@ export async function runCapability(
   // Empty catalogue when SFX are disabled — the agent is never offered effects.
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity })
+  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) })
     + (brief ? `\n\n${brief}` : '');
+  const sources = runSources(situation);
 
   // Whether this skill may stand down at all: decided once, applied identically
   // to both paths below.
@@ -791,6 +946,8 @@ export async function runCapability(
     // and the moment alone); a GROUNDED skill does not, since its whole segment
     // was to be about what the fetch didn't return, so there is no model call.
     const data = await fetchSegmentData(cap, ctx, segmentState);
+    weather.onData(cap.kind, data);
+    sources.add(data);
     const blocked = standDownReason(cap, data);
     if (blocked) return standDown(blocked);
     object = await deadlinedSegmentObject({
@@ -814,7 +971,9 @@ export async function runCapability(
       messages: [{ role: 'user', content: situation }],
       persona: speaker, cap, sfxCatalog,
       ctx, segmentState,
-      onData: (_kind: string, data: unknown) => {
+      onData: (kind: string, data: unknown) => {
+        weather.onData(kind, data);
+        sources.add(data);
         const why = standDownReason(cap, data as never);
         if (why) blocked = why; else usableSeen = true;
       },
@@ -843,16 +1002,30 @@ export async function runCapability(
   }
 
   // A rotated speaker rides through announce so voice and session attribution
-  // agree (windowMessages names foreign speakers by meta id).
-  const delivery = await queue.announce(text, cap.kind, (persona || automaticHostSpeech)
+  // agree (windowMessages names foreign speakers by meta id). A Run now names
+  // no persona: `speaker` is then the on-air persona announce() resolves for
+  // itself, so it is not passed and the turn carries no speaker meta. A skill
+  // voice override changes only the voice. Its slot has to ride on a persona,
+  // so a Run now with one passes the on-air persona carrying it, still with no
+  // meta; the queued and spoken events, which name a passed persona, then name
+  // the persona that was speaking anyway.
+  const voiced = skillVoiceFor(cap, speaker);
+  const pinsSpeaker = Boolean(persona) || Boolean(automaticHostSpeech);
+  const delivery = await queue.announce(text, cap.kind, pinsSpeaker
     ? {
-        persona: speaker,
+        persona: voiced.persona,
         meta: { personaId: speaker?.id, personaName: speaker?.name },
         pauseTalkEligible,
         sfx: selectedSfx,
         hostSpeech: speechOwner.hostSpeech,
+        names: sources.texts,
       }
-    : { pauseTalkEligible, sfx: selectedSfx });
+    : {
+        ...(voiced.overridden ? { persona: voiced.persona } : {}),
+        pauseTalkEligible,
+        sfx: selectedSfx,
+        names: sources.texts,
+      });
   if (!delivery.accepted) {
     if (delivery.reason === 'stand-in') {
       // Nothing was rendered: the model wrote a stand-in, not speech. Other
@@ -861,6 +1034,15 @@ export async function runCapability(
       // just written one.
       lastUnavailable.set(cap.kind, Date.now());
       return standDown('the DJ wrote a stand-in, not a line, so nothing aired');
+    }
+    // A stray word from another writing system is one bad draft, not a skill
+    // with nothing to say: no backoff, so the next run may air.
+    if (delivery.reason === 'script-leak') {
+      return standDown('the DJ\'s line slipped into another writing system, so nothing aired');
+    }
+    // So is a line naming another presenter who is not on the air.
+    if (delivery.reason === 'wrong-host') {
+      return standDown('the DJ\'s line named another presenter who is not on the air, so nothing aired');
     }
     const reason = 'the station could not queue the rendered segment';
     queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
@@ -871,9 +1053,7 @@ export async function runCapability(
   // waits for actual post-air completion.
   lastFired.set(cap.kind, Date.now());
   segmentState.lastAnySegment = Date.now();
-  if (cap.kind === 'weather' && ctx.weather?.condition) {
-    segmentState.lastWeatherCondition = ctx.weather.condition;
-  }
+  if (cap.kind === 'weather') weather.aired(ctx);
 
   // Record an operator-fired curiosity line in the ledger too (#577).
   if (cap.kind === 'curiosity') {
@@ -896,25 +1076,24 @@ export function skillCatalog() {
   const enabledMap = s.skills?.enabled || {};
   const searchProvider = s.search?.provider || 'duckduckgo';
   return allCapabilities().map(c => {
-    // web-search's key requirement depends on the active provider:
-    // Tavily/Brave/Firecrawl need SEARCH_API_KEY, DuckDuckGo and Keenable need nothing.
+    // web-search's key requirement depends on the active provider: a keyed one
+    // (the catalogue's key: 'required') needs SEARCH_API_KEY and links to its
+    // catalogue keyUrl; DuckDuckGo, SearXNG and Keenable need nothing.
     let requiresKey = c.requiresKey || null;
     let keyUrl = c.keyUrl || null;
     let hint: string | null = null;
     if (c.kind === 'web-search') {
-      if (searchProvider === 'tavily') {
+      if (searchKeyRequired(searchProvider)) {
         requiresKey = 'SEARCH_API_KEY';
-        keyUrl = 'https://app.tavily.com/home';
-      } else if (searchProvider === 'brave') {
-        requiresKey = 'SEARCH_API_KEY';
-        keyUrl = 'https://api-dashboard.search.brave.com/app/keys';
-      } else if (searchProvider === 'firecrawl') {
-        requiresKey = 'SEARCH_API_KEY';
-        keyUrl = 'https://www.firecrawl.dev/app/api-keys';
+        keyUrl = searchProviderEntry(searchProvider)?.keyUrl || null;
       } else if (searchProvider === 'searxng') {
         requiresKey = null;
         keyUrl = null;
         hint = 'SearXNG self-hosted meta-search. Configure base URL in admin → Settings → Search.';
+      } else if (searchProvider === 'parallel') {
+        requiresKey = null;
+        keyUrl = null;
+        hint = 'Parallel web search, keyless via MCP. Free-tier rate limits apply.';
       } else if (searchProvider === 'keenable') {
         requiresKey = null;
         keyUrl = null;

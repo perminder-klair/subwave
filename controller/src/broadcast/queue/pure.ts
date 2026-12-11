@@ -271,6 +271,41 @@ export function linkClockDrifted(clockAtMs: number | null | undefined, nowMs: nu
   return Math.abs(nowMs - clockAtMs) > LINK_CLOCK_DRIFT_TOLERANCE_SEC * 1000;
 }
 
+// The same drop, judged at the bed commit, where it is a forecast (#2525). A
+// bed is committed at drain time, a track or more before its seam, and the
+// link it carries is judged by linkClockDrifted only once the bed is on air:
+// a link already drifted at the commit is dropped under its bed, which then
+// airs with nobody talking. So the commit asks first, against the moment the
+// link WOULD air over its bed: the item's running-order fade-start
+// (`airsInSec`, which is when the bed's marker fires, since the bed takes the
+// item's seam) plus the entry cross the link is held for (onBedStarted).
+//
+// Returns the signed drift in seconds (forecast air moment less the stamp,
+// positive when the seam lands later) when it is past tolerance, else null,
+// so the caller's verdict and its log line read one number. An unknown
+// forecast (`airsInSec` null) or no stamp is not drift: the bed goes ahead and
+// the air-time check stays the guard, as before. A seam that moves AFTER the
+// commit (a fade or skip during the predecessor) is beyond this check; the
+// bed then airs naked.
+//
+// A drifted answer is final for the link, not only for the bed: the caller
+// drops the line there. Declining the bed alone would leave the line to
+// linkClockDrifted at the item's own start, which is entryCrossSec earlier
+// than the moment judged here, so a seam landing 90 - entryCross to 90 s late
+// would pass that second look and air the line unbedded over the song's
+// opening vocal, the trample the bed was wanted to prevent.
+export function bedLinkClockDriftSec(
+  clockAtMs: number | null | undefined,
+  { nowMs, airsInSec, entryCrossSec }: { nowMs: number; airsInSec: number | null | undefined; entryCrossSec: number },
+): number | null {
+  if (typeof clockAtMs !== 'number' || !Number.isFinite(clockAtMs)) return null;
+  if (typeof airsInSec !== 'number' || !Number.isFinite(airsInSec)) return null;
+  const entry = Number.isFinite(entryCrossSec) && entryCrossSec > 0 ? entryCrossSec : 0;
+  const airMs = nowMs + (Math.max(0, airsInSec) + entry) * 1000;
+  if (!linkClockDrifted(clockAtMs, airMs)) return null;
+  return Math.round((airMs - clockAtMs) / 1000);
+}
+
 // The other half of the rule above: what an enqueued item's `linkClockAt` may
 // be set to. `linkClockDrifted` can only honour "a link written under a clock
 // ban is never dropped" if the stamp is withheld at the point the item is
@@ -671,4 +706,233 @@ export function requestWaitClause(input: {
   return label
     ? ` We're playing ${label} right through first, so yours is about ${wait} away.`
     : ` There's a fair bit queued ahead of it — about ${wait} away.`;
+}
+
+// The running-order clock's seam rule: how the start of INCOMING relates to
+// the end of the playable span before it (`outgoingEndSec`, seconds from now).
+// A track's start is the moment its fade in begins, which is what the watcher
+// later stamps as its startedAt (now-playing.json comes from `music_meta`, the
+// pre-cross capture, so it flips as `cross` starts pulling the track in).
+//
+// What the mixer does at each seam:
+//   * an ordinary seam, a show-change cut (#1574) and a pair blend overlap by
+//     the OUTGOING track's own cross stamp, which governs its exit (radio.liq
+//     CROSS STAMPS), else the station crossfade. A show cut is a plain fade on
+//     that same stamp; the cut itself is already in the outgoing's cue out;
+//   * a bed or a pause-and-talk silence REPLACES the seam: it is fed over the
+//     outgoing's exit and the incoming fades in over its tail, and its stored
+//     delay (bedDelaySec, pauseDelaySec) is already net of both overlaps, so
+//     the incoming starts at the outgoing's end plus that delay. A bed's delay
+//     nets the outgoing's own stamp (maybePushBed's entryCrossSec). A pause's
+//     nets the STATION crossfade, which sizes the silence as a safe upper
+//     bound (maybePushPauseTalk), while the mixer overlaps the silence by the
+//     outgoing's own stamp, so the shortfall between the two is added back;
+//   * a stem-blend clip carries the INCOMING track's own title and id
+//     (subsonic.getClipUri), so the incoming is stamped as started when the
+//     clip fades in: an ordinary overlap on the outgoing's stamp (the clip's
+//     lead). The clip's own length is the incoming's, and `stemClipExtraSec`
+//     adds it to that track's span.
+// Not counted, because the queue cannot see them: a jingle the mixer's rotate
+// or an operator press puts between two songs (a jingle seam is a `sequence`,
+// with no overlap), and a mixer whose crossfade differs from the saved one
+// until /restart-mixer (a pause armed before a crossfade change is judged on
+// the new figure too). And one the queue cannot see YET: an unsent outgoing
+// track carries no cross stamp until its own drain writes one, so the seam
+// behind it is judged on the station crossfade. Every stamp is capped at that
+// figure (music/mix.ts), so a row behind an unsent track reads early by what
+// its stamp turns out to fall short, never late.
+//   * a whole-track grid cross (grid-transition-policy.ts, kind cross or loop)
+//     shortens the outgoing's exit to start on a downbeat. The drain records
+//     the proposal as `gridCrossSec`, and the overlap is the shorter of it and
+//     the stamp, because the mixer takes the shorter (radio.liq cross_stamps).
+//     The mixer applies it only after its hash proof, and reports what it
+//     applied in now-playing.json as the track starts; the watcher drops a
+//     proposal the mixer did not take, so the forecast follows the seam.
+export function seamStartSec(
+  outgoingEndSec: number,
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'>,
+  stationCrossSec: number,
+): number {
+  const hidden = (Number(incoming.bedDelaySec) || 0) + (Number(incoming.pauseDelaySec) || 0);
+  const overlap = exitOverlapSec(outgoing, stationCrossSec);
+  if (incoming.pauseDelaySec != null) {
+    return outgoingEndSec + hidden + Math.max(0, stationOverlapSec(stationCrossSec) - overlap);
+  }
+  if (incoming.bedded) return outgoingEndSec + hidden;
+  return outgoingEndSec - overlap + hidden;
+}
+
+// How long OUTGOING's exit overlaps whatever follows it: its own stamp when it
+// carries one, else the station crossfade. Unknown outgoing (an untracked
+// auto.m3u play) carries no stamp, so the mixer uses its crossfade there too.
+export function exitOverlapSec(
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  stationCrossSec: number,
+): number {
+  const own = outgoing?.track?.crossSec;
+  const stamp = typeof own === 'number' && Number.isFinite(own) && own >= 0 ? own : stationOverlapSec(stationCrossSec);
+  const grid = outgoing?.gridCrossSec;
+  return typeof grid === 'number' && Number.isFinite(grid) && grid > 0 && grid < stamp ? grid : stamp;
+}
+
+// The grid cross a started track keeps: the drain's proposal only when the
+// mixer reported applying that same figure (now-playing.json gridCrossSec,
+// written to three decimals). A failed proof reports 0 and an older mixer
+// reports nothing; either way the exit falls back to the track's own stamp.
+export function keptGridCrossSec(proposedSec: number | undefined, reported: unknown): number | undefined {
+  if (proposedSec == null) return undefined;
+  return typeof reported === 'number' && Math.abs(reported - proposedSec) < 0.002 ? proposedSec : undefined;
+}
+
+function stationOverlapSec(stationCrossSec: number): number {
+  return Number.isFinite(stationCrossSec) && stationCrossSec > 0 ? stationCrossSec : 0;
+}
+
+// Seconds a stem-blend clip adds to the span of the track it leads into. The
+// clip fades in over the outgoing's exit overlap (its stamp, the clip's lead;
+// when the incoming is stamped as started) and the incoming's own file fades in
+// over the clip's last `lead`, so the file starts `clipSec - lead` after that
+// stamp. 0 without a measured clip length. The incoming's cue in skips what
+// the clip played, but only once its own drain stamps it: until then
+// `pendingStemCueInSec` is that part, still inside its playable span.
+export function stemClipExtraSec(
+  outgoing: Pick<QueueItem, 'track' | 'stemBlend'> | null | undefined,
+  incoming: Pick<QueueItem, 'stemSeam'>,
+  stationCrossSec: number,
+): number {
+  const clipSec = Number((outgoing?.stemBlend as { clipSec?: unknown } | null | undefined)?.clipSec);
+  if (!incoming.stemSeam || !Number.isFinite(clipSec) || clipSec <= 0) return 0;
+  return Math.max(0, clipSec - exitOverlapSec(outgoing, stationCrossSec));
+}
+
+// The head of a stem-seam track the clip already plays, while its own cue in
+// is unstamped. The pair's drain sets `stemCueInSec` when it arms the blend,
+// and the track's own drain folds it into `cueInSec` (with the silence trim's);
+// between the two, `playableSecOf` still counts the whole file, so a clock that
+// also adds the clip must take this off or the seam is counted twice.
+export function pendingStemCueInSec(
+  incoming: Pick<QueueItem, 'stemSeam' | 'stemCueInSec' | 'cueInSec'>,
+): number {
+  if (!incoming.stemSeam || incoming.cueInSec != null) return 0;
+  const cue = Number(incoming.stemCueInSec);
+  return Number.isFinite(cue) && cue > 0 ? cue : 0;
+}
+
+// When a track after a between-tracks jingle is first HEARD, as ms past its
+// start stamp (#2519). The mixer stamps the incoming track (now-playing.json,
+// and the watcher's `startedAt` a tick later) as the outgoing track's closing
+// seam is fed, but a jingle seam is a `sequence` with no overlap: the outgoing
+// track's buffered tail plays out alone, then the jingle, and only then the
+// track (skip-policy.ts records the order measured on Liquidsoap 2.4.6). So the
+// track is first heard at the jingle marker's own feed stamp, plus how long it
+// waited behind a jingle fed just before it (`queuedSec`; with several in a run
+// the last marker carries the whole wait), plus the outgoing track's tail (its
+// own `crossSec`, else the station crossfade), plus the jingle's length.
+//
+// Null, and so no shift, when the answer is unknown or implausible: an
+// over-music ID (no item on the music timeline), an unmeasured jingle (the
+// mixer's 0), a marker stamped more than HEARD_MARKER_SKEW_MS from the track's
+// own stamp (a marker from another seam: the file is never deleted, and a
+// controller restart re-stamps the track on air), or a delay outside
+// (0, HEARD_DELAY_MAX_MS].
+export const HEARD_MARKER_SKEW_MS = 5_000;
+export const HEARD_DELAY_MAX_MS = 180_000;
+
+export interface JingleSeamMarker {
+  /** The marker's feed stamp, epoch ms. */
+  startedAtMs: number;
+  /** The clip's measured length; 0 or absent is the mixer's "unmeasured". */
+  durationSec?: number | null;
+  /** How long it waited behind a jingle fed just before it. */
+  queuedSec?: number | null;
+  placement?: 'between' | 'over';
+}
+
+export function heardDelayMs(
+  stampMs: number,
+  marker: JingleSeamMarker | null | undefined,
+  outgoingCrossSec: number | null | undefined,
+): number | null {
+  if (!marker || marker.placement === 'over') return null;
+  if (!Number.isFinite(stampMs) || !Number.isFinite(marker.startedAtMs) || marker.startedAtMs <= 0) return null;
+  if (Math.abs(marker.startedAtMs - stampMs) > HEARD_MARKER_SKEW_MS) return null;
+  const dur = Number(marker.durationSec);
+  if (!Number.isFinite(dur) || dur <= 0) return null;
+  if (outgoingCrossSec == null) return null;
+  const cross = Number(outgoingCrossSec);
+  if (!Number.isFinite(cross) || cross < 0) return null;
+  const queued = Number(marker.queuedSec);
+  const wait = Number.isFinite(queued) && queued > 0 ? queued : 0;
+  const delay = Math.round(marker.startedAtMs + (wait + cross + dur) * 1000 - stampMs);
+  return delay > 0 && delay <= HEARD_DELAY_MAX_MS ? delay : null;
+}
+
+// Effective start time of an on-air track after excluding idle-pause time
+// (#2403). `startedAt` itself stays the original air timestamp (needed by
+// show-change detection, seam checks, and history), while elapsed clocks and
+// remaining-time forecasts read this shifted anchor so a 13-hour overnight
+// pause does not show up as 796:18 elapsed on a 27-minute track.
+//
+// It also folds in `heardDelayMs` (#2519), the time between the stamp and the
+// track first being heard after a between-tracks jingle. That anchor can sit in
+// the future while the jingle plays, so it comes two ways: capped at now (the
+// default) for anything published, since clients read a future startedAt as
+// clock skew, and `uncapped` for the remaining-time clock, which must count
+// the whole wait or every forecast behind it reads early.
+export function effectiveStartedAtMs(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
+  nowMs = Date.now(),
+  opts: { uncapped?: boolean } = {},
+): number | null {
+  if (!item?.startedAt) return null;
+  const startedMs = Date.parse(item.startedAt);
+  if (!Number.isFinite(startedMs)) return null;
+  const completedMs = typeof item.pausedMs === 'number' && Number.isFinite(item.pausedMs) && item.pausedMs > 0
+    ? item.pausedMs
+    : 0;
+  let activeMs = 0;
+  if (item.pausedAt) {
+    const pausedAtMs = Date.parse(item.pausedAt);
+    if (Number.isFinite(pausedAtMs) && pausedAtMs < nowMs) {
+      activeMs = nowMs - pausedAtMs;
+    }
+  }
+  const totalPausedMs = completedMs + activeMs;
+  const heardMs = heardDelayOf(item);
+  if (totalPausedMs <= 0 && heardMs <= 0) return startedMs;
+  // Never shift past `nowMs`: clients treat a future startedAt as clock skew.
+  const paused = totalPausedMs > 0 ? Math.min(nowMs, startedMs + totalPausedMs) : startedMs;
+  const anchor = paused + heardMs;
+  return opts.uncapped ? anchor : Math.min(nowMs, anchor);
+}
+
+// The stored heard delay, or 0 when absent or unusable.
+function heardDelayOf(item: Pick<QueueItem, 'heardDelayMs'>): number {
+  const d = item.heardDelayMs;
+  return typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : 0;
+}
+
+// When the on-air track was first heard, as an ISO clock anchor for GET /state
+// and the seam read: the uncapped anchor above, so it can sit a jingle's length
+// in the future. Absent unless a heard delay is stamped: a client then reads
+// `startedAt` as before.
+export function heardAtMs(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
+  nowMs = Date.now(),
+): number | null {
+  if (!item || heardDelayOf(item) <= 0) return null;
+  return effectiveStartedAtMs(item, nowMs, { uncapped: true });
+}
+
+// ISO projection of effectiveStartedAtMs for GET /state's `current.startedAt`.
+// Unpaused tracks with no heard delay return `item.startedAt` unchanged.
+export function effectiveStartedAtIso(
+  item: Pick<QueueItem, 'startedAt' | 'pausedMs' | 'pausedAt' | 'heardDelayMs'> | null | undefined,
+  nowMs = Date.now(),
+): string | undefined {
+  if (!item?.startedAt) return item?.startedAt;
+  if (!(item.pausedMs && item.pausedMs > 0) && !item.pausedAt && heardDelayOf(item) <= 0) return item.startedAt;
+  const ms = effectiveStartedAtMs(item, nowMs);
+  return ms == null ? item.startedAt : new Date(ms).toISOString();
 }

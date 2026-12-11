@@ -34,6 +34,25 @@ test('off the mirror, a comma-joined projection is unknown, never split', () => 
   assert.deepEqual(keysOf({ id: 'slim', genre: 'Folk, World, & Country' }), [], 'a label holding a comma is not three labels');
 });
 
+test('a row the library built from the mirror is not read again (#2513)', () => {
+  library.set('held', { id: 'held', title: 'Held', artist: 'B', genres: ['Dub'] });
+  const row = library.slimById('held');
+  assert.ok(library.isMirrorRow(row));
+  // The mirror moves after the row was read. A second read would see Soul; the
+  // row in hand still says Dub, and that is what the rule answers from.
+  library.set('held', { id: 'held', title: 'Held', artist: 'B', genres: ['Soul'] });
+  assert.deepEqual(keysOf(row), ['dub', 'family:reggae']);
+  // A copy is not vouched for, so it is looked up.
+  assert.equal(library.isMirrorRow({ ...row }), false);
+  assert.deepEqual(keysOf({ ...row }), ['soul']);
+});
+
+test('a Subsonic child with a mirror row is still read from the mirror', () => {
+  library.set('child', { id: 'child', title: 'Child', artist: 'C', genres: ['Dub'] });
+  // The child's own list says Soul; the mirror, read for it, says Dub.
+  assert.deepEqual(keysOf({ id: 'child', genres: [{ name: 'Soul' }] } as never), ['dub', 'family:reggae']);
+});
+
 test('no track, no keys', () => {
   assert.deepEqual(keysOf(null), []);
   assert.deepEqual(keysOf({ id: 'nothing' }), []);

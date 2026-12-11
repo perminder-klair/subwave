@@ -31,12 +31,22 @@ import {
 import { resolveShowIds } from '../schemas/show-server.js';
 import {
   DUCK_DEPTH_BOUNDS,
+  AUTO_RETURN_MINUTES_BOUNDS,
+  MIC_MAX_SECONDS_BOUNDS,
   HANDOVER_OFFSET_BOUNDS,
   HANDOVER_OFFSET_STEP_MINUTES,
   SETTINGS_BACKUP_CADENCES,
   clampBackupKeep,
+  clampSettingsIntOr,
   type BackupCadence,
   type ScheduledBackupSettings,
+  SETTINGS_TAGGER_AUTO_MODES,
+  TAGGER_AUTO_LIMIT_BOUNDS,
+  TAGGER_AUTO_STEP_KEYS,
+  TAGGER_AUTO_TIME_RE,
+  type TaggerAutoMode,
+  type TaggerAutoSettings,
+  type TaggerAutoSteps,
 } from '../schemas/settings.js';
 // The persona + prompt-library rules themselves, so this lenient path and
 // update()'s strict one cannot restate them differently.
@@ -53,6 +63,7 @@ import {
   scheduleSchema,
   scheduleOverrideSchema,
 } from '../schemas/schedule.js';
+import { steerSchema, type Steer } from '../schemas/steer.js';
 
 // ── normalizers (lenient — used by load(), clamp/default rather than throw) ──
 
@@ -90,6 +101,24 @@ export function normalizeBackups(backups: any): ScheduledBackupSettings {
   return { cadence, keep: clampBackupKeep(backups?.keep) };
 }
 
+// Scheduled tagging (#2282). Each field is repaired on its own, so one bad
+// value never disarms the others, and an unreadable mode reads as `off`: a run
+// the operator did not clearly ask for spends LLM calls and CPU. A bad time or
+// limit falls back to the default rather than switching a schedule off.
+export function normalizeTaggerAuto(auto: any): TaggerAutoSettings {
+  const d = DEFAULTS.tagger.auto;
+  const mode: TaggerAutoMode = (SETTINGS_TAGGER_AUTO_MODES as readonly unknown[]).includes(auto?.mode)
+    ? auto.mode
+    : d.mode;
+  const time = typeof auto?.time === 'string' && TAGGER_AUTO_TIME_RE.test(auto.time) ? auto.time : d.time;
+  const limit = clampSettingsIntOr(auto?.limit, TAGGER_AUTO_LIMIT_BOUNDS, d.limit);
+  const steps = {} as TaggerAutoSteps;
+  for (const k of TAGGER_AUTO_STEP_KEYS) {
+    steps[k] = typeof auto?.steps?.[k] === 'boolean' ? auto.steps[k] : d.steps[k];
+  }
+  return { mode, time, limit, steps };
+}
+
 // A stored `smooth_add` duck depth, repaired rather than refused — load()'s
 // input is a file an operator (or a backup from another version) may have
 // hand-edited, and the value leaves the controller as a handoff file the mixer
@@ -122,6 +151,30 @@ export function normalizeHandoverOffsetMinutes(raw: unknown, fallback: number): 
     && raw >= HANDOVER_OFFSET_BOUNDS.min
     && raw <= HANDOVER_OFFSET_BOUNDS.max
     && raw % HANDOVER_OFFSET_STEP_MINUTES === 0
+    ? raw
+    : fallback;
+}
+
+// The stored auto-return minutes (S19), repaired rather than refused, as the
+// handover offset is: load()'s input may be hand-edited. A value outside the
+// bounds (0 included) falls back to the default rather than clamping, because
+// 0 would read as "off", and an operator may never turn the return off.
+export function normalizeAutoReturnMinutes(raw: unknown, fallback: number): number {
+  return typeof raw === 'number'
+    && Number.isInteger(raw)
+    && raw >= AUTO_RETURN_MINUTES_BOUNDS.min
+    && raw <= AUTO_RETURN_MINUTES_BOUNDS.max
+    ? raw
+    : fallback;
+}
+
+// The stored live mic limit (S20), repaired like the auto-return minutes: a
+// value outside the bounds falls back to the default.
+export function normalizeMicMaxSeconds(raw: unknown, fallback: number): number {
+  return typeof raw === 'number'
+    && Number.isInteger(raw)
+    && raw >= MIC_MAX_SECONDS_BOUNDS.min
+    && raw <= MIC_MAX_SECONDS_BOUNDS.max
     ? raw
     : fallback;
 }
@@ -293,6 +346,12 @@ export function normalizeSchedule(raw: unknown, showIds: string[]) {
 // second check here.
 export function normalizeScheduleOverride(raw: unknown, showIds: string[]): ScheduleOverride | null {
   const r = scheduleOverrideSchema({ showIds, now: Date.now() }).safeParse(raw);
+  return r.success ? r.data : null;
+}
+
+// The steer's load-path twin: malformed or already over loads as null.
+export function normalizeSteer(raw: unknown): Steer | null {
+  const r = steerSchema({ now: Date.now() }).safeParse(raw);
   return r.success ? r.data : null;
 }
 

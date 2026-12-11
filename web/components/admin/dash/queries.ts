@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { SessionTurn } from '../../../lib/types';
 import { AdminResponseError, adminJson, type AdminFetch } from '../../../lib/admin-query';
-import type { ScheduleOverride } from '../../../lib/schemas.generated';
+import type { ScheduleOverride, SeamRead, StationMode, StationModeView, Steer } from '../../../lib/schemas.generated';
 import {
   UNKNOWN_TRUSTED_PROXIES,
   type ActResponse,
@@ -14,6 +14,7 @@ import {
 } from './types';
 import { scheduleKeys, type ScheduleLiveData } from '../schedule/queries';
 import { toConnectionsState } from './connections';
+import type { QueueEditAnswer } from './queue-edit';
 
 export const dashKeys = {
   all: ['dash'] as const,
@@ -26,6 +27,14 @@ export const dashKeys = {
   // Nested under takeover() on purpose: a pin write invalidates that prefix,
   // and the preview it invalidates alongside is stale the moment one lands.
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
+  steer: () => ['dash', 'steer'] as const,
+  // The admin seam read (GET /dj/seam). A queue edit or a transition ask
+  // invalidates it: either can change what is armed.
+  seam: () => ['dash', 'seam'] as const,
+  // Keyed by the mode the public /state reports, so the change record is read
+  // again whenever the mode moves, whoever moved it. Polled only outside Auto,
+  // for the auto-return clock (DashPanel).
+  mode: (mode: StationMode) => ['dash', 'mode', mode] as const,
   navidrome: () => ['dash', 'banner', 'navidrome'] as const,
   musicStarved: () => ['dash', 'banner', 'music-starved'] as const,
   // Keyed by the track the request names (?id=): the format of one file never
@@ -54,6 +63,17 @@ export async function fetchDashStatus(fetcher: AdminFetch, signal: AbortSignal):
   return { ...nowPlaying, queue: state ?? {}, sessionMessages: session?.messages ?? [] };
 }
 
+/** The seam read, or null on a station from before it (404), which then
+ *  shows no seam card. */
+export async function fetchSeam(fetcher: AdminFetch, signal: AbortSignal): Promise<SeamRead | null> {
+  try {
+    return await adminJson<SeamRead>(fetcher, '/dj/seam', undefined, signal);
+  } catch (error) {
+    if (error instanceof AdminResponseError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 /**
  * Drop a queued row from the cached status ahead of its DELETE; the poll
  * confirms. An in-flight status read is cancelled first so it cannot land over
@@ -73,6 +93,38 @@ export async function removeQueuedRow(client: QueryClient, id: string): Promise<
         },
       }
     : current);
+}
+
+/** Drop one row, named by its qid, ahead of a checked remove. */
+export async function removeQueuedQid(client: QueryClient, qid: string): Promise<void> {
+  await client.cancelQueries({ queryKey: dashKeys.status(), exact: true }, { silent: true });
+  client.setQueryData<DashStatus>(dashKeys.status(), current => current
+    ? {
+        ...current,
+        queue: {
+          ...(current.queue || {}),
+          upcoming: (current.queue?.upcoming || []).filter(item => item.qid !== qid),
+        },
+      }
+    : current);
+}
+
+/** One queue edit (S2): move, clear or a checked remove. A refusal is an
+ *  answer, not a throw, because it carries the order now (queue-edit.ts). */
+export async function sendQueueEdit(
+  fetcher: AdminFetch,
+  path: string,
+  init: { method: 'POST' | 'DELETE'; body?: unknown },
+): Promise<{ status: number; answer: QueueEditAnswer }> {
+  const response = await fetcher(path, {
+    method: init.method,
+    ...(init.body === undefined ? {} : {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(init.body),
+    }),
+  });
+  const answer = await response.json().catch(() => ({})) as QueueEditAnswer;
+  return { status: response.status, answer: { ...answer, ok: response.ok } };
 }
 
 export async function fetchConnections(fetcher: AdminFetch, signal: AbortSignal): Promise<ConnectionsState> {
@@ -187,10 +239,45 @@ export async function fetchTakeover(fetcher: AdminFetch, signal: AbortSignal): P
   };
 }
 
+export interface SteerTrack {
+  id: string;
+  title: string;
+  artist: string;
+}
+
+export interface SteerData {
+  steer: Steer | null;
+  /** The steer's opening tracks still to air. Operator-only: the public queue does not mark them. */
+  queued: (SteerTrack & { sent: boolean })[];
+  /** The token budget tier, so the card can say what a steer is worth now. */
+  budgetMode: 'normal' | 'soft' | 'hard';
+}
+
+/** The station mode with its change record (when, why, from which surface),
+ *  which only the admin read carries; the public /state has the mode alone. */
+export async function fetchStationMode(fetcher: AdminFetch, signal: AbortSignal): Promise<StationModeView> {
+  return adminJson<StationModeView>(fetcher, '/dj/mode', undefined, signal);
+}
+
+export async function fetchSteer(fetcher: AdminFetch, signal: AbortSignal): Promise<SteerData> {
+  const body = await adminJson<Partial<SteerData>>(fetcher, '/steer', undefined, signal);
+  return { steer: body.steer ?? null, budgetMode: body.budgetMode ?? 'normal', queued: body.queued ?? [] };
+}
+
+export function writeSteer(client: QueryClient, steer: Steer | null, queued: SteerTrack[] = []): void {
+  client.setQueryData<SteerData>(dashKeys.steer(), current => ({
+    steer,
+    budgetMode: current?.budgetMode ?? 'normal',
+    queued: steer ? queued.map(t => ({ ...t, sent: false })) : [],
+  }));
+}
+
 export interface NavidromeStatus {
   ok: boolean;
   reason?: string;
   url?: string;
+  /** Which backend the station plays from (#692); absent from older controllers. */
+  mode?: 'navidrome' | 'router';
 }
 
 export function fetchNavidromeStatus(fetcher: AdminFetch, signal: AbortSignal): Promise<NavidromeStatus> {

@@ -8,6 +8,16 @@
 # NOT take the station off the air. The broadcast pair is launched as a unit
 # (mirroring docker/broadcast-entrypoint.sh): if either dies both are bounced.
 #
+# Every pair launch re-runs link_liquidsoap_log (prepare_broadcast_state), not
+# just the boot. The pair relaunches inside a running container (a station
+# switch, Restart mixer), and anything that moved <state>/logs in between left
+# /var/log/liquidsoap dangling: radio.liq opens its log first, so the mixer
+# crash-looped until the container restarted (#2349, a multi-station
+# conversion). docker/broadcast-entrypoint.sh has no twin of this on purpose:
+# compose bind-mounts <state>/logs over /var/log/liquidsoap, the mixer restart
+# restarts the whole container, and dockerd recreates a missing bind source on
+# every start, so there is no link to dangle.
+#
 # Bash (not /bin/sh) for `wait -n`.
 set -u
 
@@ -17,7 +27,8 @@ RENDERED=/etc/icecast2/icecast.xml
 RADIO_LIQ=/etc/liquidsoap/radio.liq
 
 # Multi-station pointer (kept in lockstep with docker/broadcast-entrypoint.sh).
-# Called at the top of run_broadcast so every mixer relaunch re-resolves.
+# Called by prepare_broadcast_state, at the top of run_broadcast, so every
+# mixer relaunch re-resolves.
 #
 # Both paths are env-overridable so scripts/aio-log-link.test.ts can drive
 # link_liquidsoap_log() against a scratch dir; neither var is set in the image.
@@ -40,6 +51,15 @@ resolve_state_dir() {
 }
 
 log() { echo "[subwave-aio] $*" >&2; }
+
+# The music router's uid (#692), shared with the controller, which hands it
+# state/router/config.json and data/ (setup/music-source.ts). Unlike the
+# compose service, the router here shares the whole container filesystem, so
+# its default must not be 1000: that is the usual owner of the host folder
+# mounted at /var/sub-wave, and an owner of a sticky directory may delete or
+# rename anything in it. A uid no host account uses keeps plugin code to
+# state/router/data. Set ROUTER_UID/ROUTER_GID to override.
+export ROUTER_UID="${ROUTER_UID:-4534}" ROUTER_GID="${ROUTER_GID:-4534}"
 
 # ---------------------------------------------------------------------------
 # Shared state bootstrap — same functions, list and messages as
@@ -982,8 +1002,10 @@ render_icecast() {
 # loop can restart it. Do NOT `exec` — that would replace the loop.
 # ---------------------------------------------------------------------------
 
-# icecast2 + liquidsoap as a unit; returns when either dies.
-run_broadcast() {
+# The state half of every pair launch, split out so
+# scripts/aio-log-link.test.ts can drive the relaunch path without starting
+# icecast or liquidsoap.
+prepare_broadcast_state() {
 	# Re-resolve the active station on every pair launch — this is how a
 	# station switch takes effect in the AIO without a container bounce.
 	resolve_state_dir
@@ -993,6 +1015,16 @@ run_broadcast() {
 	# root is passed as the root so a station dir gets 777, not the root's
 	# 1777, exactly as the entrypoint does.
 	bootstrap_state_dirs "$STATE_ROOT" "$STATE_DIR"
+
+	# Re-make <root>/logs and re-point /var/log/liquidsoap at it before
+	# liquidsoap opens radio.log (see the header, #2349). Idempotent: on a
+	# healthy install it re-creates the same link and the probe passes.
+	link_liquidsoap_log
+}
+
+# icecast2 + liquidsoap as a unit; returns when either dies.
+run_broadcast() {
+	prepare_broadcast_state
 
 	render_icecast
 	log "starting icecast2"
@@ -1036,8 +1068,29 @@ run_controller() {
 	       SOUNDS_DIR=/sounds \
 	       LIQUIDSOAP_HOST=127.0.0.1 \
 	       ICECAST_STATUS_URL=http://127.0.0.1:7702/status-json.xsl \
-	       ICECAST_ADMIN_URL=http://127.0.0.1:7702/admin/listclients
+	       ICECAST_ADMIN_URL=http://127.0.0.1:7702/admin/listclients \
+	       MUSIC_ROUTER_URL="${MUSIC_ROUTER_URL:-http://127.0.0.1:4534}"
 	node_modules/.bin/tsx src/server.ts
+}
+
+# Music router (#692) — music sources beyond Navidrome. Idle until Admin → Music source
+# selects it. Loopback only: the controller, Liquidsoap and the
+# local analyzer are all in this container. Unlike the compose service it
+# shares the container's whole filesystem, so plugin code (third-party) must
+# not run as root beside secrets.env: it runs as ROUTER_UID:ROUTER_GID with no
+# groups, no capabilities and no way to regain them — the compose service's
+# `user:` + cap_drop + no-new-privileges. The controller (root) hands that uid
+# config.json and data/ (setup/music-source.ts handRouterState).
+run_router() {
+	cd /router || return 1
+	export NODE_ENV=production \
+	       PORT=4534 \
+	       ROUTER_HOST=127.0.0.1 \
+	       ROUTER_DIR=/var/sub-wave/router \
+	       HOME=/tmp
+	setpriv --reuid="$ROUTER_UID" --regid="$ROUTER_GID" --clear-groups \
+	        --inh-caps=-all --bounding-set=-all --no-new-privs \
+	        node_modules/.bin/tsx src/server.ts
 }
 
 # Web — Next.js listener UI (standalone build).
@@ -1095,6 +1148,7 @@ init_secrets
 trap 'trap "" TERM INT; log "shutting down"; kill -TERM 0 2>/dev/null; wait; sleep 2; exit 0' TERM INT
 
 supervise broadcast  run_broadcast  &
+supervise router     run_router     &
 supervise controller run_controller &
 supervise web        run_web        &
 supervise caddy      run_caddy      &

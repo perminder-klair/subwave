@@ -11,9 +11,10 @@ import {
   type ComposeFile,
 } from '../compose.ts';
 import { composeUp, dockerSocketPermissionDenied } from '../docker.ts';
+import { reportTunnelRepair } from './tunnel.ts';
 import { waitForHealth, checkNeedsSetup } from '../api.ts';
 import { loadConfig, saveConfig } from '../config.ts';
-import { parseEnvFile, getRootEnv } from '../util.ts';
+import { getRootEnv, readEnvValue } from '../util.ts';
 import { ok, warn, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { maybeStartWebDev } from '../web-dev.ts';
 
@@ -81,6 +82,9 @@ export async function runStartCommand(opts: StartOpts = {}): Promise<void> {
 
   if (healthy) ok('stack ready');
   else warn('stack started but /health is not yet returning on-air');
+
+  // A named tunnel `subwave stop` paused, into the new Caddy's namespace.
+  if (target.env === 'prod') reportTunnelRepair({ resume: true });
 
   // In dev the web UI is a host-side `npm run dev`, not a compose service —
   // start it here so the operator doesn't need a second command.
@@ -155,7 +159,9 @@ function warnIfVersionMismatch(file: ComposeFile | null): void {
   if (!file) return;
   let expected = process.env.SUBWAVE_VERSION?.trim();
   if (!expected) {
-    try { expected = parseEnvFile(getRootEnv()).SUBWAVE_VERSION?.trim(); } catch { /* no .env yet */ }
+    // The comment and quotes go, as compose drops them, or a commented pin
+    // reads as a mismatch on every start.
+    try { expected = readEnvValue(getRootEnv(), 'SUBWAVE_VERSION'); } catch { /* no .env yet */ }
   }
   expected = expected || 'latest';
 

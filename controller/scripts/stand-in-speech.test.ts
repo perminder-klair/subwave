@@ -109,10 +109,15 @@ test('an empty line is the callers\' own "no line" case, not a stand-in', () => 
 
 // ── the speech paths ─────────────────────────────────────────────────────────
 
-type Seams = { _speak: (text: string) => Promise<string>; _airVoice: () => Promise<boolean> };
+type Seams = {
+  _speak: (text: string) => Promise<string>;
+  _airVoice: () => Promise<boolean>;
+  _airExchange: (file: string, clips: { wavPath: string; text: string }[]) => Promise<{ voiceId: string; clipMs: number; aired: Promise<null> }[]>;
+};
 const seams = queue as unknown as Seams;
 const realSpeak = seams._speak;
 const realAirVoice = seams._airVoice;
+const realAirExchange = seams._airExchange;
 const realForcedRun = forcedDirectorAgent.run;
 const template = settings.get().personas[0];
 const HOST = { ...template, id: 'p_host', name: 'Manolo X', language: '' };
@@ -134,6 +139,8 @@ beforeEach(async () => {
   queue._pendingVoice = null;
   seams._speak = async (text: string) => { spoken.push(text); return wav; };
   seams._airVoice = async () => true;
+  seams._airExchange = async (_file, clips) =>
+    clips.map((_clip, index) => ({ voiceId: `line-${index}`, clipMs: 100, aired: Promise.resolve(null) }));
   forcedDirectorAgent.run = realForcedRun;
   await settings.update({
     personas: [HOST, GUEST], activePersonaId: HOST.id,
@@ -142,6 +149,7 @@ beforeEach(async () => {
     tts: { enabled: true },
     skills: { enabled: { 'forced-words': true } },
     sfx: { enabled: false },
+    djBehaviour: { holdDuckBetweenSpeakers: true },
   } as never);
   session.start({
     at: new Date().toISOString(),
@@ -154,6 +162,7 @@ beforeEach(async () => {
 after(async () => {
   seams._speak = realSpeak;
   seams._airVoice = realAirVoice;
+  seams._airExchange = realAirExchange;
   forcedDirectorAgent.run = realForcedRun;
   queue.senderBusy = false;
   await new Promise(resolve => setTimeout(resolve, 1_100));
@@ -343,15 +352,23 @@ for (const [shape, line] of Object.entries(DISGUISED)) {
     let reported = 0;
     await queue.push({
       track: { id: 'told', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'told')!.introScript, null);
     assert.equal(reported, 1, 'a caller recording its own copy must hear of it');
   });
 }
 
+// Niki is in the studio for these: a line naming a persona who is OFF the air
+// is the off-air-presenter rule's to drop (host-name-guard.test.ts), and what
+// is pinned here is only that the stand-in gate keeps a labelled line.
+const nikiInStudio = () => settings.update({
+  shows: [{ id: SHOW, name: 'Stand-in', topic: 'tests', personaId: HOST.id, energies: ['medium'], guestPersonaIds: [GUEST.id] }],
+} as never);
+
 for (const [shape, line] of Object.entries(REAL_SPEECH)) {
   test(`${shape} airs`, async () => {
+    await nikiInStudio();
     const out = await queue.announce(line, 'programme-feature', { persona: HOST as never });
     assert.equal(out.accepted, true);
     assert.equal(spoken.length, 1);
@@ -360,12 +377,13 @@ for (const [shape, line] of Object.entries(REAL_SPEECH)) {
   });
 
   test(`${shape} stays in an exchange and on a pushed track`, async () => {
+    await nikiInStudio();
     await queue.announceExchange([{ persona: GUEST as never, text: line }], 'banter', { castNames: [GUEST.name] });
     assert.equal(spoken.length, 1);
     let reported = 0;
     await queue.push({
       track: { id: 'kept', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'kept')!.introScript, normalizeForDisplay(line));
     assert.equal(reported, 0);

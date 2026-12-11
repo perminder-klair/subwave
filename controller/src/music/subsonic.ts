@@ -13,7 +13,9 @@ import { trackEraYear } from './show-filter.js';
 import { albumEraSuspect } from './era-suspect.js';
 import { CUE_EARLY_MAX_SEC, CUE_LATE_MAX_SEC } from './cue-landing.js';
 import { libraryMountProven } from './library-mount.js';
+import { STALE_SOCKET_RETRY_MS } from '../util/fetch-timeout.js';
 import { fileTitle, MAX_REPORTED_TITLE_BYTES, normalizeTitle, titleVerdict } from './tag-title.js';
+import { firstAlbumArtistId } from './artist-credit.js';
 
 function buildAuth() {
   const salt = crypto.randomBytes(8).toString('hex');
@@ -90,8 +92,12 @@ function extractCount(sub, songs) {
 // the same mechanism at the one chokepoint every call goes through, so a walk of
 // thousands of albums no longer dies on the first idle socket. A FAST failure is
 // characteristic of the stale-socket case, but cannot prove a request did not
-// reach Navidrome. Only explicitly safe operations may spend the retry.
-const STALE_SOCKET_RETRY_MS = 2_000;
+// reach Navidrome. Only explicitly safe operations may spend the retry. The
+// window (STALE_SOCKET_RETRY_MS) is all it shares with fetchWithTimeout's
+// retryStaleSocket; the rule differs. This one retries any fast transport
+// failure (ECONNREFUSED included) once, after STALE_SOCKET_BACKOFF_MS; that one
+// resends only UND_ERR_SOCKET/ECONNRESET/EPIPE, straight away, in up to
+// STALE_SOCKET_ATTEMPTS attempts.
 const STALE_SOCKET_BACKOFF_MS = 250;
 
 type CallOptions = {
@@ -525,6 +531,13 @@ export async function supportsSonicSimilarity(): Promise<boolean> {
   return ok;
 }
 
+// Both caches above describe ONE server. A music-source switch (#692) points
+// this client at a different library, so they are dropped with it.
+export function clearServerCaches(): void {
+  genresCache = null;
+  sonicExtCache = null;
+}
+
 export async function getSonicSimilarTracks(id, { count = 20 } = {}) {
   const r = await call('getSonicSimilarTracks', { id, count }, RETRY_FAST_TRANSPORT);
   return rejectArchive(sonicSimilarSongs(r));
@@ -586,9 +599,50 @@ export async function getScanStatus(): Promise<boolean | null> {
   }
 }
 
-export async function getRecentlyAddedAlbums({ size = 20, signal }: { size?: number; signal?: AbortSignal } = {}) {
-  const r = await call('getAlbumList2', { type: 'newest', size }, { ...RETRY_FAST_TRANSPORT, signal });
+// The same call, read for its song count as well (Navidrome answers `count`,
+// the tracks in its library). One cheap request where counting otherwise means
+// walking every album. Each field is null when unknown.
+export async function getScanSummary(): Promise<{ scanning: boolean | null; count: number | null }> {
+  try {
+    const r = await call('getScanStatus', {}, RETRY_FAST_TRANSPORT);
+    const s = r.scanStatus;
+    const count = Number(s?.count);
+    return {
+      scanning: typeof s?.scanning === 'boolean' ? s.scanning : null,
+      count: s?.count != null && Number.isSafeInteger(count) && count >= 0 ? count : null,
+    };
+  } catch {
+    return { scanning: null, count: null };
+  }
+}
+
+export async function getRecentlyAddedAlbums({ size = 20, offset = 0, signal }: { size?: number; offset?: number; signal?: AbortSignal } = {}) {
+  const r = await call('getAlbumList2', { type: 'newest', size, ...(offset > 0 ? { offset } : {}) }, { ...RETRY_FAST_TRANSPORT, signal });
   return r.albumList2?.album || [];
+}
+
+/** getScanStatus with Navidrome's `lastScan`, the time its last scan ended. */
+export interface ScanState {
+  scanning: boolean;
+  /** null when the server does not report one (Gonic, plain Subsonic). */
+  lastScan: string | null;
+}
+
+// The same call as getScanStatus, keeping `lastScan` too: two reads with the
+// same `lastScan` prove no scan ended between them, which `scanning` alone
+// cannot (a watcher scan of a small folder is true for under 100 ms). For
+// heart-follow-policy.ts scanSettled. Navidrome (0.49 to 0.64 at least) moves
+// it on every scan, a no-op one included, and answers Go's zero time
+// ("0001-01-01T00:00:00Z") before its first. null = unknown, as getScanStatus.
+export async function getScanState(): Promise<ScanState | null> {
+  try {
+    const r = await call('getScanStatus', {}, RETRY_FAST_TRANSPORT);
+    const s = r.scanStatus;
+    if (typeof s?.scanning !== 'boolean') return null;
+    return { scanning: s.scanning, lastScan: typeof s.lastScan === 'string' && s.lastScan ? s.lastScan : null };
+  } catch {
+    return null;
+  }
 }
 
 // Albums by play count. `offset` rotates the window — the top-N list barely
@@ -648,9 +702,22 @@ export async function getRecentSongsByArtist(
   return songs.slice(0, count);
 }
 
-export async function getAlbum(id, { signal }: { signal?: AbortSignal } = {}) {
+// `includeBlocked` is for the admin album page only (/library/albums/:id),
+// which lists a never-play track badged, as /dj/search does. Every airing path
+// takes the default.
+export async function getAlbum(id, { signal, includeBlocked = false }: { signal?: AbortSignal; includeBlocked?: boolean } = {}) {
   const r = await call('getAlbum', { id }, { ...RETRY_FAST_TRANSPORT, signal });
-  return rejectArchive(r.album?.song || []);
+  const songs: any[] = (r.album?.song || []).filter((s) => !isStationArchive(s));
+  return includeBlocked ? songs : blocklist.rejectBlocked(songs);
+}
+
+// The album exactly as Navidrome answers it, with no archive or blocklist
+// filter, or null when the answer carries none. For heart-follow-policy.ts,
+// which asks whether an id is still listed: a blocked song is still on the
+// server. One attempt with the fast-transport retry, like getSong.
+export async function getAlbumListing(id: string): Promise<unknown> {
+  const r = await call('getAlbum', { id }, RETRY_FAST_TRANSPORT);
+  return r.album ?? null;
 }
 
 // Single song lookup. The Child carries albumId, which is how manual album
@@ -780,7 +847,16 @@ export async function getStructuredLyrics(
 // whether an album is a reissue anthology needs the album record AND its full
 // track list together, which exists only in this loop. era-suspect.ts still
 // owns the judgement; this only feeds it.
-export async function* iterateAllSongs({ requireComplete = false } = {}) {
+// `includeBlocked` is for the music-server COUNT only (library-coverage.ts):
+// what the server holds, never-play list included, so it compares with the
+// library mirror, which keeps blocked rows. The default rejects blocked songs
+// only in a process that has loaded the blocklist (the main one). The tag and
+// analyse walks run in child processes (broadcast/tagger.ts) that never load
+// it, so they DO see blocked songs: that is why blocked rows stay in the
+// mirror and pruneMissingTracks() keeps them (scripts/walk-keeps-blocked-rows
+// .test.ts). Loading the blocklist in a walk child would prune every blocked
+// row on the next run.
+export async function* iterateAllSongs({ requireComplete = false, includeBlocked = false } = {}) {
   let offset = 0;
   const BATCH = 500;
   while (true) {
@@ -795,7 +871,9 @@ export async function* iterateAllSongs({ requireComplete = false } = {}) {
         const isCompilation = typeof r.album?.isCompilation === 'boolean' ? r.album.isCompilation : null;
         const ord = r.album?.originalReleaseDate?.year;
         const originalYear = Number.isFinite(ord) && ord > 0 ? ord : null;
-        const songs = rejectArchive(r.album?.song || []);
+        const songs = includeBlocked
+          ? (r.album?.song || []).filter((s: any) => !isStationArchive(s))
+          : rejectArchive(r.album?.song || []);
         const suspicion = albumEraSuspect({
           isCompilation,
           albumArtist: r.album?.artist ?? album.artist ?? null,
@@ -806,16 +884,32 @@ export async function* iterateAllSongs({ requireComplete = false } = {}) {
           // station-archive entry inflating the album into a false anthology.
           trackArtists: songs.map((s) => s.artist),
         });
+        // What decides whether the album is filed under a label (album-kind
+        // labelOwner, applied by the walk with the library's artist index):
+        // one object, shared by every song of the album.
+        const albumOwner = suspicion.suspect
+          ? {
+              albumArtist: r.album?.artist ?? album.artist ?? null,
+              path: songs.find((s) => s.path)?.path ?? null,
+              trackArtists: songs.map((s) => s.artist),
+            }
+          : null;
         for (const s of songs) {
           yield {
             ...s,
             // A Child's albumId is optional in the spec; the album being
             // iterated is the authoritative fallback.
             albumId: s.albumId ?? r.album?.id ?? album.id ?? null,
+            // The album artist the era judgement keyed on, stored per track
+            // so the era review can key overrides without Navidrome.
+            albumArtist: r.album?.artist ?? album.artist ?? null,
+            // Its id, by the rule a prepared artist episode reads (#2333).
+            albumArtistId: firstAlbumArtistId(s, r.album ?? album),
             albumIsCompilation: isCompilation,
             albumOriginalYear: originalYear,
             albumEraUntrusted: suspicion.suspect,
             albumEraReason: suspicion.reason,
+            albumOwner,
           };
         }
       } catch (err) {
@@ -914,16 +1008,37 @@ export function getCoverArtUrl(id, size = 512) {
   return buildUrl('getCoverArt', { id, size });
 }
 
+export type GridTransition = {
+  source: { sha256: string; bytes: number };
+  seconds: number;
+} & (
+  | { kind: 'cross' }
+  | { kind: 'loop'; barSec: number }
+  | { kind: 'washout'; delaySec: number }
+  | { kind: 'exit'; baselineSec: number }
+  | { kind: 'chop'; periodSec: number; beatBeforeEndSec: number }
+);
+
 // Streamable URL for Liquidsoap. The `subhttp:` scheme routes the fetch
 // through curl instead of Liquidsoap's http.get.stream, which returns spurious
 // 522s against a Cloudflare-fronted Navidrome. format=raw streams the original
 // bytes, avoiding a lossy transcode before Liquidsoap's own re-encode.
-export function getStreamUrl(songId, resolveProbeId: string | null = null) {
+export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
-  // The fragment reaches proto_subhttp but curl never sends it on; it
-  // identifies this exact handoff, so a stale song-id outcome can't be read.
-  const probe = resolveProbeId ? `#subwave_probe=${encodeURIComponent(resolveProbeId)}` : '';
-  return `subhttp:${url}${probe}`;
+  // The fragment stays in the mixer. The probe identifies this handoff, and
+  // grid timing is conditional on the downloaded recording's digest.
+  const fragments: string[] = [];
+  if (resolveProbeId) fragments.push(`subwave_probe=${encodeURIComponent(resolveProbeId)}`);
+  if (resolveProbeId && gridTransition) {
+    const { kind, seconds, source } = gridTransition;
+    const fields = [source.sha256, String(source.bytes), seconds.toFixed(3)];
+    if (kind === 'loop') fields.push(kind, gridTransition.barSec.toFixed(3));
+    if (kind === 'washout') fields.push(kind, gridTransition.delaySec.toFixed(6));
+    if (kind === 'exit') fields.push(kind, String(gridTransition.baselineSec));
+    if (kind === 'chop') fields.push(kind, gridTransition.periodSec.toFixed(6), gridTransition.beatBeforeEndSec.toFixed(3));
+    fragments.push(`subwave_grid=${fields.join(':')}`);
+  }
+  return `subhttp:${url}${fragments.length ? `#${fragments.join('&')}` : ''}`;
 }
 
 // Plain HTTP stream URL (no `subhttp:` prefix), auth baked into the query
@@ -1109,7 +1224,7 @@ export function getPlayableUri(song, resolveProbeId: string | null = null) {
 export function escAnnotate(s) {
   return String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
-export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null } = {}) {
+export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null; gridTransition?: GridTransition } = {}) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
@@ -1129,6 +1244,8 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   // configured crossfade) or a washout's 12s canvas outlives its transition.
   const crossSec = song.crossSec ?? settings.get()?.crossfadeDuration ?? null;
   if (crossSec != null) fields.push(`liq_cross_duration="${escAnnotate(crossSec)}"`);
+  const gridTransition = opts.localPath === null && opts.resolveProbeId ? opts.gridTransition : undefined;
+  if (gridTransition) fields.push(`subwave_grid_probe="${escAnnotate(opts.resolveProbeId)}"`);
   // The outgoing side of a stem-blend clip seam: how far its cue-out sits past
   // the clip's start (broadcast/stem-seam.ts). radio.liq buffers past it and
   // aligns the clip on it; an older mixer ignores the key.
@@ -1186,7 +1303,7 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   // the choice is made here from the cached proof (the coast).
   const target = opts.localPath === undefined
     ? getPlayableUri(song, opts.resolveProbeId ?? null)
-    : opts.localPath || getStreamUrl(song.id, opts.resolveProbeId ?? null);
+    : opts.localPath || getStreamUrl(song.id, opts.resolveProbeId ?? null, gridTransition);
   return `annotate:${fields.join(',')}:${target}`;
 }
 

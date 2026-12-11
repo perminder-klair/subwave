@@ -18,9 +18,9 @@
 
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { removeTempDir } from './test-utils/temp-dir.js';
 
 // Golden pairs from Navidrome PR #5824's own tests (pinned in
@@ -89,12 +89,21 @@ writeFileSync(join(oldStemsDir, 'head-drums.flac'), Buffer.alloc(16));
 
 db.upsertTrackMeta(OLD_NANO, { title: 'Nano', artist: 'C', album: 'D', duration: 100 });
 db.upsertTrackTags(OLD_NANO, { moods: ['stale'], energy: 'low', source: 'llm' });
+// An album's one-year decision (Library → Era) wrote over a looked-up year; its
+// record of that year (era_forced_from) must travel with the year it describes.
+db.setOriginalYear(OLD_NANO, 1960);
+db.setDecisionOriginalYear(OLD_NANO, 1975, '\u0000d');
 
 db.upsertTrackMeta(KEEP, { title: 'Keeper', artist: 'E', album: 'F', duration: 90 });
 db.upsertTrackTags(KEEP, { moods: ['sunny'], energy: 'high', source: 'llm' });
 
 db.upsertTrackMeta(GONE, { title: 'Deleted', artist: 'G', album: 'H', duration: 80 });
 db.upsertTrackTags(GONE, { moods: ['gone'], energy: 'low', source: 'llm' });
+
+const putBeatGrid = sql.prepare('INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)');
+putBeatGrid.run(OLD_HEX, 'old-hex', '{}');
+putBeatGrid.run(OLD_NANO, 'old-nano', '{}');
+putBeatGrid.run(GONE, 'gone', '{}');
 
 // Two tracks that had failed analysis three times — out of every scope via
 // analysisFailureExclusion (#1315).
@@ -109,6 +118,7 @@ for (const id of [OLD_FAIL, OLD_REDONE]) {
 // the carried MusicBrainz resolution.
 db.upsertTrackMeta(NEW_HEX, { title: 'Fresh Title', artist: 'A', album: 'B', year: 1999, originalYear: 1999, duration: 200 });
 db.upsertTrackMeta(NEW_NANO, { title: 'Nano', artist: 'C', album: 'D', duration: 100 });
+putBeatGrid.run(NEW_NANO, 'new-nano', '{}');
 db.upsertTrackMeta(KEEP, { title: 'Keeper', artist: 'E', album: 'F', duration: 90 });
 // The new NANO row was already re-tagged (re-run / race shape) — its own
 // tags must survive adoption untouched.
@@ -139,6 +149,16 @@ await test('adopts every rotated track and prunes only the genuinely deleted one
   assert.equal(result.pruned, 1);
   const ids = (sql.prepare('SELECT id FROM tracks ORDER BY id').all() as Array<{ id: string }>).map(r => r.id);
   assert.deepEqual(ids.sort(), [NEW_HEX, NEW_NANO, KEEP, NEW_FAIL, NEW_REDONE].sort());
+});
+
+await test('adoption and pruning leave no orphaned beat grids', () => {
+  const revision = (id: string) =>
+    (sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id = ?').get(id) as { revision: string } | undefined)?.revision;
+  assert.equal(revision(NEW_HEX), 'old-hex', 'move the old grid when the new ID has none');
+  assert.equal(revision(NEW_NANO), 'new-nano', 'the destination grid wins on collision');
+  for (const id of [OLD_HEX, OLD_NANO, GONE]) {
+    assert.equal(revision(id), undefined, `no grid row remains for removed track ${id}`);
+  }
 });
 
 await test('derived data rides onto the new row; walk metadata wins', () => {
@@ -191,6 +211,14 @@ await test('a carried MusicBrainz year outranks the walk-time album-tag year', (
   assert.equal(row.original_year_source, 'musicbrainz');
 });
 
+await test('an album decision\'s record of a track\'s year moves with that year', () => {
+  const row = sql.prepare('SELECT original_year, original_year_source FROM tracks WHERE id = ?').get(NEW_NANO) as Record<string, unknown>;
+  assert.deepEqual({ ...row }, { original_year: 1975, original_year_source: 'manual' });
+  assert.equal(db.restoreDecisionOriginalYear(NEW_NANO), true, 'removing the decision on the new id');
+  const back = sql.prepare('SELECT original_year, original_year_source FROM tracks WHERE id = ?').get(NEW_NANO) as Record<string, unknown>;
+  assert.deepEqual({ ...back }, { original_year: 1960, original_year_source: 'musicbrainz' }, 'gives back the looked-up year');
+});
+
 await test('text and audio vectors move to the new id', () => {
   assert.equal(db.hasVector(NEW_HEX), true);
   assert.equal(db.hasVector(OLD_HEX), false);
@@ -222,6 +250,24 @@ await test('the stems dir is renamed to the new id', () => {
   assert.equal(existsSync(join(stemCache.dirFor(NEW_HEX), 'head-drums.flac')), true);
 });
 
+// The rename moves a stem dir under the stem cache's stored size. A walk
+// whose readdir listed the old name before the rename stored a trusted
+// figure one dir short; bracketed in the usage journal, such a walk measures
+// both names again (#2317, scripts/stem-usage-orderings.test.ts).
+await test('the stems rename is bracketed in the usage journal under both names', () => {
+  const text = readFileSync(join(stateDir, 'stem-cache-usage.journal'), 'utf8');
+  // Opened by this process: its pid, and its start identity where /proc can
+  // be read (#2352), so a reader can tell it from a later process on that pid.
+  const statText = existsSync('/proc/self/stat') ? readFileSync('/proc/self/stat', 'utf8') : null;
+  const start = statText ? statText.slice(statText.lastIndexOf(')') + 1).trim().split(/\s+/)[19] : null;
+  const writer = `${process.pid}${start ? ` ${start}` : ''}`;
+  for (const id of [OLD_HEX, NEW_HEX]) {
+    const name = encodeURIComponent(basename(stemCache.dirFor(id)));
+    assert.match(text, new RegExp(`^\\+ \\S+ ${name} \\d+ ${writer}$`, 'm'), `${id} opened`);
+    assert.match(text, new RegExp(`^= \\S+ ${name}$`, 'm'), `${id} closed`);
+  }
+});
+
 await test('a new row that already carries its own tags is not clobbered', () => {
   const row = sql.prepare('SELECT moods FROM tracks WHERE id = ?').get(NEW_NANO) as { moods: string };
   assert.deepEqual(JSON.parse(row.moods), ['fresh']);
@@ -250,7 +296,7 @@ await test('the journal records the confirmed map for the controller to apply', 
 
 await test('facet status follows the adopted track and its merged columns', () => {
   const facets = (id: string) => Object.fromEntries(
-    (sql.prepare('SELECT facet, status, attempts FROM track_facet_status WHERE track_id = ?').all(id) as
+    (sql.prepare('SELECT facet, status, attempts FROM track_facet_status WHERE track_id = ? AND facet <> \'year\'').all(id) as
       Array<{ facet: string; status: string; attempts: number }>)
       .map((r) => [r.facet, r.status === 'failed' ? `failed×${r.attempts}` : r.status]),
   );
@@ -285,6 +331,7 @@ await test('without a rotation it behaves exactly like pruneMissingTracks', asyn
   assert.equal(r.pruned, 1);
   assert.equal(sql.prepare('SELECT 1 FROM tracks WHERE id = ?').get(KEEP), undefined);
   assert.equal(sql.prepare('SELECT 1 FROM track_facet_status WHERE track_id = ?').get(KEEP), undefined);
+  assert.equal(sql.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?').get(KEEP), undefined);
   assert.ok(checkFacets().ok, 'facet table drifted after the prune');
 });
 

@@ -1,13 +1,20 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAdminAuth } from '@/lib/adminAuth';
-import { fishAudioIssue } from '@/lib/schemas.generated';
+import { fishAudioIssue, type MusicPluginInfo } from '@/lib/schemas.generated';
 import { LLM_ENV_VARS } from '../admin/llm/providerMeta';
+import type { SavedSelectionView } from '../admin/music/sourceDraft';
+import { musicFromSaved, musicSaveBody, type WizardMusic } from './wizardMusic';
+import { djBrainSettingsPatch, isDjBrainUrl, type DjBrainCheckResult } from '@/lib/djBrain';
 
 // Every step reads and writes through the `set` updater rather than its own
 // state, so the Review step can show the whole picture without prop-drilling.
 export interface WizardData {
+  // Where the music comes from (#692): Navidrome directly, or a source served
+  // by the SUB/WAVE music router (Jellyfin, Plex, an installed plugin, or the
+  // demo library).
+  music: WizardMusic;
   navidrome: { url: string; user: string; pass: string };
   navidromeTest: { ok: boolean | null; msg?: string };
 
@@ -19,6 +26,10 @@ export interface WizardData {
     ollamaUrl: string;
   };
   llmTest: { ok: boolean | null; msg?: string };
+  // The DJ Brain key's plan includes the studio voice (the brain's answer,
+  // read when the LLM step moves on). While true and the LLM is the brain,
+  // save wires the voice from the same key and the TTS step shows it as done.
+  djBrainVoice: boolean;
 
   tts: {
     defaultEngine: 'piper' | 'kokoro' | 'cloud' | 'chatterbox' | 'pocket-tts' | 'remote' | 'gemini';
@@ -46,6 +57,7 @@ export interface WizardData {
 }
 
 export const DEFAULT_DATA: WizardData = {
+  music: { mode: 'navidrome', sources: [], label: '', saved: null },
   navidrome: { url: '', user: '', pass: '' },
   navidromeTest: { ok: null },
   llm: {
@@ -58,6 +70,7 @@ export const DEFAULT_DATA: WizardData = {
     ollamaUrl: 'http://host.docker.internal:11434',
   },
   llmTest: { ok: null },
+  djBrainVoice: false,
   tts: {
     defaultEngine: 'piper',
     heavyEnabled: false,
@@ -78,9 +91,13 @@ export const DEFAULT_DATA: WizardData = {
 export type StepId = 'navidrome' | 'llm' | 'tts' | 'dj' | 'review';
 
 export const STEP_ORDER: StepId[] = ['navidrome', 'llm', 'tts', 'dj', 'review'];
+// A station run by SUB/WAVE Cloud (status.hosted): its box agent manages the
+// LLM route and the voice engine, so those steps would only offer choices the
+// controller then ignores (setup/hosted.ts).
+export const HOSTED_STEP_ORDER: StepId[] = ['navidrome', 'dj', 'review'];
 
 export const STEP_LABELS: Record<StepId, string> = {
-  navidrome: 'Navidrome',
+  navidrome: 'Music source',
   llm: 'LLM',
   tts: 'TTS',
   dj: 'DJ persona',
@@ -97,18 +114,41 @@ function fetchErrorMsg(err: unknown): string {
   return `could not reach the controller${m ? ` (${m})` : ''}`;
 }
 
-export function useWizard() {
+export function useWizard(hosted = false) {
   const auth = useAdminAuth();
   const [data, setData] = useState<WizardData>(DEFAULT_DATA);
   const [stepIdx, setStepIdx] = useState(0);
 
-  const step = STEP_ORDER[stepIdx];
-  const next = useCallback(() => setStepIdx(i => Math.min(i + 1, STEP_ORDER.length - 1)), []);
+  // What the station plays from now, so the music step opens on it and a
+  // Navidrome choice on a router station actually switches it back.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const r = await auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) return;
+        const saved = (await r.json()) as SavedSelectionView & { router?: { plugins: MusicPluginInfo[] } | null };
+        if (!live) return;
+        const first = saved.sources[0]?.plugin ?? '';
+        const label = saved.router?.plugins.find((p) => p.name === first)?.label ?? first;
+        setData((d) => ({ ...d, music: musicFromSaved(d.music, saved, label) }));
+      } catch {
+        // The wizard still works; it just cannot tell what the station plays from.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [auth]);
+
+  const steps = hosted ? HOSTED_STEP_ORDER : STEP_ORDER;
+  const step = steps[stepIdx];
+  const next = useCallback(() => setStepIdx(i => Math.min(i + 1, steps.length - 1)), [steps]);
   const back = useCallback(() => setStepIdx(i => Math.max(i - 1, 0)), []);
   const goto = useCallback((id: StepId) => {
-    const i = STEP_ORDER.indexOf(id);
+    const i = steps.indexOf(id);
     if (i >= 0) setStepIdx(i);
-  }, []);
+  }, [steps]);
 
   const patch = useCallback((p: Partial<WizardData> | ((d: WizardData) => Partial<WizardData>)) => {
     setData(d => {
@@ -160,6 +200,22 @@ export function useWizard() {
     }
   }, [auth, patch]);
 
+  // What a DJ Brain key includes. Never throws.
+  const checkDjBrain = useCallback(async (baseUrl: string, apiKey: string): Promise<DjBrainCheckResult> => {
+    try {
+      const r = await auth.adminFetch('/settings/dj-brain/check', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ baseUrl, apiKey }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const j = (await r.json().catch(() => ({}))) as Partial<DjBrainCheckResult>;
+      return { ok: !!j.ok, voice: !!j.voice, message: j.message || `controller returned HTTP ${r.status}`, latencyMs: j.latencyMs ?? 0 };
+    } catch (err: unknown) {
+      return { ok: false, voice: false, message: fetchErrorMsg(err), latencyMs: 0 };
+    }
+  }, [auth]);
+
   // Uses data.llm.baseUrl when set; otherwise the controller defaults to the
   // locca host URL.
   const discoverLocca = useCallback(async () => {
@@ -191,8 +247,25 @@ export function useWizard() {
     const fishIssue = fishAudioIssue(data.tts.cloud);
     if (fishIssue) return { ok: false, error: fishIssue };
 
+    // A DJ Brain key with the studio voice wires the LLM and the voice from
+    // one key, the same patch Settings → DJ Brain saves.
+    const brainVoice = data.djBrainVoice
+      && data.llm.provider === 'openai-compatible'
+      && isDjBrainUrl(data.llm.baseUrl);
+    const brainTts = brainVoice
+      ? djBrainSettingsPatch({
+        baseUrl: data.llm.baseUrl,
+        token: data.llm.apiKey,
+        chatModel: data.llm.model,
+        voice: true,
+        stationEngine: 'piper',
+      }).tts
+      : undefined;
+
     const body = {
-      navidrome: data.navidrome,
+      // One music source or the other: a router station sends its selection and
+      // leaves any stored Navidrome connection alone for switching back.
+      ...musicSaveBody(data.music, data.navidrome),
       llm: {
         provider: data.llm.provider,
         model: data.llm.model,
@@ -209,7 +282,7 @@ export function useWizard() {
           ? { apiKey: data.llm.apiKey }
           : {}),
       },
-      tts: {
+      tts: brainTts ? { ...brainTts, heavyEnabled: data.tts.heavyEnabled } : {
         defaultEngine: data.tts.defaultEngine,
         heavyEnabled: data.tts.heavyEnabled,
         cloud: data.tts.cloud.enabled
@@ -228,19 +301,24 @@ export function useWizard() {
       timezone: data.dj.timezone,
       apiKeys,
     };
+    // Hosted: never send the LLM, the voice engine or provider keys. The box
+    // agent owns them, and the controller drops them anyway.
+    const { llm: _llm, tts: _tts, apiKeys: _keys, ...hostedBody } = body;
     const r = await auth.adminFetch('/onboarding/save', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(hosted ? hostedBody : body),
     });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     return { ok: !!j.ok, error: j.error };
-  }, [auth, data]);
+  }, [auth, data, hosted]);
 
   return {
     auth,
     data,
     patch,
+    hosted,
+    steps,
     step,
     stepIdx,
     next,
@@ -249,6 +327,7 @@ export function useWizard() {
     testNavidrome,
     testLlm,
     discoverLocca,
+    checkDjBrain,
     save,
   };
 }

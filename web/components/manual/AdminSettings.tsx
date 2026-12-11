@@ -79,7 +79,9 @@ export default function AdminSettings() {
           <li>
             <strong>Shows</strong> — a show is a reusable definition: a name, a topic, a
             persona, a mood. Paint shows onto a weekly grid hour by hour; an empty hour
-            means the station runs autonomously for that hour.
+            means the station runs autonomously for that hour. The topic is the DJ's
+            brief; listeners read the show's listener description on the schedule and
+            the On Now card, or the brief when you leave that empty.
           </li>
           <li>
             <strong>Personas</strong> — the roster of DJ identities, one to ten. Each has
@@ -111,6 +113,14 @@ export default function AdminSettings() {
             nudges the mood on the day), and <strong>Speech</strong> (pronunciation fixes
             applied to every spoken line). Edit the vocabulary and every show, festival,
             and auto-DJ pick draws from it.
+          </li>
+          <li>
+            <strong>Music source</strong> — where the music comes from. Four tabs:{' '}
+            <strong>Source</strong> (pick Navidrome, Jellyfin, Plex, a plugin or the demo
+            library, test it and switch), <strong>Source channels</strong> (each source&apos;s
+            health, counts and speed), <strong>Signal path</strong> (the station&apos;s live
+            requests to its library) and <strong>Service matrix</strong> (what each source
+            supports). See <Link href="/manual/music-sources" className="bs-link">Music sources</Link>.
           </li>
         </ul>
         <div className="bs-manual-figrow">
@@ -145,8 +155,8 @@ export default function AdminSettings() {
           </li>
           <li>
             <strong>Library tagger</strong> — the embedding provider and mood-propagation
-            settings behind the mood tags, plus where you kick off a tagging run. It sits
-            under Music Source, since it works on the library that source provides.
+            settings behind the mood tags, plus where you kick off a tagging run. It works
+            on the library your music source provides.
           </li>
           <li>
             <strong>Music Selection</strong> — choose how tracks are selected (Agentic
@@ -172,7 +182,10 @@ export default function AdminSettings() {
           </li>
           <li>
             <strong>LLM provider</strong> — where the model runs and which model writes
-            the DJ's words. See{' '}
+            the DJ's words. Choose <strong>DJ Brain</strong> as the source to run on the
+            hosted brain: paste your key and Save, and the station asks the brain which
+            plan the key is on and wires the studio voice too on Brain Studio. Hidden on a
+            hosted station, which is already wired. See{' '}
             <Link href="/manual/llm" className="bs-link">Models &amp; Tokens</Link>.
           </li>
           <li>
@@ -183,7 +196,7 @@ export default function AdminSettings() {
           </li>
           <li>
             <strong>Web search</strong> — the live-facts backend the skills draw on
-            (DuckDuckGo, Tavily, Brave Search, Keenable, Firecrawl, or a self-hosted SearXNG).
+            (DuckDuckGo, Tavily, Brave Search, Keenable, Parallel, Firecrawl, Outcrawl, SpecStream, or a self-hosted SearXNG).
           </li>
           <li>
             <strong>Archives &amp; Backup</strong> — record the broadcast to hourly files,

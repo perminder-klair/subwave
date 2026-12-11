@@ -14,11 +14,13 @@ import { queue } from './broadcast/queue.js';
 import * as session from './broadcast/session.js';
 import * as remoteTts from './audio/remoteTts.js';
 import * as kokoro from './audio/kokoro.js';
+import { hostedMaxBitrate, isHosted } from './setup/hosted.js';
 import * as chatterbox from './audio/chatterbox.js';
 import * as pocketTts from './audio/pocketTts.js';
 import { getFullContext } from './context.js';
 import { loadCuriosityLedger } from './skills/curiosity.js';
 import { startScheduler, flushPendingAutoPlaylist, refreshAutoPlaylist } from './broadcast/scheduler.js';
+import { initJingleShowList, startJingleShowSync } from './broadcast/jingle-show-sync.js';
 import { showKeyAt } from './broadcast/show-boundary.js';
 import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
 import { autoPlaylistReady, skipTrack } from './broadcast/liquidsoap-control.js';
@@ -33,7 +35,8 @@ import { createStartupGate } from './middleware/startup.js';
 import { assertAdminConfigured } from './middleware/auth.js';
 import { router as publicRoutes } from './routes/public.js';
 import { router as authRoutes } from './routes/auth.js';
-import { router as requestRoutes } from './routes/request.js';
+import { router as alexaRoutes } from './routes/alexa.js';
+import { reconcileRequestLedgerAtBoot, router as requestRoutes } from './routes/request.js';
 import { router as settingsRoutes } from './routes/settings.js';
 import { router as jingleRoutes } from './routes/jingles.js';
 import { router as sfxRoutes } from './routes/sfx.js';
@@ -53,6 +56,7 @@ import { router as likesRoutes } from './routes/likes.js';
 import { router as lyricsRoutes } from './routes/lyrics.js';
 import { router as personasRoutes } from './routes/personas.js';
 import { router as showsRoutes } from './routes/shows.js';
+import { router as steerRoutes } from './routes/steer.js';
 import { router as communityRoutes } from './routes/community.js';
 import { router as backupRoutes } from './routes/backup.js';
 import { router as stemsRoutes } from './routes/stems.js';
@@ -65,8 +69,11 @@ import { router as doctorRoutes } from './routes/doctor.js';
 import { router as connectRoutes } from './routes/connect.js';
 import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
+import { router as accessRoutes } from './routes/access.js';
+import { attachMicSocket, router as micRoutes } from './routes/mic.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
-import { loadNavidromeConfig } from './setup/config.js';
+import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
+import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
 
@@ -116,9 +123,14 @@ configureHttp(app);
 const startup = createStartupGate();
 app.use(startup.middleware);
 
+// configureHttp leaves the webhook body for the ASK adapter to parse and verify.
+app.use(alexaRoutes);
+
 // Routes. `requireAdmin` is applied per-route inside the admin modules.
 app.use(publicRoutes);
 app.use(authRoutes);
+app.use(accessRoutes);
+app.use(micRoutes);
 app.use(requestRoutes);
 app.use(settingsRoutes);
 app.use(jingleRoutes);
@@ -139,6 +151,7 @@ app.use(likesRoutes);
 app.use(lyricsRoutes);
 app.use(personasRoutes);
 app.use(showsRoutes);
+app.use(steerRoutes);
 app.use(communityRoutes);
 app.use(backupRoutes);
 app.use(stemsRoutes);
@@ -156,12 +169,20 @@ app.use(httpErrorHandler);
 
 // There is no manual skip — Liquidsoap controls pacing.
 
-app.listen(config.server.port, async (err?: Error) => {
+const httpServer = app.listen(config.server.port, async (err?: Error) => {
   if (err) {
     console.error('[startup] HTTP listen failed:', err.message);
     process.exit(1);
   }
   console.log(`SUB/WAVE controller on :${config.server.port}`);
+
+  // Hosted mode reads its env on use (setup/hosted.ts), so read it once here:
+  // a malformed SUBWAVE_HOSTED or SUBWAVE_MAX_BITRATE is then in envIssues for
+  // the booth-log repeat below, and the plan is on record at boot.
+  if (isHosted()) {
+    const ceiling = hostedMaxBitrate();
+    console.log(`[hosted] SUB/WAVE Cloud station${ceiling ? `; streams capped at ${ceiling} kbps` : ''}`);
+  }
 
   // Malformed env vars already fell back and warned on stdout; repeat them into
   // the booth log, which is the surface an operator actually reads.
@@ -188,6 +209,16 @@ app.listen(config.server.port, async (err?: Error) => {
     console.error('[secrets] load failed:', err.message);
   }
 
+  // The music router's config.json — its credentials and this station's
+  // source selection (#692). Written before the connection load below, which
+  // reads the credentials back in router mode. The router idles in navidrome
+  // mode, so on a default install this only provisions its credentials.
+  try {
+    await writeRouterConfig(readSelection(await loadSetupConfig()));
+  } catch (err: any) {
+    console.error('[music-source] router config write failed:', err.message);
+  }
+
   // Load the active station connection using the shared precedence policy.
   try {
     await loadNavidromeConfig();
@@ -199,7 +230,14 @@ app.listen(config.server.port, async (err?: Error) => {
   try {
     await settings.load();
     const s = settings.get();
-    await settings.ensureLiquidsoapSettingsFile();
+    const { rewroteMountFiles } = await settings.ensureLiquidsoapSettingsFile();
+    // A ceiling change (or a hand edit) reached the mount files at boot; the
+    // running mixer still has the old ones until it restarts.
+    if (rewroteMountFiles.length) {
+      const line = `[settings] stream mounts updated to match the saved settings${hostedMaxBitrate() ? ` and this station's ${hostedMaxBitrate()} kbps ceiling` : ''} (${rewroteMountFiles.join(', ')}); they take effect when the mixer next restarts`;
+      console.log(line);
+      queue.log('scheduler', line);
+    }
     console.log(
       `[settings] loaded. jingleRatio=${s.jingleRatio} crossfadeDuration=${s.crossfadeDuration} location=${s.weather.locationName} onAir=${settings.resolveOnAirLocation(s)}`,
     );
@@ -243,6 +281,17 @@ app.listen(config.server.port, async (err?: Error) => {
     console.error('[id-rotation] boot apply failed (will retry next boot):', err.message);
   }
 
+  // Hearts whose file came back under a new id (a re-import) follow it. Never
+  // fatal: a miss leaves the heart where it was, for the next boot or tag run.
+  // Not awaited: a planned move asks Navidrome first (music/heart-follow.ts), and
+  // a server still starting must not hold the boot behind its timeout. Nothing
+  // else in the boot depends on where a heart sits.
+  void import('./music/heart-follow.js')
+    .then(({ followMovedHearts }) => followMovedHearts())
+    .catch((err: unknown) => {
+      console.error('[likes] following moved hearts failed (will retry):', err instanceof Error ? err.message : err);
+    });
+
   // Start the remote-TTS /health probe loop now that settings are loaded — its
   // URL lives in settings (not env), so it can't self-start at import time the
   // way the env-configured tts-heavy probe does. Best-effort; never fatal.
@@ -251,6 +300,19 @@ app.listen(config.server.port, async (err?: Error) => {
   } catch (err: any) {
     console.error('[remote] tts probe start failed:', err.message);
   }
+  // The shared Kokoro server's probe (KOKORO_URL; no-op without it), so the
+  // first DJ link already knows whether it can render there.
+  try {
+    kokoro.start();
+  } catch (err: any) {
+    console.error('[kokoro] shared server probe start failed:', err.message);
+  }
+
+  void import('./llm-pricing.js')
+    .then(({ loadLlmPricing }) => loadLlmPricing(config.llmPricing))
+    .catch((err: unknown) => {
+      console.error('[llm-pricing] loading cached prices failed:', err instanceof Error ? err.message : err);
+    });
 
   // Resume today's LLM token tally from the durable event log. Must run ONCE and
   // before any new model call records, or it double-counts.
@@ -306,11 +368,18 @@ app.listen(config.server.port, async (err?: Error) => {
   // tracked across a restart.
   queue.recover();
 
+  // Resolve any interrupted Alexa replacement transaction against the restored
+  // queue before opening the startup gate. A failure warns and closes only
+  // Alexa admission; the journal is kept for the next boot.
+  await reconcileRequestLedgerAtBoot();
+
   // Terminate a tagger/analyzer child orphaned by a restart: it is detached and
   // keeps running, so a second Start would double-write the library DB.
   try {
-    const { recoverFromRestart } = await import('./broadcast/tagger.js');
+    const { recoverFromRestart, resumeSourceSwitchAtBoot } = await import('./broadcast/tagger.js');
     recoverFromRestart();
+    // A music-source switch whose carry-across walk never finished (#692).
+    resumeSourceSwitchAtBoot();
   } catch (err: any) {
     console.error('[tagger] restart recovery failed:', err.message);
   }
@@ -337,11 +406,19 @@ app.listen(config.server.port, async (err?: Error) => {
       drop: (stale, { skip }) => queue.dropProgrammeFromEarlierShow(stale, skip ? skipTrack : null),
       log: line => queue.log('scheduler', line),
     });
+  }, {
+    onPause: () => queue.noteIdlePauseStart(),
+    onPauseEnd: (pausedMs) => queue.noteIdlePauseEnd(pausedMs),
+    onLiveBoot: () => queue.clearStaleIdlePause(),
   });
   startAudienceMonitor().catch(err => console.error('[audience] init failed:', err.message));
   // Up front so the sync readers see data from the first pick.
   await likes.load().catch(err => console.error('[likes] init failed:', err.message));
   startScheduler();
+  // The mixer's rotate draws from the on-air show's jingle list (#2367): set it
+  // before the boot rewrite below, then follow every roll and settings change.
+  initJingleShowList();
+  startJingleShowSync({ log: line => queue.log('scheduler', line) });
   jingles
     .ensureDefaultIdent()
     .catch(err => console.error('[jingles] ident generation failed:', err.message));
@@ -359,3 +436,6 @@ app.listen(config.server.port, async (err?: Error) => {
   startup.markReady();
   console.log('[startup] Controller ready');
 });
+
+// The live mic's WebSocket (S20, routes/mic.ts) upgrades on the same port.
+attachMicSocket(httpServer);

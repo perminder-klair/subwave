@@ -145,6 +145,33 @@ def log(msg):
     sys.stderr.flush()
 
 
+def resolve_device(requested, torch):
+    """The device the model loads on, and the warning to log when CUDA was
+    asked for but cannot be used (None otherwise). Either way it falls back
+    to cpu.
+
+    The two cuda failures have different fixes, so they get different
+    messages (#2527). A CPU-only torch build (`torch.version.cuda is None`,
+    e.g. `2.6.0+cpu` from the published CPU image) cannot see a GPU however
+    the container is set up: the fix is a CUDA image. A CUDA build that sees
+    no device points at the host instead: driver, container runtime, or the
+    device reservation. Takes `torch` as an argument so it can be tested
+    without torch installed."""
+    if requested != "cuda" or torch.cuda.is_available():
+        return requested, None
+    version = getattr(torch, "__version__", "unknown")
+    if getattr(torch.version, "cuda", None) is None:
+        return "cpu", (
+            f"CUDA requested, but this build has CPU-only torch ({version}) — "
+            "falling back to cpu. Use a CUDA build of torch: see docs/gpu-tts.md"
+        )
+    return "cpu", (
+        f"CUDA requested, but torch {version} sees no GPU (check the NVIDIA "
+        "driver, the container runtime and the GPU device reservation) — "
+        "falling back to cpu"
+    )
+
+
 def main():
     try:
         import numpy as np
@@ -190,10 +217,9 @@ def main():
     except Exception as e:
         log(f"librosa float32 guard not applied: {e}")
 
-    device = DEVICE
-    if device == "cuda" and not torch.cuda.is_available():
-        log("CUDA requested but unavailable — falling back to cpu")
-        device = "cpu"
+    device, warning = resolve_device(DEVICE, torch)
+    if warning:
+        log(warning)
 
     log(f"loading ChatterboxTurboTTS on device={device}")
     try:

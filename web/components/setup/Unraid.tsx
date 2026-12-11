@@ -125,7 +125,7 @@ export default function Unraid() {
               Sign in with the{' '}
               <code className="bs-code-inline">ADMIN_USER</code> /{' '}
               <code className="bs-code-inline">ADMIN_PASS</code> you set, and the
-              wizard collects the rest: Navidrome, the LLM provider, TTS, and the
+              wizard collects the rest: your music source (Navidrome, Jellyfin, Plex or the demo library), the LLM provider, TTS, and the
               DJ persona. The player lives at{' '}
               <code className="bs-code-inline">http://YOUR-UNRAID-IP:7700</code>.
             </p>
@@ -250,7 +250,7 @@ export default function Unraid() {
             <h3>Finish setup in the browser</h3>
             <CodeBlock>{`open http://YOUR-UNRAID-IP:7700/onboarding`}</CodeBlock>
             <p>
-              Same wizard as the one-click path: Navidrome, the LLM provider,
+              Same wizard as the one-click path: your music source, the LLM provider,
               TTS, and the DJ persona.
             </p>
           </div>
@@ -358,8 +358,18 @@ export default function Unraid() {
             </li>
             <li>
               <strong>Repository</strong> &rarr;{' '}
-              <code className="bs-code-inline">ghcr.io/perminder-klair/subwave-aio-cuda:latest</code>
-              .
+              <code className="bs-code-inline">ghcr.io/perminder-klair/subwave-aio-cuda:&lt;arch&gt;</code>
+              , with the tag named for your card&apos;s GPU architecture:{' '}
+              <code className="bs-code-inline">pascal</code> for a GTX 10-series,{' '}
+              <code className="bs-code-inline">ampere</code> for an RTX 30-series,
+              and likewise <code className="bs-code-inline">maxwell</code>,{' '}
+              <code className="bs-code-inline">volta</code>,{' '}
+              <code className="bs-code-inline">turing</code>,{' '}
+              <code className="bs-code-inline">ada</code>,{' '}
+              <code className="bs-code-inline">hopper</code> and{' '}
+              <code className="bs-code-inline">blackwell</code>.{' '}
+              <code className="bs-code-inline">latest</code> works only on Turing
+              (RTX 20-series) and newer.
             </li>
             <li>
               <strong>Extra Parameters</strong> &rarr; append{' '}
