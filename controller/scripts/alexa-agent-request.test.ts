@@ -14,7 +14,7 @@ const { queue } = await import('../src/broadcast/queue.js');
 const { requestAgent } = await import('../src/broadcast/dj-agent/agents.js');
 const ledger = await import('../src/broadcast/request-ledger.js');
 const requestLog = await import('../src/broadcast/request-log.js');
-const { windowMessages } = await import('../src/broadcast/session.js');
+const { windowMessages, getSession } = await import('../src/broadcast/session.js');
 const { submitListenerRequest, cancelLatestAlexaRequest, getLatestAlexaRequestStatus } = await import('../src/routes/request.js');
 const { createAlexaSkill } = await import('../src/routes/alexa.js');
 const { AlexaListenerFeatureService } = await import('../src/alexa/listener-features.js');
@@ -129,6 +129,48 @@ test('a conflicting model pick cannot replace an observed, confirmed Alexa candi
   assert.equal(model.mock.callCount(), 1);
   assert.equal(result.track?.id, confirmed.id);
   assert.deepEqual(queue.upcoming.map(item => item.track.id), [confirmed.id]);
+});
+
+// The exact-recording shortcut (#2528) ends the agent's run on a recording the
+// listener named. A recording the Alexa listener already confirmed outranks it.
+const exactMark = (pick: typeof confirmed) => [{ result: { tracks: [confirmed, other], exactRequest: { id: pick.id } } }];
+const exactAnswer = (pick: typeof confirmed) => ({
+  ...answer(pick),
+  object: { kind: 'track', id: pick.id, ack: 'Found it.', intro: '' },
+  toolCalls: exactMark(pick),
+});
+
+test('the exact-recording shortcut is live without a confirmed candidate', async t => {
+  t.mock.method(requestAgent, 'run', async () => exactAnswer(other));
+  const result = await (await submit('exact-unconfirmed')).completion;
+  assert.equal(result.track?.id, other.id);
+  assert.deepEqual(queue.upcoming.map(item => item.track.id), [other.id]);
+});
+
+test('an exact-recording mark never swaps a confirmed Alexa candidate for another recording', async t => {
+  t.mock.method(requestAgent, 'run', async () => exactAnswer(other));
+  const result = await (await submit('exact-confirmed', true)).completion;
+  assert.equal(result.track?.id, confirmed.id);
+  assert.deepEqual(queue.upcoming.map(item => item.track.id), [confirmed.id]);
+});
+
+test('a listener cancel writes no operator booth line and leaves the auto-return clock alone', async t => {
+  t.mock.method(requestAgent, 'run', async () => answer(confirmed));
+  const receipt = await submit('cancel-not-operator');
+  assert.equal((await receipt.completion).phase, 'queued');
+  const clock = { emptySince: Date.now() - 60_000, lastPress: Date.now() - 60_000 };
+  (queue as any)._autoReturn = { ...clock };
+  const operatorTurns = () => (getSession() as any).messages.filter((m: any) => m.kind === 'operator').length;
+  const turnsBefore = operatorTurns();
+  const logged: string[] = [];
+  t.mock.method(queue, 'log', (_kind: string, text: string) => { logged.push(text); });
+
+  assert.equal((await cancelLatestAlexaRequest('cancel-not-operator'))?.phase, 'cancelled');
+  assert.equal(queue.upcoming.length, 0);
+  assert.deepEqual((queue as any)._autoReturn, clock, 'a listener cancel is not an operator press');
+  assert.equal(operatorTurns(), turnsBefore, 'no operator line reaches the booth');
+  assert.ok(logged.some(line => /^listener request cancellation removed from queue: Crystal Sea/.test(line)), logged.join('\n'));
+  assert.ok(!logged.some(line => /^operator removed from queue/.test(line)));
 });
 
 test('an unresolved MoreLikeThis request returns after a bounded wait and continues without retry or cancellation', async t => {
