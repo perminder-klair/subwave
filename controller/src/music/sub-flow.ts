@@ -61,8 +61,22 @@ function read(): Flow[] {
   return storeSchema.parse(JSON.parse(raw));
 }
 function write(flows: Flow[]) { writeFileAtomicSync(file, JSON.stringify(storeSchema.parse(flows), null, 2)); }
+// Read paths fail open: a store that will not parse means no Flows, so picks
+// and operator queuing keep working. Writes still call read() and refuse, so a
+// bad file is never silently replaced. Warn once per distinct failure.
+let lastListWarning = '';
 export function list(): Flow[] {
-  return read().map(flow => flow.verification === 'pending' && !active.has(flow.id)
+  let flows: Flow[];
+  try { flows = read(); lastListWarning = ''; }
+  catch (error) {
+    const message = error instanceof Error ? error.message.split('\n')[0]!.slice(0, 200) : String(error);
+    if (message !== lastListWarning) {
+      lastListWarning = message;
+      console.warn(`[sub-flow] sub-flows.json could not be read; treating it as no Flows until it is fixed: ${message}`);
+    }
+    return [];
+  }
+  return flows.map(flow => flow.verification === 'pending' && !active.has(flow.id)
     ? { ...flow, verification: 'failed', verificationError: 'Verification was interrupted; check the Flow again.' }
     : flow);
 }
@@ -104,7 +118,6 @@ function updateResult(flow: Flow, startedGeneration: number, fingerprints: Await
 }
 
 export async function albumTracks(albumId: string) {
-  await blocklist.load();
   const result = await subsonic.getAlbumWithSongs(albumId, { requireComplete: true });
   if (!result) throw new Error('The complete album track list is unavailable');
   const ordered = orderedAlbumSongs(albumId, result.album);
@@ -116,6 +129,8 @@ export async function albumTracks(albumId: string) {
   });
 }
 
+// The blocklist is loaded once at boot by server.ts. Never call
+// blocklist.load() here: walk-keeps-blocked-rows pins its callers.
 async function checkTrackOrder(ids: string[], songs: any[]) {
   if (songs.length !== ids.length || songs.some((song, i) => !song || song.id !== ids[i] || subsonic.isStationArchive(song) || blocklist.hitOf(song))) {
     throw new Error('A selected track is missing or blocked');
@@ -139,7 +154,6 @@ export async function preparePlayback(id: string, revision: number) {
   if (!flow.enabled) throw new Error('Enable the Flow before queueing it.');
   preparingPlayback = true;
   try {
-    await blocklist.load();
     await checkTrackOrder(flow.tracks.map(track => track.id), await Promise.all(flow.tracks.map(track => subsonic.getSong(track.id))));
     const prepared = await prepareFlow(flow);
     const current = read().find(item => item.id === id);
@@ -155,7 +169,6 @@ export async function previewJoin(input: unknown, signal: AbortSignal) {
   if (previewBusy) throw new Error('Another join preview is being prepared. Try again shortly.');
   previewBusy = true;
   try {
-    await blocklist.load();
     const songs = await Promise.all(ids.map(id => subsonic.getSong(id)));
     await checkTrackOrder(ids, songs);
     signal.throwIfAborted();
@@ -166,7 +179,6 @@ export async function previewJoin(input: unknown, signal: AbortSignal) {
 export async function save(id: string | null, input: unknown): Promise<Flow> {
   const startedGeneration = generation;
   const parsed = subFlowInputSchema.parse(input);
-  await blocklist.load();
   const songs = await Promise.all(parsed.trackIds.map(trackId => subsonic.getSong(trackId)));
   const tracks = songs.map((song, index) => {
     if (!song || song.id !== parsed.trackIds[index] || !song.title || subsonic.isStationArchive(song)) throw new Error('A selected track is missing from the library');
@@ -202,7 +214,6 @@ export async function setEnabled(id: string, revision: number, enabled: boolean)
     const initial = read().find(flow => flow.id === id);
     if (!initial || initial.revision !== revision) throw new Error('This Flow changed or was deleted; reload before changing it');
     const ids = initial.tracks.map(track => track.id);
-    await blocklist.load();
     const songs = await Promise.all(ids.map(trackId => subsonic.getSong(trackId)));
     await checkTrackOrder(ids, songs);
   }

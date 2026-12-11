@@ -4647,7 +4647,7 @@ class Queue {
   /** Why nothing can be placed before the row `qid` now, or null when it can.
    *  A read ahead of the work, so a route refuses before a model or a voice
    *  runs; placeVoice asks again under the lock. */
-  placeRefusalFor(qid: string): 'not-queued' | 'airing' | null {
+  placeRefusalFor(qid: string): 'not-queued' | 'airing' | 'flow' | null {
     return placementRefusal(this.upcoming.find(i => this.qidOf(i) === qid));
   }
 
@@ -6573,6 +6573,9 @@ class Queue {
       const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
       if (!plan.ok) return plan;
       if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
+      const flowRefusal = queueEdit.flowMoveRefusal(
+        this.upcoming.map(i => ({ qid: this.qidOf(i), flowId: i.flow?.occurrenceId ?? null, sent: i.sent })), qid, plan.order);
+      if (flowRefusal) return { ok: false as const, reason: flowRefusal };
       const fromIdx = order.indexOf(qid);
       const applied = await this.applyOrder(plan.order);
       if (!applied.ok) return applied;
@@ -6646,10 +6649,13 @@ class Queue {
           kept.push({ qid, reason: 'break-armed' });
           continue;
         }
+        // A Flow's members leave together with the first one asked.
+        if (!this.upcoming.includes(item)) continue;
         // Asked before and after the handoff wait, as in removeUpcomingChecked.
         const wasHead = this.isMixerHead(item);
+        const countBefore = this.upcoming.length;
         const result = await this.removeUpcomingItem(item, 'operator cleared the queue —', { dropCause: 'clear', lockHeld: true });
-        if (result.ok) removed++;
+        if (result.ok) removed += Math.max(1, countBefore - this.upcoming.length);
         else {
           const head = wasHead || this.isMixerHead(item);
           kept.push({ qid, reason: result.reason === 'already-playing' && head ? 'committed' : 'mixer-refused' });

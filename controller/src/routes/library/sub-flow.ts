@@ -1,5 +1,6 @@
 import express from 'express';
 import { requireAdmin } from '../../middleware/auth.js';
+import { operatorOnAir } from '../../middleware/operator-on-air.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as flows from '../../music/sub-flow.js';
 import { queue } from '../../broadcast/queue.js';
@@ -8,7 +9,9 @@ import { discardFlow } from '../../music/sub-flow-playback.js';
 
 export const router = express.Router();
 
-router.post('/library/sub-flow/:id/queue', requireAdmin, async (req, res) => {
+// Queuing a Flow is an on-air press, like /dj/queue-track: it resets the
+// auto-return clock (broadcast/auto-return-policy.ts).
+router.post('/library/sub-flow/:id/queue', requireAdmin, operatorOnAir, async (req, res) => {
   const revision = req.body?.revision;
   if (!Number.isInteger(revision) || revision < 1) return res.status(400).json({ error: 'A revision is required' });
   try {

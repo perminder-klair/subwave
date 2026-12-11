@@ -6,6 +6,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group'
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { Btn, Card, Eyebrow, Pill } from './ui';
 import { ADMIN_API_URL, useAdminAuth } from '../../lib/adminAuth';
+import { useCoverThumb } from '../../hooks/useCoverThumb';
 import { adminJson, useAdminMutation, useAdminQuery } from '../../lib/admin-query';
 import { fmtDuration } from './library/bits';
 import { useWatch } from 'react-hook-form';
@@ -68,7 +69,6 @@ export default function SubFlowDraft() {
   const [submitted, setSubmitted] = useState('');
   const [browsedAlbum, setAlbum] = useState<Album | null>(null);
   const [albumFlow, setAlbumFlow] = useState<{ id: string; revision: number } | null>(null);
-  const [artFailed, setArtFailed] = useState(false);
   const [tracks, setTracks] = useState<Track[]>([]);
   const nameForm = useZodForm(subFlowNameSchema, { name: '' });
   const name = useWatch({ control: nameForm.control, name: 'name' }) ?? '';
@@ -139,7 +139,7 @@ export default function SubFlowDraft() {
   const edit = (flow: Flow) => {
     // A saved Flow must not be checked against a previously browsed album.
     setQuery(''); setSubmitted(''); setAlbum(null);
-    setAlbumFlow({ id: flow.id, revision: flow.revision }); setArtFailed(false);
+    setAlbumFlow({ id: flow.id, revision: flow.revision });
     setEditing({ id: flow.id, revision: flow.revision });
     nameForm.reset({ name: flow.name }); setTracks([...flow.tracks]); setEnabled(flow.enabled);
     requestAnimationFrame(() => nameForm.setFocus('name'));
@@ -203,7 +203,7 @@ export default function SubFlowDraft() {
             {albums.isFetching && <p className="text-sm text-muted">Searching albums…</p>}
             {albums.isError && <p className="text-sm text-muted">Could not search albums. Try again.</p>}
             {!albums.isFetching && !albums.isError && albums.data?.albums.length === 0 && <p className="text-sm text-muted">No albums found.</p>}
-            {albums.data?.albums.map(item => <button key={item.id} type="button" onClick={() => { setAlbum(item); setArtFailed(false); }} className="flex items-center gap-3 border border-separator-strong p-3 text-left hover:bg-ink-soft">
+            {albums.data?.albums.map(item => <button key={item.id} type="button" onClick={() => { setAlbum(item); }} className="flex items-center gap-3 border border-separator-strong p-3 text-left hover:bg-ink-soft">
               <Disc3 size={24} className="text-muted" /><span><span className="block text-sm font-bold">{item.name}</span><span className="text-xs text-muted">{[item.artist, item.year].filter(Boolean).join(' · ')}</span></span>
             </button>)}
           </div>}
@@ -253,7 +253,7 @@ export default function SubFlowDraft() {
 
           {album && <div className="grid gap-4 border-t border-separator-strong pt-5 sm:grid-cols-[180px_minmax(0,1fr)]">
             <div>
-              <div className="grid aspect-square w-full max-w-44 place-items-center overflow-hidden border border-separator-strong bg-ink-soft text-muted">{!artFailed && album.coverArt ? <img src={`${ADMIN_API_URL}/cover/${encodeURIComponent(album.coverArt)}`} alt="" className="h-full w-full object-cover" onError={() => setArtFailed(true)} /> : <Disc3 size={52} aria-label="Artwork unavailable" />}</div>
+              <div className="grid aspect-square w-full max-w-44 place-items-center overflow-hidden border border-separator-strong bg-ink-soft text-muted"><AlbumArt coverArt={album.coverArt} /></div>
               <h3 className="mt-3 font-bold">{album.name}</h3><p className="text-sm text-muted">{[album.artist, album.year].filter(Boolean).join(' · ')}</p>
             </div>
             <div className="min-w-0"><h3 className="mb-2 text-sm font-bold">Album tracks</h3><p className="mb-2 text-xs text-muted">Drag a track to a slot or use Add.</p>
@@ -305,4 +305,13 @@ export default function SubFlowDraft() {
       />
     </div>
   );
+}
+
+// Album art through the shared cover retry (hooks/useCoverThumb.ts), so a
+// placeholder answered during a scan heals like every other admin cover.
+function AlbumArt({ coverArt }: { coverArt: string | null }) {
+  const cover = useCoverThumb(coverArt ? `${ADMIN_API_URL}/cover/${encodeURIComponent(coverArt)}` : null);
+  return cover.src
+    ? <img key={cover.src} src={cover.src} alt="" className="h-full w-full object-cover" onLoad={cover.onLoad} onError={cover.onError} />
+    : <Disc3 size={52} aria-label="Artwork unavailable" />;
 }

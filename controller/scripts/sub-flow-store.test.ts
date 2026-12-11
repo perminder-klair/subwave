@@ -256,10 +256,11 @@ test('a restore cannot race an in-flight order check', async () => {
   flows.remove(created.id, checked.revision);
 });
 
-test('a corrupt store is never silently replaced by a new save', async () => {
+test('a corrupt store reads as no Flows, and is never silently replaced by a new save', async () => {
   const path = join(root, 'state', 'sub-flows.json');
   writeFileSync(path, '{invalid');
-  assert.throws(() => flows.list());
+  // Picks and operator queuing read list(): a bad file must not stop them.
+  assert.deepEqual(flows.list(), []);
   await assert.rejects(() => flows.save(null, { name: 'New', enabled: true, trackIds: ['one', 'two'] }));
   assert.equal(readFileSync(path, 'utf8'), '{invalid');
 });

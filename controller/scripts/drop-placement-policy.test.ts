@@ -63,3 +63,19 @@ test('a queued bed is refitted only when the drops outlast it or leave it bare',
   assert.equal(bedRefitNeeded({ bedded: true, sent: false, bedVoiceMs: 0 }, 60_000), false, 'not sent: its drain sizes it');
   assert.equal(bedRefitNeeded({ ...sentBed, introAired: true }, 60_000), false, 'its change has started');
 });
+
+// A Sub/Flow airs as one prepared file with protected joins, and its drain
+// path airs no drops: nothing is placed before a member, and a drop that would
+// pass to one is deleted rather than carried into the Flow.
+test('nothing is placed before a Sub/Flow member', () => {
+  assert.equal(placementRefusal({ flow: { occurrenceId: 'f' } }), 'flow');
+  assert.equal(placementRefusal({ introAired: true, flow: { occurrenceId: 'f' } }), 'airing');
+  assert.equal(placementRefusal({}), null);
+});
+
+test('a drop never passes to a Sub/Flow member', () => {
+  const a = { ...row('a', { drops: ['d1'] }) };
+  const f = { ...row('f'), flow: { occurrenceId: 'f' } };
+  const c = row('c');
+  assert.deepEqual(names(dropFates([a, f, c], [f, c], 'operator')), [['a', null]]);
+});

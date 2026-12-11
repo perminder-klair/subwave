@@ -823,6 +823,7 @@ const DROP_REFUSALS = {
   airing: 'that track has started, so its change has passed',
   'break-armed': 'a pause-and-talk break is armed in the queue behind that track, so its bed cannot be resized',
   'mixer-busy': 'the mixer is busy; try again',
+  flow: 'that track is part of a queued Sub/Flow, which airs as one sequence with protected joins: place it before the Flow or after it',
 } as const;
 
 // The placement a say, segment or skill asks for with `before`
@@ -1243,6 +1244,7 @@ const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
   'ai-pick': 403,
   'out-of-range': 400,
   'mixer-busy': 503,
+  flow: 409,
 };
 
 const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
@@ -1253,6 +1255,7 @@ const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
   'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
   'out-of-range': 'there is no place there to move it to',
   'mixer-busy': 'the mixer was busy with the queue just then, so nothing moved: try again in a moment',
+  flow: 'a Sub/Flow moves only as one sequence: its tracks stay together, nothing goes between them, and once it is with the mixer the order around it holds',
 };
 
 /** The order as it is now: the revision and the upcoming rows of GET /state. */

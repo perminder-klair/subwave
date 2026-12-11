@@ -317,3 +317,69 @@ executes one configured data tool, behind its existing eight-second deadline,
 and bounds catalogue lookup to twelve seconds. Purpose-aware `skillEligible`
 reserves the configured skill from automatic speech while retaining the enabled
 and host checks for data preparation. Manual commands remain exempt.
+
+## Sub/Flow
+
+A Sub/Flow is two or three neighbouring album tracks saved as one sequence
+(`music/sub-flow.ts`, Library → Sub/Flow). Picking any enabled member, by the
+DJ (Shortlist, Agentic or pool, through `music/sub-flow-selection.ts`) or by an
+operator (`/dj/queue-track`, `/library/sub-flow/:id/queue`), queues the whole
+sequence from its first track. Listener requests are not expanded yet.
+
+**One prepared file, not N tracks.** `prepareFlow` checks each member's raw
+download against the SHA-256 saved when the Flow was verified, then decodes
+all of them into one 44.1 kHz, 16-bit WAV under `state/sub-flow-playback/`.
+The mixer plays that file as one request, so the original joins air exactly as
+the album has them, and nothing that works at track boundaries (crossfades,
+jingles, the rotate, seam gestures, stem blends) can reach them. The queue
+still holds one row per member for display, history and scrobbling; the
+members after the first get their metadata from the mixer at each offset.
+
+These deliberately step outside three general rules:
+
+- **`getAnnotatedUri` is not used.** The Flow's URI is `flowPlaybackUri`'s own
+  annotation of a local file the controller wrote. It carries no stream URL,
+  cue, grid, resolve probe or length cap, because the file is the controller's
+  decoded audio, not a library stream: `getLocalPath()`'s mount proof and the
+  `proto_subhttp` probe have nothing to judge. Delivery is confirmed through
+  `subflow.status` (pending or playing) instead, and a Flow whose delivery
+  cannot be confirmed is cancelled, never replayed (`queue.reconcileFlowPlayback`).
+- **Later members publish from post-cross.** `now-playing.json` comes from the
+  pre-cross `music_meta` handle for every track, except a Flow's second and
+  third members, which have no track boundary: their metadata is inserted at
+  each offset and written off `flow_output`, below `cross`, so it follows the
+  audio actually airing (`liquidsoap/CLAUDE.md`, Sub/Flow).
+- **Speech is gated at air time as well as before generation.** A link for a
+  Flow is written and sized for the first member's safe opening
+  (`trimLinkToIntro`), but whether a clip may air depends on where the mixer's
+  own clock is relative to each join, which only the mixer knows. So every
+  voice handoff asks `subflow.can_air` first (`voice-io.ts`
+  `waitForFlowWindow`), and the mixer's pollers hold any clip that would
+  overlap a protected window. The controller-side wait holds the one shared
+  voice chain, so it has a ceiling (`FLOW_SPEECH_HOLD_MAX_MS`, 90 s, longer
+  than the widest pair of windows plus a clip): past it the clip is handed over
+  anyway, and the mixer's gate alone keeps it out of the joins. Without the
+  ceiling, a Flow the mixer kept pending would have held every later voice,
+  the operator's included.
+
+**Protection windows** (`picker.flowProtectBeforeSec`/`AfterSec`, 1–30 s,
+default 5/5) are captured when the Flow is prepared, so a settings change never
+moves the windows of a Flow already queued. Custom windows need mixer
+capability version 2; a version-1 mixer protects a fixed 5/5 and the
+controller refuses anything else.
+
+**One Flow at a time, edited as one unit.** Only one Flow may be queued or
+playing. Its rows are edited only together (`queue-edit-policy.ts`
+`flowMoveRefusal`, `drop-placement-policy.ts` `placementRefusal`): a move may
+not pick up a member, put a row between members, or reorder at or after a
+Flow row already sent (the mixer holds one request it cannot give back member
+by member), and nothing is placed before a member, because the Flow's drain
+path airs no drops and a drop there would land at a protected join. Both
+refuse with 409 `flow`. A drop that would pass to a Flow member when its own
+row leaves is deleted instead. Removing any member, or Clear upcoming, cancels
+the whole Flow (counted as all its rows), and a skip ends it.
+
+**The definition store fails open on read.** `sub-flows.json` is read on every
+pick and every operator queue, so `list()` treats a file that will not parse as
+no Flows and warns, rather than stopping the DJ. Writes still read strictly and
+refuse, so a bad file is never silently replaced.

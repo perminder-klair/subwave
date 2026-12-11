@@ -39,6 +39,8 @@ export function dropsFollow(cause: DropRemovalCause): boolean {
 interface DropHolder {
   drops?: readonly unknown[];
   introAired?: boolean;
+  /** A Sub/Flow member: it airs inside one prepared file, never takes a drop. */
+  flow?: unknown;
 }
 
 /** One removed row's drops: `to` is the row they pass to, `null` to delete. */
@@ -63,7 +65,8 @@ export function dropFates<T extends DropHolder>(
   before.forEach((item, i) => {
     if (kept.has(item) || !item.drops?.length) return;
     const next = follow ? before.slice(i + 1).find(r => kept.has(r)) : undefined;
-    fates.push({ from: item, to: next && !next.introAired ? next : null });
+    // A Flow member never takes a drop, so one that would pass to it goes.
+    fates.push({ from: item, to: next && !next.introAired && !next.flow ? next : null });
   });
   return fates;
 }
@@ -85,9 +88,12 @@ export function bedRefitNeeded(
   return !(typeof row.bedVoiceMs === 'number' && Number.isFinite(row.bedVoiceMs) && dropsVoiceMs <= row.bedVoiceMs);
 }
 
-/** Whether a drop can be placed before `item` (undefined: no such row). */
-export function placementRefusal(item: DropHolder | undefined): 'not-queued' | 'airing' | null {
+/** Whether a drop can be placed before `item` (undefined: no such row).
+ *  Never before a Sub/Flow member: the Flow airs as one prepared file, its
+ *  joins are protected from speech, and its drain path airs no drops. */
+export function placementRefusal(item: DropHolder | undefined): 'not-queued' | 'airing' | 'flow' | null {
   if (!item) return 'not-queued';
   if (item.introAired) return 'airing';
+  if (item.flow) return 'flow';
   return null;
 }

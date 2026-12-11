@@ -26,7 +26,7 @@ const { config } = await import('../src/config.js');
 const { prepareFlow, discardFlow, flowPlaybackUri, expectFlowPlayback } = await import('../src/music/sub-flow-playback.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { nextTransitionLabel } = await import('../src/broadcast/queue/pure.js');
-const { airVoice } = await import('../src/broadcast/queue/voice-io.js');
+const { airVoice, waitForFlowWindow, FLOW_SPEECH_HOLD_MAX_MS } = await import('../src/broadcast/queue/voice-io.js');
 const originalFetch = globalThis.fetch;
 const originalDrain = queue.drainToLiquidsoap;
 
@@ -191,4 +191,26 @@ test('speech waits for the mixer window and is cancelled if its publication beco
   assert.equal(await stale, null);
   await assert.rejects(() => stat(config.liquidsoap.sayFile));
   expectFlowPlayback(false);
+});
+
+test('the Flow speech hold has a ceiling, past which the clip goes to the mixer gate', async () => {
+  expectFlowPlayback(true);
+  try {
+    // A mixer that never opens a window: the wait gives up at its ceiling
+    // instead of holding the shared voice chain for good.
+    let clock = 0;
+    let asks = 0;
+    const outcome = await waitForFlowWindow(3000, () => true, {
+      maxMs: 1000, pollMs: 0, now: () => clock,
+      ask: async () => { asks++; clock += 400; return 'false'; },
+    });
+    assert.equal(outcome, 'ceiling');
+    assert.equal(asks, 3, 'asked until the ceiling, then stopped');
+    assert.ok(FLOW_SPEECH_HOLD_MAX_MS > 60_000, 'longer than the widest pair of protection windows');
+
+    assert.equal(await waitForFlowWindow(3000, () => true, { ask: async () => 'true' }), 'clear');
+    assert.equal(await waitForFlowWindow(3000, () => true, { ask: async () => 'ERROR: unknown command' }), 'clear');
+    assert.equal(await waitForFlowWindow(3000, () => false, { ask: async () => 'false' }), 'stale');
+  } finally { expectFlowPlayback(false); }
+  assert.equal(await waitForFlowWindow(3000, () => true, { ask: async () => 'false' }), 'no-flow');
 });
