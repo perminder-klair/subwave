@@ -474,6 +474,13 @@ function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candid
   };
 }
 
+// Every track's id, title and artist, for the request route's near-title
+// lookup (request-match.ts nearTitleMatches): the same rows as
+// candidateFilterTracks, without the JSON columns it parses for every row.
+export function trackTitles(): Array<{ id: string; title: string | null; artist: string | null }> {
+  return requireDb().prepare('SELECT id, title, artist FROM tracks').all() as Array<{ id: string; title: string | null; artist: string | null }>;
+}
+
 // Rows per page of the paged strict-show scan: small enough that one page's
 // read and row mapping is a short slice of the event loop, large enough that a
 // 50k-track library is ~100 pages rather than thousands of setImmediate hops.

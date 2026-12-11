@@ -717,6 +717,173 @@ export function requestTitleSimilarity(want: unknown, got: unknown): number {
   return requestTextSimilarity(undecorated(want, FEATURED_CREDIT), undecorated(got, FEATURED_CREDIT));
 }
 
+// The near-title lookup's floor: a library title scoring below it against the
+// listener's words is never a candidate (the route's local fuzzy search).
+export const NEAR_TITLE_MIN_SCORE = 0.6;
+
+// What the near-title prefilter compares for one title, computed once per
+// distinct title string (probeMemo).
+interface NearTitleProbe {
+  // Nothing requestName keeps ("?", "!!!"): equal only through nameKey, so
+  // never filtered out.
+  blank: boolean;
+  // Every key requestTitleMatches can compare it under: each spelling (as
+  // written, transliterated) of the title, of it without a featured credit,
+  // and of it without an edition tag too, with the spoken numbers folded.
+  identityKeys: Set<string>;
+  // The spellings requestTextSimilarity scores (requestNameVariants of the
+  // title without a featured credit): their words, and spaces removed, their
+  // length and their character and character-bigram counts.
+  spellings: Array<{ words: Set<string>; length: number; chars: Map<string, number>; grams: Map<string, number> }>;
+}
+
+const probeMemo = new Map<string, NearTitleProbe>();
+
+// In UTF-16 code units, the unit requestTextSimilarity's edit distance counts.
+function gramCounts(value: string, size: number): Map<string, number> {
+  const grams = new Map<string, number>();
+  for (let i = 0; i + size <= value.length; i++) {
+    const gram = value.slice(i, i + size);
+    grams.set(gram, (grams.get(gram) || 0) + 1);
+  }
+  return grams;
+}
+
+// How many of `want`'s grams `got` also holds, counted with multiplicity,
+// stopping once `enough` is reached.
+function sharedGrams(want: Map<string, number>, got: Map<string, number>, enough: number): number {
+  let shared = 0;
+  for (const [gram, count] of want) {
+    const other = got.get(gram);
+    if (other) shared += Math.min(count, other);
+    if (shared >= enough) break;
+  }
+  return shared;
+}
+
+function nearTitleProbe(title: string): NearTitleProbe {
+  const cached = probeMemo.get(title);
+  if (cached) return cached;
+  const featuredOff = undecorated(title, FEATURED_CREDIT);
+  const editionOff = undecorated(title, [...FEATURED_CREDIT, ...EDITION]);
+  const identityKeys = new Set(
+    [...requestNameVariants(title), ...requestNameVariants(featuredOff), ...requestNameVariants(editionOff)]
+      .filter(Boolean).map(titleIdentityKey),
+  );
+  const spellings = requestNameVariants(featuredOff).map(spelling => {
+    const joined = spelling.replace(/ /g, '');
+    return {
+      words: new Set(spelling.split(' ').filter(Boolean)),
+      length: joined.length,
+      chars: gramCounts(joined, 1),
+      grams: gramCounts(joined, 2),
+    };
+  });
+  const probe = { blank: !requestName(title), identityKeys, spellings };
+  probeMemo.set(title, probe);
+  return probe;
+}
+
+// Whether a title could score at least `minScore` against the query, without
+// scoring it. A necessary condition, never a sufficient one, so it drops only
+// titles requestTitleSimilarity would score below the floor. Each bound is
+// read off requestTextSimilarity, which for a pair of spellings scores
+// max(0.45 t + 0.55 e, e) (at most 1 x that, a lossy reading less), with t
+// the shared words over the larger word count and e = 1 - d / max length:
+// - an identity match (score 1) needs a key the two share;
+// - otherwise the edit score must reach eNeed = (minScore - 0.45 t) / 0.55,
+//   or minScore itself, whichever is lower, so d <= k = (1 - eNeed) x max.
+//   Three lower bounds on d rule a title out without computing it: the
+//   length difference; the bag distance (an edit changes at most one
+//   character's count, so the two share at least max - k characters); and
+//   the q-gram lemma (they share at least max - 1 - 2k bigrams).
+// The epsilons keep float rounding from tightening a bound.
+function couldScoreNearTitle(query: NearTitleProbe, title: NearTitleProbe, minScore: number): boolean {
+  if (query.blank || title.blank) return true;
+  for (const key of query.identityKeys) if (title.identityKeys.has(key)) return true;
+  for (const want of query.spellings) {
+    for (const got of title.spellings) {
+      const longer = Math.max(want.length, got.length);
+      if (!longer) continue;
+      let shared = 0;
+      for (const word of want.words) if (got.words.has(word)) shared++;
+      const wordCount = Math.max(want.words.size, got.words.size);
+      const tokenScore = wordCount ? shared / wordCount : 0;
+      const editNeeded = Math.min(minScore, Math.max(0, (minScore - 0.45 * tokenScore) / 0.55));
+      if (editNeeded <= 1e-9) return true;
+      if (Math.min(want.length, got.length) + 1e-9 < editNeeded * longer) continue;
+      const edits = Math.floor((1 - editNeeded) * longer + 1e-9);
+      const charsNeeded = longer - edits;
+      if (charsNeeded > 0 && sharedGrams(want.chars, got.chars, charsNeeded) < charsNeeded) continue;
+      const gramsNeeded = longer - 1 - 2 * edits;
+      if (gramsNeeded <= 0 || sharedGrams(want.grams, got.grams, gramsNeeded) >= gramsNeeded) return true;
+    }
+  }
+  return false;
+}
+
+function scoreNearTitles<T extends { id: string; title?: string | null }>(
+  term: string,
+  query: NearTitleProbe,
+  rows: readonly T[],
+  minScore: number,
+  found: Array<{ row: T; score: number }>,
+): void {
+  for (const row of rows) {
+    if (!row.title) continue;
+    if (!couldScoreNearTitle(query, nearTitleProbe(row.title), minScore)) continue;
+    const score = requestTitleSimilarity(term, row.title);
+    if (score >= minScore) found.push({ row, score });
+  }
+}
+
+// The memo follows the library: once it holds well past the titles in hand,
+// keep only those (renamed and deleted titles drop out).
+function pruneNearTitleMemo(term: string, rows: ReadonlyArray<{ title?: string | null }>): void {
+  if (probeMemo.size <= rows.length * 2 + 1000) return;
+  const keep = new Set(rows.map(row => row.title).filter((title): title is string => !!title));
+  keep.add(term);
+  for (const title of probeMemo.keys()) if (!keep.has(title)) probeMemo.delete(title);
+}
+
+const byNearTitleScore = <T extends { id: string }>(a: { row: T; score: number }, b: { row: T; score: number }) =>
+  b.score - a.score || a.row.id.localeCompare(b.row.id);
+
+// The library titles near the listener's words, best first: every row whose
+// title scores at least `minScore`, as a full requestTitleSimilarity pass over
+// the rows would find, but only the rows the prefilter above keeps are scored.
+// Ties keep a stable order by id.
+export function nearTitleMatches<T extends { id: string; title?: string | null }>(
+  term: string,
+  rows: readonly T[],
+  minScore = NEAR_TITLE_MIN_SCORE,
+): Array<{ row: T; score: number }> {
+  const found: Array<{ row: T; score: number }> = [];
+  scoreNearTitles(term, nearTitleProbe(term), rows, minScore, found);
+  pruneNearTitleMemo(term, rows);
+  return found.sort(byNearTitleScore);
+}
+
+// The same answer for the request route, a slice of rows at a time with the
+// event loop between slices, so a large library never holds the controller in
+// one block (the first call after a start also builds every title's probe),
+// and the request's deadline can stop it between slices.
+export async function nearTitleMatchesInSlices<T extends { id: string; title?: string | null }>(
+  term: string,
+  rows: readonly T[],
+  { minScore = NEAR_TITLE_MIN_SCORE, sliceRows = 2000, signal }: { minScore?: number; sliceRows?: number; signal?: AbortSignal } = {},
+): Promise<Array<{ row: T; score: number }>> {
+  const query = nearTitleProbe(term);
+  const found: Array<{ row: T; score: number }> = [];
+  for (let start = 0; start < rows.length; start += sliceRows) {
+    signal?.throwIfAborted();
+    scoreNearTitles(term, query, rows.slice(start, start + sliceRows), minScore, found);
+    if (start + sliceRows < rows.length) await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  pruneNearTitleMemo(term, rows);
+  return found.sort(byNearTitleScore);
+}
+
 function evidenceText(evidence: RequestCandidateEvidence): string {
   return requestName(evidence.webText || '');
 }

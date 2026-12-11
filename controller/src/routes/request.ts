@@ -28,7 +28,7 @@ import {
 } from '../middleware/ratelimit.js';
 import { validatePublicBody } from '../middleware/validate.js';
 import { listenerDedicationSchema, listenerRequestSchema } from '../schemas/request.js';
-import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, requestTitleSimilarity, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
+import { asksForKindOfMusic, carriesListenerCredit, classifyListenerRequest, classifyUnsupportedLabels, directRequestUnsupported, isFramedTitleOnlyRequest, isRefusedOutcome, isLyricOrFilmDescription, leadingQuotedName, modelFreeRequest, nameSearchTerms, nearTitleMatchesInSlices, normalizeRequestMatch, pinExplicitRequestMatch, repairRequestMatch, requestArtistMatches, requestName, resolveDirectRequest, resolveExactName } from '../music/request-match.js';
 import { canonicalLanguage } from '../music/request-normalize.js';
 import { requestWaitClause } from '../broadcast/queue/pure.js';
 import { matchedRequestLookups, matchedRequestStandIn } from '../util/request-claim.js';
@@ -996,28 +996,26 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       fuzzySearch: async (term, options = {}) => {
         await library.load();
         throwIfRequestResolutionAborted(options.signal);
-        // Keep the database walk local and bounded. Candidate ranking remains
-        // in request-match; this prefilter only avoids handing the resolver
-        // the entire library and excludes blocked rows at the source.
-        return library.candidateFilterTracks()
-          .filter(row => row.title)
-          .map(row => ({
-            row,
-            score: requestTitleSimilarity(term, row.title),
-          }))
-          .filter(candidate => candidate.score >= 0.60)
-          .sort((a, b) => b.score - a.score || a.row.id.localeCompare(b.row.id))
+        // Keep the database walk local and bounded. The near-title lookup
+        // scores only the titles its prefilter cannot rule out, a slice at a
+        // time with the event loop between slices, and candidate
+        // ranking remains in request-match; this only avoids handing the
+        // resolver the entire library and excludes blocked rows at the source.
+        return (await nearTitleMatchesInSlices(term, library.trackTitles(), { signal: options.signal }))
           .slice(0, 250)
           .filter(({ row }) => !library.isBlockedId(row.id))
           .slice(0, 100)
-          .map(({ row }) => ({
-            id: row.id,
-            title: row.title ?? undefined,
-            artist: row.artist ?? undefined,
-            genres: row.genres,
-            genre: row.genre ?? undefined,
-            moods: row.moods,
-          }));
+          .map(({ row }) => {
+            const track = library.get(row.id);
+            return {
+              id: row.id,
+              title: row.title ?? undefined,
+              artist: row.artist ?? undefined,
+              genres: track?.genres ?? [],
+              genre: track?.genre ?? undefined,
+              moods: track?.moods ?? [],
+            };
+          });
       },
     },
     choose: (pool, { ranked = false } = {}) => {

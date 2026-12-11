@@ -256,6 +256,11 @@ export function candidateFilterTracks() {
   return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
+// The rows candidateFilterTracks walks, as id, title and artist only.
+export function trackTitles() {
+  return loaded ? rejectHeld(db.trackTitles()) : [];
+}
+
 export async function* candidateFilterTrackBatches() {
   if (!loaded) return;
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
