@@ -210,6 +210,7 @@ import {
   clipDurationMs,
   speechDurationMs,
   paddedSpeechMs,
+  exchangeWindowMs,
   writeHandoff,
   handoffsLanded,
   jingleAiredAtMs,
@@ -3484,7 +3485,9 @@ class Queue {
     const pauseTalk = wantsPauseTalk({
       enabled: settings.resolveActiveShow()?.pauseTalk === true,
       eligible: pauseTalkEligible,
-      clipMs: rendered.reduce((sum, l) => sum + speechDurationMs(l.wavPath, l.text), 0),
+      // Laid out as the break's batch airs it (exchangeWindowMs), so the bar is
+      // the conversation's length on air, not a lead-in and a tail per line.
+      clipMs: exchangeWindowMs(rendered),
       minSeconds: settings.get()?.pauseTalkMinSeconds,
     });
     const placement = resolveTalkPlacement({ pauseTalk, talkAir: currentTalkAir() });
@@ -3773,7 +3776,8 @@ class Queue {
       return false;
     }
     const pauseId = randomBytes(8).toString('hex');
-    const voiceWindowMs = clips.reduce((sum, c) => sum + speechDurationMs(c.wavPath, c.text), 0);
+    // One clip is speechDurationMs; an exchange is its batch's layout (#2435).
+    const voiceWindowMs = exchangeWindowMs(clips);
     // The predecessor's crossfade is mixed over the HEAD of this silence, so it
     // is budgeted into the silence and paid back as the release delay. The
     // station setting rather than the outgoing track's own stamp: `cross` reads
@@ -7111,8 +7115,8 @@ class Queue {
     await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
   }
 
-  // An exchange's break (#2435): the single-voice release above, once per
-  // line. Every line publishes under its own stable delivery id
+  // An exchange's break (#2435): onPauseTalkStarted's single-voice release,
+  // once per line. Every line publishes under its own stable delivery id
   // (pauseLineDeliveryIds: line 0 is the bare pause id), and the lines go out as
   // ONE batch whatever holdDuckBetweenSpeakers says: there is no music under
   // the silence to duck, so a per-line wait would only put dead air between the
@@ -7153,7 +7157,18 @@ class Queue {
       if (ownedThrough >= 0) {
         this.log('scheduler', `Pause-and-talk ${p.kind} recovery observed the mixer owning ${ownedThrough + 1} of ${ids.length} lines — not republishing them`);
       }
-      const rest = p.clips.slice(ownedThrough + 1);
+      let rest = p.clips.slice(ownedThrough + 1);
+      // A line whose audio went between arming and release (maybePushPauseTalk
+      // checked them all) would reach the mixer as a hole in the conversation.
+      // With nothing published the break disarms and the exchange keeps its
+      // ducked delivery, as at arming; once the mixer owns a line that is
+      // irrevocable, so only the lines before the missing one go out.
+      const missing = rest.findIndex(clip => !existsSync(clip.wavPath));
+      if (missing >= 0) {
+        if (ownedThrough < 0) throw new Error(`line ${missing + 1} of the exchange was reaped before release`);
+        this.log('error', `Pause-and-talk ${p.kind} line ${ownedThrough + missing + 2} of ${ids.length} was reaped before release — the rest of the exchange is dropped`);
+        rest = rest.slice(0, missing);
+      }
       if (rest.length) {
         const written = await this._airExchange(
           config.liquidsoap.sayFile,
@@ -7165,7 +7180,7 @@ class Queue {
               gainDb: voiceGainDb(p.kind, clip.persona),
               voiceId: ids[index],
               pauseDeliveryId: ids[index],
-              airMarkerPromise: waitForPauseLineStarted(ids, index, waitMs),
+              awaitAir: () => waitForPauseLineStarted(ids, index, waitMs),
               onQueued: q => this.onQueued(q, segs[index]),
             };
           }),

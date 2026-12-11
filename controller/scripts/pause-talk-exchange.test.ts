@@ -29,7 +29,7 @@ process.env.FAKE_PIPER_WAV = fakePiperWav;
 const { config } = await import('../src/config.js');
 const { PAUSE_TALK_COMMIT_FILE, writePauseTalkCommit, writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { speechDurationMs } = await import('../src/broadcast/queue/voice-io.js');
+const { exchangeWindowMs, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
 const { silenceDurationMs } = await import('../src/broadcast/pause-talk.js');
 const settings = await import('../src/settings.js');
 const { withTalkAir } = await import('../src/broadcast/talk-air.js');
@@ -43,10 +43,21 @@ await writeSilentWav(fakePiperWav, 6_000);
 
 const host = { id: 'host', name: 'Hana' } as any;
 const guest = { id: 'guest', name: 'Gus' } as any;
-const lines = () => [
-  { text: 'Here is the news, read by Gus.', wavPath: hostWav, persona: host, meta: {} },
-  { text: 'Thank you Hana. The headlines.', wavPath: guestWav, persona: guest, meta: {} },
+const lines = (hostPath = hostWav, guestPath = guestWav) => [
+  { text: 'Here is the news, read by Gus.', wavPath: hostPath, persona: host, meta: {} },
+  { text: 'Thank you Hana. The headlines.', wavPath: guestPath, persona: guest, meta: {} },
 ];
+// A test that reaps a line gets its own copies, so the shared clips survive.
+let copies = 0;
+async function ownLines() {
+  copies++;
+  const hostPath = join(root, `host-${copies}.wav`);
+  const guestPath = join(root, `guest-${copies}.wav`);
+  await writeSilentWav(hostPath, 1_200);
+  await writeSilentWav(guestPath, 1_400);
+  return { hostPath, guestPath, clips: lines(hostPath, guestPath) };
+}
+const logged = (text: string) => queue.djLog.some((entry: { message: string }) => entry.message.includes(text));
 const item = () => ({ track: { id: 'next', title: 'Next', artist: 'Artist', duration: 180 } }) as any;
 const waitFor = async (fn: () => boolean, timeoutMs = 10_000, what = 'condition') => {
   const until = Date.now() + timeoutMs;
@@ -104,12 +115,13 @@ test('a two-line exchange arms ONE silence for both lines and releases them in o
   const next = item();
   assert.equal(await queue.maybePushPauseTalk(next), true, 'an exchange can own a break');
   const p = (queue as any)._pendingVoice;
-  const voiceWindowMs = speechDurationMs(hostWav, lines()[0].text) + speechDurationMs(guestWav, lines()[1].text);
+  const voiceWindowMs = exchangeWindowMs(lines());
   assert.equal(p.pauseSilenceMs, silenceDurationMs({ voiceWindowMs, incomingCrossMs: p.pauseIncomingCrossMs }),
-    'the silence is budgeted on the summed exchange');
+    'the silence is budgeted on the exchange as its batch airs');
   const handed = readFileSync(config.liquidsoap.queueFile, 'utf8');
   assert.equal(handed.split('subwave_kind="pause-talk"').length - 1, 1, 'one silence item, not one per line');
   assert.ok(existsSync(PAUSE_TALK_COMMIT_FILE), 'the exchange is committed before the silence airs');
+  p.pauseIncomingCrossMs = 0; // release at once, not after the crossfade tail
   const pauseId: string = p.pauseId;
   rmSync(config.liquidsoap.queueFile, { force: true });
 
@@ -200,6 +212,167 @@ test('a restart after line 1 was booked does not book it again', async () => {
   assert.deepEqual(booked, ['Gus: Thank you Hana. The headlines.'], 'only the unbooked line is booked');
 });
 
+test('an exchange is budgeted as its batch lays it out: one lead-in, one tail', async () => {
+  const shortWav = join(root, 'short.wav');
+  await writeSilentWav(shortWav, 400);
+  const one = [lines()[0]];
+  assert.equal(exchangeWindowMs(one), speechDurationMs(hostWav, one[0].text), 'one clip is speechDurationMs exactly');
+  assert.equal(exchangeWindowMs([]), 0);
+
+  // The host's 1.2s line is long enough that the guest follows without a lead-in.
+  const both = lines();
+  const perLine = speechDurationMs(hostWav, both[0].text) + speechDurationMs(guestWav, both[1].text);
+  assert.equal(exchangeWindowMs(both), perLine - VOICE_LEADIN_MS - 700,
+    'a continuation adds only its clip: no lead-in, and no tail until the last line');
+
+  // After a short line, or one whose length is only estimated, the next line
+  // keeps its lead-in, as airVoiceExchange gives it one.
+  const afterShort = [{ ...both[0], wavPath: shortWav }, both[1]];
+  assert.equal(exchangeWindowMs(afterShort),
+    speechDurationMs(shortWav, '') + speechDurationMs(guestWav, '') - 700);
+  const afterUnmeasured = [{ ...both[0], wavPath: join(root, 'missing.wav') }, both[1]];
+  assert.equal(exchangeWindowMs(afterUnmeasured),
+    speechDurationMs(join(root, 'missing.wav'), both[0].text) + speechDurationMs(guestWav, '') - 700);
+});
+
+test('a line reaped before release disarms the break with nothing published', async () => {
+  clearPauseProtocol();
+  booked.length = 0;
+  queue.djLog = [];
+  (queue as any)._pendingVoice = null;
+  const own = await ownLines();
+  assert.equal(queue.holdForNextTrack('news', own.clips, { exchange: true, pauseTalk: true }), true);
+  assert.equal(await queue.maybePushPauseTalk(item()), true);
+  const p = (queue as any)._pendingVoice;
+  p.pauseIncomingCrossMs = 0; // release at once, not after the crossfade tail
+  const pauseId: string = p.pauseId;
+  rmSync(config.liquidsoap.queueFile, { force: true });
+
+  // The guest's audio goes after the silence was armed, before it airs.
+  rmSync(own.guestPath);
+  silenceStarts(pauseId);
+  queue.onPauseTalkStarted();
+  await waitFor(() => !p.pauseId, 5_000, 'the break to disarm');
+
+  assert.equal(say(), '', 'no line is published, so no conversation airs with a hole in it');
+  assert.equal(p.pauseTalk, false, 'the exchange falls back to its ducked boundary delivery');
+  assert.equal((queue as any)._pendingVoice, p, 'and keeps its slot for it');
+  assert.ok(logged('reaped before release'));
+  await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+  assert.deepEqual(booked, []);
+  (queue as any)._pendingVoice = null;
+});
+
+test('a line reaped after the mixer owns an earlier one drops only the rest', async () => {
+  clearPauseProtocol();
+  booked.length = 0;
+  queue.djLog = [];
+  (queue as any)._pendingVoice = null;
+  const own = await ownLines();
+  const pauseId = '6666666666666666';
+  await writePauseTalkCommit({
+    kind: 'news', clips: own.clips, daypart: null, exchange: true, t: Date.now(),
+    pauseTalk: true, pauseId, pauseArmedAt: Date.now(), pauseIncomingCrossMs: 0,
+    pauseSilenceMs: 20_000, pauseTrackKey: 'id:next', pauseDelaySec: 10,
+  });
+  queue.recover();
+  mixerTakes(pauseId);
+  rmSync(own.guestPath);
+  silenceStarts(pauseId);
+
+  queue.onPauseTalkStarted();
+  await waitFor(() => queue.pendingVoiceTalk() === null, 10_000, 'the slot to clear');
+  assert.equal(say(), '', 'the reaped line is never published');
+  assert.deepEqual(booked, ['Hana: Here is the news, read by Gus.'], 'the owned line is booked, never replayed ducked');
+  assert.ok(logged('line 2 of 2 was reaped before release'));
+  await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+});
+
+test('a line the mixer has not taken is never written over: the rest of the exchange stops', async () => {
+  clearPauseProtocol();
+  booked.length = 0;
+  queue.djLog = [];
+  (queue as any)._pendingVoice = null;
+  assert.equal(queue.holdForNextTrack('news', lines(), { exchange: true, pauseTalk: true }), true);
+  assert.equal(await queue.maybePushPauseTalk(item()), true);
+  const pauseId: string = (queue as any)._pendingVoice.pauseId;
+  (queue as any)._pendingVoice.pauseIncomingCrossMs = 0; // release at once
+  rmSync(config.liquidsoap.queueFile, { force: true });
+
+  // What the batch writer reports once it stops.
+  let landed: unknown[] | null = null;
+  const realAirExchange = (queue as any)._airExchange;
+  (queue as any)._airExchange = async (path: string, clips: any[], opts: any) => {
+    landed = await realAirExchange(path, clips, opts);
+    return landed;
+  };
+  try {
+    silenceStarts(pauseId);
+    queue.onPauseTalkStarted();
+    await waitFor(() => say().includes(`subwave_pause_delivery="${pauseId}"`), 10_000, 'line 1 publication');
+    // The mixer stalls past writeHandoff's wait, so the next write would
+    // replace line 1. It must stop instead.
+    await waitFor(() => landed !== null, 10_000, 'the batch to stop');
+    assert.equal(landed!.length, 2);
+    assert.ok(landed![0], 'line 1 landed');
+    assert.equal(landed![1], null, 'line 2 was not written');
+    assert.ok(say().includes(`subwave_pause_delivery="${pauseId}"`), 'line 1 is still there, not overwritten');
+    assert.ok(!say().includes(`${pauseId}-1`), 'line 2 was never written');
+
+    // The mixer takes line 1 late; it airs and is booked once.
+    mixerTakes(pauseId);
+    await waitFor(() => queue.pendingVoiceTalk() === null, 10_000, 'the slot to clear');
+  } finally {
+    (queue as any)._airExchange = realAirExchange;
+  }
+  assert.deepEqual(booked, ['Hana: Here is the news, read by Gus.']);
+  assert.ok(logged('line 2 of 2 never reached the mixer'));
+  assert.equal(say(), '', 'nothing more is published');
+  await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+});
+
+test('a restart after line 1 was accepted but not started publishes only line 2 and books both once', async () => {
+  clearPauseProtocol();
+  booked.length = 0;
+  (queue as any)._pendingVoice = null;
+  const pauseId = '5555555555555555';
+  await writePauseTalkCommit({
+    kind: 'news', clips: lines(), daypart: null, exchange: true, t: Date.now(),
+    pauseTalk: true, pauseId, pauseArmedAt: Date.now(), pauseIncomingCrossMs: 0,
+    pauseSilenceMs: 20_000, pauseTrackKey: 'id:next', pauseDelaySec: 10,
+  });
+  queue.recover();
+  // The mixer took the host's line before the controller died; it has not started.
+  mixerTakes(pauseId, { start: false });
+  silenceStarts(pauseId);
+
+  const published: (string | null | undefined)[] = [];
+  const realAirExchange = (queue as any)._airExchange;
+  (queue as any)._airExchange = (path: string, clips: any[], opts: any) => {
+    published.push(...clips.map(c => c.pauseDeliveryId));
+    return realAirExchange(path, clips, opts);
+  };
+  try {
+    queue.onPauseTalkStarted();
+    await waitFor(() => say().includes(`subwave_pause_delivery="${pauseId}-1"`), 10_000, 'line 2 publication');
+    assert.deepEqual(booked, [], 'nothing is booked before it starts');
+    // Line 1 starts, then the mixer takes and starts line 2.
+    writeFileSync(config.liquidsoap.pauseVoiceStartedFile, JSON.stringify({
+      deliveryId: pauseId, startedAt: Date.now() / 1000,
+    }));
+    mixerTakes(`${pauseId}-1`);
+    await waitFor(() => queue.pendingVoiceTalk() === null, 10_000, 'the slot to clear');
+  } finally {
+    (queue as any)._airExchange = realAirExchange;
+  }
+  assert.deepEqual(published, [`${pauseId}-1`], 'the accepted line is never republished');
+  assert.deepEqual(booked, [
+    'Hana: Here is the news, read by Gus.',
+    'Gus: Thank you Hana. The headlines.',
+  ], 'each line is booked once, in order');
+  await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+});
+
 test('a commit naming several clips without being an exchange is discarded', async () => {
   clearPauseProtocol();
   (queue as any)._pendingVoice = null;
@@ -258,6 +431,15 @@ test('only an eligible exchange over the threshold takes a break; banter stays d
     await withTalkAir('next-track', () => queue.deliverExchange(spoken, 'programme-intro', { castNames }));
     assert.equal((queue as any)._pendingVoice.pauseTalk, false, 'a programme beat never takes a break');
     queue.dropPendingVoice('test cleanup');
+
+    // On air the two 6s lines take 13.5s (one lead-in, one tail). A lead-in
+    // and a tail per line would make it 15s and clear a 14s bar it does not.
+    await settings.update({ pauseTalkMinSeconds: 14 });
+    await withTalkAir('next-track', () =>
+      queue.deliverExchange(spoken, 'news', { castNames, pauseTalkEligible: true }));
+    assert.equal((queue as any)._pendingVoice.pauseTalk, false, 'the bar is the conversation as it airs');
+    queue.dropPendingVoice('test cleanup');
+    await settings.update({ pauseTalkMinSeconds: 10 });
 
     await settings.update({
       shows: [{ id: 'pause_show', name: 'Pause Show', topic: 'tests', personaId, pauseTalk: false }],

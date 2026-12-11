@@ -236,9 +236,11 @@ export interface ExchangeClip {
   // the voice id and the pause delivery id, and its start acknowledgement read
   // off the pause markers in place of the generic voice marker. Omitted, the
   // line mints an id and awaits the voice marker, as every exchange always has.
+  // awaitAir is called only once the line is written, so a line the batch
+  // stops before never starts a wait for a start that cannot come.
   voiceId?: string;
   pauseDeliveryId?: string | null;
-  airMarkerPromise?: Promise<number | null>;
+  awaitAir?: () => Promise<number | null>;
 }
 
 interface AirExchangeOptions {
@@ -293,6 +295,26 @@ export function batchExchangeDelivery(): boolean {
 // estimated length keeps the lead-in: the safe direction is 800 ms of air.
 const CONTINUATION_MIN_PREV_MS = 2 * VOICE_MARKER_POLL_MS;
 
+// The lead-in a batched exchange gives line `index`: none after a line long
+// enough to be a continuation, as above. The one rule airVoiceExchange lays the
+// lines out by and exchangeWindowMs budgets them by.
+function exchangeLeadinMs(clips: readonly { wavPath: string }[], index: number): number {
+  const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
+  return prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS ? 0 : VOICE_LEADIN_MS;
+}
+
+// How long a batched exchange holds the air, laid out as airVoiceExchange lays
+// it: each line's clip and its own lead-in (none for a continuation), then one
+// duck tail after the last line, because the voice queue never empties between
+// them. One clip gives speechDurationMs exactly. Per-line speechDurationMs
+// would count a lead-in and a tail for every line, ~1.5s each that a silence
+// sized on it airs as dead air at the end of a pause-and-talk break (#2435).
+export function exchangeWindowMs(clips: readonly { wavPath: string; text: string }[]): number {
+  if (!clips.length) return 0;
+  return clips.reduce((sum, clip, index) =>
+    sum + clipDurationMs(clip.wavPath, clip.text) + exchangeLeadinMs(clips, index), 0) + VOICE_TAIL_MS;
+}
+
 export async function airVoiceExchange(
   path: string,
   clips: readonly ExchangeClip[],
@@ -300,9 +322,8 @@ export async function airVoiceExchange(
 ): Promise<(VoiceHandoff | null)[]> {
   const prepared = clips.map((clip, index) => {
     const clipMs = clipDurationMs(clip.wavPath, clip.text);
-    const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
-    const continuation = prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS;
-    const leadinMs = continuation ? 0 : VOICE_LEADIN_MS;
+    const leadinMs = exchangeLeadinMs(clips, index);
+    const continuation = leadinMs === 0;
     const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + VOICE_TAIL_MS);
     const voiceId = clip.voiceId || mintVoiceId();
     const pauseDeliveryId = clip.pauseDeliveryId ?? null;
@@ -378,7 +399,7 @@ export async function airVoiceExchange(
         // Registered before this line can air: the mixer plays queued lines in
         // order, so the last one may wait a whole conversation. A marker that
         // still arrives early is buffered briefly by the reader.
-        const aired = p.clip.airMarkerPromise
+        const aired = p.clip.awaitAir?.()
           ?? awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
         handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, aired };
         if (index === 0) {

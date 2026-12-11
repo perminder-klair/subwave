@@ -904,8 +904,10 @@ export async function runCapability(
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }
+    // The caller's opt-in, as the solo announce below takes it: a programme
+    // beat passes false and keeps its ducked placement on a co-hosted show too.
     const delivery = await queue.deliverExchange(result.lines, cap.kind, {
-      castNames: [host, ...guests].map(p => p.name), pauseTalkEligible: true,
+      castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.
