@@ -28,7 +28,8 @@ export const dashKeys = {
   // and the preview it invalidates alongside is stale the moment one lands.
   takeoverWindow: () => ['dash', 'takeover', 'window'] as const,
   steer: () => ['dash', 'steer'] as const,
-  // The admin seam read (GET /dj/seam). A transition ask invalidates it.
+  // The admin seam read (GET /dj/seam). A queue edit or a transition ask
+  // invalidates it: either can change what is armed.
   seam: () => ['dash', 'seam'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,

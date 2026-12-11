@@ -52,6 +52,7 @@ test('station: each gate on its own turns it away, with its own reason', () => {
   assert.equal(policy.stationVeto({ ...GO, quietOnly: true }), 'quiet-only');
   assert.equal(policy.busyVeto({ bulkPassRunning: true, inFlight: false }), 'bulk-pass');
   assert.equal(policy.busyVeto({ bulkPassRunning: false, inFlight: true }), 'in-flight');
+  assert.equal(policy.busyVeto({ bulkPassRunning: false, inFlight: false, beatGridInFlight: true }), 'beat-grid');
 });
 
 test('station: off is the first answer, so a station without the feature reads nothing else', () => {

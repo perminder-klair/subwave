@@ -144,6 +144,8 @@ services:
       - TTS_HEAVY_URL=${TTS_HEAVY_URL:-http://tts-heavy:8080}
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=${ANALYZE_URL:-http://analyzer:8080}
+      - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}
+      - BEAT_THIS_MODEL=${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # The music router (below). Only used when Admin → Music source selects it.
       - MUSIC_ROUTER_URL=${MUSIC_ROUTER_URL:-http://router:4534}
       # The router's uid (see the router service's `user:`); the controller hands it state/router/config.json and data/.
@@ -393,6 +395,11 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=${ANALYZE_OUTRO_SECONDS:-}
+      # Beat This opt-in for window grids and explicit whole-track preparation.
+      # Unset keeps librosa's bar-grid path.
+      - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}
+      - ANALYZE_DOWNBEAT_THREADS=${ANALYZE_DOWNBEAT_THREADS:-}
+      - BEAT_THIS_MODEL=${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
       # Anonymous HF downloads are rate-limited; same var as tts-heavy.
       - HF_TOKEN=${HF_TOKEN:-}
     volumes:

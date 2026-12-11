@@ -473,9 +473,12 @@ export default function DashPanel() {
     toastOnError: false,
     request: (vars, fetcher) => sendQueueEdit(fetcher, vars.path, vars),
     onDone: async (_data, _vars, client) => {
+      // A move or remove changes the pairs and can lapse a transition ask
+      // (#2518), so the Seams card reads again now, not on its next poll.
       await Promise.all([
         client.invalidateQueries({ queryKey: dashKeys.status() }),
         client.invalidateQueries({ queryKey: dashKeys.requests() }),
+        client.invalidateQueries({ queryKey: dashKeys.seam() }),
       ]);
     },
   });

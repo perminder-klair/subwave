@@ -24,10 +24,16 @@ import { queue } from '../../broadcast/queue.js';
 import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
-import { validateBodyAsync } from '../../middleware/validate.js';
+import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import {
+  beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
+  type BeatGridBackfillBody, type BeatGridSettingsBody,
+} from '../../schemas/beat-grid.js';
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
+import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
+import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -47,6 +53,54 @@ interface LibrarySong {
 }
 
 export const router = express.Router();
+
+router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
+
+router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
+  const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
+  await settings.update({ audio: {
+    ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
+    ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
+    ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),
+  } });
+  return res.json(beatGridStatus());
+});
+
+router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, refresh } = req.body as BeatGridBackfillBody;
+  if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
+    return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
+  }
+  return res.status(202).json(beatGridStatus());
+});
+
+router.patch('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillPauseBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { paused } = req.body as { paused: boolean };
+  if (!pauseBeatGridBackfill(paused)) return res.status(409).json({ error: 'No beat grid backfill is running.' });
+  return res.json(beatGridStatus());
+});
+
+router.post('/library/beat-grids/cancel', requireAdmin, (_req, res) => {
+  stopBeatGridBackfill();
+  return res.json(beatGridStatus());
+});
+
+// Explicit whole-recording preparation. Uses the installed analyzer and a
+// single in-flight grid request, independent of the normal tagging pass.
+router.post('/library/track/:id/beat-grid', requireAdmin, async (req, res) => {
+  const device = req.query.device ?? 'auto';
+  if (device !== 'auto' && device !== 'cpu' && device !== 'gpu') {
+    return res.status(400).json({ error: 'device must be auto, cpu or gpu' });
+  }
+  try {
+    const result = await prepareWholeBeatGrid(String(req.params.id), device);
+    const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
+    return res.status(status[result.outcome]).json(result);
+  } catch {
+    return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare the beat grid.' });
+  }
+});
 
 // `cursor` is an opaque base64 of `albumOffset:songIndexInAlbum`; nextCursor is
 // null only at the end of the walk. A page that spends its scan budget before

@@ -20,6 +20,7 @@ export type PickStemsVeto =
   | 'quiet-only'     // quiet-only analysis: no Demucs while anyone may be listening
   | 'bulk-pass'      // a bulk pass holds the worker
   | 'in-flight'      // one pick-time separation at a time
+  | 'beat-grid'      // a whole-track grid is using the analyzer
   // Analyzer
   | 'no-facets'      // the backend predates the facet protocol (or is unknown)
   | 'no-demucs'      // the light image, or Demucs failed to load
@@ -59,9 +60,10 @@ export function stationVeto(s: PickStemsStation): PickStemsVeto | null {
 
 // Whether the worker is spoken for: a bulk pass (its pidfile) or another
 // pick-time separation.
-export function busyVeto(b: { bulkPassRunning: boolean; inFlight: boolean }): PickStemsVeto | null {
+export function busyVeto(b: { bulkPassRunning: boolean; inFlight: boolean; beatGridInFlight?: boolean }): PickStemsVeto | null {
   if (b.bulkPassRunning) return 'bulk-pass';
   if (b.inFlight) return 'in-flight';
+  if (b.beatGridInFlight) return 'beat-grid';
   return null;
 }
 
