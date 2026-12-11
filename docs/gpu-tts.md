@@ -52,9 +52,18 @@ The catch: the published `subwave-tts-heavy` image installs **CPU-only PyTorch
 wheels** (`docker/Dockerfile.tts-heavy` pins
 `--index-url https://download.pytorch.org/whl/cpu`). PyTorch built that way
 cannot see a GPU, so even with `TTS_HEAVY_DEVICE=cuda` the worker prints
-`CUDA requested but unavailable — falling back to cpu` and runs on the CPU
-anyway. Genuinely using the card needs a CUDA PyTorch build *and* the GPU handed
-into the container. That's the native route below.
+
+```
+[chatterbox-worker] CUDA requested, but this build has CPU-only torch (2.6.0+cpu) — falling back to cpu. Use a CUDA build of torch: see docs/gpu-tts.md
+```
+
+and runs on the CPU anyway. Genuinely using the card needs a CUDA PyTorch build
+*and* the GPU handed into the container. That's the native route below.
+
+The worker tells the two apart. A CUDA build of torch that still sees no card
+says so instead (`CUDA requested, but torch 2.6.0+cu124 sees no GPU …`): the
+image is right, and the fault is on the host — the NVIDIA driver, the Container
+Toolkit, or the device reservation (see the legacy-runtime note under step 3).
 
 ---
 
@@ -182,7 +191,9 @@ docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \
 ### 3. Confirm it grabbed the card
 
 The sidecar log should show `loading ChatterboxTurboTTS on device=cuda` with no
-fallback warning:
+`CUDA requested, but …` warning before it. `CPU-only torch` there means the
+build did not pick up the CUDA index; `sees no GPU` means the card isn't
+reaching the container:
 
 ```bash
 docker compose logs -f tts-heavy
