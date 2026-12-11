@@ -1022,6 +1022,12 @@ export async function load() {
             return [];
           }
         })(),
+        // Same explicit composition rule as compatParams: missing here, the
+        // switch would save and then vanish on the next restart.
+        compatSendLanguage:
+          typeof stored.tts?.cloud?.compatSendLanguage === 'boolean'
+            ? stored.tts.cloud.compatSendLanguage
+            : DEFAULTS.tts.cloud.compatSendLanguage,
       },
       remote: {
         url:
@@ -2197,6 +2203,15 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       // settings/compat-params.ts.
       if (c.compatParams !== undefined) {
         next.tts.cloud.compatParams = validateCompatParams(c.compatParams);
+      }
+      // openai-compatible: send the persona's ISO language code (see
+      // deliveryHint). A new field, so strict: a non-boolean is refused rather
+      // than coerced. load() still repairs a hand-edited value to off.
+      if (c.compatSendLanguage !== undefined) {
+        if (typeof c.compatSendLanguage !== 'boolean') {
+          throw new Error('tts.cloud.compatSendLanguage must be a boolean');
+        }
+        next.tts.cloud.compatSendLanguage = c.compatSendLanguage;
       }
       // Fish credentials live only in process env/state/secrets.env. Clear the
       // legacy inline compatibility slot on every Fish save so a later provider

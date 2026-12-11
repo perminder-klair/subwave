@@ -102,6 +102,13 @@ Save. The DJ now renders its voice on your GPU. Assign the Cloud engine per
 segment kind if you only want the heavy voice for some moments (e.g. station IDs
 on the GPU, routine time checks on local Piper).
 
+If the server runs a **multilingual** model and your DJs speak different
+languages, turn on **Send each DJ's language** (same card, shown for this
+provider only). Each request then carries the persona's language as an ISO code
+(`language: fr`), so a French DJ is not read with the server's default accent. A
+line mixing languages sends none, and a `language` row of your own under the
+extra generation parameters wins.
+
 ### Cloning a voice on this route
 
 The OpenAI speech API has **no field for a per-request reference clip**, so
