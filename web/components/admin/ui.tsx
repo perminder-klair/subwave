@@ -219,14 +219,14 @@ export interface SegProps extends AriaAttributes {
   options: SegOption[];
   accent?: boolean;
   onChange?: (id: string) => void;
-  /** Lay the tabs out as an even grid filling the width (columns set by the
-   *  caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-6`). The group draws the
-   *  top and left rules and each tab its own right and bottom ones, so a wrapped
-   *  row keeps every border, which flex-wrap with `border-l` does not, and an
-   *  unselected tab stays the card's own background, as in the plain layout.
-   *  Tabs stretch to their row, so a two-line label never leaves a band, and
-   *  the grid hugs its tabs with the plain layout's padding (pass `auto`
-   *  columns, e.g. `grid-cols-[repeat(6,auto)]`, to keep tabs their own width). */
+  /** Lay the tabs out as a hairline grid that hugs its tabs, with the columns
+   *  set by the caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]`
+   *  (`auto` columns keep each tab its own width; `grid-cols-N` makes them
+   *  equal). The group draws the top and left rules and each tab its own right
+   *  and bottom ones, so a wrapped row keeps every border, which flex-wrap with
+   *  `border-l` does not, and an unselected tab stays the card's own
+   *  background, as in the plain layout. Tabs stretch to their row, so a
+   *  two-line label never leaves a band. */
   fill?: string;
 }
 

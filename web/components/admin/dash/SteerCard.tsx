@@ -332,46 +332,46 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
             {/* The strip and its exact-minutes box share a row, the box right-justified
                 into the space the strip leaves; a narrow card wraps it below. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Controller
-              control={form.control}
-              name="until"
-              render={({ field }) => (
-                <Seg
-                  aria-label="Steer duration"
-                  fill="grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]"
-                  value={field.value === 'once' ? ONCE_SEG : field.value === 'schedule-change' ? SCHEDULE_SEG : String(minutes ?? '')}
-                  options={[
-                    { id: ONCE_SEG, label: 'once', title: 'Queue one track and store no steer' },
-                    ...PRESETS.map(m => ({ id: String(m), label: m < 60 ? `${m}m` : `${m / 60}h` })),
-                    { id: SCHEDULE_SEG, label: 'next show', title: 'Until the weekly schedule moves to the next show' },
-                  ]}
-                  onChange={id => {
-                    if (id === ONCE_SEG || id === SCHEDULE_SEG) {
-                      field.onChange(id === ONCE_SEG ? 'once' : 'schedule-change');
-                      form.setValue('minutes', undefined, { shouldValidate: true });
-                      return;
-                    }
-                    field.onChange('fixed');
-                    form.setValue('minutes', Number(id), { shouldValidate: true });
-                  }}
-                />
+              <Controller
+                control={form.control}
+                name="until"
+                render={({ field }) => (
+                  <Seg
+                    aria-label="Steer duration"
+                    fill="grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]"
+                    value={field.value === 'once' ? ONCE_SEG : field.value === 'schedule-change' ? SCHEDULE_SEG : String(minutes ?? '')}
+                    options={[
+                      { id: ONCE_SEG, label: 'once', title: 'Queue one track and store no steer' },
+                      ...PRESETS.map(m => ({ id: String(m), label: m < 60 ? `${m}m` : `${m / 60}h` })),
+                      { id: SCHEDULE_SEG, label: 'next show', title: 'Until the weekly schedule moves to the next show' },
+                    ]}
+                    onChange={id => {
+                      if (id === ONCE_SEG || id === SCHEDULE_SEG) {
+                        field.onChange(id === ONCE_SEG ? 'once' : 'schedule-change');
+                        form.setValue('minutes', undefined, { shouldValidate: true });
+                        return;
+                      }
+                      field.onChange('fixed');
+                      form.setValue('minutes', Number(id), { shouldValidate: true });
+                    }}
+                  />
+                )}
+              />
+              {until === 'fixed' && (
+                <div className="ml-auto flex items-center gap-2 text-[10px] text-muted">
+                  <span>or exactly</span>
+                  <TextField
+                    control={form.control}
+                    name="minutes"
+                    label="Minutes"
+                    numeric
+                    className="w-16 min-w-0 [&_[data-slot=field-label]]:sr-only [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
+                    min={STEER_MIN_MINUTES}
+                    max={STEER_MAX_MINUTES}
+                  />
+                  <span>min</span>
+                </div>
               )}
-            />
-            {until === 'fixed' && (
-              <div className="ml-auto flex items-center gap-2 text-[10px] text-muted">
-                <span>or exactly</span>
-                <TextField
-                  control={form.control}
-                  name="minutes"
-                  label="Minutes"
-                  numeric
-                  className="w-16 min-w-0 [&_[data-slot=field-label]]:sr-only [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
-                  min={STEER_MIN_MINUTES}
-                  max={STEER_MAX_MINUTES}
-                />
-                <span>min</span>
-              </div>
-            )}
             </div>
             {untilSchedule && (
               <span className="text-[10px] text-muted">
