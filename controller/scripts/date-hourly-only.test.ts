@@ -22,7 +22,7 @@ const { generateHourlyTime, generateIntro, generateAdLib, generateSaySuggestions
 const { buildSituation } = await import('../src/skills/_agent.js');
 const { buildSegmentTools, fetchSegmentData, withSkillDate } = await import('../src/llm/internal/tools/segment-tools.js');
 const { englishDateLine } = await import('../src/llm/internal/prompts/context.js');
-const { dateDetailFor, fullDateText, skillDateDetail, skillWantsFullDate } = await import('../src/broadcast/date-policy.js');
+const { dateDetailFor, daysAgoText, fullDateText, releaseYearAgo, skillDateDetail, skillWantsFullDate, withPublishedAgo } = await import('../src/broadcast/date-policy.js');
 const { findDatePhrases, stripDateSentences } = await import('../src/broadcast/date-phrases.js');
 const { HOURLY_CHECK_STRIPPED, promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
 const { queue } = await import('../src/broadcast/queue.js');
@@ -229,6 +229,53 @@ test('the direct (pool) path hands a date-subject skill\'s result the date too (
   assert.equal('today' in news, false);
   const failing = { kind: 'curiosity', config: {}, toolFn: async () => { throw new Error('boom'); } };
   assert.deepEqual(await fetchSegmentData(failing, moment(), {}), { error: 'boom' });
+});
+
+test('a feed item keeps its published day and gains how long ago it was, from the station day (#2513)', () => {
+  const headlines = {
+    headlines: [
+      { title: 'Today', published: '2026-11-30' },
+      { title: 'Yesterday', published: '2026-11-29' },
+      { title: 'Across a month', published: '2026-10-31' },
+      { title: 'Across a year', published: '2025-11-30' },
+      { title: 'Ahead of our clock', published: '2026-12-01' },
+      { title: 'A moment, not a day', published: '2026-11-29T10:00:00Z' },
+      { title: 'Undated' },
+      { title: 'Its own', published: '2026-11-01', publishedAgo: 'a while back' },
+    ],
+  };
+  const dated = withSkillDate({ kind: 'news', config: {} }, moment(), headlines);
+  assert.deepEqual(dated.headlines.map((h: { publishedAgo?: string }) => h.publishedAgo ?? null), [
+    'today', '1 day ago', '30 days ago', '365 days ago', null, null, null, 'a while back',
+  ]);
+  assert.equal(dated.headlines[1].published, '2026-11-29', 'the absolute day stays beside it');
+  assert.equal('today' in dated, false, 'a weekday-only skill is still handed no year');
+  assert.equal('publishedAgo' in headlines.headlines[0], false, 'the tool\'s own result is not mutated');
+  // No station day, no count; and data without headlines is returned as it came.
+  assert.equal(withPublishedAgo(headlines, undefined), headlines);
+  const plain = { available: true, items: [{ published: '2026-11-29' }] };
+  assert.equal(withSkillDate({ kind: 'news', config: {} }, moment(), plain), plain);
+  assert.equal(daysAgoText('2026-03-01', '2026-03-02'), '1 day ago', 'across a month end');
+  assert.equal(daysAgoText('2024-02-28', '2024-03-01'), '2 days ago', 'across a leap day');
+});
+
+test('both tool paths hand a feed skill its relative days, and the director never the year (#2513)', async () => {
+  const cap = { kind: 'news', toolName: 'news_tool', toolDesc: 'news', config: {}, toolFn: async () => ({ headlines: [{ title: 'A', detail: null, published: '2026-11-29' }] }) };
+  const seen: Record<string, { headlines: Array<{ publishedAgo?: string }> }> = {};
+  const tools = buildSegmentTools(moment(), {}, [cap], { onResult: (kind, data) => { seen[kind] = data; } });
+  await tools.news_tool.execute({}, {} as never);
+  assert.equal(seen.news.headlines[0].publishedAgo, '1 day ago');
+  assert.equal('today' in seen.news, false);
+  const direct = await fetchSegmentData(cap, moment(), {});
+  assert.equal(direct.headlines[0].publishedAgo, '1 day ago');
+});
+
+test('a release year counts from the station year (#2513)', () => {
+  assert.equal(releaseYearAgo(2026, 2026), 'this year');
+  assert.equal(releaseYearAgo(2025, 2026), 'last year');
+  assert.equal(releaseYearAgo('1964', 2026), '62 years ago');
+  assert.equal(releaseYearAgo(2027, 2026), null, 'after the station year');
+  assert.equal(releaseYearAgo(2025, null), null, 'no station year');
 });
 
 test('the album-anniversary tool counts from the station year, not the host clock', async () => {

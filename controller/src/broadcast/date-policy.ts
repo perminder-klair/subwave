@@ -36,13 +36,15 @@
 //
 // The weekday-only writers are not given the year, deliberately: a year in
 // every context block would be a fact a model says on air, which is the
-// problem this module exists to stop. That leaves a known gap: some of their
-// prompts do carry dated source data with no station year to place it
-// against, namely a news feed item's `published` day (skills/feed.ts) in the
-// director's and the news skill's prompts, and the `Release year:` Sleeve
-// Note on links (prompts/sleeve-notes.ts). A model guessing its training year
-// can misread those the same way. Closing it (a `today` for any skill whose
-// data is dated, or a relative "1 day ago" form) is a follow-up, not done here.
+// problem this module exists to stop. Their prompts still carry dated source
+// data, though: a news feed item's `published` day (skills/feed.ts) in the
+// director's and the news skill's prompts, and the `Release year:` Sleeve Note
+// on links (prompts/sleeve-notes.ts). A model guessing its training year read
+// those the way it read the "on this day" item, so each keeps its absolute
+// date and gains a relative form beside it, counted from the station's date
+// (#2513): `publishedAgo` ("1 day ago") on a feed item, from withPublishedAgo
+// below for every skill's data, and "Release year: 2025 (last year)" from
+// releaseYearAgo. Neither hands the prompt a year it did not already carry.
 
 import { declaredBool } from '../skills/abstain-policy.js';
 
@@ -131,4 +133,52 @@ export function withYearsAgo(cap: DatedSkill | null | undefined, data: any, now:
     return ago == null ? data : { ...data, yearsAgo: ago };
   }
   return data;
+}
+
+// Days between two station-calendar days, YYYY-MM-DD each; null for anything else.
+function daysBetween(from: string, to: string): number | null {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const a = day.exec(from);
+  const b = day.exec(to);
+  if (!a || !b) return null;
+  const ms = Date.UTC(+b[1], +b[2] - 1, +b[3]) - Date.UTC(+a[1], +a[2] - 1, +a[3]);
+  return Number.isFinite(ms) ? Math.round(ms / 86_400_000) : null;
+}
+
+/** How long ago a station day was, from today's station day: "today", "1 day ago", "N days ago"; null when it is unknown or after today. */
+export function daysAgoText(day: unknown, today: unknown): string | null {
+  const n = daysBetween(String(day ?? ''), String(today ?? ''));
+  if (n == null || n < 0) return null;
+  return n === 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`;
+}
+
+/**
+ * Any skill's data with `publishedAgo` beside each feed item's `published`
+ * day, counted from the station's `iso` day. The generated feed tool's shape,
+ * `headlines[]`, is the dated one; keyed by shape rather than kind, because any
+ * skill with a `feed:` line gets that tool. `published` itself is kept, a
+ * `publishedAgo` the tool wrote is kept, a day after today gets none (a feed's
+ * clock ahead of ours), and anything else is returned as it came.
+ */
+export function withPublishedAgo<T>(data: T, today: unknown): T {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  const headlines = (data as { headlines?: unknown }).headlines;
+  if (!Array.isArray(headlines)) return data;
+  let changed = false;
+  const dated = headlines.map((item: unknown) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || 'publishedAgo' in item) return item;
+    const ago = daysAgoText((item as { published?: unknown }).published, today);
+    if (ago == null) return item;
+    changed = true;
+    return { ...item, publishedAgo: ago };
+  });
+  return changed ? { ...data, headlines: dated } : data;
+}
+
+/** A release year counted from the station's year: "this year", "last year", "N years ago"; null when either is unknown or the release is after it. */
+export function releaseYearAgo(year: unknown, now: number | null): string | null {
+  if (now == null) return null;
+  const ago = yearsBefore(year, now);
+  if (ago == null) return null;
+  return ago === 0 ? 'this year' : ago === 1 ? 'last year' : `${ago} years ago`;
 }

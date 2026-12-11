@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
 import { spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
-import { fullDateText, skillWantsFullDate, stationYear, withYearsAgo } from '../../../broadcast/date-policy.js';
+import { fullDateText, skillWantsFullDate, stationYear, withPublishedAgo, withYearsAgo } from '../../../broadcast/date-policy.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
 // `{ error }` degradation. The forced segment path needs it because the AGENT
@@ -80,11 +80,17 @@ export function buildSegmentTools(
 // agent's tool call above, fetchSegmentData below). A result that is not a
 // plain object, or an error, is left as it is; a `today` the tool wrote
 // itself is kept.
+//
+// Every other skill gets no `today` and no year, but its dated items (a feed's
+// `published` day) gain a relative `publishedAgo` from the station's day
+// (withPublishedAgo, #2513), so a news item from yesterday never reads as
+// "from the future" against a guessed year either.
 export function withSkillDate(cap: any, ctx: any, data: any): any {
-  if (!skillWantsFullDate(cap)) return data;
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) return data;
-  const today = 'today' in data ? null : fullDateText(ctx?.date);
-  return withYearsAgo(cap, today ? { ...data, today } : data, stationYear(ctx?.date));
+  const dated = withPublishedAgo(data, ctx?.date?.iso);
+  if (!skillWantsFullDate(cap)) return dated;
+  const today = 'today' in dated ? null : fullDateText(ctx?.date);
+  return withYearsAgo(cap, today ? { ...dated, today } : dated, stationYear(ctx?.date));
 }
 
 // Direct-call variant for the non-agentic segment path (pool mode, where the
