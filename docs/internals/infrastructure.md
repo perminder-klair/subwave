@@ -198,7 +198,13 @@ one place that maps a tag to a build; the README, `docs/unraid.md`,
 `docs/tts-heavy.md` and the in-app guides link here or name a tag by its card
 rather than restate it. The analyze worker names a card's tag too, when its
 CUDA self-test fails and it falls back to cpu (`cuda_arch_tag` in
-`analyze_worker.py`). The card is tested once per worker process, and cpu
+`analyze_worker.py`), and so does the Chatterbox worker, with the
+`TTS_HEAVY_CUDA_TAG` for its card, from its own copy of the table
+(`chatterbox_worker.py`; `check-publish-matrix.test.ts` pins each copy to its
+image's tags). That is the net under an upgrade: an older card that built the
+cu124 sidecar locally before #2527 pulls the cu128 `:latest` until its
+operator sets the tag, and falls back to cpu with the tag named rather than
+failing every line. The analyzer's card is tested once per worker process, and cpu
 stays until the process exits, whatever the failure. When the card was out of
 memory under a co-resident TTS or LLM, the warning says so: restarting the
 analyzer once that memory is free puts it back on the GPU. The worker never

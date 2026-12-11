@@ -261,14 +261,23 @@ def speak():
           The default <code className="bs-code-inline">tts-heavy</code> image installs
           CPU-only PyTorch wheels, so setting{' '}
           <code className="bs-code-inline">TTS_HEAVY_DEVICE=cuda</code> on its own falls back
-          to CPU (the sidecar log says the image is the reason). To drive the card natively
-          (and keep reference-WAV cloning), bring the sidecar up with the{' '}
+          to CPU, and the sidecar log says the image is the reason (
+          <code className="bs-code-inline">this build has CPU-only torch</code>). To drive the
+          card natively (and keep reference-WAV cloning), bring the sidecar up with the{' '}
           <code className="bs-code-inline">docker-compose.tts-heavy-gpu.yml</code> overlay. It
           swaps in the published{' '}
           <code className="bs-code-inline">subwave-tts-heavy-cuda</code> image and carries the
-          GPU reservation for you; cards older than the RTX 20-series pick their build with{' '}
-          <code className="bs-code-inline">TTS_HEAVY_CUDA_TAG</code>. No rebuild, just a host
-          with the NVIDIA Container Toolkit.
+          GPU reservation for you. No rebuild, just a host with the NVIDIA Container Toolkit.
+        </p>
+        <p>
+          <strong>Older cards need their own build.</strong> The default build starts at the
+          RTX 20-series. A GTX 10-series or older card, or a Volta card, needs{' '}
+          <code className="bs-code-inline">TTS_HEAVY_CUDA_TAG=pascal</code> (or{' '}
+          <code className="bs-code-inline">maxwell</code>, or{' '}
+          <code className="bs-code-inline">volta</code>) in <code className="bs-code-inline">.env</code>,
+          including on an install that used to build the sidecar locally. Without it the voice
+          falls back to CPU, and the sidecar log names the card and the tag to set (
+          <code className="bs-code-inline">cannot run on the …</code>).
         </p>
         <p className="text-muted">
           The full step-by-step for both routes lives in{' '}

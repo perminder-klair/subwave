@@ -156,6 +156,20 @@ needs the **cu124** build:
 echo 'TTS_HEAVY_CUDA_TAG=pascal' >> .env   # or maxwell, volta, or <version>-cu124 to pin
 ```
 
+> **Upgrading from a local build on an older card?** Before this image existed
+> the overlay built the sidecar locally, and Maxwell, Pascal and Volta cards
+> (GTX 900- and 10-series, Titan V, V100) built it against the cu124 index.
+> The overlay now pulls, and the default it pulls is the cu128 build, which
+> has no kernels for those cards; the old `CHATTERBOX_TORCH_INDEX_URL` line in
+> `.env` is ignored. Set `TTS_HEAVY_CUDA_TAG=pascal` (or `maxwell`, or
+> `volta`) before your next `up`. If you miss it, the voice still works: the
+> worker test-runs one op on the card, finds no kernels for it and falls back
+> to the CPU, with a log line that names the tag to set:
+>
+> ```
+> [chatterbox-worker] CUDA requested, but torch 2.9.1+cu128 cannot run on the NVIDIA GeForce GTX 1060 6GB (sm_61; built for [...]): this image's torch has no kernels for sm_61. Set TTS_HEAVY_CUDA_TAG=pascal in .env, the build for this card, and pull again (docs/gpu-tts.md) — falling back to cpu
+> ```
+
 The two builds differ in torch. `chatterbox-tts` hard-pins `torch==2.6.0`,
 whose CUDA kernels stop at sm_90 and which has no cu128 wheel. The cu124 build
 keeps that pin; its wheel still ships Maxwell, Pascal and Volta kernels. The
@@ -212,7 +226,9 @@ running it until a pull replaces it.
 
 The sidecar log should show `loading ChatterboxTurboTTS on device=cuda` with no
 `CUDA requested, but …` warning before it. `CPU-only torch` there means the
-build did not pick up the CUDA index; `sees no GPU` means the card isn't
+build did not pick up the CUDA index; `cannot run on the <card>` means this
+build has no kernels for the card, and the line names the
+`TTS_HEAVY_CUDA_TAG` to set; `sees no GPU` means the card isn't
 reaching the container:
 
 ```bash

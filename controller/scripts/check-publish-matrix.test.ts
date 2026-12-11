@@ -242,9 +242,9 @@ test('subwave-tts-heavy-cuda still needs one primary and one owner per tag', () 
 // sm → tag table (_ARCH_TAGS in analyze_worker.py). A tag added to or renamed
 // in the matrix, or in that table, alone would have the warning point
 // operators at a tag that is never published.
-function workerArchTags(source: string): string[] {
+function workerArchTags(source: string, file = 'analyze_worker.py'): string[] {
   const table = /^_ARCH_TAGS = \(\n([\s\S]*?)^\)/m.exec(source);
-  assert.ok(table, 'analyze_worker.py has an _ARCH_TAGS table');
+  assert.ok(table, `${file} has an _ARCH_TAGS table`);
   return [...table[1].matchAll(/\(\(\d+, \d+\), "([a-z]+)"\)/g)].map((m) => m[1]);
 }
 
@@ -253,6 +253,20 @@ test("the analyze worker's arch-tag table names exactly the published architectu
   const fromWorker = workerArchTags(worker);
   const published = loadMatrix(readFileSync(WORKFLOW, 'utf8'))
     .filter((e) => e.image === 'subwave-analyzer-cuda')
+    .flatMap((e) => String(e.arch_tags ?? '').split(/\s+/).filter(Boolean));
+  assert.ok(fromWorker.length > 0, 'the table parsed');
+  assert.deepEqual([...fromWorker].sort(), [...published].sort());
+});
+
+// The Chatterbox worker has its own copy (it ships in the tts-heavy image, not
+// the analyzer's), and its fallback warning names TTS_HEAVY_CUDA_TAG from it
+// (#2527). tts-heavy-cuda is outside the lockstep, so it is pinned to its own
+// image's tags.
+test("the Chatterbox worker's arch-tag table names exactly subwave-tts-heavy-cuda's tags", () => {
+  const worker = readFileSync(join(import.meta.dirname, 'chatterbox_worker.py'), 'utf8');
+  const fromWorker = workerArchTags(worker, 'chatterbox_worker.py');
+  const published = loadMatrix(readFileSync(WORKFLOW, 'utf8'))
+    .filter((e) => e.image === 'subwave-tts-heavy-cuda')
     .flatMap((e) => String(e.arch_tags ?? '').split(/\s+/).filter(Boolean));
   assert.ok(fromWorker.length > 0, 'the table parsed');
   assert.deepEqual([...fromWorker].sort(), [...published].sort());
