@@ -84,8 +84,8 @@ function checkHost(): Finding[] {
 }
 
 // Only when a tunnel container exists. tunnelLinkAdvice() says what is wrong
-// and whether it fails: a detached tunnel, or one docker failed to start (a
-// reboot that started it before Caddy), answers nothing at its public address.
+// and whether it fails: a detached tunnel, or one docker failed to start, answers
+// nothing at its public address.
 function checkTunnel(): Finding[] {
   const s = readTunnelStatus();
   if (!s.mode) return [];

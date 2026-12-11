@@ -422,11 +422,12 @@ docker compose \
 
 On a `prod` install the CLI runs the tunnel for you, with no router or firewall
 change. It starts one `cloudflared` container, `sub-wave-tunnel`, outside the
-compose project, inside the Caddy container's network namespace, pointed at
-Caddy's tunnel listener: `http://127.0.0.1:8080`. That listener binds loopback
-and isn't published, so nothing but the tunnel can reach it, and Caddy can
-believe the listener address Cloudflare hands it. It needs the bundled edge, so
-`prod-byo` and `dev` stacks use the manual setup below.
+compose project, on the compose file's tunnel network (`sub-wave-tunnel-net`),
+which holds only it and Caddy, pointed at Caddy's tunnel listener:
+`http://caddy:8080`. That listener isn't published and trusts only the tunnel
+network's containers, so Caddy can believe the listener address Cloudflare
+hands the tunnel. It needs the bundled edge, so `prod-byo` and `dev` stacks use
+the manual setup below.
 
 ```bash
 subwave tunnel start --quick     # temporary https://….trycloudflare.com address, no account
@@ -446,7 +447,7 @@ For a permanent address, create the tunnel in the Cloudflare dashboard first:
 
 1. Zero Trust → Networks → Tunnels → Create a tunnel, type Cloudflared.
 2. Add a public hostname (for example `radio.example.com`) with the service
-   set to `http://127.0.0.1:8080`, whatever your `CADDY_PORT` is.
+   set to `http://caddy:8080`, whatever your `CADDY_PORT` is.
 3. Copy the install command it shows. `subwave tunnel start` accepts the whole
    command or just the token at its end.
 
@@ -461,36 +462,48 @@ The CLI waits for Cloudflare to accept the token, and only then saves it and
 the address to `.env` (`SUBWAVE_TUNNEL_TOKEN`, `SUBWAVE_TUNNEL_URL`). A token
 Cloudflare refuses is reported and nothing is saved. Once it connects, the CLI
 reads back the service Cloudflare gave the hostname and warns if it isn't
-`http://127.0.0.1:8080`; a dashboard edit applies within seconds. The container
-runs with `--restart unless-stopped`, but that does not bring it back after
-every reboot: Docker starts containers in parallel at boot, and a tunnel that
-starts before Caddy fails ("cannot join network of a non running container")
-and is never retried. Until something repairs it the public address answers
-nothing; `subwave status` and `subwave doctor` report it as down, and the next
-`subwave start`, `restart`, `update` or `subwave tunnel start` brings it back
-at the same address.
+`http://caddy:8080`; a dashboard edit applies within seconds. The container
+runs with `--restart unless-stopped` and depends on no other container, so it
+comes back by itself after a reboot, whichever of it and Caddy docker starts
+first, and a Caddy restart or recreate leaves it connected
+([#2513](https://github.com/perminder-klair/subwave/issues/2513)).
 `subwave stop` pauses it and `subwave start` resumes it, so the public address
 never serves 502s in front of a stopped stack. A quick tunnel is closed by
 `subwave stop` instead, since its address can't be kept.
 
-Sharing Caddy's namespace has one cost: it is the namespace of the Caddy
-container that is running now. When Caddy is recreated or restarted, the
-tunnel stays up in the old one and answers nothing. `subwave start`, `restart`
-and `update` put a named tunnel back by themselves (a quick tunnel is closed,
-since its address can't be kept). If Caddy is recreated some other way, by a
-raw `docker compose up` or a crash, `subwave status` and `subwave doctor` show
-the tunnel as cut off from Caddy, and `subwave tunnel start` reattaches it.
+The tunnel network keeps `docker compose down` from removing it while the
+tunnel runs (compose says "Resource is still in use" and carries on). A raw
+`docker compose down` while the tunnel is stopped does remove it, and docker
+then can't start the tunnel again; `subwave start` makes it again, at the same
+address. If its default addresses (`10.217.250.0/29`) clash with a network of
+yours, set `SUBWAVE_TUNNEL_SUBNET`, `SUBWAVE_TUNNEL_GATEWAY` and
+`SUBWAVE_TUNNEL_PEERS` together in `.env` (`.env.example` explains them), then
+with the stack down and the tunnel stopped run `docker network rm
+sub-wave-tunnel-net`.
 
-A tunnel started by an older CLI still comes in through the host port, at
-`http://host.docker.internal:7700`, and keeps working, but every listener
-shares one address (below). `subwave status` points it out. To move it, set the
-hostname's service to `http://127.0.0.1:8080` in the dashboard, then run
-`subwave tunnel start`; with an older CLI, run `subwave update` first so Caddy
-has the tunnel listener. If that tunnel also routes other hostnames (other
-services on your network), check them first: in Caddy's namespace the tunnel
-can no longer reach `host.docker.internal` or the default bridge, so those
-routes stop answering, and `subwave tunnel start` warns about each one. Give
-them a tunnel of their own.
+A tunnel started by an older CLI keeps working as it is, and `subwave status`
+points out how to move it:
+
+- From #2462 until #2513 the tunnel ran inside Caddy's network namespace, at
+  `http://127.0.0.1:8080`. That namespace belongs to the Caddy container
+  running now, so a Caddy restart or recreate cuts the tunnel off, and after a
+  reboot it can lose the race with Caddy and stay down. `subwave start`,
+  `restart` and `update` still put such a tunnel back as it was (a quick one is
+  closed, since its address can't be kept), and once its hostname's service is
+  already `http://caddy:8080` and Caddy is on the tunnel network (run `subwave
+  update` first if your CLI is newer than your compose file) they move it there
+  instead.
+- Before #2462 the tunnel came in through the host port, at
+  `http://host.docker.internal:7700`, and every listener shares one address
+  (below).
+
+To move either, set the hostname's service to `http://caddy:8080` in the
+dashboard, then run `subwave tunnel start`; with an older CLI, run `subwave
+update` first so Caddy is on the tunnel network. If that tunnel also routes
+other hostnames (other services on your network), check them first: from the
+tunnel network it can't reach `host.docker.internal`, the default bridge or
+anything else, so those routes stop answering, and `subwave tunnel start` warns
+about each one. Give them a tunnel of their own.
 
 Once either kind of tunnel is up:
 
@@ -537,11 +550,11 @@ public route so every request must pass through the tunnel:
   `127.0.0.1:${CADDY_PORT:-7700}:80` (or firewall port 7700 to the tunnel host)
   and use `http://127.0.0.1:7700` below.
 - If `cloudflared` runs in Docker, do what the CLI does: run it with
-  `--network container:sub-wave-caddy` and use `http://127.0.0.1:8080`, Caddy's
-  loopback-only tunnel listener. Caddy then keys every listener on the address
-  Cloudflare set, with nothing to trust or close, and the host port can stay.
-  Recreate the `cloudflared` container whenever Caddy is recreated or restarted
-  (see [With the `subwave` CLI](#with-the-subwave-cli)). Otherwise remove
+  `--network sub-wave-tunnel-net` and use `http://caddy:8080`, Caddy's tunnel
+  listener. Caddy then keys every listener on the address Cloudflare set, with
+  nothing to trust or close, and the host port can stay. Run no other
+  container on that network: the listener trusts every container on it.
+  Otherwise remove
   Caddy's host `ports` mapping, attach `cloudflared` to SUB/WAVE's private
   Docker network, and use `http://caddy:80`. The tunnel must then be the only
   public ingress.

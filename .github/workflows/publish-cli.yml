@@ -300,8 +300,9 @@ jobs:
   #
   # IMAGES must track the `image:` refs in the compose files embedded by
   # cli/scripts/embed-assets.ts (docker-compose.yml, docker-compose.byo.yml,
-  # docker-compose.dev.yml, docker-compose.analyzer-gpu.yml — analyzer covers
-  # both `subwave-analyzer${ANALYZER_HEAVY:+-heavy}` variants). The aio images
+  # docker-compose.dev.yml, docker-compose.analyzer-gpu.yml,
+  # docker-compose.tts-heavy-gpu.yml — analyzer covers both
+  # `subwave-analyzer${ANALYZER_HEAVY:+-heavy}` variants). The aio images
   # (subwave-aio, -aio-heavy, -aio-cuda) are left out on purpose: the CLI never
   # runs them, so they don't hold up the CLI release.
   #
@@ -323,7 +324,7 @@ jobs:
           set -euo pipefail
           OWNER="${OWNER,,}"        # GHCR repository names are lowercase
           VERSION="${TAG#v}"        # metadata-action's {{version}} is bare semver
-          IMAGES="subwave-caddy subwave-broadcast subwave-controller subwave-web subwave-analyzer subwave-analyzer-heavy subwave-analyzer-cuda subwave-tts-heavy"
+          IMAGES="subwave-caddy subwave-broadcast subwave-controller subwave-web subwave-analyzer subwave-analyzer-heavy subwave-analyzer-cuda subwave-tts-heavy subwave-tts-heavy-cuda"
           ACCEPT="application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
 
           # The HTTP status of an anonymous manifest HEAD, asked the way a

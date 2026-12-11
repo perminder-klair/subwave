@@ -196,6 +196,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatParams: Array.isArray(v.tts?.cloud?.compatParams)
           ? v.tts.cloud.compatParams.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') }))
           : [],
+        compatSendLanguage: v.tts?.cloud?.compatSendLanguage === true,
       },
       remote: { url: v.tts?.remote?.url ?? '' },
       // Per-engine voice level (dB), keyed by engine id — `pocket-tts` (hyphen).

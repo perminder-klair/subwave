@@ -112,8 +112,8 @@ export async function runRestartCommand(opts: RestartOpts = {}): Promise<void> {
     const past = action === 'build' ? 'rebuilt + recreated' : action === 'recreate' ? 'recreated' : 'restarted';
     ok(`${service} ${past}.`);
   }
-  // Caddy, or a service `up` recreated Caddy beside, takes the tunnel's
-  // namespace with it. A no-op while the tunnel is still attached.
+  // Caddy, or a service `up` recreated Caddy beside, takes a #2462 tunnel's
+  // namespace with it. A no-op for a tunnel on the tunnel network.
   if (current.env === 'prod') reportTunnelRepair();
   await pauseForEnter();
 }

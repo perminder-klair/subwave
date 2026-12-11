@@ -63,6 +63,9 @@ export interface CloudTtsCfg {
   // text on both sides; the controller coerces each value to its JSON type at
   // send time (settings/compat-params.ts).
   compatParams: { key: string; value: string }[];
+  // openai-compatible only: send each DJ's language as an ISO `language` field.
+  // Absent reads as off, matching the controller's load().
+  compatSendLanguage: boolean;
 }
 
 export interface TtsFallbackForm {

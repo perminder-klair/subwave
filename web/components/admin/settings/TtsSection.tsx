@@ -39,7 +39,7 @@ import { GEMINI_LIBRARY_LANGUAGE_MAX } from '../../../lib/schemas.generated';
 import { VoicePicker } from '../tts/VoicePicker';
 import { buildGeminiSaveBlock } from './geminiSavePayload';
 import { ELEVENLABS_VS_DEFAULTS, FISH_TTS_DEFAULTS } from './form-state';
-import { decideCloudSave } from './cloudSavePayload';
+import { compatCloudSaveFields, decideCloudSave } from './cloudSavePayload';
 import { ModelCombobox } from '../llm/ModelCombobox';
 import { cn } from '../../../lib/cn';
 import { fieldAria } from '../../../lib/form';
@@ -332,6 +332,34 @@ function FishAudioSettingsField({
   );
 }
 
+// openai-compatible only (tts.cloud.compatSendLanguage): the speaking DJ's
+// language as an ISO code in each request. The controller owns the mapping and
+// the mixed-language rule (deliveryHint in cloud-speech.ts).
+export function CompatLanguageField({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
+  const aria = fieldAria('tts-compat-language', undefined, { hasDescription: true });
+  return (
+    <div className="field mt-4">
+      <Label {...aria.labelledByProps}>Send each DJ’s language</Label>
+      <Seg
+        {...aria.groupProps}
+        value={form.tts.cloud.compatSendLanguage ? 'on' : 'off'}
+        options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
+        onChange={v => setForm(f => ({
+          ...f,
+          tts: { ...f.tts, cloud: { ...f.tts.cloud, compatSendLanguage: v === 'on' } },
+        }))}
+      />
+      <p {...aria.descriptionProps} className="field-hint max-w-[620px]">
+        Adds the DJ’s on-air language as an ISO code (<code>language: fr</code>)
+        to each request, for multilingual servers such as Chatterbox that
+        otherwise speak every language with their default accent. A line mixing
+        languages sends none. Your own <code>language</code> request parameter,
+        if set, wins.
+      </p>
+    </div>
+  );
+}
+
 // Quick-add names for the servers operators actually run. These are hints, not
 // a schema — a compatibility server accepts whatever its own implementation
 // defines, which is exactly why the field is free-form (issue #1317).
@@ -603,9 +631,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   // with untouched blank rows dropped. Otherwise an operator who presses "Add
   // parameter" and saves leaves the form permanently dirty against a saved list
   // that never contained the empty row.
-  const effectiveCompatParams = form.tts.cloud.compatParams
-    .map(p => ({ key: p.key.trim(), value: p.value.trim() }))
-    .filter(p => p.key || p.value);
+  const compatSave = compatCloudSaveFields(form.tts.cloud);
+  const effectiveCompatParams = compatSave.compatParams;
 
   const save = async () => {
     // Managed-provider keys must land first: Fish voice discovery reads the saved
@@ -670,7 +697,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
           temperature: form.tts.cloud.temperature,
           topP: form.tts.cloud.topP,
           latency: form.tts.cloud.latency,
-          compatParams: effectiveCompatParams,
+          compatParams: compatSave.compatParams,
+          compatSendLanguage: compatSave.compatSendLanguage,
           // Compat servers use their own scoped slot; the legacy shared slot is
           // cleared on Fish or any provider transition (managed credentials live
           // in secrets.env).
@@ -745,6 +773,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     topP?: number;
     latency?: 'low' | 'normal' | 'balanced';
     compatParams?: { key?: string; value?: string }[];
+    compatSendLanguage?: boolean;
   };
   const savedTts: {
     enabled?: boolean;
@@ -813,6 +842,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     || form.tts.cloud.voiceSimilarityBoost !== (savedCloud.voiceSimilarityBoost ?? ELEVENLABS_VS_DEFAULTS.voiceSimilarityBoost)
     || form.tts.cloud.voiceUseSpeakerBoost !== (savedCloud.voiceUseSpeakerBoost ?? ELEVENLABS_VS_DEFAULTS.voiceUseSpeakerBoost)
     || compatParamsDirty
+    // Absent reads as off, like the controller's load().
+    || compatSave.compatSendLanguage !== (savedCloud.compatSendLanguage === true)
     || form.tts.cloud.temperature !== (savedCloud.temperature ?? FISH_TTS_DEFAULTS.temperature)
     || form.tts.cloud.topP !== (savedCloud.topP ?? FISH_TTS_DEFAULTS.topP)
     || form.tts.cloud.latency !== (savedCloud.latency ?? FISH_TTS_DEFAULTS.latency)
@@ -1553,6 +1584,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <ElevenLabsVoiceSettingsField form={form} setForm={setForm} />
               )}
               {isFish && <FishAudioSettingsField form={form} setForm={setForm} />}
+              {isCompat && <CompatLanguageField form={form} setForm={setForm} />}
               {isCompat && <CompatParamsField form={form} setForm={setForm} />}
             </div>
           </div>
