@@ -64,7 +64,6 @@ export async function selectBrainQueueTrack(selection: z.infer<typeof brainQueue
     songs=result.songs.filter(song=>!song.albumId||song.albumId===id);
   }
   await library.load();
-  await blocklist.load();
   const candidates=blocklist.rejectBlocked([...new Map(songs.filter(song=>song?.id&&song.title).map(song=>[song.id,song])).values()]);
   if (!candidates.length) throw fail('No playable tracks were found in this selection. Check Library → Blocked.');
   const ctx=await getFullContext();

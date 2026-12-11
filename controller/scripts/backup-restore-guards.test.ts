@@ -45,7 +45,7 @@ const { router } = await import('../src/routes/backup.js');
 const { BACKUP_FORMAT, BACKUP_VERSION } = await import('../src/backup/zip.js');
 const { readTemplate, discoverSeededKinds } = await import('../src/skills/loader.js');
 const blocklist = await import('../src/music/blocklist.js');
-const { buildBackupZip: buildBackupFile } = await import('../src/backup/zip.js');
+const { buildBackupZip } = await import('../src/backup/zip.js');
 await blocklist.load();
 await blocklist.add({ type: 'track', id: 'station-own', name: 'Kept Out', artist: 'A', album: 'B' });
 await discoverSeededKinds();
@@ -64,11 +64,6 @@ function backupOf(members: [string, string | Buffer][]): Buffer {
 async function restore(body: Buffer) {
   const res = await fetch(`${base}/backup/import`, { method: 'POST', body: new Uint8Array(body) });
   return { status: res.status, body: await res.json() as any };
-}
-async function buildBackupZip() {
-  const built = await buildBackupFile();
-  try { return new AdmZip(readFileSync(built.path)); }
-  finally { await built.cleanup(); }
 }
 
 const weatherTpl = await readTemplate('weather');

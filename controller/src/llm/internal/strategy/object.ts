@@ -32,8 +32,7 @@ export async function djObject({
   // selection code learns the verified queued track only after djObject
   // returns, before withFailover records the successful call.
   telemetry = {},
-  // Optional caller-supplied abort signal; it is also used by the tighter
-  // simple-segment caller budget and is carried unchanged through failover.
+  // Includes the tighter simple-segment caller budget; never reset for failover.
   signal = undefined,
   // Optional diagnostics callback; the return value remains the decoded object.
   onUsage = undefined,
@@ -121,10 +120,7 @@ export async function djObject({
             usage,
             perf,
             warnings,
-            // Full, untruncated — the /debug surface shows the whole call, and
-            // the ring buffer holds only 120 entries so size isn't a concern.
-            // (A .slice(0, 500) here used to cut pick reasons mid-sentence in
-            // /admin/debug; the durable events.jsonl still caps via cap().)
+            // Keep /debug output complete; durable events still apply cap().
             extra: { system, user: prompt, response: JSON.stringify(object), ...telemetry },
           };
         } catch (err) {

@@ -1255,7 +1255,7 @@ export const sleeveNotesPatchSchema = settingsBlockOf({
       accessToken: settingsTrimmedString(
         2000,
         'sleeveNotes.providers.genius.accessToken must be 0-2000 chars',
-      ),
+      ).transform(stripSecretControlChars),
     }),
   }),
 });

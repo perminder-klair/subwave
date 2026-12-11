@@ -81,21 +81,16 @@ function isSidecar(data: unknown): boolean {
 }
 
 router.get('/backup/export', requireAdmin, async (req, res) => {
-  let archive: Awaited<ReturnType<typeof buildBackupZip>> | null = null;
   try {
-    archive = await buildBackupZip();
+    const zip = await buildBackupZip();
     const stamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="subwave-backup-${stamp}.zip"`,
     );
-    return res.sendFile(archive.path, error => {
-      void archive?.cleanup();
-      if (error && !res.headersSent) res.status(500).json({ error: error.message });
-    });
+    res.send(zip.toBuffer());
   } catch (err: any) {
-    await archive?.cleanup().catch(() => {});
     res.status(500).json({ error: err.message });
   }
 });
@@ -390,9 +385,7 @@ router.get('/backup/file/:name', requireAdmin, async (req, res) => {
     }
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
-    return res.sendFile(path, error => {
-      if (error && !res.headersSent) res.status(500).json({ error: error.message });
-    });
+    res.send(await readFile(path));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

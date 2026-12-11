@@ -13,13 +13,10 @@
 // free-space pre-flight declines a write that would not fit. That pre-flight
 // FAILS OPEN — an unmeasurable filesystem still gets the write attempted.
 import { readdir, statfs, unlink } from 'node:fs/promises';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { rename } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import * as settings from '../settings.js';
+import { writeFileAtomic } from '../util/atomic-file.js';
 import { buildBackupZip } from './zip.js';
 import {
   backupDue,
@@ -92,10 +89,12 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
 
   const name = scheduledBackupName(now);
   let bytes = 0;
-  let archive: Awaited<ReturnType<typeof buildBackupZip>> | null = null;
   try {
-    archive = await buildBackupZip();
-    bytes = archive.bytes;
+    // writeFileAtomic renames a `<name>.<hex>.tmp` into place, so a half-written
+    // archive is never listed by GET /backup/restorable and a crash mid-write
+    // leaves no corrupt restore point.
+    const buf = (await buildBackupZip()).toBuffer();
+    bytes = buf.length;
     const shortfall = freeSpaceShortfall(await freeSpaceBytes(), bytes);
     if (shortfall !== null) {
       // No file is written, so no stamp is recorded and the next tick retries.
@@ -103,13 +102,11 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
         + `headroom, ${mb(shortfall)} MB short on ${STATE_DIR}`;
       return { ...failed(why), sweptTemps, errors: [...errors, why] };
     }
-    await writeBackupArchiveAtomically(archive.path, join(STATE_DIR, name));
+    await writeFileAtomic(join(STATE_DIR, name), buf);
   } catch (err: any) {
     // No file was written, so no stamp was recorded and the next tick retries.
     const why = `backup failed: ${err.message}`;
     return { ...failed(why), sweptTemps, errors: [...errors, why] };
-  } finally {
-    await archive?.cleanup().catch(() => {});
   }
 
   // Re-list rather than appending to `names`: the write just changed the dir,
@@ -131,17 +128,6 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
 }
 
 const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
-
-async function writeBackupArchiveAtomically(source: string, target: string): Promise<void> {
-  const temp = `${target}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await pipeline(createReadStream(source), createWriteStream(temp, { flags: 'wx', mode: 0o600 }));
-    await rename(temp, target);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
-  }
-}
 
 /**
  * Free bytes on the state dir's volume, or NaN when `statfs` cannot answer. What

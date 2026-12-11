@@ -2,10 +2,10 @@
 // Run: npm test -- verified-facts
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const root = mkdtempSync(join(tmpdir(), 'subwave-verified-facts-'));
+const root = createTempDir(join(tmpdir(), 'subwave-verified-facts-'));
 process.env.STATE_DIR = root;
 const {
   sleeveNotesFor, contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor,
@@ -92,8 +92,8 @@ const prompt = linkPrompt({
     activeShow: { name: 'Night Drive', moods: ['euphoric'] },
   },
 });
-assert.match(prompt, /Task: Write a natural, brief DJ introduction to the track now playing/);
-assert.match(prompt, /Music facts are limited to the supplied Verified Facts, Sleeve Notes, Story Spark and episode source data/);
+assert.match(prompt, /Task: Give a brief spoken introduction to the track now playing/);
+assert.match(prompt, /Music facts are limited to the exact entries in Verified facts/);
 assert.match(prompt, /day of week is for accuracy, not generic atmosphere/);
 assert.match(prompt, /First station play” is not a premiere or a world premiere/);
 assert.match(prompt, /Prefer a plain, accurate introduction to invented atmosphere/);
@@ -110,6 +110,8 @@ const extendedPrompt = linkPrompt({
     category: 'musical-connections', attribution: 'Wikipedia',
   },
 });
+assert.match(extendedPrompt, /Task: Write a natural, brief DJ introduction to the track now playing/);
+assert.match(extendedPrompt, /Music facts are limited to the supplied Verified Facts, Sleeve Notes, Story Spark and episode source data/);
 assert.match(extendedPrompt, /Sleeve Notes:\n- Album: After Laughter Comes Tears\./);
 assert.match(extendedPrompt, /Story Spark — optional research material for this link/);
 assert.match(extendedPrompt, /About: the recording now playing/);
@@ -117,5 +119,5 @@ assert.match(extendedPrompt, /Supported fact: The recording features an unusual 
 assert.match(extendedPrompt, /Source: Wikipedia/);
 assert.match(extendedPrompt, /weave a complete supported detail into the introduction wherever it flows naturally/);
 assert.match(extendedPrompt, /If a supported detail and track identification cannot both fit naturally, pass on the Spark/);
-rmSync(root, { recursive: true, force: true });
+await removeTempDir(root);
 console.log('verified facts: all tests passed');

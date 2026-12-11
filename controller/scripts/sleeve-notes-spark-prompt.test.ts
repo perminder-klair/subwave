@@ -100,6 +100,33 @@ test('production link generation honors Spark suppression and a short vocal runw
 
 });
 
+test('a Spark link gets the free-text link\'s one writer retry, judged on its speech', async (t) => {
+  // The first test left Extended Sleeve Notes on and a usable claim saved.
+  const db = open();
+  db.prepare('UPDATE sleeve_claim_uses SET released_at = ? WHERE aired_at IS NULL').run(new Date().toISOString());
+  const leaked = { speech: 'This is Band with Song, привет.', sparkDecision: 'use', reason: 'A story' };
+  const clean = { speech: 'This is Band with Song.', sparkDecision: 'pass', reason: 'Clean retry' };
+  const replies = [leaked, clean];
+  const prompts: string[] = [];
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected network call'); });
+  const leg = primaryLeg();
+  for (const model of new Set([leg.model, leg.noThinkModel])) {
+    t.mock.method(model, 'doGenerate', async (options: unknown) => {
+      prompts.push(JSON.stringify(options));
+      return { content: [{ type: 'text', text: JSON.stringify(replies.shift() ?? clean) }],
+        finishReason: { unified: 'stop', raw: 'stop' }, warnings: [],
+        usage: { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 4, text: 4, reasoning: 0 } } };
+    });
+  }
+  const args = { current: { id: 'local', artist: 'Band', title: 'Song', vocalRanges: [{ startMs: 8_000, endMs: 9_000 }] },
+    persona: { name: 'DJ', linkStyle: 'conversational', language: 'English' } };
+  assert.equal(await generateLink(args), clean.speech);
+  assert.equal(prompts.length, 2, 'one retry, never more');
+  assert.match(prompts[0], /Story Spark — optional research material/);
+  assert.match(prompts[1], /WRITING SYSTEM: a draft of this line/);
+});
+
 test('connection prompt states the direction and refuses unsupported sample details or playback promises', () => {
   const prompt = linkPrompt({ current: { title: 'Song', artist: 'Band' }, extendedSleeveNote: {
     wording: 'Related Song samples Song by Band.', category: 'musical-connections', attribution: 'Genius',

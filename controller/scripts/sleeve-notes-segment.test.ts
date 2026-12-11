@@ -445,7 +445,10 @@ test('Run Now route is admin-only, reads the live track, bypasses automatic segm
  });
  let playing=true;
  const nowPlaying=t.mock.method(queue,'getNowPlaying',async()=>playing?{subsonic_id:'local',title:'Song',artist:'Band',album:'Album'}:null);
- const announce=t.mock.method(queue,'announce',async()=>({accepted:true,deferred:true,completed:Promise.resolve(false)}));
+ const {claimOperatorPress}=await import('../src/broadcast/operator-lines.js');
+ const presses:Record<string,unknown>[]=[];
+ const announce=t.mock.method(queue,'announce',async()=>{presses.push(claimOperatorPress());return {accepted:true,deferred:true,completed:Promise.resolve(false)};});
+ const onAir=t.mock.method(queue,'noteOperatorOnAir',()=>{});
  const app=express();app.use(express.json(),router);const server=app.listen(0,'127.0.0.1');
  await new Promise<void>(resolve=>server.once('listening',resolve));
  const address=server.address();if(!address||typeof address==='string')throw new Error('Missing test address');
@@ -459,6 +462,10 @@ test('Run Now route is admin-only, reads the live track, bypasses automatic segm
  body=await response.json() as typeof body;assert.equal(body.queued,true);assert.equal(body.deferred,true);assert.equal(modelCalls,1);
  const options=announce.mock.calls[0].arguments[2] as {hostSpeech?:unknown;meta:{sleeveNotesSegmentUseIds:string[]}};
  assert.ok('hostSpeech' in options);assert.equal(options.meta.sleeveNotesSegmentUseIds.length,2);
+ // An on-air press: it resets the auto-return clock, and its line carries the
+ // operator press so the booth line is written when the speech airs.
+ assert.equal(onAir.mock.callCount(),2);
+ assert.deepEqual((presses[0].operatorPress as {action:string}).action,'skill');
  assert.equal(heardOnAir().total,0);
  db.prepare('DELETE FROM sleeve_claim_uses').run();decline=true;
  response=await fetch(url,{method:'POST',headers});body=await response.json() as typeof body;

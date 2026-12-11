@@ -24,6 +24,8 @@ import { recentCalls } from '../llm/log.js';
 import { gatedListenerCount } from '../broadcast/listeners.js';
 import { activeWikipediaExtractPrompt, DEFAULT_WIKIPEDIA_EXTRACT_PROMPT } from '../sleeve-notes/wikipedia-prompt.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
+import { withOperatorPress } from '../broadcast/operator-lines.js';
 import { geniusWorkerStatus } from '../sleeve-notes/genius-worker.js';
 import { geniusAccessToken } from '../sleeve-notes/genius-token.js';
 import { libraryConnectionsForRecording } from '../sleeve-notes/library-connections.js';
@@ -336,11 +338,13 @@ router.post('/sleeve-notes/claims/:id/:action', requireAdmin, async (req, res) =
   return res.status(400).json({ error: 'Unsupported decision' });
 });
 
-router.post('/sleeve-notes/segment/run', requireAdmin, async (_req,res)=>{
+// An on-air press like /dj/segment: operatorOnAir resets the auto-return
+// clock, and the press scope writes one booth line when the speech airs.
+router.post('/sleeve-notes/segment/run', requireAdmin, operatorOnAir, async (_req,res)=>{
   try {
     await settings.load();
     const {runSleeveNotesSegmentNow}=await import('../skills/_agent.js');
-    const run=await runSleeveNotesSegmentNow();
+    const run=await withOperatorPress({ action: 'skill' }, () => runSleeveNotesSegmentNow());
     return res.json({ok:true,queued:run.queued,deferred:run.deferred,spoken:run.text,reason:run.reason});
   } catch (error) {
     return res.status(500).json({error:error instanceof Error?error.message:'Could not run Sleeve Notes segment'});

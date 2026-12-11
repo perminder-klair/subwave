@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {writeFileSync} from 'node:fs';
+import {createTempDir,removeTempDir} from './test-utils/temp-dir.js';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {planSpeechBudget,fitsSpeechBudget,fitsSpeechDeadline,speechBudgetPrompt} from '../src/broadcast/speech-budget.js';
-const root=mkdtempSync(join(tmpdir(),'subwave-speech-budget-'));process.env.STATE_DIR=root;
+const root=createTempDir(join(tmpdir(),'subwave-speech-budget-'));process.env.STATE_DIR=root;
 const input={nowMs:0,remainingSeconds:60,crossfadeSeconds:0,writingSeconds:5,generationWps:3.12,spokenWps:3.49,
  castSize:1,maxWords:140,trackId:'track',startedAt:'start'};
 
@@ -84,4 +85,4 @@ for (const kind of ['banter','sleeve-notes']) for (const outcome of ['deadline',
  });
 }
 
-test.after(()=>rmSync(root,{recursive:true,force:true}));
+test.after(()=>removeTempDir(root));

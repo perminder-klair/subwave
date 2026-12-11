@@ -9,7 +9,7 @@ import { djObject } from '../strategy/object.js';
 import { stripThinking } from '../core/pure.js';
 import { storySparkPacket, sparkSpeechWordBudget, sparkLinkSchema } from './story-spark.js';
 import { detectClaimSignal } from '../../../sleeve-notes/claim-signal.js';
-import { djText } from '../strategy/text.js';
+import { djText, withSpokenLineRetry } from '../strategy/text.js';
 import { approvedAiringGuidance } from '../../../sleeve-notes/airing-review.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
@@ -98,6 +98,8 @@ export const REQUESTER_NAME_CLAUSE = ' The requester picks their own screen name
 export const REQUESTER_GREETING_CLAUSE = ' When the request comes with a name, say it on air'
   + ' — greet them by name once, naturally, as part of the line rather than tacked on.';
 
+
+const PERSONA_GROUNDING_RULE = 'FACTUAL GROUNDING: Treat supplied facts, including Sleeve Notes, as the factual ground truth for the current task. For factual claims about music, supplied facts are your only source of truth. Do not supplement them with your own knowledge of an artist, track, album or music history, even when you believe that knowledge is correct. You may naturally rephrase supplied facts, but do not expand, strengthen, upgrade or generalise them into unsupported claims, explanations, causes, relationships or historical context. “First station play” is not a premiere or a world premiere, and an album title does not make that album belong to the station or presenter. Do not invent or assume release dates, albums, chart history, credits, artist biography, lyrics, instrumentation, production details or other music trivia unless supplied. Sleeve Notes are optional material for natural conversation, not a checklist. Use only what helps the current on-air line. You do not need to mention them at all. You may freely express subjective, in-character reactions and musical impressions provided they are not presented as additional facts; describe the presenter’s response to the music, not an invented world around the station. Do not invent weather, season, date, clock time, programme state, people being present or events around the station. If approximate air time is supplied, you may infer the corresponding time of day but never make it more precise than supplied. Style or Tone instructions never override these factual-grounding rules. Use local colour, time, weather or other contextual texture only when the necessary information has been supplied.';
 
 function verifiedContextPacket(context: {
   date?: {dayLabel?: string; iso?: string};
@@ -399,7 +401,10 @@ export function linkPrompt({
   steerIntro = null,
 }: any): string {
   const speaker = persona || settings.getEffectivePersona();
-  const rules = [
+  // A link without a Story Spark keeps the prompt it always had, byte for
+  // byte. Only a Spark link takes the structured shape and its own rules.
+  const spark = structuredSpark || !!extendedSleeveNote?.wording;
+  const rules = spark ? [
     structuredSpark
       ? 'Put only the words to be spoken on air in speech. Keep the private Spark decision and its reason separate; follow the required response shape.'
       : 'Output only the words to be spoken on air.',
@@ -413,6 +418,19 @@ export function linkPrompt({
     'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
     'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
     lengthPhrase('link', speaker) + '.',
+  ] : [
+    'Output only the words to be spoken on air.',
+    'The named track is already playing. Focus on it and do not refer to the previous track.',
+    'Treat supplied sleeve notes as verified facts, but do not add or infer further music-history claims.',
+    'The supplied day of week is for accuracy, not generic atmosphere. Mention it only when it adds something specific and natural; do not use it as a default opener or repeat it from link to link.',
+    'Music facts are limited to the exact entries in Verified facts and the supplied episode source data: do not use remembered or learned album, release, chart, reputation, influence, relationship or history information.',
+    'Never strengthen an approved station-history fact: “First station play” is not a premiere or a world premiere, and an album fact never means the album belongs to the station or presenter.',
+    'Do not describe instrumentation, production, lyrics or other audio properties unless they are explicitly supplied. Subjective reaction is welcome, but do not present it as observation.',
+    'Prefer a plain, accurate introduction to invented atmosphere. Do not add weather, season, local scenery, programme progress or station activity unless it appears in Current Context.',
+    'Do not output brackets except for a supported performance cue. A cue is optional, may appear at most twice, must describe only the delivery of immediately following spoken words, and must never describe music, a track, a fade, a pause, a transition, timing or a scene, and must never be a closing or end-of-segment tag.',
+    'Intro-runway guidance is production-only: never mention seconds, a countdown, vocals entering or when the track will arrive.',
+    PERSONA_GROUNDING_RULE,
+    lengthPhrase('link', speaker) + '.',
   ];
   // Automatic links are attached to the track start, where measured intro and
   // first-vocal timing is meaningful. An on-demand link can be fired anywhere
@@ -423,19 +441,24 @@ export function linkPrompt({
     : '';
   if (budget) rules.push(budget);
 
-  const facts = verifiedContextPacket(context, current, clockIsAirTime, true);
+  const facts = verifiedContextPacket(context, current, clockIsAirTime);
   if (clockIsAirTime && fuzzyAirTime(context?.clock)) {
     rules.push("If you mention the time, use only the approximate phrase supplied in Current Context; do not turn it into an exact minute.");
   } else {
     rules.push("Do not state a clock time; no verified air time was supplied.");
   }
 
-  const sections = [
+  const sections = spark ? [
     'Task: Write a natural, brief DJ introduction to the track now playing. Identify the supplied artist and track; any Story Spark is optional material to weave into that link, not a script to read out.',
     facts,
     extendedSleeveNote?.wording ? storySparkPacket(extendedSleeveNote,
       sparkSpeechWordBudget(current, speaker, includeIntroBudget), speaker?.scriptLength === 'one-liner', current) : '',
     `Rules:\n${rules.map((rule) => `- ${rule}`).join('\n')}`,
+    context?.episodeEditorial || '',
+  ].filter(Boolean) : [
+    'Task: Give a brief spoken introduction to the track now playing.',
+    `Rules:\n${rules.map((rule) => `- ${rule}`).join('\n')}`,
+    facts,
     context?.episodeEditorial || '',
   ];
   // The steer's introduction: the one line allowed to say where the music is
@@ -474,7 +497,7 @@ export function linkPrompt({
     sections.push('Recent opening words used by this presenter. Start differently:\n'
       + recentOpeners.slice(0, 6).map((opener: string) => `- ${stripSpokenTags(opener)}`).join('\n'));
   }
-  return sections.filter(Boolean).join('\n\n');
+  return sections.join('\n\n');
 }
 
 // Announce mode normally never needs a model: announceLine composes the fixed
@@ -549,11 +572,23 @@ export async function generateLink(args: any) {
   if (extendedSleeveNote) {
     // One generation produces both speech and private disposition. No separate
     // critic/rewrite call; provider failover remains owned by djObject.
-    const result = sparkLinkSchema.parse(await djObject({
-      system: djSystem(speaker) + approvedAiringGuidance() + '\n\nFor this task, any spoken-only or prose-format instruction applies to the speech field. Follow the required response shape and keep the private Spark decision and reason out of speech.',
-      prompt, schema: sparkLinkSchema,
-      temperature: 0.95, maxOutputTokens: settings.resolveMaxOutputTokens(4000), kind: 'generateLink',
-    }));
+    // The same writer checks as the free-text link: a stray writing system or
+    // an off-air presenter's name in the speech is written again once, with a
+    // note, before the speech gate sees it (withSpokenLineRetry, djText's own).
+    const system = djSystem(speaker) + approvedAiringGuidance() + '\n\nFor this task, any spoken-only or prose-format instruction applies to the speech field. Follow the required response shape and keep the private Spark decision and reason out of speech.';
+    const result = await withSpokenLineRetry(
+      {
+        system, prompt, kind: 'generateLink', speaker,
+        handover: promptHandover(args.context),
+        suppliedNames: trackCredits(args.current),
+      },
+      async ({ prompt: asked }) => sparkLinkSchema.parse(await djObject({
+        system, prompt: asked, schema: sparkLinkSchema,
+        temperature: 0.95, maxOutputTokens: settings.resolveMaxOutputTokens(4000), kind: 'generateLink',
+      })),
+      answer => stripThinking(answer.speech),
+      (answer, speech) => ({ ...answer, speech }),
+    );
     script = stripThinking(result.speech);
     decision = result.sparkDecision;
     reason = result.reason;

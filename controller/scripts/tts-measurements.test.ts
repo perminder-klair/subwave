@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {writeFileSync} from 'node:fs';
+import {createTempDir,removeTempDir} from './test-utils/temp-dir.js';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spokenWordCount,ttsMeasurements} from '../src/audio/tts-measurements.js';
 import {summarizeTts,summarizeTtsRates} from '../src/stats.js';
 
-const root=mkdtempSync(join(tmpdir(),'subwave-tts-measure-'));
+const root=createTempDir(join(tmpdir(),'subwave-tts-measure-'));
 const wav=join(root,'speech.wav');
 const pcm=Buffer.alloc(44+32000);
 pcm.write('RIFF',0);pcm.writeUInt32LE(pcm.length-8,4);pcm.write('WAVEfmt ',8);
@@ -46,4 +47,4 @@ test('rates use the latest 20 successful samples and keep engine/presenter histo
  assert.equal(summary.paceByVoice.find(row=>row.persona==='Chris')?.spokenWordsPerSecond,2);
 });
 
-test.after(()=>rmSync(root,{recursive:true,force:true}));
+test.after(()=>removeTempDir(root));
