@@ -63,7 +63,8 @@ function LibraryBody() {
   useEffect(() => { clearSelection(); }, [tab, clearSelection]);
 
   // Ticked rows are acted on from one bar, placed directly above the list it
-  // acts on: under Browse's filters and Search's box, at the top of Tracks and History.
+  // acts on: under Browse's filters and Search's box, at the top of Tracks and
+  // History, and above an album's or an artist's Tracks card.
   const selectionBar = selected.size > 0 ? (
     <AddToPlaylistBar
       count={selected.size}
@@ -181,7 +182,7 @@ function LibraryBody() {
         />
       )}
 
-      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} />}
+      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} selectionBar={selectionBar} />}
 
       {tab === 'mixes' && <MixesTab />}
 

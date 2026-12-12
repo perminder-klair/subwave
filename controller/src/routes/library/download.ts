@@ -32,9 +32,13 @@
 // A failure after a track's first byte cannot be finished into a valid
 // archive, so the connection is dropped and the browser shows the download as
 // failed. A music server that stops sending mid-track for
-// `upstreamStallMs` (60 s) is such a failure too, rather than a zip that hangs
-// open forever. When the browser goes away, the current upstream request is
-// aborted and no further track is fetched.
+// `upstreamStallMs` (60 s) is such a failure too, for one track as for a zip,
+// rather than a download that hangs open forever. When the browser goes away,
+// the current upstream request is aborted and no further track is fetched.
+// A HEAD (a download manager or a link checker probing first) is answered from
+// the selection alone and opens nothing upstream: Express hands it to the GET,
+// and Node drops a HEAD's body, so it would otherwise pull every track from the
+// music server only to throw the bytes away.
 //
 // Neither endpoint scrobbles, so nothing moves the play counts the smart
 // playlists read. The blocklist governs airplay, not the operator's own
@@ -311,6 +315,17 @@ router.get('/library/download/:token', async (req, res) => {
   const sel = selections.get(token);
   if (!sel || sel.expMs <= Date.now()) return res.status(404).end();
 
+  // Headers only, from what the selection already knows: the name minted with
+  // it, and for a zip its type. A single file's type and length are the music
+  // server's, which a HEAD never asks for.
+  if (req.method === 'HEAD') {
+    res.status(200);
+    if (sel.ids.length > 1) res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', attachmentDisposition(sel.name));
+    res.setHeader('Cache-Control', 'private, max-age=0, no-store');
+    return res.end();
+  }
+
   const client = new AbortController();
   res.on('close', () => client.abort());
   try {
@@ -322,7 +337,7 @@ router.get('/library/download/:token', async (req, res) => {
   if (sel.ids.length === 1) {
     const id = sel.ids[0];
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-    const { opened, release } = await openWithDeadline(id, client, range);
+    const { opened, upstream, release } = await openWithDeadline(id, client, range);
     if (!opened.ok) {
       release();
       if (!res.headersSent && !res.destroyed) res.status(opened.status).end();
@@ -345,7 +360,10 @@ router.get('/library/download/:token', async (req, res) => {
     // The link is a private capability: never cache it in a shared cache.
     res.setHeader('Cache-Control', 'private, max-age=0, no-store');
     if (!r.body) { release(); return res.end(); }
-    const body = bodyOf(r);
+    // The zip's stall rule: a server that goes `upstreamStallMs` without a byte
+    // ends the download (the browser marks it failed and can resume it with
+    // Range) instead of holding the connection open.
+    const body = Readable.from(stallGuarded(bodyOf(r), upstreamStallMs, () => upstream.abort()), { objectMode: false });
     body.on('error', () => { release(); res.destroy(); });
     body.on('end', release);
     body.pipe(res);

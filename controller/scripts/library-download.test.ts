@@ -354,6 +354,46 @@ test('a track that stalls mid-body drops the connection, aborts the upstream, an
   }
 });
 
+test('one track that stalls mid-body drops the connection and aborts the upstream, as a zip entry does', async () => {
+  fake.stallClosed = false;
+  _setUpstreamStallMs(300);
+  try {
+    const { path } = await linkFor({ ids: ['stall'] });
+    // The client's own deadline is far past the stall limit (300 ms), so only the
+    // controller ending the body can make it fail in time; a fetch that gives up
+    // on its own (a TimeoutError) means nothing guarded the stall.
+    const r = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(5_000) });
+    assert.equal(r.status, 200);
+    await assert.rejects(r.arrayBuffer(), (err: Error) => err.name !== 'TimeoutError' && err.name !== 'AbortError');
+    for (let i = 0; i < 50 && !fake.stallClosed; i++) await new Promise(res => setTimeout(res, 20));
+    assert.equal(fake.stallClosed, true, 'the stalled upstream request was aborted');
+    assert.deepEqual(fake.requests.map(q => q.id), ['stall']);
+  } finally {
+    _setUpstreamStallMs(60_000);
+  }
+});
+
+test('a HEAD answers the headers from the selection alone and opens nothing upstream', async () => {
+  const zip = await linkFor({ ids: ['a1', 'a2', 'a3'] });
+  const one = await linkFor({ ids: ['a1'] });
+  fake.requests = [];
+  const z = await fetch(`${base}${zip.path}`, { method: 'HEAD' });
+  assert.equal(z.status, 200);
+  assert.equal(z.headers.get('content-type'), 'application/zip');
+  assert.match(String(z.headers.get('content-disposition')), new RegExp(`filename="${zip.name}"`));
+  assert.match(String(z.headers.get('cache-control')), /no-store/);
+  const s = await fetch(`${base}${one.path}`, { method: 'HEAD' });
+  assert.equal(s.status, 200);
+  assert.equal(s.headers.get('content-disposition'),
+    `attachment; filename="Ane - Calm One.flac"; filename*=UTF-8''Ane%20-%20Calm%20One.flac`);
+  // Still signed: a HEAD with a bad signature is refused like a GET.
+  assert.equal((await fetch(`${base}${one.path.replace(/sig=[\w-]+/, 'sig=xx')}`, { method: 'HEAD' })).status, 403);
+  await new Promise(res => setTimeout(res, 50));
+  assert.equal(fake.requests.length, 0, 'a HEAD fetched nothing from the music server');
+  // The link still works for the real download afterwards.
+  assert.deepEqual(Buffer.from(await (await fetch(`${base}${one.path}`)).arrayBuffer()), audio('a1'));
+});
+
 test('stall guard: the clock runs only while the next chunk is awaited, never while the consumer is busy', async () => {
   async function* steady() {
     for (let i = 0; i < 3; i++) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -177,7 +177,7 @@ test('the selection bar sits directly above the list it acts on, on every tab th
   const panel = src('../LibraryPanel.tsx');
   // Built once in the panel, handed to each tab; never placed at a fixed spot in the shell.
   assert.equal((panel.match(/<AddToPlaylistBar\b/g) || []).length, 1);
-  for (const tab of ['BrowseTab', 'SearchTab', 'HistoryTabContainer']) {
+  for (const tab of ['BrowseTab', 'SearchTab', 'HistoryTabContainer', 'CatalogueTab']) {
     assert.match(panel, new RegExp(`<${tab}[\\s\\S]*?selectionBar=\\{selectionBar\\}`), tab);
   }
   assert.match(panel, /\{tab === 'tracks' && selectionBar\}\s*\{tab === 'tracks' && \(/);
@@ -185,6 +185,27 @@ test('the selection bar sits directly above the list it acts on, on every tab th
   for (const [file, card] of [['tabs/BrowseTab.tsx', 'title="Tracks"'], ['tabs/SearchTab.tsx', 'title="Search results"'], ['HistoryTab.tsx', 'title="Play history"']] as const) {
     const s = src(file);
     assert.match(s, new RegExp(`\\{selectionBar\\}\\s*<Card\\s+${card}`), file);
+  }
+  // Albums and Artists: an album's page and an artist's page each tick rows in
+  // their Tracks card, so each gets the bar right before it, one per table.
+  const catalogue = src('tabs/CatalogueTab.tsx');
+  for (const view of ['AlbumView', 'ArtistView']) {
+    assert.match(catalogue, new RegExp(`<${view}\\b[^>]*selectionBar=\\{selectionBar\\}`), view);
+  }
+  assert.equal(
+    (catalogue.match(/\{selectionBar\}\s*<Card title="Tracks"/g) || []).length,
+    (catalogue.match(/<RowsTable\b/g) || []).length,
+  );
+});
+
+test('every tab whose rows tick gets the selection bar', () => {
+  // RowsTable always draws a box per row, so a tab that renders it and never
+  // places the bar ticks rows nobody can act on. Tracks takes its bar from the panel.
+  const dir = join(HERE, 'tabs');
+  for (const file of readdirSync(dir).filter(f => f.endsWith('.tsx'))) {
+    const s = readFileSync(join(dir, file), 'utf8');
+    if (!/<RowsTable\b/.test(s) || file === 'TracksTab.tsx') continue;
+    assert.match(s, /\{selectionBar\}/, file);
   }
 });
 
