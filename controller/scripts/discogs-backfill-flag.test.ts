@@ -5,6 +5,7 @@
 // The pass's side of the flag is in discogs-tags-scope.test.ts.
 // Run: npm test -- discogs-backfill-flag
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { failingMusicServer } from './test-utils/http.js';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import type { Server } from 'node:http';
@@ -19,7 +20,8 @@ process.env.STATE_DIR = STATE;
 delete process.env.ADMIN_USER;
 delete process.env.ADMIN_PASS;
 // Nothing in this test may reach a real music server or mixer.
-process.env.NAVIDROME_URL = 'http://127.0.0.1:1';
+// It answers every call with an error at once (test-utils/http.ts).
+process.env.NAVIDROME_URL = await failingMusicServer();
 process.env.NAVIDROME_USER = 'test';
 process.env.NAVIDROME_PASS = 'test';
 process.env.LIQUIDSOAP_HOST = '127.0.0.1';

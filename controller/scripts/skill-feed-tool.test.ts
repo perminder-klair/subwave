@@ -10,6 +10,10 @@
 // The feed is served from a loopback HTTP server rather than stubbed, so the
 // fetch/parse/dedupe path is exercised end to end without reaching the network.
 //
+// The merge deadline runs at TEST_DEADLINE_MS here, not its 6 s: what the
+// bad-feed cases pin is the order (a further feed fails at the merge deadline,
+// before the 8 s tool wrapper gives up), and one test pins the real figures.
+//
 // Run: `npm test -- skill-feed-tool`.
 
 import assert from 'node:assert/strict';
@@ -24,6 +28,9 @@ import { AddressInfo } from 'node:net';
 // config.ts and everything under it resolve state paths at module scope, so
 // STATE_DIR and the fixtures must exist before the dynamic imports below.
 const STATE_DIR = createTempDir(join(tmpdir(), 'skill-feed-tool-'));
+const TEST_DEADLINE_MS = 300;
+// Answers well after the shortened deadline, as a feed at 9 s does after 6 s.
+const SLOW_FEED_MS = 1_500;
 process.env.STATE_DIR = STATE_DIR;
 
 // ---------------------------------------------------------------------------
@@ -185,12 +192,12 @@ const server: Server = createServer((req, res) => {
     return;
   }
   if (path === '/slow') {
-    // Healthy, but it answers after the 8 s tool wrapper has given up.
+    // Healthy, but it answers after the merge deadline has passed.
     setTimeout(() => {
       if (res.destroyed) return;
       res.writeHead(200, { 'content-type': 'application/rss+xml' });
       res.end(rss(3, 'Slow'));
-    }, 9000).unref();
+    }, SLOW_FEED_MS).unref();
     return;
   }
   res.writeHead(200, { 'content-type': 'application/rss+xml' });
@@ -319,7 +326,7 @@ Write a timeless line from this brief alone.
 // the wrapper is the thing that goes wrong: a direct makeFeedTool call waits.
 const BAD_FEEDS = [
   { kind: 'hung-feed2', path: '/hang', case: 'never answers' },
-  { kind: 'slow-feed2', path: '/slow', case: 'answers at 9 s' },
+  { kind: 'slow-feed2', path: '/slow', case: 'answers after the deadline' },
   { kind: 'stalled-feed2', path: '/stall', case: 'stalls after its headers' },
 ];
 for (const { kind, path } of BAD_FEEDS) {
@@ -427,7 +434,12 @@ const realLog = queue.log.bind(queue);
 
 const { loadSkills, readTemplate } = await import('../src/skills/loader.js');
 const { buildSegmentTools, fetchSegmentData } = await import('../src/llm/internal/tools/segment-tools.js');
-const { resolveFeedConfig, makeFeedTool, hashHeadline, FEED_ITEMS_PER_FIRE } = await import('../src/skills/feed.js');
+const {
+  resolveFeedConfig, makeFeedTool, hashHeadline, FEED_ITEMS_PER_FIRE,
+  MERGED_FEED_DEADLINE_MS, _setMergedFeedDeadlineForTests,
+} = await import('../src/skills/feed.js');
+// The merge deadline is 6 s in production; a hung feed here fails at TEST_DEADLINE_MS.
+_setMergedFeedDeadlineForTests(TEST_DEADLINE_MS);
 const { requiresGrounding, standDownReason } = await import('../src/skills/abstain-policy.js');
 const { setStationTimezone } = await import('../src/time.js');
 
@@ -902,7 +914,7 @@ for (const { kind, path, case: how } of BAD_FEEDS) {
       'the burn-on-read memory holds exactly what the DJ received');
     const warnings = logged.filter(l => l.includes(`"${kind}"`) && l.includes(path));
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0], /failed and was skipped.*no answer within 6s/);
+    assert.match(warnings[0], /failed and was skipped.*no answer within 0\.3s/);
   });
 }
 
@@ -947,10 +959,17 @@ test('credentials in a feed URL reach neither the error nor the log', async () =
   assert.equal(line?.includes('hunter2'), false, line);
 });
 
+test('the merge deadline leaves the 8 s tool wrapper time to hand back what answered', () => {
+  // segment-tools.ts wraps a skill's fetch in withTimeout(p, 8000), which does
+  // not cancel: a merge still waiting past it loses every feed that answered.
+  assert.equal(MERGED_FEED_DEADLINE_MS, 6_000);
+  assert.ok(MERGED_FEED_DEADLINE_MS < 8_000);
+});
+
 test('every feed hanging is the fetch error inside the tool wrapper, and burns nothing', async () => {
   const state: any = {};
   const data: any = await fetchSegmentData(capOf('all-hung'), { time: {} }, state);
-  assert.equal(data.error, 'feed: no answer within 6s; feed2: no answer within 6s');
+  assert.equal(data.error, 'feed: no answer within 0.3s; feed2: no answer within 0.3s');
   assert.equal(state.feedSeen.get('all-hung').size, 0);
 });
 

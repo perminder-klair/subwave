@@ -110,7 +110,11 @@ const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 const settings = await import('../src/settings.js');
 const lastfm = await import('../src/music/lastfm.js');
-const { createLastfmPacer } = await import('../src/music/lastfm-pacer.js');
+const { createLastfmPacer, _setPacerDefaultsForTests } = await import('../src/music/lastfm-pacer.js');
+// A pass's own pacer waits 260 ms between requests and 5 s after a failure. The
+// fake answers at once, so only the test that pins the pace keeps them.
+const FAST_PACER = { minGapMs: 1, failureBackoffMs: 1, rateLimitBackoffMs: 1, maxBackoffMs: 4 };
+_setPacerDefaultsForTests(FAST_PACER);
 const { compileRules, ruleMatches } = await import('../src/music/blocklist-rules.js');
 const { selectTrackTagIds } = await import('../src/music/enrich-scope.js');
 const { phaseEnrich, backfillLastfmTrackTags } = await import('../src/music/tag-library/enrich.js');
@@ -495,7 +499,9 @@ test('a failed call is not memoised: one blip must not cost an artist\'s other r
   assert.equal(db.idsNeedingLastfmTrackTags().length, 1, 'only the row that hit the blip is still owed');
 });
 
-test('the pass stays at about 4 requests a second across its pool', async () => {
+test('the pass stays at about 4 requests a second across its pool', async (t) => {
+  _setPacerDefaultsForTests(null);
+  t.after(() => _setPacerDefaultsForTests(FAST_PACER));
   for (let i = 0; i < 9; i++) {
     seed(`t${i}`, `Artist ${i}`, `Song ${i}`);
   }

@@ -22,3 +22,18 @@ export async function listen(serverOrApp: Server | RequestListener) {
     }),
   };
 }
+
+// A music server that answers every call at once with a Subsonic error, for a
+// test that must never reach a real one. Pointing NAVIDROME_URL at a closed
+// port does the same job slowly: a refused connection is a transport failure,
+// which subsonic.ts retries once after a backoff, and the background work a
+// test sets off (an auto-playlist refresh after a tagger run) makes dozens of
+// such calls, holding the finished file open for ~10 s. An answer is final.
+export async function failingMusicServer(): Promise<string> {
+  const { server, url } = await listen((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"subsonic-response":{"status":"failed","error":{"code":0,"message":"test fixture: no music server"}}}');
+  });
+  server.unref();
+  return url;
+}

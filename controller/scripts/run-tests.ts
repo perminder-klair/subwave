@@ -94,8 +94,10 @@ const testEnv: NodeJS.ProcessEnv = { ...process.env, STATE_DIR: stateDir, SUBWAV
 delete testEnv.MUSICBRAINZ_URL;
 
 // `--import tsx` loads .ts directly and is inherited by each subprocess, as is
-// the state-dir preload. The spec reporter is forced so a non-TTY doesn't fall
-// back to TAP.
+// the state-dir preload and the server-socket unref (test-utils/
+// unref-server-sockets.ts: a fixture server's idle keep-alive connections no
+// longer hold a finished file open for 5 s). The spec reporter is forced so a
+// non-TTY doesn't fall back to TAP.
 const { status } = spawnSync(
   process.execPath,
   [
@@ -103,6 +105,8 @@ const { status } = spawnSync(
     'tsx',
     '--import',
     pathToFileURL(join(scriptsDir, 'test-utils', 'state-dir.ts')).href,
+    '--import',
+    pathToFileURL(join(scriptsDir, 'test-utils', 'unref-server-sockets.ts')).href,
     '--test',
     `--test-concurrency=${jobs}`,
     '--test-reporter=spec',

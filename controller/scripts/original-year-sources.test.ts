@@ -20,8 +20,14 @@ delete process.env.ADMIN_PASS;
 const db = await import('../src/music/library-db.js');
 const settings = await import('../src/settings.js');
 const policy = await import('../src/music/original-year-policy.js');
-const { lookupOriginalYear } = await import('../src/music/musicbrainz.js');
-const { lookupDiscogsYear, forgetDiscogsRefusal, discogsRefused } = await import('../src/music/discogs.js');
+const { lookupOriginalYear, MIN_GAP_MS, _setMusicBrainzGapForTests } = await import('../src/music/musicbrainz.js');
+const {
+  lookupDiscogsYear, forgetDiscogsRefusal, discogsRefused, setDiscogsMinGapForTests,
+} = await import('../src/music/discogs.js');
+// Both sources space their requests (1 s and 1.1 s). The fakes answer at once,
+// so the gaps only slowed the file; the one test that pins a gap sets it back.
+_setMusicBrainzGapForTests(0);
+setDiscogsMinGapForTests(0);
 const { lookupOriginalYearAnySource } = await import('../src/music/original-year.js');
 const { SECRET_ENV_KEYS } = await import('../src/setup/secrets.js');
 await settings.load();
@@ -182,7 +188,10 @@ test('Discogs: a 429 is asked once more; a network error is an error', async () 
   assert.deepEqual(await lookupDiscogsYear(track), { kind: 'error', reason: 'socket hang up', source: 'discogs' });
 });
 
-test('a rate-limit retry counts as the latest request: the next one keeps the 1 req/s gap', async () => {
+test('a rate-limit retry counts as the latest request: the next one keeps the 1 req/s gap', async (t) => {
+  assert.equal(MIN_GAP_MS, 1100);
+  _setMusicBrainzGapForTests(null);
+  t.after(() => _setMusicBrainzGapForTests(0));
   const at: number[] = [];
   const fake = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => { at.push(Date.now()); return fake(input, init); }) as typeof fetch;

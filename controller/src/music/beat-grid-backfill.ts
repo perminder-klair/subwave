@@ -8,6 +8,19 @@ import { getDb, getDbNonce } from './library-db.js';
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
 
+// The run's pacing: how long it sleeps while it waits (paused, not quiet, a
+// maintenance run, a busy grid or stems), and the pause after each track that
+// gives the now-playing watcher a chance to claim the slot. Tests shorten both.
+const WAIT_MS = 1500;
+const YIELD_MS = 1600;
+let waitMs = WAIT_MS;
+let yieldMs = YIELD_MS;
+
+export function _setBackfillPacingForTests(ms: { waitMs: number; yieldMs: number } | null): void {
+  waitMs = ms?.waitMs ?? WAIT_MS;
+  yieldMs = ms?.yieldMs ?? YIELD_MS;
+}
+
 const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
 
@@ -91,18 +104,18 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
           quiet = decision.state;
           run.waiting = run.paused || !decision.proceed || maintenanceRunning();
-          if (run.waiting) { await delay(1500); continue; }
+          if (run.waiting) { await delay(waitMs); continue; }
           if (run.status !== 'running') break;
           if (isHeld(id)) { run.skipped++; break; }
           const started = performance.now();
           const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
           if (result.outcome === 'conflict' && result.code === 'grid-busy') {
-            await delay(1500);
+            await delay(waitMs);
             continue;
           }
           if (result.outcome === 'conflict' && result.code === 'stems-busy') {
             run.waiting = true;
-            await delay(1500);
+            await delay(waitMs);
             continue;
           }
           if (result.outcome === 'unavailable') throw new Error(result.reason);
@@ -120,7 +133,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             reason: 'reason' in result ? result.reason : null,
           });
           // Give the now-playing watcher a chance to claim the slot.
-          if (run.status === 'running') await delay(1600);
+          if (run.status === 'running') await delay(yieldMs);
           break;
         }
         if (run.status !== 'running') break;
