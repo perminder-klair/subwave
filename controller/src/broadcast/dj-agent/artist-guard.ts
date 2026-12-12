@@ -317,8 +317,8 @@ export async function runArtistGuard<T extends CandidateLike>(
     // something it was offered even if the schema ever loosens.
     const altSong = repicked?.id ? alt.get(repicked.id) : null;
     if (altSong && repicked && alternativeArtist(altSong, pickRoot, avoidAnchorRoot)) {
-      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window });
-      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
+      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window, ...(repicked.soleCandidate ? { modelCall: false } : {}) });
+      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${repicked.soleCandidate ? ' (the only one, taken without a model call)' : ''}${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
       return { kind: 'repicked', object: repicked, song: altSong };
     }
   }

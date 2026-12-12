@@ -121,6 +121,19 @@ function noteNames(note: string, raw: string, compare: (value: unknown) => strin
   return ` ${note} `.includes(` ${core} `);
 }
 
+// A note longer than this is not a note: the model wrote its reasoning into the
+// `reason` field (a no-think JSON recovery call does it), and the note reaches
+// the public feed. The pick schema asks for 12 words. The Shortlist route caps
+// its model clause at 180 characters (shortlist-pick.ts), and the credit
+// "“Title” by Artist — " in front of it is about 100 more, so 280 passes every
+// honest note and no chain of thought. Over the cap the note is dropped for the
+// route's plain copy, never cut, since half of a reasoning chain still reads
+// as one. `noteLength` counts a dense script twice, as the other floors do.
+export const MAX_AGENTIC_NOTE_LENGTH = 280;
+export function withinNoteCap(note: string, language: PickNoteLanguage = null): boolean {
+  return noteLength(note, language) <= MAX_AGENTIC_NOTE_LENGTH;
+}
+
 // Agentic reasons are verified against the final track at the queue boundary.
 // This keeps useful model variation while preventing a guard replacement from
 // inheriting another track's explanation or Shortlist-specific wording.
@@ -134,11 +147,14 @@ export function agenticSelectionReason(track: any, reason: unknown, language: Pi
   const compare = isEnglishNote(language) ? identityComparable : unicodeComparable;
   const note = compare(reason);
   const namesTitle = noteNames(note, titleRaw, compare);
-  if (note && namesTitle && noteNames(note, artistRaw, compare)) return String(reason).trim();
+  if (note && namesTitle && noteNames(note, artistRaw, compare)) {
+    const kept = String(reason).trim();
+    return withinNoteCap(kept, language) ? kept : plainAgenticSelectionReason(track, language);
+  }
   if (!isEnglishNote(language)) return plainAgenticSelectionReason(track, language);
 
   const raw = typeof reason === 'string' ? trimDanglingEnding(reason.replace(/\s+/g, ' ')) : '';
-  if (raw && titleRaw && artistRaw && identityComparable(artistRaw) && !namesTitle) {
+  if (raw && withinNoteCap(raw, language) && titleRaw && artistRaw && identityComparable(artistRaw) && !namesTitle) {
     const remainder = raw.replace(new RegExp(`^${escapeRegExp(artistRaw)}\\s*[-—,:]?\\s*`, 'i'), '').trim();
     if (/^(?:fits|works|brings|keeps|matches|follows|continues|adds|carries|suits|makes|offers)\b/i.test(remainder)) {
       return `“${titleRaw}” by ${artistRaw} — ${/[.!?]$/.test(remainder) ? remainder : `${remainder}.`}`;
@@ -162,7 +178,7 @@ const LEANINGS_REFERENCE = /\b(?:reflecting\b.*\btaste\s+for|(?:musical\s+)?lean
 
 function usableAgenticReason(reason: unknown, song: { artist?: unknown; title?: unknown }, language: PickNoteLanguage = null): string {
   const note = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim() : '';
-  if (noteLength(note, language) >= 24 && !QUEUE_LANGUAGE.test(note) && note !== '[selection note unavailable]') return note;
+  if (noteLength(note, language) >= 24 && withinNoteCap(note, language) && !QUEUE_LANGUAGE.test(note) && note !== '[selection note unavailable]') return note;
   if (!isEnglishNote(language)) return plainPickNote(song, language);
   const artist = typeof song.artist === 'string' && song.artist.trim() ? song.artist.trim() : 'This artist';
   const title = typeof song.title === 'string' && song.title.trim() ? song.title.trim() : 'this track';
@@ -211,7 +227,7 @@ export function agenticDiscoverySelectionReason(track: any, reason: unknown, ref
   const raw = typeof reason === 'string' ? reason.replace(/\s+/g, ' ').trim() : '';
   const known = [...trackKnownNames(track), ...references.map((r) => (typeof r === 'string' ? r : ''))];
   const looksLikeNamedIdentity = /[“”"]/.test(raw) || namesForeignRun(raw, known);
-  if (noteLength(raw, language) >= 24 && !QUEUE_LANGUAGE.test(raw) && !looksLikeNamedIdentity) {
+  if (noteLength(raw, language) >= 24 && withinNoteCap(raw, language) && !QUEUE_LANGUAGE.test(raw) && !looksLikeNamedIdentity) {
     const credited = creditedTrack(track, language);
     if (credited) return creditedNote(credited, raw, language);
   }
