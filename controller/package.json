@@ -57,6 +57,7 @@
     "node-cron": "^4.6.0",
     "re2js": "^2.8.6",
     "sqlite-vec": "^0.1.9",
+    "transliteration": "^2.6.2",
     "tsx": "^4.23.15",
     "umap-js": "^1.4.0",
     "ws": "^8.23.1",
