@@ -68,6 +68,7 @@ import { recordShortlistPick } from '../stats.js';
 import { predecessorContext, predecessorPrompt } from './dj-agent/pick-context.js';
 import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, pickNoteWithoutScriptLeak, stationClaimNames } from './dj-agent/pick-note.js';
 import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
+import { soleCandidatePick } from './dj-agent/sole-candidate.js';
 
 // Re-exported so every existing `from './dj-agent.js'` import keeps working —
 // including scripts/llm-bench, which sits outside tsconfig's include and so
@@ -944,6 +945,17 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // the controller takes the best-fitting eligible track instead, as it took
   // the top of the whole list.
   const guardRepick = (alt: Map<string, any>, reason: string) => {
+    // One eligible candidate is no choice: take it without a model call (see
+    // sole-candidate.ts). The Shortlist route's note is the controller's own
+    // clause; the Agentic route's names the track and the rule.
+    const sole = soleCandidatePick(alt, noteLanguage);
+    if (sole) {
+      const only = alt.get(sole.id);
+      logEvent('pick.soleCandidate', { agent: useShortlist ? 'shortlist' : 'pick', to: sole.id });
+      if (!useShortlist) return Promise.resolve(sole);
+      const selectionReason = shortlistClauseSelectionReason(only, '', noteLanguage);
+      return Promise.resolve({ ...sole, selectionReason, reason: selectionReason });
+    }
     if (health.modelFailed) {
       return Promise.resolve(guardedShortlistFallback(alt.values(), {
         health, log: (kind, line) => queue.log(kind, line), stage: 'guard', error: reason, noteLanguage,
