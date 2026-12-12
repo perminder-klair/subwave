@@ -61,6 +61,21 @@ export function gemmaModelId(modelId: unknown): boolean {
   return GEMMA_MODEL_RE.test(String(modelId || ''));
 }
 
+// Any OpenAI model id, bare (gpt-4o, gpt-5.4-mini, o3), on a gateway that
+// serves several vendors' bare ids.
+const OPENAI_MODEL_RE = /^(?:gpt-|o\d)/i;
+export function openaiModelId(modelId: unknown): boolean {
+  return OPENAI_MODEL_RE.test(String(modelId || ''));
+}
+
+// A Gemini generation that cannot stop thinking: 3 onwards answer 'none' with
+// 400 "Gemini 3 thinking cannot be disabled" (Cheaper Inference, probed);
+// 2.x takes it.
+const GEMINI_ALWAYS_THINKS_RE = /(?:^|\/)gemini-(?![12][.-])/i;
+export function geminiAlwaysThinksModelId(modelId: unknown): boolean {
+  return GEMINI_ALWAYS_THINKS_RE.test(String(modelId || ''));
+}
+
 // OpenAI ids that take reasoning_effort; gpt-4-class models 400 on any effort.
 const OPENAI_REASONING_MODEL_RE = /^(o\d|gpt-5)/i;
 export function openaiReasoningModelId(modelId: unknown): boolean {
@@ -140,6 +155,7 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
     default:
       if (gatewayRule === 'openaiModels') return openaiReasoningModelId(model);
       if (gatewayRule === 'minimalWhenOff') return true;
+      if (gatewayRule === 'openaiModelsElseNone') return openaiModelId(model) ? openaiReasoningModelId(model) : !gemmaModelId(model);
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }

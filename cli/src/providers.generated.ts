@@ -133,7 +133,7 @@ export const LLM_PROVIDER_CATALOG = [
     "cliLabel": "Cheaper Inference — multi-vendor",
     "openaiCompatible": {
       "baseUrl": "https://api.cheaperinference.com/v1",
-      "reasoning": "openaiModels"
+      "reasoning": "openaiModelsElseNone"
     },
     "embedding": {
       "defaultModel": "text-embedding-3-small",

@@ -8,7 +8,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReason
 import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
   MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
-  openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
+  geminiAlwaysThinksModelId, openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
 interface ThinkingArgs {
@@ -141,6 +141,21 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
   // the gateway tolerates the field on all of its `vendor/model` ids. Requesty's.
   minimalWhenOff: ({ reasoning, forceNoThink, effort }) =>
     (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'minimal'),
+  // A gateway serving many vendors' bare ids (Cheaper Inference's). OpenAI
+  // ids keep OpenAI's rule exactly. Every other id is sent 'none' when
+  // reasoning is off or a tool is forced, because a model that thinks by
+  // default (DeepSeek v4.1 Flash: up to ~7k thinking tokens, 70 s, on a
+  // one-line review) otherwise thinks with the switch off; probed: DeepSeek,
+  // Claude, GLM, Kimi, Qwen, Mistral, Grok, MiniMax, Llama and Gemini 2.x take
+  // it. Gemini 3+ cannot stop thinking (400 on 'none') and Gemma 400s on any
+  // reasoning field (#1044), so both keep no field.
+  openaiModelsElseNone: (args) => {
+    const { modelId, reasoning, forceNoThink, effort } = args;
+    if (openaiModelId(modelId)) return REASONING_RULES.openaiModels(args);
+    if (gemmaModelId(modelId)) return undefined;
+    if (reasoning && !forceNoThink) return onLevel(effort, undefined);
+    return geminiAlwaysThinksModelId(modelId) ? undefined : 'none';
+  },
   // A gateway that serializes the level to whatever vendor the `provider/model`
   // id resolves to. Gemma downstreams are the exception, same 400 as the google
   // entry (#1044), so omit the param for them. A thinking-mandatory Claude

@@ -2819,7 +2819,7 @@ export const PROVIDER_GROUPS = ['network', 'vendor', 'gateway'] as const;
 export type ProviderGroup = (typeof PROVIDER_GROUPS)[number];
 
 // The reasoning rules in capabilities.ts a fixed-endpoint gateway can pick.
-export type GatewayReasoningRule = 'openaiModels' | 'minimalWhenOff' | 'vendorRouted';
+export type GatewayReasoningRule = 'openaiModels' | 'minimalWhenOff' | 'vendorRouted' | 'openaiModelsElseNone';
 
 export interface LlmProviderEntry {
   id: string;
@@ -2912,14 +2912,16 @@ export const LLM_PROVIDER_CATALOG: readonly LlmProviderEntry[] = [
     embedding: { defaultModel: 'openai/text-embedding-3-small', suggestions: VENDOR_PREFIXED_OPENAI_EMBEDDING_MODELS },
   },
   {
-    // Bare OpenAI ids (gpt-5.4-mini), not `vendor/model`, so OpenAI's own
-    // reasoning rule, never Requesty's: dotted GPT-5s reject 'minimal' (#2097).
+    // Bare ids from many vendors (gpt-5.4-mini, claude-haiku-5.5,
+    // deepseek-v4.1-flash), not `vendor/model`: OpenAI's own rule for OpenAI
+    // ids (dotted GPT-5s reject 'minimal', #2097), 'none' when off for the
+    // rest, or a thinking-by-default model (DeepSeek) thinks with reasoning off.
     // GET /models answers a bad or missing bearer with 401 invalid_api_key.
     id: 'cheaperinference', label: 'Cheaper Inference', longLabel: 'Cheaper Inference (multi-vendor aggregator)',
     blurb: 'Multi-vendor aggregator',
     group: 'gateway', kind: 'cloud', envVar: 'CHEAPER_INFERENCE_API_KEY', keyPlaceholder: 'Cheaper Inference API key',
     exampleModel: 'gpt-5.4-mini', cliLabel: 'Cheaper Inference — multi-vendor',
-    openaiCompatible: { baseUrl: 'https://api.cheaperinference.com/v1', reasoning: 'openaiModels' },
+    openaiCompatible: { baseUrl: 'https://api.cheaperinference.com/v1', reasoning: 'openaiModelsElseNone' },
     embedding: { defaultModel: 'text-embedding-3-small', suggestions: OPENAI_EMBEDDING_MODELS },
   },
   {
@@ -3115,6 +3117,21 @@ export function gemmaModelId(modelId: unknown): boolean {
   return GEMMA_MODEL_RE.test(String(modelId || ''));
 }
 
+// Any OpenAI model id, bare (gpt-4o, gpt-5.4-mini, o3), on a gateway that
+// serves several vendors' bare ids.
+const OPENAI_MODEL_RE = /^(?:gpt-|o\d)/i;
+export function openaiModelId(modelId: unknown): boolean {
+  return OPENAI_MODEL_RE.test(String(modelId || ''));
+}
+
+// A Gemini generation that cannot stop thinking: 3 onwards answer 'none' with
+// 400 "Gemini 3 thinking cannot be disabled" (Cheaper Inference, probed);
+// 2.x takes it.
+const GEMINI_ALWAYS_THINKS_RE = /(?:^|\/)gemini-(?![12][.-])/i;
+export function geminiAlwaysThinksModelId(modelId: unknown): boolean {
+  return GEMINI_ALWAYS_THINKS_RE.test(String(modelId || ''));
+}
+
 // OpenAI ids that take reasoning_effort; gpt-4-class models 400 on any effort.
 const OPENAI_REASONING_MODEL_RE = /^(o\d|gpt-5)/i;
 export function openaiReasoningModelId(modelId: unknown): boolean {
@@ -3194,6 +3211,7 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
     default:
       if (gatewayRule === 'openaiModels') return openaiReasoningModelId(model);
       if (gatewayRule === 'minimalWhenOff') return true;
+      if (gatewayRule === 'openaiModelsElseNone') return openaiModelId(model) ? openaiReasoningModelId(model) : !gemmaModelId(model);
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }

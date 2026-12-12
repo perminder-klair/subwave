@@ -94,13 +94,20 @@ const GATEWAY_REASONING: Record<string, Record<string, string | undefined>> = {
     'openai/gpt-5.4-mini|off': 'minimal', 'openai/gpt-5.4-mini|on': undefined, 'openai/gpt-5.4-mini|forced': 'minimal',
     'anthropic/claude-sonnet-5.5|off': 'minimal', 'gpt-4o-mini|off': 'minimal',
   },
-  // Bare OpenAI ids, so OpenAI's own rule: a dotted GPT-5 turns thinking off
-  // with 'none' (it rejects 'minimal'), an undotted one with 'minimal', and a
-  // GPT-4-class or non-OpenAI id gets no field at all.
+  // Many vendors' bare ids. OpenAI ids keep OpenAI's own rule: a dotted GPT-5
+  // turns thinking off with 'none' (it rejects 'minimal'), an undotted one
+  // with 'minimal', a GPT-4-class id gets no field. Every other id is sent
+  // 'none' when off or forced (DeepSeek thinks by default), the level when on,
+  // except Gemini 3+ (cannot stop thinking: 400 on 'none') and Gemma (400 on
+  // any reasoning field, #1044), which get no field.
   cheaperinference: {
     'gpt-5.4-mini|off': 'none', 'gpt-5.4-mini|on': 'medium', 'gpt-5.4-mini|forced': 'medium',
-    'gpt-5-mini|off': 'minimal', 'gpt-4o-mini|off': undefined,
-    'claude-sonnet-4-5|off': undefined, 'claude-sonnet-5-5|off': undefined,
+    'gpt-5-mini|off': 'minimal', 'gpt-4o-mini|off': undefined, 'gpt-4o-mini|forced': undefined,
+    'deepseek-v4.1-flash-1017|off': 'none', 'deepseek-v4.1-flash-1017|on': undefined, 'deepseek-v4.1-flash-1017|forced': 'none',
+    'claude-haiku-5.5|off': 'none', 'claude-sonnet-5.5|off': 'none', 'claude-sonnet-4-5|on': undefined,
+    'qwen3.8-flash|off': 'none', 'glm-5.3|forced': 'none', 'kimi-k3|off': 'none',
+    'gemini-2.5-pro|off': 'none', 'gemini-3.8-flash|off': undefined, 'gemini-3.8-flash|forced': undefined, 'gemini-4-neon|off': undefined,
+    'gemma-4-31b-it|off': undefined, 'gemma-4-31b-it|on': undefined,
   },
 };
 
