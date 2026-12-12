@@ -142,3 +142,28 @@ test('a vocabulary change re-scores the whole set', async () => {
   assert.deepEqual(stats, { scored: 730, scope: 730, skipped: null, relabelled: 730, calibrated: true });
   assert.equal(digest(), RESCORED);
 });
+
+// embedding.audioMoodMinZ (off in every test above, which is why their digests
+// did not move): a change relabels from disk, never reaching the tower, and
+// switching it back off restores the shipped labels exactly.
+test('a minimum-z change relabels without the tower, and off restores the labels', async () => {
+  const labelled = () => db.requireDb()
+    .prepare("SELECT COUNT(*) AS n FROM tracks, json_each(tracks.audio_moods)")
+    .get() as { n: number };
+  const shipped = labelled().n;
+
+  await settings.update({ embedding: { audioMoodMinZ: 1.5 } });
+  const before = towerCalls;
+  const on = await runAudioMoodPass();
+  assert.deepEqual(on, { scored: 0, scope: 0, skipped: null, relabelled: 730, calibrated: true });
+  assert.equal(towerCalls, before);
+  assert.match(db.getAudioMoodVocabHash() ?? '', /^[0-9a-f]{16}:2\|minz=1\.5$/);
+  assert.ok(labelled().n < shipped, `${labelled().n} labels should be fewer than ${shipped}`);
+  assert.deepEqual(await runAudioMoodPass(), { scored: 0, scope: 0, skipped: null }, 'settled');
+
+  await settings.update({ embedding: { audioMoodMinZ: 0 } });
+  const off = await runAudioMoodPass();
+  assert.equal(off.relabelled, 730);
+  assert.match(db.getAudioMoodVocabHash() ?? '', /^[0-9a-f]{16}:2$/);
+  assert.equal(digest(), RESCORED);
+});

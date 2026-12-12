@@ -304,6 +304,10 @@ export type {
 export const PERSONA_AVATAR_DIR = `${STATE_DIR}/persona-avatars`;
 
 const SETTINGS_PATH = `${STATE_DIR}/settings.json`;
+
+// Upper bound on embedding.audioMoodMinZ: 3 sd already caps a mood at 10% of
+// any library (Cantelli), past which the floor only switches audio moods off.
+const AUDIO_MOOD_MIN_Z_MAX = 3;
 // `shows` (reusable show definitions) and `schedule` (the 7×24 grid) live in
 // their own file so settings.json stays readable — a fresh schedule is 168
 // null cells. They're conceptually one feature (the show planner) and are
@@ -1262,6 +1266,10 @@ export async function load() {
         Number.isFinite(stored.embedding?.audioFusionWeight)
           ? clamp01(stored.embedding.audioFusionWeight)
           : DEFAULTS.embedding.audioFusionWeight,
+      audioMoodMinZ:
+        Number.isFinite(stored.embedding?.audioMoodMinZ) && stored.embedding.audioMoodMinZ >= 0
+          ? Math.min(AUDIO_MOOD_MIN_Z_MAX, stored.embedding.audioMoodMinZ)
+          : DEFAULTS.embedding.audioMoodMinZ,
       audioEnergy: {
         fillEmpty:
           typeof stored.embedding?.audioEnergy?.fillEmpty === 'boolean'
@@ -2532,6 +2540,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         throw new Error('embedding.audioFusionWeight must be between 0 and 1');
       }
       next.embedding.audioFusionWeight = v;
+    }
+    if (e.audioMoodMinZ !== undefined) {
+      // null is off, as 0 is.
+      const v = e.audioMoodMinZ === null ? 0 : parseFloat(e.audioMoodMinZ);
+      if (!Number.isFinite(v) || v < 0 || v > AUDIO_MOOD_MIN_Z_MAX) {
+        throw new Error(`embedding.audioMoodMinZ must be between 0 and ${AUDIO_MOOD_MIN_Z_MAX}`);
+      }
+      next.embedding.audioMoodMinZ = v;
     }
     if (e.audioEnergy !== undefined) {
       const ae = e.audioEnergy;
