@@ -349,6 +349,7 @@ test('every manual on-air route records its press', () => {
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip'"],
     ['dj.ts', "router.post('/dj/skip'", "action: 'skip-refused'"],
     ['shows.ts', "router.post('/schedule/override'", "action: 'takeover-start'"],
+    ['shows.ts', "router.post('/schedule/takeover/activate'", "action: 'takeover-start'"],
     ['shows.ts', "router.delete('/schedule/override'", "action: 'takeover-end'"],
     ['dj.ts', "router.post('/dj/queue/move'", "action: 'play-next'"],
     ['dj.ts', "router.post('/dj/queue/move'", "action: 'move'"],
