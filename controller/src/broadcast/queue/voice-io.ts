@@ -96,6 +96,19 @@ export const VOICE_CLIP_MAX_MS = VOICE_HOLD_MAX_MS - VOICE_LEADIN_MS - VOICE_TAI
 // speech is queued.
 const OVERLAY_START_GRACE_MS = HANDOFF_TO_AIR_MS + 2_500;
 
+// A test that airs clips without testing the hold sets how long the shared lock
+// sleeps after a written clip or exchange (0 releases it at once). Forecasts,
+// marker timeouts and an overlay ID's hold keep the real figures.
+let holdSleepOverrideMs: number | null = null;
+
+export function _setVoiceHoldForTests(ms: number | null): void {
+  holdSleepOverrideMs = ms;
+}
+
+function holdSleep(ms: number): Promise<unknown> {
+  return sleep(holdSleepOverrideMs ?? ms);
+}
+
 // What a caller gets back once its clip has been handed to Liquidsoap. The
 // handoff itself is still awaited (this resolves at the same moment airVoice
 // always did); `aired` is the new half — the air-time signal every consumer of
@@ -214,7 +227,7 @@ export async function airVoice(
   // clip from its real start.
   const hold = (written: boolean) => {
     if (!written) return undefined;
-    if (!jingleOverlay) return sleep(holdMs);
+    if (!jingleOverlay) return holdSleep(holdMs);
     return Promise.race([aired, sleep(OVERLAY_START_GRACE_MS).then(() => null)])
       .then(at => at == null ? undefined
         : sleep(Math.min(VOICE_HOLD_MAX_MS, Math.max(0, at + clipMs + VOICE_TAIL_MS - Date.now()))));
@@ -410,7 +423,7 @@ export async function airVoiceExchange(
     });
   // Same hold shape as airVoice, over the conversation that actually landed: the
   // shared lock stays until the last written line's speech and duck tail are done.
-  _voiceChain = turn.then(anyWritten => anyWritten ? sleep(landedMs) : undefined)
+  _voiceChain = turn.then(anyWritten => anyWritten ? holdSleep(landedMs) : undefined)
     .then(() => {}, () => {}).finally(() => { _voiceHolders--; });
   await turn;
   return handoffs;

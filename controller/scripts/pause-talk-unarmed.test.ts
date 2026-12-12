@@ -26,6 +26,8 @@ const {
 
 const voice = join(root, 'voice.wav');
 await writeSilentWav(voice, 30_000);
+const shortVoice = join(root, 'short-voice.wav');
+await writeSilentWav(shortVoice, 1_000);
 
 const logs: string[] = [];
 const q = queue as any;
@@ -33,6 +35,7 @@ const origLog = q.log.bind(q);
 q.log = (tag: string, msg: string) => { logs.push(msg); origLog(tag, msg); };
 
 const clip = () => ({ text: 'A long news read', wavPath: voice, persona: null, meta: {} }) as any;
+const shortClip = () => ({ text: 'A short news read', wavPath: shortVoice, persona: null, meta: {} }) as any;
 const sentTrack = (id: string) => ({ track: { id, title: `Track ${id}`, artist: 'Artist', duration: 200 }, sent: true });
 const np = (id: string) => ({ subsonic_id: id, title: `Track ${id}`, artist: 'Artist' }) as any;
 const intro = () => existsSync(config.liquidsoap.introFile) ? readFileSync(config.liquidsoap.introFile, 'utf8') : '';
@@ -50,6 +53,19 @@ test('the policy holds an unarmed break for one boundary, then falls back', () =
   assert.equal(unarmedBreakAtBoundary(0), 'hold');
   assert.equal(unarmedBreakAtBoundary(1), 'fallback');
   assert.equal(unarmedBreakAtBoundary(Number.NaN), 'hold', 'a nonsense count is a fresh hold, not a skipped break');
+});
+
+// First, and on a short clip: airing a clip holds the voice chain for its
+// length, so a 30 s read aired before this would hold it for 30 s.
+test('a segment that never wanted a break airs at the first boundary as before', async () => {
+  reset();
+  q.upcoming = [sentTrack('M')];
+  assert.equal(queue.holdForNextTrack('news', [shortClip()], { pauseTalk: false }), true);
+  await queue.airPendingVoice(np('M'));
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(q._pendingVoice, null);
+  assert.match(intro(), /short-voice\.wav/);
+  assert.ok(!logs.some(l => /pause-and-talk/i.test(l)), logs.join('\n'));
 });
 
 test('an unarmed break keeps its slot through the start of an already-sent track', async () => {
@@ -76,17 +92,6 @@ test('with no push to arm it, the next boundary falls back to ducked speech and 
   assert.equal(q._pendingVoice, null, 'the segment aired');
   assert.match(intro(), /voice\.wav/, 'as ordinary boundary speech');
   assert.ok(logs.some(l => /Pause-and-talk news falling back to ducked boundary speech — no track was pushed/.test(l)), logs.join('\n'));
-});
-
-test('a segment that never wanted a break airs at the first boundary as before', async () => {
-  reset();
-  q.upcoming = [sentTrack('M')];
-  assert.equal(queue.holdForNextTrack('news', [clip()], { pauseTalk: false }), true);
-  await queue.airPendingVoice(np('M'));
-  await new Promise(r => setTimeout(r, 100));
-  assert.equal(q._pendingVoice, null);
-  assert.match(intro(), /voice\.wav/);
-  assert.ok(!logs.some(l => /pause-and-talk/i.test(l)), logs.join('\n'));
 });
 
 test.after(async () => {

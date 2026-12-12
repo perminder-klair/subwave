@@ -8,13 +8,15 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inflateRawSync } from 'node:zlib';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { failingMusicServer } from './test-utils/http.js';
 import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import { beatThisModelSha256, wholeTrackBeatGridSchema } from '../src/schemas/beat-grid.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
 
 const state = createTempDir(join(tmpdir(), 'subwave-beat-grid-'));
 process.env.STATE_DIR = state;
-process.env.NAVIDROME_URL = 'http://127.0.0.1:1';
+// It answers every call with an error at once (test-utils/http.ts).
+process.env.NAVIDROME_URL = await failingMusicServer();
 process.env.NAVIDROME_USER = 'fixture';
 process.env.NAVIDROME_PASS = 'fixture';
 process.env.LIQUIDSOAP_HOST = '127.0.0.1';
@@ -425,8 +427,14 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
   }
 });
 
-test('backfill pauses between tracks, keeps completed grids and resumes gaps', async () => {
-  const { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
+test('backfill pauses between tracks, keeps completed grids and resumes gaps', async (t) => {
+  const {
+    beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill, _setBackfillPacingForTests,
+  } = await import('../src/music/beat-grid-backfill.js');
+  // The run's 1.5 s waits and 1.6 s per-track yield, at 20 ms: the order of
+  // events is the same, and the polls below already step at 20 ms.
+  _setBackfillPacingForTests({ waitMs: 20, yieldMs: 20 });
+  t.after(() => _setBackfillPacingForTests(null));
   const settings = await import('../src/settings.js');
   await settings.update({ audio: { beatGridBackgroundPaused: true } });
   const sql = db.requireDb();

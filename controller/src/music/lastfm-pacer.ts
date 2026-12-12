@@ -40,6 +40,14 @@ export interface LastfmPacer {
   readonly gaveUp: boolean;
 }
 
+// Tests only: defaults for a pacer a pass builds itself (phaseEnrich), so a
+// failed lookup backs off for a millisecond, not 5 s. Options passed in win.
+let testDefaults: LastfmPacerOptions | null = null;
+
+export function _setPacerDefaultsForTests(opts: LastfmPacerOptions | null): void {
+  testDefaults = opts;
+}
+
 export function createLastfmPacer(opts: LastfmPacerOptions = {}): LastfmPacer {
   const {
     minGapMs = MIN_GAP_MS,
@@ -49,7 +57,7 @@ export function createLastfmPacer(opts: LastfmPacerOptions = {}): LastfmPacer {
     maxConsecutiveFailures = MAX_CONSECUTIVE_FAILURES,
     now = Date.now,
     sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
-  } = opts;
+  } = { ...testDefaults, ...opts };
 
   let gate: Promise<boolean> = Promise.resolve(true);
   let lastStart = -Infinity;
