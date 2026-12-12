@@ -74,7 +74,10 @@ test('restamp: cached rows are re-marked from one check, never invalidated', asy
   const qc = new QueryClient();
   const a: Track = { id: 'a', title: 'Blindspot', artist: 'Bomb the Bass', album: 'Unknown Territory' };
   const b: Track = { id: 'b', title: 'Winter in July', artist: 'Bomb the Bass', album: 'Unknown Territory' };
-  qc.setQueryData(libraryKeys.recent(), [a, b]);
+  qc.setQueryData(libraryKeys.recent(), {
+    pages: [{ rows: [a, b], albums: [], nextOffset: null }],
+    pageParams: [0],
+  });
   const mark = { type: 'track', id: 'a', name: 'Blindspot' };
   const s = stubFetch(200, { blocked: { a: mark, b: null } });
   await restampCachedBlockMarks(qc, s.fetcher);

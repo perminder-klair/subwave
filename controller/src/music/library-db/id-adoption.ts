@@ -44,6 +44,8 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   // lastfm_track_tags_at describes lastfm_tags, so the two move together: a
   // stamp carried onto a new row's own artist-only list would falsely mark it done.
   { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'enriched_at'] },
+  // The Discogs answer is one record: list, source and stamp move together.
+  { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at', 'discogs_via', 'discogs_due'] },
   // untaggable_key (#2283) is the tagger's answer for an untagged row, so it
   // moves with the tags: a rotated id keeps its metadata and is not re-asked.
   // tagged_measured (#2281) is the stamp on the tags themselves.
@@ -55,7 +57,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   {
     anchor: 'analysis_version',
     cols: ['bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
-      'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'key_ranges_json',
+      'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'grid_provenance_json', 'key_ranges_json',
       'lead_silence_ms', 'analyze_error', 'analyze_failed_at', 'analyze_fail_count',
       // loudness_lufs/peak_db mean whatever loudness_version says, so the
       // stamp and the whole-file figures measured with it travel together.
@@ -82,7 +84,7 @@ const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'te
 // unlisted carried columns use the same behavior.
 const COALESCE_COLS = [
   'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'stems_at',
-  'tail_silence_ms', 'tail_start_ms',
+  'tail_silence_ms', 'tail_start_ms', 'language_primary', 'languages',
 ];
 
 type Row = Record<string, unknown>;
@@ -250,6 +252,8 @@ export function adoptRotatedIds(
   // not cost a second lookup.
   const moveExternalLyrics = d.prepare('UPDATE OR IGNORE lyrics_external SET track_id = ? WHERE track_id = ?');
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
+  const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
+  const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -295,6 +299,11 @@ export function adoptRotatedIds(
       dropLyricOffset.run(old);
       moveExternalLyrics.run(neu, old);
       dropExternalLyrics.run(old);
+      // A grid carried with an adopted ID still needs a complete source match.
+      moveBeatGrid.run(neu, old);
+      // If the new ID already had a grid, it wins; don't leave the old one
+      // orphaned when the old track row is removed (foreign keys are off).
+      dropBeatGrid.run(old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the

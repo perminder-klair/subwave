@@ -2,6 +2,8 @@
 // Every model call goes through here; call sites never name a provider.
 // `ollama` is the default and needs no key; cloud providers are opt-in.
 
+// Side effect: silences the AI SDK's console copy of call warnings (we log them).
+import '../telemetry/sdk-warnings.js';
 import { createGateway } from 'ai';
 import { createOllama } from 'ai-sdk-ollama';
 import { createAnthropic } from '@ai-sdk/anthropic';

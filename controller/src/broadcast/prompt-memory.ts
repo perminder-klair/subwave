@@ -1,4 +1,5 @@
 import { VOICE_KINDS, DEDUPE_KINDS } from './queue/kinds.js';
+import { stripDateSentences } from './date-phrases.js';
 
 // Pure selection policy for the speech memory injected into DJ prompts. The
 // booth log is station-wide; editorial continuity belongs to the current
@@ -27,11 +28,69 @@ export function withheldFromPrompts(turn: { meta?: { verbatim?: unknown } | null
   return turn?.meta?.verbatim === true;
 }
 
+// A mid-show host change (session.refreshHost: the operator moved the live
+// show to another persona) keeps the editorial session, so the lines the
+// previous host aired stay in it. Offered to the new host they read as a
+// guest's words at best and as the station's voice at worst: the previous
+// host's greeting naming the show before sat in a new host's "You said these
+// things on-air recently" block, every ident by the new host then aired
+// "with" the previous host, and each one fed the next prompt as the new
+// host's own words. So the change is a prompt-memory boundary for spoken lines, the way a
+// show handoff is: before the LATEST change, a line attributed to anyone but
+// the current host (`meta.personaId`, which every automatic host path stamps)
+// is withheld, so an A -> B -> A change keeps A's first lines and never B's.
+// An unattributed line (a legacy turn, a caller that stamps no speaker) stays,
+// as before: nothing says whose it was, and a recovered session's memory must
+// not empty itself on a host repair. Should such a line name the previous
+// host, the spoken-line guard (util/host-name-policy.ts) still keeps that
+// name off the air.
+// The turns stay in session.json, the booth and djLog; only prompts lose them.
+// The change is the scenario turn refreshHost() writes, stamped
+// `meta.hostChange`; a session persisted before the stamp is recognised by
+// that turn's fixed wording. Both prompt readers, promptMemoryEntries() and
+// session.windowMessages(), ask heldByHostChange().
+export const HOST_CHANGE_META = 'hostChange';
+const LEGACY_HOST_CHANGE = /^Host changed from .+ to .+ while the show continues\.$/;
+
+function isHostChange(turn: { role?: unknown; kind?: unknown; text?: unknown; meta?: Record<string, unknown> | null } | null | undefined): boolean {
+  if (turn?.role !== 'event' || turn?.kind !== 'scenario') return false;
+  return turn.meta?.[HOST_CHANGE_META] === true
+    || (typeof turn.text === 'string' && LEGACY_HOST_CHANGE.test(turn.text));
+}
+
+// Whether the turn at `index` of `turns` is held from prompts by a later host
+// change. `personaId` is the session's current host.
+export function heldByHostChange(
+  turns: readonly ({ role?: unknown; kind?: unknown; text?: unknown; meta?: Record<string, unknown> | null } | null | undefined)[],
+  personaId: string | null,
+): (index: number) => boolean {
+  let last = -1;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (isHostChange(turns[i])) { last = i; break; }
+  }
+  if (last < 0) return () => false;
+  return (index) => {
+    if (index >= last) return false;
+    const turn = turns[index];
+    if (turn?.role !== 'segment') return false;
+    const speakerId = turn.meta?.personaId;
+    return typeof speakerId === 'string' && speakerId !== '' && speakerId !== personaId;
+  };
+}
+
 export interface PromptMemoryEntry {
   t: string;
   kind: string;
   message: string;
+  /** The words as aired, without a guest's attribution label (`message` carries it). */
+  line?: string;
+  // Not words that aired: HOURLY_CHECK_STRIPPED in place of a line memory
+  // withheld whole. A recap shows it; the openers lists skip it.
+  standIn?: true;
 }
+
+// The recap's line for an hourly check whose every sentence stated the date.
+export const HOURLY_CHECK_STRIPPED = '(the top-of-the-hour time check aired here; its words are withheld)';
 
 // `personaId` is the session's OWN persona. A foreign speaker is either the
 // mic-pass sign-off or a guest co-host, treated differently below.
@@ -40,13 +99,23 @@ export function promptMemoryEntries(
   personaId: string | null = null,
 ): PromptMemoryEntry[] {
   const out: PromptMemoryEntry[] = [];
-  for (const turn of turns) {
+  const held = heldByHostChange(turns, personaId);
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
     if (turn?.role !== 'segment') continue;
     if (withheldFromPrompts(turn)) continue;
+    if (held(i)) continue;
     // recover() validates the array but not each turn, and getDjRecap() runs
     // synchronously inside request/DJ routes: a hand-edited state file must
     // not turn into a 500.
-    const text = typeof turn.text === 'string' ? turn.text.trim() : '';
+    const aired = typeof turn.text === 'string' ? turn.text.trim() : '';
+    let text = promptMemoryText(aired);
+    // An hourly check that only stated the date strips to nothing, but that it
+    // aired is still news to the next prompt (the recap's "[hourly]" line says
+    // the time check is done). A stand-in line keeps that, marked so the
+    // openers list never offers it as a way a line began.
+    const stoodIn = !text && Boolean(aired) && turn.kind === 'hourly-check';
+    if (stoodIn) text = HOURLY_CHECK_STRIPPED;
     if (!text) continue;
     const speakerId = turn.meta?.personaId;
     const foreign = Boolean(speakerId) && speakerId !== personaId;
@@ -57,7 +126,10 @@ export function promptMemoryEntries(
     // Everything else foreign is a guest co-host. Carry the attribution so the
     // recap doesn't hand the host a guest's words as their own.
     const speaker = foreign ? (turn.meta?.personaName || 'another host') : null;
-    out.push({ t: turn.t, kind: turn.kind, message: speaker ? `${speaker}: ${text}` : text });
+    const standIn = stoodIn ? { standIn: true as const } : {};
+    out.push(speaker
+      ? { t: turn.t, kind: turn.kind, message: `${speaker}: ${text}`, line: text, ...standIn }
+      : { t: turn.t, kind: turn.kind, message: text, ...standIn });
   }
   return out.reverse();
 }
@@ -88,4 +160,14 @@ export function promptRecapEntries(
     if (picked.length >= limit) break;
   }
   return picked;
+}
+
+// An aired line as prompt memory may replay it: every sentence that states a
+// calendar date gone (date-phrases.ts), because only the hourly check is
+// handed the date (date-policy.ts) and a model copies a date it is shown word
+// for word. The one strip both prompt readers apply: promptMemoryEntries()
+// above (so the recap and the openers lists) and session.windowMessages().
+// '' when nothing is left; the caller drops the line.
+export function promptMemoryText(text: string): string {
+  return stripDateSentences(text);
 }

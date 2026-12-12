@@ -858,7 +858,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 track (the &ldquo;agent did not call the done tool&rdquo; error).
                 16384 is a safe default for a 7&ndash;9B model on a 12GB GPU;
                 raise it for reasoning models, lower it on tight VRAM. Set 0 to
-                use Ollama&apos;s default. Ignored for <code>:cloud</code> models.
+                use Ollama&apos;s default. Ignored for cloud models (<code>:cloud</code> or
+                <code>-cloud</code>) and for ollama.com.
               </div>
               <ContextSizing
                 adminFetch={adminFetch}
@@ -1264,8 +1265,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   />
                   <div className="field-hint">
                     Tokens of context for a <strong>local</strong> backup Ollama
-                    model. Set 0 for Ollama&apos;s default. Ignored for
-                    <code>:cloud</code> models.
+                    model. Set 0 for Ollama&apos;s default. Ignored for cloud
+                    models (<code>:cloud</code> or <code>-cloud</code>) and for
+                    ollama.com.
                   </div>
                 </div>
               )}

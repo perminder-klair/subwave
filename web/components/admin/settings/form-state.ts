@@ -1,5 +1,5 @@
 import { normalizeStationLocale } from '../../../lib/format';
-import { normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
+import { normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
 import type { FormState, SettingsData, LlmHeaderRow } from './shared';
 import { bodyParamRows } from './llmBodyParams';
 
@@ -100,6 +100,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       password: v.privacy?.password ?? '',
       publishPersonaSouls: v.privacy?.publishPersonaSouls ?? false,
     },
+    alexa: {
+      enabled: v.alexa?.enabled === true,
+      skillId: v.alexa?.skillId ?? '',
+    },
     requests: {
       enabled: v.requests?.enabled !== false,
       maxPending: String(v.requests?.maxPending ?? 6),
@@ -114,6 +118,8 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
     // controller's own coercion in settings.load().
     djTalkOnlyBetweenTracks: v.djTalkOnlyBetweenTracks === true,
     pauseTalkMinSeconds: String(v.pauseTalkMinSeconds ?? 20),
+    autoReturn: { minutes: String(v.autoReturn?.minutes ?? AUTO_RETURN_MINUTES_DEFAULT) },
+    mic: { enabled: v.mic?.enabled === true, maxSeconds: String(v.mic?.maxSeconds ?? MIC_MAX_SECONDS_DEFAULT) },
     djBehaviour: {
       showWelcome: v.djBehaviour?.showWelcome === true,
       previewNextShow: v.djBehaviour?.previewNextShow !== false,
@@ -183,6 +189,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatParams: Array.isArray(v.tts?.cloud?.compatParams)
           ? v.tts.cloud.compatParams.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') }))
           : [],
+        compatSendLanguage: v.tts?.cloud?.compatSendLanguage === true,
       },
       remote: { url: v.tts?.remote?.url ?? '' },
       // Per-engine voice level (dB), keyed by engine id — `pocket-tts` (hyphen).
@@ -318,6 +325,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         // Library save and stopped Last.fm enrichment on a keyed install (#2233).
         lastfmTags: v.embedding?.enrichment?.lastfmTags ?? null,
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
+        discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
       },
     },

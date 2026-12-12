@@ -10,6 +10,7 @@ import { resolveEraYear } from './era-year.js';
 // The genre fold lives in a leaf module so library-db can register its SQL twin
 // without importing this one (which imports library).
 import { normGenre, tagCoversGenre } from './genre-fold.js';
+import { crowdTags } from './crowd-tags-policy.js';
 export { normGenre };
 
 export { resolveEraYear };
@@ -34,8 +35,10 @@ export interface FilterTrack extends VocalEvidence {
   energy?: string | null;
   moods?: string[] | null;
   audioMoods?: string[] | null;
-  // Part of trackAllTags' any-namespace union.
+  // Part of trackAllTags' any-namespace union, joined with the album's Discogs
+  // tags through crowd-tags-policy.crowdTags.
   lastfmTags?: string[] | null;
+  discogsTags?: string[] | null;
   // OpenSubsonic advisory tag; music/explicit-policy.ts owns reading it.
   explicitStatus?: string | null;
 }
@@ -265,7 +268,9 @@ export function onlyEnergy<T extends FilterTrack>(tracks: T[], energies?: string
 }
 
 // Every tag across ALL ingested namespaces: genres ∪ editorial moods ∪ audio
-// moods ∪ Last.fm tags. What the blocklist's `tag` rules match against (#1300).
+// moods ∪ crowd tags (Last.fm's, and the album's Discogs styles and genres
+// when that opt-in has written any). What the blocklist's `tag` rules match
+// against (#1300); Discogs only adds to it (crowd-tags-policy.ts).
 // Raw strings, not normalised — the caller owns comparison semantics.
 export function trackAllTags(t: FilterTrack | null | undefined): string[] {
   const rec = (Array.isArray(t?.moods) || Array.isArray(t?.lastfmTags))
@@ -274,7 +279,7 @@ export function trackAllTags(t: FilterTrack | null | undefined): string[] {
   const out = new Set<string>(trackGenres(t).filter(Boolean));
   for (const m of Array.isArray(rec?.moods) ? rec.moods : []) if (m) out.add(String(m));
   for (const m of Array.isArray(rec?.audioMoods) ? rec.audioMoods : []) if (m) out.add(String(m));
-  for (const m of Array.isArray(rec?.lastfmTags) ? rec.lastfmTags : []) if (m) out.add(String(m));
+  for (const m of crowdTags(rec) ?? []) if (m) out.add(String(m));
   return [...out];
 }
 

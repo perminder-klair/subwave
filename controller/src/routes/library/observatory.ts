@@ -6,6 +6,7 @@ import * as subsonic from '../../music/subsonic.js';
 import * as settings from '../../settings.js';
 import * as mapProjection from '../../music/map-projection.js';
 import { usableDescriptors } from '../../music/audio-descriptors.js';
+import { crowdTagGroups } from '../../music/crowd-tags-policy.js';
 
 export const router = express.Router();
 
@@ -140,6 +141,11 @@ router.get('/library/observatory/track/:id', requireAdmin, async (req, res) => {
         model: t.model,
         taggedAt: t.taggedAt,
         lastfmTags: t.lastfmTags,
+        // The crowd tags by source, as every reader merges them: Discogs' album
+        // styles and genres first (with the record that answered), then the
+        // Last.fm tags it did not already say. Only Last.fm without Discogs.
+        crowdTagGroups: crowdTagGroups(t),
+        discogsRef: t.discogsRef,
         lyricExcerpt: t.lyricExcerpt,
         bpm: t.bpm,
         musicalKey: t.musicalKey,

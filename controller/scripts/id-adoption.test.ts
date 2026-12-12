@@ -100,6 +100,11 @@ db.upsertTrackTags(KEEP, { moods: ['sunny'], energy: 'high', source: 'llm' });
 db.upsertTrackMeta(GONE, { title: 'Deleted', artist: 'G', album: 'H', duration: 80 });
 db.upsertTrackTags(GONE, { moods: ['gone'], energy: 'low', source: 'llm' });
 
+const putBeatGrid = sql.prepare('INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)');
+putBeatGrid.run(OLD_HEX, 'old-hex', '{}');
+putBeatGrid.run(OLD_NANO, 'old-nano', '{}');
+putBeatGrid.run(GONE, 'gone', '{}');
+
 // Two tracks that had failed analysis three times — out of every scope via
 // analysisFailureExclusion (#1315).
 for (const id of [OLD_FAIL, OLD_REDONE]) {
@@ -113,6 +118,7 @@ for (const id of [OLD_FAIL, OLD_REDONE]) {
 // the carried MusicBrainz resolution.
 db.upsertTrackMeta(NEW_HEX, { title: 'Fresh Title', artist: 'A', album: 'B', year: 1999, originalYear: 1999, duration: 200 });
 db.upsertTrackMeta(NEW_NANO, { title: 'Nano', artist: 'C', album: 'D', duration: 100 });
+putBeatGrid.run(NEW_NANO, 'new-nano', '{}');
 db.upsertTrackMeta(KEEP, { title: 'Keeper', artist: 'E', album: 'F', duration: 90 });
 // The new NANO row was already re-tagged (re-run / race shape) — its own
 // tags must survive adoption untouched.
@@ -143,6 +149,16 @@ await test('adopts every rotated track and prunes only the genuinely deleted one
   assert.equal(result.pruned, 1);
   const ids = (sql.prepare('SELECT id FROM tracks ORDER BY id').all() as Array<{ id: string }>).map(r => r.id);
   assert.deepEqual(ids.sort(), [NEW_HEX, NEW_NANO, KEEP, NEW_FAIL, NEW_REDONE].sort());
+});
+
+await test('adoption and pruning leave no orphaned beat grids', () => {
+  const revision = (id: string) =>
+    (sql.prepare('SELECT revision FROM whole_track_beat_grids WHERE track_id = ?').get(id) as { revision: string } | undefined)?.revision;
+  assert.equal(revision(NEW_HEX), 'old-hex', 'move the old grid when the new ID has none');
+  assert.equal(revision(NEW_NANO), 'new-nano', 'the destination grid wins on collision');
+  for (const id of [OLD_HEX, OLD_NANO, GONE]) {
+    assert.equal(revision(id), undefined, `no grid row remains for removed track ${id}`);
+  }
 });
 
 await test('derived data rides onto the new row; walk metadata wins', () => {
@@ -315,6 +331,7 @@ await test('without a rotation it behaves exactly like pruneMissingTracks', asyn
   assert.equal(r.pruned, 1);
   assert.equal(sql.prepare('SELECT 1 FROM tracks WHERE id = ?').get(KEEP), undefined);
   assert.equal(sql.prepare('SELECT 1 FROM track_facet_status WHERE track_id = ?').get(KEEP), undefined);
+  assert.equal(sql.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?').get(KEEP), undefined);
   assert.ok(checkFacets().ok, 'facet table drifted after the prune');
 });
 

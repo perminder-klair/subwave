@@ -15,6 +15,7 @@
 import express from 'express';
 import * as settings from '../settings.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { validateBody } from '../middleware/validate.js';
 import {
   STEER_MIN_MINUTES, STEER_OPENING_TRACKS, STEER_PREVIEW_MS,
@@ -123,9 +124,14 @@ async function introduction(playable: any[], previous: any, direction: string | 
   }
 }
 
-// How soon a track queued now would start, and how long the steer has left.
+// How soon a track queued now would fade in, how long the steer has left, and
+// the overlap each later opening track takes off the one ahead of it.
 function timingFor(steer: Steer, startNow: boolean) {
-  return { leadSec: queue.secondsUntilQueuedTail(startNow), windowSec: (steer.expiresAt - Date.now()) / 1000 };
+  return {
+    leadSec: queue.secondsUntilQueuedTail(startNow),
+    windowSec: (steer.expiresAt - Date.now()) / 1000,
+    overlapSec: Number(settings.get()?.crossfadeDuration) || 0,
+  };
 }
 
 // A steer none of whose tracks could start before it ends would change
@@ -150,6 +156,11 @@ async function steerFromBody(body: SteerBody): Promise<{ steer: Steer; windowMin
     // The full-rotation window is the playlist's size less two (music/recency.ts),
     // so below three tracks nothing holds a repeat back.
     if (pool.ids.size < 3 && body.until !== 'once') warnings.push('fewer than 3 tracks: it will loop freely');
+  }
+  // A steer's picks after its opening tracks are the DJ's own, which only Auto
+  // makes. The opening tracks are the operator's and queue in any mode.
+  if (body.until !== 'once' && queue.stationHoldsPicks()) {
+    warnings.push('the station is not in Auto: nothing is picked after the opening tracks until it is');
   }
   const startedAt = Date.now();
   const resolved = body.until === 'schedule-change' ? resolveTakeoverWindowNow(startedAt) : null;
@@ -187,7 +198,7 @@ async function queueOpening(picks: any[], key: string, body: SteerBody, { introd
   let skipped = picks.length - eligible.length;
   const timing = steer ? timingFor(steer, body.startNow) : null;
   const playable = timing
-    ? eligible.slice(0, openingTracksThatFit(eligible.map(lengthOf), timing.leadSec, timing.windowSec))
+    ? eligible.slice(0, openingTracksThatFit(eligible.map(lengthOf), timing.leadSec, timing.windowSec, timing.overlapSec))
     : eligible;
   const unfit = eligible.length - playable.length;
   const previous = queue.tailTrack(body.startNow);
@@ -200,8 +211,8 @@ async function queueOpening(picks: any[], key: string, body: SteerBody, { introd
   for (const [i, song] of playable.entries()) {
     const pos = i === 0 && intro?.link
       ? await enqueuePick(queue, song, 'steer opening list', 'steer', intro.link, previous, {},
-        { introPersona: intro.introPersona, hostSpeech: intro.hostSpeech, steerKey: key, introByOperator: true })
-      : await enqueuePick(queue, song, 'steer opening list', 'steer', null, null, {}, { steerKey: key });
+        { introPersona: intro.introPersona, hostSpeech: intro.hostSpeech, steerKey: key, introByOperator: true, byOperator: true })
+      : await enqueuePick(queue, song, 'steer opening list', 'steer', null, null, {}, { steerKey: key, byOperator: true });
     if (pos >= 0) tracks.push(brief(song));
     else skipped++;
   }
@@ -237,7 +248,7 @@ router.post('/steer/preview', requireAdmin, validateBody(steerRequestSchema), as
     const timing = once ? null : timingFor(steer, body.startNow);
     if (timing) refuseWithoutRoom(timing, body.startNow);
     const opening = await openingList(steer, once, body.startNow);
-    const fit = timing ? openingTracksThatFit(opening.picks.map(lengthOf), timing.leadSec, timing.windowSec) : opening.picks.length;
+    const fit = timing ? openingTracksThatFit(opening.picks.map(lengthOf), timing.leadSec, timing.windowSec, timing.overlapSec) : opening.picks.length;
     res.json({ picks: opening.picks.map(brief), fit, pool: opening.pool, cached: opening.cached, at: opening.at, warnings: [...warnings, ...openingWarnings(opening)] });
   } catch (err: any) {
     refuse(res, err, 'POST /steer/preview');
@@ -247,7 +258,7 @@ router.post('/steer/preview', requireAdmin, validateBody(steerRequestSchema), as
 // Start a steer; re-POSTing replaces a live one. The opening tracks are worked
 // out BEFORE anything is saved, so a refused or failed start leaves no
 // half-started steer behind.
-router.post('/steer', requireAdmin, validateBody(steerRequestSchema), (req, res) => serialSteer(async () => {
+router.post('/steer', requireAdmin, operatorOnAir, validateBody(steerRequestSchema), (req, res) => serialSteer(async () => {
   const body = req.body as SteerBody;
   try {
     await settings.load();
@@ -298,7 +309,7 @@ router.post('/steer', requireAdmin, validateBody(steerRequestSchema), (req, res)
 }));
 
 // End a steer early, taking its un-aired opening tracks with it. Idempotent.
-router.delete('/steer', requireAdmin, (_req, res) => serialSteer(async () => {
+router.delete('/steer', requireAdmin, operatorOnAir, (_req, res) => serialSteer(async () => {
   try {
     await settings.load();
     const existing = settings.activeSteer();

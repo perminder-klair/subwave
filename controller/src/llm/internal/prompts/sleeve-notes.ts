@@ -5,6 +5,7 @@
 import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
+import { releaseYearAgo } from '../../../broadcast/date-policy.js';
 
 export const RELEASE_YEAR_MENTION_FREQUENCIES = ['regular', 'occasional', 'rare'] as const;
 export type ReleaseYearMentionFrequency = (typeof RELEASE_YEAR_MENTION_FREQUENCIES)[number];
@@ -13,8 +14,16 @@ function text(value: unknown, max = 180): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-/** Facts derived from controller/library state, safe to hand to the DJ as facts. */
-export function sleeveNotesFor(track: any): string[] {
+/**
+ * Facts derived from controller/library state, safe to hand to the DJ as facts.
+ * The release year carries how long ago it was, counted from the station's
+ * year (`stationYear`, date-policy.ts): "Release year: 2025 (last year)." A
+ * model that assumes its training year cannot then take a recent release for
+ * one "from the future" (#2513). A year after the station's is bad metadata and
+ * is dropped. With no station year the note is the bare year, and nothing is
+ * judged against the controller host's clock.
+ */
+export function sleeveNotesFor(track: any, stationYear: number | null = null): string[] {
   const notes: string[] = [];
   const album = text(track?.album);
   const title = text(track?.title);
@@ -22,8 +31,9 @@ export function sleeveNotesFor(track: any): string[] {
     notes.push(`Album: ${album}.`);
   }
   const year = trackEraYear(track);
-  if (year != null && Number.isInteger(year) && year >= 1880 && year <= new Date().getFullYear()) {
-    notes.push(`Release year: ${year}.`);
+  if (year != null && Number.isInteger(year) && year >= 1880 && (stationYear == null || year <= stationYear)) {
+    const ago = releaseYearAgo(year, stationYear);
+    notes.push(ago ? `Release year: ${year} (${ago}).` : `Release year: ${year}.`);
   }
   return notes;
 }
@@ -54,8 +64,9 @@ export function stationHistoryNoteFor(
 export function contextSleeveNotesFor(
   track: any,
   stationHistoryNote: string | null = null,
+  stationYear: number | null = null,
 ): string[] {
-  const notes = sleeveNotesFor(track);
+  const notes = sleeveNotesFor(track, stationYear);
   // A qualifying first play is a deliberately scarce current-music cue, so it
   // takes one of the two link slots ahead of routine album/year metadata.
   if (stationHistoryNote) notes.unshift(stationHistoryNote);

@@ -50,6 +50,9 @@ export interface LlmProviderEntry {
   // Present when the provider serves text embeddings. defaultModel is what an
   // empty model field resolves to; suggestions fill the admin model picker.
   embedding?: { defaultModel: string; suggestions?: readonly { id: string; dim: number }[] };
+  // The provider's key in models.dev's price catalogue, for the Stats cost
+  // estimate (stats.ts), where it differs from `id`.
+  modelsDevId?: string;
 }
 
 const OPENAI_EMBEDDING_MODELS = [
@@ -143,6 +146,7 @@ export const LLM_PROVIDER_CATALOG: readonly LlmProviderEntry[] = [
     id: 'gateway', label: 'AI Gateway', longLabel: 'Vercel AI Gateway (multi-vendor aggregator)', blurb: 'Vercel · multi-vendor',
     group: 'gateway', kind: 'cloud', envVar: 'AI_GATEWAY_API_KEY', keyPlaceholder: 'gateway API key',
     exampleModel: 'anthropic/claude-sonnet-4-5', cliLabel: 'Vercel AI Gateway — multi-vendor',
+    modelsDevId: 'vercel',
   },
 ];
 

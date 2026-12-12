@@ -18,6 +18,13 @@ export function genreKeysFor(track: GenreCandidate | null | undefined): GenreKey
   return genreKeysWithFamilies(genreLabelsFor(track));
 }
 
+// A row the library built from the mirror (`library.isMirrorRow`) already
+// carries the mirror's `genres`, so it is not read again: the genre guard's
+// waypoint search hands its rule up to 540 such rows (2,700 under a discovery
+// lock), each already one row read (#2513). Any other object, a copy of one
+// included, is looked up, because a Subsonic child or the discovery projection
+// carries a list the mirror may contradict.
+//
 // A track the mirror does not hold keeps only an unambiguous list of its own:
 // a raw Subsonic child's `genres` array, or a `genre` field holding ONE label.
 // The discovery projection (`slim`) joins several labels with ", ", and a
@@ -26,7 +33,7 @@ export function genreKeysFor(track: GenreCandidate | null | undefined): GenreKey
 // breaks a run and is never offered as an alternative.
 function genreLabelsFor(track: GenreCandidate | null | undefined): string[] {
   if (!track) return [];
-  const rec = track.id ? library.get(track.id) : null;
+  const rec = library.isMirrorRow(track) ? track : track.id ? library.get(track.id) : null;
   if (Array.isArray(rec?.genres)) return rec.genres;
   const labels = subsonic.songGenres(track);
   if (Array.isArray(track.genres)) return labels;

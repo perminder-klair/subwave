@@ -352,15 +352,23 @@ for (const [shape, line] of Object.entries(DISGUISED)) {
     let reported = 0;
     await queue.push({
       track: { id: 'told', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'told')!.introScript, null);
     assert.equal(reported, 1, 'a caller recording its own copy must hear of it');
   });
 }
 
+// Niki is in the studio for these: a line naming a persona who is OFF the air
+// is the off-air-presenter rule's to drop (host-name-guard.test.ts), and what
+// is pinned here is only that the stand-in gate keeps a labelled line.
+const nikiInStudio = () => settings.update({
+  shows: [{ id: SHOW, name: 'Stand-in', topic: 'tests', personaId: HOST.id, energies: ['medium'], guestPersonaIds: [GUEST.id] }],
+} as never);
+
 for (const [shape, line] of Object.entries(REAL_SPEECH)) {
   test(`${shape} airs`, async () => {
+    await nikiInStudio();
     const out = await queue.announce(line, 'programme-feature', { persona: HOST as never });
     assert.equal(out.accepted, true);
     assert.equal(spoken.length, 1);
@@ -369,12 +377,13 @@ for (const [shape, line] of Object.entries(REAL_SPEECH)) {
   });
 
   test(`${shape} stays in an exchange and on a pushed track`, async () => {
+    await nikiInStudio();
     await queue.announceExchange([{ persona: GUEST as never, text: line }], 'banter', { castNames: [GUEST.name] });
     assert.equal(spoken.length, 1);
     let reported = 0;
     await queue.push({
       track: { id: 'kept', title: 'Song', artist: 'Artist' } as never, introScript: line, introPersona: HOST as never,
-      onStandInDropped: () => { reported += 1; },
+      onIntroDropped: () => { reported += 1; },
     });
     assert.equal(queue.upcoming.find(i => i.track.id === 'kept')!.introScript, normalizeForDisplay(line));
     assert.equal(reported, 0);

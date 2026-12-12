@@ -20,7 +20,8 @@ interface TagState {
   tagged: number;
   callCount: number;
   processed: number;
-  // Tracks that came back null from the LLM; surfaced in the progress channel.
+  // Tracks that came back null from the LLM, or with moods but no energy
+  // (#2488); surfaced in the progress channel.
   errors: number;
   // Answered with no usable mood (#2283): left untagged and marked, never counted
   // as tagged. `offVocab` = every mood it named was outside the vocabulary.
@@ -89,6 +90,7 @@ async function processBatch(
   }
 
   let tagged = 0;
+  let noEnergy = 0;
   for (let j = 0; j < songs.length; j++) {
     const result = results[j];
     if (!result) {
@@ -100,7 +102,20 @@ async function processBatch(
       state.untaggable.push({ id: songs[j].id, offVocab: !!result.offVocab });
       continue;
     }
+    if (outcome === 'no-energy') {
+      // Moods but no energy (#2488): nothing written, asked again next run.
+      noEnergy += 1;
+      state.errors += 1;
+      continue;
+    }
     tagged += 1;
+  }
+  if (noEnergy > 0) {
+    logEvent(
+      'warning',
+      `${consumer.label} named moods but no energy for ${noEnergy} of ${songs.length} tracks — ` +
+        'not saved, asked again next run',
+    );
   }
   return tagged;
 }

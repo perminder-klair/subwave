@@ -9,7 +9,7 @@
 //
 // Focus mode's now-playing card owns the bottom-left of a wide stage, so a
 // scene keeps its focal point (the fire, the cabin, the sun, the causeway)
-// right of centre. A narrow stage stacks instead (FocusStage), handing the
+// right of centre. A narrow stage stacks instead (stage.ts), handing the
 // scene only the rows above the card.
 
 import { SPACE, type Grid } from '../term/grid';

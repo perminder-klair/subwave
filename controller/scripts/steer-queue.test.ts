@@ -105,7 +105,13 @@ test('start now that empties the queue asks the same gate as a track start: clos
   }
 });
 
-test('a track queued now starts after what is on air and queued, less what start now drops', () => {
+// The lead is the running order's own walk (queue.runningOrder): each seam
+// takes off the outgoing's exit overlap, the station crossfade here.
+test('a track queued now starts after what is on air and queued, less what start now drops', async () => {
+  const settings = await import('../src/settings.js');
+  await settings.load();
+  const CROSS = 10;
+  await settings.update({ crossfadeDuration: CROSS });
   const now = Date.now();
   queue.current = { track: { id: 'on-air', title: 'On air', artist: 'Artist', duration: 200 }, startedAt: new Date(now - 50_000).toISOString() } as never;
   queue.upcoming.length = 0;
@@ -114,8 +120,8 @@ test('a track queued now starts after what is on air and queued, less what start
     item('request', { requestedBy: 'a listener', track: { id: 'request', title: 'Request', artist: 'Artist', duration: 60 } }) as never,
   );
   const near = (actual: number | null, expected: number) => assert.ok(actual != null && Math.abs(actual - expected) < 2, `${actual} ≈ ${expected}`);
-  near(queue.secondsUntilQueuedTail(false), 150 + 100 + 60);
-  near(queue.secondsUntilQueuedTail(true), 150 + 60);
+  near(queue.secondsUntilQueuedTail(false), 150 + 100 + 60 - 3 * CROSS);
+  near(queue.secondsUntilQueuedTail(true), 150 + 60 - 2 * CROSS);
   queue.upcoming.push(item('unknown', { requestedBy: 'a listener', track: { id: 'unknown', title: 'Unknown', artist: 'Artist' } }) as never);
   assert.equal(queue.secondsUntilQueuedTail(false), null, 'a length nobody measured: unknown, not guessed');
   queue.current = null;
@@ -125,11 +131,18 @@ test('a track queued now starts after what is on air and queued, less what start
 
 test('the opening list keeps only what starts before the steer ends', async () => {
   const { openingTracksThatFit } = await import('../src/music/steer.js');
-  assert.equal(openingTracksThatFit([240, 240, 240, 240, 240], 60, 15 * 60), 4, 'starts at 1, 5, 9, 13 min; the fifth at 17');
-  assert.equal(openingTracksThatFit([240, 240], 60, 3600), 2, 'never more than it was given');
-  assert.equal(openingTracksThatFit([240, 240], 900, 900), 0, 'a queue that runs past the end leaves no room');
-  assert.equal(openingTracksThatFit([240, 240, 240], null, 60), 3, 'an unknown lead does not trim');
-  assert.equal(openingTracksThatFit([240, null, 240, 240], 0, 400), 4, 'an unknown length stops the trimming there');
+  assert.equal(openingTracksThatFit([240, 240, 240, 240, 240], 60, 15 * 60, 0), 4, 'starts at 1, 5, 9, 13 min; the fifth at 17');
+  assert.equal(openingTracksThatFit([240, 240], 60, 3600, 0), 2, 'never more than it was given');
+  assert.equal(openingTracksThatFit([240, 240], 900, 900, 0), 0, 'a queue that runs past the end leaves no room');
+  assert.equal(openingTracksThatFit([240, 240, 240], null, 60, 0), 3, 'an unknown lead does not trim');
+  assert.equal(openingTracksThatFit([240, null, 240, 240], 0, 400, 0), 4, 'an unknown length stops the trimming there');
+  // Each later track fades in one crossfade before the one ahead ends:
+  // starts at 60, 288, 516, 744 and 972 s, so the fifth makes a 1000 s window
+  // that whole spans (the fifth at 1020 s) would have cut it from.
+  assert.equal(openingTracksThatFit([240, 240, 240, 240, 240], 60, 1000, 0), 4);
+  assert.equal(openingTracksThatFit([240, 240, 240, 240, 240], 60, 1000, 12), 5, 'each seam takes off the overlap');
+  assert.equal(openingTracksThatFit([5, 240], 0, 3, 12), 2, 'a track shorter than the overlap never moves the clock backwards');
+  assert.equal(openingTracksThatFit([240, 240], 0, 230, NaN), 1, 'an unreadable overlap counts as none');
 });
 
 test('a takeover save ends a running steer even when the mixer will not give a track back', async () => {

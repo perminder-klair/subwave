@@ -35,7 +35,9 @@ test('confirmed queued failures persist once and admin list/export share safe re
   assert.equal(restarted.status, 0, restarted.stderr);
   assert.deepEqual(JSON.parse(restarted.stdout), history, 'new process sees durable history');
   for (const [source, probe] of [['request', 'handoff-2'], ['ai', 'handoff-3']] as const) {
-    const later = { track: item.track, resolveProbeId: probe, requestedBy: source === 'request' ? 'private listener name' : null };
+    // Shaped as the real pushes are: a listener's names its requester, and the
+    // AI's own pick carries `aiPicked` (broadcast/play-source-policy.ts).
+    const later = { track: item.track, resolveProbeId: probe, requestedBy: source === 'request' ? 'private listener name' : null, aiPicked: source === 'ai' };
     queue.upcoming = [later];
     queue.onPushResolveFailed(later);
   }

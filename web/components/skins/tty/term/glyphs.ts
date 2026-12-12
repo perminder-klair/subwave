@@ -10,6 +10,9 @@ export interface GlyphMetrics {
   h: number;
   /** The canvas font string, already in device pixels. */
   font: string;
+  /** The same face at a bold weight, for cells with the bold bit. Geometric
+   *  glyphs ignore it: a heavy rule is its own code point. */
+  boldFont?: string;
   /** Alphabetic baseline from the cell's top, device pixels. */
   baseline: number;
   /** One stroke, device pixels. */

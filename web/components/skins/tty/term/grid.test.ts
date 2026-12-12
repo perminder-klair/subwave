@@ -77,3 +77,25 @@ test('a box frames its edges and can blank its inside', () => {
   g.box(0, 0, 5, 3, 1, 'round', 0);
   assert.deepEqual([row(g, 0), row(g, 1), row(g, 2)], ['╭───╮', '│   │', '╰───╯']);
 });
+
+test('blit lays a grid over another, paper included, clipped at the edge', () => {
+  const dst = new Grid(6, 2);
+  dst.text(0, 0, 'xxxxxx', 1);
+  const src = new Grid(3, 1);
+  src.text(0, 0, 'ab', 2);
+  src.paper[1] = 5;
+  dst.blit(src, 4, 0);
+  assert.equal(row(dst, 0), 'xxxxab');
+  assert.equal(dst.ink[4], 2);
+  assert.equal(dst.paper[5], 5);
+  dst.clear();
+  assert.equal(dst.paper[5], 0);
+});
+
+test('blit blanks a wide glyph it cuts in half', () => {
+  const src = new Grid(4, 1);
+  src.text(0, 0, 'a音', 1);
+  const dst = new Grid(2, 1);
+  dst.blit(src, 0, 0);
+  assert.equal(row(dst, 0), 'a ');
+});

@@ -3,7 +3,7 @@
    enrichment/embeddings/mix-next from the lazy detail fetch. */
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   genreText,
   tally,
@@ -502,6 +502,10 @@ export function Dossier({
   const dur = (s: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
   const d = detail?.track;
   const lastfm = d?.lastfmTags ?? null;
+  const crowd = d?.crowdTagGroups ?? (lastfm && lastfm.length ? [{ label: 'Last.fm', tags: lastfm }] : []);
+  const discogsUrl = d?.discogsRef && /^(master|release)\/\d+$/.test(d.discogsRef)
+    ? `https://www.discogs.com/${d.discogsRef}`
+    : null;
   const lyric = d?.lyricExcerpt ?? null;
 
   const [queueState, setQueueState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
@@ -628,20 +632,28 @@ export function Dossier({
             </div>
           </>
         )}
-        {lastfm && lastfm.length > 0 && (
-          <>
+        {crowd.filter((g) => g.tags.length > 0).map((g) => (
+          <Fragment key={g.label}>
             <div className="t-caption ad-muted" style={{ margin: '12px 0 8px' }}>
-              LAST.FM
+              {g.label.toUpperCase()}
+              {g.label === 'Discogs' && discogsUrl && (
+                <>
+                  {' · '}
+                  <a href={discogsUrl} target="_blank" rel="noreferrer">
+                    {d?.discogsRef}
+                  </a>
+                </>
+              )}
             </div>
             <div className="pill-row">
-              {lastfm.map((m) => (
+              {g.tags.map((m) => (
                 <span key={m} className="ad-pill">
                   {m}
                 </span>
               ))}
             </div>
-          </>
-        )}
+          </Fragment>
+        ))}
         <div style={{ marginTop: 14 }}>
           <Meter value={track.energyVal} label="ENERGY" />
           {track.confidence != null && <Meter value={track.confidence} label="TAG CONF" />}

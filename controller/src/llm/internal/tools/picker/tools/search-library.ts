@@ -6,6 +6,7 @@ import * as embeddings from '../../../../../music/embeddings.js';
 import { requestedRecording, type RequestedRecording } from '../../../../../music/request-match.js';
 import { withoutExplicit } from '../../../../../music/explicit-policy.js';
 import { definePickerTool, toolDeadlineResult } from '../defs.js';
+import { markExactRequest } from '../exact-request.js';
 
 // A query is a name, a title or a few genre/vibe words. The cap bounds what one
 // call can send to Navidrome and to the embedding provider.
@@ -117,7 +118,13 @@ export default definePickerTool({
           }
           if (abortSignal?.aborted) return toolDeadlineResult('searchLibrary');
           const out = [...pinned, ...collect(songs)];
-          if (out.length > 0) return heldNote ? { tracks: out, note: heldNote } : out;
+          if (out.length > 0) {
+            const answer = heldNote ? { tracks: out, note: heldNote } : out;
+            // One exact recording the listener asked to play ends the request
+            // agent's search (exact-request.ts). Two stay the model's choice,
+            // and so does a pin the words do not plainly ask to play.
+            return ask && pinned.length === 1 && ask.asksToPlay(pinned[0]) ? markExactRequest(answer, pinned[0].id) : answer;
+          }
           // Nothing usable from search3 — fall back to semantic embedding search
           // over the library (same path as searchByLyrics) so vibe queries still
           // return tracks. No-op when embeddings aren't set up.

@@ -225,7 +225,7 @@ export function fitBanner(
 }
 
 /* Quadrant bits → glyph. */
-const QUADS = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█';
+export const QUADS = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█';
 
 /** Stamp a banner at (x, y), with a drop shadow one cell down and right. */
 export function drawBanner(

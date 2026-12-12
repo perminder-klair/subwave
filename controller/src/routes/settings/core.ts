@@ -25,6 +25,7 @@ import * as llmProvider from '../../llm/provider.js';
 import { queue } from '../../broadcast/queue.js';
 import { updateEndingSteer } from '../../broadcast/takeover-steer.js';
 import { handoverOffsetMinutes } from '../../broadcast/handover-policy.js';
+import { autoReturnMinutes } from '../../broadcast/auto-return-policy.js';
 import { streamStatus } from '../../broadcast/liquidsoap-control.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { validateSettingsBody } from '../../middleware/validate.js';
@@ -73,7 +74,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
     const piperVoices = await piper.listPiperVoices();
     const voiceDir = chatterbox.voiceDir();
     res.json({
-      autoPick: queue.autoPick,
+      autoPick: queue.effectiveAutoPick(),
       pickerBusy: queue.pickerBusy,
       streamOnAir,
       onAir,
@@ -107,6 +108,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // Repaired on the way out via the same function the air path uses: a
         // profile switch or backup restore can seed an off-step value (#1576).
         handover: { offsetMinutes: handoverOffsetMinutes() },
+        // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
+        autoReturn: { minutes: autoReturnMinutes() },
         djBehaviour: s.djBehaviour,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,
@@ -165,6 +168,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         scrobble: s.scrobble,
         // privacy.password arrives redacted ('set'/'').
         privacy: s.privacy,
+        alexa: s.alexa,
         requests: s.requests,
       },
       defaults: {

@@ -69,3 +69,12 @@ test('cell edges at a smaller scale tile the layer with whole pixels', () => {
   for (let i = 0; i < 5; i++) assert.ok(e[i + 1]! > e[i]!, 'every cell keeps some width');
   assert.deepEqual([...cellEdges(3, 10, 1)], [0, 10, 20, 30]);
 });
+
+test('a cell whose paper changed is repainted', () => {
+  const prev = new Grid(3, 1);
+  const next = new Grid(3, 1);
+  next.paper[1] = 4;
+  const marks = new Uint8Array(3);
+  assert.equal(markDamage(next.chars, next.ink, prev.chars, prev.ink, marks, next.paper, prev.paper), 1);
+  assert.deepEqual([...marks], [0, 1, 0]);
+});

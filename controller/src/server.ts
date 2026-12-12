@@ -35,7 +35,8 @@ import { createStartupGate } from './middleware/startup.js';
 import { assertAdminConfigured } from './middleware/auth.js';
 import { router as publicRoutes } from './routes/public.js';
 import { router as authRoutes } from './routes/auth.js';
-import { router as requestRoutes } from './routes/request.js';
+import { router as alexaRoutes } from './routes/alexa.js';
+import { reconcileRequestLedgerAtBoot, router as requestRoutes } from './routes/request.js';
 import { router as settingsRoutes } from './routes/settings.js';
 import { router as jingleRoutes } from './routes/jingles.js';
 import { router as sfxRoutes } from './routes/sfx.js';
@@ -68,6 +69,8 @@ import { router as doctorRoutes } from './routes/doctor.js';
 import { router as connectRoutes } from './routes/connect.js';
 import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
+import { router as accessRoutes } from './routes/access.js';
+import { attachMicSocket, router as micRoutes } from './routes/mic.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
@@ -120,9 +123,14 @@ configureHttp(app);
 const startup = createStartupGate();
 app.use(startup.middleware);
 
+// configureHttp leaves the webhook body for the ASK adapter to parse and verify.
+app.use(alexaRoutes);
+
 // Routes. `requireAdmin` is applied per-route inside the admin modules.
 app.use(publicRoutes);
 app.use(authRoutes);
+app.use(accessRoutes);
+app.use(micRoutes);
 app.use(requestRoutes);
 app.use(settingsRoutes);
 app.use(jingleRoutes);
@@ -161,7 +169,7 @@ app.use(httpErrorHandler);
 
 // There is no manual skip — Liquidsoap controls pacing.
 
-app.listen(config.server.port, async (err?: Error) => {
+const httpServer = app.listen(config.server.port, async (err?: Error) => {
   if (err) {
     console.error('[startup] HTTP listen failed:', err.message);
     process.exit(1);
@@ -300,6 +308,12 @@ app.listen(config.server.port, async (err?: Error) => {
     console.error('[kokoro] shared server probe start failed:', err.message);
   }
 
+  void import('./llm-pricing.js')
+    .then(({ loadLlmPricing }) => loadLlmPricing(config.llmPricing))
+    .catch((err: unknown) => {
+      console.error('[llm-pricing] loading cached prices failed:', err instanceof Error ? err.message : err);
+    });
+
   // Resume today's LLM token tally from the durable event log. Must run ONCE and
   // before any new model call records, or it double-counts.
   try {
@@ -353,6 +367,11 @@ app.listen(config.server.port, async (err?: Error) => {
   // Before the watcher starts, so tracks already handed to Liquidsoap stay
   // tracked across a restart.
   queue.recover();
+
+  // Resolve any interrupted Alexa replacement transaction against the restored
+  // queue before opening the startup gate. A failure warns and closes only
+  // Alexa admission; the journal is kept for the next boot.
+  await reconcileRequestLedgerAtBoot();
 
   // Terminate a tagger/analyzer child orphaned by a restart: it is detached and
   // keeps running, so a second Start would double-write the library DB.
@@ -417,3 +436,6 @@ app.listen(config.server.port, async (err?: Error) => {
   startup.markReady();
   console.log('[startup] Controller ready');
 });
+
+// The live mic's WebSocket (S20, routes/mic.ts) upgrades on the same port.
+attachMicSocket(httpServer);

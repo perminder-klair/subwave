@@ -129,6 +129,9 @@ export function formatTrackText(
     `${song.artist || 'Unknown Artist'} — ${song.title || 'Unknown Title'} ` +
     `· ${song.album || 'Unknown Album'} (${song.year ?? '?'}) [${genre || '?'}]`;
   const lines = [head];
+  // Only Last.fm's crowd tags: the album's Discogs styles stay out of the
+  // vectors (they reach the mood tagger, show `tag` rules and the dossier), so
+  // turning that source on rebuilds no vector.
   if (enrich?.lastfmTags && enrich.lastfmTags.length) {
     lines.push(`Last.fm: ${enrich.lastfmTags.join(', ')}`);
   }

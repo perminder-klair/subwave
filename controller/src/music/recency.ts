@@ -98,6 +98,15 @@ export function artistKey(song: CandidateLike): string {
 // A "featuring" marker — always a credit on someone else's track, never part
 // of an artist's own name. `(feat.` / `[ft` shapes included.
 const FEATURE_SPLIT = /\s*[([]?\s*\b(?:feat|ft|featuring)\b\.?\s+/i;
+
+// The act a display credit leads with, as written: the text before a feat.
+// marker, else the whole credit. Display text, not a key: for naming an artist
+// from the credits on their rows (library-catalogue.ts), where "Host feat.
+// Guest" on the host's id is still the host. A marker at index 0 is not one.
+export function leadCredit(raw: string): string {
+  const at = raw.search(FEATURE_SPLIT);
+  return (at > 0 ? raw.slice(0, at) : raw).trim();
+}
 // A join between two credited acts. Deliberately NOT "with" or "x" — "Sleeping
 // with Sirens" and "Chase x Status" would lose their tail.
 const JOIN_SPLIT = /\s+(?:&|\+|and)\s+/i;

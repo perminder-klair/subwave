@@ -70,3 +70,21 @@ export function decideCloudSave(input: CloudSaveInput): CloudSaveDecision {
     isTransition,
   };
 }
+/** The openai-compatible request-shaping fields of the `tts.cloud` save block,
+ *  sent on every save so a provider switch keeps them (the controller only
+ *  reads them for openai-compatible). `compatParams` is what the controller will
+ *  store: trimmed, with untouched blank rows dropped, so pressing "Add
+ *  parameter" and saving doesn't leave the form dirty forever.
+ *  `compatSendLanguage` is a strict boolean, the only shape the controller
+ *  accepts. */
+export function compatCloudSaveFields(cloud: {
+  compatParams: { key: string; value: string }[];
+  compatSendLanguage?: boolean;
+}): { compatParams: { key: string; value: string }[]; compatSendLanguage: boolean } {
+  return {
+    compatParams: cloud.compatParams
+      .map(p => ({ key: p.key.trim(), value: p.value.trim() }))
+      .filter(p => p.key || p.value),
+    compatSendLanguage: cloud.compatSendLanguage === true,
+  };
+}

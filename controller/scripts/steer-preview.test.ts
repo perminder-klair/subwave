@@ -24,6 +24,7 @@ const { queue } = await import('../src/broadcast/queue.js');
 const { router, forgetOpeningList } = await import('../src/routes/steer.js');
 const { STEER_OPENING_TRACKS: OPENING_TRACKS } = await import('../src/schemas/steer.js');
 const { trackLineVoiceAllowed } = await import('../src/broadcast/voice-policy.js');
+const stationMode = await import('../src/broadcast/station-mode.js');
 
 // persist() writes JSON and drainToLiquidsoap() blocks on a mixer poll.
 (queue as any).persist = () => {};
@@ -653,4 +654,30 @@ test('with start now the opening list follows what stays queued, and is worked o
   const start = await call('POST', '/steer', { prompt: 'more upbeat pop', minutes: 60 });
   assert.equal(start.body.cached, true, 'Start uses the list worked out for its own "start now"');
   assert.equal(modelCalls, 2);
+});
+
+// The station mode (broadcast/station-mode.ts): the opening tracks are the
+// operator's and queue in any mode, but the picks that follow are the DJ's own.
+test('a steer outside Auto still queues its opening tracks, and says nothing follows them', async () => {
+  await stationMode.setStationMode('manual', { reason: 'operator' });
+  try {
+    const preview = await call('POST', '/steer/preview', { prompt: 'more upbeat pop', minutes: 60 });
+    assert.equal(preview.status, 200);
+    assert.ok(preview.body.warnings.some((w: string) => /not in Auto/.test(w)), JSON.stringify(preview.body.warnings));
+
+    const start = await call('POST', '/steer', { prompt: 'more upbeat pop', minutes: 60 });
+    assert.equal(start.status, 200);
+    assert.ok(start.body.warnings.some((w: string) => /not in Auto/.test(w)));
+    assert.equal(start.body.queued, opening(), 'the operator asked for these: no mode holds them');
+    assert.equal(queue.upcoming.length, opening());
+
+    // One track needs no pick after it, so there is nothing to warn about.
+    queue.upcoming = [];
+    forgetOpeningList();
+    const once = await call('POST', '/steer', { prompt: 'one for the road', until: 'once' });
+    assert.equal(once.status, 200);
+    assert.ok(!once.body.warnings.some((w: string) => /not in Auto/.test(w)));
+  } finally {
+    await stationMode.setStationMode('auto', { reason: 'operator' });
+  }
 });

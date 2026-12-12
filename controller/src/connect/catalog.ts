@@ -186,6 +186,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'upcoming items carry `airsAt`, a live-edge forecast of when they start. Both are ' +
           'absent when the station cannot measure them. ' +
           'Polled by the web player every 5s alongside /now-playing. ' +
+          '`requests` says whether listener requests are open now: `{ open: true }`, or ' +
+          '`{ open: false, reason: "station" | "show", message }` with the plain-text line to show ' +
+          'in place of the request form; absent on an older controller, which means open ' +
+          '(docs/api.md, Listener requests). ' +
           'The DJ booth log is operator diagnostics and is not part of this read.',
         auth: 'none',
         responseExample: {
@@ -198,6 +202,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           autoPick: true,
           autoLink: true,
           theme: { active: 'midnight' },
+          requests: { open: true },
           timezone: 'Europe/London',
         },
       },
@@ -376,7 +381,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'Submit a free-text request ("something slower", "play some Bowie"). ' +
           'Returns a 202 receipt with a requestId immediately; the booth resolves ' +
           'it asynchronously. Poll GET /request/:id for the result. Rate-limited ' +
-          'and paused when nobody is listening.',
+          'and paused when nobody is listening. 503 { success: false, message } while ' +
+          'requests are closed (the line GET /state → requests publishes) or nobody is ' +
+          'listening (left out of /state on purpose); show its message.',
         auth: 'none',
         mutatesAir: true,
         bodyExample: { text: 'something slower than this', name: 'alex' },
@@ -399,6 +406,66 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           track: { title: 'Open Eye Signal', artist: 'Jon Hopkins' },
           queuePosition: 1,
           message: null,
+        },
+      },
+    ],
+  },
+  {
+    id: 'alexa',
+    label: 'Alexa Custom Skill',
+    blurb:
+          'The self-hosted Alexa Custom Skill integration. Configure the webhook in '
+          + 'your own Alexa Developer Console skill and select the stream mount Alexa '
+          + 'should play. If listener authentication is enabled, playback uses a '
+          + 'temporary signed URL; the station password is never returned.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/alexa/connection',
+        summary: 'Alexa skill configuration',
+          description:
+            'Admin-only configuration for the deployment-owned Alexa Custom Skill. '
+          + 'Returns the station URL, webhook URL, selected stream mount, available '
+          + 'stream formats, direct-skill settings, and the signed-token lifetime. '
+          + 'Protected listener streams are supported through temporary signed URLs. '
+          + 'It never returns station passwords or Alexa credentials.',
+        auth: 'admin',
+        responseExample: {
+          station: 'Example Station',
+          streamUrl: 'https://radio.example.com/stream.mp3',
+          streamMount: '/stream.mp3',
+          streamOptions: [
+            { mount: '/stream.mp3', label: 'MP3', enabled: true },
+            { mount: '/stream.opus', label: 'Opus', enabled: false },
+            { mount: '/stream.aac', label: 'AAC', enabled: false },
+          ],
+          listenerAuth: false,
+          directSkill: { enabled: false, skillId: '', tokenTtlHours: 24 },
+        },
+      },
+      {
+        method: 'POST',
+        path: '/alexa/connection/test',
+        summary: 'Test Alexa skill connection',
+        description:
+          'Admin-only diagnostic that checks the public HTTPS origin, direct skill '
+          + 'configuration, listener accessibility (including signed access for a '
+          + 'protected stream), selected stream format, and '
+          + 'Alexa webhook reachability using the unsaved draft values in the request body.',
+        auth: 'admin',
+        bodyExample: {
+          enabled: true,
+          skillId: 'amzn1.ask.skill.example',
+          streamMount: '/stream.mp3',
+          tokenTtlHours: 24,
+        },
+        responseExample: {
+          ok: true,
+          checks: [
+            { id: 'site-url', label: 'Public URL', ok: true },
+            { id: 'stream', label: 'Public stream', ok: true },
+            { id: 'webhook', label: 'Alexa webhook', ok: true },
+          ],
         },
       },
     ],
@@ -551,9 +618,19 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'The most recently added tracks, expanded from the newest albums and ' +
           'flattened into queue-ready /dj/search-shaped objects.',
         auth: 'admin',
-        queryParams: [{ name: 'limit', description: 'How many tracks (1–50, default 20)', example: 20 }],
+        queryParams: [
+          { name: 'limit', description: 'How many tracks (1–50, default 20)', example: 20 },
+          { name: 'albums', description: 'Page by whole albums instead (1–50): adds `albums` (one header per album) and `nextOffset` to the answer, and ignores `limit`', example: 20 },
+          { name: 'offset', description: 'With `albums`: how many of the newest albums to skip (the previous answer\'s `nextOffset`)', example: 0 },
+        ],
         responseExample: {
           results: [{ id: 'd4e5f6', title: 'Tape Loop', artist: 'Morcheeba', album: 'Big Calm', year: 1998 }],
+          // Only with `albums`: one header per album, owning `trackCount` rows from `firstTrackId`.
+          albums: [{
+            id: 'al-big-calm', name: 'Big Calm', artist: 'Morcheeba', year: 1998,
+            addedAt: '2026-11-29T10:00:00Z', trackCount: 1, firstTrackId: 'd4e5f6',
+          }],
+          nextOffset: 20,
         },
       },
       {
@@ -565,6 +642,279 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'show editor\'s playlist-anchor picker.',
         auth: 'admin',
         responseExample: { results: [{ id: 'pl-42', name: 'Late Night', songCount: 84 }] },
+      },
+    ],
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    blurb:
+      'Admin-gated reads of the library: tagged tracks, the library by album ' +
+      'and by artist, what mixes after a track, and a track\'s peaks, for a ' +
+      "client that shows its own Library views. Ids are the music server's, so " +
+      'a row here feeds /dj/queue-track, /dj/queue-block and /cover/:id directly.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/library/albums',
+        summary: 'List albums',
+        description:
+          'One row per album in the library. `coverId` is one of its track ids, ' +
+          'for /cover/:id. `durationSec` is null when any track\'s length is ' +
+          'unknown, `blockedCount` is how many of its tracks the never-play list ' +
+          'keeps off air, and `taggedAt` is the newest of its tracks\' tag times. ' +
+          'A listing can be up to 15 seconds behind a library scan.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Plain text over the album\'s name and its artist\'s; case and accents are ignored', example: 'immunity' },
+          { name: 'sort', description: '`recent` (default: newest tagged first), `name`, `artist` or `year` (newest first)', example: 'recent' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+        ],
+        responseExample: {
+          total: 412,
+          rows: [{
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/albums/:id',
+        summary: 'One album, in running order',
+        description:
+          'The album\'s row and its tracks in the record\'s own order (disc, then ' +
+          'track), the order /dj/queue-block { kind: "album", id } airs them in. ' +
+          'Each track is a Library row plus `albumId`, `artistId`, `discNumber`, ' +
+          '`trackNumber`, `likeCount` (every like, all airings; 0 when none) and ' +
+          '`likedByOperator`; a never-play track stays listed with `blockedBy` set. ' +
+          '`genres` and `moods` are the most common few among the tracks. When the ' +
+          'music server cannot be reached the tracks come by title with both ' +
+          'numbers null. 404 for an album the library does not hold.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Album id from /library/albums', example: 'al-immunity' }],
+        responseExample: {
+          album: {
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          },
+          tracks: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            explicitStatus: null, albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            discNumber: 1, trackNumber: 1, likeCount: 3, likedByOperator: true,
+          }],
+          genres: ['Electronic'],
+          moods: ['hypnotic', 'night'],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/artists',
+        summary: 'List artists',
+        description:
+          'One row per artist who leads an album, as the music server lists its ' +
+          'artists (a joint track credit has a page but no row). `albumCount` is ' +
+          'the albums holding one of their tracks, `genres` their most common ' +
+          'three, and `coverId` (for /cover/:id) a cover of the album their tracks ' +
+          'aired from most, else of their newest.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Plain text over the artist\'s name; case and accents are ignored', example: 'hopkins' },
+          { name: 'sort', description: '`name` (default) or `tracks` (most tracks first)', example: 'name' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+        ],
+        responseExample: {
+          total: 187,
+          rows: [{
+            id: 'ar-jon-hopkins', name: 'Jon Hopkins', albumCount: 3, trackCount: 27,
+            genres: ['Electronic', 'Ambient'], coverId: 'a1b2c3',
+          }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/artists/:id',
+        summary: 'One artist, with albums and tracks',
+        description:
+          'The artist\'s row, their albums newest first, and their tracks a page at ' +
+          'a time (album by album in that order, by title within one), with `total` ' +
+          'the full count. Each track is a Library row plus `albumId`, `artistId`, ' +
+          '`likeCount` and `likedByOperator`, and `blockedBy` when the never-play ' +
+          'list holds it. Answers for any artist id a track row carries, listed ' +
+          'or not. To queue a run of a listed artist, pass the id to ' +
+          '/dj/queue-block as { kind: "artist", id }. 404 for an unknown artist.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Artist id from /library/artists, or a track row\'s `artistId`', example: 'ar-jon-hopkins' }],
+        queryParams: [
+          { name: 'limit', description: 'Tracks per page (1–200, default 200)', example: 200 },
+          { name: 'offset', description: 'Tracks to skip', example: 0 },
+        ],
+        responseExample: {
+          artist: {
+            id: 'ar-jon-hopkins', name: 'Jon Hopkins', albumCount: 3, trackCount: 27,
+            genres: ['Electronic', 'Ambient'], coverId: 'a1b2c3',
+          },
+          albums: [{
+            id: 'al-immunity', name: 'Immunity', artist: 'Jon Hopkins', artistId: 'ar-jon-hopkins',
+            year: 2013, trackCount: 8, durationSec: 3601, coverId: 'a1b2c3', blockedCount: 0,
+            taggedAt: '2026-11-29T10:00:00.000Z',
+          }],
+          tracks: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            explicitStatus: null, albumId: 'al-immunity', artistId: 'ar-jon-hopkins', blockedBy: null,
+            likeCount: 3, likedByOperator: true,
+          }],
+          total: 27,
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/browse',
+        summary: 'List and search tagged tracks',
+        description:
+          'One page of the tagged library, filtered and searched. `q` is the ' +
+          'Library query language (`live`, `artist:="ABBA"`, `genre:jazz ' +
+          'year:[1960 TO 1969]`, `bpm:[110 TO 140]`); text that is not a valid ' +
+          'query is searched as plain text and `queryError` says why. Each row ' +
+          'carries its tags and analysis, `explicitStatus` (`explicit`, `clean`, or ' +
+          'null when the file has no advisory tag, which is not "clean"), ' +
+          '`likeCount` (every like, all airings; 0 when none), `likedByOperator`, ' +
+          'and `blockedBy` when the never-play list holds it. `stats` counts the ' +
+          'whole tagged library, except `stats.byBpm`, sent only with `byBpm=1`: ' +
+          'the tempos of the tracks this request\'s filters and search find, with ' +
+          'the search\'s own `bpm:` term left out, so a histogram behind a BPM ' +
+          'range shows what the range would narrow. It counts per 3-BPM step ' +
+          '(`"60"` is 60 up to 63, on to `"177"`), with `<60`, `180+` and `unknown` ' +
+          '(no measured tempo) beside them; every key is always present.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'q', description: 'Search text or a Library query', example: 'genre:electronic bpm:[110 TO 140]' },
+          { name: 'moods', description: 'Any of these moods, comma-separated', example: 'night,hypnotic' },
+          { name: 'energy', description: '`low`, `medium` or `high`', example: 'medium' },
+          { name: 'genre', description: 'A genre, exactly as the library spells it', example: 'Electronic' },
+          { name: 'vocal', description: '`vocal` or `instrumental`', example: 'instrumental' },
+          { name: 'yearFrom', description: 'Earliest era year', example: 2010 },
+          { name: 'yearTo', description: 'Latest era year', example: 2019 },
+          { name: 'sort', description: '`artist` (default), `title`, `year`, `taggedAt`, `bpm`, `loudness` or `pace`', example: 'artist' },
+          { name: 'limit', description: 'Rows per page (1–200, default 50)', example: 50 },
+          { name: 'offset', description: 'Rows to skip', example: 0 },
+          { name: 'byBpm', description: '`1` to add `stats.byBpm`, the tempo counts for a BPM histogram', example: 1 },
+        ],
+        responseExample: {
+          total: 27,
+          rows: [{
+            id: 'a1b2c3', title: 'We Disappear', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 290, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true,
+            explicitStatus: null, blockedBy: null, likeCount: 3, likedByOperator: true,
+          }],
+          queryError: null,
+          readsAs: 'genre electronic (or a kind of electronic) · bpm 110–140',
+          searched: 'genre:electronic bpm:[110 TO 140]',
+          reindexing: false,
+          moodVocab: ['calm', 'hypnotic', 'night'],
+          stats: {
+            total: 4210,
+            byMood: { night: 912, hypnotic: 301 },
+            byEnergy: { low: 1400, medium: 1900, high: 910 },
+            byGenre: { Electronic: 640 },
+            byBpm: { '60': 0, '63': 1, '120': 9, '123': 11, '126': 4, '177': 0, '<60': 0, '180+': 1, unknown: 2 },
+            updatedAt: '2026-11-29T10:00:00.000Z',
+          },
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/mixes',
+        summary: 'What mixes after a track',
+        description:
+          'The library ranked by how well each track plays after `after`, best ' +
+          'first, on the tempo and key score the DJ\'s own picks and crossfades ' +
+          'use. `fit` runs 5 (tempo within 3 % and the same key) to 1, and ' +
+          '`closeEnough` says whether it is 3 or better: a list with no such row ' +
+          'has nothing close enough, so a client reads the flag rather than ' +
+          'copying the line. `deltaBpm` is ' +
+          'the tempo difference as the track plays, and `factor` what its tempo ' +
+          'was multiplied by to get there: 2 is a half-time track, 0.5 a ' +
+          'double-time one. `keySteps` counts steps on the Camelot wheel, and ' +
+          '`why` says both in words. `against` is what the rows were ranked ' +
+          'against: the target\'s tempo and the key it ends in. The target and ' +
+          'each row are Library rows, with `likeCount` and `likedByOperator`. ' +
+          'Only tracks with a related tempo are listed, and never the target, a ' +
+          'never-play track or the station archive. Each recording is listed ' +
+          'once: a copy of a song on another album (same title and artist, case ' +
+          'and accents aside, length within 2 seconds) is left out, the ' +
+          'better-ranked copy kept, the plain edition when two tie, and a copy ' +
+          'of the target never listed. When the ' +
+          'target has no measured tempo or key, `analysed` is false, `missing` ' +
+          'names which, and `rows` is empty. 404 for a track the library does ' +
+          'not hold.',
+        auth: 'admin',
+        queryParams: [
+          { name: 'after', required: true, description: 'Id of the track to mix out of', example: 'a1b2c3' },
+          { name: 'limit', description: 'Rows to answer (1–200, default 40)', example: 40 },
+        ],
+        responseExample: {
+          target: {
+            id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity', year: 2013,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 468, moods: ['hypnotic', 'night'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 122,
+            musicalKey: '8A', loudnessLufs: -9.4, paceMean: 0.61, instrumental: true, explicitStatus: null, blockedBy: null,
+            likeCount: 1, likedByOperator: false,
+          },
+          analysed: true,
+          missing: [],
+          against: { bpm: 122, key: '8A' },
+          rows: [{
+            id: 'd4e5f6', title: 'Kerala', artist: 'Bonobo', album: 'Migration', year: 2017,
+            originalYear: null, originalYearSource: null, isCompilation: false, eraUntrusted: false,
+            genres: ['Electronic'], genre: 'Electronic', duration: 238, moods: ['hypnotic', 'bright'],
+            energy: 'medium', source: 'llm', taggedAt: '2026-11-29T10:00:00.000Z', bpm: 124,
+            musicalKey: '9A', loudnessLufs: -8.7, paceMean: 0.66, instrumental: true, explicitStatus: null, blockedBy: null,
+            likeCount: 3, likedByOperator: true,
+            fit: 4, closeEnough: true, compat: 0.92, deltaBpm: 2, factor: 1, keySteps: 1, why: '+2 BPM · 8A to 9A',
+          }],
+        },
+      },
+      {
+        method: 'GET',
+        path: '/library/track/:id/peaks',
+        summary: 'Peaks for a waveform scrubber',
+        description:
+          'A track drawn as `n` bars from 0 to 1, left to right across ' +
+          '`durationMs`, to sit under a seek bar. `scale` names what a bar ' +
+          'measures: `loudness` is the track\'s loudness second by second (the ' +
+          'loudest moment is 1, 6 dB under it is 0.5, silence is 0), so the bars ' +
+          'show its shape rather than each drum hit. ' +
+          'They come from the whole-file loudness measurement the analyzer ' +
+          'stores; nothing is decoded for this call. A track that measurement ' +
+          'has not read answers `{ id, peaks: null, reason }` with reason ' +
+          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 404 for ' +
+          'an id the library does not hold.',
+        auth: 'admin',
+        pathParams: [{ name: 'id', required: true, description: 'Track id from any library listing', example: 'a1b2c3' }],
+        queryParams: [{ name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 }],
+        responseExample: {
+          id: 'a1b2c3',
+          peaks: [0.071, 0.224, 0.447, 0.562, 0.794, 1, 0.891, 0.708, 0.316, 0.05],
+          durationMs: 290_133,
+          scale: 'loudness',
+        },
       },
     ],
   },

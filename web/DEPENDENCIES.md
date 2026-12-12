@@ -40,5 +40,20 @@ from Next's ESLint tooling that the previous update left in place. If an audit
 ever proposes downgrading `eslint-config-next` to clear an advisory, keep it
 aligned with Next and wait for an upstream release instead.
 
+`tui` (vercel-labs/tui) is pinned exactly, because it is an experimental 0.x
+release, and the TTY skin uses it off its documented path. It is a terminal
+library that declares Node 24 and imports `node:fs` from its one entry.
+The AIO image (`docker/Dockerfile.aio`) still builds the web on Node 22, where
+`npm ci` only warns about that engine: tui is bundled there and never run,
+so the build holds. An upgrade that starts using Node 24 at import or build
+time breaks the AIO build, so build that image too before taking one.
+The skin runs only its headless `createTestApp` in the browser
+(`components/skins/tty/term/tuiScreen.ts`), and `next.config.js` aliases
+`node:fs` to an empty module for the browser alone. Its exports carry only an
+`import` condition, which tsx's CommonJS tests can't resolve, so the test runner
+reads `tsconfig.test.json` and maps `tui` to its ESM file. Before upgrading it,
+run `npm test -- skins/tty`. `tuiScreen.test.ts` pins the cell and colour
+encoding the skin reads from tui's internals. Then look at the skin in a browser.
+
 Run `npm run lint`, `npm test`, and `npm run build` after dependency changes.
 For Zod changes, run the controller's checks and regenerate the schema mirror too.

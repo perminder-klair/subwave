@@ -324,8 +324,10 @@ export function pruneMissingTracks(liveIds: ReadonlySet<string>): number {
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const delVec = d.prepare('DELETE FROM track_vectors WHERE id = ?');
   const delAudioVec = d.prepare('DELETE FROM track_audio_vectors WHERE id = ?');
+  const delBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
   const runPrune = d.transaction((ids: string[]) => {
     for (const id of ids) {
+      delBeatGrid.run(id);
       delTrack.run(id);
       delVec.run(id);
       delAudioVec.run(id);

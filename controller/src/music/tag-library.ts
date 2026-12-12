@@ -12,6 +12,10 @@
 //   --no-propagate        only embed + seed, skip phases 3-4 (debug)
 //   --reseed              drop + rebuild track_vectors; re-embed from scratch
 //   --re-enrich           null out enrichment cache and re-fetch from Navidrome
+//   --discogs-backfill    with Discogs tags on, look up every track still
+//                         without a Discogs answer (a normal run takes only
+//                         the tracks it enriches); --re-enrich re-asks the
+//                         run's own albums, except with --rescan
 //   --skip-enrich         embed using metadata only (debug)
 //   --skip-analyze        skip the acoustic bpm/key pass (Phase 5)
 //   --skip-tag            skip embed + mood tagging (phases 1-4); walk/enrich/
@@ -326,7 +330,9 @@ async function main() {
       const scopeNote = flags.rescan ? 'already-enriched tracks' : 'tracks';
       console.log(`[tag] --re-enrich: refreshing metadata for ${enrichIds.length} ${scopeNote}`);
     }
-    await phaseEnrich(enrichIds, flags.reEnrich, flags.limit);
+    await phaseEnrich(enrichIds, flags.reEnrich, flags.limit, {
+      discogsBackfill: flags.discogsBackfill, rescan: flags.rescan,
+    });
   } else if (flags.skipEnrich) {
     console.log('[tag] --skip-enrich: not fetching Last.fm tags or lyrics');
   }

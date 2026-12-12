@@ -1,0 +1,10 @@
+{
+  "//": "The test runner's tsconfig (scripts/run-tests.mjs). tsx runs web's .ts as CommonJS, and a package that exports only an `import` condition (tui) can't be required by name; mapped to its ESM file, Node 24 requires it. Next and tsc read tsconfig.json, never this.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./*"],
+      "tui": ["./node_modules/tui/dist/index.js"]
+    }
+  }
+}

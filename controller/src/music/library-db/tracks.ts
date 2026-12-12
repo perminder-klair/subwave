@@ -1,6 +1,7 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
 import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getEmbeddingDim, requireDb } from './handle.js';
 import {
   FACETS, FACET_VERSIONS, SQL_WHOLE_FILE_LOUDNESS, WHOLE_FILE_LOUDNESS_EXTRAS, clearFacetFailures, clearFacetRows,
@@ -15,6 +16,7 @@ import { touchGenreInputs } from './genre-inputs.js';
 import { resolveEraYear } from '../era-year.js';
 import { ERA_ALBUM_KEY_SQL } from '../era-album-key.js';
 import { keepStoredTags } from '../lastfm-tag-policy.js';
+import type { DiscogsVia } from '../discogs-tags-policy.js';
 import { eraSuspectSql, storedYearUntrusted } from '../era-suspect.js';
 import { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capability.js';
 import { acceptedAt, fileReplaced } from '../replaced-file-policy.js';
@@ -31,6 +33,20 @@ export function getTrack(id: string): TrackRecord | null {
   return row ? rowToTrack(row) : null;
 }
 
+// A page of tracks by id, in the order asked (IN () answers in storage order).
+// For the Library's album and artist pages: a few hundred wide rows at most,
+// the same bound the browse page reads (#1937). Ids the mirror lacks are left out.
+export function getTracksByIds(ids: readonly string[]): TrackRecord[] {
+  const d = requireDb();
+  const byId = new Map<string, TrackRow>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const row of d.prepare(`SELECT * FROM tracks WHERE id IN (${part.map(() => '?').join(', ')})`)
+      .all(...part) as TrackRow[]) byId.set(row.id, row);
+  }
+  return ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined).map(rowToTrack);
+}
+
 // The raw whole-file loudness curve (loudness_curve_json), or null. Read on
 // its own so rowToTrack never carries it: a DJ set's runs to ~120 KB.
 export function getLoudnessCurveJson(id: string): string | null {
@@ -38,6 +54,15 @@ export function getLoudnessCurveJson(id: string): string | null {
     .prepare(`SELECT loudness_curve_json FROM tracks WHERE id = ?`)
     .get(id) as { loudness_curve_json: string | null } | undefined;
   return row?.loudness_curve_json ?? null;
+}
+
+// What the Library's peaks read needs of one row (music/track-peaks.ts): the
+// raw curve and the decoded length beside it. null = no such row.
+export function trackPeaksSource(id: string): { curveJson: string | null; decodedDurationMs: number | null } | null {
+  const row = requireDb()
+    .prepare(`SELECT loudness_curve_json, decoded_duration_ms FROM tracks WHERE id = ?`)
+    .get(id) as { loudness_curve_json: string | null; decoded_duration_ms: number | null } | undefined;
+  return row ? { curveJson: row.loudness_curve_json, decodedDurationMs: row.decoded_duration_ms } : null;
 }
 
 // Whether a row exists for this id, without reading the row itself.
@@ -444,7 +469,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
       `UPDATE tracks SET bpm = NULL, musical_key = NULL, intro_ms = NULL, analysis_confidence = NULL,
          analysis_version = NULL, loudness_lufs = NULL, peak_db = NULL, ${CLEAR_WHOLE_FILE_EXTRAS},
          structure_json = NULL, vocal_ranges_json = NULL, pace_json = NULL, beats_json = NULL,
-         bars_json = NULL, key_ranges_json = NULL, audio_moods = NULL, audio_mood_scores_json = NULL,
+         bars_json = NULL, grid_provenance_json = NULL, key_ranges_json = NULL, audio_moods = NULL, audio_mood_scores_json = NULL,
          audio_descriptors = NULL, audio_descriptor_scores_json = NULL,
          outro_json = NULL, tail_silence_ms = NULL, tail_start_ms = NULL, tail_version = NULL, lead_silence_ms = NULL,
          edge_lead_ms = NULL, edge_tail_ms = NULL, decoded_duration_ms = NULL,
@@ -453,6 +478,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
        WHERE id = ?`,
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
+    d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
     // The analysis rows (and the unmeasurable answers they carry) described the
     // old file; the year row is not an audio measurement (a failed lookup's
     // attempt count lives only there).
@@ -991,6 +1017,95 @@ export function recordLastfmTrackTags(
   return next.length ? next : null;
 }
 
+// Every row with an album, as the Discogs album pass groups them
+// (tag-library/discogs-tags-pass.ts): who, which album, whether the row is
+// enriched already or owed a Discogs answer, and what it holds from Discogs.
+// One narrow read for the whole pass.
+export interface DiscogsAlbumRow {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  albumArtist: string | null;
+  album: string | null;
+  // Navidrome's compilation flag (NULL = not walked: false here).
+  isCompilation: boolean;
+  // When the enrich step last fetched its details (null = never): the Discogs
+  // pass's automatic scope is the run's tracks not enriched yet
+  // (enrich-scope.enrichOwed).
+  enrichedAt: string | null;
+  // An earlier run took it into its Discogs scope and got no answer yet.
+  discogsDue: boolean;
+  discogsTags: string[] | null;
+  discogsRef: string | null;
+  discogsTagsAt: string | null;
+  // Which search gave the stored answer (null: stamped before it was stored).
+  discogsVia: DiscogsVia | null;
+}
+export function discogsAlbumRows(): DiscogsAlbumRow[] {
+  return (
+    requireDb()
+      .prepare(
+        `SELECT id, title, artist, album_artist, album, is_compilation, enriched_at, discogs_due, discogs_tags, discogs_ref, discogs_tags_at, discogs_via FROM tracks
+          WHERE TRIM(COALESCE(album, '')) <> ''`,
+      )
+      .all() as Array<Record<string, any>>
+  ).map((r) => ({
+    id: r.id,
+    title: r.title ?? null,
+    artist: r.artist ?? null,
+    albumArtist: r.album_artist ?? null,
+    album: r.album ?? null,
+    isCompilation: r.is_compilation === 1,
+    enrichedAt: r.enriched_at ?? null,
+    discogsDue: r.discogs_due === 1,
+    discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
+    discogsRef: r.discogs_ref ?? null,
+    discogsTagsAt: r.discogs_tags_at ?? null,
+    discogsVia: r.discogs_via === 'album' || r.discogs_via === 'track' ? r.discogs_via : null,
+  }));
+}
+
+// The one write of a Discogs answer, for the tracks of the album the pass
+// asked about: the list (null for none), the record that answered (null on a
+// miss), which search answered (`via`) and the stamp, which settles the row's due mark. Only an answer reaches here, a match or a settled miss; a
+// failure writes nothing, so the album stays owed. The text vector is never
+// marked dirty: the embed text leaves Discogs tags out
+// (embeddings.formatTrackText), so a new list changes no vector. Returns how
+// many rows' lists changed.
+export function recordDiscogsTags(
+  ids: readonly string[],
+  answer: { tags: string[]; ref: string | null; via: DiscogsVia },
+): number {
+  const d = requireDb();
+  const read = d.prepare(`SELECT discogs_tags FROM tracks WHERE id = ?`);
+  const write = d.prepare(`UPDATE tracks SET discogs_tags = ?, discogs_ref = ?, discogs_tags_at = ?, discogs_via = ?, discogs_due = NULL WHERE id = ?`);
+  const list = answer.tags.length ? JSON.stringify(answer.tags) : null;
+  const at = new Date().toISOString();
+  let changed = 0;
+  d.transaction(() => {
+    for (const id of ids) {
+      const row = read.get(id) as { discogs_tags: string | null } | undefined;
+      if (!row) continue;
+      const before = row.discogs_tags ? safeParseArray(row.discogs_tags) : [];
+      write.run(list, answer.ref, at, answer.via, id);
+      if (JSON.stringify(before) !== JSON.stringify(answer.tags)) changed += 1;
+    }
+  })();
+  return changed;
+}
+
+// Marks tracks a run took into its Discogs scope before anything is asked, so
+// a failure, an early end or --limit leaves them owed to the next run (and
+// only them: a track no run took in is never owed automatically).
+export function markDiscogsDue(ids: readonly string[]): void {
+  if (!ids.length) return;
+  const d = requireDb();
+  const mark = d.prepare(`UPDATE tracks SET discogs_due = 1 WHERE id = ? AND discogs_due IS NOT 1`);
+  d.transaction(() => {
+    for (const id of ids) mark.run(id);
+  })();
+}
+
 export function upsertTrackTags(id: string, tags: TagWrite): void {
   requireDb()
     .prepare(
@@ -1065,6 +1180,7 @@ interface TrackAnalysisWrite {
   pace?: TrackPaceSpan[] | null;
   beats?: number[] | null;
   bars?: number[] | null;
+  gridProvenance?: BeatGridProvenance | null;
   keyRanges?: TrackKeyRange[] | null;
   // null keeps the existing value (COALESCE): a pass that couldn't reach the
   // tail must not wipe a complete pass's measurement.
@@ -1207,6 +1323,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
         pace_json           = ?,
         beats_json          = ?,
         bars_json           = ?,
+        grid_provenance_json = ?,
         key_ranges_json     = ?,
         lead_silence_ms     = ?,
         -- COALESCE: vocal activity is gated separately (ANALYZE_VOCAL_ACTIVITY),
@@ -1251,6 +1368,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       a.pace && a.pace.length ? JSON.stringify(a.pace) : null,
       a.beats && a.beats.length ? JSON.stringify(a.beats) : null,
       a.bars && a.bars.length ? JSON.stringify(a.bars) : null,
+      gridProvenanceJson(a.gridProvenance),
       a.keyRanges && a.keyRanges.length ? JSON.stringify(a.keyRanges) : null,
       Number.isFinite(a.leadSilenceMs as number) ? Math.max(0, Math.round(a.leadSilenceMs as number)) : null,
       a.vocalRanges != null ? JSON.stringify(a.vocalRanges) : null,
@@ -1313,6 +1431,7 @@ export interface FacetWrite {
     pace: TrackPaceSpan[] | null;
     beats: number[] | null;
     bars: number[] | null;
+    gridProvenance?: BeatGridProvenance | null;
     keyRanges: TrackKeyRange[] | null;
     leadSilenceMs: number | null;
   };
@@ -1359,6 +1478,11 @@ export interface FacetWrite {
   tailUnplaced?: boolean;
 }
 
+function gridProvenanceJson(value: unknown): string | null {
+  const parsed = parseBeatGridProvenance(value);
+  return parsed ? JSON.stringify(parsed) : null;
+}
+
 const finite = (v: unknown): number | null => (Number.isFinite(v as number) ? (v as number) : null);
 const jsonOrNull = (v: unknown[] | null | undefined): string | null => (v && v.length ? JSON.stringify(v) : null);
 
@@ -1376,14 +1500,14 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
       const h = w.head;
       d.prepare(
         `UPDATE tracks SET bpm = ?, musical_key = ?, intro_ms = ?, analysis_confidence = ?,
-           structure_json = ?, pace_json = ?, beats_json = ?, bars_json = ?, key_ranges_json = ?,
+           structure_json = ?, pace_json = ?, beats_json = ?, bars_json = ?, grid_provenance_json = ?, key_ranges_json = ?,
            lead_silence_ms = ?, analysis_version = ?
          WHERE id = ?`,
       ).run(
         finite(h.bpm), h.musicalKey ?? null,
         finite(h.introMs) != null ? Math.round(h.introMs as number) : null,
         finite(h.confidence),
-        jsonOrNull(h.sections), jsonOrNull(h.pace), jsonOrNull(h.beats), jsonOrNull(h.bars), jsonOrNull(h.keyRanges),
+        jsonOrNull(h.sections), jsonOrNull(h.pace), jsonOrNull(h.beats), jsonOrNull(h.bars), gridProvenanceJson(h.gridProvenance), jsonOrNull(h.keyRanges),
         finite(h.leadSilenceMs) != null ? Math.max(0, Math.round(h.leadSilenceMs as number)) : null,
         ANALYSIS_VERSION, id,
       );
@@ -1671,7 +1795,7 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean 
       loudness_lufs = CASE WHEN ${SQL_WHOLE_FILE_LOUDNESS} THEN loudness_lufs END,
       peak_db = CASE WHEN ${SQL_WHOLE_FILE_LOUDNESS} THEN peak_db END,
       ${KEEP_WHOLE_FILE_EXTRAS},
-      structure_json = NULL, pace_json = NULL, beats_json = NULL, bars_json = NULL,
+      structure_json = NULL, pace_json = NULL, beats_json = NULL, bars_json = NULL, grid_provenance_json = NULL,
       key_ranges_json = NULL,
       lead_silence_ms = NULL,${tailCols}${vocalCol}${stemsCol} analysis_version = NULL,
       audio_moods = NULL, audio_mood_scores_json = NULL,

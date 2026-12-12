@@ -11,6 +11,7 @@ import {
   OPENAI_COMPATIBLE_GATEWAYS,
   MANUAL_THINKING_BUDGETS,
   claudeModelId,
+  geminiModelId,
   manualThinkingDefaultBudget,
   normalizeReasoningEffort,
   reasoningEffortOffered,
@@ -72,11 +73,12 @@ export function reasoningEffortHiddenHint(leg: ReasoningLegView): string {
     + 'add the server’s own fields under Request parameters above.';
 }
 
-/** The hosted-compatible Reasoning hint: a Claude proxy honours the switch, other servers ignore it. */
+/** The hosted-compatible Reasoning hint: Claude/Gemini proxies honour the switch, other servers ignore it. */
 export function hostedReasoningHint(model: string, backup: boolean): string {
   const which = backup ? 'this backup' : 'this connection';
-  if (claudeModelId(model)) {
-    return `A Claude model behind a proxy honours this switch (sent as reasoning_effort) on ${which}.`;
+  if (claudeModelId(model) || geminiModelId(model)) {
+    const family = claudeModelId(model) ? 'Claude' : 'Gemini';
+    return `A ${family} model behind a proxy honours this switch (sent as reasoning_effort) on ${which}.`;
   }
   return `Hosted compatible services control their own reasoning; this switch is ignored for ${which}. `
     + 'To turn a hosted model’s thinking off, use Request parameters above.';

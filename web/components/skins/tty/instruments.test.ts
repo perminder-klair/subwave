@@ -1,17 +1,20 @@
-// The scope pane's instruments draw into a region of a shared grid, so the
-// one promise that matters is that they stay inside it — at any size, loud
-// or silent — and never throw on a pane too small to hold them.
+// The scope pane's picture instruments draw into a region of a shared grid,
+// so the one promise that matters is that they stay inside it — at any size,
+// loud or silent — and never throw on a pane too small to hold them. The
+// chart instruments are tui's, pinned in scopeView.test.ts.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Grid, SPACE } from './term/grid';
 import { STILL_SIGNAL, createSignal } from './term/signal';
-import { INSTRUMENTS, createInstrumentState, drawInstrument, hzToCol, isInstrument } from './instruments';
+import { INSTRUMENTS, createInstrumentState, drawInstrument, hzToCol, isChart, isInstrument, type PictureInstrument } from './instruments';
+
+const PICTURES = INSTRUMENTS.map(i => i.id).filter((id): id is PictureInstrument => !isChart(id));
 
 test('every instrument stays inside its area', () => {
   const area = { x: 5, y: 3, w: 70, h: 9 };
   const loud = { ...STILL_SIGNAL, onset: 1 };
-  for (const { id } of INSTRUMENTS) {
+  for (const id of PICTURES) {
     const st = createInstrumentState();
     const g = new Grid(80, 15);
     for (let f = 0; f < 60; f++) drawInstrument(id, g, loud, f / 30, st, area);
@@ -29,7 +32,7 @@ test('every instrument stays inside its area', () => {
 });
 
 test('silence still shows a resting instrument', () => {
-  for (const { id } of INSTRUMENTS) {
+  for (const id of PICTURES) {
     const g = new Grid(60, 6);
     drawInstrument(id, g, createSignal(), 1, createInstrumentState());
     assert.ok(g.chars.some(cp => cp !== SPACE), `${id} is blank at rest`);
@@ -37,7 +40,7 @@ test('silence still shows a resting instrument', () => {
 });
 
 test('a pane too small to hold an instrument is not an error', () => {
-  for (const { id } of INSTRUMENTS) {
+  for (const id of PICTURES) {
     for (const [w, h] of [[0, 0], [1, 1], [3, 1], [1, 4]] as const) {
       drawInstrument(id, new Grid(w, h), STILL_SIGNAL, 2, createInstrumentState());
     }

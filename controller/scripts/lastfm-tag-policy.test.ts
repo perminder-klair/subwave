@@ -12,6 +12,9 @@ import {
   classifyTopTagsResponse,
   dropNameEchoes,
   keepStoredTags,
+  lastfmKeyRefusal,
+  lastfmKeyRefusedLine,
+  lastfmKeyTestMessage,
   listAfterArtistLookup,
   mergeCrowdTags,
 } from '../src/music/lastfm-tag-policy.js';
@@ -38,15 +41,52 @@ test('429 and error 29 are rate limiting, whatever the other half says', () => {
   assert.equal(classifyTopTagsResponse(403, { error: 29 }), 'rate-limited');
 });
 
-// Each of these would mark a track done on an answer Last.fm never gave. The
-// bad-key cases matter most: stamped, one typo finishes a whole library.
+// The replies a Last.fm key gets since 1 December 2026 without Pro (33), and
+// for a key it does not know (10), has suspended (26) or won't let read (4).
+// Each is the same for every track, so it is its own verdict, and like
+// 'transient' it never stamps a row: stamped, one typo finishes a whole library.
+test('a key Last.fm refuses is its own verdict, under any status, and never an answer or a miss', () => {
+  const pro = { message: 'Pro Required - The owner of this API key must have an active Pro subscription to call this method', error: 33 };
+  for (const [status, body, refusal] of [
+    [403, pro, 'pro-required'], [200, pro, 'pro-required'],
+    [403, { message: 'Invalid API key - You must be granted a valid key by last.fm', error: 10 }, 'invalid-key'],
+    [403, { error: 26, message: 'Suspended API key' }, 'suspended'],
+    [200, { error: 4 }, 'not-permitted'],
+  ] as Array<[number, unknown, string]>) {
+    assert.equal(classifyTopTagsResponse(status, body), 'key-refused', JSON.stringify([status, body]));
+    assert.equal(lastfmKeyRefusal(body), refusal);
+  }
+  for (const body of [null, {}, { error: 6 }, { error: 29 }, { error: 8 }, { toptags: {} }, 'nonsense']) {
+    assert.equal(lastfmKeyRefusal(body), null, JSON.stringify(body));
+  }
+});
+
+test('rate limiting and a miss read as they did, whatever else the key would say', () => {
+  assert.equal(classifyTopTagsResponse(429, { error: 33 }), 'rate-limited');
+  assert.equal(classifyTopTagsResponse(403, { error: 29 }), 'rate-limited');
+  assert.equal(classifyTopTagsResponse(404, { error: 6 }), 'miss');
+});
+
+test('a refusal is told with its cause and its fix, the Pro case saying scrobbling still works', () => {
+  const line = lastfmKeyRefusedLine('pro-required');
+  assert.equal(
+    line,
+    'Last.fm refused the API key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s account '
+      + 'for tag lookups (scrobbling still works). Tags skipped; subscribe to Last.fm Pro, or turn Last.fm tags off in '
+      + 'Settings → Library tagger.',
+  );
+  assert.match(lastfmKeyRefusedLine('invalid-key'), /^Last\.fm refused the API key: Last\.fm does not recognise it as a valid API key\. Tags skipped; check the API key in Settings → Listeners → Last\.fm/);
+  assert.match(lastfmKeyRefusedLine('suspended'), /Last\.fm has suspended it\. Tags skipped;/);
+  assert.match(lastfmKeyRefusedLine('not-permitted'), /does not allow it to read tags\. Tags skipped;/);
+  assert.match(lastfmKeyTestMessage('pro-required'), /^Last\.fm refused this key: since 1 December 2026 .*\(scrobbling still works\)\. Subscribe to Last\.fm Pro, or turn Last\.fm tags off/);
+});
+
+// Each of these would mark a track done on an answer Last.fm never gave.
 test('everything else is transient, so it can never stamp a row', () => {
   for (const [status, body] of [
     [500, null], [502, null], [503, { error: 11, message: 'Service offline' }],
     [200, { error: 8, message: 'Operation failed' }],
     [200, { error: 11 }], [200, { error: 16 }],
-    [403, { error: 10, message: 'Invalid API key' }], [403, { error: 26, message: 'Suspended' }],
-    [200, { error: 4 }],
     [404, null], [200, null], [200, {}], [200, 'nonsense'], [200, { toptags: 'nonsense' }],
     [204, null],
   ] as Array<[number, unknown]>) {

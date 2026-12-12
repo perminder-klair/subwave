@@ -3,6 +3,16 @@
 
 import { shuffle } from '../util/shuffle.js';
 
+// Whether this run fetches a track's details (Last.fm tags, lyrics): a track
+// of the run's enrich scope (selectEnrichIds) never enriched before, or any of
+// them with --re-enrich. The enrich step's own loop and the Discogs pass's
+// automatic scope (discogs-tags-policy.discogsTrackInScope) both ask this, so
+// turning Discogs on never adds a track to a run: a track enriched on an
+// earlier run (Last.fm answered, empty or not) is not asked again.
+export function enrichOwed(t: { enrichedAt: string | null } | null | undefined, reEnrich: boolean): boolean {
+  return !!t && (reEnrich || !t.enrichedAt);
+}
+
 export function selectEnrichIds(opts: {
   reEnrich: boolean;
   rescan?: boolean;

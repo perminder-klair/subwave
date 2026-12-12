@@ -798,10 +798,17 @@ test('vetoes: nothing reaches the worker or Navidrome', async () => {
   const streams = seen.stream.length;
   const analyses = seen.analyze.length;
   const cur = settings.get();
+  const slot = await import('../src/music/analyzer-job-slot.js');
 
   assert.deepEqual(await run('v1', { held: false }).outcome, { ran: false, veto: 'not-held' });
   assert.deepEqual(await run('v1', { pairDrainActive: false }).outcome, { ran: false, veto: 'no-pair-drain' });
   assert.deepEqual(await run('v-nogrid').outcome, { ran: false, veto: 'no-grid' });
+  assert.equal(slot.claimAnalyzerJob('beat-grid'), true);
+  try {
+    assert.deepEqual(await run('v1').outcome, { ran: false, veto: 'beat-grid' });
+  } finally {
+    slot.releaseAnalyzerJob('beat-grid');
+  }
 
   await settings.update({ transitions: { pickTimeStems: false } });
   const off = run('v1');

@@ -11,7 +11,11 @@ const target: Track = { id: 'target', title: 'Song A', artist: 'Artist A', album
 const sibling: Track = { id: 'sibling', title: 'Song B', artist: 'Artist A', album: 'Greatest Hits' };
 const namesake: Track = { id: 'namesake', title: 'Song C', artist: 'Artist B', album: 'Greatest Hits' };
 
-qc.setQueryData(libraryKeys.recent(), [target, sibling, namesake]);
+// Recent caches as useInfiniteQuery's pages of whole albums (useRecentTracks).
+qc.setQueryData(libraryKeys.recent(), {
+  pages: [{ rows: [target, sibling, namesake], albums: [], nextOffset: null }],
+  pageParams: [0],
+});
 
 applyEraYearEvent(qc, {
   originalYear: 1978,

@@ -4,6 +4,8 @@ import express from 'express';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress } from '../broadcast/operator-lines.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { jingleImportSchema } from '../schemas/imaging.js';
@@ -79,7 +81,7 @@ router.get('/jingles/:filename/audio', requireAdmin, async (req, res) => {
 // /sfx/:name/play, which ducks under the programme and is capped). Manual
 // trigger, so it ignores jingleRatio. Queued, not immediate: it takes the next
 // safe track boundary, deferring behind speech or a bed/track pair.
-router.post('/jingles/:filename/play', requireAdmin, async (req, res) => {
+router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     if (!(await jingles.getPath(req.params.filename))) {
       const names = (await jingles.list()).map(j => j.filename).join(', ');
@@ -94,6 +96,7 @@ router.post('/jingles/:filename/play', requireAdmin, async (req, res) => {
         : 'too many jingles are already queued and haven\'t aired yet';
       return res.status(409).json({ error: msg, reason: result.reason });
     }
+    recordOperatorPress({ action: 'jingle' });
     res.json({ ok: true, filename: req.params.filename });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -128,6 +131,8 @@ router.post('/tag-library', requireAdmin, (req, res) => {
     tagMoods: stepBool(req.body?.tagMoods),
     analyze: stepBool(req.body?.analyze),
     vocal: stepBool(req.body?.vocal),
+    // Discogs tags for the whole library, not only this run's new tracks.
+    discogsBackfill: req.body?.discogsBackfill === true,
     confirmReplaced: req.body?.confirmReplaced === true,
     acceptReplaced: req.body?.acceptReplaced === true,
   });

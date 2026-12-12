@@ -4,6 +4,12 @@
 /** The next song's ramp-in under the tail of the break. Stamped on the silence
  *  item, so `cross` sizes the transition OUT of it from this. */
 export const PAUSE_TALK_EXIT_CROSS_SEC = 1.5;
+// A live mic hold (S20) runs past the DJ's limit by the crossfades that
+// overlap its silence: the station's own into it and the hold's exit, plus a
+// second of slack. The limit is the time on air, not the file's length.
+export function micHoldCrossAllowanceSec(crossfadeSec: number): number {
+  return Math.max(0, crossfadeSec) + PAUSE_TALK_EXIT_CROSS_SEC + 1;
+}
 /** now-playing.json tick — how long the marker can sit before we see it. */
 export const PAUSE_TALK_MARKER_POLL_MS = 1_500;
 /** radio.liq's say.txt poll. */
@@ -17,9 +23,26 @@ export const PAUSE_TALK_SAFETY_MS = 1_000;
  *  and falls back to ducked delivery. Past a long album cut, so a break armed
  *  behind a sent-but-unaired track still gets its boundary. */
 export const PAUSE_TALK_ARM_MAX_AGE_MS = 15 * 60_000;
+/** How many track boundaries a wanted break that has no silence yet may wait
+ *  for one (#2440). A break is armed only when the NEXT track is pushed, and
+ *  without a pair drain the next track is usually sent before a mid-song
+ *  segment finishes rendering; holding one boundary lets the following push arm
+ *  it. One, because each boundary waited costs a whole song of delay and the
+ *  segment (news, weather) goes stale, and because a coasting station never
+ *  pushes, so a longer wait only delays the inevitable fallback. */
+export const PAUSE_TALK_UNARMED_MAX_BOUNDARIES = 1;
 /** On recovery only: enough for an older mixer's say poll + silent lead-in to
  *  publish its generic start marker when no acceptance marker exists. */
 export const PAUSE_TALK_RECOVERY_AMBIGUITY_MS = 1_500;
+
+/** At a track boundary, a pause-and-talk segment whose silence was never armed
+ *  either keeps its slot for a later push to arm ('hold') or gives up the break
+ *  and airs as ducked boundary speech ('fallback'). `boundariesWaited` counts
+ *  the boundaries it has already held through. */
+export function unarmedBreakAtBoundary(boundariesWaited: number | null | undefined): 'hold' | 'fallback' {
+  const waited = Number.isFinite(boundariesWaited) ? Math.max(0, boundariesWaited as number) : 0;
+  return waited < PAUSE_TALK_UNARMED_MAX_BOUNDARIES ? 'hold' : 'fallback';
+}
 
 export function wantsPauseTalk({
   enabled,

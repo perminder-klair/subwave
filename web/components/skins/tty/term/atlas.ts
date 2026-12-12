@@ -10,6 +10,7 @@
 // even at the same size.
 
 import { drawGlyph, type GlyphMetrics } from './glyphs';
+import { BOLD_BIT } from './palette';
 
 /** Slots across one atlas row. */
 export const ATLAS_SLOTS_PER_ROW = 32;
@@ -59,7 +60,8 @@ export class GlyphAtlas {
     this.canvas.height = start * m.h;
   }
 
-  /** The slot holding a glyph, drawing it there on first use. */
+  /** The slot holding a glyph, drawing it there on first use. `inkIndex`
+   *  may carry palette.ts's bold bit, which keys its own slot. */
   locate(cp: number, inkIndex: number, color: string): number {
     const key = cp * 512 + inkIndex;
     let slot = this.slots.get(key);
@@ -77,7 +79,8 @@ export class GlyphAtlas {
     this.ctx.beginPath();
     this.ctx.rect(sx, sy, m.w * 2, m.h);
     this.ctx.clip();
-    drawGlyph(this.ctx, cp, sx, sy, m, color);
+    const face = inkIndex & BOLD_BIT && m.boldFont ? { ...m, font: m.boldFont } : m;
+    drawGlyph(this.ctx, cp, sx, sy, face, color);
     this.ctx.restore();
     return slot;
   }

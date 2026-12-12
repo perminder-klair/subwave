@@ -15,6 +15,7 @@ import { getSubwaveHome } from '../util.ts';
 import { isCloneMode } from '../home.ts';
 import { cliImageTag, movePinInEnv } from '../version.ts';
 import { banner, header, ok, warn, err, info, muted, pauseForEnter } from '../ui.ts';
+import { reportTunnelRepair } from './tunnel.ts';
 
 export async function runUpdateCommand(): Promise<void> {
   banner('update');
@@ -82,14 +83,18 @@ export async function runUpdateCommand(): Promise<void> {
     ['compose', ...composeFileArgs(compose.file), 'up', '-d', '--remove-orphans'],
     home,
   );
+  // A recreated Caddy leaves a #2462 tunnel in its old namespace, and an `up`
+  // that failed partway may already have recreated it, so this runs either way.
   if (upCode !== 0) {
     err(`docker compose up exited ${upCode}`);
+    if (compose.env === 'prod') reportTunnelRepair();
     process.exitCode = 1;
     await pauseForEnter();
     return;
   }
 
   console.log();
+  if (compose.env === 'prod') reportTunnelRepair();
   // Services were recreated, but on whatever images were already local.
   if (pullFailed) {
     warn('update finished, but `docker compose pull` failed — images may be stale.');

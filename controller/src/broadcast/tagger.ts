@@ -2,6 +2,7 @@
 import { spawn, ChildProcess } from 'node:child_process';
 import { queue } from './queue.js';
 import * as coverage from '../music/library-coverage.js';
+import { requestBeatGridCoverageRefresh } from '../music/beat-grid-coverage.js';
 import * as subsonic from '../music/subsonic.js';
 import * as library from '../music/library.js';
 import * as libraryDb from '../music/library-db.js';
@@ -268,10 +269,17 @@ export function startTagger(
     analyze?: boolean;
     // Per-run Demucs override; undefined defers to the setting.
     vocal?: boolean;
+    // With Discogs tags on, the enrich step looks up every track still
+    // without a Discogs answer (--discogs-backfill), not only the new ones.
+    // Meaningless without the enrich step, so it is dropped with it.
+    discogsBackfill?: boolean;
     onExit?: OnExit;
   } & ReplacedAnswer = {},
 ) {
-  const { limit, reseed, reEnrich, reAnalyze, upgrade, upgradeBlind, thenTag, reconcile, enrich, tagMoods, analyze, vocal } = opts;
+  const {
+    limit, reseed, reEnrich, reAnalyze, upgrade, upgradeBlind, thenTag, reconcile, enrich, tagMoods, analyze, vocal,
+    discogsBackfill,
+  } = opts;
   const args = ['src/music/tag-library.ts'];
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (reseed) args.push('--reseed');
@@ -294,6 +302,8 @@ export function startTagger(
   if (reconcile === false) args.push('--no-prune');
   if (analyze !== false && vocal === true) args.push('--vocal');
   if (analyze !== false && vocal === false) args.push('--no-vocal');
+  const backfill = discogsBackfill === true && enrich !== false;
+  if (backfill) args.push('--discogs-backfill');
   const replaced = replacedFlags(opts);
   args.push(...replaced);
 
@@ -312,6 +322,7 @@ export function startTagger(
     reconcile === false ? 'no-prune' : null,
     analyze !== false && vocal === true ? 'vocal' : null,
     analyze !== false && vocal === false ? 'no-vocal' : null,
+    backfill ? 'discogs-backfill' : null,
     ...replaced,
   ]
     .filter(Boolean)
@@ -572,6 +583,8 @@ function spawnChild(
     // The run just walked the catalogue, and nothing else recounts unattended
     // (#1570), so this is the one moment the total can refresh unasked.
     coverage.refresh().catch(() => {});
+    // The run walked, pruned and analysed: the Beat Grids figure moved too.
+    requestBeatGridCoverageRefresh({ now: true });
     // Apply even after Stop/failure: adoption may already have committed.
     // Recipes must be migrated before sync can classify a playlist as missing.
     // Await an early build before the exit fallback; otherwise an older build

@@ -11,6 +11,7 @@ import LibraryTaggingModal from './LibraryTaggingModal';
 import RunHoldsBanner from './library/RunHoldsBanner';
 import SceneVocabSection from './library/SceneVocabSection';
 import { useTaggerRunLog } from './library/useTaggerRunLog';
+import { BeatGridLibraryJob, BeatGridRow } from './library/BeatGridControls';
 import { LibraryCounts, share, type LibraryOverview } from './library/LibraryCounts';
 import type { Tab } from './library/types';
 import { notify } from '../../lib/notify';
@@ -188,6 +189,9 @@ export type TagSteps = {
   analyze: boolean;
   // Only honoured when analyze is on and vocal is enabled in settings.
   vocal: boolean;
+  // Only honoured when enrich is on and Tags from Discogs is on in settings:
+  // look up every track still without a Discogs answer (--discogs-backfill).
+  discogsBackfill?: boolean;
 };
 
 export function num(n: number | null | undefined): string {
@@ -232,6 +236,8 @@ interface TaggingPanelProps {
   onVocalBackfill: () => void;
   // null until the first settings poll lands.
   vocalEnabled: boolean | null;
+  // Settings → Library → Enrichment → Tags from Discogs.
+  discogsTagsOn?: boolean;
   // Quiet-times gate (#1099): analysis pauses while listeners are tuned in.
   quietEnabled: boolean | null;
   quietMinutes: number | null;
@@ -334,7 +340,7 @@ function beautifyLog(raw: string): { text: string; cls: string } {
 
 export default function TaggingPanel(p: TaggingPanelProps) {
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalIntent, setModalIntent] = useState<'reembed' | null>(null);
+  const [modalIntent, setModalIntent] = useState<'reembed' | 'beat-grids' | 'maintenance' | null>(null);
   // Keyed on the run's finishedAt so a NEW failure re-shows the banner.
   const [dismissedFailAt, setDismissedFailAt] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
@@ -597,7 +603,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
     runLog.download(id).catch((e: unknown) => notify.err(e instanceof Error ? e.message : String(e)));
   };
 
-  const openModal = (intent: 'reembed' | null = null) => {
+  const openModal = (intent: 'reembed' | 'beat-grids' | 'maintenance' | null = null) => {
     setModalIntent(intent);
     setModalOpen(true);
   };
@@ -822,6 +828,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             )}
           </span>
         </div>
+        <BeatGridRow openAdvanced={() => openModal('beat-grids')} busy={p.busy || running} analysisOff={analysisOff} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Audio fingerprint · sounds-like
@@ -1169,6 +1176,16 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </div>
       )}
 
+      <div id="library-jobs" className="grid gap-2 border-t border-ink px-4 pt-4 sm:px-6">
+        <h2 className="text-[13px] font-bold text-ink">Library jobs</h2>
+        <BeatGridLibraryJob />
+        {!running && lastRun && (
+          <p role="status" className="text-[11px] text-muted">
+            Last {failModeLabel} job {lastRun.outcome === 'ok' ? 'finished' : lastRun.outcome === 'stopped' ? 'was cancelled' : 'failed'}.
+            {' '}See View log below for details.
+          </p>
+        )}
+      </div>
       {!running ? (
         <div className="flex flex-wrap items-center gap-4 p-4 sm:p-6">
           <div className="min-w-0 flex-1 text-[13px] sm:min-w-[220px]">
@@ -1196,6 +1213,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 </>
               )}
             </Btn>
+            <Btn sm onClick={() => openModal('maintenance')}>Library maintenance</Btn>
           </div>
         </div>
       ) : (
@@ -1231,7 +1249,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 : ''}
             </span>
             <Btn sm tone="danger" onClick={p.onStop} disabled={p.busy}>
-              <Square size={11} /> Stop
+              <Square size={11} /> Cancel job
             </Btn>
           </div>
           {stepList.length > 0 && (
@@ -1389,6 +1407,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         libraryTotal={total}
         analysisOff={analysisOff}
         vocalWanted={vocalOptedIn}
+        discogsOn={!!p.discogsTagsOn}
         // Only true when the dimension is on AND the engine can do it.
         soundsLikeActive={!analysisOff && audioStatus !== 'pending-heavy' && !!p.audioEnabled}
         budgetMode={p.budgetMode}

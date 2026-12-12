@@ -292,6 +292,33 @@ export function compileSql(ast: LiqeQuery): CompiledSql {
   }
 }
 
+// The same query with one field's terms taken out: what the browse tempo
+// histogram counts (`bpm`), since with the tempo term left in it could only ever
+// show the range already chosen. Only a term the whole query requires is taken:
+// one joined by AND at the top, through any brackets. Under OR or NOT a term is
+// part of how the others combine and the query has no reading without it, so it
+// stays, and the count narrows by it like any other term. Null when nothing is
+// left: a query that was only that term finds every track.
+function compileWithoutRequired(ast: LiqeQuery, field: string): CompiledSql | null {
+  switch (ast.type) {
+    case 'EmptyExpression':
+      return null;
+    case 'Tag':
+      return ast.field.type === 'Field' && ast.field.name.toLowerCase() === field ? null : tag(ast);
+    case 'ParenthesizedExpression':
+      return compileWithoutRequired(ast.expression, field);
+    case 'LogicalExpression': {
+      if (ast.operator.type === 'BooleanOperator' && ast.operator.operator === 'OR') return compileSql(ast);
+      const left = compileWithoutRequired(ast.left, field);
+      const right = compileWithoutRequired(ast.right, field);
+      if (!left || !right) return left ?? right;
+      return { sql: `(${left.sql} AND ${right.sql})`, params: [...left.params, ...right.params] };
+    }
+    default:
+      return compileSql(ast);
+  }
+}
+
 // A regex body that is plain text once its escapes are dropped.
 const LITERAL = /((?:[^\\^$.*+?()[\]{}|/]|\\[\\^$.*+?()[\]{}|/])+)/.source;
 const REGEX_READINGS: Array<[RegExp, string]> = [
@@ -361,11 +388,16 @@ export function describeQuery(ast: LiqeQuery): string {
  * valid query (most often a plain name with `/`, `'`, `:` or a bracket in it:
  * "AC/DC", "Guns N' Roses", "Re:Stacks") — the whole text as one plain substring
  * over title, artist and album, with the error alongside for the UI to show.
+ * `anyTempo` is the same search with its required `bpm` terms taken out
+ * (compileWithoutRequired), null when that leaves nothing to search for; plain
+ * text has no terms, so there it is `query` itself.
  */
-export function compileSearch(text: string): { query: CompiledSql; error: QuerySyntaxError | null; readsAs: string } {
+export function compileSearch(text: string): { query: CompiledSql; anyTempo: CompiledSql | null; error: QuerySyntaxError | null; readsAs: string } {
   try {
     const ast = parseQuery(text);
-    return { query: compileSql(ast), error: null, readsAs: describeQuery(ast) };
+    // `query` first: it is what refuses a term we do not run (`bpm:fast`).
+    const query = compileSql(ast);
+    return { query, anyTempo: compileWithoutRequired(ast, 'bpm'), error: null, readsAs: describeQuery(ast) };
   } catch (err) {
     if (!(err instanceof QuerySyntaxError)) throw err;
     const pattern = `%${escapeLike(foldText(text.trim()))}%`;
@@ -373,6 +405,6 @@ export function compileSearch(text: string): { query: CompiledSql; error: QueryS
       sql: TEXT_COLUMNS.map((c) => `${c}_key LIKE ? ESCAPE '\\'`).join(' OR '),
       params: TEXT_COLUMNS.map(() => pattern),
     };
-    return { query, error: err, readsAs: '' };
+    return { query, anyTempo: query, error: err, readsAs: '' };
   }
 }

@@ -1,11 +1,13 @@
 // The scope pane's four instruments, drawn in characters: a block spectrum
 // with peak hold, a braille oscilloscope, an electric line that crackles and
-// forks, and filament bars that arc between loud neighbours. Pure — they
-// write palette indices into a Grid region; AsciiCanvas does the rest.
+// forks, and filament bars that arc between loud neighbours. The first two
+// are charts, drawn by the console face with tui (scopeView.ts); the last
+// two are pictures, drawn here. Pure — they write palette indices into a Grid
+// region; AsciiCanvas does the rest.
 
 import type { Grid } from './term/grid';
 import { clamp, hash2, noise2 } from './term/noise';
-import { cool, hot, ink, mute } from './term/palette';
+import { cool, hot, mute } from './term/palette';
 import { bandAt, MAX_HZ, MIN_HZ, type Signal } from './term/signal';
 
 export type InstrumentId = 'spectrum' | 'scope' | 'electric' | 'filament';
@@ -19,6 +21,15 @@ export const INSTRUMENTS: ReadonlyArray<{ id: InstrumentId; label: string }> = [
 
 export function isInstrument(v: unknown): v is InstrumentId {
   return INSTRUMENTS.some(i => i.id === v);
+}
+
+/** The instruments that are charts: tui draws them in the view. */
+export type ChartInstrument = 'spectrum' | 'scope';
+/** The instruments that are pictures, drawn here into the painter's grid. */
+export type PictureInstrument = Exclude<InstrumentId, ChartInstrument>;
+
+export function isChart(id: InstrumentId): id is ChartInstrument {
+  return id === 'spectrum' || id === 'scope';
 }
 
 interface Spark { x: number; y: number; vx: number; vy: number; life: number }
@@ -36,99 +47,11 @@ export function createInstrumentState(): InstrumentState {
 
 export interface Area { x: number; y: number; w: number; h: number }
 
-const LOWER = ' ▁▂▃▄▅▆▇█';
-
-function spectrum(g: Grid, sig: Signal, a: Area): void {
-  const axis = a.w >= 36 && a.h >= 5;
-  const x0 = a.x + (axis ? 4 : 0);
-  const w = a.w - (axis ? 4 : 0);
-  const h = a.h - (axis ? 1 : 0);
-  if (w < 2 || h < 1) return;
-  if (axis) {
-    g.text(a.x, a.y, '  0', mute(0.5));
-    g.text(a.x, a.y + Math.floor(h / 2), '-30', mute(0.5));
-    g.text(a.x, a.y + h - 1, '-60', mute(0.5));
-    for (const [hz, label] of [[100, '100'], [1000, '1k'], [10000, '10k']] as const) {
-      g.text(x0 + hzToCol(hz, w) - Math.floor(label.length / 2), a.y + h, label, mute(0.5));
-    }
-    for (let x = x0; x < x0 + w; x++) if (g.get(x, a.y + h) === 32) g.set(x, a.y + h, '┈', ink(0));
-  }
-  // Two-cell bars with a one-cell gap once there's room: an analyser's
-  // bars, rather than a filled area.
-  const pitch = w >= 60 ? 3 : 1;
-  for (let c = 0; c < w; c++) {
-    if (pitch > 1 && c % pitch === pitch - 1) continue;
-    const u = (c - (c % pitch)) / Math.max(1, w - 1);
-    const v = sig.active ? bandAt(sig.bands, u) : 0;
-    const eighths = Math.round(v * h * 8);
-    const peak = sig.active ? bandAt(sig.peaks, u) * h : 0;
-    for (let r = 0; r < h; r++) {
-      const y = a.y + h - 1 - r;
-      const fill = eighths - r * 8;
-      if (fill <= 0) {
-        if (r === 0) g.set(x0 + c, y, '▁', mute(0.25));
-        continue;
-      }
-      const frac = r / h;
-      const color = frac > 0.78 ? hot(0.9) : frac > 0.5 ? ink(0.95) : ink(0.55 + frac * 0.6);
-      g.set(x0 + c, y, LOWER[Math.min(8, fill)]!, color);
-    }
-    // The peak marker floats where the bar last reached.
-    const pr = Math.floor(peak);
-    if (peak > 0.3 && pr < h && pr * 8 + 4 > eighths) {
-      g.set(x0 + c, a.y + h - 1 - pr, peak - pr < 0.5 ? '▁' : '▔', cool(0.95));
-    }
-  }
-}
-
-/** Braille dots: 2 across × 4 down per cell. */
-function plotBraille(g: Grid, a: Area, dots: Uint8Array, colorOf: (cx: number, cy: number) => number): void {
-  const BITS = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
-  const cells = new Uint8Array(a.w * a.h);
-  const W = a.w * 2;
-  for (let sy = 0; sy < a.h * 4; sy++) {
-    for (let sx = 0; sx < W; sx++) {
-      if (!dots[sy * W + sx]) continue;
-      cells[Math.floor(sy / 4) * a.w + Math.floor(sx / 2)]! |= BITS[sy % 4]![sx % 2]!;
-    }
-  }
-  for (let cy = 0; cy < a.h; cy++) {
-    for (let cx = 0; cx < a.w; cx++) {
-      const bits = cells[cy * a.w + cx]!;
-      if (bits) g.set(a.x + cx, a.y + cy, 0x2800 + bits, colorOf(cx, cy));
-    }
-  }
-}
-
 /** Auto-gain so a quiet master still fills the window. */
-function waveGain(wave: Float32Array): number {
+export function waveGain(wave: Float32Array): number {
   let max = 0;
   for (let i = 0; i < wave.length; i++) max = Math.max(max, Math.abs(wave[i]!));
   return Math.min(3, 0.9 / (max + 0.12));
-}
-
-function scope(g: Grid, sig: Signal, a: Area): void {
-  const W = a.w * 2;
-  const H = a.h * 4;
-  if (W < 2 || H < 2) return;
-  for (let x = 0; x < a.w; x += 1) g.set(a.x + x, a.y + Math.floor(a.h / 2), x % 2 ? '┈' : ' ', ink(0));
-  const dots = new Uint8Array(W * H);
-  const gain = waveGain(sig.wave);
-  let prev = -1;
-  for (let sx = 0; sx < W; sx++) {
-    // Edges fade toward the centre line, the way a scope's trace does
-    // between sweeps.
-    const edge = Math.min(1, Math.min(sx, W - 1 - sx) / (W * 0.06));
-    const v = (sig.wave[Math.floor((sx / W) * sig.wave.length)] ?? 0) * gain * edge;
-    const sy = Math.round(clamp((1 - v) / 2) * (H - 1));
-    const from = prev < 0 ? sy : prev;
-    for (let y = Math.min(from, sy); y <= Math.max(from, sy); y++) dots[y * W + sx] = 1;
-    prev = sy;
-  }
-  plotBraille(g, a, dots, (_cx, cy) => {
-    const off = Math.abs(cy + 0.5 - a.h / 2) / (a.h / 2);
-    return !sig.active ? mute(0.45) : off > 0.6 ? hot(0.95) : off > 0.3 ? ink(1) : ink(0.75);
-  });
 }
 
 function spawn(st: InstrumentState, x: number, y: number, spread: number, n: number, seed: number): void {
@@ -244,9 +167,9 @@ function filament(g: Grid, sig: Signal, a: Area, t: number, st: InstrumentState,
   drawSparks(g, st, a, dt);
 }
 
-/** Draw instrument `id` into area `a` (the whole grid by default). */
+/** Draw picture instrument `id` into area `a` (the whole grid by default). */
 export function drawInstrument(
-  id: InstrumentId,
+  id: PictureInstrument,
   g: Grid,
   sig: Signal,
   t: number,
@@ -255,9 +178,7 @@ export function drawInstrument(
 ): void {
   const dt = clamp(t - st.lastT, 0, 0.1);
   st.lastT = t;
-  if (id === 'spectrum') spectrum(g, sig, a);
-  else if (id === 'scope') scope(g, sig, a);
-  else if (id === 'electric') electric(g, sig, a, t, st, dt);
+  if (id === 'electric') electric(g, sig, a, t, st, dt);
   else filament(g, sig, a, t, st, dt);
 }
 

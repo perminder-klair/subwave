@@ -112,14 +112,17 @@ function runFfmpeg(args: string[]): Promise<void> {
 // piped) so seek-dependent containers like m4a/mp4 decode correctly. `loudnorm`
 // is EBU R128 levelling, on for speech-length jingles and off for short
 // transient effects where one-pass loudnorm under 2s is unreliable.
+// `loudnormLufs` is its integrated target, -16 unless a caller levels to
+// another (a voice drop sits at the voice levelling target).
 // `sampleRate`/`channels` pin the output shape. With loudnorm, set sampleRate:
 // its dynamic mode upsamples to 192 kHz, including the output unless -ar is set.
 export async function transcodeAudio(
   input: Buffer,
-  { outPath, format, loudnorm = false, atempo, sampleRate, channels }: {
+  { outPath, format, loudnorm = false, loudnormLufs = -16, atempo, sampleRate, channels }: {
     outPath: string;
     format: TranscodeFormat;
     loudnorm?: boolean;
+    loudnormLufs?: number;
     atempo?: number;
     sampleRate?: number;
     channels?: number;
@@ -133,7 +136,11 @@ export async function transcodeAudio(
   try {
     const args = ['-hide_banner', '-loglevel', 'error', '-i', tmp];
     const filters: string[] = [];
-    if (loudnorm) filters.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+    // A mono output is downmixed before it is levelled: `-ac 1` runs after the
+    // filters, and folding a levelled stereo take to mono lands it 3 dB under
+    // the target (measured: a -18 target came out at -21 LUFS).
+    if (loudnorm && channels === 1) filters.push('aformat=channel_layouts=mono');
+    if (loudnorm) filters.push(`loudnorm=I=${loudnormLufs}:TP=-1.5:LRA=11`);
     if (atempo && Number.isFinite(atempo) && atempo > 0 && atempo !== 1.0) filters.push(atempoChain(atempo));
     if (filters.length) args.push('-af', filters.join(','));
     if (format === 'wav') args.push('-c:a', 'pcm_s16le');

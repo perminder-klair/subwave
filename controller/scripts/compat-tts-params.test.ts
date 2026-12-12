@@ -26,7 +26,7 @@ const {
 } = await import('../src/settings/compat-params.js');
 const { getDefaults, setCache } = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
-const { speak } = await import('../src/llm/internal/speech/cloud-speech.js');
+const { compatRequestExtras, speak } = await import('../src/llm/internal/speech/cloud-speech.js');
 
 const SETTINGS_PATH = path.join(stateRoot, 'settings.json');
 
@@ -281,4 +281,108 @@ test('no configured params leaves the openai-compatible request shape untouched'
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+});
+
+// ── tts.cloud.compatSendLanguage: the persona's ISO code for multilingual servers
+
+test('compatSendLanguage survives a controller restart and defaults off', async () => {
+  // Same trap as compatParams: load() composes tts.cloud field by field.
+  assert.equal((await loadStoredCloud({ provider: 'openai-compatible', compatSendLanguage: true })).compatSendLanguage, true);
+  assert.equal((await loadStoredCloud({ provider: 'openai-compatible', compatSendLanguage: false })).compatSendLanguage, false);
+  // Absent (every install before the switch) and malformed both load as off.
+  assert.equal((await loadStoredCloud({ provider: 'openai-compatible' })).compatSendLanguage, false);
+  assert.equal((await loadStoredCloud({ compatSendLanguage: 'yes' })).compatSendLanguage, false);
+  assert.equal((await loadStoredCloud({ compatSendLanguage: 1 })).compatSendLanguage, false);
+
+  // A saved value round-trips through update() → disk → cold load.
+  await loadStoredCloud({});
+  await settings.update({ tts: { cloud: { compatSendLanguage: true } } });
+  setCache(null);
+  await settings.load();
+  assert.equal(settings.get().tts.cloud.compatSendLanguage, true);
+  // A PATCH is strict: a non-boolean is refused, not coerced.
+  await assert.rejects(
+    settings.update({ tts: { cloud: { compatSendLanguage: 'true' } } }),
+    /tts\.cloud\.compatSendLanguage must be a boolean/,
+  );
+  assert.equal(settings.get().tts.cloud.compatSendLanguage, true);
+  setCache(null);
+});
+
+test('compatRequestExtras: an operator language row wins over the persona code', () => {
+  assert.deepEqual(compatRequestExtras(undefined, []), {});
+  assert.deepEqual(compatRequestExtras('fr', []), { language: 'fr' });
+  assert.deepEqual(
+    compatRequestExtras('fr', [{ key: 'language', value: 'de' }, { key: 'seed', value: '7' }]),
+    { language: 'de', seed: 7 },
+  );
+  assert.deepEqual(compatRequestExtras(undefined, [{ key: 'seed', value: '7' }]), { seed: 7 });
+});
+
+async function renderCompatBody(
+  cloud: Record<string, unknown>,
+  opts: { language?: string; alsoSpeaks?: string[] },
+): Promise<any> {
+  const work = await mkdtemp(path.join(tmpdir(), 'subwave-compat-lang-'));
+  let body: any = null;
+  try {
+    await withServer(async (req, res) => {
+      body = await readJson(req);
+      res.writeHead(200, { 'content-type': 'audio/wav' });
+      res.end(Buffer.from('RIFF....WAVEfmt bytes'));
+    }, async origin => {
+      await withCompatCloud({ baseUrl: `${origin}/v1`, model: 'chatterbox', voice: 'host', ...cloud }, async () => {
+        await speak('Bonsoir et bienvenue.', { outPath: path.join(work, 'line.wav'), ...opts });
+      });
+    });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+  return body;
+}
+
+test('compatSendLanguage on: the persona language reaches the request body as an ISO code', async () => {
+  const body = await renderCompatBody({ compatSendLanguage: true }, { language: 'French' });
+  assert.equal(body.language, 'fr');
+  assert.equal(body.input, 'Bonsoir et bienvenue.');
+  // A mixed-language line pins nothing.
+  const mixed = await renderCompatBody({ compatSendLanguage: true }, { language: 'French', alsoSpeaks: ['English'] });
+  assert.equal('language' in mixed, false);
+  // No persona language (a station-voice kind) → the server's default.
+  const none = await renderCompatBody({ compatSendLanguage: true }, { language: '' });
+  assert.equal('language' in none, false);
+});
+
+test('compatSendLanguage off: the request shape is byte-identical to before', async () => {
+  const body = await renderCompatBody({}, { language: 'French' });
+  assert.deepEqual(Object.keys(body).sort(), ['input', 'model', 'response_format', 'voice']);
+});
+
+test('an operator language request parameter wins over the persona code on the wire', async () => {
+  const body = await renderCompatBody(
+    { compatSendLanguage: true, compatParams: [{ key: 'language', value: 'de' }] },
+    { language: 'French' },
+  );
+  assert.equal(body.language, 'de');
+});
+
+test('a persona voice preview sends the persona language too', async () => {
+  // The admin "Play sample" path (tts.synthesizeSample) passes the persona's
+  // language to the cloud engine like an on-air render does.
+  const { synthesizeSample } = await import('../src/audio/tts.js');
+  let body: any = null;
+  let samplePath = '';
+  await withServer(async (req, res) => {
+    body = await readJson(req);
+    res.writeHead(200, { 'content-type': 'audio/wav' });
+    res.end(Buffer.from('RIFF....WAVEfmt bytes'));
+  }, async origin => {
+    await withCompatCloud({ baseUrl: `${origin}/v1`, model: 'chatterbox', compatSendLanguage: true }, async () => {
+      samplePath = await synthesizeSample({
+        engine: 'cloud', cloudProvider: 'openai-compatible', voice: 'host', language: 'French', text: 'Bonsoir.',
+      });
+    });
+  });
+  assert.equal(body?.language, 'fr');
+  if (samplePath) await rm(samplePath, { force: true });
 });

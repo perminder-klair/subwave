@@ -37,12 +37,13 @@ export function coastRepeats(coast: CoastContents, aired: CandidateLike[]): numb
 }
 
 // Why picking stopped, for the booth line the scheduler writes.
-export type HandoverReason = 'listeners' | 'token-cap' | 'auto-pick-off';
+export type HandoverReason = 'listeners' | 'token-cap' | 'auto-pick-off' | 'manual-mode';
 
 export const HANDOVER_REASON_TEXT: Record<HandoverReason, string> = {
   listeners: 'nobody listening',
   'token-cap': 'daily token cap reached',
   'auto-pick-off': 'auto-pick off',
+  'manual-mode': 'station in Manual',
 };
 
 // The edge, not the level: true at the first moment picking stops after a track

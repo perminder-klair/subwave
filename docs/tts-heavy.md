@@ -629,6 +629,93 @@ see basic BPM/key working but vocal or "sounds-like" data missing, you're on the
 lean analyzer — enable the heavy tier with `ANALYZER_HEAVY=1`
 ([above](#enabling-sounds-like--vocals-the-heavy-tier)), not by pulling `tts-heavy`.
 
+### Real downbeats with Beat This
+
+Legacy grids are the default. In **Settings → Library Tagger → Advanced → Beat
+grids**, choose **Whole-track (Beat This)** to opt in to whole-recording
+measurements and use them for transitions. The same panel can prepare or
+re-measure grids. Switching back to Legacy keeps saved whole-track grids for
+later use.
+
+`ANALYZE_DOWNBEATS=beat-this` does not choose Whole-track: it enables
+[Beat This!](https://github.com/CPJKU/beat_this) for the existing head and tail
+windows only, and a station that set it keeps Legacy timing on air until an
+operator picks Whole-track here. The standard analyzer and AIO images include the CPU `small0` model.
+Whole-track records accept the pinned `small0` and `final0` exports. `small0`
+is the default. `final0` is not baked into the common images: its ONNX export
+is about 82 MB, versus 9.6 MB for `small0`. The analyzer can use it when the
+file is mounted into the container and `BEAT_THIS_MODEL` points to it. The
+CUDA analyzer runs that ONNX export through its CUDA provider; the recorded
+model and checksum identify which export produced each grid.
+
+For example, add this to a local Compose override after placing the pinned
+`final0` ONNX file at `/srv/models/beat_this-final0.onnx` on the host:
+
+```yaml
+services:
+  analyzer:
+    environment:
+      - BEAT_THIS_MODEL=/models/beat_this-final0.onnx
+    volumes:
+      - /srv/models/beat_this-final0.onnx:/models/beat_this-final0.onnx:ro
+```
+
+The `final0` export can be rebuilt with `tools/beat-this/export.py`; its pinned
+ONNX checksum is `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
+The CPU ONNX runtime adds 53 MiB to the analyzer venv on amd64 and 46 MiB on
+arm64; the shipped `small0` model is 9.6 MB. These are the measured runtime
+and model deltas, independent of the rest of the image.
+
+The station prepares missing grids for eligible queued or airing tracks one
+at a time. Playback continues while the analyzer works, and a later play can
+use the saved grid.
+
+To prepare a selected track on demand, send an authenticated
+`POST /api/library/track/{id}/beat-grid` using its library track ID. The analyzer
+reads the complete recording and saves beats and downbeats in the library DB.
+The response says whether it measured a new grid or reused one for the same
+recording. Turning the setting off keeps the saved grids for re-use.
+
+On-demand preparation uses CUDA when the CUDA analyzer can run it. The API
+accepts `?device=auto`, `?device=cpu`, or `?device=gpu`. New measurements report
+the device used and the reason for any CPU fallback. Library backfills and re-measurement use CUDA when available. The **Pick-time
+device** setting controls background grid preparation on queued or airing tracks
+and defaults to CPU.
+
+In DJ mode with pair-aware transitions enabled, a saved grid can start a
+plain crossfade on a nearby outgoing downbeat. It can also capture a measured
+bar for an exit loop, align the chop gate, or time the washout echo to the
+outgoing beat. The mixer checks that its download from the music server
+matches the measured recording and uses the usual timing when the check fails
+or the measured timing does not fit.
+
+On the licence: Beat This!'s code and weights are MIT, but upstream says some
+of its training audio is copyrighted
+([CPJKU/beat_this#18](https://github.com/CPJKU/beat_this/issues/18),
+[#21](https://github.com/CPJKU/beat_this/issues/21)). That is why it stays
+opt-in, and why it will be looked at again before it is ever on by default.
+
+Two things change besides the cue bars. A track whose opening or ending has
+no steady beat (ambient, spoken, beatless) now gets no bar grid there, so it
+stops being offered for a stem blend on that side instead of blending on a
+guessed grid. And the stem blend's tempo check still uses librosa's BPM, which
+is sometimes half or double the real tempo, so a few pairs it lets through or
+holds back won't change.
+
+Existing window grids stay available until those windows are analysed again.
+To try the switch on a few familiar tracks, remeasure just their head and tail
+windows:
+
+```bash
+docker compose exec controller npx tsx src/music/analyze-library.ts --facets head,tail --ids <id>,<id>
+```
+
+A local-venv backend needs `onnxruntime==1.27.0` installed and
+`BEAT_THIS_MODEL` pointing at the model file included in the analyzer images:
+[`beat_this-small0.onnx`](https://github.com/perminder-klair/subwave/releases/download/beat-this-small0-v1/beat_this-small0.onnx)
+(sha256 `5cff50fb031bc4a4…`; `tools/beat-this/README.md` has the full hash and
+how to rebuild it).
+
 ### Running analysis without a sidecar (dev / offline)
 
 The analyzer has a third backend: a **local Python venv** with `librosa`

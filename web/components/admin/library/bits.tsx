@@ -1,9 +1,10 @@
 'use client';
 
 import type { RefObject } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { ADMIN_API_URL } from '../../../lib/adminAuth';
 import { cn } from '../../../lib/cn';
+import { useCoverThumb } from '../../../hooks/useCoverThumb';
  
 import type { BlockRef, Track } from './types';
 
@@ -37,19 +38,25 @@ export function EnergyMeter({ level }: { level?: string | null }) {
 }
 
 // Letter-tile fallback when art is missing or the /cover/:id request errors.
+// A failed cover is asked for again a bounded number of times, in this
+// thumbnail alone (hooks/useCoverThumb.ts), so it heals in rows a reload would
+// drop ("Load more") and never touches the cached track lists.
 export function Thumb({ track }: { track: Track }) {
-  const [errored, setErrored] = useState(false);
   const letter = (track.album || track.title || track.artist || '?').trim()[0]?.toUpperCase() || '?';
-  const showImg = !!track.id && !errored;
+  const { src, onLoad, onError } = useCoverThumb(
+    track.id ? `${ADMIN_API_URL}/cover/${encodeURIComponent(track.id)}` : null,
+  );
   return (
     <span className="lib-thumb">
-      {showImg ? (
+      {src ? (
          
         <img
-          src={`${ADMIN_API_URL}/cover/${encodeURIComponent(track.id)}`}
+          key={src}
+          src={src}
           alt=""
           loading="lazy"
-          onError={() => setErrored(true)}
+          onLoad={onLoad}
+          onError={onError}
         />
       ) : letter}
     </span>

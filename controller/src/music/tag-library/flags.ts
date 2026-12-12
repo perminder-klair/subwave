@@ -59,6 +59,9 @@ interface CliFlags {
   // already-done tracks, suppressing the forward seed→propagate→active-learn
   // discovery. Raw re-* flags without --rescan keep their full-library meaning.
   rescan: boolean;
+  // With Discogs tags on: look up every track still without a Discogs answer,
+  // not only the tracks this run enriches (discogs-tags-policy.discogsTrackInScope).
+  discogsBackfill: boolean;
 }
 
 export function parseFlags(): CliFlags {
@@ -91,6 +94,7 @@ export function parseFlags(): CliFlags {
     vocal: args.includes('--vocal'),
     noVocal: args.includes('--no-vocal'),
     rescan: args.includes('--rescan'),
+    discogsBackfill: args.includes('--discogs-backfill'),
   };
 }
 

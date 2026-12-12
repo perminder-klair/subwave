@@ -1,4 +1,5 @@
 import { prepareEpisodeContext, showPreparation, onPreparationChange, preparationIdentity, preparationSkillAt } from './show-preparation.js';
+import { sweepPlacedDrops } from './voice-drop.js';
 import { autoPlaylistShowKey } from './auto-playlist-show.js';
 // Scheduler: the auto-playlist refresh, the per-minute talk tick over
 // talk-scheduler.ts's slot table (every spoken segment the station produces on
@@ -1288,6 +1289,14 @@ async function cleanup() {
     await cleanupOldVoices();
   } catch (err) {
     queue.log('error', `Cleanup failed: ${err.message}`);
+  }
+  // Placed voice drops can wait in the queue past the voice sweep's hour, so
+  // they live in their own folder and only a file no queued track holds goes.
+  try {
+    const removed = await sweepPlacedDrops(queue.placedDropFiles());
+    if (removed) queue.log('scheduler', `Cleanup: removed ${removed} voice drop file(s) no queued track holds`);
+  } catch (err) {
+    queue.log('error', `Voice drop cleanup failed: ${err.message}`);
   }
   // Pause-and-talk's silence items. Their own sweep because they live outside
   // config.piper.outDir, and nothing else deletes them — ~3 MB apiece, several

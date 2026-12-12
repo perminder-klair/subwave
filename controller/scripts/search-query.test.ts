@@ -100,6 +100,30 @@ test('anything else liqe throws on a string is a query error, never a 500', (t) 
   assert.deepEqual(db.filter({ query, limit: 50 }).rows.map((r) => r.id).sort(), [], 'searched as plain text');
 });
 
+test('anyTempo is the search with its required bpm terms taken out', () => {
+  // What the browse tempo histogram counts (routes/library/browse.ts byBpm).
+  const any = (q: string) => {
+    const { anyTempo } = compileSearch(q);
+    return anyTempo ? db.filter({ query: anyTempo, limit: 50 }).rows.map((r) => r.id).sort() : 'every track';
+  };
+  assert.equal(any('bpm:>140'), 'every track', 'nothing left to search for');
+  assert.equal(any('bpm:[120 TO 130] BPM:<200'), 'every track', 'each of them, whatever the case');
+  assert.equal(any('(bpm:=128)'), 'every track');
+  assert.deepEqual(any('artist:="Some Artist" bpm:>140'), ['live', 'remix'], 'the rest of the query stands');
+  assert.deepEqual(any('bpm:>140 AND artist:="Some Artist"'), ['live', 'remix']);
+  assert.deepEqual(any('(bpm:>140 title:remix) year:>2000'), ['remix'], 'through brackets');
+  assert.deepEqual(any('bpm:>140 OR title:liver'), ids('bpm:>140 OR title:liver'), 'under OR it is half of an alternative, and stays');
+  assert.deepEqual(any('-bpm:>140 artist:="Some Artist"'), ['remix'], 'under NOT it stays');
+  assert.deepEqual(any('(bpm:>140 OR title:liver) bpm:<200'), ['live', 'liver'], 'only the required one goes');
+  assert.deepEqual(any('title:live'), ids('title:live'), 'no tempo term: the query itself');
+
+  const plain = compileSearch('AC/DC');
+  assert.equal(plain.anyTempo, plain.query, 'plain text has no terms');
+  const wrong = compileSearch('artist:abba bpm:fast');
+  assert.equal(wrong.error?.message, 'bpm takes a number', 'a tempo term we do not run is still refused');
+  assert.equal(wrong.anyTempo, wrong.query, 'and the text runs as written, in both');
+});
+
 test(':= is an exact name; on artist it also matches a credited act', () => {
   assert.deepEqual(ids('artist:="abba"'), ['abba']);
   assert.deepEqual(ids('artist:="The Guest"'), ['trap']);
@@ -281,7 +305,7 @@ test('an open replaces a stale trigger definition, at any user_version', async (
   d.exec(`DROP TRIGGER tracks_search_stale;
     CREATE TRIGGER tracks_search_stale AFTER UPDATE OF title ON tracks
     BEGIN UPDATE tracks SET search_fresh = NULL WHERE id = NEW.id; END;`);
-  assert.equal(d.pragma('user_version', { simple: true }), 37, 'already upgraded, so no migration runs');
+  assert.equal(d.pragma('user_version', { simple: true }), 38, 'already upgraded, so no migration runs');
   db.close();
   await db.open({ embeddingDim: 4 });
   const sql = db.getDb()!.prepare(`SELECT sql FROM sqlite_master WHERE name = 'tracks_search_stale'`).pluck().get();

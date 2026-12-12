@@ -17,8 +17,8 @@ import type { GuardOutcome } from './leanings-review.js';
 
 // Whether the guard runs for this pick at all. A show that sets its own genre
 // list chose those genres, so a run inside them is the show doing its job. A
-// prepared episode or a sonic journey owns the pick's genre direction; a strict
-// playlist lock does not (`music/discovery-policy.ts` `ownsGenreDirection`).
+// prepared episode owns the pick's genre direction; a strict playlist lock and
+// a sonic journey do not (`music/discovery-policy.ts` `ownsGenreDirection`).
 export function genreGuardApplies(
   scope: Parameters<typeof ownsGenreDirection>[0],
   showGenres: readonly string[] | null | undefined,
@@ -68,9 +68,14 @@ export interface GenreGuardDeps<T> {
   repick: (alt: Map<string, T>, reason: string) => Promise<({ id?: string | null } & Record<string, unknown>) | null>;
   // One extra discovery call, made only when every candidate is in the run's
   // genre. It returns candidates steered away from the run (for example
-  // sound-alikes of the current feel). The guard filters them the same way as
-  // `seen`. Absent or empty means keep the pick.
-  steer?: () => Promise<Map<string, T> | null | undefined>;
+  // sound-alikes of the current feel). The guard hands it its own rule for a
+  // candidate outside the run, for a source that must apply it before a cap
+  // (the journey's waypoint read), and still filters what comes back the same
+  // way as `seen`. Absent or empty means keep the pick.
+  steer?: (outsideRun: (song: T) => boolean) => Promise<Map<string, T> | null | undefined>;
+  // A sonic journey is active for this pick: the re-pick is asked to keep the
+  // sound moving the journey's way (#2441).
+  journey?: boolean;
   // Album cooldown, when it is on. An alternative on a recently aired album is
   // never offered.
   recentAlbums?: ReadonlySet<string>;
@@ -92,8 +97,15 @@ const KEPT_BECAUSE: Record<KeptReason, string> = {
   'repick-failed': 'constrained re-pick did not land',
 };
 
+// The journey still owns where the sound is heading; the guard only keeps it
+// from staying in one genre past the window (#2441). Worded around what the
+// model can see: the steer's candidates, like the journey tool's, carry an
+// audio similarity whose reference is "journey waypoint". The destination
+// itself never reaches the prompt, so the clause does not name it.
+const JOURNEY_CLAUSE = ' A sonic journey is active: prefer a candidate whose audio similarity reference is "journey waypoint", the higher the score the better, since those lie on the journey\'s path.';
+
 export async function runGenreGuard<T extends CandidateLike>(deps: GenreGuardDeps<T>): Promise<GenreGuardOutcome<T>> {
-  const { song, seen, recentGenres, window, genreKeysOf, recentRoots, avoidAnchorRoot = '', repick, steer, recentAlbums, albumKeyOf, log, logEvent } = deps;
+  const { song, seen, recentGenres, window, genreKeysOf, recentRoots, avoidAnchorRoot = '', repick, steer, journey = false, recentAlbums, albumKeyOf, log, logEvent } = deps;
   // Off is a true no-op: no metadata lookups, candidate walks or telemetry.
   if (window <= 0) return { kind: 'none' };
   const runLabels = runGenreKeys(recentGenres, window);
@@ -102,10 +114,13 @@ export async function runGenreGuard<T extends CandidateLike>(deps: GenreGuardDep
   const names = [...runLabels.values()];
   const label = names.join(', ');
 
-  const outsideRun = (candidates: Iterable<[string, T]>) => [...candidates].filter(([, s]) => {
+  // A candidate that would break the run: at least one known label, none of
+  // them the run's.
+  const breaksRun = (s: T) => {
     const keys = genreKeysOf(s);
     return keys.size > 0 && !labelsOverlap(keys, runLabels);
-  });
+  };
+  const outsideRun = (candidates: Iterable<[string, T]>) => [...candidates].filter(([, s]) => breaksRun(s));
   // The outside-run candidates the album and artist guards would both accept,
   // or which of them refused the last one.
   const narrow = (candidates: Iterable<[string, T]>): { alt: Map<string, T>; heldBy: KeptReason | null } => {
@@ -131,22 +146,22 @@ export async function runGenreGuard<T extends CandidateLike>(deps: GenreGuardDep
   if (steer && candidates.every(([, s]) => labelsOverlap(genreKeysOf(s), runLabels))) {
     steered = true;
     let extra: Map<string, T> | null | undefined = null;
-    try { extra = await steer(); } catch { extra = null; }
+    try { extra = await steer(breaksRun); } catch { extra = null; }
     steerReturned = extra?.size ?? 0;
     if (extra?.size) ({ alt, heldBy } = narrow(extra));
   }
   if (alt.size) {
     const repicked = await repick(alt,
-      `The ${window} tracks before this pick all carry these genre labels: ${JSON.stringify(names)}. Your pick carries at least one of them and would extend that run. Choose a track carrying none of those labels from the candidates above, keeping the transition smooth.`);
+      `The ${window} tracks before this pick all carry these genre labels: ${JSON.stringify(names)}. Your pick carries at least one of them and would extend that run. Choose a track carrying none of those labels from the candidates above, keeping the transition smooth.${journey ? JOURNEY_CLAUSE : ''}`);
     const altSong = repicked?.id ? alt.get(repicked.id) : null;
     if (altSong && repicked) {
-      logEvent('pick.genreGuard', { relaxed: false, genres, window, from: song.title, to: altSong.title, candidates: alt.size, steered });
+      logEvent('pick.genreGuard', { relaxed: false, genres, window, from: song.title, to: altSong.title, candidates: alt.size, steered, journey });
       log(`genre run "${label}" avoided — re-picked "${altSong.title}" by ${altSong.artist} after ${window} same-genre tracks${steered ? ' (from one steer-away search)' : ''}`);
       return { kind: 'repicked', object: repicked, song: altSong };
     }
   }
   const reason: KeptReason = alt.size ? 'repick-failed' : heldBy ?? (steered ? 'steer-empty' : 'no-other-genre');
-  logEvent('pick.genreGuard', { relaxed: true, reason, genres, window, candidates: alt.size, steered, steerReturned });
+  logEvent('pick.genreGuard', { relaxed: true, reason, genres, window, candidates: alt.size, steered, steerReturned, journey });
   log(`genre run "${label}" allowed — ${KEPT_BECAUSE[reason]} (run limit ${window}, relaxed)`);
   return { kind: 'kept' };
 }
