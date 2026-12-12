@@ -15,6 +15,8 @@ import { queue } from '../broadcast/queue.js';
 import * as dj from '../llm/dj.js';
 import * as subsonic from '../music/subsonic.js';
 import * as library from '../music/library.js';
+import * as subFlows from '../music/sub-flow.js';
+import { discardFlow } from '../music/sub-flow-playback.js';
 import { isInstrumental } from '../music/lyric-vocal.js';
 import * as settings from '../settings.js';
 import { runStationId, runHourlyCheck, runLink, runBanter, runProgrammeIntro, runProgrammeFeature, runProgrammeOutro, refreshAutoPlaylist, syncSkillCrons } from '../broadcast/scheduler.js';
@@ -59,7 +61,7 @@ import { recentAlbumsQuery, recentAlbumsPage } from '../music/recent-albums.js';
 import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
-import { skipTrack } from '../broadcast/liquidsoap-control.js';
+import { skipTrack, flowPlaybackStatus } from '../broadcast/liquidsoap-control.js';
 import { getFullContext } from '../context.js';
 import { randomUUID } from 'node:crypto';
 import * as silenceTrim from '../music/silence-trim.js';
@@ -821,6 +823,7 @@ const DROP_REFUSALS = {
   airing: 'that track has started, so its change has passed',
   'break-armed': 'a pause-and-talk break is armed in the queue behind that track, so its bed cannot be resized',
   'mixer-busy': 'the mixer is busy; try again',
+  flow: 'that track is part of a queued Sub/Flow, which airs as one sequence with protected joins: place it before the Flow or after it',
 } as const;
 
 // The placement a say, segment or skill asks for with `before`
@@ -1241,6 +1244,7 @@ const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
   'ai-pick': 403,
   'out-of-range': 400,
   'mixer-busy': 503,
+  flow: 409,
 };
 
 const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
@@ -1251,6 +1255,7 @@ const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
   'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
   'out-of-range': 'there is no place there to move it to',
   'mixer-busy': 'the mixer was busy with the queue just then, so nothing moved: try again in a moment',
+  flow: 'a Sub/Flow moves only as one sequence: its tracks stay together, nothing goes between them, and once it is with the mixer the order around it holds',
 };
 
 /** The order as it is now: the revision and the upcoming rows of GET /state. */
@@ -1460,6 +1465,32 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
     return res.status(400).json({ error: 'id and title are required' });
   }
   try {
+    // Library and Observatory share this single-track operator
+    // endpoint. Resolve before push; album blocks and listener requests have
+    // their own ordering policies and must not expand implicitly here.
+    const flow = subFlows.list().find(flow => flow.enabled && flow.tracks.some(member => member.id === track.id));
+    if (flow) {
+      let prepared: Awaited<ReturnType<typeof subFlows.preparePlayback>> | null = null;
+      try {
+        if (queue.current?.flow || queue.upcoming.some(item => item.flow)) throw new Error('A Flow is already queued or playing.');
+        await flowPlaybackStatus();
+        prepared = await subFlows.preparePlayback(flow.id, flow.revision);
+        const queueDepth = await queue.queueFlow(prepared);
+        const first = prepared.members[0]!;
+        return res.json({
+          ok: true,
+          track: { id: first.id, title: first.title, artist: first.artist },
+          flow: { id: flow.id, name: flow.name, size: prepared.members.length },
+          reason: `“${track.title}” is part of Flow “${flow.name}”; queued all ${prepared.members.length} tracks starting with “${first.title}”.`,
+          queuePosition: queueDepth - prepared.members.length + 1,
+          queueDepth,
+        });
+      } catch (error) {
+        if (prepared) await discardFlow(prepared);
+        // Refuse the whole unit; never silently fall back to the clicked member.
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { status: 409 });
+      }
+    }
     // Explicit operator action — bypass the request/AI dedup guard (#619) so a
     // deliberate manual queue always fires, even for an already-queued track.
     //
@@ -1484,7 +1515,7 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
     });
   } catch (err) {
     queue.log('error', `/dj/queue-track failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    res.status(err.status === 409 ? 409 : 500).json({ error: err.message });
   }
 });
 

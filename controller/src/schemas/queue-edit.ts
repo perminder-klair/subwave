@@ -47,12 +47,16 @@ export type QueueClearBody = z.infer<typeof queueClearBodySchema>;
  *     rows and listener requests move around them.
  *   * `out-of-range`: up from the top, down from the bottom, or an index past
  *     the end.
+ *   * `flow`: the edit would move a Sub/Flow member, split a queued Flow, or
+ *     change the order at or after a Flow already handed to the mixer. A Flow
+ *     plays as one prepared file, so its rows move only together, and only
+ *     by moving the rows around it before it is sent.
  *   * `mixer-busy`: the station was handing a track to the mixer for longer
  *     than an edit waits, or the mixer would not give back a row behind the
  *     one it takes next just then. Nothing moved; try again in a moment.
  */
 export const QUEUE_EDIT_REFUSALS = [
-  'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy',
+  'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy', 'flow',
 ] as const;
 export type QueueEditRefusal = (typeof QUEUE_EDIT_REFUSALS)[number];
 

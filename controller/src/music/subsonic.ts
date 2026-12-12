@@ -320,6 +320,11 @@ export async function search(query, { songCount = 20, songOffset = 0, includeBlo
   return (await searchPage(query, { songCount, songOffset, includeBlocked, signal })).songs;
 }
 
+export async function searchAlbums(query: string) {
+  const r = await call('search3', { query, artistCount: 0, songCount: 0, albumCount: 50 }, RETRY_FAST_TRANSPORT);
+  return r.searchResult3?.album || [];
+}
+
 // search() plus `rawCount`: how many songs the server returned for the page
 // BEFORE the archive and blocklist filters. A caller asking "was that a full
 // page?" must ask this — a 25-row page with one blocked track is still a full
@@ -709,6 +714,16 @@ export async function getAlbum(id, { signal, includeBlocked = false }: { signal?
   const r = await call('getAlbum', { id }, { ...RETRY_FAST_TRANSPORT, signal });
   const songs: any[] = (r.album?.song || []).filter((s) => !isStationArchive(s));
   return includeBlocked ? songs : blocklist.rejectBlocked(songs);
+}
+
+/** Album identity plus playable songs for background, source-backed matching. */
+export async function getAlbumWithSongs(id: string, { requireComplete = false, signal }: { requireComplete?: boolean; signal?: AbortSignal } = {}): Promise<{ album: any; songs: any[] } | null> {
+  const r = await call('getAlbum', { id }, { ...RETRY_FAST_TRANSPORT, signal });
+  if (requireComplete && (!r.album || r.album.id !== id || !Array.isArray(r.album.song))) {
+    throw new Error(`Incomplete Navidrome walk: malformed album ${id}`);
+  }
+  if (!r.album) return null;
+  return { album: r.album, songs: rejectArchive(r.album.song || []) };
 }
 
 // The album exactly as Navidrome answers it, with no archive or blocklist

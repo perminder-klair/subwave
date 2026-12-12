@@ -30,6 +30,7 @@ test('every admin surface that renders a track cover takes its src from useCover
     .map(f => relative(web, f))
     .sort();
   assert.deepEqual(renderers, [
+    'components/admin/SubFlowDraft.tsx',
     'components/admin/library/bits.tsx',
     'components/admin/playlist-builder/TrackRow.tsx',
   ], 'a new cover surface must use useCoverThumb too');

@@ -8,6 +8,7 @@ import type { HostSpeechStamp } from '../session.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
+import type { FlowPlayback } from '../../music/sub-flow-playback.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -156,6 +157,7 @@ export interface QueueItem {
   // `index`/`size` are stamped from the PLAN, so they describe the block as it
   // was queued and do not shrink as it plays out ("3 of 11" stays "3 of 11").
   block?: { id: string; label: string; index: number; size: number };
+  flow?: FlowPlayback & { index: number; deliveryStartedAt?: number; handedAt?: number };
   // One of a steer's opening tracks, keyed by that steer's start. PRIVATE:
   // identity for clearing them with the steer, never projected (snapshot()'s
   // field list does not name it), so to a listener it is an ordinary pick.

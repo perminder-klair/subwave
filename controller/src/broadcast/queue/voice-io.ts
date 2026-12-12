@@ -8,6 +8,8 @@ import { isUtf8 } from 'node:buffer';
 import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
 import * as settings from '../../settings.js';
+import { sendCommand } from '../liquidsoap-control.js';
+import { flowPlaybackExpected } from '../../music/sub-flow-playback.js';
 import { sleep, type Interposed, type JingleSeamMarker } from './pure.js';
 import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS, VOICE_MARKER_POLL_MS } from './voice-marker.js';
 import { mpegLayer3Frame, mp3FrameOffset } from '../../audio/mp3-frames.js';
@@ -158,6 +160,41 @@ interface AirVoiceOptions {
   jingleOverlayTrackAt?: number;
 }
 
+// The longest one clip waits on the shared voice chain for a Sub/Flow window.
+// The wait holds the chain, so without a ceiling a Flow the mixer keeps
+// pending (its start time unknown, or a mixer that never starts it) would hold
+// every later voice, the operator's own included. Past the ceiling the clip is
+// handed over anyway: radio.liq's own gate (flow_channel_fits) still keeps it
+// out of a protected join, and it airs ducked at the first moment the mixer
+// allows. Longer than the widest pair of windows (30 s before + 30 s after)
+// plus a clip, so an ordinary Flow never reaches it.
+export const FLOW_SPEECH_HOLD_MAX_MS = 90_000;
+
+/** Waits until the mixer says a clip of `holdMs` fits outside every protected
+ *  Flow join. `clear`: it fits, or the mixer predates Flows. `no-flow`: no
+ *  Flow is queued or playing. `stale`: the caller's line went stale while
+ *  waiting. `ceiling`: the wait passed `maxMs` and stopped holding. */
+export async function waitForFlowWindow(
+  holdMs: number,
+  beforeWrite: () => boolean = () => true,
+  { maxMs = FLOW_SPEECH_HOLD_MAX_MS, pollMs = 250, ask = (cmd: string) => sendCommand(cmd), now = Date.now }:
+    { maxMs?: number; pollMs?: number; ask?: (cmd: string) => Promise<string>; now?: () => number } = {},
+): Promise<'clear' | 'no-flow' | 'stale' | 'ceiling'> {
+  const started = now();
+  while (flowPlaybackExpected()) {
+    if (!beforeWrite()) return 'stale';
+    if (now() - started >= maxMs) {
+      console.warn(`[voice] Sub/Flow speech hold passed ${Math.round(maxMs / 1000)} s; handing the clip to the mixer, whose own gate still protects the joins`);
+      return 'ceiling';
+    }
+    const answer = await ask(`subflow.can_air ${holdMs / 1000}`).catch(() => 'false');
+    // Older mixers have no Flow support and cannot accept a Queue Flow.
+    if (answer.trim() === 'true' || /unknown command|no such command|not found/i.test(answer)) return 'clear';
+    await sleep(pollMs);
+  }
+  return 'no-flow';
+}
+
 export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
   options: AirVoiceOptions & { skipIfBusy: true }): Promise<VoiceHandoff | null>;
 export function airVoice(path: string, wavPath: string, text: string, gainDb?: number,
@@ -196,6 +233,9 @@ export async function airVoice(
       // A jingle stinger may be on air (or inside the cross buffer) right now —
       // it plays outside this serialiser, so wait it out before handing over.
       await waitForJingleClear();
+      // The mixer owns the audio clock. Recheck freshness only after this
+      // wait, so a held clock/ident can still be declined by beforeWrite.
+      await waitForFlowWindow(holdMs, beforeWrite);
       return writeHandoff(path, uri, { beforeWrite });
     });
   // Registered when the handoff resolves, so the timeout measures the wait for
