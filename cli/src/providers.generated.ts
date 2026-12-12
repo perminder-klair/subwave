@@ -104,7 +104,7 @@ export const LLM_PROVIDER_CATALOG = [
     "cliLabel": "Requesty — multi-vendor",
     "openaiCompatible": {
       "baseUrl": "https://router.requesty.ai/v1",
-      "reasoning": "minimalWhenOff"
+      "reasoning": "noneWhenOff"
     },
     "embedding": {
       "defaultModel": "openai/text-embedding-3-small",
