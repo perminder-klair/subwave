@@ -35,7 +35,7 @@ const origLog = q.log.bind(q);
 q.log = (tag: string, msg: string) => { logs.push(msg); origLog(tag, msg); };
 
 const clip = () => ({ text: 'A long news read', wavPath: voice, persona: null, meta: {} }) as any;
-const shortClip = () => ({ text: 'A short news read', wavPath: shortVoice, persona: null, meta: {} }) as any;
+const shortClip = () => ({ ...clip(), text: 'A short news read', wavPath: shortVoice });
 const sentTrack = (id: string) => ({ track: { id, title: `Track ${id}`, artist: 'Artist', duration: 200 }, sent: true });
 const np = (id: string) => ({ subsonic_id: id, title: `Track ${id}`, artist: 'Artist' }) as any;
 const intro = () => existsSync(config.liquidsoap.introFile) ? readFileSync(config.liquidsoap.introFile, 'utf8') : '';

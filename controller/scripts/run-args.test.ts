@@ -3,13 +3,20 @@
 import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
 import test from 'node:test';
-import { parseRunArgs } from './test-utils/run-args.js';
+import { DEFAULT_JOBS, defaultJobs, parseRunArgs } from './test-utils/run-args.js';
 
 const noEnv = {};
 
-test('no flag and no TEST_CONCURRENCY runs one file at a time', () => {
-  assert.deepEqual(parseRunArgs([], noEnv), { jobs: 1, filter: undefined });
-  assert.deepEqual(parseRunArgs(['picker'], noEnv), { jobs: 1, filter: 'picker' });
+test('no flag and no TEST_CONCURRENCY runs four files at a time, never more than the CPUs', () => {
+  assert.equal(DEFAULT_JOBS, 4);
+  assert.equal(defaultJobs(), Math.min(4, availableParallelism()));
+  assert.deepEqual(parseRunArgs([], noEnv), { jobs: defaultJobs(), filter: undefined });
+  assert.deepEqual(parseRunArgs(['picker'], noEnv), { jobs: defaultJobs(), filter: 'picker' });
+});
+
+test('--jobs 1 is the serial run', () => {
+  assert.equal(parseRunArgs(['--jobs', '1'], noEnv).jobs, 1);
+  assert.equal(parseRunArgs([], { TEST_CONCURRENCY: '1' }).jobs, 1);
 });
 
 test('every spelling of the flag sets the job count, on either side of the filter', () => {
@@ -24,10 +31,10 @@ test('only the first leftover argument is the filter', () => {
   assert.equal(parseRunArgs(['picker', 'queue'], noEnv).filter, 'picker');
 });
 
-test('TEST_CONCURRENCY applies without a flag, and an empty one means 1', () => {
+test('TEST_CONCURRENCY applies without a flag, and an empty one means the default', () => {
   assert.equal(parseRunArgs([], { TEST_CONCURRENCY: '5' }).jobs, 5);
   assert.equal(parseRunArgs([], { TEST_CONCURRENCY: 'auto' }).jobs, availableParallelism());
-  assert.equal(parseRunArgs([], { TEST_CONCURRENCY: '' }).jobs, 1);
+  assert.equal(parseRunArgs([], { TEST_CONCURRENCY: '' }).jobs, defaultJobs());
 });
 
 test('the flag beats TEST_CONCURRENCY, which is then not read at all', () => {
