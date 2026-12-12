@@ -139,7 +139,7 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
       return false;
     default:
       if (gatewayRule === 'openaiModels') return openaiReasoningModelId(model);
-      if (gatewayRule === 'minimalWhenOff') return true;
+      if (gatewayRule === 'noneWhenOff') return true;
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }

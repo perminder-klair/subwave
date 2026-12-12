@@ -617,10 +617,12 @@ async function main() {
     }
     assert.equal(reasoningFor({ provider: 'openai', model: 'gpt-5.6-luna', reasoning: true }), 'medium');
   });
-  await test('requesty: minimal when suppressing — same wire bytes as the old providerOptions.requesty block', () => {
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: true }), undefined);
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: false }), 'minimal');
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: true }, { forceNoThink: true }), 'minimal');
+  await test('requesty: none when suppressing, never minimal, which its router refuses for every id', () => {
+    for (const model of ['openai/gpt-4o-mini', 'anthropic/claude-haiku-5-5', 'google/gemini-2.5-flash']) {
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: true }), undefined);
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: false }), 'none');
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: true }, { forceNoThink: true }), 'none');
+    }
   });
   await test('gateway: none forwarded to the downstream vendor when suppressing (replaces the dual-block hack)', () => {
     assert.equal(reasoningFor({ provider: 'gateway', model: 'anthropic/claude-haiku-4.5', reasoning: true }), undefined);
