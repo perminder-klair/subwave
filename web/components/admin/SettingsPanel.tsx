@@ -627,7 +627,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               />
             )}
             {activeSection === 'music' && (
-              <MusicSourceSection />
+              <MusicSourceSection adminFetch={adminFetch} enabled={hydrated && !needsAuth} />
             )}
             {activeSection === 'theme' && (
               <ThemeSection
