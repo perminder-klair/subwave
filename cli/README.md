@@ -38,7 +38,7 @@ update`, in that order ([why](../docs/updating.md#update)).
 | `init` | scaffold a fresh install: compose files, `.env`, recorded home (re-running keeps existing `.env` settings) |
 | `setup` | configuration wizard — Navidrome, LLM, timezone, jingles |
 | `start [dev\|prod\|prod-byo]` | `docker compose up -d`; dev also starts the web dev server |
-| `stop` | `docker compose down`; dev also kills the web dev server |
+| `stop` | `docker compose down`; dev also kills the web dev server. Asks first; `--yes` skips the question, for scripts |
 | `restart [svc]` | rebuild or restart one service, per the policy below |
 | `logs [svc\|all]` | tail compose logs |
 | `status` | glance-able stack + now-playing snapshot; `--json` prints one object for scripts and desktop widgets, and answers even with nothing installed (`installed` is true only when the home has a `.env`) |
