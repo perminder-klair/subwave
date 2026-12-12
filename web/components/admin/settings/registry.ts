@@ -66,7 +66,7 @@ export const SECTIONS = [
   },
   {
     id: 'music', group: 'the station', label: 'Music source',
-    hint: 'navidrome · subsonic', icon: Music2,
+    hint: 'navidrome · jellyfin · plex', icon: Music2,
     formKeys: [],
   },
   {
@@ -96,7 +96,7 @@ export const SECTIONS = [
   {
     id: 'behaviour', group: 'the dj', label: 'DJ behaviour',
     hint: 'speech · segments · handovers', icon: MessageCircle,
-    formKeys: ['djTalkOnlyBetweenTracks', 'pauseTalkMinSeconds', 'djBehaviour', 'llm.segmentRuntime'],
+    formKeys: ['djTalkOnlyBetweenTracks', 'pauseTalkMinSeconds', 'djBehaviour', 'llm.segmentRuntime', 'autoReturn', 'mic'],
   },
   {
     // The hosted DJ Brain is a source on this page and a note on TTS voice,
@@ -180,6 +180,7 @@ export const RESTART_PATHS: readonly string[] = [
   'ducking.voice',
   'ducking.intro',
   'archive.enabled',
+  'mic.enabled',
   'archive.bitrate',
   'stream.opusEnabled',
   'stream.opusBitrate',
@@ -205,7 +206,7 @@ export const ADVANCED_CARDS: Partial<Record<SectionId, readonly string[]>> = {
   behaviour: ['pause-and-talk', 'prompt-memory', 'banter', 'extended-sleeve-notes'],
   llm: ['fallback', 'reasoning', 'idle-behaviour', 'daily-token-budget'],
   tts: ['voice-levelling', 'fallback-voice'],
-  library: ['seed-phase', 'propagation', 'enrichment'],
+  library: ['beat-grids', 'seed-phase', 'propagation', 'enrichment'],
   listeners: ['ai-dj-influence'],
   broadcast: [
     'crossfade', 'duck-depth', 'dj-transition-effects', 'max-track-length', 'dead-air-trim',
@@ -251,9 +252,11 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Publish persona souls', section: 'station', card: 'Public API', keywords: 'system prompt schedule personas public json' },
 
   // ── music source ───────────────────────────────────────────────────────────
-  { label: 'Server URL', section: 'music', card: 'Navidrome server', keywords: 'navidrome subsonic host url' },
-  { label: 'Username', section: 'music', card: 'Navidrome server', keywords: 'navidrome subsonic login user' },
-  { label: 'Password', section: 'music', card: 'Navidrome server', keywords: 'navidrome subsonic secret salt token' },
+  // These open Settings → Music source, which forwards to the Music source page.
+  { label: 'Navidrome connection', section: 'music', card: 'Music source page', keywords: 'navidrome subsonic host url server username password login' },
+  { label: 'Music source', section: 'music', card: 'Music source page', keywords: 'navidrome jellyfin plex router plugin library backend switch' },
+  { label: 'Combine libraries', section: 'music', card: 'Music source page', keywords: 'merge combine two libraries jellyfin plex' },
+  { label: 'Source plugins', section: 'music', card: 'Music source page', keywords: 'plugin rescan emby third-party source install' },
 
   // ── skin & themes ──────────────────────────────────────────────────────────
   { label: 'Station skin', section: 'theme', card: 'Player skin', keywords: 'classic unit platter drift subamp tty listen face' },
@@ -298,6 +301,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'API key', section: 'tts', card: 'Voice engine', keywords: 'openai elevenlabs fish audio cloud token' },
   { label: 'Model', section: 'tts', card: 'Voice engine', keywords: 'cloud speech model gpt-4o-mini-tts' },
   { label: 'Latency mode', section: 'tts', card: 'Voice engine', keywords: 'fish audio low normal balanced' },
+  { label: 'Send each DJ’s language', section: 'tts', card: 'Voice engine', keywords: 'openai-compatible chatterbox multilingual accent iso language code persona' },
   { label: 'Server URL', section: 'tts', card: 'Voice engine', keywords: 'remote http endpoint' },
   { label: 'Voice levelling', section: 'tts', card: 'Voice levelling', keywords: 'lufs loudness normalise quiet loud takes' },
   { label: 'Fallback engine', section: 'tts', card: 'Fallback voice', keywords: 'rescue voice slot backup' },
@@ -307,6 +311,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Artist spacing', section: 'selection', card: 'Repeat & variety', keywords: 'variety repeat artist slots' },
   { label: 'Album cooldown', section: 'selection', card: 'Repeat & variety', keywords: 'record repeat hours' },
   { label: 'Minimum track length', section: 'selection', card: 'Minimum track length', keywords: 'short tracks seconds skits interludes' },
+  { label: 'Live mic', section: 'behaviour', card: 'Live mic', keywords: 'microphone talk live dj presenter voice break console paired restart' },
+  { label: 'Longest mic break', section: 'behaviour', card: 'Live mic', keywords: 'microphone limit seconds hold music' },
+  { label: 'Back to Auto', section: 'behaviour', card: 'Back to Auto', keywords: 'auto return manual assist mode empty queue minutes timeout station mode' },
   { label: 'Pause-and-talk', section: 'behaviour', card: 'Pause-and-talk', keywords: 'pause music silence segment minimum length' },
   { label: 'Talk placement', section: 'behaviour', card: 'Talk placement', keywords: 'between tracks boundary interrupt over song duck mid-song' },
   { label: 'Recent lines', section: 'behaviour', card: 'Prompt memory', keywords: 'recap repeat anti-repeat context history limit' },
@@ -319,6 +326,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
 
   // ── library tagger ─────────────────────────────────────────────────────────
   { label: 'Tagger', section: 'library', card: 'Tagger', keywords: 'enabled tagging runs moods genres' },
+  { label: 'Beat grids', section: 'library', card: 'Beat grids', keywords: 'legacy whole track beat this downbeats transition backfill remeasure cpu cuda' },
   { label: 'LLM batch size', section: 'library', card: 'Tagger', keywords: 'batch tracks per call seed' },
   { label: 'Provider', section: 'library', card: 'Embedding server', keywords: `embedding ${EMBEDDING_PROVIDER_IDS.join(' ')} inherit` },
   { label: 'Model', section: 'library', card: 'Embedding server', keywords: 'nomic-embed-text embedding model reindex' },
@@ -332,6 +340,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Active-learning rounds', section: 'library', card: 'Propagation', keywords: 'rounds least confident passes' },
   { label: 'Last.fm tags', section: 'library', card: 'Enrichment', keywords: 'crowd tags embed text' },
   { label: 'Last.fm track tags', section: 'library', card: 'Enrichment', keywords: 'lastfm per song crowd tags backfill' },
+  { label: 'Tags from Discogs (genres and styles, per album)', section: 'library', card: 'Enrichment', keywords: 'discogs styles genres album crowd tags lastfm replacement' },
   { label: 'Lyrics', section: 'library', card: 'Enrichment', keywords: 'lyrics embed text' },
 
   // ── web search ─────────────────────────────────────────────────────────────

@@ -63,6 +63,9 @@ export interface CloudTtsCfg {
   // text on both sides; the controller coerces each value to its JSON type at
   // send time (settings/compat-params.ts).
   compatParams: { key: string; value: string }[];
+  // openai-compatible only: send each DJ's language as an ISO `language` field.
+  // Absent reads as off, matching the controller's load().
+  compatSendLanguage: boolean;
 }
 
 export interface TtsFallbackForm {
@@ -209,6 +212,8 @@ export interface EmbeddingEnrichmentForm {
   /** null is auto: on when a Last.fm key is set (lastfm.lastfmEnrichEnabled). */
   lastfmTags: boolean | null;
   lastfmTrackTags: boolean;
+  /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
+  discogsTags: boolean;
   lyrics: boolean;
 }
 
@@ -346,6 +351,11 @@ export interface PrivacyForm {
   publishPersonaSouls: boolean;
 }
 
+export interface AlexaForm {
+  enabled: boolean;
+  skillId: string;
+}
+
 /** Every field applies live and the controller clamps on save, so the UI doesn't
  *  need to. Numbers are held as strings and parsed on save (the weather lat/lng
  *  idiom). */
@@ -423,6 +433,12 @@ export interface FormState {
   djTalkOnlyBetweenTracks: boolean;
   /** Station-wide minimum length before a show may use pause-and-talk. */
   pauseTalkMinSeconds: string;
+  /** Minutes a Manual station may sit with no DJ track queued before it goes
+   *  back to Auto (S19). Never off: 1 to 120. */
+  autoReturn: { minutes: string };
+  /** The live mic (S20): a paired console's DJ on air between tracks. Off by
+   *  default; turning it on restarts the mixer. The limit is never off. */
+  mic: { enabled: boolean; maxSeconds: string };
   djBehaviour: DjBehaviourForm;
   weather: WeatherCfg;
   tts: TtsForm;
@@ -432,6 +448,7 @@ export interface FormState {
   embedding: EmbeddingForm;
   scrobble: ScrobbleForm;
   privacy: PrivacyForm;
+  alexa: AlexaForm;
   likes: LikesForm;
   lyrics: LyricsForm;
   requests: RequestsForm;
@@ -520,6 +537,10 @@ export interface SettingsData {
     /** Absent on a settings.json predating the key — the controller's own
      *  coercion reads it as the 5-minute default. */
     handover?: { offsetMinutes?: number };
+    /** Absent from a controller older than S19: the form reads it as 10. */
+    autoReturn?: { minutes?: number };
+    /** Absent from a controller older than S20: the form reads it as off. */
+    mic?: { enabled?: boolean; maxSeconds?: number };
     theme?: { active?: string };
     weather?: {
       lat?: number;
@@ -580,6 +601,10 @@ export interface SettingsData {
       listenerAuth?: boolean;
       password?: string;
       publishPersonaSouls?: boolean;
+    };
+    alexa?: {
+      enabled?: boolean;
+      skillId?: string;
     };
     requests?: {
       enabled?: boolean;
@@ -673,6 +698,8 @@ export interface SettingsData {
     passSet?: boolean;
     env?: { url?: boolean; user?: boolean; pass?: boolean };
   };
+  // Which backend the station plays from (#692); chosen in Admin → Music source.
+  musicMode?: 'navidrome' | 'router';
   streamOnAir?: boolean;
   // What timezone '' (Auto) resolves to — the controller's own zone.
   serverTimezone?: string;

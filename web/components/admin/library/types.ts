@@ -77,6 +77,19 @@ export interface BrowseResponse {
 
 export interface UntaggedResponse { rows: Track[]; nextCursor: string | null }
 
+// GET /dj/recent?albums=N&offset=M (controller music/recent-albums.ts): whole
+// albums, newest first. Each header owns `trackCount` rows from `firstTrackId`.
+export interface RecentAlbumHead {
+  id: string;
+  name: string | null;
+  artist: string | null;
+  year: number | null;
+  addedAt: string | null;
+  trackCount: number;
+  firstTrackId: string;
+}
+export interface RecentPage { rows: Track[]; albums: RecentAlbumHead[]; nextOffset: number | null }
+
 // Never-play blocklist (GET /library/blocklist). name/artist/album are display
 // snapshots taken at block time, so rendering needs no Navidrome re-lookup.
 export type BlockType = 'track' | 'album' | 'artist';
@@ -163,7 +176,7 @@ export interface PlayEntry {
   artist: string | null;
   album: string | null;
   playedAt: string;
-  source: string | null;       // 'ai' | 'request' | 'auto'
+  source: string | null;       // 'ai' | 'request' | 'operator' | 'auto'
   requestedBy: string | null;
   showId: string | null;
   showName: string | null;
@@ -191,7 +204,12 @@ export interface SettingsResponse {
     // Cost-preview attribution (#1162): seed calls bill to the chat LLM, embedding
     // calls to the embedding provider (blank = follows the LLM provider).
     llm?: { provider?: string; model?: string };
-    embedding?: { provider?: string; model?: string };
+    embedding?: {
+      provider?: string;
+      model?: string;
+      // Tags from Discogs: the Run tab offers a whole-library lookup while on.
+      enrichment?: { discogsTags?: boolean };
+    };
   };
   // Absent on an old controller → treated as 'normal'.
   budget?: { mode: BudgetMode };
@@ -199,7 +217,7 @@ export interface SettingsResponse {
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'search' | 'era' | 'history' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'era' | 'history' | 'blocked';
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';
@@ -215,7 +233,7 @@ export type SearchMode = 'library' | 'sound';
 export const PAGE_SIZE = 50;
 export const SEARCH_PAGE = 30;
 
-export const TABS: Tab[] = ['tracks', 'browse', 'search', 'era', 'history', 'blocked'];
+export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'era', 'history', 'blocked'];
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
@@ -252,3 +270,84 @@ export interface SceneAlias {
 
 /** The referenced-by warning a merge carries (#1593), from the schema mirror. */
 export type { SceneReference, SceneReferenceKind } from '@/lib/schemas.generated';
+
+// ── Albums, Artists and Mixes (routes/library/catalogue.ts, mixes.ts) ──────
+
+/** A row of GET /library/albums (music/library-catalogue.ts AlbumRow). */
+export interface AlbumRow {
+  id: string;
+  name: string | null;
+  artist: string | null;
+  artistId: string | null;
+  year: number | null;
+  trackCount: number;
+  /** Null when any track's length is unknown. */
+  durationSec: number | null;
+  /** One of its track ids: `GET /cover/:id` takes it. */
+  coverId: string;
+  /** How many of its tracks the never-play list keeps off air. */
+  blockedCount: number;
+  taggedAt?: string | null;
+}
+
+/** A row of GET /library/artists. */
+export interface ArtistRow {
+  id: string;
+  name: string | null;
+  albumCount: number;
+  trackCount: number;
+  genres: string[];
+  coverId: string | null;
+}
+
+export const ALBUM_SORTS = ['recent', 'name', 'artist', 'year'] as const;
+export type AlbumSort = (typeof ALBUM_SORTS)[number];
+export const ARTIST_SORTS = ['name', 'tracks'] as const;
+export type ArtistSort = (typeof ARTIST_SORTS)[number];
+
+/** A catalogue track: Browse's row plus the ids that open its album and artist. */
+export interface CatalogueTrack extends Track {
+  albumId?: string | null;
+  artistId?: string | null;
+  /** Album pages only: the music server's numbers, null when it gave none. */
+  discNumber?: number | null;
+  trackNumber?: number | null;
+}
+
+/** GET /library/albums/:id, normalised to the Track-list cache shape. */
+export interface AlbumPage {
+  album: AlbumRow;
+  rows: CatalogueTrack[];
+  total: number;
+  genres: string[];
+  moods: string[];
+}
+
+/** GET /library/artists/:id, one page of tracks, in the Track-list shape. */
+export interface ArtistPage {
+  artist: ArtistRow;
+  albums: AlbumRow[];
+  rows: CatalogueTrack[];
+  total: number;
+}
+
+/** A row of GET /library/mixes: a track and how well it mixes after the target
+ *  (music/mix-fit.ts: `fit` is a band, 5 best). */
+export interface MixRow extends CatalogueTrack {
+  fit: 1 | 2 | 3 | 4 | 5;
+  closeEnough: boolean;
+  compat: number;
+  deltaBpm: number;
+  keySteps: number;
+  why: string;
+}
+
+/** GET /library/mixes, in the Track-list shape. */
+export interface MixesPage {
+  target: CatalogueTrack;
+  analysed: boolean;
+  missing: Array<'bpm' | 'key'>;
+  against: { bpm: number; key: string } | null;
+  rows: MixRow[];
+  total: number;
+}

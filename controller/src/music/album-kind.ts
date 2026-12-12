@@ -24,6 +24,17 @@ export function isAlbumKind(v: unknown): v is AlbumKind {
   return typeof v === 'string' && (ALBUM_KINDS as readonly string[]).includes(v);
 }
 
+// A title that names a later edition of a record: a remaster, a deluxe or
+// expanded issue, one with bonus tracks. One rule, read by the kind suggestion
+// below and by music/recording-dedupe.ts, which prefers the plain edition when
+// two copies of a recording otherwise tie.
+const REISSUE = /\b(?:remaster(?:ed)?|deluxe|reissue|expanded|anniversary|legacy edition|special edition|collector'?s edition|bonus tracks?)\b/i;
+
+/** Whether an album title names a reissue (the `reissue` kind's own rule). */
+export function isReissueTitle(album: string | null | undefined): boolean {
+  return REISSUE.test(String(album ?? ''));
+}
+
 // First match wins, in this order: the specific shapes before the broad ones
 // ("Live at the Soundtrack Festival" is live; "DJ-Kicks: The Best Of" a mix).
 const RULES: Array<[AlbumKind, RegExp]> = [
@@ -31,7 +42,7 @@ const RULES: Array<[AlbumKind, RegExp]> = [
   ['soundtrack', /\b(?:soundtrack|o\.?s\.?t\.?|original (?:motion picture|score|cast|television)|music from (?:and inspired by )?(?:the )?(?:motion picture|film|series|game)|(?:film|movie|game) music)\b/i],
   ['tribute', /\b(?:tribute|covers?|salutes?|sings|plays the music of|in the style of|reimagined)\b/i],
   ['sampler', /\b(?:sampler|promo(?:tional)?|cover ?(?:cd|mount)|uncut presents|mojo presents|free cd)\b/i],
-  ['reissue', /\b(?:remaster(?:ed)?|deluxe|reissue|expanded|anniversary|legacy edition|special edition|collector'?s edition|bonus tracks?)\b/i],
+  ['reissue', REISSUE],
   ['box-set', /\b(?:box ?set|the complete (?:recordings|works|albums|collection)|\d+ ?cd)\b/i],
   ['live', /\b(?:live (?:at|in|from|on)|festival|unplugged|in concert)\b/i],
   ['dj-choice', /\b(?:selected by|compiled by|curated by|chosen by|selections? by|'s choice|dj choice|playlist)\b/i],

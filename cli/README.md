@@ -41,11 +41,13 @@ update`, in that order ([why](../docs/updating.md#update)).
 | `stop` | `docker compose down`; dev also kills the web dev server |
 | `restart [svc]` | rebuild or restart one service, per the policy below |
 | `logs [svc\|all]` | tail compose logs |
-| `status` | glance-able stack + now-playing snapshot |
+| `status` | glance-able stack + now-playing snapshot; `--json` prints one object for scripts and desktop widgets, and answers even with nothing installed (`installed` is true only when the home has a `.env`) |
 | `doctor` | full diagnostic sweep — host, compose, controller, Icecast, state, logs |
 | `update` | pull new images and recreate what changed; exits non-zero if any step fails |
 | `sync` | refresh compose files that have fallen behind this binary (`--check` to dry-run) |
+| `source list` / `add <src>` / `remove <name>` | music-source plugins: list them with the router's load errors; install one from a folder, git URL, GitHub folder link or archive URL (shown, confirmed, copied in as root, rescanned, rolled back if the router refuses it); remove one that isn't selected |
 | `listen` / `admin` | open the player or admin console in a browser |
+| `tunnel` / `tunnel start` / `stop` / `status` | put a home-hosted `prod` station on the public internet through a Cloudflare Tunnel: `--quick` for a temporary `trycloudflare.com` address, or `--token` + `--url` for your own domain (saved in `.env` once it connects). It joins a network it shares only with Caddy (`sub-wave-tunnel-net`), so each listener keeps their own address, and it depends on no other container: it survives a Caddy restart and comes back by itself after a reboot. A tunnel from an older CLI keeps working as it was (`start`, `restart` and `update` still reattach one in Caddy's namespace when Caddy is recreated), and `status`/`doctor` say how to move it, and flag one cut off from Caddy or one docker failed to start. `subwave stop` closes a quick tunnel and pauses a named one, and `start` resumes it. `stop --forget` also removes the saved token |
 | `self-update` | replace this binary with the latest release |
 | `uninstall` | tear down and remove the install |
 

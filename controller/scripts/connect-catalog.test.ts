@@ -20,6 +20,7 @@ import type { SubwaveClient } from '../src/mcp/client.js';
 // Every route module that carries a documented endpoint. Import them and merge
 // their router stacks into one "METHOD path" set of real routes.
 import { router as publicRouter } from '../src/routes/public.js';
+import { router as alexaRouter } from '../src/routes/alexa.js';
 import { router as requestRouter } from '../src/routes/request.js';
 import { router as djRouter } from '../src/routes/dj.js';
 import { router as sfxRouter } from '../src/routes/sfx.js';
@@ -27,6 +28,10 @@ import { router as jinglesRouter } from '../src/routes/jingles.js';
 import { router as statsRouter } from '../src/routes/stats.js';
 import { router as listenersRouter } from '../src/routes/listeners.js';
 import { router as lyricsRouter } from '../src/routes/lyrics.js';
+import { router as libraryCatalogueRouter } from '../src/routes/library/catalogue.js';
+import { router as libraryBrowseRouter } from '../src/routes/library/browse.js';
+import { router as libraryMixesRouter } from '../src/routes/library/mixes.js';
+import { router as libraryPeaksRouter } from '../src/routes/library/peaks.js';
 
 // Collect "GET /now-playing"-style keys from a router's stack.
 function routeKeys(router: any): Set<string> {
@@ -42,7 +47,7 @@ function routeKeys(router: any): Set<string> {
 }
 
 const real = new Set<string>();
-for (const r of [publicRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter]) {
+for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryPeaksRouter]) {
   for (const k of routeKeys(r)) real.add(k);
 }
 

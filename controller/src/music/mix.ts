@@ -164,15 +164,39 @@ function timingBpm(bpm: number | null): number | null {
   return folded;
 }
 
+// The tempo tiers bpmCompat scores: the difference as a share of the first
+// tempo, below each line. At or past the last one two tempos are unrelated.
+export const TEMPO_LOCKED_SHARE = 0.03;
+export const TEMPO_NEAR_SHARE = 0.06;
+export const TEMPO_LOOSE_SHARE = 0.12;
+
+// How `b` sits against `a`: as written, at double time or at half time,
+// whichever lands nearest (a tie keeps it as written). `factor` is what `b` is
+// multiplied by, `playsAs` the tempo that gives, `share` its distance from `a`
+// as a share of `a`. null when either tempo is unknown. The one measurement
+// bpmCompat scores and the Library's Mixes ranking words (music/mix-fit.ts).
+export interface TempoMatch { factor: 1 | 2 | 0.5; playsAs: number; share: number }
+export function tempoMatch(a: number | null, b: number | null): TempoMatch | null {
+  if (!a || !b || a <= 0 || b <= 0) return null;
+  let best: TempoMatch = { factor: 1, playsAs: b, share: Math.abs(a - b) / a };
+  for (const factor of [2, 0.5] as const) {
+    const share = Math.abs(a - b * factor) / a;
+    if (share < best.share) best = { factor, playsAs: b * factor, share };
+  }
+  return best;
+}
+
 // 0..1 — how close two tempos are, folding half/double time (70 ≈ 140).
 export function bpmCompat(a: number | null, b: number | null): number {
-  if (!a || !b || a <= 0 || b <= 0) return 0;
-  const candidates = [b, b * 2, b / 2];
-  let best = 1;
-  for (const c of candidates) best = Math.min(best, Math.abs(a - c) / a);
-  if (best < 0.03) return 1;
-  if (best < 0.06) return 0.6;
-  if (best < 0.12) return 0.3;
+  return tempoCompat(tempoMatch(a, b));
+}
+
+// bpmCompat's score for a measured match, for a caller that has one already.
+export function tempoCompat(match: TempoMatch | null): number {
+  if (!match) return 0;
+  if (match.share < TEMPO_LOCKED_SHARE) return 1;
+  if (match.share < TEMPO_NEAR_SHARE) return 0.6;
+  if (match.share < TEMPO_LOOSE_SHARE) return 0.3;
   return 0;
 }
 
@@ -186,19 +210,27 @@ export function parseCamelot(code: string | null): { n: number; letter: string }
   return { n, letter: m[2] };
 }
 
+// Steps between two Camelot keys: the shorter way round the wheel, and one more
+// to cross between major and minor. 0 is the same key; 1 is a neighbour on the
+// wheel or the relative major/minor. null when either is not a Camelot code.
+export function camelotSteps(a: string | null, b: string | null): number | null {
+  const ka = parseCamelot(a);
+  const kb = parseCamelot(b);
+  if (!ka || !kb) return null;
+  const d = Math.abs(ka.n - kb.n);
+  return Math.min(d, 12 - d) + (ka.letter === kb.letter ? 0 : 1);
+}
+
 // 0..1 — harmonic compatibility on the Camelot wheel: same key, ±1 around the
 // wheel, or relative major/minor (same number, other letter).
 export function keyCompat(a: string | null, b: string | null): number {
-  const ka = parseCamelot(a);
-  const kb = parseCamelot(b);
-  if (!ka || !kb) return 0;
-  if (ka.n === kb.n && ka.letter === kb.letter) return 1;
-  if (ka.n === kb.n) return 0.8; // relative major/minor
-  if (ka.letter === kb.letter) {
-    const d = Math.abs(ka.n - kb.n);
-    const wheel = Math.min(d, 12 - d);
-    if (wheel === 1) return 0.8; // adjacent on the wheel
-  }
+  return stepsCompat(camelotSteps(a, b));
+}
+
+// keyCompat's score for a counted distance, for a caller that has one already.
+export function stepsCompat(steps: number | null): number {
+  if (steps === 0) return 1;
+  if (steps === 1) return 0.8; // adjacent on the wheel, or relative major/minor
   return 0;
 }
 
@@ -206,7 +238,18 @@ export function keyCompat(a: string | null, b: string | null): number {
 // the pair the seam meets: outgoing ENDING vs incoming OPENING, falling back to
 // the whole-window dominant keys.
 export function mixCompat(cur: Analysis, next: Analysis): number {
-  return 0.6 * bpmCompat(cur.bpm, next.bpm) + 0.4 * keyCompat(cur.keyEnd ?? cur.key, next.keyStart ?? next.key);
+  const keys = seamKeys(cur, next);
+  return weighCompat(bpmCompat(cur.bpm, next.bpm), keyCompat(keys.from, keys.to));
+}
+
+// mixCompat's weighting of its two parts: the one place the weights are written.
+export function weighCompat(tempo: number, key: number): number {
+  return 0.6 * tempo + 0.4 * key;
+}
+
+// The two keys mixCompat compares, for a caller that words the pair it scored.
+export function seamKeys(cur: Analysis, next: Analysis): { from: string | null; to: string | null } {
+  return { from: cur.keyEnd ?? cur.key, to: next.keyStart ?? next.key };
 }
 
 // Compatibility → cross-buffer SECONDS for the transition INTO `next`. null
@@ -265,6 +308,111 @@ export function crossSecondsFor(
   const minSec = Math.min(CROSS_MIN_SECONDS, maxSec);
   secs = Math.max(minSec, Math.min(maxSec, secs));
   return Math.round(secs * 10) / 10;
+}
+
+interface GridTimes {
+  durationMs: number;
+  beatsMs: readonly number[];
+  downbeatsMs: readonly number[];
+}
+
+interface GridWindow {
+  crossSec: number;
+  cueInSec?: number;
+  cueOutSec?: number;
+}
+
+function gridWindow(grid: GridTimes, opts: GridWindow) {
+  const endMs = opts.cueOutSec == null ? grid.durationMs : Math.round(opts.cueOutSec * 1000);
+  const startMs = endMs - Math.round(opts.crossSec * 1000);
+  const cueInMs = Math.round((opts.cueInSec ?? 0) * 1000);
+  return endMs <= grid.durationMs && startMs >= cueInMs ? { endMs, startMs, cueInMs } : null;
+}
+
+// Move the fade start later by at most half a second or one beat.
+export function downbeatCrossSeconds(
+  grid: GridTimes,
+  opts: GridWindow & { nextIntroMs: number | null; maxSec: number | null },
+): number | null {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs: targetMs, cueInMs } = window;
+  const downbeat = grid.downbeatsMs.find(ms => ms >= targetMs);
+  if (downbeat == null || downbeat === targetMs || downbeat - targetMs > 500) return null;
+  const crossSec = (endMs - downbeat) / 1000;
+  const maxSec = opts.maxSec ?? CROSS_MAX_SECONDS;
+  if (crossSec < Math.min(CROSS_MIN_SECONDS, maxSec) || crossSec > maxSec
+    || (opts.nextIntroMs != null && endMs - downbeat > opts.nextIntroMs)) return null;
+
+  // A marker on its own gives weak evidence. Require four consistent local
+  // intervals on the portion of the recording that will actually air.
+  const i = grid.beatsMs.indexOf(downbeat);
+  if (i < 2 || i + 2 >= grid.beatsMs.length
+    || grid.beatsMs[i - 2] < cueInMs || grid.beatsMs[i + 2] > endMs) return null;
+  const intervals = grid.beatsMs.slice(i - 1, i + 3).map((ms, j) => ms - grid.beatsMs[i - 2 + j]);
+  const shortest = Math.min(...intervals);
+  if (shortest < 240 || Math.max(...intervals) > Math.min(1500, shortest * 1.35)
+    || downbeat - targetMs > shortest) return null;
+  return crossSec;
+}
+
+export function gridLoopTiming(grid: GridTimes, opts: GridWindow & { maxSec: number | null }) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs } = window;
+  const i = grid.downbeatsMs.findIndex(ms => ms >= startMs);
+  if (i < 0 || i + 1 >= grid.downbeatsMs.length) return null;
+  const first = grid.downbeatsMs[i];
+  const next = grid.downbeatsMs[i + 1];
+  const barMs = next - first;
+  const seconds = (endMs - first) / 1000;
+  const maxSec = opts.maxSec ?? CROSS_MAX_SECONDS;
+  if (barMs < 1200 || barMs > 3400 || first - startMs > barMs || seconds < Math.min(8, maxSec)
+    || seconds > maxSec || endMs - first < 2 * barMs) return null;
+  const beats = grid.beatsMs.filter(ms => ms >= first && ms <= next);
+  const intervals = beats.slice(1).map((ms, j) => ms - beats[j]);
+  const shortest = Math.min(...intervals);
+  if (intervals.length < 3 || shortest < 240 || Math.max(...intervals) > shortest * 1.35) return null;
+  return { seconds, barSec: barMs / 1000 };
+}
+
+function stableGridPulse(beatsMs: readonly number[], startMs: number, endMs: number) {
+  const beats = beatsMs.filter(ms => ms >= startMs && ms <= endMs);
+  if (beats.length < 5) return null;
+  const first = beats[0];
+  const last = beats[beats.length - 1];
+  const periodMs = (last - first) / (beats.length - 1);
+  if (periodMs < 240 || periodMs > 1500 || first - startMs > periodMs || endMs - last > periodMs
+    || beats.some((ms, i) => Math.abs(ms - first - i * periodMs) > 45)) return null;
+  return { first, periodSec: periodMs / 1000 };
+}
+
+export function gridChopTiming(grid: GridTimes, opts: GridWindow) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const { endMs, startMs } = window;
+  const pulse = stableGridPulse(grid.beatsMs, startMs, Math.min(startMs + 10000, endMs));
+  if (!pulse || pulse.periodSec < 0.25 || pulse.periodSec > 0.75) return null;
+  return { seconds: opts.crossSec, periodSec: pulse.periodSec, beatBeforeEndSec: (endMs - pulse.first) / 1000 };
+}
+
+export function gridWashoutTiming(grid: GridTimes, opts: GridWindow) {
+  const window = gridWindow(grid, opts);
+  if (!window) return null;
+  const pulse = stableGridPulse(grid.beatsMs, window.startMs, window.endMs);
+  return pulse ? { seconds: opts.crossSec, delaySec: washoutSubdivision(pulse.periodSec) } : null;
+}
+
+// Keep early exits close to the existing cutoff and inside source coverage.
+export function gridEarlyExitSec(grid: GridTimes, cueOutSec: number, cueInSec: number, minPlaySec: number) {
+  const limitMs = cueOutSec * 1000;
+  if (limitMs >= grid.durationMs) return null;
+  const after = grid.downbeatsMs.findIndex(ms => ms > limitMs);
+  const beat = after < 0 ? grid.downbeatsMs.at(-1) : grid.downbeatsMs[after - 1];
+  if (beat == null || beat === limitMs || limitMs - beat > 500 || beat / 1000 - cueInSec < minPlaySec) return null;
+  const pulse = stableGridPulse(grid.beatsMs, Math.max(cueInSec * 1000, beat - 2000),
+    Math.min(grid.durationMs, beat + 2000));
+  return pulse && limitMs - beat <= pulse.periodSec * 1000 ? beat / 1000 : null;
 }
 
 // Exit canvas sized by a track's OWN measured ending, so unlike the pair-sized
@@ -398,10 +546,14 @@ export function washoutCrossSecondsFor(a: Analysis, maxSec: number | null = null
 export function washoutDelayFor(bpm: number | null): number {
   const folded = timingBpm(bpm);
   if (folded == null) return 0.3;
-  let tap = 0.75 * (60 / folded);
+  return Math.round(washoutSubdivision(60 / folded) * 100) / 100;
+}
+
+function washoutSubdivision(beatSec: number): number {
+  let tap = 0.75 * beatSec;
   while (tap > 0.45) tap = tap / 2;
   while (tap < 0.18) tap = tap * 2;
-  return Math.round(tap * 100) / 100;
+  return tap;
 }
 
 // One bar (4 beats, 4/4) of the octave-safe pulse, halved/doubled into a

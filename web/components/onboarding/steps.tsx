@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useController } from 'react-hook-form';
 import { useZodForm, fieldAria } from '@/lib/form';
@@ -35,6 +35,10 @@ import { LocationPicker } from '../LocationPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
+import { SourceFields } from '../admin/music/SourceFields';
+import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { SourcePicker } from '../admin/music/SourcePicker';
+import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
@@ -96,7 +100,148 @@ const navidromeStepSchema = z.object({
   pass: z.string(),
 });
 
+// Step 1 is "where is your music?" (#692): the same source cards as Admin →
+// Music source. Navidrome is the direct connection (the form below); the rest
+// are served by the SUB/WAVE music router. The demo library needs no setup, so
+// a newcomer without a server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
+  const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
+  const [routerError, setRouterError] = useState<string | null>(null);
+  // Follows the wizard's music mode, which opens on what the station plays
+  // from once that loads, until the operator picks a card.
+  const [chosen, setChosen] = useState<SourceChoice | null>(null);
+  const choice: SourceChoice = chosen ?? (w.data.music.mode === 'router' ? w.data.music.sources[0]?.plugin || DIRECT_NAVIDROME : DIRECT_NAVIDROME);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const r = await w.auth.adminFetch('/settings/music-source', { signal: AbortSignal.timeout(20000) });
+        const j = (await r.json().catch(() => ({}))) as { router?: { plugins: MusicPluginInfo[] } | null; routerError?: string | null };
+        if (!live) return;
+        if (j.router) setPlugins(j.router.plugins);
+        else setRouterError(j.routerError || `controller returned HTTP ${r.status}`);
+      } catch (err: unknown) {
+        if (live) setRouterError(err instanceof Error ? err.message : 'could not reach the controller');
+      }
+    })();
+    return () => { live = false; };
+  }, [w.auth]);
+
+  const loading = !plugins && !routerError;
+  const options = sourceOptions(plugins, routerError).map((o) => (loading && o.id !== DIRECT_NAVIDROME ? { ...o, disabled: 'checking the music router…' } : o));
+  const plugin = plugins?.find((p) => p.name === choice);
+
+  return (
+    <div>
+      <StepHeader
+        title="Where is your music?"
+        blurb="Pick the library the AI DJ plays from. No server ready? Start with the demo library and connect yours later in Admin → Music source."
+      />
+      <div className="mb-6">
+        <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
+      </div>
+      {choice === DIRECT_NAVIDROME ? (
+        <NavidromeForm w={w} />
+      ) : plugin ? (
+        <RouterSourceForm key={plugin.name} w={w} plugin={plugin} />
+      ) : routerError ? (
+        <V3Alert tone="error" title="music router unreachable">
+          {routerError}. Start it with <code>docker compose up -d router</code> and come back, or connect Navidrome instead.
+        </V3Alert>
+      ) : (
+        <p className="text-sm text-muted">Loading sources…</p>
+      )}
+    </div>
+  );
+}
+
+function LicensingNote() {
+  return (
+    <V3Alert title="Music licensing">
+      Owning these files covers your own private listening, not{' '}
+      <em>public</em> broadcast. If anyone but you can hear the stream,
+      you&apos;re publicly performing copyrighted works and need the
+      relevant licences (PRS&nbsp;+&nbsp;PPL in the UK,
+      ASCAP/BMI&nbsp;+&nbsp;SoundExchange in the US) — or broadcast only
+      content you&apos;re cleared to use (your own, Creative Commons,
+      royalty-free, public domain). You are the broadcaster and are
+      responsible for clearing these rights. Not legal advice.
+    </V3Alert>
+  );
+}
+
+function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
+  const saved = w.data.music.sources[0];
+  const [source, setSource] = useState<DraftSource>(() => (saved?.plugin === plugin.name ? saved : blankSource(plugin)));
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
+  const missing = missingFields(source, plugin);
+  const demo = plugin.name === 'mock';
+
+  const onTest = async () => {
+    setTesting(true);
+    setTest({ ok: null });
+    try {
+      const r = await w.auth.adminFetch('/settings/music-source/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ plugin: source.plugin, config: source.config }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const j = (await r.json().catch(() => ({}))) as RouterTestResult;
+      setTest(j.ok
+        ? { ok: true, msg: j.stats ? `${j.stats.songs.toLocaleString()} songs, ${j.stats.albums.toLocaleString()} albums` : 'connected' }
+        : { ok: false, msg: j.error || j.state });
+    } catch (err: unknown) {
+      setTest({ ok: false, msg: err instanceof Error ? err.message : 'test failed' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const onNext = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (missing.length) return;
+    w.patch({ music: { ...w.data.music, mode: 'router', sources: [source], label: demo ? 'Demo library' : plugin.label } });
+    w.next();
+  };
+
+  return (
+    <form onSubmit={onNext} noValidate>
+      <div className="grid gap-4">
+        {demo ? (
+          <p className="text-sm leading-relaxed text-muted">
+            The demo library is generated tones, not music: enough to hear the DJ, the jingles and the mixer working.
+            Connect your real library any time from Admin → Music source.
+          </p>
+        ) : (
+          <SourceFields
+            plugin={plugin}
+            source={source}
+            idPrefix="wizard-src"
+            onChange={(config) => {
+              setSource({ ...source, config });
+              setTest({ ok: null });
+            }}
+          />
+        )}
+        {!demo && (
+          <div>
+            <Button type="button" variant="solid" onClick={onTest} disabled={testing || missing.length > 0}>
+              {testing ? 'Testing…' : 'Test connection'}
+            </Button>
+            <TestPill result={test} />
+          </div>
+        )}
+        {!demo && <LicensingNote />}
+        <NextButton disabled={missing.length > 0} />
+      </div>
+    </form>
+  );
+}
+
+function NavidromeForm({ w }: { w: WizardController }) {
   const [busy, setBusy] = useState(false);
   const form = useZodForm(navidromeStepSchema, { ...w.data.navidrome });
   const values = form.watch();
@@ -122,6 +267,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
     // to overwrite, never the whole object.
     w.patch({
       navidrome: vals,
+      music: { ...w.data.music, mode: 'navidrome', label: '' },
       // Commit clears the pill only when the committed values differ from what
       // was last tested.
       ...(testedRef.current !== JSON.stringify(vals) ? { navidromeTest: { ok: null } } : {}),
@@ -131,10 +277,6 @@ export function NavidromeStep({ w }: { w: WizardController }) {
 
   return (
     <form onSubmit={onNext} noValidate>
-      <StepHeader
-        title="Connect Navidrome"
-        blurb="SUB/WAVE plays from your Subsonic-compatible music library. Point it at your Navidrome and the AI DJ takes over."
-      />
       <div className="grid gap-3">
         <TextField
           control={form.control}
@@ -168,16 +310,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
           </Button>
           <TestPill result={stale ? { ok: null } : w.data.navidromeTest} />
         </div>
-        <V3Alert title="Music licensing">
-          Owning these files covers your own private listening, not{' '}
-          <em>public</em> broadcast. If anyone but you can hear the stream,
-          you&apos;re publicly performing copyrighted works and need the
-          relevant licences (PRS&nbsp;+&nbsp;PPL in the UK,
-          ASCAP/BMI&nbsp;+&nbsp;SoundExchange in the US) — or broadcast only
-          content you&apos;re cleared to use (your own, Creative Commons,
-          royalty-free, public domain). You are the broadcaster and are
-          responsible for clearing these rights. Not legal advice.
-        </V3Alert>
+        <LicensingNote />
         <NextButton disabled={!form.formState.isValid} />
       </div>
     </form>
@@ -714,7 +847,9 @@ export function ReviewStep({
     }
   };
   const rows: Array<[string, string]> = [
-    ['Navidrome', w.data.navidrome.url ? `${w.data.navidrome.user} @ ${w.data.navidrome.url}` : '— skipped —'],
+    w.data.music.mode === 'router'
+      ? ['Music', w.data.music.label || w.data.music.sources[0]?.plugin || '—']
+      : ['Navidrome', w.data.navidrome.url ? `${w.data.navidrome.user} @ ${w.data.navidrome.url}` : '— skipped —'],
     ...(w.hosted
       ? [['DJ & voice', 'Managed by SUB/WAVE Cloud'] as [string, string]]
       : [

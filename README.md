@@ -15,7 +15,7 @@ It's *radio*, not a playlist. No per-listener shuffle, no skip button, no
 <tr>
 <td width="480">
 
-https://github.com/user-attachments/assets/0a2ba78a-eda3-44c1-adce-bfa78ae992cd
+https://github.com/user-attachments/assets/4b4c5462-c7dd-409d-83f0-0e95863190ba
 
 </td>
 </tr>
@@ -71,12 +71,12 @@ self-host: paste one key in the setup wizard or Settings → DJ Brain, from $6/m
 - **One shared Icecast stream.** Every listener hears the same broadcast at the same time.
 - **AI DJ that picks and talks.** Curates tracks, writes intros, and reads station idents, the time, and the weather.
 - **Plain-language requests.** "Play something more upbeat" or "anything by Radiohead" works.
-- **Your own music library.** Pulls from Navidrome over the Subsonic API. No external catalogue.
+- **Your own music library.** Pulls from Navidrome over the Subsonic API, or from Jellyfin, Plex or any installed source plugin through the bundled music router. No external catalogue. See [`docs/music-source-plugins.md`](docs/music-source-plugins.md) to add a backend.
 - **Swappable LLM provider.** Ollama, Anthropic, OpenAI, Google, DeepSeek, OpenRouter, Requesty, Cheaper Inference, Vercel AI Gateway, or any OpenAI-compatible server. Change it from the admin UI with no redeploy. A daily token budget can cap hosted-model spend; past the cap the music keeps playing without the chatter.
 - **Six TTS engines.** Piper and Kokoro (multilingual) in-process for fast local speech, plus an optional `tts-heavy` sidecar (`docker compose --profile tts-heavy up -d`) that adds Chatterbox (zero-shot voice cloning) and PocketTTS (6× real-time, EN/FR/DE/IT/ES/PT). Cloud (OpenAI / ElevenLabs) and a Remote engine (any self-hosted HTTP endpoint, audio over the wire) round it out. Pick a different engine per kind of speech.
 - **Multiple DJ personas.** Up to 24 in the roster, each with its own voice and writing style. A show can seat up to three guest co-hosts who trade scripted banter with the host, and ready-made personas install from the [community catalog](https://www.getsubwave.com/personas).
 - **Multi-format broadcast.** MP3 always served (configurable bitrate) for Sonos, hardware radios, and cars; optional Opus, AAC, and lossless FLAC mounts, each toggleable from the admin UI. The web player picks automatically.
-- **Native apps and PWA.** [Native iOS and Android players](https://github.com/getsubwave/app) (on the App Store and Google Play) — background audio, lock-screen / CarPlay / Android Auto controls, multi-station — a [native desktop player](https://github.com/getsubwave/subwave-desktop) for macOS / Windows / Linux with a menu-bar mini player and live spectrum, plus an installable PWA on phone and desktop.
+- **Native apps and PWA.** [Native iOS and Android players](https://github.com/getsubwave/app) (on the App Store and Google Play) — background audio, lock-screen / CarPlay / Android Auto controls, Siri and Shortcuts, a native iPad layout, multi-station — a [native desktop player](https://github.com/getsubwave/subwave-desktop) for macOS / Windows / Linux with a menu-bar mini player and live spectrum, plus an installable PWA on phone and desktop.
 - **Scheduled shows.** A 24×7 grid; each slot has its own persona, mood, and skills, or anchors to a Navidrome playlist. Ready-made show templates install from the [community catalog](https://www.getsubwave.com/shows).
 - **Programmes.** A show can air as a produced episode: the DJ drafts a per-episode plan — an angle, one feature beat each hour, an intro and an outro — so a three-hour slot hangs together instead of being three hours of unrelated links.
 - **Pluggable skills.** The DJ's between-track segments — weather, news, traffic, and your own — are skills. The built-ins are scaffolded as editable files under `state/skills/<kind>/` on first boot, so you can rewrite a brief or change the news feed (BBC → your own RSS) right from the admin console — no code, no redeploy. Add your own by dropping a `SKILL.md` (plus optional data-fetching code) into `state/skills/`, hitting Rescan, and enabling it — or write one in the admin UI's built-in editor, or install one other operators shared on the [community exchange](https://www.getsubwave.com/skills). See [`docs/custom-skills.md`](docs/custom-skills.md).
@@ -107,7 +107,7 @@ is the second kind:
   personas plus an LLM — owns the pacing, not the listener. (Operators *can*
   skip via the admin API; listeners cannot.)
 - **AI as the DJ, not the catalogue.** The music is your own library, served
-  by Navidrome over the Subsonic API. The LLM picks what's next and talks
+  by Navidrome, Jellyfin, Plex or a source plugin. The LLM picks what's next and talks
   between tracks. It doesn't generate music and it doesn't replace your taste.
 - **Self-hosted and swappable.** Runs on one Linux box behind Cloudflare. The
   LLM provider is swappable at runtime (Ollama, Anthropic, OpenAI, Google,
@@ -117,13 +117,14 @@ is the second kind:
 
 ```bash
 curl -fsSL https://cli.getsubwave.com | sh    # installs, then offers to init + start
-subwave setup                              # connect Navidrome + LLM
+subwave setup                              # connect your music + LLM
 ```
 
 Two Enter prompts during the installer (`Run subwave init now?`, then
 `Bring the stack up now?`) and the stack is on-air. `subwave setup`
 connects Navidrome and your LLM, or do the same in the browser at
-`http://localhost:7700/onboarding`.
+`http://localhost:7700/onboarding`, which also offers Jellyfin, Plex,
+installed source plugins and a no-setup demo library.
 
 No clone, no Node on the host. `subwave status / logs / doctor / update`
 work from anywhere afterwards.
@@ -139,8 +140,9 @@ curl -O https://raw.githubusercontent.com/perminder-klair/subwave/main/.env.exam
 mv .env.example .env
 # Edit .env: set ADMIN_USER, ADMIN_PASS, SITE_URL (three vars, that's it).
 docker compose up -d
-# Then open https://your-host/onboarding. The web wizard collects Navidrome,
-# LLM, TTS, DJ persona, and offers to render jingles.
+# Then open https://your-host/onboarding. The web wizard collects your music
+# source (Navidrome, Jellyfin, Plex or the demo library), LLM, TTS, DJ persona,
+# and offers to render jingles.
 ```
 
 Functionally identical: same images, same state layout, same persistence.
@@ -289,7 +291,7 @@ Manager, Traefik, and Cloudflare Tunnel configurations are in
 [`docs/reverse-proxy.md`](docs/reverse-proxy.md); deployment context remains in
 [`DEPLOY.md`](DEPLOY.md#bring-your-own-reverse-proxy).
 
-**Images on GHCR.** Tagged releases publish to `ghcr.io/perminder-klair/subwave-{caddy,broadcast,controller,web}`, the default-on `subwave-analyzer` (lean, multi-arch acoustic analysis) sidecar, and the opt-in `subwave-tts-heavy` (expressive voices) sidecar. Heavy-analysis variants — `subwave-analyzer-heavy` and `subwave-aio-heavy` (CLAP + Demucs, amd64) — are published for operators who enable "sounds-like"/vocals, plus the NVIDIA CUDA builds of that heavy stack (amd64) — `subwave-analyzer-cuda` for split-stack hosts via the `docker-compose.analyzer-gpu.yml` overlay, and `subwave-aio-cuda` for one-click all-in-one hosts.
+**Images on GHCR.** Tagged releases publish to `ghcr.io/perminder-klair/subwave-{caddy,broadcast,controller,web}`, the default-on `subwave-analyzer` (lean, multi-arch acoustic analysis) sidecar, and the opt-in `subwave-tts-heavy` (expressive voices) sidecar. Heavy-analysis variants — `subwave-analyzer-heavy` and `subwave-aio-heavy` (CLAP + Demucs, amd64) — are published for operators who enable "sounds-like"/vocals, plus the NVIDIA CUDA builds of that heavy stack (amd64) — `subwave-analyzer-cuda` for split-stack hosts via the `docker-compose.analyzer-gpu.yml` overlay, and `subwave-aio-cuda` for one-click all-in-one hosts. `subwave-tts-heavy-cuda` puts the expressive Chatterbox voice on an NVIDIA GPU, through the `docker-compose.tts-heavy-gpu.yml` overlay ([docs/gpu-tts.md](docs/gpu-tts.md)).
 All compose files pull `:latest` by default; pin a version with
 `SUBWAVE_VERSION=v1.2.3` in the root `.env`.
 
@@ -357,7 +359,7 @@ bin/subwave        Operator CLI entry: setup, status, doctor, lifecycle
 - **[`docs/custom-tts.md`](docs/custom-tts.md):** bring your own TTS server — point the DJ at any HTTP endpoint you run (your GPU box, a bridge in front of a vendor API), the same way the LLM side takes a custom base URL.
 - **[`docs/gpu-tts.md`](docs/gpu-tts.md):** running Chatterbox on an NVIDIA GPU — via the OpenAI layer, or by GPU-enabling the bundled sidecar.
 - **[`docs/private-station.md`](docs/private-station.md):** locking the player and the stream behind a password — and how to tune in from apps, VLC and hardware once it's on, including a station behind reverse-proxy HTTP Basic Auth.
-- **[`docs/navidrome-libraries.md`](docs/navidrome-libraries.md):** keeping audiobooks / seasonal collections off air with a dedicated, library-scoped Navidrome user.
+- **[`docs/music-source-plugins.md`](docs/music-source-plugins.md):** playing from Jellyfin, Plex or anything else — and writing a music-source plugin for the router, with a worked example and a conformance kit.
 - **[`docs/navidrome-traffic.md`](docs/navidrome-traffic.md):** DNS counts versus HTTP requests, the two empty-room controls, and how to identify catalogue, analysis and playback traffic.
 - **[`CLAUDE.md`](CLAUDE.md):** the architecture map and one line per
   non-obvious constraint, each pointing at its reasoning in

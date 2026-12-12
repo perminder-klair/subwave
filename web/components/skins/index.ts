@@ -30,7 +30,7 @@ export const SKINS: SkinManifest[] = [
     id: 'drift',
     name: 'Drift',
     description:
-      'Ninety percent weather, ten percent type — the cover art becomes the room.',
+      'Ninety percent weather, ten percent type — the cover art becomes the room; unfocus lets it trip.',
     skinApiVersion: SKIN_API_VERSION,
     load: () => import('./drift/DriftSkin'),
   },

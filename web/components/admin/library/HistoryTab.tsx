@@ -44,6 +44,7 @@ function historyTrack(p: PlayEntry): Track {
 function playSourceLabel(p: PlayEntry): string {
   if (p.source === 'request') return p.requestedBy ? `request · ${p.requestedBy}` : 'request';
   if (p.source === 'ai') return 'DJ pick';
+  if (p.source === 'operator') return 'operator';
   return 'auto';
 }
 

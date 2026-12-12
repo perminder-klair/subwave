@@ -25,14 +25,12 @@ const IS_INSTRUMENTAL_SQL = `CASE is_instrumental(vocal_ranges_json, NULL) WHEN 
 const IS_VOCAL_SQL = `CASE is_instrumental(vocal_ranges_json, NULL) WHEN 0 THEN 0
   ELSE ${TWO_WINDOW_VERDICT_SQL} END = 0`;
 
-// The browse filter's WHERE and ORDER BY, shared by the paged list and by the
-// whole-selection read behind the Library download, so "every track the list
-// shows" is the list's own query and never a second copy of it.
+// Which tracks a browse request names: the WHERE that filter() pages,
+// bpmHistogram() counts and filterAll() hands the Library download, so the
+// three cannot disagree about a filter.
 // `reindexing` (set only for a query search): the stored search keys are still
 // being rebuilt after a bulk change, so the answer may be missing tracks.
-function browseQuery(opts: FilterOpts): {
-  whereSql: string; params: unknown[]; orderSql: string; reindexing?: boolean;
-} {
+function browseWhere(opts: FilterOpts): { whereSql: string; params: unknown[]; reindexing?: boolean } {
   const moods = (opts.moods || []).filter(Boolean);
   const energy = opts.energy || null;
   const genre = opts.genre || null;
@@ -40,7 +38,6 @@ function browseQuery(opts: FilterOpts): {
   const yearFrom = Number.isFinite(opts.yearFrom as number) ? (opts.yearFrom as number) : null;
   const yearTo = Number.isFinite(opts.yearTo as number) ? (opts.yearTo as number) : null;
   const q = (opts.q || '').trim().toLowerCase();
-  const sort = opts.sort || 'artist';
 
   // Tagged tracks only, else rows the metadata/analysis walk inserted show up here.
   const where: string[] = [SQL_HAS_MOODS];
@@ -83,6 +80,17 @@ function browseQuery(opts: FilterOpts): {
     params.push(...opts.query.params);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return { whereSql, params, ...(reindexing !== undefined && { reindexing }) };
+}
+
+// The browse list's WHERE and ORDER BY, shared by the paged list and by the
+// whole-selection read behind the Library download, so "every track the list
+// shows" is the list's own query and never a second copy of it.
+function browseQuery(opts: FilterOpts): {
+  whereSql: string; params: unknown[]; orderSql: string; reindexing?: boolean;
+} {
+  const sort = opts.sort || 'artist';
+  const { whereSql, params, reindexing } = browseWhere(opts);
 
   // Mean pace in SQL so acoustic sorts page correctly; json_each over a NULL
   // column yields no rows, so AVG is NULL and the IS NULL guards below catch it.
@@ -172,6 +180,59 @@ export function downloadRowsByIds(ids: readonly string[]): Map<string, DownloadR
       .all(...chunk) as DownloadSourceRow[];
     for (const r of rows) out.set(r.id, toDownloadRow(r));
   }
+  return out;
+}
+
+// Where the tempos fall among the tracks a browse request names: a count per
+// 3-BPM step from 60 up to 180, with the rest in three named buckets. Every key
+// is always present, so the counts add up to the request's own total and a
+// client draws a fixed rail. `<60` and `180+` are the tails either side (the
+// analyzer reports 30 to 300), and `unknown` is a track with no measured tempo.
+export const BPM_BUCKET_FROM = 60;
+export const BPM_BUCKET_TO = 180;
+export const BPM_BUCKET_STEP = 3;
+const BPM_STEPS = (BPM_BUCKET_TO - BPM_BUCKET_FROM) / BPM_BUCKET_STEP;
+// The bucket as a small integer: the step's index, -1 below the first step,
+// BPM_STEPS for the tail, and -2 for a stored tempo that is not one (`bpm > 0`,
+// as every other reader tells a measured tempo from none).
+const BPM_UNMEASURED = -2;
+const BPM_MATCHED = -3;
+const BPM_BUCKET_SQL = `CASE
+    WHEN NOT bpm > 0 THEN ${BPM_UNMEASURED}
+    WHEN bpm < ${BPM_BUCKET_FROM} THEN -1
+    WHEN bpm >= ${BPM_BUCKET_TO} THEN ${BPM_STEPS}
+    ELSE CAST((bpm - ${BPM_BUCKET_FROM}) / ${BPM_BUCKET_STEP} AS INTEGER) END`;
+
+// Never the wide rows for the tempo (#1937): the tracks are matched once, by the
+// same WHERE and so the same plan as the page's own COUNT, and the tempos are
+// then read from idx_tracks_analysed alone, which holds every measured bpm and
+// nothing else. `+rowid` is what keeps it there: a bare `rowid IN` is answered
+// by looking each match up in the table, a wide row apiece. A track with no bpm
+// is in no index entry, so `unknown` is the matched count less the measured
+// ones, which the last row carries. Exported so a test can pin the plan.
+export function bpmHistogramQuery(opts: FilterOpts = {}): { sql: string; params: unknown[] } {
+  const { whereSql, params } = browseWhere(opts);
+  const sql = `WITH matched(id) AS MATERIALIZED (SELECT rowid FROM tracks ${whereSql})
+    SELECT ${BPM_BUCKET_SQL} AS bucket, COUNT(*) AS n FROM tracks
+     WHERE bpm IS NOT NULL AND +rowid IN (SELECT id FROM matched) GROUP BY bucket
+    UNION ALL SELECT ${BPM_MATCHED}, COUNT(*) FROM matched`;
+  return { sql, params };
+}
+
+export function bpmHistogram(opts: FilterOpts = {}): Record<string, number> {
+  const { sql, params } = bpmHistogramQuery(opts);
+  const counts = requireDb().prepare(sql).all(...params) as Array<{ bucket: number; n: number }>;
+  const byBucket = new Map(counts.map(c => [c.bucket, c.n]));
+  const out: Record<string, number> = {};
+  let measured = 0;
+  const take = (key: string, bucket: number) => {
+    out[key] = byBucket.get(bucket) ?? 0;
+    measured += out[key];
+  };
+  for (let i = 0; i < BPM_STEPS; i++) take(String(BPM_BUCKET_FROM + i * BPM_BUCKET_STEP), i);
+  take('<' + BPM_BUCKET_FROM, -1);
+  take(BPM_BUCKET_TO + '+', BPM_STEPS);
+  out.unknown = Math.max(0, (byBucket.get(BPM_MATCHED) ?? 0) - measured);
   return out;
 }
 

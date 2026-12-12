@@ -49,14 +49,17 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
     const q = req.query || {};
     const limit = parseIntSafe(q.limit, 50);
     const offset = parseIntSafe(q.offset, 0);
+    const wantsTempos = q.byBpm === '1' || q.byBpm === 'true';
     const { search, opts } = browseFilterFromQuery(q);
 
     const result = library.filter({ ...opts, limit, offset });
     // Drop station-archive rows an old tagger may have written into the index (#273).
     const cleanRows = result.rows.filter((row) => !subsonic.isStationArchive(row));
     const removed = result.rows.length - cleanRows.length;
-    // Blocked rows stay listed, annotated so the UI can mark and unblock them.
-    result.rows = blocklist.annotate(cleanRows);
+    // Blocked rows stay listed, annotated so the UI can mark and unblock them,
+    // and every row says how well liked it is (0 and false when not).
+    await likes.load();
+    result.rows = likes.annotate(blocklist.annotate(cleanRows));
     result.total = Math.max(0, result.total - removed);
     const stats = library.stats();
     res.json({
@@ -76,6 +79,14 @@ router.get('/library/browse', requireAdmin, async (req, res) => {
         byMood: stats.byMood,
         byEnergy: stats.byEnergy,
         byGenre: stats.byGenre,
+        // Only when asked for (`byBpm=1`): it is one more pass over the matches
+        // on the controller's one thread, and the console's own pages never draw
+        // it. Unlike its neighbours, which count the whole library, it follows
+        // the request: the tempos of the tracks these filters and this search
+        // find, with the search's own tempo term taken out (search-query
+        // `anyTempo`), so the histogram behind a BPM range shows what the range
+        // narrows.
+        ...(wantsTempos && { byBpm: library.bpmHistogram({ ...opts, query: search?.anyTempo ?? null }) }),
         updatedAt: stats.updatedAt,
       },
     });
@@ -135,6 +146,7 @@ export function likedRows({ sort, q }: { sort: LikedSort; q: string }) {
       musicalKey: rec?.musicalKey ?? null,
       loudnessLufs: rec?.loudnessLufs ?? null,
       instrumental: isInstrumental(rec),
+      explicitStatus: rec?.explicitStatus ?? null,
       likeCount: entry.count,
       likedByOperator: entry.operator,
       lastLikedAt: entry.lastLikedAt,
@@ -216,9 +228,11 @@ router.get('/library/search-sound', requireAdmin, async (req, res) => {
         musicalKey: t.musicalKey ?? null,
         loudnessLufs: t.loudnessLufs ?? null,
         instrumental: isInstrumental(t),
+        explicitStatus: t.explicitStatus ?? null,
         similarity: typeof t._similarity === 'number' ? t._similarity : null,
       }));
-    res.json({ results: blocklist.annotate(results) });
+    await likes.load();
+    res.json({ results: likes.annotate(blocklist.annotate(results)) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

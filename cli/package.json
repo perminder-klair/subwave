@@ -1,6 +1,6 @@
 {
   "name": "subwave-cli",
-  "version": "1.31.0",
+  "version": "1.35.0",
   "private": true,
   "type": "module",
   "description": "SUB/WAVE operator CLI — status, doctor, lifecycle.",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test scripts/*.test.ts",
     "embed-assets": "tsx scripts/embed-assets.ts",
     "patch-clack": "node scripts/patch-clack.mjs",
     "check-clack-patch": "node scripts/check-clack-patch.mjs",

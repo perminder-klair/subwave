@@ -7,7 +7,10 @@ import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason } from '../../schemas/transitions.js';
+import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
+
+/** A track's transition-effect flags alone, as transitionAskOf reads them. */
+export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
 
 // A persona as it flows through the queue's voice path — only `id`/`name`/
 // `djMode` are read here; the rest rides through to tts.speak()/voiceGainDb().
@@ -65,6 +68,26 @@ export interface Track {
   // the play row when the track airs. Never annotated to Liquidsoap.
   transitionAsk?: TransitionEffect | 'normal';
   mixDrops?: MixDrop[];
+  // The operator's ask on this track, one per side (POST /dj/seam/ask, rules
+  // in broadcast/seam-ask-policy.ts). Set before the drain; the drain overlays
+  // it on the DJ's flags. Kept after, for the seam read and the play event.
+  // Never annotated to Liquidsoap.
+  operatorAsk?: SeamOperatorAsk;
+  // The DJ's own gesture flags under an operator ask, kept by the drain's one
+  // overlay (seam-ask-policy.ts overlayOperatorAsk) and put through the same
+  // strips as the track's, so the anti-streak ledger reads the DJ's choice as
+  // it would without an ask. Its presence marks the overlay as done: a resent
+  // row is never overlaid again. Never annotated to Liquidsoap.
+  djGestures?: DjGestures;
+  // A row a queue edit took back after its drain took a fresh operator entry
+  // ask for its new pair (seam-ask-policy.ts entryReopened): the next drain
+  // writes the entry side again from the ask, which the once-per-track
+  // overlay would otherwise never read. Never annotated to Liquidsoap.
+  askReopened?: true;
+  // The operator entry ask the drain dropped because the track no longer
+  // followed the one it was pressed behind (#2518), for the seam read. Never
+  // annotated to Liquidsoap.
+  operatorAskLapsed?: SeamAskLapse;
   [k: string]: unknown;
 }
 
@@ -81,7 +104,15 @@ export interface MixDrop {
 // source added.
 export interface QueueItem {
   track: Track;
+  requestId?: string | null;
+  // The row's own id (S2 queue editing): what an edit addresses, since a track
+  // id is not unique in the queue (a block may carry one track twice), and what
+  // the queue revision hashes (queue-edit-policy.ts). Stamped by push();
+  // a row recovered from a queue.json written before it is given one on first
+  // read (queue.qidOf). Persisted with the row.
+  qid?: string;
   requestedBy?: string | null;
+  dedication?: { target: string; locale: 'en-US' | 'en-IN' | 'hi-IN' } | null;
   // This item was queued by the OPERATOR, not by a listener. It exists because
   // `requestedBy` cannot answer that question: the studio queue pushes
   // `requestedBy: 'studio'` precisely so it inherits the four exemptions that
@@ -93,9 +124,18 @@ export interface QueueItem {
   // line, with nothing in the refusal naming the cause.
   //
   // So the origin gets its own field rather than overloading that one, and the
-  // two questions stay separable. Read ONLY by `pendingListenerRequests()`;
-  // nothing on the air path may branch on it, or the exemptions above quietly
-  // acquire a second discriminator that can disagree with the first.
+  // two questions stay separable. It answers "who queued this?" and nothing
+  // else. Its readers:
+  //   - `queue.pendingListenerRequests()`: an operator push is not a listener
+  //     waiting in line;
+  //   - `queue-edit-policy.ts`: an operator row is neither a listener's
+  //     request nor the AI's own pick, so Auto lets it move;
+  //   - `auto-return-policy.ts` `isDjTrack()`: an operator row holds the desk;
+  //   - `play-source-policy.ts` `playSource()`: the play's `source` and the
+  //     playback-failure record's say 'operator'.
+  // None of those is an air-path exemption. Those exemptions read
+  // `requestedBy`, never this field, or they quietly acquire a second
+  // discriminator that can disagree with the first.
   //
   // ABSENT means "not known to be an operator push", which is what an item
   // recovered from a `queue.json` written before this field reads as — i.e.
@@ -130,6 +170,11 @@ export interface QueueItem {
   // Persist the one-label pass so retries/recovery cannot eat a second label
   // that belongs to the spoken text. Absent on legacy queue snapshots.
   introLabelChecked?: boolean;
+  // push() judged this script for another writing system (script-leak-policy)
+  // against the names its writer was handed, which a later render cannot see
+  // (they are not persisted). A render keeps it. Absent on legacy snapshots,
+  // which are judged on the station's names.
+  introScriptChecked?: boolean;
   introKind?: string;
   // Who WROTE introScript. Carried on the item because the line is rendered in
   // drainToLiquidsoap and aired in airIntro, both later than generation and
@@ -163,6 +208,16 @@ export interface QueueItem {
   linkClockAt?: number | null;
   introWav?: string | null;
   introAired?: boolean;
+  // The operator's voice drops placed before this track (voice-drop.ts, S4),
+  // in the order they air. They take the change into this track in place of
+  // its link: publishIntro airs them instead, and placing one clears the
+  // link. A drop is tied to the track after its gap: it moves with it, and
+  // where it goes when this row leaves the queue is drop-placement-policy.ts.
+  drops?: PlacedDrop[];
+  // A live mic hold (routes/mic.ts, S20) is queued ahead of this track: the
+  // music holds there while the DJ talks. Its id; set when the mic is armed
+  // for the change into this track, cleared when the break ends or is undone.
+  micHoldAhead?: string;
   // Set at drain time when a bed was pushed into dj_queue immediately ahead of
   // this item, meaning its link airs over the BED rather than over this track
   // (broadcast/bed-policy.ts). The bed's own start is what fires airIntro — see
@@ -181,6 +236,10 @@ export interface QueueItem {
   // `upcoming` entry, so nothing that forecasts an air time from the queue can
   // see it — this is how the show-boundary cut (#1574) accounts for it.
   bedDelaySec?: number;
+  // The speech the queued bed was sized for (ms, padded as speechDurationMs
+  // counts it), so a change to the row's voice drops can tell whether the bed
+  // still holds them (drop-placement-policy.ts bedRefitNeeded).
+  bedVoiceMs?: number;
   // Seconds a pause-and-talk silence pushes this item back after subtracting
   // the two crossfades it overlaps. Like bedDelaySec, the silent request goes
   // straight to next.txt and is otherwise invisible to queue forecasts.
@@ -195,12 +254,33 @@ export interface QueueItem {
   transitionSfx?: string;
   startedAt?: string;
   endedAt?: string;
+  // Total ms this track spent frozen in completed idle pauses (#2403). Kept
+  // beside `startedAt` rather than mutating it so show-change detection,
+  // jingle-seam lookups, and play history keep the original air start time.
+  pausedMs?: number;
+  // ISO timestamp when an active idle pause froze this track (#2403). Cleared
+  // on resume and persisted in queue.json so a controller restart mid-pause
+  // keeps the pause origin.
+  pausedAt?: string | null;
+  // Ms from `startedAt` to the track first being heard, when a between-tracks
+  // jingle aired ahead of it (#2519, queue/pure.ts heardDelayMs). Like the
+  // pause fields it only moves the live clock (effectiveStartedAtMs): the raw
+  // stamp stays for show-change detection, seam checks and history.
+  heardDelayMs?: number;
   source?: string;
   // Effective cue points stamped at drain time. The pair-drain deadline math
   // uses cueOutSec - cueInSec: both are absolute file offsets, while startedAt
   // is the moment playback begins at cueInSec.
   cueInSec?: number;
   cueOutSec?: number;
+  // A streamed grid exit reserves the earlier cue until the mixer reports
+  // whether it applied the proposal or used this original cutoff.
+  gridExitBaselineSec?: number;
+  // A streamed grid cross (or loop) the drain proposed: the shorter exit
+  // overlap the mixer takes once its hash proof passes. The seam forecast
+  // reads it (queue/pure.ts exitOverlapSec); dropped when the mixer reports
+  // it did not apply it.
+  gridCrossSec?: number;
   // Stem-blend seam (feature: stem-blend transitions). `stemBlend` rides the
   // OUTGOING item: a rendered clip airs after it (written to next.txt right
   // behind its own URI). `stemSeam`/`stemCueInSec` ride the INCOMING item:
@@ -250,6 +330,9 @@ export interface NowPlaying {
   artist?: string | null;
   album?: string | null;
   subsonic_id?: string | null;
+  cueOutSec?: number;
+  // The grid cross the mixer verified for this track's exit (0 = none).
+  gridCrossSec?: number;
   [k: string]: unknown;
 }
 
@@ -262,3 +345,38 @@ export interface NowPlaying {
 //   aggressive → uniform 1-3 tracks
 // A DJ-mode persona reads one rung chattier (effectiveFrequency), so it links
 
+/** A voice drop waiting in the queue (broadcast/voice-drop.ts). */
+export interface PlacedDrop {
+  id: string;
+  wavPath: string;
+  durationSec: number;
+  /** The operator token that placed it (S6), for the admin booth log. */
+  by?: string;
+  /** A placed say, segment or skill (placed-line.ts): its words and how they
+   *  air. Absent on a voice drop. A press that wrote several lines (an
+   *  exchange) places one entry per line, all under the press's `id`. */
+  line?: PlacedLine;
+}
+
+/** The spoken half of a placed line, kept as the queue would have aired it. */
+export interface PlacedLine {
+  press: 'say' | 'segment' | 'skill';
+  kind: string;
+  text: string;
+  logText?: string | null;
+  persona: { id?: string; name?: string } | null;
+  meta: Record<string, unknown>;
+  gainDb: number;
+  legacy?: boolean;
+  /** A sound effect under this clip as it airs (a say's `sfx`). */
+  sfx?: string | null;
+  /** The part of the day the words were written in, or null when they make
+   *  no clock claim (operator words, the clock off). Drifted at air: dropped. */
+  daypart: string | null;
+  /** The DJ session the words were written in. Rolled at air: dropped
+   *  (placed-line.ts placedLineStale). Absent on a line placed before it. */
+  sessionId?: string | null;
+  /** The show and host epoch the words were written in, or null outside a
+   *  scheduled show. A host change at air: dropped. */
+  hostSpeech?: HostSpeechStamp | null;
+}

@@ -60,7 +60,7 @@ export function useTaggerControls() {
   const { adminFetch, ready, coverage, reloadCoverage, tagger } = useLibrary();
   const qc = useQueryClient();
 
-  const [batch, setBatch] = useState<Batch>('500');
+  const [batch, setBatch] = useState<Batch>('100');
   const [logOpen, setLogOpen] = useState(false);
 
   // Slow loop for the settings-derived bits; silent on failure.
@@ -84,6 +84,7 @@ export function useTaggerControls() {
   // null until the first poll lands — the toggles render disabled until then.
   const audioEnabled = audio ? !!audio.embeddings : null;
   const vocalEnabled = audio ? !!audio.vocalActivity : null;
+  const discogsTagsOn = settings?.values?.embedding?.enrichment?.discogsTags === true;
   const quietEnabled = audio ? !!audio.analyzeQuietOnly : null;
   const quietMins = audio
     ? (typeof audio.analyzeQuietMinutes === 'number' ? audio.analyzeQuietMinutes : 10)
@@ -185,6 +186,17 @@ export function useTaggerControls() {
   const rescanM = useAdminMutation<void, RescanOpts>({
     request: (opts, fetcher) => startRun('/tag-library', opts, 're-scan failed')(fetcher),
     onDone: () => { notify.ok('re-scan started…'); setLogOpen(true); void reloadTagger(); },
+  });
+
+  // The operator's yes to a held mass removal: the same walk, allowed to delete
+  // the rows it does not see (RunHoldsBanner asks first).
+  const confirmPruneM = useAdminMutation<void, void>({
+    request: (_v, fetcher) => startRun('/library/reconcile', { confirmPrune: true }, 'removal failed')(fetcher),
+    onDone: () => {
+      notify.ok('removing the tracks the music source no longer has');
+      setLogOpen(true);
+      void reloadTagger();
+    },
   });
 
   // Prunes library entries whose tracks are gone from Navidrome. No LLM cost;
@@ -306,19 +318,21 @@ export function useTaggerControls() {
 
   // One shared busy flag: the panel disables every control while any is in flight.
   const busy = [
-    startM, stopM, rescanM, reconcileM, analyzeM, vocalBackfillM, resetM,
+    startM, stopM, rescanM, reconcileM, confirmPruneM, analyzeM, vocalBackfillM, resetM,
     toggleAudioM, toggleVocalM, toggleQuietM, saveQuietMinutesM,
   ].some(m => m.isPending);
 
   return {
     coverage, remaining, tagger, libStats, failures,
     batch, setBatch, busy, logOpen, setLogOpen,
-    audioEnabled, vocalEnabled, quietEnabled, quietMins, budgetMode,
+    audioEnabled, vocalEnabled, quietEnabled, quietMins, budgetMode, discogsTagsOn,
     llmLabel, embedLabel, musicServerUrl,
     startTagger: (steps?: TagSteps) => { startM.mutate(steps); },
     stopTagger: () => { stopM.mutate(); },
     rescanTagger: (opts: RescanOpts) => { rescanM.mutate(opts); },
     reconcile: () => { reconcileM.mutate(); },
+    confirmPrune: () => { confirmPruneM.mutate(); },
+    pruning: confirmPruneM.isPending,
     resetLibrary: () => { resetM.mutate(); },
     analyzeAudio: () => { analyzeM.mutate(); },
     vocalBackfill: () => { vocalBackfillM.mutate(); },

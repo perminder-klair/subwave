@@ -54,7 +54,7 @@ export default function TracksTab({
   const sub =
     trackMode === 'liked' ? `${num(liked.total)} liked track${liked.total === 1 ? '' : 's'}`
       : trackMode === 'needs' ? `${untagged.rows.length} loaded${remaining != null ? ` · ${num(remaining)} need tags` : ''}`
-      : (recent.rows ? `${recent.rows.length} tracks` : '');
+      : (recent.rows ? `${num(recent.rows.length)} track${recent.rows.length === 1 ? '' : 's'} in ${num(recent.albums.length)} album${recent.albums.length === 1 ? '' : 's'}, newest first` : '');
 
   // Read off the already-fetched index so the mode label stays correct after an
   // optimistic toggle with no extra request.
@@ -110,7 +110,12 @@ export default function TracksTab({
         }
         bodyClass="!p-0"
       >
-        <RowsTable tab={MODE_VARIANT[trackMode]} rows={rows} loading={loading} />
+        <RowsTable
+          tab={MODE_VARIANT[trackMode]}
+          rows={rows}
+          loading={loading}
+          albumHeads={trackMode === 'all' ? recent.albums : undefined}
+        />
       </Card>
 
       {trackMode === 'liked' && liked.total > PAGE_SIZE && (
@@ -123,6 +128,14 @@ export default function TracksTab({
             <span className="mono-num">page {liked.page + 1} of {likedPages}</span>
             <Btn sm disabled={liked.page + 1 >= likedPages} onClick={() => liked.setPage(liked.page + 1)}>next ›</Btn>
           </span>
+        </div>
+      )}
+
+      {trackMode === 'all' && recent.hasMore && (
+        <div className="flex justify-center">
+          <Btn onClick={recent.loadMore} disabled={recent.loading}>
+            {recent.loading ? 'Loading…' : 'Load older albums'}
+          </Btn>
         </div>
       )}
 

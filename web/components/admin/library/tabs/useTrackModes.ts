@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useLibrary } from '../LibraryContext';
 import { libraryKeys } from '../queries';
 import { adminJson, useQueryErrorToast } from '../../../../lib/admin-query';
 import { useAdminQuery } from '../useAdminQuery';
-import type { LikedResponse, LikedSort, Track, UntaggedResponse } from '../types';
+import type { LikedResponse, LikedSort, RecentAlbumHead, RecentPage, Track, UntaggedResponse } from '../types';
+import { mergeRecentPages } from '../recent-pages';
 import { PAGE_SIZE } from '../types';
 
 // One hook per Tracks mode. All three are CALLED unconditionally — hooks cannot
@@ -19,18 +20,46 @@ import { PAGE_SIZE } from '../types';
 // row from Needs-tags, applyLikeChange drops a zero-like row from Liked) rather
 // than in three hand-written RowSource implementations.
 
+// Recently added, a page of whole albums at a time (the server never cuts one),
+// newest first, with Load more reaching back to older imports. The pages cache
+// as { pages: [{ rows, … }] }, a shape patchAllRows already patches.
+export const RECENT_ALBUMS_PER_PAGE = 20;
+
 export function useRecentTracks(enabled: boolean) {
-  const q = useAdminQuery<Track[]>({
-    key: libraryKeys.recent(),
-    path: '/dj/recent?limit=50',
-    enabled,
-    toastOnError: true,
-    parse: raw => (raw as { results?: Track[] }).results || [],
+  const { adminFetch, ready } = useLibrary();
+  const qc = useQueryClient();
+  const q = useInfiniteQuery<RecentPage>({
+    queryKey: libraryKeys.recent(),
+    enabled: enabled && ready,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ albums: String(RECENT_ALBUMS_PER_PAGE), offset: String(pageParam) });
+      const j = await adminJson<{ results?: Track[]; albums?: RecentAlbumHead[]; nextOffset?: number | null }>(
+        adminFetch, `/dj/recent?${params}`, undefined, signal,
+      );
+      return { rows: j.results || [], albums: j.albums || [], nextOffset: j.nextOffset ?? null };
+    },
+    getNextPageParam: last => last.nextOffset ?? undefined,
   });
+  useQueryErrorToast(q.error, true);
+
+  const { rows, albums } = useMemo(() => mergeRecentPages(q.data?.pages ?? []), [q.data]);
   return {
-    rows: q.data ?? null,
+    rows: q.data ? rows : null,
+    albums,
     loading: q.isFetching,
-    reload: () => { void q.refetch(); },
+    hasMore: !!q.hasNextPage,
+    loadMore: () => { void q.fetchNextPage(); },
+    // Refresh starts over at the newest page. A refetch of the whole infinite
+    // query would ask every loaded page again, 20 getAlbum calls apiece, and an
+    // import has shifted every offset past the first page anyway. The first
+    // page stays on screen while it reloads; Load older albums grows it again.
+    reload: () => {
+      qc.setQueryData<InfiniteData<RecentPage>>(libraryKeys.recent(), d => (d && d.pages.length > 1
+        ? { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) }
+        : d));
+      void q.refetch();
+    },
   };
 }
 

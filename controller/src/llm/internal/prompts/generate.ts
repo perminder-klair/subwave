@@ -6,6 +6,7 @@ import { FREQUENCIES, SCRIPT_LENGTHS, moodVocab, SHOW_ENERGY, SHOW_TOPIC_MAX, SO
 import { THEME_TOKENS } from '../../../theme-tokens.js';
 import { djObject } from '../strategy/object.js';
 import { buildContextLines } from './context.js';
+import { dateDetailFor } from '../../../broadcast/date-policy.js';
 import { onAirLocationGrounding } from './grounding.js';
 
 // ---------------------------------------------------------------------------
@@ -186,7 +187,8 @@ const SAY_SUGGESTIONS_SYSTEM = `You write prompt suggestions for the operator of
 // Returns the raw slot values as a list — the route normalises (trim, dedupe,
 // drop empties/over-long) and decides whether enough survived.
 export async function generateSaySuggestions(context: any, nowPlaying?: any): Promise<string[]> {
-  const lines = buildContextLines(context);
+  // Operator-facing suggestions, never spoken: the full date stays.
+  const lines = buildContextLines(context, { date: dateDetailFor('operator') });
   if (nowPlaying?.title) {
     lines.push(`Now playing: "${nowPlaying.title}" by ${nowPlaying.artist || 'unknown'}`);
   }

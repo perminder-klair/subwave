@@ -8,7 +8,7 @@ import { isUtf8 } from 'node:buffer';
 import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
 import * as settings from '../../settings.js';
-import { sleep, type Interposed } from './pure.js';
+import { sleep, type Interposed, type JingleSeamMarker } from './pure.js';
 import { awaitVoiceAir, markerFilePresent, VOICE_AIR_TIMEOUT_MS, VOICE_MARKER_POLL_MS } from './voice-marker.js';
 import { mpegLayer3Frame, mp3FrameOffset } from '../../audio/mp3-frames.js';
 import { levelledGainDb, voiceLevellingEnabled } from '../../audio/clip-level.js';
@@ -59,6 +59,14 @@ export async function writeHandoff(path: string, contents: string | (() => strin
   return next;
 }
 
+// Settles once every handoff written to `path` so far has been consumed by
+// Liquidsoap (or its wait timed out). A write returns as soon as the file is
+// on disk, a poll before the mixer holds it, so a reader asking the mixer
+// about what was just handed over waits here first. Never rejects.
+export function handoffsLanded(path: string): Promise<void> {
+  return _handoffChains.get(path) ?? Promise.resolve();
+}
+
 // Serialize spoken playback across both voice channels, holding for the clip duration. The
 // caller returns after its handoff; the next caller waits for playback to finish. #310.
 let _voiceChain: Promise<void> = Promise.resolve();
@@ -77,6 +85,10 @@ export const HANDOFF_TO_AIR_MS = 250 + VOICE_LEADIN_MS;
 // Cap a single hold so a wildly-wrong duration estimate (or a clip that never
 // really aired) can't wedge the voice channel for minutes.
 export const VOICE_HOLD_MAX_MS = 90_000;
+// The longest clip the hold still covers whole: the hold is the clip plus the
+// lead-in before it and the tail after, capped at VOICE_HOLD_MAX_MS, so a clip
+// past this has the next speech start over its end.
+export const VOICE_CLIP_MAX_MS = VOICE_HOLD_MAX_MS - VOICE_LEADIN_MS - VOICE_TAIL_MS;
 // How long an overlay ID's start marker may take after its handoff: the mixer's
 // 0.5 s poll, the lead-in, the marker poller's own 0.5 s, and slack for a busy
 // host. Past it the mixer has refused the ID. A start later than this only
@@ -220,6 +232,15 @@ export interface ExchangeClip {
   text: string;
   gainDb: number;
   onQueued?: (q: QueuedVoice) => void;
+  // A pause-and-talk exchange's line (#2435): its stable id, published as both
+  // the voice id and the pause delivery id, and its start acknowledgement read
+  // off the pause markers in place of the generic voice marker. Omitted, the
+  // line mints an id and awaits the voice marker, as every exchange always has.
+  // awaitAir is called only once the line is written, so a line the batch
+  // stops before never starts a wait for a start that cannot come.
+  voiceId?: string;
+  pauseDeliveryId?: string | null;
+  awaitAir?: () => Promise<number | null>;
 }
 
 interface AirExchangeOptions {
@@ -274,6 +295,26 @@ export function batchExchangeDelivery(): boolean {
 // estimated length keeps the lead-in: the safe direction is 800 ms of air.
 const CONTINUATION_MIN_PREV_MS = 2 * VOICE_MARKER_POLL_MS;
 
+// The lead-in a batched exchange gives line `index`: none after a line long
+// enough to be a continuation, as above. The one rule airVoiceExchange lays the
+// lines out by and exchangeWindowMs budgets them by.
+function exchangeLeadinMs(clips: readonly { wavPath: string }[], index: number): number {
+  const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
+  return prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS ? 0 : VOICE_LEADIN_MS;
+}
+
+// How long a batched exchange holds the air, laid out as airVoiceExchange lays
+// it: each line's clip and its own lead-in (none for a continuation), then one
+// duck tail after the last line, because the voice queue never empties between
+// them. One clip gives speechDurationMs exactly. Per-line speechDurationMs
+// would count a lead-in and a tail for every line, ~1.5s each that a silence
+// sized on it airs as dead air at the end of a pause-and-talk break (#2435).
+export function exchangeWindowMs(clips: readonly { wavPath: string; text: string }[]): number {
+  if (!clips.length) return 0;
+  return clips.reduce((sum, clip, index) =>
+    sum + clipDurationMs(clip.wavPath, clip.text) + exchangeLeadinMs(clips, index), 0) + VOICE_TAIL_MS;
+}
+
 export async function airVoiceExchange(
   path: string,
   clips: readonly ExchangeClip[],
@@ -281,16 +322,16 @@ export async function airVoiceExchange(
 ): Promise<(VoiceHandoff | null)[]> {
   const prepared = clips.map((clip, index) => {
     const clipMs = clipDurationMs(clip.wavPath, clip.text);
-    const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
-    const continuation = prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS;
-    const leadinMs = continuation ? 0 : VOICE_LEADIN_MS;
+    const leadinMs = exchangeLeadinMs(clips, index);
+    const continuation = leadinMs === 0;
     const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + VOICE_TAIL_MS);
-    const voiceId = mintVoiceId();
+    const voiceId = clip.voiceId || mintVoiceId();
+    const pauseDeliveryId = clip.pauseDeliveryId ?? null;
     const gain = annotatedGainDb(clip.wavPath, clip.gainDb);
     return {
       clip, clipMs, leadinMs, holdMs, voiceId,
-      uri: voiceUri(clip.wavPath, gain, voiceId, null, { noLeadin: continuation }),
-      leadinUri: voiceUri(clip.wavPath, gain, voiceId),
+      uri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, { noLeadin: continuation }),
+      leadinUri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId),
     };
   });
   const totalHoldMs = prepared.reduce((sum, p) => sum + p.holdMs, 0);
@@ -358,7 +399,8 @@ export async function airVoiceExchange(
         // Registered before this line can air: the mixer plays queued lines in
         // order, so the last one may wait a whole conversation. A marker that
         // still arrives early is buffered briefly by the reader.
-        const aired = awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
+        const aired = p.clip.awaitAir?.()
+          ?? awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
         handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, aired };
         if (index === 0) {
           try { onFirstWritten?.(); } catch { /* ignore */ }
@@ -441,6 +483,27 @@ export function jingleAiredAtMs(filename: string): number {
     return Number.isFinite(startedMs) && startedMs > 0 ? startedMs : 0;
   } catch {
     return 0;
+  }
+}
+
+// The latest jingle marker as queue/pure.ts heardDelayMs reads it, or null when
+// the file is absent, unreadable or carries no usable stamp. One read, not a
+// window: the caller judges the stamp against the track's own.
+export function readJingleMarker(): JingleSeamMarker | null {
+  try {
+    const m = JSON.parse(readFileSync(config.liquidsoap.jinglePlayingFile, 'utf8'));
+    const startedAtMs = Number(m?.startedAt) * 1000; // liquidsoap time() is unix seconds
+    if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) return null;
+    const durationSec = Number(m?.durationSec);
+    const queuedSec = Number(m?.queuedSec);
+    return {
+      startedAtMs,
+      durationSec: Number.isFinite(durationSec) ? durationSec : null,
+      queuedSec: Number.isFinite(queuedSec) ? queuedSec : null,
+      placement: m?.placement === 'over' ? 'over' : 'between',
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -556,7 +619,13 @@ export function measuredClipDurationMs(path: string): number | null {
 // continuation line skips its lead-in, so budgeting every line at this figure
 // over-estimates such an exchange, the safe direction.
 export function speechDurationMs(wavPath: string, text: string): number {
-  return clipDurationMs(wavPath, text) + VOICE_LEADIN_MS + VOICE_TAIL_MS;
+  return paddedSpeechMs(clipDurationMs(wavPath, text));
+}
+
+/** A clip of known length as the voice chain holds it: plus its lead-in and
+ *  duck tail, as speechDurationMs counts a rendered one. */
+export function paddedSpeechMs(clipMs: number): number {
+  return clipMs + VOICE_LEADIN_MS + VOICE_TAIL_MS;
 }
 
 // ~140 wpm, deliberately on the slow side so we over-, never under-estimate

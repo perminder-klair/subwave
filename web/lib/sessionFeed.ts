@@ -63,6 +63,13 @@ export function isShowBoundary(turn: SessionTurn | null | undefined): boolean {
   return turn?.role === 'event' && turn.kind === 'show-boundary';
 }
 
+// An operator's on-air press ("Skipped by the operator"), from the station's
+// own words (controller broadcast/operator-lines.ts). An event turn, so every
+// skin that shows system lines already shows it; `meta.action` names the press.
+export function isOperatorTurn(turn: SessionTurn | null | undefined): boolean {
+  return turn?.role === 'event' && turn.kind === 'operator';
+}
+
 export function isCarriedTurn(turn: SessionTurn | null | undefined): boolean {
   return turn?.meta?.carried === true;
 }

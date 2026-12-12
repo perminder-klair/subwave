@@ -3,13 +3,30 @@
 //
 // The verdict is what the backfill's resumability rests on. Only 'answer' and
 // 'miss' may stamp a row as done, so anything not positively either falls to
-// 'transient': an outage, a bad key or a reply of unknown shape leaves the track
-// owed, and the cost of being wrong is one more call on a later pass. The other
-// direction would mark a library finished that was never asked about.
+// 'transient': an outage or a reply of unknown shape leaves the track owed, and
+// the cost of being wrong is one more call on a later pass. The other direction
+// would mark a library finished that was never asked about.
+//
+// A key Last.fm refuses is 'key-refused': it stamps nothing either, but it will
+// get the same answer for every track, so the pass stops asking (lastfm.ts
+// LastfmKeyGate) and says why once, instead of a failed lookup per artist.
 
 import { nameKey } from './recency.js';
 
-export type TopTagsVerdict = 'answer' | 'miss' | 'rate-limited' | 'transient';
+export type TopTagsVerdict = 'answer' | 'miss' | 'rate-limited' | 'key-refused' | 'transient';
+
+// Why Last.fm will not answer this key at all. Since 1 December 2026 every
+// method but the scrobbling ones answers error 33 unless the key's owner holds a
+// Pro subscription (https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030).
+// 10 is a key Last.fm does not know, 26 one it has suspended, and 4 a key that
+// may not call this service. None of them changes from one track to the next.
+export type LastfmKeyRefusal = 'pro-required' | 'invalid-key' | 'suspended' | 'not-permitted';
+const KEY_REFUSALS: ReadonlyMap<number, LastfmKeyRefusal> = new Map([
+  [33, 'pro-required'],
+  [10, 'invalid-key'],
+  [26, 'suspended'],
+  [4, 'not-permitted'],
+]);
 
 // Last.fm reports an unknown artist or track as error 6 ("invalid parameters"),
 // and 7 is its "invalid resource". We always send both parameters, so either
@@ -24,9 +41,49 @@ export function classifyTopTagsResponse(status: number, body: unknown): TopTagsV
   const reply = (body && typeof body === 'object' ? body : {}) as { error?: unknown; toptags?: unknown };
   const error = Number(reply.error);
   if (status === 429 || error === RATE_LIMIT_ERROR) return 'rate-limited';
+  if (KEY_REFUSALS.has(error)) return 'key-refused';
   if (NOT_FOUND_ERRORS.has(error)) return 'miss';
   if (reply.error || status < 200 || status >= 300) return 'transient';
   return reply.toptags && typeof reply.toptags === 'object' ? 'answer' : 'transient';
+}
+
+// Which refusal a Last.fm reply is, from its `error` alone (any method, any
+// status), or null when it is not one.
+export function lastfmKeyRefusal(body: unknown): LastfmKeyRefusal | null {
+  const reply = (body && typeof body === 'object' ? body : {}) as { error?: unknown };
+  return KEY_REFUSALS.get(Number(reply.error)) ?? null;
+}
+
+// The cause, in the operator's words, shared by the tagging run, Retag and the
+// Settings key test so the three can't tell it differently.
+function refusalCause(refusal: LastfmKeyRefusal): string {
+  switch (refusal) {
+    case 'pro-required':
+      return 'since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s account for tag lookups (scrobbling still works)';
+    case 'invalid-key':
+      return 'Last.fm does not recognise it as a valid API key';
+    case 'suspended':
+      return 'Last.fm has suspended it';
+    case 'not-permitted':
+      return 'Last.fm does not allow it to read tags';
+  }
+}
+
+function refusalFix(refusal: LastfmKeyRefusal): string {
+  return refusal === 'pro-required'
+    ? 'subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger'
+    : 'check the API key in Settings → Listeners → Last.fm, or turn Last.fm tags off in Settings → Library tagger';
+}
+
+// One line for a run (or a Retag) that skipped its Last.fm tags.
+export function lastfmKeyRefusedLine(refusal: LastfmKeyRefusal): string {
+  return `Last.fm refused the API key: ${refusalCause(refusal)}. Tags skipped; ${refusalFix(refusal)}.`;
+}
+
+// The Settings key test's answer for the same refusal.
+export function lastfmKeyTestMessage(refusal: LastfmKeyRefusal): string {
+  const fix = refusalFix(refusal);
+  return `Last.fm refused this key: ${refusalCause(refusal)}. ${fix[0].toUpperCase()}${fix.slice(1)}.`;
 }
 
 // Track tags are noisier than artist tags, and the commonest noise is the song

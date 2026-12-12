@@ -145,13 +145,13 @@ npm install
 npm run setup                                 # pick mode, answer prompts, done
 ```
 
-The CLI wizard prompts for mode (dev / prod / prod-byo), runs preflight (node, docker), collects Navidrome + LLM + admin creds + SITE_URL (prod only) + timezone, then brings the stack up and renders jingles.
+The CLI wizard prompts for mode (dev / prod / prod-byo), runs preflight (node, docker), collects Navidrome + LLM + admin creds + SITE_URL (prod only) + timezone, then brings the stack up and renders jingles. To play from Jellyfin, Plex, a source plugin or the demo library instead, choose it in the browser wizard or Admin → Music source afterwards; the CLI wizard asks only for Navidrome.
 
 ### What every path writes to
 
 All three paths converge on the same files:
 
-- `state/setup-config.json` — Navidrome creds + the "setup complete" timestamp
+- `state/setup-config.json` — the music source (Navidrome creds, or the router's selected sources) + the "setup complete" timestamp
 - `state/secrets.env` (mode 0600) — cloud LLM/TTS API keys
 - `state/settings.json` — DJ persona, jingle ratio, TTS choices (via the existing admin settings flow)
 - root `.env` — `ADMIN_USER`, `ADMIN_PASS`, `SITE_URL`, `TZ`, etc.
@@ -166,8 +166,8 @@ Env vars in `.env` always win when set — the wizards only fill in fields env d
 |---|---|---|
 | Where it runs | Your terminal | A browser, anywhere on the network |
 | Requires | Node 20+, npm, a cloned repo | A browser + the stack up |
-| Collects | Mode + Navidrome + LLM + admin + SITE_URL + TZ | Navidrome + LLM + TTS + DJ persona + jingles |
-| Probes | Live (Navidrome ping, LLM tag call from the host) | Live (via controller endpoints, run inside the container) |
+| Collects | Mode + Navidrome + LLM + admin + SITE_URL + TZ | Music source (Navidrome, Jellyfin, Plex, a plugin or the demo library) + LLM + TTS + DJ persona + jingles |
+| Probes | Live (Navidrome ping, LLM tag call from the host) | Live (via controller endpoints and the music router, run inside the container) |
 | Persists to | `state/setup-config.json`, `state/secrets.env`, `.env`, POST `/settings` | Same |
 | Renders jingles | Optional final step | One-click button on the Jingles step |
 | Bypass with | `node bin/subwave setup` (skips npm's buffering) | Visit `/onboarding` after the stack is up |
@@ -480,10 +480,12 @@ shape how you configure it:
   client — correct even though Caddy appends its own peer on the way through.
 
 One consequence of the left-most read: when Cloudflare fronts the stack (proxied
-DNS or a tunnel), a client can seed its own `X-Forwarded-For` and Cloudflare
-*appends* the real IP rather than replacing it — so the left-most entry, and the
-row in the Listeners table, is whatever the client claimed. Treat the IPs as
-advisory in that setup. Listener *counts* are unaffected either way (they never
+DNS, or a tunnel you run yourself), a client can seed its own `X-Forwarded-For`
+and Cloudflare *appends* the real IP rather than replacing it — so the left-most
+entry, and the row in the Listeners table, is whatever the client claimed. Treat
+the IPs as advisory in that setup. The `subwave tunnel` one is the exception:
+Caddy's tunnel listener replaces the chain with the address Cloudflare set
+(below). Listener *counts* are unaffected either way (they never
 key on IP), and direct-to-Caddy connections can't spoof (an untrusted peer's
 header is discarded and rewritten).
 
@@ -535,14 +537,34 @@ Listeners table *is* the address to trust.
 
 ### Cloudflare Tunnel
 
-A tunnel needs one extra step, because there are two hops to fix rather than one.
-`cloudflared` runs as its own container, so the peer reaching Caddy is a private
+**With `subwave tunnel`, nothing to configure.** The CLI runs `cloudflared` on
+the compose file's tunnel network, which holds only it and Caddy, against
+Caddy's tunnel listener on `:8080`, which isn't published. That listener trusts
+only the tunnel network's container range (never its gateway, which is how this
+host reaches a container), and there it takes the listener's address from
+`CF-Connecting-IP` (which Cloudflare sets itself, where it appends to a
+client's `X-Forwarded-For`) and hands it on as the whole `X-Forwarded-For`. Any
+other peer that reaches it, a container on the compose network, is its own
+client, and its `CF-Connecting-IP` is dropped. The controller and Icecast both
+see each listener apart, with no `TRUST_CF_CONNECTING_IP` and no
+`private_ranges`. The public listener on `:80` still trusts no private or
+loopback address, so the LAN and the host itself can't forge either header
+(a rootless Docker or Podman port forwarder that delivers host-port traffic
+from `127.0.0.1` lands there, not on the tunnel listener).
+[reverse-proxy.md](reverse-proxy.md#with-the-subwave-cli) covers the dashboard
+address, the network's addresses and moving a tunnel from an older CLI.
+
+**Running `cloudflared` yourself**, you can do the same: run it with
+`--network sub-wave-tunnel-net` and point it at `http://caddy:8080`.
+Otherwise a tunnel needs one extra step, because there are two hops to fix
+rather than one. `cloudflared` runs as its own container, so the peer reaching
+Caddy is a private
 Docker address — not one of the Cloudflare ranges `docker/Caddyfile` trusts — and
 Caddy discards the forwarded header it arrived with. Append `private_ranges` to
-the `trusted_proxies` list so Caddy keeps it:
+the public listener's `trusted_proxies` list so Caddy keeps it:
 
 ```caddy
-servers {
+servers :80 {
     trusted_proxies static \
         173.245.48.0/20 ... 2c0f:f248::/32 \
         private_ranges
@@ -564,7 +586,10 @@ it undoes the damage the blockquote describes for the controller's side: set
 every per-IP gate keys on — reads `CF-Connecting-IP` instead of
 `X-Forwarded-For`. Cloudflare sets that header itself from the real edge
 connection; a client can't seed it the way it can seed a chain that a
-private-range peer is now trusted to pass through untouched. **Leave it unset
+private-range peer is now trusted to pass through untouched. The bundled Caddy
+drops a `CF-Connecting-IP` from any peer its public listener doesn't trust, so
+there only a Cloudflare edge, or a peer you trusted yourself, can deliver one.
+A proxy of your own must do the same before you set it. **Leave it unset
 (the default) for every other topology on this page** — on the bundled-Caddy
 and BYO setups above, `trusted_proxies` names only Cloudflare's own ranges or
 your proxy's fixed address, so Caddy already replaces a client-supplied

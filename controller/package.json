@@ -1,6 +1,6 @@
 {
   "name": "sub-wave-controller",
-  "version": "1.31.0",
+  "version": "1.35.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -47,6 +47,9 @@
     "dotenv": "^18.0.6",
     "express": "^5.2.1",
     "fast-xml-parser": "^5.11.2",
+    "ask-sdk-core": "^2.14.0",
+    "ask-sdk-express-adapter": "^2.14.0",
+    "ask-sdk-model": "^1.86.0",
     "helmet": "^8.3.0",
     "liqe": "^3.8.7",
     "mmdb-lib": "^3.0.3",
@@ -54,8 +57,10 @@
     "node-cron": "^4.6.0",
     "re2js": "^2.8.6",
     "sqlite-vec": "^0.1.9",
+    "transliteration": "^2.6.2",
     "tsx": "^4.23.15",
     "umap-js": "^1.4.0",
+    "ws": "^8.23.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -63,6 +68,7 @@
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.20.5",
+    "@types/ws": "^8.18.2",
     "eslint": "^10.12.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.1"

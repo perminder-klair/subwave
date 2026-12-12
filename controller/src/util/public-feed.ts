@@ -22,10 +22,23 @@
 const PUBLIC_QUEUE_KEYS = [
   'current',
   'upcoming',
+  'airsAtIs',
+  // What the on-air clock counts from (#2519): a constant, like airsAtIs.
+  'airsAtFrom',
+  // The upcoming order's revision (S2 queue editing). A hash of row ids, no
+  // more than the order already on this read says.
+  'queueRev',
   'history',
   'nextTransition',
   'autoPick',
   'autoLink',
+  // The station mode (Auto / Assist / Manual) and what it runs as. The queue
+  // puts only that here (station-mode.ts stationModePublic): when, why and from
+  // which surface it last changed is operator activity, on GET /dj/mode.
+  'mode',
+  // The live mic (S20): armed, open or idle, and since when. Never whose: the
+  // name stays on the admin GET /dj/mic.
+  'mic',
   'pickerBusy',
 ] as const;
 
@@ -61,6 +74,9 @@ const PUBLIC_TURN_META_KEYS = [
   'carried',
   'carriedFrom',
   'boundary',
+  // Which operator press a `kind: 'operator'` line records
+  // (broadcast/operator-lines.ts). An enum, never a name.
+  'action',
 ] as const;
 
 export interface PublicTurn {

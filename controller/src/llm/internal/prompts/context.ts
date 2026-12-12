@@ -4,9 +4,12 @@
 import { CONTEXT_FIELDS, type ContextField } from '../../../schemas/skill.js';
 import { steerClause } from '../../../schemas/steer.js';
 import { activeSteer } from '../../../settings/persona.js';
+import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
+import { writingForLater } from '../../../broadcast/placed-line.js';
 import { spokenContext } from '../../../settings.js';
+import { dateDetailFor, fullDateText, type DateDetail } from '../../../broadcast/date-policy.js';
 
 // Narrative angles per call type. One is picked at random and injected into the
 // user prompt as "Tone for this segment:" so consecutive generations don't fall
@@ -140,11 +143,25 @@ export function steerLine(context: any): string {
   return steerClause(activeSteer(Number.isFinite(at) ? at : Date.now())?.prompt).trim();
 }
 
+// The context block's day line: the weekday and the season, plus the day,
+// month and year for a prompt given the full date (broadcast/date-policy.ts).
+// The full date is date-policy.ts fullDateText, the same words a date-subject
+// skill's `today` carries; a context missing the day or month gets the
+// weekday line.
+export function englishDateLine(date: any, detail: DateDetail): string {
+  const full = detail === 'full' ? fullDateText(date) : null;
+  return full ? `Day: ${full} (${date.season})` : `Day: ${date.dayLabel} (${date.season})`;
+}
+
 export function buildContextLines(
   context: any,
-  { recentTracks, contextFields, steer = false }: {
+  { recentTracks, contextFields, steer = false, date = dateDetailFor(null) }: {
     recentTracks?: any[];
     contextFields?: string | readonly string[] | null;
+    // How much of the date the prompt sees (broadcast/date-policy.ts): the
+    // weekday unless the caller's writer is given the full date. Ask the
+    // policy; never pass 'full' by hand.
+    date?: DateDetail;
     // The operator's steer, opted into by the links and segments a steer leans
     // (a song intro, a segment, banter, a programme feature) and by nothing
     // else. Never a prompt built around a listener's own words, whose output
@@ -164,11 +181,13 @@ export function buildContextLines(
   const steerText = steer ? steerLine(context) : '';
   if (steerText) lines.push(steerText);
   if (on('date') && context?.date) {
-    lines.push(`Day: ${context.date.dayLabel}, ${context.date.dayOfMonth} ${context.date.monthLabel} (${context.date.season})`);
+    lines.push(englishDateLine(context.date, date));
   }
   if (on('clock') && context?.clock) {
     const tags: string[] = [];
-    if (context.clock.isDark) tags.push('after dark');
+    // "before dawn" in the small hours ahead of first light, else "after dark"
+    // (util/daylight-policy.ts); a clock without the word is an older reading.
+    if (context.clock.isDark) tags.push(context.clock.darkness === 'before dawn' ? 'before dawn' : 'after dark');
     if (context.clock.isWeekend) tags.push('weekend');
     if (context.clock.isLateNight) tags.push('late night');
     // No 'commute hour' tag: stapling it to every spoken segment (alongside the
@@ -185,22 +204,32 @@ export function buildContextLines(
     // and isDark is what stops the DJ describing daylight after sunset. The
     // heading moves with them, because "Local time:" carrying no time reads as
     // a bug rather than as a setting.
-    if (!speakClockAllowed()) {
+    // A line placed in the queue airs later than it is written
+    // (broadcast/placed-line.ts): its clock reading would be wrong by then,
+    // so it gets the tags alone, as a station with the clock off does.
+    if (!speakClockAllowed() || writingForLater()) {
       if (tags.length) lines.push(`Vibe: ${tags.join(' · ')}`);
     } else {
       lines.push(`Local time: ${context.clock.display || context.clock.hhmm}${tags.length ? ' · ' + tags.join(' · ') : ''}`);
     }
   }
   if (on('time') && context?.time) {
+    // The internal period key ("early-morning", "drive-time") never reaches a
+    // model: it is a mood-schedule bucket with fixed hours, and the DJ spoke it
+    // ("early" at 08:00, #2410). The time of day comes from the same coarse
+    // phrase a station ident uses, with "late at night" before 05:00 so the
+    // small hours don't read as morning.
+    //
     // A show's pinned mood overrides the autonomous mood chain (context.ts),
     // but the daypart vibe ("wind down") was still riding into every script
     // prompt and pulling the talk against the show's brief — a high-energy
-    // evening show kept mellowing out. With a mood pinned, keep the period
-    // label (the clock is real) and stand the vibe down; the show line below
+    // evening show kept mellowing out. With a mood pinned, keep the time of
+    // day (the clock is real) and stand the vibe down; the show line below
     // carries the tone instead.
-    lines.push(context?.activeShow?.moods?.length
-      ? `Period: ${context.time.period}`
-      : `Period: ${context.time.period} (${context.time.vibe})`);
+    const daypart = context?.clock?.isLateNight ? 'late at night' : context?.clock?.spokenDaypart;
+    const vibe = context?.activeShow?.moods?.length ? null : context.time.vibe;
+    if (daypart) lines.push(`Time of day: ${daypart}${vibe ? ` (${vibe})` : ''}`);
+    else if (vibe) lines.push(`Time of day: ${vibe}`);
   }
   // A place the operator withholds (#2099) leaves the reading unattributed.
   const weather = spokenContext(context)?.weather;
@@ -249,9 +278,18 @@ export function buildContextLines(
 }
 
 // Append rotating angle + recap + opener blocklist to the user prompt.
+// `kindOpeners` asks for the same-kind list too (broadcast/kind-openers.ts):
+// the short frames the last few lines of THIS segment kind (`of`, a session
+// kind such as 'station-id') opened on, kept however much other speech aired
+// since. `label` names the segment ("station IDs"), `note` is its own reminder
+// (an ident must still carry the station name); `openers` overrides the
+// session's frames and is used as given (kindOpenersFor() filters and caps the
+// session's). No frames, no section.
+export interface KindOpeners { of: string; label: string; openers?: readonly string[] | null; note?: string }
+
 export function decoratePrompt(
   prompt: string,
-  { kind, recap, recentOpeners }: { kind: string; recap?: string | null; recentOpeners?: string[] | null },
+  { kind, recap, recentOpeners, kindOpeners = null }: { kind: string; recap?: string | null; recentOpeners?: string[] | null; kindOpeners?: KindOpeners | null },
 ) {
   const out: string[] = [prompt];
   const angle = pickAngle(kind);
@@ -260,6 +298,11 @@ export function decoratePrompt(
   if (recentOpeners && recentOpeners.length) {
     const list = recentOpeners.slice(0, 6).map((o: string) => `"${o}…"`).join(', ');
     out.push(`\nDo not start your line with any of these openers (vary the first words): ${list}`);
+  }
+  const frames = kindOpeners ? (kindOpeners.openers ?? kindOpenersFor(kindOpeners.of)) : [];
+  if (kindOpeners && frames.length) {
+    const list = frames.map((o) => `"${o}…"`).join(', ');
+    out.push(`\nRecent ${kindOpeners.label} opened like this — start differently and don't reuse their frame: ${list}${kindOpeners.note ? ` ${kindOpeners.note}` : ''}`);
   }
   return out.join('\n');
 }

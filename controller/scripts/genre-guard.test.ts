@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { genreGuardApplies, runGenreGuard, withGenreRepick, type GenreGuardDeps } from '../src/broadcast/dj-agent/genre-guard.js';
 import { genreKeysWithFamilies } from '../src/broadcast/dj-agent/genre-families.js';
+import { ownsGenreDirection, ownsPickDirection } from '../src/music/discovery-policy.js';
 
 // Labels arrive already consolidated by the operator's scene aliases.
 const keys = (labels: readonly string[]) => genreKeysWithFamilies(labels);
@@ -197,6 +198,36 @@ test('every candidate in the family: one steer call, then the re-pick draws from
   assert.match(lines[0], /steer-away/);
 });
 
+test('the steer call gets the guard\'s own outside-the-run rule, to apply before a cap', async () => {
+  const soul = { ...other, id: 'soul', genres: ['Soul'] };
+  const blank = { ...other, id: 'blank', genres: [] };
+  let judged: Record<string, boolean> = {};
+  const { deps } = fam({
+    seen: new Map([ska, lovers].map(s => [s.id, s])),
+    steer: async (outsideRun) => {
+      judged = Object.fromEntries([ska, lovers, soul, blank].map(s => [s.id, outsideRun(s)]));
+      return new Map([[soul.id, soul]]);
+    },
+    repick: async () => ({ id: soul.id }),
+  });
+  assert.equal((await runGenreGuard(deps)).kind, 'repicked');
+  assert.deepEqual(judged, { [ska.id]: false, [lovers.id]: false, soul: true, blank: false },
+    'in the run\'s family, or unlabelled, is never outside it');
+});
+
+test('during a sonic journey the re-pick is asked to keep heading the journey\'s way', async () => {
+  const onJourney = fam({ journey: true });
+  assert.equal((await runGenreGuard(onJourney.deps)).kind, 'repicked');
+  assert.match(onJourney.prompts[0], /sonic journey is active/);
+  assert.match(onJourney.prompts[0], /similarity reference is "journey waypoint"/, 'the clause points at evidence the model sees');
+  assert.doesNotMatch(onJourney.prompts[0], /destination/, 'the destination never reaches the prompt, so the clause does not name it');
+  assert.equal(onJourney.events[0].journey, true);
+  const off = fam();
+  await runGenreGuard(off.deps);
+  assert.doesNotMatch(off.prompts[0], /journey/, 'no journey, no clause');
+  assert.equal(off.events[0].journey, false);
+});
+
 test('the steer call is skipped when an outside candidate already exists', async () => {
   let steerCalls = 0;
   const { deps } = fam({ steer: async () => { steerCalls++; return new Map(); } });
@@ -318,14 +349,26 @@ test('the steer call runs only when every candidate is in the run', async () => 
   }
 });
 
-test('the guard is for whole-library programming: a genre list or an owned direction exempts the pick', () => {
+test('the guard exempts genre-listed shows and episodes, but stays active under a strict playlist lock and a sonic journey', () => {
   assert.equal(genreGuardApplies({}, null), true, 'no show, or a show with no genre list');
   assert.equal(genreGuardApplies({}, []), true);
   assert.equal(genreGuardApplies({}, ['Reggae']), false, 'the show chose its genres, soft or strict');
   assert.equal(genreGuardApplies({ episodeSource: { kind: 'artist' } }, null), false, 'a prepared episode');
-  assert.equal(genreGuardApplies({ playlistLock: new Set(['a']) }, null), false, 'a strict playlist');
-  assert.equal(genreGuardApplies({ audioWaypoint: [0.1, 0.2] }, null), false, 'a sonic journey');
-  assert.equal(genreGuardApplies({ audioWaypoint: [] }, null), true, 'an empty waypoint is no journey');
+  // A live PickerScope carries the lock beside the fields the rule reads.
+  const locked = { playlistLock: new Set(['a']), episodeSource: null, audioWaypoint: null };
+  assert.equal(genreGuardApplies(locked, null), true, 'a strict playlist still breaks genre runs (#2426)');
+  assert.equal(genreGuardApplies(locked, ['Reggae']), false, 'a strict playlist with explicit show genres stays exempt');
+  assert.equal(ownsGenreDirection(locked), false, 'the lock limits which tracks play, not their genre');
+  assert.equal(ownsPickDirection(locked), true, 'the Shortlist planner and the named run still read the lock as direction');
+  // #2441: a journey decides where the sound is heading, not its genre.
+  const journey = { playlistLock: null, episodeSource: null, audioWaypoint: [0.1, 0.2] };
+  assert.equal(genreGuardApplies(journey, null), true, 'a sonic journey still breaks genre runs (#2441)');
+  assert.equal(ownsGenreDirection(journey), false);
+  assert.equal(ownsPickDirection(journey), true, 'the Shortlist planner and the named run still read the journey as direction');
+  assert.equal(genreGuardApplies(journey, ['Reggae']), false, 'a journey inside a genre-listed show stays exempt');
+  assert.equal(genreGuardApplies({ ...journey, episodeSource: { kind: 'artist' } }, null), false, 'an episode still owns the genre');
+  const emptyWaypoint = { episodeSource: null, audioWaypoint: [] };
+  assert.equal(genreGuardApplies(emptyWaypoint, null), true, 'an empty waypoint is no journey');
 });
 
 test('a genre re-pick is named beside an earlier artist or album re-pick, never over it', () => {

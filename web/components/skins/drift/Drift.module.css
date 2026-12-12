@@ -92,3 +92,66 @@
 .breathe {
   animation: drift-breathe 6s ease-in-out infinite;
 }
+
+/* ── Unfocus mode ──────────────────────────────────────────────────────
+   The colour field itself is DriftUnfocus's canvas; this is the type's side
+   of it. */
+
+/* A fact in a corner (station line, clock, up next, the count): it steps
+   back while the room is unfocused. `visibility` rides the fade so a hidden
+   fact is out of the accessibility tree too, and still dissolves both ways. */
+.fact {
+  transition: opacity 1.2s ease, visibility 0s linear 0s;
+}
+.away {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 1.2s ease, visibility 0s linear 1.2s;
+}
+
+/* Type left over the field: a halo of the page's own colour, since the field
+   passes through every hue and ink alone can't promise contrast on all of
+   them. */
+.over {
+  text-shadow: 0 0 14px var(--bg), 0 0 3px var(--bg);
+}
+
+/* The title, out of register: three colour ghosts pulled apart around it,
+   over the same halo. This resting frame is the finished still; the ghosts
+   wander, and the whole title drifts a hair out of focus and back, only
+   where motion is welcome. The ghosts are fixed hues on purpose (a print
+   misregistration is not a theme colour), kept light enough to sit behind
+   ink on either kind of theme. */
+.trip {
+  --sw-trip-x: 3px;
+  --sw-trip-y: 1px;
+  text-shadow:
+    calc(-1 * var(--sw-trip-x)) calc(-1 * var(--sw-trip-y)) 0 oklch(0.72 0.24 350 / 0.75),
+    var(--sw-trip-x) var(--sw-trip-y) 0 oklch(0.8 0.16 200 / 0.75),
+    0 calc(2 * var(--sw-trip-y)) 0 oklch(0.86 0.18 100 / 0.55),
+    0 0 22px var(--bg);
+}
+
+@property --sw-trip-x {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 3px;
+}
+@property --sw-trip-y {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 1px;
+}
+
+@keyframes drift-trip {
+  0% { --sw-trip-x: 1px; --sw-trip-y: 0px; filter: blur(0); }
+  35% { --sw-trip-x: 6px; --sw-trip-y: 2px; filter: blur(0.6px); }
+  60% { --sw-trip-x: -4px; --sw-trip-y: 3px; filter: blur(0); }
+  100% { --sw-trip-x: 3px; --sw-trip-y: -2px; filter: blur(0.9px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .trip {
+    animation: drift-trip 11s ease-in-out infinite alternate;
+  }
+}

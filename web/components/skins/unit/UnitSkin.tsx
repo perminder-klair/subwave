@@ -24,7 +24,6 @@ import { useDynamicStyle } from '@/hooks/useDynamicStyle';
 import { useCoverColors } from '@/hooks/useCoverColors';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
-import { useStationClient } from '@/lib/stationClient';
 import { fmtClockMinute, fmtTime, normalizeStationLocale } from '@/lib/format';
 import {
   contextLine,
@@ -41,6 +40,7 @@ import { useLiteMode } from '@/hooks/useLiteMode';
 import { useRequestSlip, useTrackLike, useVolumeNudge } from '../sharedHooks';
 import type { SkinProps } from '../types';
 import { BoothWindow, RequestWindow, TimelineWindow, type UnitModal } from './UnitWindows';
+import { useCoverSrc } from '@/hooks/useCoverSrc';
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -407,7 +407,6 @@ export default function UnitSkin(_props: SkinProps) {
   const { audioRef, tunedIn, status, volume, muted, offline, signal } = usePlayerAudio();
   const { toggleMute, setVolume } = usePlayerActions();
   const { showOverlay, showTuneIn, tuneInFromOverlay, handleTune } = useTuneInGate();
-  const client = useStationClient();
 
   const stationLocale = normalizeStationLocale(locale);
   const listenerCount = listenerCountOf(listeners);
@@ -476,8 +475,7 @@ export default function UnitSkin(_props: SkinProps) {
     escape: () => setModal(null),
   });
 
-  const coverUrl =
-    !offline && nowPlaying?.subsonic_id ? client.coverUrl(nowPlaying.subsonic_id) : null;
+  const coverUrl = useCoverSrc(offline ? null : nowPlaying?.subsonic_id);
   const coverColors = useCoverColors(coverUrl);
 
   // The grille artwork rides root CSS vars, never inline styles. They change

@@ -2,6 +2,7 @@
 // the rest are the consumer-facing shapes rows.ts maps it to.
 
 import type { LoudnessCurve } from '../loudness-curve.js';
+import type { BeatGridProvenance } from '../../schemas/beat-grid.js';
 
 export type EnergyValue = 'low' | 'medium' | 'high' | null;
 export type TagSource = 'llm' | 'propagated' | 'uncertain-llm' | 'legacy-v1' | 'manual';
@@ -36,6 +37,15 @@ export interface TrackRecord {
   // Last genuine track.getTopTags answer, hit or miss. Set only while the opt-in
   // is on; null = owed a lookup then.
   lastfmTrackTagsAt: string | null;
+  // The album's Discogs styles then genres, lower-cased (discogs-tags.ts); null
+  // = none known. Read through crowd-tags-policy.crowdTags, never alone.
+  discogsTags: string[] | null;
+  // Which Discogs record answered ("master/1234", "release/5678"); null on a
+  // miss or before any lookup.
+  discogsRef: string | null;
+  // When Discogs last answered for this row's album, match or miss; null =
+  // owed a lookup while the opt-in is on.
+  discogsTagsAt: string | null;
   lyricExcerpt: string | null;
   enrichedAt: string | null;
   moods: string[];
@@ -64,6 +74,7 @@ export interface TrackRecord {
   pace: TrackPaceSpan[] | null;     // perceptual energy curve (0..1 per span)
   beats: number[] | null;           // per-beat timestamps (ms)
   bars: number[] | null;            // downbeat (bar) timestamps (ms)
+  gridProvenance?: BeatGridProvenance | null; // absent/null = unknown origin
   keyRanges: TrackKeyRange[] | null; // per-region key (tonic + mode) over time
   // Zero-shot audio moods; [] until scored. Complement the LLM `moods`.
   audioMoods: string[];
@@ -105,6 +116,7 @@ export interface TrackOutro {
   bpm: number | null;        // tail tempo (outros drift/ritard vs the lead)
   beats: number[] | null;    // tail beat grid (ms)
   bars: number[] | null;     // tail downbeat grid (ms)
+  gridProvenance?: BeatGridProvenance | null;
   // Tail vocal-activity spans, absolute ms. [] = no detected tail vocals,
   // null/absent = not computed. Optional because the analyzer OMITS the key when
   // not computed (the backfill probes the raw JSON for it); parseOutroJson
@@ -170,6 +182,11 @@ export interface TrackRow {
   duration_sec: number | null;
   lastfm_tags: string | null;
   lastfm_track_tags_at: string | null;
+  discogs_tags?: string | null;
+  discogs_ref?: string | null;
+  discogs_tags_at?: string | null;
+  discogs_via?: string | null;
+  discogs_due?: number | null;
   lyric_excerpt: string | null;
   enriched_at: string | null;
   moods: string | null;
@@ -193,6 +210,7 @@ export interface TrackRow {
   pace_json: string | null;
   beats_json: string | null;
   bars_json: string | null;
+  grid_provenance_json?: string | null;
   key_ranges_json: string | null;
   audio_moods: string | null;
   audio_descriptors: string | null;
