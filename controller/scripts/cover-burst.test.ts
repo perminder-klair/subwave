@@ -22,7 +22,9 @@ const express = (await import('express')).default;
 const { router: publicRoutes } = await import('../src/routes/public.js');
 const { cors } = await import('../src/middleware/cors.js');
 const placeholder = await import('../src/music/cover-placeholder.js');
-const { coverLimiter, COVER_MAX_IN_FLIGHT, COVER_QUEUE_DEADLINE_MS } = await import('../src/music/cover-limiter.js');
+const {
+  coverLimiter, COVER_MAX_IN_FLIGHT, COVER_QUEUE_DEADLINE_MS, _setCoverQueueDeadlineForTests,
+} = await import('../src/music/cover-limiter.js');
 const coverScan = await import('../src/music/cover-scan.js');
 const { MISSING_TTL_MS, SCAN_READ_WAIT_MS } = await import('../src/music/cover-policy.js');
 
@@ -172,7 +174,13 @@ test('a burst of thumbnails reaches the server at most 4 at a time', async () =>
   assert.equal(fake.peak, COVER_MAX_IN_FLIGHT);
 });
 
-test('a request still queued at the deadline gets 503, never cached, and never reaches the server', async () => {
+test('a request still queued at the deadline gets 503, never cached, and never reaches the server', async (t) => {
+  // The route's answer at the deadline, reached at 300 ms rather than the
+  // production 10 s, which is pinned on its own.
+  assert.equal(COVER_QUEUE_DEADLINE_MS, 10_000);
+  const deadlineMs = 300;
+  _setCoverQueueDeadlineForTests(deadlineMs);
+  t.after(() => _setCoverQueueDeadlineForTests(null));
   const release: Array<() => void> = [];
   const holders = Array.from({ length: COVER_MAX_IN_FLIGHT }, () =>
     coverLimiter.run(() => new Promise<void>(resolve => { release.push(resolve); })));
@@ -181,7 +189,7 @@ test('a request still queued at the deadline gets 503, never cached, and never r
     const r = await get('/cover/queued1');
     assert.equal(r.status, 503);
     assert.equal(r.cache, 'no-store');
-    assert.ok(Date.now() - t0 >= COVER_QUEUE_DEADLINE_MS - 100);
+    assert.ok(Date.now() - t0 >= deadlineMs - 20);
     assert.equal(askedFor('queued1'), 0);
   } finally {
     release.forEach(open => open());
@@ -234,14 +242,19 @@ test('an unknown scan state fails open: the miss is believed, as before', async 
   assert.equal(fake.scanReads, 1);
 });
 
-test('a scan read slower than its wait never holds the cover: the miss is believed', async () => {
+test('a scan read slower than its wait never holds the cover: the miss is believed', async (t) => {
+  // The wait runs at 200 ms here; the production 2 s is pinned on its own.
+  assert.equal(SCAN_READ_WAIT_MS, 2_000);
+  const waitMs = 200;
+  coverScan._setScanReadWaitForTests(waitMs);
+  t.after(() => coverScan._setScanReadWaitForTests(null));
   fake.scan = { scanning: true };
-  fake.scanDelayMs = SCAN_READ_WAIT_MS + 1_000;
+  fake.scanDelayMs = waitMs + 1_000;
   fake.script.set('slowscan1', ['ph']);
   const t0 = Date.now();
   const r = await get('/cover/slowscan1');
   const took = Date.now() - t0;
-  assert.ok(took < SCAN_READ_WAIT_MS + 900, `answered in ${took} ms`);
+  assert.ok(took < waitMs + 900, `answered in ${took} ms`);
   assert.equal(r.cache, 'public, max-age=30', 'unknown in time: believed');
 });
 

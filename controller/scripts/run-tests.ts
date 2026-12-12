@@ -2,7 +2,8 @@
 // and hands the list to `node --test`, which runs each file as its own
 // subprocess. Registration is just dropping the file in here.
 //
-//   npm test                     # run the whole suite, one file at a time
+//   npm test                     # run the whole suite, 4 files at a time
+//   npm test -- --jobs 1         # one file at a time
 //   npm test -- picker           # run only files whose name matches "picker"
 //   npm test -- --jobs 12        # run up to 12 files at once
 //   npm test -- --jobs auto      # one file per available CPU
@@ -36,7 +37,7 @@
 // over, and SUBWAVE_TEST_STATE_DIR_BEFORE_PRELOAD is what the preload found in
 // STATE_DIR before replacing it. They match only when layer 1 reached the file.
 //
-// Concurrency defaults to 1, and parallel runs are opt-in. Files never share a
+// Concurrency defaults to 4 (test-utils/run-args.ts says why). Files never share a
 // process (env vars and module state stay apart) or, given layer 2, a
 // STATE_DIR, but they do share the host. A test that reserves a port must keep
 // it bound (listen(0), never close it and bind the number again), and one that
@@ -94,8 +95,10 @@ const testEnv: NodeJS.ProcessEnv = { ...process.env, STATE_DIR: stateDir, SUBWAV
 delete testEnv.MUSICBRAINZ_URL;
 
 // `--import tsx` loads .ts directly and is inherited by each subprocess, as is
-// the state-dir preload. The spec reporter is forced so a non-TTY doesn't fall
-// back to TAP.
+// the state-dir preload and the server-socket unref (test-utils/
+// unref-server-sockets.ts: a fixture server's idle keep-alive connections no
+// longer hold a finished file open for 5 s). The spec reporter is forced so a
+// non-TTY doesn't fall back to TAP.
 const { status } = spawnSync(
   process.execPath,
   [
@@ -103,6 +106,8 @@ const { status } = spawnSync(
     'tsx',
     '--import',
     pathToFileURL(join(scriptsDir, 'test-utils', 'state-dir.ts')).href,
+    '--import',
+    pathToFileURL(join(scriptsDir, 'test-utils', 'unref-server-sockets.ts')).href,
     '--test',
     `--test-concurrency=${jobs}`,
     '--test-reporter=spec',
