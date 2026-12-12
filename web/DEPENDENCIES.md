@@ -57,3 +57,8 @@ encoding the skin reads from tui's internals. Then look at the skin in a browser
 
 Run `npm run lint`, `npm test`, and `npm run build` after dependency changes.
 For Zod changes, run the controller's checks and regenerate the schema mirror too.
+
+The Station Brain uses `react-force-graph-2d` 1.29.2 (MIT), loaded only in
+the browser. The former optional 3D renderer and its dedicated dependencies
+have been removed. The Library Observatory retains its existing Three.js
+dependency. Unrelated locked versions and platform metadata are preserved.

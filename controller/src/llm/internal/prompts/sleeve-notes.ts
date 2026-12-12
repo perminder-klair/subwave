@@ -2,9 +2,11 @@
 // This deliberately knows nothing about picker reasoning, tool transcripts, or
 // the model prompt: it is a small trusted packet for the main DJ link path.
 
+import * as settings from '../../../settings.js';
 import { trackEraYear } from '../../../music/show-filter.js';
 import { albumIsCompilation } from '../../../music/album-facts.js';
 import { unairedFlag, type AiredIndex } from '../../../music/airing.js';
+import { canonicalReleaseForLocalTrack } from '../../../sleeve-notes/research-repository.js';
 import { releaseYearAgo } from '../../../broadcast/date-policy.js';
 
 export const RELEASE_YEAR_MENTION_FREQUENCIES = ['regular', 'occasional', 'rare'] as const;
@@ -25,12 +27,27 @@ function text(value: unknown, max = 180): string {
  */
 export function sleeveNotesFor(track: any, stationYear: number | null = null): string[] {
   const notes: string[] = [];
-  const album = text(track?.album);
+  let canonicalRelease: ReturnType<typeof canonicalReleaseForLocalTrack> = null;
+  try {
+    const localTrackId = String(track?.id ?? '').trim();
+    // Ordinary links also run on stations that never enable research. Do not
+    // open or migrate the optional store just to assemble their library facts.
+    if (localTrackId && settings.get().djBehaviour.extendedSleeveNotes === true) {
+      canonicalRelease = canonicalReleaseForLocalTrack(localTrackId);
+    }
+  } catch {
+    // Canonical metadata is an optional enrichment. Keep ordinary library
+    // facts available if its local research store cannot be read.
+  }
+  const album = text(canonicalRelease?.title ?? track?.album);
   const title = text(track?.title);
   if (album && album.toLocaleLowerCase() !== title.toLocaleLowerCase() && !albumIsCompilation(track)) {
     notes.push(`Album: ${album}.`);
   }
-  const year = trackEraYear(track);
+  const canonicalYear = canonicalRelease?.date?.match(/^(\d{4})(?:-|$)/)?.[1];
+  const year = canonicalRelease
+    ? (canonicalYear ? Number(canonicalYear) : null)
+    : trackEraYear(track);
   if (year != null && Number.isInteger(year) && year >= 1880 && (stationYear == null || year <= stationYear)) {
     const ago = releaseYearAgo(year, stationYear);
     notes.push(ago ? `Release year: ${year} (${ago}).` : `Release year: ${year}.`);

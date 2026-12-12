@@ -34,6 +34,8 @@ export async function djObject({
   telemetry = {},
   // Includes the tighter simple-segment caller budget; never reset for failover.
   signal = undefined,
+  // Optional diagnostics callback; the return value remains the decoded object.
+  onUsage = undefined,
 }: any): Promise<any> {
   return withFailover(
     kind,
@@ -94,19 +96,28 @@ export async function djObject({
               // failover/retry classifiers read messages — a reply mentioning
               // "Forbidden" or a "quota" must not read as a provider rejection.
               // Raw output rides along for diagnosis, as before.
-              const err: any = new Error('object recovery reply was not valid JSON for the schema', { cause: parseErr });
-              err.text = result.text || '';
-              err.finishReason = result.finishReason;
+              const message = parseErr instanceof SyntaxError
+                ? 'object recovery reply was not valid JSON'
+                : 'object recovery reply was valid JSON but did not match the required schema';
+              const err = Object.assign(new Error(message, { cause: parseErr }), {
+                text: result.text || '', finishReason: result.finishReason,
+              });
               throw err;
             }
             perf = perfOf(result);
             warnings = warningsOf(result);
           }
+          const usage = meter.usage();
+          try {
+            // Recovery attempts share billing, but the adaptive context target
+            // must use one prompt's peak size rather than their summed input.
+            onUsage?.({ input: meter.contextPeakInput() || usage.input, output: usage.output });
+          } catch { /* Diagnostics must not fail a generation. */ }
           return {
             value: object,
             via: lastVia,
             sampling: samplingWithLocalKnobs(l.cfg, { temperature }),
-            usage: meter.usage(),
+            usage,
             perf,
             warnings,
             // Keep /debug output complete; durable events still apply cap().

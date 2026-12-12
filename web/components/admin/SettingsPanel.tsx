@@ -601,6 +601,12 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 saveSettings={saveSettings} fieldErrors={fieldErrors}
               />
             )}
+            {activeSection === 'selection' && (
+              <MusicSelectionSection
+                data={data} form={form} setForm={updateForm} busy={busy}
+                saveSettings={saveSettings} fieldErrors={fieldErrors}
+              />
+            )}
             {!hosted && activeSection === 'llm' && data.llm && (
               <LlmSection
                 data={data} form={form} setForm={updateForm} busy={busy}

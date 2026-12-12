@@ -25,5 +25,6 @@ export const MANUAL_PAGES: ManualPageEntry[] = [
   { href: '/manual/music-sources', label: 'Music Sources' },
   { href: '/manual/mcp', label: 'Agent Access' },
   { href: '/manual/concepts', label: 'Concepts' },
+  { href: '/manual/sleeve-notes', label: 'Extended Sleeve Notes' },
   { href: '/manual/faq', label: 'FAQ' },
 ];

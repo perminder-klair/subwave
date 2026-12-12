@@ -111,6 +111,7 @@ router.get('/settings', requireAdmin, async (req, res) => {
         // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
         autoReturn: { minutes: autoReturnMinutes() },
         djBehaviour: s.djBehaviour,
+        sleeveNotes: s.sleeveNotes,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,
         // Crossfade-relative floor, shared with the admin/show UI so client

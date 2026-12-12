@@ -1,3 +1,5 @@
+import { fitsSpeechDeadline, type SpeechDeadline } from './speech-budget.js';
+import { recordSleeveNotesSegmentAir, releaseSleeveNotesSegment } from '../sleeve-notes/segment-ledger.js';
 import { prepareEpisodeContext } from './show-preparation.js';
 // Queue class and public singleton; helper implementations live in queue/.
 
@@ -110,6 +112,8 @@ import {
 } from './queue/pause-voice-delivery.js';
 import * as webhooks from './webhooks.js';
 import * as scrobble from './scrobble.js';
+import { admitSleeveNotesEncounter } from '../sleeve-notes/admission.js';
+import { recordExtendedSleeveNoteAired, releaseExtendedSleeveNoteReservation } from '../sleeve-notes/link-selection.js';
 import * as liquidsoapControl from './liquidsoap-control.js';
 import {
   cueProbeBudgetMs,
@@ -200,6 +204,7 @@ import type { PendingTalk } from './queue/kinds.js';
 import {
   BED_MARKER_FRESH_MS,
   VOICE_LEADIN_MS,
+  SpeechPublicationCancelled,
   HANDOFF_TO_AIR_MS,
   VOICE_HOLD_MAX_MS,
   airVoice,
@@ -276,6 +281,48 @@ function sameDrops(now: readonly PlacedDrop[] | undefined, then: readonly Placed
   return !!now && now.length === then.length && now.every((d, i) => d.id === then[i].id);
 }
 
+// Both queueing and confirmed playback are admission points. Deferring this
+// tiny local write keeps the queue mutation and watcher tick entirely free of
+// Sleeve Notes work. The new admission path records an encounter and one
+// durable MusicBrainz match task; it never contacts a provider here.
+function admitSleeveNotesLater(
+  track: {
+    id?: string | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+  },
+  source: 'queue' | 'played',
+  priority = 0,
+): void {
+  // Capture at the confirmed track event, before the deferred write or a roster change.
+  const encounteredAt = new Date().toISOString();
+  const host = source === 'played' ? settings.getOnAirRoster().host : null;
+  const playbackHost = host ? { id: host.id, name: host.name } : null;
+  setTimeout(() => {
+    try {
+      admitSleeveNotesEncounter(
+        {
+          localTrackId: track.id,
+          title: track.title,
+          artist: track.artist,
+          releaseTitle: track.album,
+          encounteredAt,
+          host: playbackHost,
+        },
+        source,
+        priority,
+      );
+    } catch {}
+  }, 0).unref();
+}
+
+function releaseSleeveNoteUse(useId: string | null | undefined): void {
+  if (!useId) return;
+  try {
+    releaseExtendedSleeveNoteReservation(useId);
+  } catch {}
+}
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
 const OVERLAY_HEAD_WINDOW_MS = NOW_PLAYING_POLL_MS * 2;
@@ -300,6 +347,10 @@ interface SegmentDesc {
   logText?: string | null;
   /** Whether this segment also fires the legacy dj.say/dj.link event. */
   legacy?: boolean;
+  /** Track the segment accompanies, captured before the asynchronous air wait. */
+  track?: Track | null;
+  /** Sleeve Notes claim use tied to this link, if any. */
+  sleeveClaimUseId?: string | null;
   /** A multi-line handoff becomes aired only when its final line reaches the
    * live edge. Single-line handoffs omit this and settle as before. */
   settlesHandoff?: boolean;
@@ -314,6 +365,7 @@ interface PendingVoice {
     wavPath: string;
     persona: Persona | null;
     meta: TurnMeta;
+    sleeveClaimUseId?: string | null;
     settlesHandoff?: boolean;
   }[];
   /** Daypart the model was allowed to claim, or null. stationIdDaypartDrifted
@@ -663,6 +715,7 @@ class Queue {
     const render = this._introRenders.start(item, () => this._speak(expected.script!, {
       kind,
       persona: expected.persona,
+      sleeveClaimUseId: item.sleeveClaimUseId ?? null,
     }));
     void render.then(result => {
       if (result.status === 'rendered') {
@@ -698,6 +751,8 @@ class Queue {
       handover: this.promptHandoverAt(item.selectionShowAt),
     });
     if (!spoken) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
+      item.sleeveClaimUseId = null;
       item.introScript = null;
       item.introPersona = null;
       item.introHostSpeech = null;
@@ -717,6 +772,9 @@ class Queue {
     for (const item of this.upcoming) {
       if (item.sent || item.confirmedInLiquidsoap || item.introAired || item.bedded) continue;
       if (!shouldDropObsoleteHostSpeech(item, live)) continue;
+      this._introRenders.invalidate(item);
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
+      item.sleeveClaimUseId = null;
       this.clearLink(item);
       dropped += 1;
     }
@@ -1178,7 +1236,7 @@ class Queue {
   // the reason says which) and the track
   // will play without it. The gate lives here, so this is how a caller that records
   // its own copy of the line learns it was never said.
-  async push({ track, requestId = null, requestedBy = null, dedication = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onIntroDropped }: {
+  async push({ track, requestId = null, requestedBy = null, dedication = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, sleeveClaimUseId = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onStandInDropped, onIntroDropped }: {
     track: Track;
     requestId?: string | null;
     requestedBy?: string | null;
@@ -1193,11 +1251,13 @@ class Queue {
     introKind?: string;
     introPersona?: Persona | null;
     introHostSpeech?: HostSpeechStamp | null;
+    sleeveClaimUseId?: string | null;
     aiPicked?: boolean;
     allowDuplicate?: boolean;
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
     linkClockAt?: Date | number | null;
     selectionShowAt?: Date | number | null;
+    onStandInDropped?: () => void;
     onIntroDropped?: (reason: SpeechDrop) => void;
   }) {
     // The blocklist is absolute — even explicit manual queueing is refused
@@ -1244,6 +1304,8 @@ class Queue {
       introScript = null;
       introPersona = null;
       introHostSpeech = null;
+      releaseSleeveNoteUse(sleeveClaimUseId);
+      sleeveClaimUseId = null;
     }
     // A pick's link and a request intro are model-written too: a stand-in goes,
     // and the track plays without a link. A checked script arrives in its
@@ -1255,7 +1317,10 @@ class Queue {
         : stripSpeakerLabel(introScript, speaker?.name ? [speaker.name] : []);
       const { text: spoken, dropped } = this.speakableLine(written, introKind, { persona: speaker, names: introNames(introScript, track, requestedBy, linkPrev), credits: introCredits(track, requestedBy, linkPrev), handover: this.promptHandoverAt(selectionAt) });
       if (!spoken) {
+        if (written.trim()) onStandInDropped?.();
         if (dropped) onIntroDropped?.(dropped);
+        releaseSleeveNoteUse(sleeveClaimUseId);
+        sleeveClaimUseId = null;
         introScript = null;
         introPersona = null;
         introHostSpeech = null;
@@ -1266,6 +1331,7 @@ class Queue {
     const item = {
       qid: newQid(),
       track, requestId, requestedBy, dedication, operator, intent, introScript, introLabelChecked: true, ...(introScript ? { introScriptChecked: true } : {}), introKind, introPersona, introHostSpeech,
+      sleeveClaimUseId: introScript && introKind === 'link' ? sleeveClaimUseId : null,
       // Links are editorially scoped to the session that wrote them. Preserve
       // the key alongside the persona: persona alone cannot distinguish two
       // adjacent shows hosted by the same DJ.
@@ -1305,6 +1371,9 @@ class Queue {
     }
     this.warnIfSwallowedByCrossfade(item);
     this.persist();
+    // Candidate admission is deferred out of the queue mutation. It is never
+    // awaited and makes no provider request while the feature is off.
+    admitSleeveNotesLater(track, 'queue');
     this.drainToLiquidsoap();  // fire-and-forget
     // LRCLIB synced-lyrics fallback (music/lyrics-sources.ts): asked now, while
     // the track waits its turn, so a refused lookup has minutes to clear before
@@ -1378,6 +1447,9 @@ class Queue {
     const keep = this.upcoming.filter(i => i.sent || !blocklist.isBlocked(i.track));
     const dropped = this.upcoming.length - keep.length;
     if (dropped > 0) {
+      for (const item of this.upcoming) {
+        if (!item.sent && blocklist.isBlocked(item.track)) releaseSleeveNoteUse(item.sleeveClaimUseId);
+      }
       const before = this.upcoming;
       this.upcoming = keep;
       this.settleRemovedDrops(before, 'blocked');
@@ -3180,8 +3252,31 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, noClockClaim = false, names = [], credits = [], clip = null }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[]; clip?: string | null } = {},
+    {
+      persona = null,
+      meta = {},
+      pauseTalkEligible = false,
+      sfx: selectedSfx = null,
+      hostSpeech = null,
+      noClockClaim = false,
+      sleeveClaimUseId = null,
+      speechDeadline = null,
+      names = [],
+      credits = [],
+      clip = null,
+    }: {
+      persona?: Persona | null;
+      meta?: TurnMeta;
+      pauseTalkEligible?: boolean;
+      sfx?: string | null;
+      hostSpeech?: HostSpeechStamp | null;
+      noClockClaim?: boolean;
+      sleeveClaimUseId?: string | null;
+      speechDeadline?: SpeechDeadline | null;
+      names?: readonly unknown[];
+      credits?: readonly unknown[];
+      clip?: string | null;
+    } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -3197,16 +3292,23 @@ class Queue {
     const verbatim = meta?.verbatim === true;
     const { text: safeText, dropped } = this.speakableLine(written, kind, { verbatim, persona: speaker, names: [...names, ...writerSources(text)], credits });
     if (!safeText) {
+      releaseSleeveNoteUse(sleeveClaimUseId);
       return {
         accepted: false, deferred: false, completed: Promise.resolve(false),
         ...(dropped ? { reason: dropped } : {}),
       };
     }
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
+      releaseSleeveNoteUse(sleeveClaimUseId);
       return { accepted: false, deferred: false, completed: Promise.resolve(false) };
     }
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} — the show handoff has already claimed this boundary`);
+      releaseSleeveNoteUse(sleeveClaimUseId);
+      return { accepted: false, deferred: false, completed: Promise.resolve(false) };
+    }
+    if (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes) {
+      releaseSleeveNoteUse(sleeveClaimUseId);
       return { accepted: false, deferred: false, completed: Promise.resolve(false) };
     }
     // Until its handoff the clip is invisible to the overlay's song reservation
@@ -3215,12 +3317,18 @@ class Queue {
     const inFlight = currentTalkAir() === 'immediate';
     if (inFlight) this._talkInFlight++;
     try {
-      const wavPath = clip ?? await this._speak(safeText, { kind, persona });
+      const wavPath = clip ?? await this._speak(safeText, { kind, persona, sleeveClaimUseId });
+      if (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes) {
+        releaseSleeveNoteUse(sleeveClaimUseId);
+        return { accepted: false, deferred: false, completed: Promise.resolve(false) };
+      }
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
+        releaseSleeveNoteUse(sleeveClaimUseId);
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
       if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
         this.log('scheduler', `Dropped ${kind} — the show handoff completed while it rendered`);
+        releaseSleeveNoteUse(sleeveClaimUseId);
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
       // An operator's press placed before a queued track (placed-line.ts):
@@ -3248,39 +3356,68 @@ class Queue {
       const placement = resolveTalkPlacement({ pauseTalk, talkAir: currentTalkAir() });
       if (placement !== 'immediate') {
         let settle!: (aired: boolean) => void;
-        const completed = new Promise<boolean>(resolve => { settle = resolve; });
-        const accepted = this.holdForNextTrack(kind, [{ text: safeText, wavPath, persona, meta }], {
-          exchange: false,
-          pauseTalk: placement === 'pause-talk',
-          sfx: selectedSfx,
-          onCompleted: settle,
-          notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null,
-          hostSpeech,
-          noClockClaim,
+        const completed = new Promise<boolean>(resolve => {
+          settle = resolve;
         });
-        if (!accepted) settle(false);
+        const accepted = this.holdForNextTrack(
+          kind,
+          [{ text: safeText, wavPath, persona, meta, sleeveClaimUseId }],
+          {
+            exchange: false,
+            pauseTalk: placement === 'pause-talk',
+            sfx: selectedSfx,
+            onCompleted: settle,
+            notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null,
+            hostSpeech,
+            noClockClaim,
+          },
+        );
+        if (!accepted) {
+          releaseSleeveNoteUse(sleeveClaimUseId);
+          settle(false);
+        }
         if (accepted && placement === 'pause-talk') void this.drainToLiquidsoap();
         return { accepted, deferred: true, completed };
+      }
+      if (
+        speechDeadline &&
+        !fitsSpeechDeadline(speechDeadline, this.current, speechDurationMs(wavPath, safeText))
+      ) {
+        this.log('scheduler', `Dropped ${kind} — rendered speech no longer fits this track`);
+        releaseSleeveNoteUse(sleeveClaimUseId);
+        return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
       // No bed here by construction — announce() speaks without queueing a
       // track, so there is nothing for maybePushBed to have bedded.
       const channel = voiceChannelFor(kind);
-      const targetFile = channel === 'intro'
-        ? config.liquidsoap.introFile
-        : config.liquidsoap.sayFile;
-      // An operator's say, segment or skill rides its first accepted line
-      // (operator-lines.ts), and onSpoken writes the press when it airs.
-      const seg: SegmentDesc = { kind, channel, text: safeText, meta: { ...meta, ...claimOperatorPress() }, persona };
+      const targetFile =
+        channel === 'intro' ? config.liquidsoap.introFile : config.liquidsoap.sayFile;
+
+      const seg: SegmentDesc = {
+        kind,
+        channel,
+        text: safeText,
+        meta: { ...meta, ...claimOperatorPress() },
+        persona,
+        track: this.current?.track ?? null,
+        sleeveClaimUseId,
+      };
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
+        releaseSleeveNoteUse(sleeveClaimUseId);
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
-      // A clip made elsewhere takes no engine or persona trim: a drop was
-      // levelled (loudnorm) when it came in. Voice levelling (clip-level.ts)
-      // leaves it alone too, since only tts.speak() measures a clip and an
-      // unmeasured one trims 0, so it airs at the level it was imported at.
-      const handoff = await this._airVoice(targetFile, wavPath, safeText, clip ? 0 : voiceGainDb(kind, persona), {
-        onQueued: q => this.onQueued(q, seg),
-      });
+      const handoff = await this._airVoice(
+        targetFile,
+        wavPath,
+        safeText,
+        clip ? 0 : voiceGainDb(kind, persona),
+        {
+          onQueued: q => this.onQueued(q, seg),
+          beforeWrite: kind === 'sleeve-notes' ? () => session.isHostSpeechCurrent(hostSpeech)
+            && settings.get().djBehaviour.extendedSleeveNotes
+            && !session.handoffInProgress() : undefined,
+        },
+      );
       // Bookkeeping runs when the words reach the stream, not at handoff
       // (#1382). A mixer that writes no marker resolves immediately with a null
       // stamp, which is the old timing byte for byte.
@@ -3288,7 +3425,8 @@ class Queue {
       if (selectedSfx) await this.playSfx(selectedSfx, { underVoice: true });
       return { accepted: true, deferred: false, completed };
     } catch (err) {
-      this.log('error', `Announce failed: ${(err as Error).message}`);
+      releaseSleeveNoteUse(sleeveClaimUseId);
+      this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Announce failed: ${(err as Error).message}`);
       return { accepted: false, deferred: false, completed: Promise.resolve(false) };
     } finally {
       if (inFlight) this._talkInFlight--;
@@ -3352,10 +3490,16 @@ class Queue {
 
   async onSpoken(handoff: VoiceHandoff, {
     kind, channel, text, meta = {}, persona = null, logText = null, legacy = true,
-    settlesHandoff = true,
+    settlesHandoff = true, track: _track = null, sleeveClaimUseId = null,
   }: SegmentDesc): Promise<boolean> {
     const airedAt = await handoff.aired;
     try {
+      if (kind === 'sleeve-notes') {
+        try { recordSleeveNotesSegmentAir(meta, normalizeForDisplay(text), airedAt); } catch {}
+      }
+      if (kind === 'link' && sleeveClaimUseId && airedAt != null) {
+        try { recordExtendedSleeveNoteAired(sleeveClaimUseId, airedAt); } catch {}
+      }
       const safeText = normalizeForDisplay(text);
       const safeLogText = logText == null ? safeText : normalizeForDisplay(logText);
       this.log(kind, safeLogText);
@@ -3427,7 +3571,7 @@ class Queue {
   //
   // Each line is booth-logged speaker-prefixed and appended to the session
   // tagged with its speaker, so windowMessages names a guest's words as theirs.
-  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {}): Promise<boolean> {
+  async announceExchange(lines: { persona: Persona; text: string; meta?: TurnMeta }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; speechDeadline?: SpeechDeadline | null; hostSpeech?: HostSpeechStamp | null } = {}): Promise<boolean> {
     return (await this.deliverExchange(lines, kind, opts)).accepted;
   }
 
@@ -3443,15 +3587,17 @@ class Queue {
   // for the next boundary and airs inside a silent break, every line batched
   // (onPauseTalkStarted). Banter, programme beats and handoffs never pass it.
   async deliverExchange(
-    lines: { persona: Persona; text: string }[],
+    lines: { persona: Persona; text: string; meta?: TurnMeta }[],
     kind = 'banter',
-    { castNames = [], pauseTalkEligible = false }: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {},
+    { castNames = [], pauseTalkEligible = false, speechDeadline = null, hostSpeech = null }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; speechDeadline?: SpeechDeadline | null; hostSpeech?: HostSpeechStamp | null } = {},
   ): Promise<ExchangeOutcome> {
+    if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return { accepted: false };
+    if (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes) return { accepted: false };
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff has already claimed this boundary`);
       return { accepted: false, reason: 'boundary-taken' };
     }
-    const rendered: { persona: Persona; text: string; wavPath: string }[] = [];
+    const rendered: { persona: Persona; text: string; wavPath: string; meta?: TurnMeta }[] = [];
     // The whole cast, not just the line's own speaker: a model that prefixes a
     // label picks any name on the call sheet, including the one it is replying to.
     const knownNames = [...castNames, ...lines.map(l => l.persona?.name).filter(Boolean) as string[]];
@@ -3459,6 +3605,8 @@ class Queue {
       // Each clip owns its speaker's gain, attribution and live-edge marker.
       // Conversational batching must preserve those before it can air here.
       for (const l of lines) {
+        if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return { accepted: false };
+        if (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes) return { accepted: false };
         const text = this.speakable(stripSpeakerLabel(l.text || '', knownNames), kind, { persona: l.persona, cast: lines.map(c => c.persona) });
         if (!text) continue;
         const wavPath = await this._speak(text, { kind, persona: l.persona });
@@ -3468,7 +3616,7 @@ class Queue {
       this.log('error', `Exchange render failed: ${(err as Error).message}`);
       return { accepted: false };
     }
-    if (!rendered.length) return { accepted: false };
+    if (!rendered.length || (hostSpeech && !session.isHostSpeechCurrent(hostSpeech))) return { accepted: false };
     // Placed before a queued track (placed-line.ts): every line waits there,
     // in order, as one press.
     const placing = currentPlacement();
@@ -3496,8 +3644,8 @@ class Queue {
     if (placement === 'pause-talk') {
       const held = this.holdForNextTrack(
         kind,
-        rendered.map(l => ({ text: l.text, wavPath: l.wavPath, persona: l.persona, meta: {} })),
-        { exchange: true, pauseTalk: true },
+        rendered.map(l => ({ text: l.text, wavPath: l.wavPath, persona: l.persona, meta: l.meta ?? {} })),
+        { exchange: true, pauseTalk: true, hostSpeech },
       );
       if (!held) return { accepted: false, reason: 'boundary-taken' };
       void this.drainToLiquidsoap();
@@ -3512,34 +3660,52 @@ class Queue {
           text: l.text,
           wavPath: l.wavPath,
           persona: l.persona,
-          meta: {},
+          meta: l.meta ?? {},
           settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
         })),
-        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null },
+        { exchange: true, notBefore: kind === 'handoff' ? session.handoffBoundaryAt() : null, hostSpeech },
       );
       // rendered is non-empty, so a refusal here is the boundary: a clip
       // already waiting, or a committed pause-and-talk break.
       return held ? { accepted: true } : { accepted: false, reason: 'boundary-taken' };
     }
+    if (speechDeadline && !fitsSpeechDeadline(speechDeadline, this.current, rendered.reduce((sum, line) => sum + speechDurationMs(line.wavPath, line.text), 0))) {
+      this.log('scheduler', `Dropped ${kind} exchange — rendered speech no longer fits this track`);
+      return { accepted: false };
+    }
     const segs: SegmentDesc[] = rendered.map((l, index) => ({
       ...exchangeSegment(l, kind),
+      meta: { ...exchangeSegment(l, kind).meta, ...l.meta },
       settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
     }));
     // An operator's segment or skill rides the exchange's first line.
     segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
     if (!batchExchangeDelivery()) {
       for (const [index, l] of rendered.entries()) {
+        if ((hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) || (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes)) {
+          if (kind === 'sleeve-notes') releaseSleeveNotesSegment(l.meta ?? {});
+          return { accepted: false };
+        }
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
+          if (kind === 'sleeve-notes') releaseSleeveNotesSegment(l.meta ?? {});
           this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
           return { accepted: false, reason: 'boundary-taken' };
         }
         try {
           const handoff = await this._airVoice(config.liquidsoap.sayFile, l.wavPath, l.text, voiceGainDb(kind, l.persona), {
             onQueued: q => this.onQueued(q, segs[index]),
+            beforeWrite: kind === 'sleeve-notes' ? () => (!hostSpeech || session.isHostSpeechCurrent(hostSpeech))
+              && settings.get().djBehaviour.extendedSleeveNotes && !session.handoffInProgress() : undefined,
           });
+          if (!handoff) {
+            if (kind === 'sleeve-notes') releaseSleeveNotesSegment(l.meta ?? {});
+            return { accepted: false };
+          }
           this.onSpoken(handoff, segs[index]);
         } catch (err) {
-          this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
+          if (kind === 'sleeve-notes') releaseSleeveNotesSegment(l.meta ?? {});
+          this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Exchange line failed to air: ${(err as Error).message}`);
+          if (kind === 'sleeve-notes') return { accepted: false };
         }
       }
       webhooks.notify('dj.say', {
@@ -3570,6 +3736,8 @@ class Queue {
           // The handoff can claim the boundary while the exchange is being
           // written out; the lines that already landed still air and log.
           beforeWrite: () => {
+            if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return false;
+            if (kind === 'sleeve-notes' && !settings.get().djBehaviour.extendedSleeveNotes) return false;
             if (!suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) return true;
             if (!droppedForHandoff) {
               droppedForHandoff = true;
@@ -3577,7 +3745,10 @@ class Queue {
             }
             return false;
           },
-          onWriteError: err => this.log('error', `Exchange line failed to air: ${(err as Error).message}`),
+          onWriteError: (err, index) => {
+            if (kind === 'sleeve-notes') releaseSleeveNotesSegment(rendered[index]?.meta ?? {});
+            this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Exchange line failed to air: ${(err as Error).message}`);
+          },
         },
       );
     } catch (err) {
@@ -3586,6 +3757,7 @@ class Queue {
     }
     for (const [index, handoff] of handoffs.entries()) {
       if (handoff) this.onSpoken(handoff, segs[index]);
+      else if (kind === 'sleeve-notes') releaseSleeveNotesSegment(rendered[index]?.meta ?? {});
     }
     if (droppedForHandoff) return { accepted: false, reason: 'boundary-taken' };
     // One webhook for the whole exchange — per-line events would read as five
@@ -3689,6 +3861,11 @@ class Queue {
     } = {},
   ): boolean {
     if (!clips.length) return false;
+    if(kind==='sleeve-notes'&&!settings.get().djBehaviour.extendedSleeveNotes){
+      for(const clip of clips)releaseSleeveNotesSegment(clip.meta);
+      onCompleted?.(false);
+      return false;
+    }
     const superseded = this._pendingVoice;
     // Once the silence handoff has an id it is a committed music-timeline
     // request, not a cancellable forecast. Replacing it would leave a real gap
@@ -3762,7 +3939,11 @@ class Queue {
       this.log('scheduler', `Pause-and-talk ${p.kind} falling back to ducked boundary speech — ${item.requestedBy ? 'listener request' : 'stem blend'} owns this seam`);
       return false;
     }
-    const clips = p.clips.filter(c => existsSync(c.wavPath));
+    const clips = p.clips.filter(c => {
+      const exists=existsSync(c.wavPath);
+      if (!exists && p.kind==='sleeve-notes') releaseSleeveNotesSegment(c.meta);
+      return exists;
+    });
     if (!clips.length) {
       this.dropPendingVoice('its pause-and-talk clip was reaped before the boundary');
       return false;
@@ -3846,6 +4027,13 @@ class Queue {
   // ident: sign-off + greeting name the station, the outgoing show and the
   // incoming one, so an ident in front of it is three spoken segments in a row
   // saying overlapping things. The next cron fire schedules a fresh ident.
+  /** Yield research to active drains, picks, speech rendering and handoffs.
+   * A rendered clip waiting for a vocal-safe boundary is idle, not busy. */
+  playbackCriticalBusy(): boolean {
+    return this.senderBusy || this.pickerBusy || this._introRenders.busy()
+      || session.handoffInProgress();
+  }
+
   dropPendingVoice(reason: string) {
     const p = this._pendingVoice;
     if (!p) return;
@@ -3859,6 +4047,10 @@ class Queue {
       return;
     }
     this._pendingVoice = null;
+    for (const clip of p.clips) {
+      releaseSleeveNoteUse(clip.sleeveClaimUseId);
+      if (p.kind==='sleeve-notes') releaseSleeveNotesSegment(clip.meta);
+    }
     if (p.kind === 'handoff') {
       if (this._handoffBoundaryTimer) clearTimeout(this._handoffBoundaryTimer);
       this._handoffBoundaryTimer = null;
@@ -3930,6 +4122,10 @@ class Queue {
     // Bounded so a silence that never reaches the mixer cannot pin the one
     // pending slot: past the arm limit the break disarms and the clip falls
     // through to ordinary ducked delivery below.
+    if(this._pendingVoice?.kind==='sleeve-notes'&&!settings.get().djBehaviour.extendedSleeveNotes){
+      this.dropPendingVoice('Extended Sleeve Notes was disabled');
+      if(!this._pendingVoice)return;
+    }
     const committed = this._pendingVoice;
     if (committed?.pauseId) {
       if (!pauseTalkArmExpired(committed.pauseArmedAt, Date.now())) return;
@@ -4054,7 +4250,11 @@ class Queue {
     // nothing left to air. A partially reaped exchange airs what survives
     // rather than nothing — the alternative is silence on a boundary the
     // planner already spent a slot on.
-    const clips = p.clips.filter(c => existsSync(c.wavPath));
+    const clips = p.clips.filter(c => {
+      const exists=existsSync(c.wavPath);
+      if (!exists && p.kind==='sleeve-notes') releaseSleeveNotesSegment(c.meta);
+      return exists;
+    });
     if (!clips.length) {
       if (p.kind === 'handoff') session.markHandoffAired();
       p.onCompleted?.(false);
@@ -4082,8 +4282,11 @@ class Queue {
           meta: { ...clip.meta, ...exchangeSegment(clip, p.kind).meta },
           channel: 'intro',
           settlesHandoff: clip.settlesHandoff,
+          track: this.current?.track ?? null,
+          sleeveClaimUseId: clip.sleeveClaimUseId,
         }
-      : { kind: p.kind, channel: 'intro', text: clip.text, meta: clip.meta, persona: clip.persona };
+      : { kind: p.kind, channel: 'intro', text: clip.text, meta: clip.meta, persona: clip.persona,
+          track: this.current?.track ?? null, sleeveClaimUseId: clip.sleeveClaimUseId };
     const segs = clips.map(segFor);
     if (p.exchange && batchExchangeDelivery()) {
       // One batch for the conversation, so the intro queue never drains between
@@ -4100,15 +4303,22 @@ class Queue {
             onQueued: q => this.onQueued(q, segs[index]),
           })),
           {
+            beforeWrite: () => p.kind !== 'sleeve-notes' || (session.isHostSpeechCurrent(p.hostSpeech)
+              && settings.get().djBehaviour.extendedSleeveNotes && !session.handoffInProgress()),
             onFirstWritten: airSfxOnce,
-            onWriteError: err => this.log('error', `Air pending voice failed: ${(err as Error).message}`),
+            onWriteError: (err, index) => {
+              if (p.kind === 'sleeve-notes') releaseSleeveNotesSegment(clips[index]?.meta ?? {});
+              this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Air pending voice failed: ${(err as Error).message}`);
+            },
           },
         );
         for (const [index, handoff] of handoffs.entries()) {
           if (handoff) completions.push(this.onSpoken(handoff, segs[index]));
+          else if (p.kind === 'sleeve-notes') releaseSleeveNotesSegment(clips[index]?.meta ?? {});
         }
       } catch (err) {
-        this.log('error', `Air pending voice failed: ${(err as Error).message}`);
+        if (p.kind === 'sleeve-notes') for (const clip of clips) releaseSleeveNotesSegment(clip.meta);
+        this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Air pending voice failed: ${(err as Error).message}`);
       }
     } else {
       for (const clip of clips) {
@@ -4116,11 +4326,18 @@ class Queue {
           const seg = segFor(clip);
           const handoff = await this._airVoice(config.liquidsoap.introFile, clip.wavPath, clip.text, voiceGainDb(p.kind, clip.persona), {
             onQueued: q => this.onQueued(q, seg),
+            beforeWrite: p.kind === 'sleeve-notes' ? () => session.isHostSpeechCurrent(p.hostSpeech)
+              && settings.get().djBehaviour.extendedSleeveNotes && !session.handoffInProgress() : undefined,
           });
+          if (!handoff) {
+            if (p.kind === 'sleeve-notes') releaseSleeveNotesSegment(clip.meta);
+            continue;
+          }
           completions.push(this.onSpoken(handoff, seg));
           await airSfxOnce();
         } catch (err) {
-          this.log('error', `Air pending voice failed: ${(err as Error).message}`);
+          if (p.kind === 'sleeve-notes') releaseSleeveNotesSegment(clip.meta);
+          this.log(err instanceof SpeechPublicationCancelled ? 'scheduler' : 'error', `Air pending voice failed: ${(err as Error).message}`);
         }
       }
     }
@@ -4181,11 +4398,18 @@ class Queue {
     // switch was flipped — it must not air its script now. Backstop, not the
     // policy: nothing here spends tokens, so a plain drop is the whole job. A
     // line the operator asked for by hand airs anyway (a manual trigger).
-    if (!trackLineVoiceAllowed(item)) return;
     if (!item || item.introAired) return;
-    if (!item.introWav && !item.introScript) return;
+    if (!trackLineVoiceAllowed(item)) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
+      return;
+    }
+    if (!item.introWav && !item.introScript) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
+      return;
+    }
     const liveSessionKey = session.getSession()?.key ?? null;
     if (shouldDropCrossSessionLink(item, liveSessionKey)) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
       item.introAired = true;
       this.log('link-skip', `Dropped link speech before "${item.track?.title}" — it belongs to ${item.introSessionKey}, not the live ${liveSessionKey}`);
       this.persist();
@@ -4201,6 +4425,7 @@ class Queue {
     // drop it — silence on this one hand-off beats airing a wrong name. A
     // forward-looking line that doesn't name the previous track airs regardless.
     if (shouldDropStaleLink(item, predecessor)) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
       this.log('link-skip',
         `Dropped stale link before "${item.track?.title}" — it named "${item.linkPrev!.title}" but "${predecessor?.title || 'another track'}" actually played first`);
       this.persist();
@@ -4213,6 +4438,7 @@ class Queue {
     // instead — the line names a time that has been and gone. The audio is
     // already cut, so drop it.
     if (linkClockDrifted(item.linkClockAt, Date.now())) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
       const driftSec = Math.round((Date.now() - item.linkClockAt!) / 1000);
       this.log('link-skip',
         `Dropped link before "${item.track?.title}" — written to air at ${new Date(item.linkClockAt!).toISOString()}, `
@@ -4228,7 +4454,10 @@ class Queue {
     // script is still on the item either way, so render it now — introAired is
     // set above, so this can't double-air.
     if (!item.introWav || !existsSync(item.introWav)) {
-      if (!item.introScript) return;
+      if (!item.introScript) {
+        releaseSleeveNoteUse(item.sleeveClaimUseId);
+        return;
+      }
       // The drain may have stopped WAITING for this pre-render to protect the
       // music seam. Reuse that one TTS job at air time: local workers process
       // requests serially, so starting it again would queue a duplicate behind
@@ -4240,7 +4469,10 @@ class Queue {
       }
     }
     if (!item.introWav || !existsSync(item.introWav)) {
-      if (!item.introScript) return;
+      if (!item.introScript) {
+        releaseSleeveNoteUse(item.sleeveClaimUseId);
+        return;
+      }
       try {
         this.cleanUnrenderedIntro(item);
         if (!item.introScript) return;
@@ -4251,8 +4483,10 @@ class Queue {
           // voice when this render lands the other side of a show boundary
           // (the drain-time render pins it for exactly that reason).
           persona: item.introPersona || null,
+          sleeveClaimUseId: item.sleeveClaimUseId ?? null,
         });
       } catch (err) {
+        releaseSleeveNoteUse(item.sleeveClaimUseId);
         this.log('error', `Intro WAV render at air time failed: ${(err as Error).message}`);
         return;
       }
@@ -4286,6 +4520,8 @@ class Queue {
             personaName: item.introPersona.name,
           }
           : (item.dedication ? { ...VERBATIM_META } : {}),
+        track: item.track,
+        sleeveClaimUseId: item.sleeveClaimUseId ?? null,
       };
       const handoff = await this._airVoice(targetFile, item.introWav, item.introScript || '', voiceGainDb(kind, item.introPersona || undefined), {
         onQueued: q => this.onQueued(q, seg),
@@ -4295,6 +4531,7 @@ class Queue {
       this.persist();
       this.onSpoken(handoff, seg);
     } catch (err) {
+      releaseSleeveNoteUse(item.sleeveClaimUseId);
       this.log('error', `Air intro failed: ${(err as Error).message}`);
     }
   }
@@ -5038,6 +5275,9 @@ class Queue {
       return;
     }
     this.lastSeenKey = key;
+    // Covers tracks that were already queued before collection was enabled,
+    // plus untracked auto-playlist music. This is deliberately not awaited.
+    admitSleeveNotesLater({ id: np.subsonic_id, title: np.title, artist: np.artist, album: np.album }, 'played', 1);
     // The rotate's own clock (#1619). Only real MUSIC boundaries reach here —
     // a bed branches before now-playing.json's title gate and a jingle is
     // captured outside music_meta entirely — so this counts the same thing
@@ -6078,6 +6318,7 @@ class Queue {
     const idx = this.upcoming.indexOf(item);
     const before = [...this.upcoming];
     if (idx !== -1) this.upcoming.splice(idx, 1);
+    releaseSleeveNoteUse(item.sleeveClaimUseId);
     // A row an await above already took out settled its own drops there.
     this.settleRemovedDrops(idx !== -1 ? before : [], dropCause);
     this.log('scheduler', `${reason} removed from queue: ${item.track.title} — ${item.track.artist}`);
@@ -6993,7 +7234,11 @@ class Queue {
       : BED_MARKER_FRESH_MS;
     if (!Number.isFinite(startedMs) || markerAgeMs < 0 || markerAgeMs > markerWindowMs) return;
     p.pauseReleasing = true;
-    const clips = p.clips.filter(c => existsSync(c.wavPath));
+    const clips = p.clips.filter(c => {
+      const exists=existsSync(c.wavPath);
+      if (!exists && p.kind==='sleeve-notes') releaseSleeveNotesSegment(c.meta);
+      return exists;
+    });
     if (!clips.length) {
       this._pendingVoice = null;
       p.onCompleted?.(false);
@@ -7596,6 +7841,9 @@ setHostNameScene(() => queue.hostNameScene());
 settings.onCacheChange(() => {
   session.refreshHost();
   queue.invalidateObsoleteHostSpeech();
+  if(!settings.get().djBehaviour.extendedSleeveNotes&&queue.pendingVoiceTalk()?.kind==='sleeve-notes'){
+    queue.dropPendingVoice('Extended Sleeve Notes was disabled');
+  }
 });
 
 // Handing the rotate to the controller starts a clean N-track cycle (#1619).

@@ -52,12 +52,28 @@ const MAX_TOKENS_TEXT = 4000;
 // never spends its retry on a line the gate would air. Never the whole prompt,
 // whose recap can carry the previous host.
 export async function djText(args: any): Promise<string> {
-  const out = await djTextOnce(args);
-  if (args?.speaker === undefined) return out;
+  return withSpokenLineRetry(args, extra => djTextOnce({ ...args, ...extra }), line => line, (_line, text) => text);
+}
+
+// The judge-and-retry above, for any writer of one spoken line. `once` makes
+// one generation, given the prompt and seed to use (the retry's carry the
+// note); `speechOf` reads the spoken line out of its answer and `withSpeech`
+// puts a mended line back. A structured writer (a Story Spark link, whose
+// answer carries a private decision beside the speech) gets the same single
+// retry, judged on its speech, as a free-text one.
+export async function withSpokenLineRetry<T>(
+  args: any,
+  once: (extra: { prompt: string; seed: unknown }) => Promise<T>,
+  speechOf: (answer: T) => string,
+  withSpeech: (answer: T, speech: string) => T,
+): Promise<T> {
+  const first = await once({ prompt: args.prompt, seed: args.seed });
+  if (args?.speaker === undefined) return first;
+  const out = speechOf(first);
   const sources = [args.system, args.prompt];
-  const answer = (line: string) => {
-    rememberWriterSources(line, sources);
-    return line;
+  const answer = (value: T) => {
+    rememberWriterSources(speechOf(value), sources);
+    return value;
   };
   const languages = personaLanguages(args.speaker);
   const kind = args.kind || 'sdk.djText';
@@ -82,16 +98,15 @@ export async function djText(args: any): Promise<string> {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);
   }
-  if (!note) return answer(text);
+  if (!note) return answer(text === out ? first : withSpeech(first, text));
   try {
-    return answer(await djTextOnce({
-      ...args,
+    return answer(await once({
       prompt: `${args.prompt}${note}`,
       seed: typeof args.seed === 'number' ? (args.seed + 1) % 2147483647 : args.seed,
     }));
   } catch {
     // The first answer goes on to the gate, which drops it.
-    return answer(out);
+    return answer(first);
   }
 }
 
