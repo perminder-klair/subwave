@@ -858,9 +858,8 @@ export default function DashPanel() {
             </Queue>
           </Card>
 
-          <SeamCard tz={tz} locale={locale} />
-
           {sleeveEnabled&&<DashSleeveNotes adminFetch={adminFetch} trackId={np?.subsonic_id??null} />}
+          <SeamCard tz={tz} locale={locale} />
           </div>
 
           <Card
