@@ -1088,7 +1088,11 @@ def dj_transition(a, b) =
   # and over a mid-record cut there is no ending for any of that to describe.
   # They cannot merely be left alone: forcing washing/looping false would ARM
   # the `b` gestures on seams where the outgoing one used to suppress them.
-  boundary_fading = a.metadata["liq_show_fade"] == "true" or a.metadata["subwave_flow"] != "" or b.metadata["subwave_flow"] != ""
+  flow_out = a.metadata["subwave_flow"] != ""
+  # A Flow's exit may use the incoming track's picker-selected entry gesture.
+  # A Flow's entry and show-boundary cuts stay plain; its protected internal
+  # joins are inside the prepared WAV and never reach dj_transition.
+  boundary_fading = a.metadata["liq_show_fade"] == "true" or b.metadata["subwave_flow"] != ""
   jingle_out = a.metadata["subwave_jingle"] == "true"
   jingle_in = b.metadata["subwave_jingle"] == "true"
   # NO UNUSED OPERATORS ON A JINGLE SEAM. The seam block at the end of this
@@ -1106,8 +1110,8 @@ def dj_transition(a, b) =
   # seam's delay (b_delay) is not built on one. The outgoing washout/loop never
   # arm then either: a jingle never carries their flags.
   # (scripts/fx-render-test.sh orphans)
-  washing = a.metadata["liq_washout"] == "true" and not boundary_fading
-  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading
+  washing = a.metadata["liq_washout"] == "true" and not boundary_fading and not flow_out
+  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading and not flow_out
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
