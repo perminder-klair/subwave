@@ -40,19 +40,25 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The macOS binaries build on macOS: only there can codesign sign them
+    # again (see "Sign the macOS binary").
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: bun-linux-x64
             asset:  subwave-linux-x64
+            os:     ubuntu-latest
           - target: bun-linux-arm64
             asset:  subwave-linux-arm64
+            os:     ubuntu-latest
           - target: bun-darwin-x64
             asset:  subwave-darwin-x64
+            os:     macos-latest
           - target: bun-darwin-arm64
             asset:  subwave-darwin-arm64
+            os:     macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -116,10 +122,10 @@ jobs:
         run: node scripts/check-clack-patch.mjs "dist/$ASSET"
 
       - name: Smoke test (native, in-runner)
-        # The linux-x64 binary is the only one that runs natively on this amd64
-        # runner, so smoke it inline for fast feedback. The other three targets
-        # are cross-compiled here and exercised by the `smoke-*` jobs below
-        # (native macOS / Rosetta / QEMU). smoke-update-pin.sh checks the
+        # The linux-x64 binary is the only one that runs natively on its amd64
+        # runner, so smoke it inline for fast feedback. linux-arm64 is
+        # cross-compiled on ubuntu and the macOS pair on macOS, and the
+        # `smoke-*` jobs below exercise them (native macOS / Rosetta / QEMU). smoke-update-pin.sh checks the
         # binary never reads the working directory's .env (#2196, #2203), the
         # check cli-smoke.yml runs on pull requests, so a release build that
         # lost the --no-compile-autoload-* flags fails here too.
@@ -130,6 +136,17 @@ jobs:
           chmod +x "cli/dist/$ASSET"
           "cli/dist/$ASSET" --version
           cli/scripts/smoke-update-pin.sh "cli/dist/$ASSET"
+
+      - name: Sign the macOS binary
+        # Bun writes its payload after the linker signed the binary, so the
+        # ad-hoc signature doesn't match the pages, and macOS 27 kills it at
+        # launch (SIGKILL, "Code Signature Invalid"), as it did v1.35.0's
+        # darwin-arm64. Signed again here, before the checksum below, so
+        # SHA256SUMS hashes the bytes users get.
+        if: startsWith(matrix.asset, 'subwave-darwin-')
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: cli/scripts/sign-macos.sh "cli/dist/$ASSET"
 
       - name: Upload binary artifact
         # Share every built binary (not just on tags) so the smoke jobs can
@@ -146,11 +163,12 @@ jobs:
       - name: Compute checksum
         # Standard `<hex>  <filename>` line (run from dist/ so the filename is
         # just the bare asset name). The fan-in job below concatenates every
-        # matrix job's fragment into one SHA256SUMS.
+        # matrix job's fragment into one SHA256SUMS. shasum, as macOS has no
+        # sha256sum; both print the same line.
         working-directory: cli/dist
         env:
           ASSET: ${{ matrix.asset }}
-        run: sha256sum "$ASSET" > "$ASSET.sha256"
+        run: shasum -a 256 "$ASSET" > "$ASSET.sha256"
 
       - name: Upload checksum fragment
         uses: actions/upload-artifact@v4
@@ -189,6 +207,13 @@ jobs:
         # Rosetta is present; the native arm64 binary needs nothing extra.
         if: matrix.rosetta
         run: softwareupdate --install-rosetta --agree-to-license
+
+      - name: Check the signature
+        # Running it is no proof: the macos-26 runner ran v1.35.0's binary,
+        # whose signature didn't match, and macOS 27 kills that binary.
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: codesign --verify --strict --verbose=2 "dist/$ASSET"
 
       - name: Smoke test
         env:
