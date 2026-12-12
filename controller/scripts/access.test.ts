@@ -142,7 +142,11 @@ test('a token reads itself, is refused outside its scopes, and the file holds no
   assert.equal(write.body.needs, 'air');
   assert.equal((await call('GET', '/tokens', `Bearer ${t.token}`)).status, 403, 'the token list is admin');
   const stored = readFileSync(tokens.TOKENS_FILE, 'utf8');
-  assert.ok(!stored.includes(t.token.split('_')[2]), 'only a hash is stored');
+  // The whole secret, never split('_'): base64url has `_` in its alphabet, so a
+  // split cut it short, and a secret opening with `_` left '' (in every string).
+  const secret = /^swt_[0-9a-f]{16}_(.{32})$/.exec(t.token)?.[1];
+  assert.ok(secret, 'the token carries a 32-character secret');
+  assert.ok(!stored.includes(secret), 'only a hash is stored');
   assert.ok(stored.includes('Test Mac'));
 });
 
