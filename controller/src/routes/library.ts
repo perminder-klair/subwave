@@ -8,6 +8,7 @@ import { router as maintenanceRoutes } from './library/maintenance.js';
 import { router as blocklistRoutes } from './library/blocklist.js';
 import { router as eraRoutes } from './library/era.js';
 import { router as previewRoutes } from './library/preview.js';
+import { router as downloadRoutes } from './library/download.js';
 import { router as mixesRoutes } from './library/mixes.js';
 import { router as peaksRoutes } from './library/peaks.js';
 
@@ -20,5 +21,6 @@ router.use(maintenanceRoutes);
 router.use(blocklistRoutes);
 router.use(eraRoutes);
 router.use(previewRoutes);
+router.use(downloadRoutes);
 router.use(mixesRoutes);
 router.use(peaksRoutes);
