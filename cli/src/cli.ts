@@ -18,7 +18,7 @@ Usage:
   subwave status           quick stack + now-playing snapshot (--json for scripts)
   subwave doctor           full diagnostic sweep
   subwave start [dev|prod] docker compose up -d (dev also starts web \`npm run dev\`)
-  subwave stop             docker compose down (also kills web dev in dev mode)
+  subwave stop [--yes]     docker compose down (also kills web dev in dev mode)
   subwave restart [svc]    rebuild / restart a service (dev adds \`web-dev\`)
   subwave logs [svc|all]   tail docker compose logs (dev adds \`web-dev\`)
   subwave update           pull new images + recreate changed services
@@ -43,6 +43,9 @@ init flags:
   --admin-user <user>      admin username (default: admin)
   --admin-pass <pass>      admin password (default: randomly generated)
   --site-url <url>         public site URL (default: none)
+
+stop flags:
+  --yes, -y                skip the confirmation prompt (for scripts)
 
 uninstall flags:
   --purge                  also remove the whole install dir (incl. state/) + volumes
@@ -184,7 +187,7 @@ async function main(): Promise<void> {
     }
     case 'stop': {
       const { runStopCommand } = await import('./commands/stop.ts');
-      await runStopCommand();
+      await runStopCommand({ yes: rest.includes('--yes') || rest.includes('-y') });
       return;
     }
     case 'restart': {
