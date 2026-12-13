@@ -666,8 +666,24 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    "not said" on the local backend. Without it a new track's tail was read
    before its edges on every local run (#2482).
 7. **They run when asked**, through the planner (`npm run analyze -- --facets
-   loudness,edges`, `--where`, `--ids`), plus an opt-in backfill:
-   `ANALYZE_WHOLE_FILE=1` makes every regular analysis run carry the same plan
+   loudness,edges`, `--where`, `--ids`), and once on a new station: the first
+   completed setup of a station whose catalogue holds no analysed row arms one
+   analysis run with the backfill below turned on for that run alone
+   (`npm run analyze -- --whole-file`, `startAnalyzer({ wholeFile: true })`), so
+   its tracks get the loudness curve the desk's and the preview's waveforms are
+   drawn from. The catalogue check is what keeps an older station out:
+   `setupCompletedAt` is written only by the web wizard, so a station set up
+   through env vars or the CLI has none, and its first "Run the wizard again"
+   must not read an analysed library whole. The run stays armed
+   (`firstAnalysisArmedAt` in `setup-config.json`, so across a restart) while
+   the single-flight slot is taken, the analyzer does not answer or the library
+   DB cannot be read, says why in the booth log once per reason, and is tried
+   again every two minutes and at boot until it starts; it is dropped without
+   starting only when the catalogue gains analysed rows some other way, or the
+   station is hosted. The decisions are `setup/first-analysis-policy.ts`, the
+   arming, retry and logging `setup/first-analysis.ts`. Otherwise, an opt-in
+   backfill: `ANALYZE_WHOLE_FILE=1` (or `--whole-file` for one run) makes every
+   regular analysis run carry the same plan
    over the tracks that need either facet (`wholeFileBackfillPlan`), under the
    same quiet gate and failure rules; it widens only on an analyzer that
    positively reports the capability. It runs in two slices: first for the
