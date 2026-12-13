@@ -23,6 +23,7 @@ import { router as publicRouter } from '../src/routes/public.js';
 import { router as alexaRouter } from '../src/routes/alexa.js';
 import { router as requestRouter } from '../src/routes/request.js';
 import { router as djRouter } from '../src/routes/dj.js';
+import { requireAdmin } from '../src/middleware/auth.js';
 import { router as sfxRouter } from '../src/routes/sfx.js';
 import { router as jinglesRouter } from '../src/routes/jingles.js';
 import { router as statsRouter } from '../src/routes/stats.js';
@@ -57,6 +58,53 @@ for (const ep of ENDPOINTS) {
     assert.ok(real.has(key), `catalog documents ${key} but no router serves it`);
   });
 }
+
+// The other direction, for one family: the catalog is a curated subset, but
+// every admin queue route (`/dj/queue*` in routes/dj.ts) belongs in it. They
+// are what an external tool needs to build a show around the queue, and three
+// of them were once findable only by reading the source (#2550).
+test('every admin /dj/queue* route in routes/dj.ts is in the catalog', () => {
+  const documented = new Set(ENDPOINTS.map(ep => `${ep.method} ${ep.path}`));
+  const adminQueueRoutes: string[] = [];
+  for (const layer of (djRouter as any).stack) {
+    const route = layer.route;
+    if (!route || typeof route.path !== 'string' || !route.path.startsWith('/dj/queue')) continue;
+    if (!route.stack.some((l: any) => l.handle === requireAdmin)) continue;
+    for (const method of Object.keys(route.methods)) {
+      if (route.methods[method]) adminQueueRoutes.push(`${method.toUpperCase()} ${route.path}`);
+    }
+  }
+  assert.ok(adminQueueRoutes.length >= 6, `found only ${adminQueueRoutes.length} admin /dj/queue* routes: is requireAdmin still matched?`);
+  const missing = adminQueueRoutes.filter(k => !documented.has(k));
+  assert.deepEqual(missing, [], `admin queue routes missing from connect/catalog.ts: ${missing.join(', ')}`);
+});
+
+// The queue-edit entries name the ids and refusals a client acts on (#2550).
+test('the queue-edit entries document their ids and refusals', () => {
+  const find = (method: string, path: string) => {
+    const ep = ENDPOINTS.find(e => e.method === method && e.path === path);
+    assert.ok(ep, `${method} ${path} is documented`);
+    return ep;
+  };
+  const remove = find('DELETE', '/dj/queue/:trackId');
+  assert.deepEqual(remove.queryParams?.map(p => p.name), ['qid', 'expectRev']);
+  for (const reason of ['already-playing', 'not-queued', 'queue-changed', 'committed', 'break-armed', 'mixer-busy']) {
+    assert.ok(remove.description.includes(reason), `DELETE names ${reason}`);
+  }
+  const move = find('POST', '/dj/queue/move');
+  assert.equal(move.bodyExample?.to, 'next', 'the move example is the play-next press');
+  for (const reason of ['queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy']) {
+    assert.match(move.description, new RegExp(`\`${reason}\``), `move names ${reason}`);
+  }
+  const clear = find('POST', '/dj/queue/clear');
+  for (const reason of ['committed', 'listener-request', 'mixer-refused', 'break-armed']) {
+    assert.match(clear.description, new RegExp(`\`${reason}\``), `clear names kept reason ${reason}`);
+  }
+  const state = find('GET', '/state');
+  const row = (state.responseExample as any).upcoming[0];
+  for (const key of ['qid', 'subsonic_id', 'queuedAt', 'sent', 'airsAt']) assert.ok(key in row, `/state's upcoming example shows ${key}`);
+  assert.ok('queueRev' in (state.responseExample as any), "/state's example shows queueRev");
+});
 
 test('generates a 3.1.0 doc with a server + every endpoint', () => {
   const doc = toOpenApi('https://radio.example.com');
