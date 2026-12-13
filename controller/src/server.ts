@@ -231,6 +231,18 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Layer persisted settings over the static config defaults
   try {
     await settings.load();
+    // Recommended defaults this upgrade turns on (settings/defaults-upgrade.ts),
+    // saved once before the mixer files are checked. A failed save leaves them
+    // on in memory and is tried again next boot; it never stops the boot.
+    try {
+      const upgraded = await settings.applyPendingDefaultsUpgrade();
+      if (upgraded) {
+        console.log(`[settings] ${upgraded}`);
+        queue.log('scheduler', upgraded);
+      }
+    } catch (err) {
+      console.warn(`[settings] could not save the recommended defaults: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const s = settings.get();
     const { rewroteMountFiles } = await settings.ensureLiquidsoapSettingsFile();
     // A ceiling change (or a hand edit) reached the mount files at boot; the

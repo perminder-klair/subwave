@@ -44,17 +44,17 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
     maxTrackSeconds: String(v.maxTrackSeconds ?? 0),
     fadeAtShowEnd: v.fadeAtShowEnd === true,
     silenceTrim: {
-      enabled: v.silenceTrim?.enabled ?? false,
+      enabled: v.silenceTrim?.enabled ?? true,
       minGapMs: String(v.silenceTrim?.minGapMs ?? 1500),
     },
     transitions: {
       pairDrain: v.transitions?.pairDrain ?? true,
       stemBlends: v.transitions?.stemBlends ?? false,
       pickTimeStems: v.transitions?.pickTimeStems === true,
-      equalPowerCrossfade: v.transitions?.equalPowerCrossfade === true,
+      equalPowerCrossfade: v.transitions?.equalPowerCrossfade !== false,
       fadeAudibleEnd: v.transitions?.fadeAudibleEnd === true,
       fadeAudibleEndDb: String(v.transitions?.fadeAudibleEndDb ?? 20),
-      tailFromCurve: v.transitions?.tailFromCurve === true,
+      tailFromCurve: v.transitions?.tailFromCurve !== false,
       // Absent reads as ON, matching the controller's resolver
       // (settings/transition-effects.ts) — a station that has never saved
       // this block has the whole kit.
@@ -316,7 +316,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       maxActiveLearningRounds: String(v.embedding?.maxActiveLearningRounds ?? 3),
       audioFusionWeight: String(v.embedding?.audioFusionWeight ?? 0.5),
       audioEnergy: {
-        fillEmpty: v.embedding?.audioEnergy?.fillEmpty === true,
+        fillEmpty: v.embedding?.audioEnergy?.fillEmpty !== false,
         overruleLlm: v.embedding?.audioEnergy?.overruleLlm === true,
       },
       batchSize: String(v.embedding?.batchSize ?? 25),
