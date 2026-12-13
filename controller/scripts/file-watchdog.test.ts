@@ -1,12 +1,13 @@
 // The per-file watchdog's reading of the process table (test-utils/
 // file-watchdog.ts, #2576): which processes run which test file, and the tree
-// it kills. Killing itself is proven by hand against a file that never exits,
-// since a test that does it would be one.
+// it kills, and that it says so when it can't watch at all. Killing itself is
+// proven by hand against a file that never exits, since a test that does it
+// would be one.
 //
 // Run: npm test -- file-watchdog
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { descendants, fileProcesses, parsePs } from './test-utils/file-watchdog.js';
+import { descendants, fileProcesses, parsePs, startFileWatchdog } from './test-utils/file-watchdog.js';
 
 const A = '/repo/controller/scripts/library-mount.test.ts';
 const B = '/repo/controller/scripts/library-mount-drain.test.ts';
@@ -49,4 +50,31 @@ test('the tree comes deepest first, and never takes in the file or its siblings'
   assert.deepEqual(new Set(tree), new Set([210, 211, 220]));
   assert.ok(tree.indexOf(211) < tree.indexOf(210), 'a grandchild before its parent');
   assert.deepEqual(descendants(table, 300), []);
+});
+
+const never = () => { throw new Error('nothing is killed'); };
+
+test('on Windows the watchdog says once, at the start, that it is off', () => {
+  const told: string[] = [];
+  const stop = startFileWatchdog({
+    runnerPid: 100, files: [A], limitMs: 1, onKill: never, platform: 'win32',
+    onUnavailable: reason => told.push(reason),
+    readTable: async () => { throw new Error('Windows never reads the table'); },
+  });
+  stop();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /Windows/);
+});
+
+test('a process table it cannot read is told once, however many polls fail', async () => {
+  const told: string[] = [];
+  let reads = 0;
+  const stop = startFileWatchdog({
+    runnerPid: 100, files: [A], limitMs: 1, pollMs: 5, onKill: never, platform: 'linux',
+    onUnavailable: reason => told.push(reason),
+    readTable: async () => { reads += 1; return 'ps failed: spawn ps ENOENT'; },
+  });
+  while (reads < 5) await new Promise(resolve => setTimeout(resolve, 5));
+  stop();
+  assert.deepEqual(told, ['ps failed: spawn ps ENOENT']);
 });

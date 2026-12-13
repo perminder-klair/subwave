@@ -24,7 +24,8 @@
 //     That covers a test that left a ref'd timer, socket or child behind. The
 //     runner names the file as it kills it and again at the end, node reports
 //     it failed with whatever it printed, the other files run on, and the run
-//     exits non-zero. No watchdog on Windows (it reads `ps`).
+//     exits non-zero. No watchdog on Windows (it reads `ps`), and a run where
+//     `ps` can't be read says once that the watchdog is off.
 //
 // Two shapes coexist: a plain script reporting one pass/fail off its exit
 // code, and the node:test shape reporting per assertion. Prefer node:test for
@@ -162,6 +163,9 @@ const stopWatchdog = child.pid === undefined || fileTimeoutMs === null
       const name = path.slice(scriptsDir.length + 1);
       killed.push(name);
       console.error(`\n✖ ${name} was still running after ${Math.round(elapsedMs / 1000)} s, past the ${fileTimeoutMs / 1000} s file limit: killed its process tree. Its output so far is reported with its results.\n`);
+    },
+    onUnavailable: (reason) => {
+      console.error(`\n⚠ The file watchdog is off for this run (${reason}): a file that never exits will hang the run without output.\n`);
     },
   });
 

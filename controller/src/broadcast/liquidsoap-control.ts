@@ -70,8 +70,9 @@ export function _setMixerReachableForTests(probe: (() => boolean | Promise<boole
 }
 
 // TCP liveness probe. A port that stops accepting is proof the shutdown landed;
-// any connect error counts as down.
-async function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
+// any connect error counts as down. Exported for liquidsoap-reachable.test.ts,
+// which drives the real probe the hook above replaces elsewhere.
+export async function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
   if (reachableProbe) return reachableProbe();
   return new Promise(resolve => {
     const sock = net.createConnection({ host: HOST, port: PORT });

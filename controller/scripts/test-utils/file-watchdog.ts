@@ -13,7 +13,10 @@
 // it finished, a failure in the count, and the remaining files run on.
 //
 // The process table comes from `ps`, which Linux and macOS both have. On
-// Windows there is no watchdog.
+// Windows there is no watchdog, and a `ps` that can't be read leaves polls
+// that kill nothing. Either way the runner is told once (onUnavailable), so a
+// run that would hang again says why up front, rather than the watchdog going
+// quiet.
 import { execFile } from 'node:child_process';
 
 export interface ProcessRow {
@@ -72,13 +75,20 @@ export interface WatchdogOptions {
   limitMs: number;
   pollMs?: number;
   onKill: (file: string, elapsedMs: number, pids: number[]) => void;
+  /** Told once, the first time the watchdog can't watch, with why. */
+  onUnavailable: (reason: string) => void;
+  /** Test seams: the platform, and the process-table read (rows, or why not). */
+  platform?: NodeJS.Platform;
+  readTable?: () => Promise<ProcessRow[] | string>;
 }
 
-function readProcessTable(): Promise<ProcessRow[]> {
+function readProcessTable(): Promise<ProcessRow[] | string> {
   return new Promise((resolve) => {
     execFile('ps', ['-ww', '-A', '-o', 'pid=,ppid=,args='], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
-      // A failed read skips one poll; the next one tries again.
-      resolve(error ? [] : parsePs(stdout));
+      if (error) return resolve(`ps failed: ${error.message.split('\n')[0]}`);
+      const rows = parsePs(stdout);
+      // ps lists itself at least, so no rows means output this can't read.
+      resolve(rows.length > 0 ? rows : 'ps printed no process this could read');
     });
   });
 }
@@ -87,10 +97,18 @@ function readProcessTable(): Promise<ProcessRow[]> {
  * Watch each file's process and kill its tree once it has run past the limit.
  * A file's clock starts the first time a poll sees its process, so it can run
  * up to one poll longer than the limit. Returns the stop function. A no-op on
- * Windows.
+ * Windows, after telling onUnavailable. A poll that can't read the table kills
+ * nothing and the next one tries again; only the first such poll is told.
  */
-export function startFileWatchdog({ runnerPid, files, limitMs, pollMs = 2000, onKill }: WatchdogOptions): () => void {
-  if (process.platform === 'win32') return () => {};
+export function startFileWatchdog({
+  runnerPid, files, limitMs, pollMs = 2000, onKill, onUnavailable,
+  platform = process.platform, readTable = readProcessTable,
+}: WatchdogOptions): () => void {
+  if (platform === 'win32') {
+    onUnavailable('it reads `ps`, which Windows does not have');
+    return () => {};
+  }
+  let told = false;
   const since = new Map<number, { file: string; at: number }>();
   const killed = new Set<number>();
   let polling = false;
@@ -100,8 +118,13 @@ export function startFileWatchdog({ runnerPid, files, limitMs, pollMs = 2000, on
     if (polling || stopped) return;
     polling = true;
     try {
-      const rows = await readProcessTable();
-      if (stopped || rows.length === 0) return;
+      const rows = await readTable();
+      if (stopped) return;
+      if (typeof rows === 'string') {
+        if (!told) onUnavailable(rows);
+        told = true;
+        return;
+      }
       const running = fileProcesses(rows, runnerPid, files);
       for (const pid of since.keys()) {
         // Gone, or the pid now runs another file: its clock is over.
