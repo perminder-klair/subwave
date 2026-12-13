@@ -170,6 +170,15 @@ test('the picker predicate: offered and hidden legs', () => {
   // A catalogue gateway follows its named rule.
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-4o' }, 'openaiModels'), false);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-5' }, 'openaiModels'), true);
+  // Many vendors' bare ids: OpenAI's own gate for OpenAI ids, every other id
+  // takes a level, except Gemma (no thinking mode).
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-4o' }, 'openaiModelsElseNone'), false);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-5' }, 'openaiModelsElseNone'), true);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'chatgpt-4o-latest' }, 'openaiModelsElseNone'), false);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'codex-mini-latest' }, 'openaiModelsElseNone'), false);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'deepseek-v4.1-flash' }, 'openaiModelsElseNone'), true);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'claude-haiku-5.5' }, 'openaiModelsElseNone'), true);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gemma-4-31b-it' }, 'openaiModelsElseNone'), false);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'google/gemma-3' }, 'vendorRouted'), false);
   assert.deepEqual([...REASONING_EFFORTS], ['default', 'low', 'medium', 'high']);
 });
