@@ -58,9 +58,22 @@ export function sendCommand(cmd: string, timeoutMs = 3000, { requireComplete = f
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+// Test hook: replaces the liveness probe below, so a fake mixer can go down
+// without closing its port. Closing and binding the number again is what a
+// parallel test run can't do: another process may take the port in between
+// (scripts/run-tests.ts, #2576).
+let reachableProbe: (() => boolean | Promise<boolean>) | null = null;
+
+/** Test hook: how restartLiquidsoap sees the mixer's port; null restores the real probe. */
+export function _setMixerReachableForTests(probe: (() => boolean | Promise<boolean>) | null): void {
+  reachableProbe = probe;
+}
+
 // TCP liveness probe. A port that stops accepting is proof the shutdown landed;
-// any connect error counts as down.
-function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
+// any connect error counts as down. Exported for liquidsoap-reachable.test.ts,
+// which drives the real probe the hook above replaces elsewhere.
+export async function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
+  if (reachableProbe) return reachableProbe();
   return new Promise(resolve => {
     const sock = net.createConnection({ host: HOST, port: PORT });
     let settled = false;
