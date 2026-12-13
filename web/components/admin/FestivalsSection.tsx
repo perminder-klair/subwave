@@ -11,7 +11,6 @@ import { notify, errorMessage } from '../../lib/notify';
 import { useZodForm, applyServerFieldErrors, fieldAria } from '@/lib/form';
 import { TextField, SelectField } from '@/lib/form-fields';
 import { Card, Btn } from './ui';
-import { SectionHeader } from './settings/shared';
 import { Field, FieldLabel, FieldError } from '@/components/ui/field';
 import { Input } from '../ui/input';
 import {
@@ -437,34 +436,28 @@ export default function FestivalsSection() {
 
   return (
     <section className="grid gap-6">
-      <SectionHeader
-        eyebrow="festivals"
-        title="Festival calendar."
-        sub="Dates that set a mood, marked across the year. Add your local holidays, regional celebrations, or personal landmarks — the station leans into the nearest one as it comes around."
-        metrics={loaded ? [{ n: String(watchedFestivals.length), l: `date${watchedFestivals.length === 1 ? '' : 's'}`, accent: true }] : undefined}
-        actions={
-          <Btn tone="accent" className="min-h-9 sm:min-h-0" onClick={startAdd} disabled={!loaded}>
-            Add festival
-          </Btn>
-        }
-      />
-
-      <p className="field-hint">
-        Festivals set the mood; they don&apos;t choose the music. For songs that should air only
-        between two dates, such as a Christmas playlist, add a rule on{' '}
-        <a href="/admin/library?tab=blocked" className="underline">Library → Blocked</a>
-        {' '}under Blocking rules and tick &ldquo;Seasonal&rdquo;.
-      </p>
-
       {err && <ErrorState error={err} onRetry={load} />}
 
       {!loaded && !err && <SkeletonRows rows={4} />}
 
       {loaded && (
+        // Opens straight on its card, like the other Moods tabs: the page
+        // header above already says where this is.
         <Card
-          title="Calendar"
+          title="Festival calendar"
           sub={`${watchedFestivals.length} date${watchedFestivals.length === 1 ? '' : 's'} · click one to edit`}
+          right={
+            <Btn sm tone="accent" className="min-h-9 sm:min-h-0" onClick={startAdd}>
+              Add festival
+            </Btn>
+          }
         >
+          <p className="field-hint mb-4 max-w-[80ch] leading-snug">
+            Dates that set a mood: the station leans into the nearest one as it comes around.
+            They don&apos;t choose the music. For songs that air only between two dates, such as
+            a Christmas playlist, add a Seasonal rule on{' '}
+            <a href="/admin/library?tab=blocked" className="underline">Library → Blocked</a>.
+          </p>
           {watchedFestivals.length === 0 ? (
             <EmptyState
               art="calendar"

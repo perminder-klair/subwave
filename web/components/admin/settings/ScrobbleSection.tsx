@@ -266,9 +266,9 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
                 options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
               />
               <div className="field-hint">
-                When on, every track that plays with at least one listener tuned in is
-                scrobbled to your Last.fm profile. This switch only sends plays: the API
-                key alone feeds the Library tagger&apos;s Last.fm tags, whether this is on or off.
+                On, every track that plays with at least one listener is scrobbled to your Last.fm
+                profile. The API key alone feeds the Library tagger&apos;s Last.fm tags, whether this is on or
+                off.
               </div>
             </div>
           </div>
@@ -529,22 +529,18 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
               options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
             />
             <div className="field-hint">
-              Reports plays back to the Navidrome you already stream from, so
-              <strong> play count</strong> and <strong>last played</strong> move as the
-              station airs tracks. That is what <code>.nsp</code> smart playlists filter
-              on, so a rule like &ldquo;not played in the last 7 days&rdquo; finally keeps
-              the Auto-DJ off the same handful of songs. Off by default; nothing else to
-              configure, it reuses your existing Navidrome connection.
+              Reports plays to the Navidrome you stream from, so <strong>play count</strong> and{' '}
+              <strong>last played</strong> move as the station airs tracks. <code>.nsp</code> smart
+              playlists filter on those, so a rule like &ldquo;not played in the last 7 days&rdquo; works.
+              Off by default; it reuses your Navidrome connection.
             </div>
           </div>
 
           <div className="field">
             <Label>Listener gate</Label>
             <div className="field-hint">
-              Unlike Last.fm and ListenBrainz, this one is <strong>not</strong> gated on
-              listeners. A track the station played to an empty room still has to stop
-              the picker reaching for it again an hour later, and this is your own
-              library rather than a public profile.
+              Unlike Last.fm and ListenBrainz, this is <strong>not</strong> gated on listeners: a track
+              played to an empty room still has to rest.
             </div>
           </div>
 

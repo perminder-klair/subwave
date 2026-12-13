@@ -35,12 +35,16 @@ const track = (id: string, genres: string | string[]) => ({
 const anchor = track('pl-on-air', 'Reggae');
 const plReggae = track('pl-reggae', 'Reggae');
 const plSoul = track('pl-soul', 'Soul');
+// A second off-genre track in the playlist, so the guard has a choice and asks
+// the model: one candidate is taken without a model call (sole-candidate.ts).
+const plJazz = track('pl-jazz', 'Jazz');
 // Close to anchor in audio-vector space, but NOT in the locked playlist.
 const outsideSoul = track('outside-soul', 'Soul');
-const playlistEntries = [anchor, plReggae, plSoul];
+const playlistEntries = [anchor, plReggae, plSoul, plJazz];
 // In the locked playlist but absent from the audio index, so no sound-alike
 // lookup can return it: only the playlist sample can.
 const plFunkUnvectored = track('pl-funk-unvectored', 'Funk');
+const plBluesUnvectored = track('pl-blues-unvectored', 'Blues');
 
 before(async () => {
   const cfg = structuredClone(settings.getDefaults());
@@ -58,7 +62,7 @@ before(async () => {
   cfg.llm.fallback.enabled = false;
   store.setCache(cfg);
   await library.load();
-  for (const song of [...playlistEntries, outsideSoul, plFunkUnvectored]) library.set(song.id, song);
+  for (const song of [...playlistEntries, outsideSoul, plFunkUnvectored, plBluesUnvectored]) library.set(song.id, song);
   // Put outsideSoul closest to anchor in audio-vector space so any unfiltered
   // steer call would surface it ahead of in-playlist tracks.
   const unit = (hot: number, near = -1) =>
@@ -67,6 +71,7 @@ before(async () => {
   db.upsertTrackAudioVector(outsideSoul.id, unit(0, 1));
   db.upsertTrackAudioVector(plReggae.id, unit(5));
   db.upsertTrackAudioVector(plSoul.id, unit(9));
+  db.upsertTrackAudioVector(plJazz.id, unit(13));
 });
 
 after(() => {
@@ -138,7 +143,7 @@ test('strict playlist lock runs the genre guard and repicks inside the playlist'
     object: { id: plReggae.id, reason: 'Synthetic choice', say: null, transition: null },
     steps: 1,
     toolCalls: [],
-    extras: { seen: new Map([[plReggae.id, slim(plReggae)], [plSoul.id, slim(plSoul)]]) },
+    extras: { seen: new Map([[plReggae.id, slim(plReggae)], [plSoul.id, slim(plSoul)], [plJazz.id, slim(plJazz)]]) },
   });
 
   globalThis.fetch = async (input, init) => {
@@ -181,7 +186,7 @@ test('strict playlist lock runs the genre guard and repicks inside the playlist'
   };
 
   await runTrackEvent(queue, ctx, { wantLink: false });
-  assert.deepEqual(offeredIds, [[plSoul.id]]);
+  assert.deepEqual(offeredIds, [[plSoul.id, plJazz.id]]);
   assert.equal(queue.upcoming.at(-1)?.track.id, plSoul.id);
 });
 
@@ -239,8 +244,8 @@ test('strict playlist steer-away stays strictly inside playlistLock and never le
   };
 
   await runTrackEvent(queue, ctx, { wantLink: false });
-  // Must offer plSoul from inside the locked playlist, never outsideSoul.
-  assert.deepEqual(offeredIds, [[plSoul.id]]);
+  // Must offer the off-genre tracks inside the locked playlist, never outsideSoul.
+  assert.deepEqual(offeredIds.map(ids => [...ids].sort()), [[plJazz.id, plSoul.id]]);
   assert.equal(queue.upcoming.at(-1)?.track.id, plSoul.id);
 });
 
@@ -249,7 +254,7 @@ test('strict playlist steer-away samples the playlist when no sound-alike can br
   // vectored Soul neighbour (plSoul) is outside this playlist, so the
   // sound-alike lookup brings only Reggae or out-of-lock tracks.
   const playlistId = 'pl-sample';
-  const entries = [anchor, plReggae, plFunkUnvectored];
+  const entries = [anchor, plReggae, plFunkUnvectored, plBluesUnvectored];
   setupShow({ playlistId });
   const ctx = makeContext();
   const offeredIds: string[][] = [];
@@ -301,7 +306,7 @@ test('strict playlist steer-away samples the playlist when no sound-alike can br
   };
 
   await runTrackEvent(queue, ctx, { wantLink: false });
-  assert.deepEqual(offeredIds, [[plFunkUnvectored.id]]);
+  assert.deepEqual(offeredIds.map(ids => [...ids].sort()), [[plBluesUnvectored.id, plFunkUnvectored.id]]);
   assert.equal(queue.upcoming.at(-1)?.track.id, plFunkUnvectored.id);
 });
 
@@ -334,4 +339,39 @@ test('strict playlist with explicit show genres keeps the genre guard exempt', a
   await runTrackEvent(queue, ctx, { wantLink: false });
   assert.equal(repickCalls, 0);
   assert.equal(queue.upcoming.at(-1)?.track.id, plReggae.id);
+});
+
+test('strict playlist steer-away with one in-playlist candidate takes it without a model call', async () => {
+  // The playlist holds one off-genre track; outsideSoul is closer to the
+  // anchor but outside the lock, so the one candidate is plSoul.
+  const playlistId = 'pl-sole';
+  setupShow({ playlistId });
+  const ctx = makeContext();
+  let modelCalls = 0;
+
+  pickerAgent.run = async () => ({
+    object: { id: plReggae.id, reason: 'Synthetic choice', say: null, transition: null },
+    steps: 1,
+    toolCalls: [],
+    extras: { seen: new Map([[plReggae.id, slim(plReggae)]]) },
+  });
+
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'navidrome-pl.invalid') {
+      if (url.pathname.includes('getPlaylists')) {
+        return Response.json({ 'subsonic-response': { status: 'ok', playlists: { playlist: [{ id: playlistId, name: 'Favourites' }] } } });
+      }
+      if (url.pathname.includes('getPlaylist')) return subsonicPlaylistMock(playlistId, [anchor, plReggae, plSoul]);
+      return new Response('', { status: 404 });
+    }
+    if (url.hostname === 'genre-pl-model.invalid') modelCalls += 1;
+    return new Response('', { status: 404 });
+  };
+
+  await runTrackEvent(queue, ctx, { wantLink: false });
+  assert.equal(modelCalls, 0);
+  const queued = queue.upcoming.at(-1);
+  assert.equal(queued?.track.id, plSoul.id);
+  assert.match(String(queued?.intent), /the only candidate that breaks the genre run/);
 });

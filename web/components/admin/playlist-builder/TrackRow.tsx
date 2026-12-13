@@ -8,6 +8,7 @@ import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { useCoverThumb } from '../../../hooks/useCoverThumb';
 import { cn } from '../../../lib/cn';
+import { vocalBadge } from '../../../lib/vocalBadge';
 import { IconBtn, energyBgClass, energyLabel } from './bits';
 import type { DraftTrack } from './types';
 import { API, fmtDur } from './types';
@@ -30,6 +31,9 @@ export function TrackRow({
   // A failed cover asks again a bounded number of times, then shows a letter
   // (hooks/useCoverThumb.ts).
   const cover = useCoverThumb(t.id ? `${API}/cover/${encodeURIComponent(t.id)}` : null);
+  // Only generated rows carry the verdict here, so an unknown one shows nothing
+  // (lib/vocalBadge.ts).
+  const vocal = vocalBadge(t.instrumental, { unknown: 'hide' });
 
   // dnd-kit owns the node ref; useDynamicStyle needs one of its own, because
   // inline `style={...}` is lint-forbidden here (#50).
@@ -95,13 +99,13 @@ export function TrackRow({
         <div className="mt-[3px] truncate font-mono text-[11px] text-muted">
           {t.artist}{t.album ? ` · ${t.album}` : ''}
         </div>
-        {((t.moods && t.moods.length > 0) || t.instrumental === true) && (
+        {((t.moods && t.moods.length > 0) || vocal) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {(t.moods || []).slice(0, 2).map(m => (
               <span key={m} className="border border-separator-soft px-[5px] py-px font-mono text-[9px] tracking-[0.04em] text-muted uppercase">{m}</span>
             ))}
-            {t.instrumental === true && (
-              <span className="border border-separator-soft px-[5px] py-px font-mono text-[9px] tracking-[0.04em] text-muted uppercase">instrumental</span>
+            {vocal && (
+              <span title={vocal.title} className="border border-separator-soft px-[5px] py-px font-mono text-[9px] tracking-[0.04em] text-muted uppercase">{vocal.label}</span>
             )}
           </div>
         )}
