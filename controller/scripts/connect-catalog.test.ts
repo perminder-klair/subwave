@@ -34,6 +34,7 @@ import { router as libraryCatalogueRouter } from '../src/routes/library/catalogu
 import { router as libraryBrowseRouter } from '../src/routes/library/browse.js';
 import { router as libraryMixesRouter } from '../src/routes/library/mixes.js';
 import { router as libraryPeaksRouter } from '../src/routes/library/peaks.js';
+import { router as nowPlayingPeaksRouter } from '../src/routes/now-playing-peaks.js';
 
 // Collect "GET /now-playing"-style keys from a router's stack.
 function routeKeys(router: any): Set<string> {
@@ -49,7 +50,7 @@ function routeKeys(router: any): Set<string> {
 }
 
 const real = new Set<string>();
-for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryPeaksRouter]) {
+for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryPeaksRouter, nowPlayingPeaksRouter]) {
   for (const k of routeKeys(r)) real.add(k);
 }
 

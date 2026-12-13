@@ -1463,6 +1463,52 @@ export function fishAudioIssue(cloud: unknown): string | null {
   return null;
 }
 
+// ─── from controller/src/schemas/peaks.ts ────────────────────────────────
+
+// The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
+// query and its answer. Mirrored into the web bundle, so a player and the
+// controller read one definition of each.
+
+// A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
+export const PEAKS_SONG_ID_MAX = 200;
+
+// `songId` names the track the player is showing: the on-air track, one of the
+// plays just before it, or the one up next. Absent means the on-air track.
+// `n` is left to the route's barCount(), which reads a value that is not a
+// number as the default, as the admin read does: never an error.
+export const nowPlayingPeaksQuerySchema = z.object({
+  songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
+});
+
+// Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
+// this client does not know still reads as "no bars".
+export const PEAKS_UNAVAILABLE_REASONS = ['not-measured', 'no-curve', 'too-short'] as const;
+
+// Which of the plays a listener may ask about this one is. `next` has not aired:
+// its cues are the queue's forecast until it does, so ask again once it is on air.
+// A value this client does not know reads as `next`, the one that asks again,
+// never as a final answer.
+export const PEAKS_PLAYS = ['on-air', 'recent', 'next'] as const;
+
+export const nowPlayingPeaksSchema = z.object({
+  id: z.string(),
+  play: z.enum(PEAKS_PLAYS).catch('next'),
+  // n bars from 0 to 1 across the WHOLE file, 0 to durationMs; null when the
+  // track has none (`reason` says why), so the player keeps its stand-in.
+  peaks: z.array(z.number()).nullable(),
+  reason: z.enum(PEAKS_UNAVAILABLE_REASONS).optional().catch(undefined),
+  durationMs: z.number().optional(),
+  // What a bar measures. Draw only the scales you know.
+  scale: z.string().optional(),
+  // The span of the file this play airs, in file time. The listener's clock
+  // (elapsed since now-playing's start) is file time less cueInMs; null means
+  // the file's own start or end.
+  cueInMs: z.number().nullable().optional(),
+  cueOutMs: z.number().nullable().optional(),
+});
+
+export type NowPlayingPeaks = z.infer<typeof nowPlayingPeaksSchema>;
+
 // ─── from controller/src/schemas/persona.ts ──────────────────────────────
 
 // Shared persona + prompt-library schema — a DJ persona's shape and the
