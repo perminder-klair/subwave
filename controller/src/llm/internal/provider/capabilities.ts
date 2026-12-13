@@ -148,7 +148,12 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
   // one-line review) otherwise thinks with the switch off; probed: DeepSeek,
   // Claude, GLM, Kimi, Qwen, Mistral, Grok, MiniMax, Llama and Gemini 2.x take
   // it. Gemini 3+ cannot stop thinking (400 on 'none') and Gemma 400s on any
-  // reasoning field (#1044), so both keep no field.
+  // reasoning field (#1044), so both keep no field. A Claude that cannot stop
+  // thinking (thinkingMandatoryModel) keeps 'none' too, not vendorRouted's
+  // 'minimal': that floor is for a proxy that turns 'none' into disabled
+  // thinking, which those models refuse, and Cheaper Inference answers 'none'
+  // on Sonnet 5.5 and Opus 5.5 with a 200 (probed, #2564), where 'minimal' was
+  // never tried.
   openaiModelsElseNone: (args) => {
     const { modelId, reasoning, forceNoThink, effort } = args;
     if (openaiModelId(modelId)) return REASONING_RULES.openaiModels(args);
