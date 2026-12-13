@@ -86,29 +86,33 @@ export default async function NewsArticlePage({
   return (
     <article className="bs-article">
       <JsonLd data={articleJsonLd} />
-      <AnimatedLink href="/news" className="bs-news-back">
-        &larr; All dispatches
-      </AnimatedLink>
-
+      {/* The head is a full-width accent band, as on the landing page; the facts
+          about the piece sit in a rail beside the text. */}
       <header className="bs-article-head">
         <p className="bs-eyebrow">{article.category}</p>
         <h1>{article.title}</h1>
         <p className="bs-article-deck">{article.excerpt}</p>
-        <p className="bs-article-byline">
-          <time dateTime={article.date}>{formatNewsDate(article.date)}</time>
-          {article.author ? <span>{article.author}</span> : null}
-          {article.version ? <span className="bs-news-ver">{article.version}</span> : null}
-          <span className="bs-news-read">{article.readingMins} min read</span>
-        </p>
       </header>
 
-      <div className="bs-rule" />
+      <div className="bs-article-body">
+        <aside className="bs-article-rail">
+          <p className="bs-article-byline">
+            <time dateTime={article.date}>{formatNewsDate(article.date)}</time>
+            {article.author ? <span>{article.author}</span> : null}
+            {article.version ? <span className="bs-news-ver">{article.version}</span> : null}
+            <span className="bs-news-read">{article.readingMins} min read</span>
+          </p>
+          <AnimatedLink href="/news" className="bs-news-back">
+            &larr; All dispatches
+          </AnimatedLink>
+        </aside>
 
-      {/* HTML comes from committed web/content/news/*.md. Sanitise it if external input is added. */}
-      <div
-        className="bs-prose"
-        dangerouslySetInnerHTML={{ __html: article.html }}
-      />
+        {/* HTML comes from committed web/content/news/*.md. Sanitise it if external input is added. */}
+        <div
+          className="bs-prose"
+          dangerouslySetInnerHTML={{ __html: article.html }}
+        />
+      </div>
 
       <nav className="bs-manual-pagelinks" aria-label="Dispatch pagination">
         {newer ? (

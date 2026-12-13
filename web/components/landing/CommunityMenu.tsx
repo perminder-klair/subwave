@@ -19,12 +19,14 @@ const COMMUNITY = [
   { href: '/plugins', tag: 'The Patch Bay', title: 'Plugins', blurb: 'Music sources beyond the built-ins.' },
 ] as const;
 
-export default function CommunityMenu() {
+// `triggerClassName` lets the site header set the trigger in its own type; the
+// panel keeps the broadsheet classes it has always had.
+export default function CommunityMenu({ triggerClassName }: { triggerClassName?: string }) {
   return (
     <NavigationMenu className="bs-masthead-menu">
       <NavigationMenuList>
         <NavigationMenuItem>
-          <NavigationMenuTrigger className="bs-masthead-link bs-masthead-trigger">
+          <NavigationMenuTrigger className={triggerClassName ?? 'bs-masthead-link bs-masthead-trigger'}>
             Community
             <span aria-hidden="true" className="bs-masthead-caret">
               ▾

@@ -5675,3 +5675,342 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
 /* Hairline dividers matching .card.is-flat, so the editor reads as one form. */
 .sw-seg .sw-section { border-top: 1px solid var(--soft-border); padding: 26px 0; }
 .sw-seg .sw-section:first-child { border-top: 0; padding-top: 0; }
+
+/* SITE REFRESH — the public pages under the shared header (manual, setup, news,
+   stations, apps, the community pages, cloud, 404) in the landing page's
+   language: the condensed display face in capitals, the header's side margins,
+   flat ink buttons. Everything here is scoped to .bs-paper, which the landing
+   page and the player do not use, and overrides the broadsheet rules above
+   rather than replacing them. */
+.bs-paper {
+    /* Every heading in here that asks for the display face gets the landing
+       page's. It has one weight, so a bolder request must not be faked. */
+    --font-display: var(--font-anton);
+    font-synthesis-weight: none;
+    max-width: none;
+    padding: 8px clamp(16px, 3.4vw, 48px) clamp(48px, 5vw, 72px);
+}
+.bs-paper .bs-hero-title,
+.bs-paper .bs-section h2,
+.bs-paper .bs-setup-hero h1,
+.bs-paper .bs-step-body h3,
+.bs-paper .bs-navidrome-copy h2,
+.bs-paper .bs-news-hero h1,
+.bs-paper .bs-news-lead-headline,
+.bs-paper .bs-news-headline,
+.bs-paper .bs-article-head h1,
+.bs-paper .bs-prose h2,
+.bs-paper .bs-prose h3 {
+    font-weight: 400;
+    font-style: normal;
+    letter-spacing: 0;
+    line-height: 0.98;
+    text-transform: uppercase;
+}
+.bs-paper .bs-setup-hero h1,
+.bs-paper .bs-news-hero h1,
+.bs-paper .bs-article-head h1 {
+    font-size: clamp(52px, 8.4vw, 120px);
+    line-height: 0.92;
+}
+.bs-paper .bs-section h2 {
+    font-size: clamp(36px, 4.6vw, 64px);
+    max-width: 26ch;
+}
+.bs-paper .bs-news-lead-headline {
+    font-size: clamp(34px, 4.4vw, 60px);
+}
+.bs-paper .bs-news-headline {
+    font-size: clamp(24px, 2.2vw, 30px);
+    line-height: 1.02;
+}
+.bs-paper .bs-prose h2 {
+    font-size: clamp(30px, 3.2vw, 44px);
+}
+.bs-paper .bs-prose h3,
+.bs-paper .bs-step-body h3 {
+    font-size: clamp(22px, 2.2vw, 28px);
+    line-height: 1.05;
+}
+/* The section label loses its hairline and its wide tracking. */
+.bs-paper .bs-eyebrow {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+}
+.bs-paper .bs-eyebrow::after {
+    display: none;
+}
+/* Sections part on the header's ink rule, not a hairline. */
+.bs-paper .bs-section {
+    border-top: 2px solid var(--ink);
+}
+/* Buttons: the landing page's flat ink block. */
+.bs-paper .bs-tune {
+    min-height: 52px;
+    padding: 0 24px;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+/* The closing strip on the stations, 404 and error pages. */
+.bs-paper .bs-station-cta {
+    align-items: center;
+}
+.bs-paper .bs-station-cta-copy {
+    font-size: clamp(24px, 2.6vw, 36px);
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.02;
+    text-transform: uppercase;
+}
+.bs-paper .bs-station-cta-link,
+.bs-paper .bs-station-cta-help {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.bs-paper .bs-station-cta-help {
+    color: var(--ink);
+}
+
+/* The dispatch page. The head is an accent band from edge to edge, like the
+   landing page's hero; under it the text runs in one centred reading column
+   with the date, author and reading time in a rail to its left. */
+.bs-paper .bs-article-head {
+    max-width: none;
+    gap: 18px;
+    margin: -8px calc(-1 * clamp(16px, 3.4vw, 48px)) 0;
+    padding: clamp(28px, 4vw, 56px) clamp(16px, 3.4vw, 48px) clamp(28px, 3.6vw, 48px);
+    background: var(--accent);
+    color: var(--ink);
+}
+.bs-paper .bs-article-head .bs-eyebrow {
+    color: var(--ink);
+}
+.bs-paper .bs-article-head h1 {
+    max-width: 20ch;
+    font-size: clamp(40px, 6.2vw, 92px);
+    line-height: 0.95;
+    text-wrap: balance;
+}
+.bs-paper .bs-article-deck {
+    max-width: 58ch;
+    color: var(--ink);
+    font-size: clamp(18px, 1.7vw, 24px);
+    font-weight: 500;
+    line-height: 1.35;
+}
+.bs-article-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr);
+    gap: 0 clamp(24px, 3vw, 48px);
+    padding-top: clamp(28px, 4vw, 56px);
+}
+.bs-article-rail {
+    position: sticky;
+    top: 80px;
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    gap: 18px;
+    padding-top: 6px;
+    border-top: 2px solid var(--ink);
+}
+.bs-paper .bs-article-byline {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.bs-paper .bs-article-rail .bs-news-back {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.bs-paper .bs-article-body .bs-prose {
+    max-width: none;
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.65;
+}
+/* The opening paragraph is the standfirst; the drop cap is gone. */
+.bs-paper .bs-article-body .bs-prose > p:first-of-type {
+    font-size: clamp(20px, 1.7vw, 24px);
+    font-weight: 500;
+    line-height: 1.45;
+}
+.bs-paper .bs-prose > p:first-of-type::first-letter {
+    float: none;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+}
+.bs-paper .bs-prose h2 {
+    margin: 1.6em 0 0.5em;
+    padding-top: 0.5em;
+    border-top: 2px solid var(--ink);
+}
+.bs-paper .bs-prose img,
+.bs-paper .bs-prose video {
+    border: 2px solid var(--ink);
+}
+.bs-paper .bs-article .bs-manual-pagelinks {
+    max-width: 720px;
+    margin-inline: auto;
+}
+@media (max-width: 1000px) {
+    .bs-article-body {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+    }
+    .bs-article-rail {
+        position: static;
+        flex-flow: row wrap;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 12px;
+    }
+    .bs-paper .bs-article-byline {
+        flex-flow: row wrap;
+        gap: 4px 16px;
+    }
+    .bs-paper .bs-article-body .bs-prose {
+        max-width: 720px;
+    }
+}
+/* Previous / next, under an article and under a manual page. */
+.bs-paper .bs-manual-pagelinks {
+    border-top: 2px solid var(--ink);
+}
+.bs-paper .bs-manual-pagelink {
+    font-size: clamp(20px, 2vw, 26px);
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.05;
+    text-transform: uppercase;
+}
+.bs-paper .bs-manual-pagelink span {
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+/* Lists in the guides read at body size, in ink, on a reading measure. Now the
+   pages run the full width, the old small grey lines ran far too long. */
+.bs-paper .bs-list {
+    max-width: 72ch;
+    padding-left: 22px;
+    color: var(--ink);
+    font-size: 16px;
+}
+.bs-paper .bs-list li {
+    margin-bottom: 8px;
+}
+.bs-paper .bs-list li::marker {
+    color: var(--accent);
+    font-weight: 800;
+}
+.bs-paper ol.bs-list {
+    list-style: decimal;
+}
+
+/* THE GUIDES (manual and setup): documentation, so it is set as a reading
+   page. One column on a reading measure beside the contents, headings a size
+   down from the showcase pages, body text at a size and colour to read, and
+   sections close enough together to follow. */
+.bs-paper .bs-manual-layout {
+    grid-template-columns: 220px minmax(0, 880px);
+}
+@media (max-width: 860px) {
+    .bs-paper .bs-manual-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.bs-paper .bs-manual-content .bs-setup-hero {
+    gap: 14px;
+    padding: clamp(20px, 3vw, 36px) 0 clamp(16px, 2vw, 24px);
+}
+.bs-paper .bs-manual-content .bs-setup-hero h1 {
+    font-size: clamp(44px, 5.4vw, 76px);
+    line-height: 0.95;
+}
+.bs-paper .bs-manual-content .bs-setup-hero p {
+    color: var(--ink);
+    font-size: clamp(18px, 1.5vw, 21px);
+    line-height: 1.45;
+}
+.bs-paper .bs-manual-content .bs-section {
+    gap: 14px;
+    padding: clamp(28px, 3.2vw, 40px) 0;
+}
+.bs-paper .bs-manual-content .bs-section h2 {
+    max-width: none;
+    font-size: clamp(28px, 2.8vw, 38px);
+    line-height: 1.02;
+}
+.bs-paper .bs-manual-content .bs-section > .bs-eyebrow {
+    margin-bottom: -6px;
+    font-size: 12px;
+}
+.bs-paper .bs-manual-content .bs-section p {
+    max-width: 72ch;
+    font-size: 17px;
+    line-height: 1.6;
+}
+/* Bulleted and numbered, each item a short paragraph of its own. */
+.bs-paper .bs-manual-content .bs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-left: 24px;
+    font-size: 17px;
+    line-height: 1.55;
+    list-style: square;
+}
+.bs-paper .bs-manual-content ol.bs-list {
+    list-style: decimal;
+}
+.bs-paper .bs-manual-content .bs-list li {
+    margin: 0;
+    padding-left: 4px;
+}
+.bs-paper .bs-manual-content .bs-kbd {
+    margin: 0 1px;
+}
+/* Boxes: the fast path, callouts and the split panels take the ink rule. */
+.bs-paper .bs-manual-content .bs-callout {
+    border-width: 2px;
+}
+.bs-paper .bs-manual-content .bs-faststart {
+    border-width: 2px 2px 2px 6px;
+}
+.bs-paper .bs-manual-content .bs-callout p,
+.bs-paper .bs-manual-content .bs-faststart p {
+    font-size: 16px;
+    line-height: 1.55;
+}
+.bs-paper .bs-manual-content .bs-manual-pagelinks {
+    margin-top: clamp(20px, 3vw, 36px);
+}
+.bs-paper .bs-manual-content .bs-doc-table {
+    font-size: 15px;
+}
+.bs-paper .bs-manual-content .bs-doc-table td {
+    color: var(--ink);
+}
+.bs-paper .bs-manual-content .bs-doc-table th {
+    border-bottom: 2px solid var(--ink);
+}
