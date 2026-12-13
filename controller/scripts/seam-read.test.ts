@@ -34,7 +34,7 @@ const express = (await import('express')).default;
 const settings = await import('../src/settings.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { buildSeamRead, readSeamMarkers } = await import('../src/broadcast/seam-read.js');
+const { buildSeamRead, noteSpokenClip, readSeamMarkers, resetSpokenClips } = await import('../src/broadcast/seam-read.js');
 const { SEAM_EFFECTS, seamReadSchema, seamMarkersSchema, MIX_DROP_REASON_LABELS } = await import('../src/schemas/transitions.js');
 const { bedUri } = await import('../src/broadcast/beds.js');
 const RADIO_LIQ = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'liquidsoap', 'radio.liq');
@@ -208,6 +208,27 @@ test('markers: a spoken clip carries its measured length', () => {
   // Measured once per clip: the poll does not open it again.
   unlinkSync(wav);
   assert.equal(readSeamMarkers().voice?.durationSec, 2.5);
+});
+
+// The mixer's marker names its latest clip only, so an exchange's lines each
+// replace the one before: `voices` is every clip that aired lately, with who
+// spoke, from the queue's own record.
+test('markers: every line of an exchange is listed, oldest first, until it ages out', () => {
+  resetSpokenClips();
+  const at = 1_800_000_100_000;
+  assert.equal(readSeamMarkers(at).voices, undefined);
+  noteSpokenClip({ voiceId: 'b2', airedAt: at + 4000, channel: 'say', kind: 'banter', personaName: 'Mara', durationMs: 3120 });
+  noteSpokenClip({ voiceId: 'b1', airedAt: at, channel: 'say', kind: 'banter', personaName: null, durationMs: 3940 });
+  // Heard twice, listed once; an unmeasured air time is not a clip on the clock.
+  noteSpokenClip({ voiceId: 'b1', airedAt: at, channel: 'say', kind: 'banter', durationMs: 3940 });
+  noteSpokenClip({ voiceId: 'b3', airedAt: null, channel: 'say', kind: 'banter', durationMs: 2000 });
+  assert.deepEqual(readSeamMarkers(at + 8000).voices, [
+    { startedAt: at, voiceId: 'b1', channel: 'say', kind: 'banter', durationSec: 3.9 },
+    { startedAt: at + 4000, voiceId: 'b2', channel: 'say', kind: 'banter', personaName: 'Mara', durationSec: 3.1 },
+  ]);
+  // Aged by its end: the first line goes two minutes after it stopped.
+  assert.deepEqual(readSeamMarkers(at + 3900 + 120_500).voices?.map(v => v.voiceId), ['b2']);
+  assert.equal(readSeamMarkers(at + 4000 + 3100 + 120_500).voices, undefined);
 });
 
 test('markers: a bed carries the length the controller cut it to, and its two fades', () => {
