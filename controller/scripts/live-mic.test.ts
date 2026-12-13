@@ -273,6 +273,9 @@ test('with nothing queued the hold goes to the mixer at once', async () => {
 });
 
 test('the hold on air opens the mic; the audio reaches the harbor; the close ends the hold', async () => {
+  // The audio watchdog is the next test's: here a busy machine's pause between
+  // the pages must not close the mic before the test does.
+  _setMicTimingForTests({ stallMs: 60_000 });
   const c = await client();
   await arm(c);
   const holdId = _micSessionForTests()!.holdId;
@@ -283,10 +286,11 @@ test('the hold on air opens the mic; the audio reaches the harbor; the close end
   assert.equal((await publicMic()).state, 'open');
   assert.equal(autoVoiceAllowed(), false);
   const page = Buffer.from('OggS fake page');
+  const relayed = () => Buffer.concat(harborIn).toString('latin1').split('OggS fake page').length - 1;
   c.ws.send(page);
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await until(() => relayed() === 1);
   c.ws.send(page);
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await until(() => relayed() === 2);
   const sent = Buffer.concat(harborIn).toString('latin1');
   const auth = Buffer.from(`source:${await micPassword()}`).toString('base64');
   assert.ok(sent.startsWith(`SOURCE /mic HTTP/1.0\r\nAuthorization: Basic ${auth}\r\n`), sent.slice(0, 80));
@@ -420,10 +424,15 @@ test('a console that stops answering pings is closed as disconnected', async () 
   assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
   assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
 
-  // A console that does answer stays armed past the same deadline.
+  // A console that does answer has its pongs counted: the deadline moves on.
+  // When the deadline falls is micCloseDue's, pinned in mic-policy.test.ts; a
+  // wall-clock wait here broke on a busy machine, whose stalled ticks outran
+  // a deadline only one poll interval long (#2577).
+  _setMicTimingForTests({ pingMs: 50, pongDeadlineMs: 60_000 });
   const live = await client();
   await arm(live);
-  await new Promise(resolve => setTimeout(resolve, 600));
+  const armedAt = _micSessionForTests()!.lastPongAt;
+  await until(() => (_micSessionForTests()?.lastPongAt ?? 0) > armedAt, 2_000);
   assert.equal(_micSessionForTests()?.phase, 'armed');
 });
 
