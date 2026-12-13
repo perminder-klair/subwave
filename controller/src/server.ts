@@ -406,6 +406,12 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // every restart (#1256). Bounded internally, so never a boot hang.
   await startListenerMonitor();
   queue.startWatcher();
+  // Open the library off the boot path, then stamp the seam read's BPM/key on
+  // rows that lack it: recovered ones, and a play the watcher saw before the
+  // library was open (#2584). Never fatal, never awaited.
+  void library.load()
+    .then(() => { queue.backfillLibraryMix(); })
+    .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

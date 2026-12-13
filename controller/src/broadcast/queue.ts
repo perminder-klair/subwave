@@ -1404,6 +1404,21 @@ class Queue {
     return dropped;
   }
 
+  // Fill QueueItem.libraryMix (#2584) on the rows that lack it, once the
+  // library is open: rows recovered from a queue.json written before the stamp
+  // existed, and a play the watcher stamped before library.load() finished
+  // (getPlaybackMeta answers null until then). Boot calls it once; a row whose
+  // track the library doesn't hold simply stays unstamped.
+  backfillLibraryMix(): number {
+    let filled = 0;
+    for (const item of [this.current, ...this.upcoming]) {
+      if (!item || item.libraryMix) continue;
+      const stamp = libraryMixOf(item.track?.id);
+      if (stamp) { item.libraryMix = stamp; filled++; }
+    }
+    return filled;
+  }
+
   // Resolve {bpm, key} for a queued track: from the track object if it carries
   // analysis, else a library lookup (queued items hold only id/title/artist).
   mixAnalysisFor(track: Track | null): mix.Analysis {

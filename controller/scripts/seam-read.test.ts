@@ -424,3 +424,29 @@ test('push() stamps the library\'s bpm and key, and GET /dj/seam reads them', as
     q.upcoming = [];
   }
 });
+
+// A row recovered from an older queue.json, or a play seen before the library
+// opened, has no stamp: boot backfills it once the library is open (#2584).
+test('backfillLibraryMix stamps unstamped rows and keeps existing stamps', async () => {
+  const db = await import('../src/music/library-db.js');
+  const library = await import('../src/music/library.js');
+  await library.load();
+  db.upsertTrackMeta('seam-backfill', { title: 'Backfill', artist: 'A', album: 'B', albumId: 'b', artistId: 'a', duration: 200 });
+  db.getDb()!.prepare(`UPDATE tracks SET bpm = 110, musical_key = '3B' WHERE id = 'seam-backfill'`).run();
+  const beforeCurrent = q.current;
+  const kept = { bpm: 99, musicalKey: '1A' };
+  q.current = { track: { id: 'seam-backfill', title: 'Backfill', artist: 'A' }, requestedBy: null, source: 'auto' };
+  q.upcoming = [
+    { track: { id: 'seam-backfill', title: 'Backfill', artist: 'A' }, libraryMix: kept },
+    { track: { id: 'not-in-library', title: 'Nope', artist: 'A' } },
+  ];
+  try {
+    assert.equal(queue.backfillLibraryMix(), 1);
+    assert.deepEqual(q.current.libraryMix, { bpm: 110, musicalKey: '3B' });
+    assert.equal(q.upcoming[0].libraryMix, kept);
+    assert.equal(q.upcoming[1].libraryMix, undefined);
+  } finally {
+    q.current = beforeCurrent;
+    q.upcoming = [];
+  }
+});
