@@ -20,11 +20,24 @@ test('the code is found however deep the SDK wraps it', () => {
   assert.equal(connectionCode(null), null);
 });
 
+test('a call that ran out of retries is read through the last attempt', () => {
+  // The SDK's RetryError: "Failed after 3 attempts", the cause in lastError.
+  const retried = Object.assign(new Error('Failed after 3 attempts'), { lastError: failed('ECONNREFUSED') });
+  assert.equal(connectionCode(retried), 'ECONNREFUSED');
+});
+
 test('a timeout to host.docker.internal names the firewall and the ufw rule for its port', () => {
   const hint = unreachableLlmHint(failed('UND_ERR_CONNECT_TIMEOUT'), 'http://host.docker.internal:11434', 'Ollama');
   assert.match(hint!, /timed out/);
   assert.match(hint!, /firewall/);
   assert.match(hint!, /sudo ufw allow proto tcp from 172\.16\.0\.0\/12 to any port 11434/);
+});
+
+test('the ufw rule is offered as the usual case, with the way to find another subnet', () => {
+  const hint = unreachableLlmHint(failed('UND_ERR_CONNECT_TIMEOUT'), 'http://host.docker.internal:11434', 'Ollama')!;
+  assert.match(hint, /unless it was set up otherwise/);
+  assert.match(hint, /docker network inspect/);
+  assert.match(hint, /192\.168\.x\.x or 10\.x\.x\.x/);
 });
 
 test('a refusal from host.docker.internal says to start the server and listen beyond loopback', () => {

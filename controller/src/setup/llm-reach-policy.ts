@@ -14,12 +14,15 @@
 const MAX_CAUSE_DEPTH = 5;
 
 /** The first network error code on the error or its causes (the SDK wraps
- * undici's TypeError, which wraps the socket error that carries the code). */
+ * undici's TypeError, which wraps the socket error that carries the code). A
+ * call with retries left (Settings' probe) ends in the SDK's RetryError, which
+ * keeps the last attempt's error in `lastError`, not `cause`, so that link is
+ * followed too. */
 export function connectionCode(err: unknown): string | null {
-  let e = err as { code?: unknown; cause?: unknown } | null | undefined;
+  let e = err as { code?: unknown; cause?: unknown; lastError?: unknown } | null | undefined;
   for (let i = 0; e && i < MAX_CAUSE_DEPTH; i++) {
     if (typeof e.code === 'string' && /^(E[A-Z]+|UND_ERR_[A-Z_]+)$/.test(e.code)) return e.code;
-    e = e.cause as typeof e;
+    e = (e.cause ?? e.lastError) as typeof e;
   }
   return null;
 }
@@ -54,7 +57,10 @@ export function unreachableLlmHint(err: unknown, url: string, name = 'the server
     case 'ETIMEDOUT':
       return onHost
         ? `Can't reach ${where}: the connection timed out. ${name} may be running, but this computer's firewall is dropping ` +
-          `connections from Docker. With ufw on Linux, allow them: sudo ufw allow proto tcp from 172.16.0.0/12 to any port ${at.port}`
+          `connections from Docker. With ufw on Linux, allow the station's Docker network to reach port ${at.port}. ` +
+          `Docker's networks are in 172.16.0.0/12 unless it was set up otherwise, so usually: ` +
+          `sudo ufw allow proto tcp from 172.16.0.0/12 to any port ${at.port} ` +
+          `(if \`docker network inspect\` shows another subnet, such as 192.168.x.x or 10.x.x.x, use that one).`
         : `Can't reach ${where}: the connection timed out. Check the address, and that a firewall lets the station through.`;
     case 'ECONNREFUSED':
       return onHost

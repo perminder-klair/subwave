@@ -38,7 +38,7 @@ import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
 import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
 import { SourcePicker } from '../admin/music/SourcePicker';
-import { llmNext } from './llmGate';
+import { llmNext, nextStillApplies } from './llmGate';
 import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
@@ -375,11 +375,25 @@ export function LlmStep({ w }: { w: WizardController }) {
   // Same staleness tracking as NavidromeStep.
   const testedRef = useRef<string | null>(null);
   const liveValues = form.watch();
-  const stale = testedRef.current !== JSON.stringify(liveValues);
+  const liveKey = JSON.stringify(liveValues);
+  const stale = testedRef.current !== liveKey;
+  // Next holds on these values once (llmGate.ts).
+  const held = heldFor === liveKey;
+
+  // Next awaits a check (the LLM test, or the DJ Brain check) that can take
+  // up to 45 s, while Back and the fields stay live: it acts on the answer only
+  // if the step is still here, on the same values (llmGate.ts nextStillApplies).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const stillApplies = (startedOn: string) =>
+    nextStillApplies(mountedRef.current, startedOn, JSON.stringify(form.getValues()));
 
   const onTest = async () => {
     setBusy(true);
-    testedRef.current = JSON.stringify(liveValues);
+    testedRef.current = liveKey;
     try {
       await w.testLlm(form.getValues() as unknown as WizardData['llm']);
     } finally {
@@ -413,19 +427,21 @@ export function LlmStep({ w }: { w: WizardController }) {
 
   const onNext = form.handleSubmit(async vals => {
     const v = vals as unknown as WizardData['llm'];
+    const startedOn = JSON.stringify(form.getValues());
     let djBrainVoice = false;
     if (v.provider === 'openai-compatible' && isDjBrainUrl(v.baseUrl)) {
       // The brain can't work without a key it accepts, so a refusal stays here.
       setBusy(true);
       const c = await w.checkDjBrain(v.baseUrl, v.apiKey);
       setBusy(false);
+      if (!stillApplies(startedOn)) return;
       setBrainCheck({ ok: c.ok, msg: c.message });
       if (!c.ok) return;
       djBrainVoice = c.voice;
     } else {
       // Untested values are tested here; a failure holds the step once
       // (llmGate.ts).
-      const key = JSON.stringify(liveValues);
+      const key = liveKey;
       let ok = testedRef.current === key ? w.data.llmTest.ok : null;
       if (llmNext(key, testedRef.current, ok, heldFor).kind === 'test') {
         setBusy(true);
@@ -435,6 +451,9 @@ export function LlmStep({ w }: { w: WizardController }) {
         } finally {
           setBusy(false);
         }
+        // Back or an edit during the test: the answer is about values this
+        // step no longer shows, so Next neither holds nor goes on.
+        if (!stillApplies(startedOn)) return;
       }
       if (llmNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
         setHeldFor(key);
@@ -444,7 +463,7 @@ export function LlmStep({ w }: { w: WizardController }) {
     w.patch({
       llm: v,
       djBrainVoice,
-      ...(testedRef.current !== JSON.stringify(liveValues) ? { llmTest: { ok: null } } : {}),
+      ...(testedRef.current !== liveKey ? { llmTest: { ok: null } } : {}),
     });
     w.next();
   });
@@ -575,14 +594,14 @@ export function LlmStep({ w }: { w: WizardController }) {
         {isDjBrain && brainCheck && !brainCheck.ok && (
           <p role="alert" className="text-sm text-destructive">{brainCheck.msg}</p>
         )}
-        {heldFor !== null && heldFor === JSON.stringify(liveValues) && !w.data.llmTest.ok && (
+        {held && !w.data.llmTest.ok && (
           <p role="alert" className="text-sm text-destructive">
             The station couldn&apos;t get an answer from this model, so the DJ would stay quiet. Fix it above, or continue and set it later in Settings.
           </p>
         )}
         <NextButton
           disabled={busy || !form.formState.isValid}
-          label={busy ? 'Testing…' : heldFor !== null && heldFor === JSON.stringify(liveValues) ? 'Continue anyway →' : 'Next →'}
+          label={busy ? 'Testing…' : held ? 'Continue anyway →' : 'Next →'}
         />
       </div>
     </form>

@@ -1,9 +1,10 @@
 // The LLM step's Next (llmGate.ts): untested values are tested, a failure
-// holds once, and Next again on the same values goes on.
+// holds once, and Next again on the same values goes on; an awaited check
+// counts only while the step and its values are unchanged.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { llmNext } from './llmGate';
+import { llmNext, nextStillApplies } from './llmGate';
 
 const A = '{"provider":"ollama","ollamaUrl":"http://host.docker.internal:11434"}';
 const B = '{"provider":"ollama","ollamaUrl":"http://ollama.lan:11434"}';
@@ -24,4 +25,12 @@ test('a failed test holds the step once, and Next again on the same values goes 
 
 test('new values that fail hold again, though older ones were let through', () => {
   assert.deepEqual(llmNext(B, B, false, A), { kind: 'hold' });
+});
+
+test('Next acts on an awaited check only while the step is here, on the same values', () => {
+  assert.equal(nextStillApplies(true, A, A), true);
+  // Back during the test unmounted the step.
+  assert.equal(nextStillApplies(false, A, A), false);
+  // A field was edited during the test.
+  assert.equal(nextStillApplies(true, A, B), false);
 });

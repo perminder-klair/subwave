@@ -17,3 +17,12 @@ export function llmNext(values: string, tested: string | null, ok: boolean | nul
   if (ok) return { kind: 'go' };
   return heldFor === values ? { kind: 'go' } : { kind: 'hold' };
 }
+
+/** Whether Next may act on a check it awaited (the LLM test, or the DJ Brain
+ * check): only while the step is still mounted and its values are the ones
+ * the check started on. A Back during the wait unmounts the step, and an edit
+ * makes the answer about other values; either way Next stands down, rather
+ * than saving the old values and moving the wizard on from wherever it is. */
+export function nextStillApplies(mounted: boolean, startedOn: string, valuesNow: string): boolean {
+  return mounted && startedOn === valuesNow;
+}
