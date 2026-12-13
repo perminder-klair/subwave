@@ -9,7 +9,9 @@
 // remembered (clipSec): a cloud engine's mp3 is measured by reading the whole
 // file, which a once-a-second poll must not repeat. A bed's length is the one
 // the controller cut it to, which the mixer copies into its marker. It never
-// searches the library and never asks the mixer over telnet.
+// searches the library and never asks the mixer over telnet: BPM and key come
+// from the stamp the queue took from the library when the track was queued
+// (QueueItem.libraryMix).
 //
 // Every label comes from the queue's own precedence (queue/pure.ts
 // nextTransitionLabel, and seamRecordAtPlay for the seam on air) and every drop
@@ -62,6 +64,17 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v 
 const yes = (v: unknown): true | undefined => (v === true ? true : undefined);
 const tenth = (v: number | null | undefined) => (v == null ? undefined : Math.round(v * 10) / 10);
 
+// BPM and key: the track's own analysis when it carries any, else the
+// library's, stamped on the item when it was queued (QueueItem.libraryMix,
+// #2584). The same precedence as queue.mixAnalysisFor, read from memory.
+function bpmAndKey(item: QueueItem): { bpm?: number; musicalKey?: string } {
+  const t = item.track;
+  const own = t.bpm != null || t.musicalKey != null;
+  const bpm = own ? t.bpm : item.libraryMix?.bpm;
+  const musicalKey = own ? t.musicalKey : item.libraryMix?.musicalKey;
+  return { bpm: num(bpm), musicalKey: str(musicalKey) };
+}
+
 // `prev` is the track an upcoming item follows, which decides whether its
 // entry ask still stands; undefined for the item on air, whose ask is history.
 // A sent row's ask is read as stored too: its stamps are in the mixer, and a
@@ -78,8 +91,7 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     id: t.id ?? null,
     title: t.title ?? null,
     artist: t.artist ?? null,
-    bpm: num(t.bpm),
-    musicalKey: str(t.musicalKey),
+    ...bpmAndKey(item),
     gainDb: num(t.gainDb),
     durationSec: tenth(durationSec),
     sent,
