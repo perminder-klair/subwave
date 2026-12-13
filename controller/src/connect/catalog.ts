@@ -178,6 +178,47 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       },
       {
         method: 'GET',
+        path: '/now-playing/peaks',
+        summary: 'Waveform bars for the track a listener is hearing',
+        description:
+          'Bars from 0 to 1 across the whole file, read off the loudness curve the ' +
+          'whole-file analysis pass stored (`scale: \'loudness\'`: short-term loudness ' +
+          'as amplitude against the track\'s own loudest point; draw only scales you ' +
+          'know). Pass the `songId` the player is showing: the station answers for the ' +
+          'on-air track, one of the three before it, or the first row up next ' +
+          '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +
+          'anything else. `cueInMs`/`cueOutMs` give the span of the file this play ' +
+          'airs (null: the file\'s own start or end), so the listener\'s clock is file ' +
+          'time less `cueInMs`. A track the pass has not read answers `peaks: null` ' +
+          'with a `reason` (`not-measured`, `no-curve`, `too-short`): keep your ' +
+          'stand-in. 404 only when the track is not in the library. The answer holds ' +
+          'for the whole play: it carries an ETag, so fetch it once per track, not on ' +
+          'your poll. Station-gated like `/similar-tracks`: open on a public station.',
+        auth: 'station',
+        queryParams: [
+          {
+            name: 'songId',
+            description: 'The track the player is showing (now-playing\'s `subsonic_id`). Omit for the on-air track.',
+            example: 'a1b2c3',
+          },
+          {
+            name: 'n',
+            description: 'How many bars, 1-2000 (default 200).',
+            example: '120',
+          },
+        ],
+        responseExample: {
+          id: 'a1b2c3',
+          play: 'on-air',
+          peaks: [0.12, 0.31, 0.88, 1, 0.94, 0.4],
+          durationMs: 164000,
+          scale: 'loudness',
+          cueInMs: 850,
+          cueOutMs: null,
+        },
+      },
+      {
+        method: 'GET',
         path: '/state',
         summary: 'Queue & history',
         description:
