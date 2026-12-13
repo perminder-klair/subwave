@@ -165,6 +165,14 @@ export interface QueueItem {
   // on air"): a manual trigger, so the station voice switch does not silence it
   // (voice-policy.ts trackLineVoiceAllowed). Absent on every automatic line.
   introByOperator?: boolean;
+  // The library's BPM and key for this track, read once when it is queued
+  // (push) or, for an untracked play, when it goes on air (#2584). A queued
+  // track usually carries only id/title/artist, and the seam read, polled once
+  // a second, must not search the library, so it reads these. DISPLAY ONLY:
+  // mix decisions keep resolving through queue.mixAnalysisFor, which reads the
+  // library live, so a reanalysis while the track waits still reaches the mix.
+  // Absent on a queue.json written before it, and when the library has no row.
+  libraryMix?: { bpm: number | null; musicalKey: string | null };
   intent?: string | null;
   introScript?: string | null;
   // Persist the one-label pass so retries/recovery cannot eat a second label

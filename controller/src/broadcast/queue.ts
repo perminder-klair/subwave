@@ -236,6 +236,22 @@ import * as seamAsk from './seam-ask-policy.js';
 // A queue row's id (S2): short, opaque, unique enough within one queue.
 const newQid = () => randomBytes(6).toString('hex');
 
+// The library's BPM and key for a track, for QueueItem.libraryMix (#2584):
+// one lean primary-key read (no acoustic blobs) at the moment a track is
+// queued or an untracked play starts, so the once-a-second seam read answers
+// from memory. Guarded: push() is on a listener request's critical path, and
+// a display stamp may never decide whether a track is queued.
+function libraryMixOf(id: string | null | undefined): QueueItem['libraryMix'] {
+  if (!id) return undefined;
+  try {
+    const rec = library.getPlaybackMeta(id);
+    if (!rec || (rec.bpm == null && rec.musicalKey == null)) return undefined;
+    return { bpm: rec.bpm ?? null, musicalKey: rec.musicalKey ?? null };
+  } catch {
+    return undefined;
+  }
+}
+
 // Placed voice drops as the voice chain holds them, back to back, each padded
 // like any clip; their lengths were measured when they came in (voice-drop.ts).
 function dropsVoiceMs(drops: readonly PlacedDrop[]): number {
@@ -1273,6 +1289,7 @@ class Queue {
         ? introHostSpeech?.showKey ?? session.getSession()?.key ?? null
         : null,
       aiPicked,
+      libraryMix: libraryMixOf(track?.id),
       selectionShowAt: Number.isFinite(selectionAt) ? selectionAt : null,
       showKey: showKeyAt(typeof selectionAt === 'number' && Number.isFinite(selectionAt) ? selectionAt : Date.now()),
       block: block ?? undefined,
@@ -5190,6 +5207,7 @@ class Queue {
           album: np.album,
         },
         requestedBy: null,
+        libraryMix: libraryMixOf(np.subsonic_id),
         startedAt: new Date().toISOString(),
         source: 'auto',
       };
