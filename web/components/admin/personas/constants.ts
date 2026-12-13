@@ -109,11 +109,18 @@ export const PERSONA_MAX = PERSONA_LIMIT;
 // phone photo lands in the tens of KB, well under both.
 export const AVATAR_TARGET_PX = 512;
 
-// A mix of illustrated humans and robot/abstract styles. All return PNG at the
-// requested size with permissive CORS, so the fetch can run in the browser.
-export const DICEBEAR_STYLES = [
-  'lorelei', 'notionists', 'personas', 'open-peeps',
-  'micah', 'bottts-neutral', 'fun-emoji',
-];
+// Winkfold avatar packs (@winkfold/avatars, MIT, bundled): Generate draws one
+// in the browser, so no persona name leaves the station. `all` lets the name
+// choose the pack too.
+export const WINKFOLD_PACKS = [
+  { value: 'all', label: 'Any' },
+  { value: 'doodles', label: 'Doodles' },
+  { value: 'blocks', label: 'Blocks' },
+  { value: 'profiles', label: 'Profiles' },
+  { value: 'bloom', label: 'Bloom' },
+  { value: 'stamps', label: 'Stamps' },
+  { value: 'pixels', label: 'Pixels' },
+] as const;
+export type WinkfoldPack = (typeof WINKFOLD_PACKS)[number]['value'];
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';

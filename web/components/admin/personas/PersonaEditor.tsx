@@ -6,7 +6,7 @@ import type { AdminAuth } from '../../../lib/adminAuth';
 import { Eyebrow, Pill } from '../ui';
 import { cn } from '../../../lib/cn';
 import { personaSubmitUrl } from '../../../lib/repo';
-import { DIAL_NEUTRAL } from './constants';
+import { DIAL_NEUTRAL, type WinkfoldPack } from './constants';
 import { EditorDialog, EditorFooter } from '../../ui/editor-dialog';
 import { PersonaIdentityCard } from './PersonaIdentityCard';
 import { PersonaBehaviorCard } from './PersonaBehaviorCard';
@@ -40,7 +40,7 @@ interface PersonaEditorProps {
   // keystroke field is bound straight to `control` instead.
   onUpdate: (i: number, patch: Partial<Persona>) => void;
   onUploadAvatar: (id: string, file: File) => void;
-  onGenerateAvatar: (id: string) => void;
+  onGenerateAvatar: (id: string, pack: WinkfoldPack, seed: string) => void;
   onClearAvatar: (id: string) => void;
   onSetActive: () => void;
   onRemove: () => void;
@@ -193,7 +193,7 @@ export function PersonaEditor({
           uploading={uploadingId === persona.id}
           onUpdate={update}
           onPickAvatar={(file) => onUploadAvatar(persona.id, file)}
-          onGenerateAvatar={() => onGenerateAvatar(persona.id)}
+          onGenerateAvatar={(pack, seed) => onGenerateAvatar(persona.id, pack, seed)}
           onClearAvatar={() => onClearAvatar(persona.id)}
         />
 
