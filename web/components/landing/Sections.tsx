@@ -7,6 +7,7 @@ import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
 import PlayerShowcase from './PlayerShowcase';
+import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
 import ThemeCoats from './ThemeCoats';
 import styles from './landing.module.css';
@@ -16,10 +17,23 @@ import styles from './landing.module.css';
 
 /** A section on the ink ground. The two wrappers swap --bg and --ink for
  *  everything inside (see .inkOuter in the stylesheet). */
-function Ink({ id, rule, children }: { id?: string; rule?: boolean; children: ReactNode }) {
+function Ink({
+  id,
+  rule,
+  tall,
+  children,
+}: {
+  id?: string;
+  rule?: boolean;
+  /** A deeper section, where the page takes a breath (.tall in the stylesheet). */
+  tall?: boolean;
+  children: ReactNode;
+}) {
   return (
     <section id={id} className={styles.inkOuter}>
-      <div className={cn(styles.sec, styles.inkInner, rule && styles.inkRule)}>{children}</div>
+      <div className={cn(styles.sec, styles.inkInner, rule && styles.inkRule, tall && styles.tall)}>
+        {children}
+      </div>
     </section>
   );
 }
@@ -56,7 +70,7 @@ const FACES: DeckPlate[] = PRESS_RUN_PLATES.map((p) => ({
 
 export function Faces() {
   return (
-    <Ink id="faces">
+    <Ink id="faces" tall>
       <div className={styles.stack}>
         <div className={styles.split}>
           <h2 className={styles.h2}>Same station. Pick a face.</h2>
@@ -141,7 +155,7 @@ function BoardLine({ label, names, late }: { label: string; names: string[]; lat
 
 export function YourStack() {
   return (
-    <section id="stack" className={styles.sec}>
+    <section id="stack" className={cn(styles.sec, styles.tall)}>
       <div className={styles.stack}>
         <h2 className={styles.h3}>Bring your own brain. Bring your own voice.</h2>
         <div className={styles.board}>
@@ -165,7 +179,7 @@ export function YourStack() {
 
 export function Requests() {
   return (
-    <section id="requests" className={cn(styles.sec, styles.hot)}>
+    <section id="requests" className={cn(styles.sec, styles.hot, styles.poster)}>
       <div className={styles.duo}>
         <div className={cn(styles.stack, styles.duoWide)}>
           <h2 className={styles.h2}>Phone the station, like you used to.</h2>
@@ -173,13 +187,8 @@ export function Requests() {
             Ask in plain words. The DJ finds the closest real track and plays it for everyone.
           </p>
         </div>
-        <div className={cn(styles.slipWrap, styles.duoNarrow)} aria-hidden="true">
-          <div className={styles.slip}>
-            <span className={styles.slipDear}>Dear DJ,</span>
-            <span className={styles.slipAsk}>play me workout track</span>
-            <span className={styles.slipName}>— john doe</span>
-          </div>
-          <p className={styles.slipReply}>“Got it. Taking it to the booth.”</p>
+        <div className={styles.duoNarrow}>
+          <RequestLine />
         </div>
       </div>
     </section>
@@ -203,7 +212,7 @@ const CONSOLE: DeckPlate[] = [
   note: note as string,
 }));
 
-// The desktop app and its Studio. Keeps the #desktop anchor the header links to.
+// The desktop app and its Studio; /studio tells the whole story.
 export function Studio() {
   return (
     <Ink id="desktop">
@@ -232,8 +241,8 @@ export function Studio() {
             <Link href="/download" className={styles.btn}>
               Get the desktop app <span aria-hidden="true">→</span>
             </Link>
-            <Link href="/desktop" className={styles.textLink}>
-              Everything the desktop app does →
+            <Link href="/studio" className={styles.textLink}>
+              The Studio, start to finish →
             </Link>
           </div>
         </div>
@@ -270,7 +279,7 @@ const CHAIN = [
 
 export function TheBox() {
   return (
-    <Ink id="box">
+    <Ink id="box" tall>
       <div className={styles.stack}>
         <h2 className={styles.h2}>One box. One stream out.</h2>
         <div className={styles.chain}>

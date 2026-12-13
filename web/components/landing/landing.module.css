@@ -186,6 +186,25 @@
 .inkRule {
   border-top: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
 }
+/* The landing page's own rhythm (.rhythm is its <main>; the other pages that
+   borrow .sec keep its tighter padding). Sections do not share one height: most
+   get room to stand in, a .tall one takes a breath, and the .poster one is a
+   single statement that fills the window. */
+.rhythm .sec {
+  padding-block: clamp(64px, 8.4vw, 128px);
+}
+.rhythm .sec > .stack {
+  gap: clamp(24px, 3.2vw, 48px);
+}
+.rhythm .tall {
+  padding-block: clamp(88px, 12.5vw, 196px);
+}
+.rhythm .poster {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: min(92svh, 900px);
+}
 .hot {
   background: var(--accent);
   color: var(--ink);
@@ -360,7 +379,8 @@
 /* ── Live player ───────────────────────────────────────────────────────────
    The hero's accent runs on behind the top of the frame and stops there, so
    the player sits across the seam instead of under a second headline. */
-.playerSec {
+.playerSec,
+.rhythm .playerSec {
   padding-top: clamp(20px, 2.6vw, 36px);
   background: linear-gradient(
     var(--accent) clamp(120px, 17vw, 260px),
@@ -861,46 +881,181 @@
   max-width: 620px;
 }
 
-/* ── Requests ────────────────────────────────────────────────────────────── */
-.slipWrap {
+/* ── Requests ──────────────────────────────────────────────────────────────
+   The request line (RequestLine.tsx): a pad of slips with the top one being
+   written, a wire down to the booth carrying the DJ's answer, and the track on
+   the queue. The pad's depth is the sheets under it, not a shadow. The resting
+   frame is one finished request; the wire and the queue card are lit
+   (data-on) once the DJ has answered. */
+.reqLine {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  max-width: 540px;
+  margin-left: auto;
+}
+.pad {
+  position: relative;
+  padding: 14px 10px 0 0;
+}
+.padSheet {
+  position: absolute;
+  inset: 14px 10px 0 0;
+  border: 2px solid var(--ink);
+  background: color-mix(in oklab, var(--bg) 82%, var(--ink));
+  transform: rotate(3.5deg) translate(10px, -4px);
+}
+.padSheet + .padSheet {
+  background: color-mix(in oklab, var(--bg) 91%, var(--ink));
+  transform: rotate(0.8deg) translate(4px, -8px);
 }
 .slip {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 26px 28px;
+  padding: 0 26px 24px;
+  border: 2px solid var(--ink);
   background: var(--bg);
   color: var(--ink);
-  box-shadow: 10px 12px 0 var(--ink);
-  transform: rotate(-2.5deg);
+  transform: rotate(-2.2deg);
+}
+/* The slip's printed head: a punched hole, what it is, which line it came in on. */
+.slipHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -26px;
+  padding: 10px 26px;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.slipHead i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.slipHead b {
+  margin-left: auto;
+  padding: 3px 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
 }
 .slipDear {
   font-size: 15px;
   font-weight: 800;
 }
 .slipAsk {
+  min-height: 2.2em;
   padding-left: 16px;
   border-left: 4px solid var(--accent);
   font-size: clamp(26px, 2.8vw, 38px);
   font-style: italic;
   line-height: 1.1;
 }
+.caret {
+  display: inline-block;
+  width: 3px;
+  height: 0.9em;
+  margin-left: 4px;
+  background: var(--ink);
+  vertical-align: -0.08em;
+}
 .slipName {
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 16px;
 }
+/* The wire from the pad to the booth, and the DJ's answer hung on it. */
+.toBooth {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+  padding-left: 44px;
+}
+.toBooth > span {
+  flex: none;
+  align-self: stretch;
+  width: 4px;
+  background: var(--ink);
+}
 .slipReply {
-  align-self: end;
   margin: 0;
-  padding: 14px 18px;
+  padding: 12px 16px;
   background: var(--ink);
   color: var(--bg);
   font-size: 17px;
   font-weight: 800;
-  transform: rotate(1.5deg);
+  line-height: 1.25;
+  transform: rotate(1.2deg);
+}
+.aired {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+  background: var(--ink);
+  color: var(--bg);
+}
+.airedDisc {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+.aired p {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.aired p span {
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.aired b {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.6vw, 36px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.aired em {
+  font-size: 16px;
+  font-style: normal;
+  font-weight: 500;
+}
+/* Before the DJ answers, the booth's half is empty but for a line saying it
+   is listening. */
+.toBooth:not([data-on]) .slipReply,
+.aired:not([data-on]) > * {
+  opacity: 0;
+}
+.aired {
+  position: relative;
+}
+.aired:not([data-on])::after {
+  content: 'The booth is listening';
+  position: absolute;
+  top: 50%;
+  left: 20px;
+  color: color-mix(in oklab, var(--bg) 62%, var(--ink));
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transform: translateY(-50%);
 }
 
 /* ── The Studio: the desktop app's desk, drawn ───────────────────────────── */
@@ -1236,8 +1391,11 @@
 }
 
 /* ── Tune in + footer ────────────────────────────────────────────────────── */
-.get {
+.get,
+.rhythm .get {
   padding-bottom: 0;
+}
+.get {
   overflow: hidden;
 }
 .ways {
@@ -1575,6 +1733,36 @@
   }
 }
 
+@keyframes tear {
+  from {
+    opacity: 0;
+    transform: rotate(-7deg) translate(-18px, -26px);
+  }
+}
+@keyframes blink {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes approach {
+  from {
+    transform: scale(0.8);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes follow {
+  from {
+    opacity: 0;
+    transform: translateY(-48px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .wm {
     transition: text-shadow 280ms ease;
@@ -1648,6 +1836,22 @@
   .mic blockquote {
     animation: say 260ms ease-out;
   }
+  .slip {
+    animation: tear 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .caret {
+    animation: blink 700ms steps(2) infinite;
+  }
+  .toBooth .slipReply,
+  .aired > * {
+    transition: opacity 260ms ease, transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .toBooth:not([data-on]) .slipReply {
+    transform: rotate(1.2deg) translateX(-14px);
+  }
+  .aired:not([data-on]) > * {
+    transform: translateY(8px);
+  }
   .lineup > * {
     transition: transform 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
   }
@@ -1672,13 +1876,28 @@
   .signal {
     animation: travel 5s linear infinite;
   }
-  /* The one scroll effect left: the header's wordmark docks as the hero leaves.
-     Chromium only for now; everywhere else the page is still. */
+  /* The two scroll effects. Both need scroll-driven animations; a browser
+     without them shows the still page. The header's wordmark docks as the hero
+     leaves, and the live player starts set back and comes up to full size as it
+     scrolls into place, growing down from its top edge so it never leaves the
+     seam it sits across. The view timeline reads the frame's layout box, which
+     the scale does not move. */
   @supports (animation-timeline: view()) {
     .dock {
       animation: dock linear both;
       animation-timeline: --hero;
       animation-range: exit 55% exit 100%;
+    }
+    .playerSec .playerFrame {
+      transform-origin: 50% 0;
+      animation: approach linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 40%;
+    }
+    .playerSec .motto {
+      animation: follow linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
     }
   }
 }

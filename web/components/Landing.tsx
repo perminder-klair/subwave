@@ -27,7 +27,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
       </a>
       <Masthead dock />
 
-      <main id="landing-main">
+      <main id="landing-main" className={styles.rhythm}>
         <Hero />
         <LivePlayer stations={stations} />
         <Faces />
