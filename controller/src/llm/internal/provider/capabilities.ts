@@ -112,7 +112,10 @@ const NONE = (): ReasoningLevel | undefined => undefined;
 // "tool_choice: type "tool" and "any" are not supported for this model"). Fable
 // 5.0 still accepts tool_choice, but forced tools need thinking off, which it
 // cannot do — so one predicate covers both consequences: never send 'none',
-// never force a tool. Matched on the model id rather than the provider, because
+// never force a tool. One gateway is the exception to the first:
+// openaiModelsElseNone (Cheaper Inference) sends them 'none', because that
+// gateway answered it with a 200 on Sonnet and Opus 5.5 where 'minimal' was
+// never tried (#2564). Matched on the model id rather than the provider, because
 // these ids reach us through the native provider, OpenRouter/gateway
 // (`anthropic/claude-sonnet-5.5`) and OpenAI-compatible proxies alike.
 // Separators may be `-` or `.` (gateways spell versions with dots).
