@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { resolveActiveStationDir } from './stations/resolve.js';
 import { migrateNavidromeProfiles } from './stations/navidrome-migration.js';
-import { envBool, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
+import { envBoolOrUnset, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
 
 // Shared state ROOT. Compose passes STATE_DIR=/var/sub-wave; native dev falls
 // back to the repo-local state/ dir.
@@ -100,13 +100,11 @@ export const config = {
     // runs those in their own lane (no model, one CPU thread each), so they can
     // go wider than ANALYZE_CONCURRENCY. Capped by the sidecar's own figure.
     wholeFileConcurrency: envInt('ANALYZE_WHOLE_FILE_CONCURRENCY', 4, { min: 1, max: 32 }),
-    // Backfill of the whole-file facets on every regular analysis run, on by
-    // default (#2585): it is what the waveform bars, the whole-file loudness
-    // and the edges trim are measured from. The first run after an upgrade
-    // reads every file once. `ANALYZE_WHOLE_FILE=0` turns it off, and the
-    // facets then run only when asked for (`npm run analyze -- --facets
-    // loudness,edges`).
-    wholeFile: envBool('ANALYZE_WHOLE_FILE', true),
+    // ANALYZE_WHOLE_FILE as the env sets it: true/false when set, null when
+    // unset. Set, it wins over the admin toggle (settings.audio.wholeFile);
+    // unset, the toggle decides, and it is on by default (#2585). Read the
+    // lane through music/whole-file-switch.ts `wholeFileWanted()`, never here.
+    wholeFile: envBoolOrUnset('ANALYZE_WHOLE_FILE', 'the Library toggle'),
     // The most tails a regular run's automatic tail retake takes (#2482); the
     // rest go next run. A retake is one tail-window request, plus a Demucs
     // tail pass with vocal detection on, so the first run after an upgrade

@@ -198,6 +198,8 @@ export interface SettingsResponse {
     audio?: {
       embeddings?: boolean;
       vocalActivity?: boolean;
+      // The whole-file lane's saved toggle; absent on an older controller.
+      wholeFile?: boolean;
       analyzeQuietOnly?: boolean;
       analyzeQuietMinutes?: number;
     };
@@ -213,6 +215,9 @@ export interface SettingsResponse {
   };
   // Absent on an old controller → treated as 'normal'.
   budget?: { mode: BudgetMode };
+  // The whole-file lane as it runs: `env` means ANALYZE_WHOLE_FILE decides and
+  // the toggle is locked. Absent on an older controller, which has no toggle.
+  wholeFileLane?: { on: boolean; source: 'env' | 'setting' | 'default' };
   // The music server's address from Settings → Navidrome (the Music server tile's link).
   navidrome?: { url?: string | null };
 }

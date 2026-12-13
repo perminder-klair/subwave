@@ -1314,6 +1314,7 @@ export async function load() {
       beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
+      wholeFile: typeof stored.audio?.wholeFile === 'boolean' ? stored.audio.wholeFile : DEFAULTS.audio.wholeFile,
       stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
         ? stored.audio.stemCacheGb
@@ -2621,6 +2622,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     for (const k of [
       'embeddings',
       'vocalActivity',
+      'wholeFile',
       'beatGridBackgroundPaused',
       'beatGridPickTimeDevice',
       'wholeTrackBeatGrids',

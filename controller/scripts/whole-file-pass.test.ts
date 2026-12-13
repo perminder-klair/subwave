@@ -241,7 +241,7 @@ test('the backfill says whether the analyzer lacks the facets or has not said', 
   assert.match(wholeFileSkipNotice(null), /has not said whether it can run it/);
   assert.doesNotMatch(wholeFileSkipNotice(null), /reports it cannot/);
   // On by default, so both name the opt-out as well as the rebuild.
-  for (const c of [false, null]) assert.match(wholeFileSkipNotice(c), /ANALYZE_WHOLE_FILE=0 to turn it off/);
+  for (const c of [false, null]) assert.match(wholeFileSkipNotice(c), /turn it off.*the Library page’s tagging panel, or ANALYZE_WHOLE_FILE=0/);
   // A capability that turned up after the first probe is read before planning.
   setWholeFile(true);
   wholeFileCapable = null;

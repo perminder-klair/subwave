@@ -6,7 +6,7 @@
 // any track, and with no loudness curve, which is what the operator desk, the
 // Library preview and a listener's player draw a track's waveform from. The
 // first completed setup arms one analysis run, whole-file included even where
-// ANALYZE_WHOLE_FILE turns the lane off, so the library fills in from the
+// the lane is off (music/whole-file-switch.ts), so the library fills in from the
 // start.
 //
 // Only a new station arms it. `setupCompletedAt` alone cannot say so: only the

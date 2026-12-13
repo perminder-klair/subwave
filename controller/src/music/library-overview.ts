@@ -13,11 +13,11 @@
 
 import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
-import { config } from '../config.js';
 import { countEraToReview, csvField } from './era-review.js';
 import { sqlTailRetakeDue } from './acoustics-plan.js';
 import { tailLoudnessCurveAvailable, tailRetakeSupport, wholeFileAvailable } from './analyzer.js';
 import { servedFilter } from './held-rows.js';
+import { wholeFileWanted } from './whole-file-switch.js';
 import { effectiveMinTrackSec, effectiveTrackLengthLimits, resolveActiveShow } from '../settings.js';
 
 const MIN_RECOUNT_MS = 60_000;
@@ -254,7 +254,7 @@ const unreadableSql = (p = '') =>
 // lane's choice. A row out of retries is the analysis-gave-up count's.
 // `p` is required: the placeable check is a correlated subquery.
 const remeasureSql = (p: string) => tailRetakeSupport() === false ? '0' : sqlTailRetakeDue(p, {
-  edgesFirst: config.analyzer.wholeFile && wholeFileAvailable() !== false,
+  edgesFirst: wholeFileWanted() && wholeFileAvailable() !== false,
   tailLoudnessCurve: tailLoudnessCurveAvailable(),
 });
 const remeasureManualSql = (p: string) =>

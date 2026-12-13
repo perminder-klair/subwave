@@ -682,8 +682,8 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    starting only when the catalogue gains analysed rows some other way, or the
    station is hosted. The decisions are `setup/first-analysis-policy.ts`, the
    arming, retry and logging `setup/first-analysis.ts`. Otherwise, the
-   backfill: `ANALYZE_WHOLE_FILE` (on by default since #2585; `0` turns it off,
-   and `--whole-file` asks for it for one run) makes every
+   backfill: the whole-file lane (on by default since #2585; `--whole-file`
+   asks for it for one run) makes every
    regular analysis run carry the same plan
    over the tracks that need either facet (`wholeFileBackfillPlan`), under the
    same quiet gate and failure rules; it widens only on an analyzer that
@@ -704,8 +704,15 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    tails from those edges, and loudness v2 replaces the window figure the seam
    gain reads. The Library's DJ-ready count takes any loudness figure, window
    or whole-file, so it does not drop to zero while that read runs. A station
-   on a slow music server or a very large library sets `ANALYZE_WHOLE_FILE=0`
-   to keep the old behaviour. (Every regular run then ends with the tail
+   on a slow music server or a very large library turns it off to keep the old
+   behaviour. Who decides is `music/whole-file-switch.ts`: `ANALYZE_WHOLE_FILE`
+   set to an on or off word wins either way; unset (or malformed), the Library
+   toggle (Whole-file analysis, in the Library page's tagging panel; `settings.audio.wholeFile`) does; and
+   neither saying, it is on. `GET /settings` reports the outcome and who
+   decided it as `wholeFileLane`, and the toggle is locked while the env
+   decides, so the page never offers a switch `.env` would overrule. A flip
+   applies from the next analysis run, which reads settings as it starts.
+   (Every regular run then ends with the tail
    retake, the tail facet's rule 6, which places the tails those edges now
    allow. That retake is not part of the lane: it runs with the lane off too,
    wherever edges are stored, and is a behaviour change of #2482.) Requests carrying
@@ -770,7 +777,7 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    (a mono one upmixed for its edges, as above), and a failed probe measures
    the file as it is, as before.
 
-The window path (with `ANALYZE_WHOLE_FILE=0`, and for a track the lane has not reached) follows the same
+The window path (with the whole-file lane off, and for a track the lane has not reached) follows the same
 rule: `measure_loudness` measures a decode of more than two channels as its
 stereo downmix (`stereo_downmix`, the same matrix over the WAV/FLAC default
 channel orders for 3 to 8 channels). Before it, pyloudnorm refused anything
@@ -1189,7 +1196,7 @@ The four routes are in the Connect catalog (`connect/catalog.ts`, the Library gr
 
 So a bar is a loudness reading, not a sample peak, which is what `scale: "loudness"` says. Short-term loudness smooths over 3 s: the bars show a track's shape (intro, breakdown, drop, fade), not each drum hit.
 
-**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass has not reached the track, or `ANALYZE_WHOLE_FILE=0` turned it off and nobody ran `npm run analyze -- --facets loudness`; a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
+**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass has not reached the track, or the lane was turned off and nobody ran `npm run analyze -- --facets loudness`; a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
 
 **Do not answer a missing curve by decoding on the read.** That puts ffmpeg, a full read of the file from the music server and seconds of CPU behind an admin click, on the controller that is also feeding the mixer. Coverage is the analysis pass's job: turn the whole-file pass on and the bars arrive as it reaches each track. True peaks, if they are ever wanted, are an analyzer change answered under a new `scale` value, not a change to what `loudness` bars mean: the ebur128 lines the worker already parses carry a per-frame true peak (`FTPK`), so it costs no second decode, but it needs a second stored series and one more whole-file read of every track already measured.
 

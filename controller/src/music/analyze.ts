@@ -9,6 +9,7 @@ import * as stemCacheStore from './stem-cache.js';
 import * as subsonic from './subsonic.js';
 import * as settings from '../settings.js';
 import { config } from '../config.js';
+import { wholeFileWanted } from './whole-file-switch.js';
 import { deriveVocalFromLyrics, clipRangesToTail, type LyricVocalResult } from './lyric-vocal.js';
 import { stemStampDecision } from './stem-stamp-policy.js';
 import { runAudioMoodPass } from './audio-moods.js';
@@ -47,7 +48,8 @@ export interface AnalyzeOptions {
   // defaults from ANALYZE_VOCAL_ACTIVITY / settings.audio.vocalActivity.
   vocalBackfill?: boolean;
   // Widen with the whole-file facets (loudness v2 + edges) over every track
-  // that needs them; defaults from ANALYZE_WHOLE_FILE (on unless set off). The
+  // that needs them; defaults from music/whole-file-switch.ts (the env when set,
+  // else the Library toggle, on by default). The
   // first analysis after setup asks for it even when the env turns it off
   // (setup/first-analysis.ts).
   wholeFileBackfill?: boolean;
@@ -242,7 +244,7 @@ function automaticPlan(input: Omit<PlanInput, 'where'>): AcousticsPlan {
   return planAcoustics({ ...input, ids: isServed ? input.ids.filter(isServed) : input.ids, where: { kind: 'needs' } });
 }
 
-// The whole-file backfill (ANALYZE_WHOLE_FILE, on by default, or `on` for one run): a
+// The whole-file backfill (whole-file-switch.ts, on by default, or `on` for one run): a
 // facet plan for loudness v2 + edges over every track that needs either (or
 // over `ids`), exactly what `--facets loudness,edges` would plan. null when the
 // switch is off; an analyzer known to lack the facets gets nothing planned
@@ -250,7 +252,7 @@ function automaticPlan(input: Omit<PlanInput, 'where'>): AcousticsPlan {
 export async function wholeFileBackfillPlan(
   limit?: number,
   ids?: readonly string[],
-  on: boolean = config.analyzer.wholeFile,
+  on: boolean = wholeFileWanted(),
 ): Promise<AcousticsPlan | null> {
   if (!on) return null;
   const facets = [...db.WHOLE_FILE_FACETS];
@@ -279,9 +281,9 @@ export async function wholeFileBackfillPlan(
 export function wholeFileSkipNotice(capability: boolean | null): string {
   return capability === false
     ? 'Whole-file analysis is on (the default), but the analyzer reports it cannot run it (no ffmpeg in its image) — ' +
-      'rebuild the analyzer, or set ANALYZE_WHOLE_FILE=0 to turn it off'
+      'rebuild the analyzer, or turn it off (the Library page’s tagging panel, or ANALYZE_WHOLE_FILE=0)'
     : 'Whole-file analysis is on (the default), but the analyzer has not said whether it can run it — an image that ' +
-      'predates it (rebuild the analyzer, or set ANALYZE_WHOLE_FILE=0 to turn it off), or one whose workers were ' +
+      'predates it (rebuild the analyzer, or turn it off: the Library page’s tagging panel, or ANALYZE_WHOLE_FILE=0), or one whose workers were ' +
       'still starting; skipped this run, asked again next run';
 }
 
@@ -353,7 +355,7 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   // switched on, or after a loudness version bump) still runs after the
   // regular pass, so it never holds a new track's bpm/key back for hours. A failing slice costs its own figures,
   // never the regular pass.
-  const wholeFile = opts.wholeFileBackfill ?? config.analyzer.wholeFile;
+  const wholeFile = opts.wholeFileBackfill ?? wholeFileWanted();
   const lead = await runWholeFileBackfill({
     on: wholeFile, limit: opts.limit, ids: servedScope(opts.limit, (n) => db.needsAnalysisIds(n)), label: 'for the tracks about to be analysed', noticeSkip: false,
   });

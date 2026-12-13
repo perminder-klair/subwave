@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Sparkles, Activity, Play, Square, Terminal, Loader2, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
+import { Sparkles, Activity, AudioWaveform, Play, Square, Terminal, Loader2, Moon, RefreshCw, Maximize2, Minimize2, Download } from 'lucide-react';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { relTime } from '../../lib/format';
 import { Btn, Eyebrow } from './ui';
@@ -238,6 +238,11 @@ interface TaggingPanelProps {
   vocalEnabled: boolean | null;
   // Settings → Library → Enrichment → Tags from Discogs.
   discogsTagsOn?: boolean;
+  // The whole-file lane (#2585): null hides the row (an older controller, or
+  // before the first settings poll); locked means ANALYZE_WHOLE_FILE decides.
+  wholeFileEnabled: boolean | null;
+  wholeFileLocked: boolean;
+  onToggleWholeFile: () => void;
   // Quiet-times gate (#1099): analysis pauses while listeners are tuned in.
   quietEnabled: boolean | null;
   quietMinutes: number | null;
@@ -991,6 +996,40 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 </span>
               </>
             )}
+          </div>
+        )}
+        {p.wholeFileEnabled != null && (
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
+            <span className="caption flex items-center gap-2">
+              <AudioWaveform size={13} /> Whole-file analysis · waveforms &amp; exact edges
+            </span>
+            <span className="caption mono-num !tracking-[0.04em]">
+              {p.wholeFileEnabled ? 'on' : 'off'}
+              {p.wholeFileLocked ? ' · set by ANALYZE_WHOLE_FILE' : ''}
+            </span>
+            <span className="ml-auto">
+              <Btn
+                sm
+                onClick={p.onToggleWholeFile}
+                disabled={p.busy || p.wholeFileLocked}
+                title={
+                  p.wholeFileLocked
+                    ? 'ANALYZE_WHOLE_FILE in .env decides this. Remove it from .env and recreate the controller to use this switch.'
+                    : p.wholeFileEnabled
+                      ? 'Stop reading whole files on new analysis runs. Tracks already measured keep their figures.'
+                      : 'Read each track’s whole file on the next analysis run, for waveforms and exact edges.'
+                }
+              >
+                {p.wholeFileEnabled ? 'Disable' : 'Enable'}
+              </Btn>
+            </span>
+            <span className="caption basis-full !tracking-[0.04em] !normal-case">
+              {p.wholeFileLocked
+                ? <>Set in <code>.env</code> (<code>ANALYZE_WHOLE_FILE</code>), which overrules this switch. Remove it there to choose here.</>
+                : p.wholeFileEnabled
+                  ? 'Each analysis run reads every track it has not measured yet in full, from the music server: the waveform bars, whole-file loudness and exact silence at both ends. The first run on a big library takes hours. On by default.'
+                  : 'Off: no waveform bars for tracks not yet measured, and trims and levels come from short windows. Tracks already measured keep their figures.'}
+            </span>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
