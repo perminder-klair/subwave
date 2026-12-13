@@ -14,8 +14,6 @@ import d from './desktop.module.css';
 // that open them, the Studio, starting a station from the app, and the
 // download. Facts come from the app's own README (getsubwave/desktop).
 
-const DESKTOP_URL = 'https://github.com/getsubwave/subwave-desktop/releases/latest';
-
 const ROOMS = [
   ['Desk', 'The station mixing each join, drawn the way DJ software would: two decks, the mixer, the lanes and the pads.'],
   ['Library', 'Tracks, albums, artists and genres, with what was liked, what aired and what is new.'],
@@ -56,9 +54,9 @@ export default function DesktopPage() {
               can start a station of your own. Every action in it has a key.
             </p>
             <div className={d.acts}>
-              <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className={l.btn}>
+              <Link href="/download" className={l.btn}>
                 Get the desktop app <span aria-hidden="true">→</span>
-              </a>
+              </Link>
               <a href="#own" className={l.btnPaper}>
                 Start a station <span aria-hidden="true">↓</span>
               </a>
@@ -157,9 +155,9 @@ export default function DesktopPage() {
           <div className={l.stack}>
             <h2 className={d.h1}>Put it on your desk.</h2>
             <div className={d.acts}>
-              <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className={l.btn}>
+              <Link href="/download" className={l.btn}>
                 Get the desktop app <span aria-hidden="true">→</span>
-              </a>
+              </Link>
               <Link href="/landing#tune-in" className={l.textLink}>
                 Or the phone and watch apps
               </Link>

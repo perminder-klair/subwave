@@ -9,6 +9,7 @@ const ROUTES = [
   '/listen',
   '/landing',
   '/desktop',
+  '/download',
   '/community',
   '/stations',
   '/apps',

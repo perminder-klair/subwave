@@ -159,14 +159,9 @@ export default function Clients() {
         </p>
         <p className="text-muted">
           Grab the build for your platform from the{' '}
-          <a
-            href="https://github.com/getsubwave/subwave-desktop/releases/latest"
-            className="bs-link"
-            target="_blank"
-            rel="noreferrer"
-          >
-            latest release on GitHub ↗
-          </a>
+          <Link href="/download" className="bs-link">
+            download page
+          </Link>
           . It&rsquo;s open source, in its own repo:{' '}
           <a
             href="https://github.com/getsubwave/subwave-desktop"
@@ -189,14 +184,9 @@ export default function Clients() {
             <tr>
               <td><strong>macOS / Windows / Linux</strong></td>
               <td>
-                <a
-                  href="https://github.com/getsubwave/subwave-desktop/releases/latest"
-                  className="bs-link"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Latest release ↗
-                </a>
+                <Link href="/download" className="bs-link">
+                  Download page
+                </Link>
               </td>
             </tr>
           </tbody>

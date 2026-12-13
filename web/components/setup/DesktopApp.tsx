@@ -7,8 +7,6 @@ import SetupPage from './SetupPage';
 // own"); keep the two in step. The hosted option is the project's paid
 // offering, so it shows only on the project's own site, like /cloud.
 
-const DESKTOP_URL = 'https://github.com/getsubwave/subwave-desktop/releases/latest';
-
 export default function DesktopApp() {
   return (
     <SetupPage
@@ -48,9 +46,9 @@ export default function DesktopApp() {
         <ol className="bs-list">
           <li>
             <strong>Get the app.</strong>{' '}
-            <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className="bs-link">
-              Download the latest release ↗
-            </a>{' '}
+            <Link href="/download" className="bs-link">
+              Download it for your computer
+            </Link>{' '}
             and open it.
           </li>
           <li>

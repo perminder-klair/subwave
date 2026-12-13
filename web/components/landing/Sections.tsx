@@ -229,14 +229,9 @@ export function Studio() {
               For macOS, Windows and Linux. It can also install a station on this computer and
               run it.
             </p>
-            <a
-              href={DESKTOP_URL}
-              target="_blank"
-              rel="noreferrer"
-              className={styles.btn}
-            >
+            <Link href="/download" className={styles.btn}>
               Get the desktop app <span aria-hidden="true">→</span>
-            </a>
+            </Link>
             <Link href="/desktop" className={styles.textLink}>
               Everything the desktop app does →
             </Link>
@@ -298,7 +293,6 @@ export function TheBox() {
   );
 }
 
-const DESKTOP_URL = 'https://github.com/getsubwave/subwave-desktop/releases/latest';
 const APP_STORE_URL = 'https://apps.apple.com/app/sub-wave/id6778786696';
 const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.getsubwave.app';
 
@@ -315,9 +309,9 @@ export function TuneIn() {
           <div className={styles.way} data-way="desk">
             <h3>On your desk</h3>
             <p>The desktop app, for macOS, Windows and Linux.</p>
-            <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className={styles.btn}>
+            <Link href="/download" className={styles.btn}>
               Get the desktop app <span aria-hidden="true">→</span>
-            </a>
+            </Link>
           </div>
           <div className={styles.way} data-way="pocket">
             <h3>In your pocket</h3>
