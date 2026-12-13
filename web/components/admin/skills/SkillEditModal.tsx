@@ -2,7 +2,7 @@
 
 // Enable and Run now act immediately; Save writes the skill file.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, LabelHTMLAttributes, ReactNode } from 'react';
 import {
   Controller, useWatch,
   type Control, type DefaultValues, type FieldValues,
@@ -19,7 +19,11 @@ import {
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { EditorDialog, EditorFooter } from '../../ui/editor-dialog';
 import { SkeletonForm } from '@/components/ui/skeleton';
+import { AlarmClock, AudioLines, MessagesSquare, type LucideIcon } from 'lucide-react';
 import { Eyebrow } from '../ui';
+import { TagField } from '../TagField';
+import { API_BASE } from '../personas/constants';
+import { initialsFor } from '../personas/helpers';
 import { CONTEXT_FIELD_LABELS, CONTEXT_FIELDS_FALLBACK, splitContext } from './contextFields';
 import type { ContextField } from '@/lib/schemas.generated';
 import {
@@ -49,6 +53,32 @@ import {
   type SkillsResponse,
 } from './queries';
 
+/** One switch of the editor, drawn as a key: its icon and name, the switch,
+ *  and a line on what on and off mean. Lit while on. */
+function OptionKey({
+  on, icon: Icon, title, control, labelProps, children,
+}: {
+  on: boolean;
+  icon: LucideIcon;
+  title: string;
+  control: ReactNode;
+  labelProps: LabelHTMLAttributes<HTMLLabelElement>;
+  children: ReactNode;
+}) {
+  return (
+    <div className={'grid content-start gap-2 border p-3.5 transition-colors ' + (on ? 'border-vermilion bg-[var(--accent-soft)]' : 'border-ink/25')}>
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className={'size-4 flex-none ' + (on ? 'text-vermilion' : 'text-muted')} strokeWidth={1.5} aria-hidden />
+          <label {...labelProps} className="cursor-pointer truncate text-[11px] font-bold tracking-[0.16em] text-ink uppercase">{title}</label>
+        </span>
+        {control}
+      </div>
+      <p className="text-[12px] leading-snug text-muted">{children}</p>
+    </div>
+  );
+}
+
 // Only what this modal needs from GET /dj/skills.
 export type { SkillLike } from './queries';
 
@@ -56,6 +86,10 @@ export type { SkillLike } from './queries';
 export interface PersonaLite {
   id: string;
   name: string;
+  /** Shown on the DJ's card in the assignment list. */
+  tagline?: string;
+  /** The persona has an avatar on file (served from /persona-avatar/:id). */
+  avatar?: boolean;
   skills: string[] | null;
 }
 
@@ -68,6 +102,14 @@ interface SkillEditModalProps {
 }
 
 const COOLDOWN_PRESETS = ['15m', '25m', '45m', '1h', '6h'];
+// Timers an operator reaches for, one press each. The field stays free text.
+const CRON_PRESETS: { cron: string; label: string }[] = [
+  { cron: '0 * * * *', label: 'top of the hour' },
+  { cron: '*/30 * * * *', label: 'every 30 min' },
+  { cron: '0 9 * * *', label: 'daily at 09:00' },
+  { cron: '0 8 * * 1-5', label: 'weekdays at 08:00' },
+  { cron: '0 18 * * 5', label: 'Fridays at 18:00' },
+];
 
 // The RHF-bound shape of the SKILL.md fields. `name` is create-only. `config`
 // (the skill's own declared knobs) stays out: runtime data from the skill's
@@ -164,7 +206,6 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
   // part of the shared schema, so it keeps its own state + dirty snapshot.
   const [config, setConfig] = useState<Record<string, string>>({});
   const [configSnapshot, setConfigSnapshot] = useState<string>(() => configKey({}));
-  const [tagDraft, setTagDraft] = useState('');   // the tag input's in-progress text
 
   // Seeded from the roster at mount; saved via PUT /dj/skills/:slug/personas
   // after the file save.
@@ -251,22 +292,6 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
     void form.trigger();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [schema]);
-
-  const addTag = (raw: string, tags: string[], onChange: (next: string[]) => void) => {
-    const tag = raw.trim().toLowerCase();
-    if (!tag) return;
-    if (!SKILL_TAG_RE.test(tag)) {
-      notify.err(`"${tag}" isn't a valid tag — lowercase letters, digits, hyphens, max 24 chars`);
-      return;
-    }
-    if (tags.includes(tag)) { setTagDraft(''); return; }
-    if (tags.length >= TAGS_PER_SKILL_LIMIT) {
-      notify.err(`At most ${TAGS_PER_SKILL_LIMIT} tags per skill`);
-      return;
-    }
-    onChange([...tags, tag]);
-    setTagDraft('');
-  };
 
   const flashFor = (msg: string) => {
     setFlash(msg);
@@ -722,145 +747,202 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
               )}
             </div>
 
+            {/* When it airs: the gap it keeps, and a clock it can also fire on. */}
             <div className="sw-section">
-              <div style={sectionLabel}>COOLDOWN · MINIMUM GAP BETWEEN AIRINGS</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', marginTop: 16 }}>
-                <Controller
-                  control={control}
-                  name="cooldown"
-                  render={({ field }) => (
-                    <div style={{ display: 'flex', flexWrap: 'wrap' }}>
-                      {COOLDOWN_PRESETS.map((v, i) => (
-                        <button key={v} type="button" onClick={() => field.onChange(v)} style={presetStyle(field.value === v, i)}>{v}</button>
-                      ))}
+              <div style={sectionLabel}>WHEN IT AIRS</div>
+              <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:gap-8">
+                <div className="grid content-start gap-2.5 border border-ink/25 p-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-[10px] font-bold tracking-[0.2em] text-ink uppercase">Cooldown</span>
+                    <span className="text-[11px] text-muted">the least time between two airings</span>
+                  </div>
+                  <Controller
+                    control={control}
+                    name="cooldown"
+                    render={({ field }) => (
+                      <div role="group" aria-label="Cooldown presets" style={{ display: 'flex', flexWrap: 'wrap' }}>
+                        {COOLDOWN_PRESETS.map((v, i) => (
+                          <button key={v} type="button" aria-pressed={field.value === v} onClick={() => field.onChange(v)} style={presetStyle(field.value === v, i)}>{v}</button>
+                        ))}
+                      </div>
+                    )}
+                  />
+                  <div className="flex items-start gap-3">
+                    <TextField
+                      control={control}
+                      name="cooldown"
+                      label="Cooldown"
+                      placeholder="45m"
+                      className="w-28 flex-none [&_[data-slot=field-label]]:sr-only"
+                    />
+                    <span className="pt-3 text-[12px] leading-snug text-muted">
+                      or type one: <code>45m</code>, <code>6h</code>, <code>2d</code>, or minutes as a bare number.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid content-start gap-2.5 border border-ink/25 p-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-[10px] font-bold tracking-[0.2em] text-ink uppercase">Timer</span>
+                    <span className="text-[11px] text-muted">optional: also fire on a clock</span>
+                  </div>
+                  <Controller
+                    control={control}
+                    name="cron"
+                    render={({ field }) => (
+                      <div role="group" aria-label="Timer presets" className="flex flex-wrap gap-1.5">
+                        {CRON_PRESETS.map(preset => {
+                          const on = (field.value || '').trim() === preset.cron;
+                          return (
+                            <button
+                              key={preset.cron}
+                              type="button"
+                              aria-pressed={on}
+                              title={preset.cron}
+                              onClick={() => field.onChange(on ? '' : preset.cron)}
+                              className={
+                                on
+                                  ? 'border border-ink bg-ink px-2 py-1 text-[11px] font-semibold text-bg'
+                                  : 'border border-ink/30 px-2 py-1 text-[11px] text-muted transition-colors hover:border-ink hover:text-ink'
+                              }
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  />
+                  <div className="flex items-start gap-3">
+                    <TextField
+                      control={control}
+                      name="cron"
+                      label="Cron expression"
+                      placeholder="0 * * * *"
+                      className="w-44 flex-none font-mono [&_[data-slot=field-label]]:sr-only"
+                    />
+                    <span className="pt-3 text-[12px] leading-snug text-muted">
+                      five cron fields, station time. Blank leaves it to the cooldown.
+                    </span>
+                  </div>
+                  {cronInvalid && (
+                    <div className="text-[12px] leading-snug text-[var(--danger)]">
+                      This skill&apos;s SKILL.md carries a cron expression the scheduler can&apos;t run, so no timer is registered for it. Fix or clear the field to save.
                     </div>
                   )}
-                />
-                <span style={{ fontSize: 10, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--muted)', fontWeight: 600 }}>OR TYPE</span>
-                <TextField
-                  control={control}
-                  name="cooldown"
-                  label="Cooldown"
-                  placeholder="45m"
-                  description="e.g. 45m, 6h, 2d, or a bare number (minutes)."
-                  className="w-32"
-                />
-              </div>
-            </div>
-
-            <div className="sw-section">
-              <div style={sectionLabel}>CRON TIMER — FIRE ON A FIXED SCHEDULE</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginTop: 16 }}>
-                <TextField
-                  control={control}
-                  name="cron"
-                  label="Cron expression"
-                  placeholder="0 * * * *"
-                  className="w-50"
-                />
-              </div>
-              {cronInvalid && (
-                <div style={{ fontSize: 12, color: 'var(--danger, #e5484d)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
-                  This skill&apos;s SKILL.md carries a cron expression the scheduler can&apos;t run, so no timer is registered for it. Fix or clear the field to save.
+                  <details className="text-[12px] leading-snug text-muted">
+                    <summary className="cursor-pointer text-[10px] font-bold tracking-[0.16em] uppercase hover:text-ink">What a timer skips, and what still stops it</summary>
+                    <p className="mt-2 max-w-[70ch]">
+                      A timer runs the skill at once, past the frequency floor and the cooldown.
+                      Unlike Run now, it still stands down when the station voice is off, a
+                      programme is on air, nobody is listening, the daily token budget is spent,
+                      or the skill is off or not assigned to the on-air DJ. A leading seconds
+                      field is accepted too.
+                    </p>
+                  </details>
                 </div>
-              )}
-              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
-                Standard 5-field cron expression (e.g. <code>0 * * * *</code> = top of every hour, <code>*/30 * * * *</code> = every 30 min); a leading seconds field is accepted too. Leave blank to rely on the cooldown / normal frequency gating. When a cron timer fires it runs the skill immediately, bypassing the frequency floor and cooldown — but unlike Run Now it still stands down when the station voice is off, a programme is on air, nobody is listening, the daily token budget is spent, or the skill is disabled / not assigned to the on-air DJ. Uses the station timezone set in Settings.
-              </div>
-              <Controller
-                control={control}
-                name="cronOnly"
-                render={({ field }) => {
-                  const baseId = `${uid}-cron-only`;
-                  const aria = fieldAria(baseId);
-                  return (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 20 }}>
-                      <Switch
-                        {...aria.controlProps}
-                        checked={!!field.value}
-                        onCheckedChange={field.onChange}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                      />
-                      <label {...aria.labelProps} style={{ ...sectionLabel, cursor: 'pointer' }}>
-                        ONLY FIRE ON THE CRON TIMER
-                      </label>
-                    </div>
-                  );
-                }}
-              />
-              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
-                Off by default: the skill stays eligible for the DJ&apos;s normal between-track random picks in addition to firing on the schedule above. Turn this on for a skill written around a specific moment (a running joke tied to a particular time) so it never airs at any other time.
               </div>
             </div>
 
+            {/* How it airs: three switches, each a key that lights when on. The
+                voice override is ignored by a co-hosted discussion, where each
+                line speaks in its roster persona's own voice. */}
             <div className="sw-section">
-              <Controller
-                control={control}
-                name="cohosts"
-                render={({ field }) => {
-                  const baseId = `${uid}-cohosts`;
-                  const aria = fieldAria(baseId);
-                  return (
-                    <>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <Switch
-                          {...aria.controlProps}
-                          checked={!!field.value}
-                          onCheckedChange={field.onChange}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                        />
-                        <label {...aria.labelProps} style={{ ...sectionLabel, cursor: 'pointer' }}>
-                          CO-HOSTED DISCUSSION
-                        </label>
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
-                        Uses the current show&apos;s host plus every guest co-host, with each contribution spoken in that persona&apos;s own voice. It runs only while a co-hosted show is active; the show roster, not this skill, chooses the participants.
-                      </div>
-                    </>
-                  );
-                }}
-              />
-            </div>
-
-            {/* Voice — optional dedicated TTS voice for this skill. Off means
-                the on-air DJ's voice. Ignored by co-hosted discussions, where
-                each line speaks in its roster persona's own voice. */}
-            <div className="sw-section">
+              <div style={sectionLabel}>HOW IT AIRS</div>
+              <div className="mt-4 grid gap-3 md:grid-cols-3">
+                <Controller
+                  control={control}
+                  name="cronOnly"
+                  render={({ field }) => {
+                    const aria = fieldAria(`${uid}-cron-only`);
+                    return (
+                      <OptionKey
+                        on={!!field.value}
+                        icon={AlarmClock}
+                        title="Only on the timer"
+                        labelProps={aria.labelProps}
+                        control={(
+                          <Switch
+                            {...aria.controlProps}
+                            checked={!!field.value}
+                            onCheckedChange={field.onChange}
+                            onBlur={field.onBlur}
+                            ref={field.ref}
+                          />
+                        )}
+                      >
+                        Off, the DJ can also pick it between tracks. On, it never airs at any
+                        other time: for a skill written around one moment.
+                      </OptionKey>
+                    );
+                  }}
+                />
+                <Controller
+                  control={control}
+                  name="cohosts"
+                  render={({ field }) => {
+                    const aria = fieldAria(`${uid}-cohosts`);
+                    return (
+                      <OptionKey
+                        on={!!field.value}
+                        icon={MessagesSquare}
+                        title="Co-hosted discussion"
+                        labelProps={aria.labelProps}
+                        control={(
+                          <Switch
+                            {...aria.controlProps}
+                            checked={!!field.value}
+                            onCheckedChange={field.onChange}
+                            onBlur={field.onBlur}
+                            ref={field.ref}
+                          />
+                        )}
+                      >
+                        The show&apos;s host and every guest speak, each in their own voice. Runs
+                        only on a co-hosted show; the show roster picks who.
+                      </OptionKey>
+                    );
+                  }}
+                />
+                <Controller
+                  control={control}
+                  name="voice"
+                  render={({ field }) => {
+                    const aria = fieldAria(`${uid}-voice`);
+                    const slot = field.value as SkillVoiceSlot | null;
+                    return (
+                      <OptionKey
+                        on={!!slot}
+                        icon={AudioLines}
+                        title="Its own voice"
+                        labelProps={aria.labelProps}
+                        control={(
+                          <Switch
+                            {...aria.controlProps}
+                            checked={!!slot}
+                            onCheckedChange={on => field.onChange(on ? { ...NEW_SKILL_VOICE } : null)}
+                            onBlur={field.onBlur}
+                            ref={field.ref}
+                          />
+                        )}
+                      >
+                        Off, it airs in the on-air DJ&apos;s voice. On, it keeps an engine and
+                        voice of its own.
+                        {cohostsValue && slot ? ' Ignored while it is co-hosted.' : ''}
+                      </OptionKey>
+                    );
+                  }}
+                />
+              </div>
               <Controller
                 control={control}
                 name="voice"
                 render={({ field, fieldState }) => {
-                  const baseId = `${uid}-voice`;
-                  const aria = fieldAria(baseId, fieldState.error);
                   const slot = field.value as SkillVoiceSlot | null;
                   return (
                     <>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <Switch
-                          {...aria.controlProps}
-                          checked={!!slot}
-                          onCheckedChange={on => field.onChange(on ? { ...NEW_SKILL_VOICE } : null)}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                        />
-                        <label {...aria.labelProps} style={{ ...sectionLabel, cursor: 'pointer' }}>
-                          VOICE · SET A CUSTOM VOICE FOR THIS SKILL
-                        </label>
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.6, maxWidth: '72ch' }}>
-                        Off by default: the segment airs in the on-air DJ&apos;s voice.
-                        Turn this on to pin the skill to its own engine and voice — the
-                        same picker personas use. Use the sample button to
-                        audition the voice before saving.
-                        {cohostsValue && (
-                          <> This skill is co-hosted, so the override is ignored: every
-                          contribution speaks in its roster persona&apos;s own voice.</>
-                        )}
-                      </div>
                       {!!slot && (
-                        <div style={{ marginTop: 16 }}>
+                        <div className="mt-4 max-w-[620px] border-l-2 border-vermilion pl-4">
                           <EngineVoiceFields
                             value={slot}
                             onChange={patch => field.onChange({ ...slot, ...patch })}
@@ -871,15 +953,14 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                                 fallback or default engine until it&apos;s up.</>
                             )}
                             previewHint={<>
-                              Plays a short sample in this skill&apos;s voice. Pick from
-                              the list where one exists; where it doesn&apos;t (remote,
-                              or a server with no advertised voices) type the id in.
+                              A short sample in this skill&apos;s voice. Where an engine lists no
+                              voices (remote, or a server that advertises none), type the id in.
                             </>}
                           />
                         </div>
                       )}
                       {fieldState.error && (
-                        <div {...aria.errorProps} role="alert" style={{ fontSize: 12, color: 'var(--accent)', marginTop: 12 }}>
+                        <div role="alert" style={{ fontSize: 12, color: 'var(--accent)', marginTop: 12 }}>
                           {fieldState.error.message}
                         </div>
                       )}
@@ -1004,36 +1085,18 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                 render={({ field, fieldState }) => {
                   const baseId = `${uid}-tags`;
                   const aria = fieldAria(baseId, fieldState.error);
-                  const suggestions = (tagSuggestions || []).filter(t => !field.value.includes(t));
                   return (
                     <>
-                      <div {...aria.labelledByProps} style={sectionLabel}>TAGS · ORGANISE THE SKILL LIST</div>
-                      <div {...aria.groupProps} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 16 }}>
-                        {field.value.map(t => (
-                          <button
-                            key={t}
-                            type="button"
-                            title={`Remove tag "${t}"`}
-                            onClick={() => field.onChange(field.value.filter(x => x !== t))}
-                            style={chipStyle(true)}
-                          >
-                            <span>#{t}</span>
-                            <span aria-hidden>×</span>
-                          </button>
-                        ))}
-                        <input
-                          value={tagDraft}
-                          onChange={e => setTagDraft(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ',') {
-                              e.preventDefault();
-                              addTag(tagDraft, field.value, field.onChange);
-                            }
-                          }}
-                          onBlur={() => addTag(tagDraft, field.value, field.onChange)}
-                          placeholder={field.value.length ? 'add tag…' : 'late-night, factual…'}
-                          aria-label="Add tag"
-                          style={{ ...inputBase, width: 160, padding: '9px 12px', fontSize: 13 }}
+                      <div {...aria.labelledByProps} style={sectionLabel}>TAGS</div>
+                      <div {...aria.groupProps} className="mt-4 max-w-[720px]">
+                        <TagField
+                          value={field.value}
+                          onChange={field.onChange}
+                          pattern={SKILL_TAG_RE}
+                          max={TAGS_PER_SKILL_LIMIT}
+                          charMax={24}
+                          suggestions={tagSuggestions}
+                          noun="skill"
                         />
                       </div>
                       {fieldState.error && (
@@ -1041,18 +1104,8 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                           {fieldState.error.message}
                         </div>
                       )}
-                      {suggestions.length > 0 && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
-                          <span style={{ fontSize: 10, letterSpacing: '0.18em', textTransform: 'uppercase', color: 'var(--muted)', fontWeight: 600 }}>IN USE</span>
-                          {suggestions.map(t => (
-                            <button key={t} type="button" onClick={() => addTag(t, field.value, field.onChange)} style={chipStyle(false)}>
-                              #{t}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
-                        Freeform: tag by show, mood, type, whatever helps you filter. Tags travel with the skill when exported or shared.
+                      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>
+                        For filtering the skill list: by show, mood, type. They travel with the skill when it is exported or shared.
                       </div>
                     </>
                   );
@@ -1062,8 +1115,15 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
 
             {isEdit && roster.length > 0 && (
               <div className="sw-section">
-                <div style={sectionLabel}>WHICH DJS RUN IT</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16 }}>
+                <div className="flex flex-wrap items-baseline justify-between gap-3">
+                  <div style={sectionLabel}>WHICH DJS RUN IT</div>
+                  <div className="flex items-baseline gap-3 text-[10px] font-bold tracking-[0.16em] uppercase">
+                    <span className="mono-num text-muted">{assigned.length} of {roster.length}</span>
+                    <button type="button" className="text-muted hover:text-ink disabled:opacity-40" disabled={assigned.length === roster.length} onClick={() => setAssigned(roster.map(p => p.id))}>All</button>
+                    <button type="button" className="text-muted hover:text-ink disabled:opacity-40" disabled={assigned.length === 0} onClick={() => setAssigned([])}>None</button>
+                  </div>
+                </div>
+                <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2.5">
                   {roster.map(p => {
                     const on = assigned.includes(p.id);
                     return (
@@ -1072,17 +1132,38 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                         type="button"
                         aria-pressed={on}
                         onClick={() => setAssigned(cur => (on ? cur.filter(id => id !== p.id) : [...cur, p.id]))}
-                        style={chipStyle(on)}
+                        className={
+                          'group grid grid-cols-[44px_1fr] items-center gap-3 border p-2 text-left transition-colors '
+                          + (on
+                            ? 'border-ink bg-[var(--ink-soft)]'
+                            : 'border-dashed border-ink/30 hover:border-solid hover:border-ink/60')
+                        }
                       >
-                        <span style={markStyle(on)} />
-                        <span>{p.name}</span>
+                        <span className={'relative grid size-11 place-items-center overflow-hidden border bg-[var(--ink-softer)] ' + (on ? 'border-ink' : 'border-ink/30 opacity-60 grayscale')}>
+                          <span className="text-[13px] font-extrabold tracking-[-0.02em] text-muted">{initialsFor(p.name)}</span>
+                          {p.avatar && (
+                            <img
+                              src={`${API_BASE}/persona-avatar/${encodeURIComponent(p.id)}`}
+                              alt=""
+                              className="absolute inset-0 h-full w-full object-cover"
+                              onError={e => { e.currentTarget.style.visibility = 'hidden'; }}
+                            />
+                          )}
+                        </span>
+                        <span className="grid min-w-0 gap-0.5">
+                          <span className={'truncate text-[13px] ' + (on ? 'font-bold text-ink' : 'font-medium text-muted')}>{p.name}</span>
+                          {p.tagline ? <span className="truncate text-[11px] text-muted">{p.tagline}</span> : null}
+                          <span className={'flex items-center gap-1.5 text-[9px] font-bold tracking-[0.18em] uppercase ' + (on ? 'text-vermilion' : 'text-muted')}>
+                            <span aria-hidden className={'size-1.5 rounded-full ' + (on ? 'bg-vermilion' : 'border border-ink/40')} />
+                            {on ? 'runs it' : 'sits out'}
+                          </span>
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 14, lineHeight: 1.6, maxWidth: '78ch' }}>
-                  The same assignments as each persona&apos;s Skills card, edited from the skill&apos;s side.
-                  A skill fires only for the ticked DJs, and must be enabled station-wide (the on-air toggle below).
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.5, maxWidth: '78ch' }}>
+                  The same assignments as each persona&apos;s Skills card. The skill also has to be on station-wide (the on-air toggle below).
                 </div>
               </div>
             )}
