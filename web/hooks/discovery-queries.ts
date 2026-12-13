@@ -76,7 +76,9 @@ function useDiscoveryInput<T>(raw: T) {
 
 function discoveryError(data: { ok: boolean; error?: string } | undefined, error: unknown, enabled: boolean): string | null {
   if (!enabled) return null;
-  if (data && !data.ok) return data.error || 'Discovery failed';
+  // Callers write "Discovery failed: <error>. Type a model ID manually.", and
+  // the controller's reachability hints end in a full stop of their own.
+  if (data && !data.ok) return (data.error || 'Discovery failed').replace(/\.\s*$/, '');
   return error instanceof Error ? error.message : error ? 'Discovery failed' : null;
 }
 
