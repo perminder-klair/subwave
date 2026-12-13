@@ -9,7 +9,16 @@
 
 import { creditedNote, creditedTrack, isEnglishNote, type PickNoteLanguage } from './pick-reason-language.js';
 
-export const SOLE_CANDIDATE_NOTE = 'the only candidate left after the artist and album spacing rules';
+// The rule that narrowed the candidates to one, named in the public note. The
+// album guard also steps around the neighbouring artists, so its note names
+// both rules; the artist guard knows nothing about albums, and the genre guard
+// took the one candidate that breaks the run.
+export type SoleCandidateRule = 'artist' | 'album' | 'genre';
+export const SOLE_CANDIDATE_NOTES: Record<SoleCandidateRule, string> = {
+  artist: 'the only candidate left after the artist spacing rule',
+  album: 'the only candidate left after the artist and album spacing rules',
+  genre: 'the only candidate that breaks the genre run',
+};
 
 type Track = { id?: unknown; title?: unknown; artist?: unknown };
 
@@ -23,13 +32,13 @@ export type SoleCandidatePick = {
 };
 
 // The only entry of `alt`, as a pick object, or null when `alt` holds any other
-// number of candidates. The note names the track and says why in English, so
+// number of candidates. The note names the track and the guard's rule in English, so
 // the pick-note checks (agenticSelectionReason) keep it as it is. Another
 // language gets an empty note, which those checks turn into the language-neutral
 // credit, never English copy.
-export function soleCandidatePick(alt: Map<string, Track>, language: PickNoteLanguage = null): SoleCandidatePick | null {
+export function soleCandidatePick(alt: Map<string, Track>, rule: SoleCandidateRule, language: PickNoteLanguage = null): SoleCandidatePick | null {
   if (alt.size !== 1) return null;
   const [[id, track]] = [...alt.entries()];
-  const reason = isEnglishNote(language) ? creditedNote(creditedTrack(track, language), SOLE_CANDIDATE_NOTE, language) : '';
+  const reason = isEnglishNote(language) ? creditedNote(creditedTrack(track, language), SOLE_CANDIDATE_NOTES[rule], language) : '';
   return { id: String(id), reason, musicalReason: '', transition: null, soleCandidate: true };
 }
