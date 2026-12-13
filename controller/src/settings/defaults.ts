@@ -688,6 +688,13 @@ export const DEFAULTS = {
     // signal for instrumentals and thin-metadata tracks, and CLAP neighbours don't
     // cluster by album. 0 = text-only; 1 = trust audio as much as text.
     audioFusionWeight: 0.5,
+    // Floor on a CLAP audio mood's z, in sd above that mood's library-wide mean
+    // (music/audio-calibration.ts selectAudioMoods). 0 = off: every track keeps
+    // its best 1-3 moods, however weakly they stand out, so each mood lands on a
+    // fixed share of the library whatever the music. Raising it lets a track
+    // carry no audio mood at all. A change relabels from the stored cosines on
+    // the next analysis pass, with no CLAP re-score.
+    audioMoodMinZ: 0,
     // Energy from the audio the analyzer heard (music/propagated-energy.ts),
     // beyond the always-on correction of a propagated guess. Both opt-in.
     // fillEmpty: a tagged track the LLM gave moods and no energy gets one from

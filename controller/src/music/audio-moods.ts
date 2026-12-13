@@ -3,9 +3,15 @@
 
 import crypto from 'node:crypto';
 import * as db from './library-db.js';
+import * as settings from '../settings.js';
 import { moodVocab, moodPromptFor } from '../settings.js';
 import { makeEventLogger } from './tagger-progress.js';
-import { CALIBRATION_VERSION, selectAudioMoods, type MoodBaselines } from './audio-calibration.js';
+import {
+  CALIBRATION_VERSION,
+  moodSelectionKey,
+  selectAudioMoods,
+  type MoodBaselines,
+} from './audio-calibration.js';
 import {
   relabelAllFromStoredScores,
   runZeroShotPass,
@@ -44,6 +50,13 @@ export function topAudioMoods(
 
 export type AudioMoodStats = ZeroShotStats;
 
+// The operator's floor on a calibrated mood's z (settings.embedding.audioMoodMinZ),
+// 0 when off or unreadable. Read per call, so the relabel a change triggers uses it.
+export function audioMoodMinZ(): number {
+  const v = Number(settings.get()?.embedding?.audioMoodMinZ);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
 const MOOD_PASS: ZeroShotSpec = {
   tag: 'audio-moods',
   logEvent,
@@ -65,7 +78,8 @@ const MOOD_PASS: ZeroShotSpec = {
     db.setNewTrackAudioMoodLabelsBulk(rows.map(({ id, labels }) => ({ id, moods: labels }))),
   writeRelabelledNewLabels: (rows) =>
     db.setRelabelledNewTrackAudioMoodLabelsBulk(rows.map(({ id, labels }) => ({ id, moods: labels }))),
-  select: (scores, baselines) => selectAudioMoods(scores, baselines),
+  select: (scores, baselines) => selectAudioMoods(scores, baselines, { minZ: audioMoodMinZ() }),
+  selection: () => moodSelectionKey(audioMoodMinZ()),
   say: {
     relabelled: (count, calibrated) =>
       `Re-derived audio mood labels for ${count.toLocaleString('en-GB')} tracks ` +

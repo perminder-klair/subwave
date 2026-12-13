@@ -109,6 +109,10 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
         audioFusionWeight: Number.isFinite(parseFloat(e.audioFusionWeight))
           ? parseFloat(e.audioFusionWeight)
           : 0.5,
+        // NaN-safe for the same reason: 0 is the deliberate "off".
+        audioMoodMinZ: Number.isFinite(parseFloat(e.audioMoodMinZ))
+          ? parseFloat(e.audioMoodMinZ)
+          : 0,
         audioEnergy: { fillEmpty: e.audioEnergy.fillEmpty, overruleLlm: e.audioEnergy.overruleLlm },
         batchSize: parseInt(e.batchSize, 10) || 25,
         enrichment: {
@@ -784,6 +788,35 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               thin metadata. <code>0</code> = text-only vote; <code>1</code> =
               trust audio similarity as much as text. Default <code>0.5</code>.
               Only applies where the acoustic analysis has produced audio vectors.
+            </div>
+          </div>
+
+          <div className="field">
+            <Label>Audio mood minimum</Label>
+            <Input
+              type="number"
+              min={0}
+              max={3}
+              step={0.25}
+              value={e.audioMoodMinZ}
+              onChange={(ev: ChangeEvent<HTMLInputElement>) =>
+                setForm(f => ({
+                  ...f,
+                  embedding: { ...f.embedding, audioMoodMinZ: ev.target.value },
+                }))
+              }
+              className="max-w-[180px]"
+            />
+            <div className="field-hint">
+              How far a mood heard in the audio must stand out, in standard
+              deviations above that mood&apos;s library average, before a track
+              is given it. <code>0</code> = off: every track gets its best one to
+              three audio moods however faintly they show, so each mood lands on a
+              fixed share of the library whatever the music. <code>1.5</code> holds
+              any mood to at most about a third of the library and lets a track that sounds
+              like nothing in particular carry no audio mood. The moods the tagger
+              gave are never touched. A change re-derives labels from the stored
+              scores on the next analysis pass.
             </div>
           </div>
 
