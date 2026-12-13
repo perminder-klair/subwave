@@ -185,6 +185,7 @@ export function missingLockstepImages(include: MatrixEntry[]): string[] {
 
 /** The analyzer venv's pip, the only one rule 4 reads (the AIO's Kokoro venv is its own). */
 const ANALYZER_PIP = '/opt/analyzer/venv/bin/pip';
+const IS_ANALYZER_PIP = /^\/opt\/analyzer\/venv\/bin\/pip3?$/;
 
 /**
  * Each RUN instruction of a Dockerfile as one line of shell: continuation
@@ -267,9 +268,15 @@ export function onnxruntimeInstalls(source: string): string[] {
         continue;
       }
       const words = seg.split(' ');
-      const pip = words.indexOf(ANALYZER_PIP);
+      const pip = words.findIndex((w) => IS_ANALYZER_PIP.test(w));
       if (pip === -1 || words[pip + 1] !== 'install') continue;
-      const args = words.slice(pip + 2).map((w) => w.replace(/^["']|["']$/g, ''));
+      // `--index-url=URL` and `-i URL` read as `--index-url URL`, so a spelling
+      // never hides a feed.
+      const args = words
+        .slice(pip + 2)
+        .map((w) => w.replace(/^["']|["']$/g, ''))
+        .flatMap((w) => (/^--[a-z-]+=/.test(w) ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w]))
+        .map((w) => (w === '-i' ? '--index-url' : w));
       const specs = args.filter((w) => /^onnxruntime(-gpu)?\b/.test(w));
       if (!specs.length) continue;
       const feed = (flag: string) => {

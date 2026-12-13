@@ -368,6 +368,18 @@ test('an unpinned onnxruntime install still counts, and another venv does not', 
   assert.deepEqual(checkOnnxruntimeLockstep(kokoro, ANALYZER_SOURCE), []);
 });
 
+test('a feed spelled --index-url=URL or -i URL, or a pip3, is read the same', () => {
+  const feed = 'https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/';
+  const equals = edit(AIO_SOURCE, `--index-url ${feed} \\`, `--index-url=${feed} \\`);
+  assert.deepEqual(checkOnnxruntimeLockstep(equals, ANALYZER_SOURCE), []);
+  const short = edit(AIO_SOURCE, `--index-url ${feed} \\`, `-i ${feed} \\`);
+  assert.deepEqual(checkOnnxruntimeLockstep(short, ANALYZER_SOURCE), []);
+  const other = edit(AIO_SOURCE, `--index-url ${feed} \\`, '--index-url=https://example.invalid/simple/ \\');
+  assert.equal(checkOnnxruntimeLockstep(other, ANALYZER_SOURCE).length, 2);
+  const pip3 = `${AIO_SOURCE}\nRUN /opt/analyzer/venv/bin/pip3 install onnxruntime==1.27.0\n`;
+  assert.match(checkOnnxruntimeLockstep(pip3, ANALYZER_SOURCE)[0], /\[always: onnxruntime==1\.27\.0 from PyPI\]/);
+});
+
 test('a Dockerfile with no onnxruntime install fails instead of passing with nothing compared', () => {
   assert.deepEqual(checkOnnxruntimeLockstep('FROM debian\n', ANALYZER_SOURCE), [
     'Dockerfile.aio: no onnxruntime install into /opt/analyzer/venv/bin/pip found to compare',
