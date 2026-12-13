@@ -180,6 +180,13 @@ const row = (id: string, extra: Record<string, any> = {}) => ({
 });
 const item = (qid: string) => queue.upcoming.find((i: any) => i.qid === qid) as any;
 const publicMic = async () => ((await (await fetch(`${http.url}/state`)).json()) as any).mic;
+const until = async (pred: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
 
 const open: Client[] = [];
 beforeEach(async () => {
@@ -294,7 +301,7 @@ test('the hold on air opens the mic; the audio reaches the harbor; the close end
   const sent = Buffer.concat(harborIn).toString('latin1');
   const auth = Buffer.from(`source:${await micPassword()}`).toString('base64');
   assert.ok(sent.startsWith(`SOURCE /mic HTTP/1.0\r\nAuthorization: Basic ${auth}\r\n`), sent.slice(0, 80));
-  assert.equal(sent.split('OggS fake page').length - 1, 2, 'both pages relayed, in order');
+  assert.equal(relayed(), 2, 'both pages relayed, in order');
   c.ws.send(JSON.stringify({ type: 'close' }));
   const closed = await c.next(s => s.state === 'closed');
   assert.equal(closed.reason, 'closed');
@@ -360,14 +367,6 @@ test('one mic at a time', async () => {
   const busy = await second.next(s => s.state === 'busy');
   assert.equal(busy.by, 'Desk read+air+mic');
 });
-
-const until = async (pred: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
-  while (!pred()) {
-    if (Date.now() > end) throw new Error('timed out waiting');
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-};
 
 test('a hold the mixer already took is cancelled for its air time, never ended or left to air', async () => {
   queue.upcoming = [] as any;
