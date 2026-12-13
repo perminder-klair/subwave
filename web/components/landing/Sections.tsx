@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import type { ShowcaseStation } from '@/lib/stations';
 import { PRESS_RUN_PLATES } from '@/lib/press-run-plates';
+import Record from '../art/Record';
 import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
@@ -180,6 +181,7 @@ export function YourStack() {
 export function Requests() {
   return (
     <section id="requests" className={cn(styles.sec, styles.hot, styles.poster)}>
+      <Record className={styles.posterRecord} />
       <div className={styles.duo}>
         <div className={cn(styles.stack, styles.duoWide)}>
           <h2 className={styles.h2}>Phone the station, like you used to.</h2>

@@ -204,6 +204,31 @@
   flex-direction: column;
   justify-content: center;
   min-height: min(92svh, 900px);
+  overflow: hidden;
+}
+/* The record behind the poster (components/art/Record.tsx): larger than the
+   section and hung off its lower right corner, so only an arc of it shows
+   behind the request pad. The words and the pad stand in front of it. */
+.posterRecord {
+  position: absolute;
+  right: clamp(-420px, -22vw, -160px);
+  bottom: clamp(-520px, -30vw, -220px);
+  width: clamp(620px, 78vw, 1280px);
+  height: auto;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.poster > :not(.posterRecord) {
+  position: relative;
+}
+/* The band the skyline stands in (components/art/Skyline.tsx): bare paper
+   above it for sky, and no gap under it, so the town stands on the edge of
+   the section that follows. */
+.skyBand {
+  padding-top: clamp(48px, 7vw, 112px);
+  background: var(--bg);
+  line-height: 0;
+  overflow: hidden;
 }
 .hot {
   background: var(--accent);

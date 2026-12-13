@@ -1,3 +1,4 @@
+import Skyline from './art/Skyline';
 import Masthead from './landing/Masthead';
 import DialFooter from './landing/DialFooter';
 import Hero from './landing/Hero';
@@ -38,6 +39,10 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <Studio />
         <Console />
         <TheBox />
+        {/* A town of receivers standing on the closing section's top edge. */}
+        <div className={styles.skyBand}>
+          <Skyline />
+        </div>
         <TuneIn />
       </main>
       <DialFooter />
