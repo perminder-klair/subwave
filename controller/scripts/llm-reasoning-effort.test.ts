@@ -69,15 +69,24 @@ const lowersDefaultBudget = (r: any[]) =>
 const DEFAULT_BUDGET_OUT = { reasoning: undefined, providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } } } };
 const hostedGeminiOff = (r: any[]) =>
   r[0] === 'openai-compatible' && r[1] === 'hosted' && geminiModelId(r[2]) && r[3] === 0;
+// Requesty's off: 'none' where develop sent 'minimal', which its router
+// answers with 400 "Invalid request" for every model id.
+const requestyOff = (r: any[]) => r[0] === 'requesty' && (r[3] === 0 || r[4] === 1);
 
-test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357 and hosted-Gemini carve-outs', () => {
+test('rule 1: default, absent and unknown levels send exactly what develop sent, on every row but the #2357, hosted-Gemini and Requesty-off carve-outs', () => {
   assert.ok(BASELINE.rows.length > 1000, 'the fixture covers the grid');
   assert.equal(MANUAL_THINKING_DEFAULT_BUDGET, 1024);
   let carved = 0;
   let geminiOffCarved = 0;
+  let requestyOffCarved = 0;
   for (const r of BASELINE.rows) {
     const carve = lowersDefaultBudget(r);
     const geminiOff = hostedGeminiOff(r);
+    const rqOff = requestyOff(r);
+    if (rqOff) {
+      requestyOffCarved++;
+      assert.equal(ser(BASELINE.outputs[r[5]]), ser({ reasoning: 'minimal' }), `${r.slice(0, 5).join(' | ')} was minimal`);
+    }
     if (carve) {
       carved++;
       // What Default used to send there: the SDK's medium, 30% of the model max.
@@ -85,7 +94,7 @@ test('rule 1: default, absent and unknown levels send exactly what develop sent,
     }
     if (geminiOff) geminiOffCarved++;
     const geminiOffOut = { reasoning: thinkingMandatoryGeminiModel(r[2]) ? 'low' : 'none' };
-    const want = ser(carve ? DEFAULT_BUDGET_OUT : geminiOff ? geminiOffOut : BASELINE.outputs[r[5]]);
+    const want = ser(carve ? DEFAULT_BUDGET_OUT : geminiOff ? geminiOffOut : rqOff ? { reasoning: 'none' } : BASELINE.outputs[r[5]]);
     for (const extra of [{}, { reasoningEffort: 'default' }, { reasoningEffort: 'ultra' }, { reasoningEffort: 3 }]) {
       const got = ser(llmCallOptions(rowCfg(r, extra), { forceNoThink: r[4] === 1 }));
       assert.equal(got, want, `${r.slice(0, 5).join(' | ')} with ${JSON.stringify(extra)}`);
@@ -93,6 +102,7 @@ test('rule 1: default, absent and unknown levels send exactly what develop sent,
   }
   assert.ok(carved > 0, 'the grid has manual-thinking Claude rows');
   assert.ok(geminiOffCarved > 0, 'the grid has hosted Gemini reasoning-off rows');
+  assert.ok(requestyOffCarved > 0, 'the grid has Requesty reasoning-off and forced rows');
 });
 
 test('#2357: Default lowers only native manual-thinking Claude; adaptive ids, proxies, gateways and forced calls are unchanged', () => {
@@ -155,7 +165,7 @@ test('the picker predicate: offered and hidden legs', () => {
     { provider: 'google', model: 'gemma-3-27b-it' }, { provider: 'gateway', model: 'google/gemma-3-27b' },
     { provider: 'openai', model: 'gpt-4o' }, { provider: 'no-such-provider', model: 'x' }, null,
   ];
-  for (const leg of yes) assert.equal(reasoningEffortOffered(leg, leg.provider === 'requesty' ? 'minimalWhenOff' : undefined), true, JSON.stringify(leg));
+  for (const leg of yes) assert.equal(reasoningEffortOffered(leg, leg.provider === 'requesty' ? 'noneWhenOff' : undefined), true, JSON.stringify(leg));
   for (const leg of no) assert.equal(reasoningEffortOffered(leg), false, JSON.stringify(leg));
   // A catalogue gateway follows its named rule.
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-4o' }, 'openaiModels'), false);
@@ -215,7 +225,7 @@ test('rule 5: forceNoThink beats every level', () => {
       assert.equal(anthropicThinkingBudget(cfg, { forceNoThink: true }), null);
     }
     assert.equal(reasoningFor({ provider: 'deepseek', model: 'deepseek-v4-flash', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'none');
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-5', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'minimal');
+    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-5', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'none');
     assert.equal(reasoningFor({ provider: 'gateway', model: 'openai/gpt-5', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'none');
     assert.equal(reasoningFor({ provider: 'gateway', model: 'anthropic/claude-sonnet-5.5', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'minimal');
     assert.equal(reasoningFor({ provider: 'openai-compatible', compatibleMode: 'hosted', model: 'claude-sonnet-4-5', reasoning: true, reasoningEffort: level }, { forceNoThink: true }), 'none');
