@@ -164,6 +164,8 @@ test('the picker predicate: offered and hidden legs', () => {
   // takes a level, except Gemma (no thinking mode).
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-4o' }, 'openaiModelsElseNone'), false);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gpt-5' }, 'openaiModelsElseNone'), true);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'chatgpt-4o-latest' }, 'openaiModelsElseNone'), false);
+  assert.equal(reasoningEffortOffered({ provider: 'x', model: 'codex-mini-latest' }, 'openaiModelsElseNone'), false);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'deepseek-v4.1-flash' }, 'openaiModelsElseNone'), true);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'claude-haiku-5.5' }, 'openaiModelsElseNone'), true);
   assert.equal(reasoningEffortOffered({ provider: 'x', model: 'gemma-4-31b-it' }, 'openaiModelsElseNone'), false);

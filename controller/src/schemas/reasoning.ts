@@ -63,9 +63,9 @@ export function gemmaModelId(modelId: unknown): boolean {
   return GEMMA_MODEL_RE.test(String(modelId || ''));
 }
 
-// Any OpenAI model id, bare (gpt-4o, gpt-5.4-mini, o3), on a gateway that
-// serves several vendors' bare ids.
-const OPENAI_MODEL_RE = /^(?:gpt-|o\d)/i;
+// Any OpenAI model id, bare (gpt-4o, gpt-5.4-mini, o3, chatgpt-4o-latest,
+// codex-mini-latest), on a gateway that serves several vendors' bare ids.
+const OPENAI_MODEL_RE = /^(?:gpt-|o\d|chatgpt-|codex-)/i;
 export function openaiModelId(modelId: unknown): boolean {
   return OPENAI_MODEL_RE.test(String(modelId || ''));
 }
