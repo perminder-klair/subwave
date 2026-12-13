@@ -22,6 +22,9 @@ const track = (id: string, genres: string | string[]) => ({ id, title: id, artis
 const anchor = track('on-air', 'Reggae');
 const repeat = track('picked', 'Reggae');
 const alternative = track('alternative', 'Soul');
+// A second track outside the run, so the guard has a choice and asks the
+// model: one candidate is taken without a model call (sole-candidate.ts).
+const alternative2 = track('alternative-2', 'Funk');
 const prince = track('prince', ['Pop', 'International Pop', 'Reggae']);
 const jacob = track('jacob', ['Dub', 'Reggae', 'Roots Reggae']);
 // Shares no label with the run below, only its family.
@@ -45,7 +48,7 @@ before(async () => {
   cfg.llm.fallback.enabled = false;
   store.setCache(cfg);
   await library.load();
-  for (const song of [anchor, repeat, alternative, prince, jacob, rocksteady, heldReggae, heldSoul]) library.set(song.id, song);
+  for (const song of [anchor, repeat, alternative, alternative2, prince, jacob, rocksteady, heldReggae, heldSoul]) library.set(song.id, song);
   for (const [id, { bpm, key }] of Object.entries(ANALYSIS)) db.upsertTrackAnalysis(id, { bpm, musicalKey: key });
 });
 
@@ -89,13 +92,13 @@ for (const scenario of ['boundary', 'prince', 'jacob', 'below', 'off', 'queued-o
     session.start(ctx);
     const selected = scenario === 'family' ? rocksteady : scenario === 'prince' ? prince : scenario === 'jacob' ? jacob : repeat;
     if (scenario === 'projection-only') {
-      for (const s of [repeat, alternative, prince, jacob]) db.requireDb().prepare('DELETE FROM tracks WHERE id = ?').run(s.id);
+      for (const s of [repeat, alternative, alternative2, prince, jacob]) db.requireDb().prepare('DELETE FROM tracks WHERE id = ?').run(s.id);
     }
     pickerAgent.run = async () => ({
       object: { id: selected.id, reason: 'Synthetic choice', say: null, transition: null },
       steps: 1, toolCalls: [], extras: { seen: new Map([
         ...[repeat, prince, jacob, rocksteady].map(s => [s.id, slim(s)] as const),
-        ...(scenario === 'empty-alternatives' ? [] : [[alternative.id, slim(alternative)] as const]),
+        ...(scenario === 'empty-alternatives' ? [] : [[alternative.id, slim(alternative)] as const, [alternative2.id, slim(alternative2)] as const]),
       ]) },
     });
     let calls = 0;
@@ -106,7 +109,7 @@ for (const scenario of ['boundary', 'prince', 'jacob', 'below', 'off', 'queued-o
       const body = JSON.parse(String(init?.body));
       const prompt = body.messages.find((m: { role: string }) => m.role === 'user').content;
       const payload = JSON.parse(prompt.split('\n\n')[0]);
-      assert.deepEqual(payload.candidates.map((s: { id: string }) => s.id), [alternative.id]);
+      assert.deepEqual(payload.candidates.map((s: { id: string }) => s.id), [alternative.id, alternative2.id]);
       assert.deepEqual(payload.predecessor, { title: predecessor.title, artist: predecessor.artist, ...ANALYSIS[predecessor.id] });
       if (scenario === 'failed-repick') return Response.json({ error: { message: 'synthetic rejection' } }, { status: 400 });
       return Response.json({
@@ -134,8 +137,53 @@ for (const scenario of ['boundary', 'prince', 'jacob', 'below', 'off', 'queued-o
       globalThis.fetch = realFetch;
       pickerAgent.run = realRun;
       if (scenario === 'projection-only') {
-        for (const s of [repeat, alternative, prince, jacob]) library.set(s.id, s);
+        for (const s of [repeat, alternative, alternative2, prince, jacob]) library.set(s.id, s);
       }
     }
   });
 }
+
+test('a sole candidate outside the run is taken without a model call, with the genre rule\'s note', async () => {
+  settings.get().llm.genreVarietyWindow = 4;
+  settings.get().shows = [];
+  settings.get().scheduleOverride = null;
+  queue.current = { track: anchor, source: 'ai' };
+  queue.history = [['Pop', 'Reggae'], ['Dub', 'Reggae'], ['Roots Reggae', 'Reggae']]
+    .map((genres, i) => ({ track: track(`history-${i}`, genres), source: 'ai' }));
+  queue.upcoming = [];
+  queue._recentPlays = [];
+  queue.senderBusy = true;
+  const logs: string[] = [];
+  const realLog = queue.log;
+  queue.log = (_kind, line) => { logs.push(line); };
+  const ctx = {
+    at: new Date().toISOString(), activeShow: null, clock: getClockContext(),
+    time: getTimeContext(), date: getDateContext(), dominantMood: null,
+    weather: null, festival: null, showHandover: null, listeners: { count: null }, episodeEditorial: '',
+  };
+  session.start(ctx);
+  pickerAgent.run = async () => ({
+    object: { id: repeat.id, reason: 'Synthetic choice', say: null, transition: null },
+    steps: 1, toolCalls: [],
+    extras: { seen: new Map([repeat, prince, alternative].map(s => [s.id, slim(s)] as const)) },
+  });
+  let calls = 0;
+  globalThis.fetch = async (input) => {
+    if (new URL(String(input)).hostname !== 'genre-model.invalid') return new Response('', { status: 404 });
+    calls++;
+    throw new Error('no model call expected');
+  };
+  try {
+    await runTrackEvent(queue, ctx, { wantLink: false });
+    assert.equal(calls, 0);
+    const queued = queue.upcoming.at(-1);
+    assert.equal(queued?.track.id, alternative.id);
+    assert.match(String(queued?.intent), /the only candidate that breaks the genre run/);
+    assert.ok(logs.some(line => /genre run .* \(the only one, taken without a model call\)/.test(line)));
+  } finally {
+    queue.log = realLog;
+    globalThis.fetch = realFetch;
+    pickerAgent.run = realRun;
+    queue.senderBusy = false;
+  }
+});
