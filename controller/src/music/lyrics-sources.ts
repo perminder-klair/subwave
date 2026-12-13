@@ -36,7 +36,7 @@ import * as subsonic from './subsonic.js';
 import { BoundedLyricsCache } from './lyrics-cache.js';
 import { isInstrumentalMarker } from './lyric-vocal.js';
 import { parseLrc, plainLyrics } from './lrc.js';
-import { lrclib, type LrclibRecord, type LrclibTrack } from './lrclib.js';
+import { lrclib, lyricsAnswerExpired, type LrclibRecord, type LrclibTrack } from './lrclib.js';
 import { BoundedKeyMap } from '../util/bounded-key-map.js';
 import type { ExternalLyrics } from './library-db.js';
 import type { LyricsSource, StructuredLyricsInput } from './lyrics-public.js';
@@ -46,7 +46,7 @@ import type { LyricsSource, StructuredLyricsInput } from './lyrics-public.js';
 // the same thing.
 export const LYRICS_RETRY_AFTER_SEC = 10;
 
-export const RECHECK_AFTER_DAYS = 30;
+export { RECHECK_AFTER_DAYS } from './lrclib.js';
 export const FAILURE_BACKOFF_MS = 10 * 60_000;
 
 // Shared by the listener read and the on-air lookup, so the read a listener
@@ -98,8 +98,7 @@ export function externalLyrics(row: ExternalLyrics | null): StructuredLyricsInpu
 export function needsRecheck(row: ExternalLyrics | null, now = Date.now()): boolean {
   if (!row) return true;
   if (row.instrumental || parseLrc(row.syncedLrc)) return false;
-  const checked = Date.parse(row.checkedAt);
-  return !Number.isFinite(checked) || now - checked >= RECHECK_AFTER_DAYS * 86_400_000;
+  return lyricsAnswerExpired(Date.parse(row.checkedAt), now);
 }
 
 export function fallbackEnabled(): boolean {

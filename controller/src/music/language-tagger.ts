@@ -12,6 +12,7 @@ import type { LanguageMode, LanguageSource, TrackLanguageTag } from './library-d
 
 export const LANGUAGE_TAG_CONTRACT_VERSION = 1;
 export const LANGUAGE_LYRIC_SAMPLE_MAX = 1200;
+export const LANGUAGE_LYRIC_SAMPLE_MIN = 80;
 export const LANGUAGE_BATCH_MAX = 10;
 
 export interface LanguageEvidence {
@@ -97,7 +98,7 @@ export function sampleLyrics(text: string | null | undefined): string {
 // can distinguish Hindi, Bhojpuri, Marathi and Urdu instead of collapsing them.
 export function detectLocalLanguage(text: string | null | undefined): LanguageDecision | null {
   const sample = sampleLyrics(text);
-  if (sample.length < 80) return null;
+  if (sample.length < LANGUAGE_LYRIC_SAMPLE_MIN) return null;
   const scripts = scriptScore(sample);
   if (scripts.length) {
     const top = scripts[0]!;

@@ -116,6 +116,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
           discogsTags: e.enrichment.discogsTags,
           lyrics: e.enrichment.lyrics,
+          lrclibLanguage: e.enrichment.lrclibLanguage,
         },
         // Write only when typed; getRedacted()'s 'set' sentinel is ignored
         // server-side, so it never overwrites the stored key.
@@ -983,6 +984,26 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                 }))
               }
             />
+          </div>
+
+          <div className="field">
+            <Label>LRCLIB for language tagging</Label>
+            <Seg
+              accent
+              aria-label="LRCLIB for language tagging"
+              value={e.enrichment.lrclibLanguage ? 'on' : 'off'}
+              options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
+              onChange={v => setForm(f => ({
+                ...f,
+                embedding: {
+                  ...f.embedding,
+                  enrichment: { ...f.embedding.enrichment, lrclibLanguage: v === 'on' },
+                },
+              }))}
+            />
+            <div className="field-hint">
+              Look up lyrics for tracks whose language is still unclear. Requires Lyrics above.
+            </div>
           </div>
 
           <div className="field">

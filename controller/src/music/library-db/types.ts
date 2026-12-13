@@ -8,7 +8,7 @@ export type EnergyValue = 'low' | 'medium' | 'high' | null;
 export type TagSource = 'llm' | 'propagated' | 'uncertain-llm' | 'legacy-v1' | 'manual';
 
 export type LanguageMode = 'single' | 'mixed' | 'instrumental' | 'unknown';
-export type LanguageSource = 'manual' | 'lyrics-tag' | 'local' | 'musicbrainz' | 'llm' | 'consensus';
+export type LanguageSource = 'manual' | 'lyrics-tag' | 'local' | 'musicbrainz' | 'llm' | 'consensus' | 'lrclib';
 
 export interface TrackLanguageTag {
   primaryLanguage: string | null;

@@ -273,9 +273,20 @@ export function adoptRotatedIds(
   // wins when it already has one (the `new ?? old` rule the columns follow).
   const moveLyricOffset = d.prepare('UPDATE OR IGNORE lyric_offsets SET track_id = ? WHERE track_id = ?');
   const dropLyricOffset = d.prepare('DELETE FROM lyric_offsets WHERE track_id = ?');
-  // LRCLIB's stored answer follows too, by the same rule, so a rotation does
-  // not cost a second lookup.
-  const moveExternalLyrics = d.prepare('UPDATE OR IGNORE lyrics_external SET track_id = ? WHERE track_id = ?');
+  // The player answer and verified tagger sample each prefer the new ID's
+  // own data. A tagger-only row has an empty player timestamp.
+  const moveExternalLyrics = d.prepare(`INSERT INTO lyrics_external
+    (track_id, source, synced_lrc, plain_text, instrumental, external_id, checked_at, verified_recording_json)
+    SELECT ?, source, synced_lrc, plain_text, instrumental, external_id, checked_at, verified_recording_json
+      FROM lyrics_external WHERE track_id = ?
+    ON CONFLICT(track_id) DO UPDATE SET
+      source = CASE WHEN lyrics_external.checked_at = '' THEN excluded.source ELSE lyrics_external.source END,
+      synced_lrc = CASE WHEN lyrics_external.checked_at = '' THEN excluded.synced_lrc ELSE lyrics_external.synced_lrc END,
+      plain_text = CASE WHEN lyrics_external.checked_at = '' THEN excluded.plain_text ELSE lyrics_external.plain_text END,
+      instrumental = CASE WHEN lyrics_external.checked_at = '' THEN excluded.instrumental ELSE lyrics_external.instrumental END,
+      external_id = CASE WHEN lyrics_external.checked_at = '' THEN excluded.external_id ELSE lyrics_external.external_id END,
+      checked_at = COALESCE(NULLIF(lyrics_external.checked_at, ''), excluded.checked_at),
+      verified_recording_json = COALESCE(lyrics_external.verified_recording_json, excluded.verified_recording_json)`);
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');

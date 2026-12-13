@@ -69,13 +69,18 @@ test('an ID rotation carries the answer to the new id, and an answer already on 
     db.upsertTrackMeta(id, { title: id, artist: 'A', album: 'B', year: 2000, duration: 200 });
   }
   db.setExternalLyrics(OLD_HEX, hit('[00:01.00]old id'));
+  db.setVerifiedLyricEvidence(NEW_HEX, { recordingKey: 'current', sample: 'verified new ID', checkedAt: 123, instrumental: false });
+  assert.equal(db.getExternalLyrics(NEW_HEX), null, 'a verified tagger row alone says nothing about the player');
   db.setExternalLyrics(OLD_FAIL, hit('[00:01.00]old fail'));
+  db.setVerifiedLyricEvidence(OLD_FAIL, { recordingKey: 'old', sample: 'verified old ID', checkedAt: 123, instrumental: false });
   db.setExternalLyrics(NEW_FAIL, hit('[00:01.00]new fail'));
 
   const result = db.adoptRotatedIds(new Set([NEW_HEX, NEW_FAIL]));
   assert.equal(result.adopted, 2);
   assert.equal(db.getExternalLyrics(NEW_HEX)?.syncedLrc, '[00:01.00]old id');
   assert.equal(db.getExternalLyrics(NEW_FAIL)?.syncedLrc, '[00:01.00]new fail');
+  assert.equal(db.getVerifiedLyricEvidence(NEW_HEX, 'current')?.sample, 'verified new ID');
+  assert.equal(db.getVerifiedLyricEvidence(NEW_FAIL, 'old')?.sample, 'verified old ID');
   assert.equal(db.getExternalLyrics(OLD_HEX), null, 'nothing left on the old ids');
   assert.equal(db.getExternalLyrics(OLD_FAIL), null);
 });

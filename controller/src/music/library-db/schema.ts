@@ -660,6 +660,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   ensureSearchIndex(d);
 
   ensureNamedColumns(d);
+  ensureVerifiedLyricsColumn(d);
 
   // Reconcile the requested embedding dim against what physically exists. The
   // vec0 table's FLOAT[N] schema is the authority for what inserts accept, not
@@ -1037,6 +1038,28 @@ function ensureNamedColumns(d: Database.Database): void {
   if (missing().length === 0) return;
   d.transaction(() => {
     for (const [name, type] of missing()) runDdl(d, `ALTER TABLE tracks ADD COLUMN ${name} ${type}`);
+  }).immediate();
+}
+
+// Add by name so tagging can keep strict evidence beside the player's answer
+// without claiming another migration number.
+function ensureVerifiedLyricsColumn(d: Database.Database): void {
+  const columns = () => d.pragma('table_info(lyrics_external)') as Array<{ name: string }>;
+  if (columns().some(column => column.name === 'verified_recording_json')) return;
+  d.transaction(() => {
+    const present = columns();
+    if (present.some(column => column.name === 'verified_recording_json')) return;
+    if (present.length) {
+      runDdl(d, 'ALTER TABLE lyrics_external ADD COLUMN verified_recording_json TEXT');
+      return;
+    }
+    // A database upgraded from a branch that skipped the player table can
+    // still receive both caches without losing its existing migration number.
+    runDdl(d, `CREATE TABLE lyrics_external (
+      track_id TEXT PRIMARY KEY, source TEXT NOT NULL, synced_lrc TEXT, plain_text TEXT,
+      instrumental INTEGER NOT NULL DEFAULT 0, external_id TEXT, checked_at TEXT NOT NULL,
+      verified_recording_json TEXT
+    )`);
   }).immediate();
 }
 

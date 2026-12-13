@@ -318,7 +318,7 @@ export default function LibraryTaggingModal(p: Props) {
                 hint="Fetch Last.fm tags and lyrics when their sources are configured." />
               <Pass on={steps.tagLanguages} onClick={() => toggleStep('tagLanguages')}
                 name="Tag languages" tag="network · AI fallback"
-                hint="Detect lyric languages locally first, use exact MusicBrainz work metadata when available, and send only ambiguous lyric excerpts to the configured AI provider. Unknown stays unknown." />
+                hint="Check local lyrics and MusicBrainz first. If enabled in Library settings, try LRCLIB for missing lyrics. The configured AI can classify lyric excerpts when needed." />
               {p.discogsOn && (
                 <Pass sub on={steps.enrich && !!steps.discogsBackfill} onClick={() => toggleStep('discogsBackfill')}
                   disabled={!steps.enrich} name="Also Discogs tags for older tracks" tag="Hours"
