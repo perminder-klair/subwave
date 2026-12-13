@@ -264,8 +264,11 @@ export const config = {
     // Count-based hard no-repeat guard: neither pick path re-airs any of the last
     // N DISTINCT plays. Non-relaxable — it survives the filterPickerCandidates
     // starvation cascade. Clamped to library size at use (37.5% ceiling), so a
-    // small catalogue never fully blocks; 0 disables. Seeds the admin-tunable
-    // settings.llm.noRepeatWindow (env wins); listener requests stay exempt.
+    // small catalogue never fully blocks; 0 disables. NO_REPEAT_WINDOW only
+    // seeds the default of the admin-tunable settings.llm.noRepeatWindow
+    // (settings/defaults.ts): a value saved in Settings wins over it, and since
+    // every save writes the whole llm block, a station that has saved anything
+    // keeps its stored window whatever the env says. Listener requests stay exempt.
     noRepeatWindow: envInt('NO_REPEAT_WINDOW', 250, { min: 0 }),
   },
   curiosity: {
