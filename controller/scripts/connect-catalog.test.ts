@@ -24,6 +24,7 @@ import { router as alexaRouter } from '../src/routes/alexa.js';
 import { router as requestRouter } from '../src/routes/request.js';
 import { router as djRouter } from '../src/routes/dj.js';
 import { requireAdmin } from '../src/middleware/auth.js';
+import { QUEUE_EDIT_REFUSALS, QUEUE_CLEAR_KEPT_REASONS } from '../src/schemas/queue-edit.js';
 import { router as sfxRouter } from '../src/routes/sfx.js';
 import { router as jinglesRouter } from '../src/routes/jingles.js';
 import { router as statsRouter } from '../src/routes/stats.js';
@@ -80,6 +81,8 @@ test('every admin /dj/queue* route in routes/dj.ts is in the catalog', () => {
 });
 
 // The queue-edit entries name the ids and refusals a client acts on (#2550).
+// The reason lists come from schemas/queue-edit.ts, so a new refusal fails
+// here until the catalog says what it means.
 test('the queue-edit entries document their ids and refusals', () => {
   const find = (method: string, path: string) => {
     const ep = ENDPOINTS.find(e => e.method === method && e.path === path);
@@ -88,16 +91,18 @@ test('the queue-edit entries document their ids and refusals', () => {
   };
   const remove = find('DELETE', '/dj/queue/:trackId');
   assert.deepEqual(remove.queryParams?.map(p => p.name), ['qid', 'expectRev']);
-  for (const reason of ['already-playing', 'not-queued', 'queue-changed', 'committed', 'break-armed', 'mixer-busy']) {
+  // The checked remove never moves a row, so it cannot answer ai-pick or out-of-range.
+  const removeReasons = ['already-playing', ...QUEUE_EDIT_REFUSALS.filter(r => r !== 'ai-pick' && r !== 'out-of-range')];
+  for (const reason of removeReasons) {
     assert.ok(remove.description.includes(reason), `DELETE names ${reason}`);
   }
   const move = find('POST', '/dj/queue/move');
   assert.equal(move.bodyExample?.to, 'next', 'the move example is the play-next press');
-  for (const reason of ['queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy']) {
+  for (const reason of QUEUE_EDIT_REFUSALS) {
     assert.match(move.description, new RegExp(`\`${reason}\``), `move names ${reason}`);
   }
   const clear = find('POST', '/dj/queue/clear');
-  for (const reason of ['committed', 'listener-request', 'mixer-refused', 'break-armed']) {
+  for (const reason of QUEUE_CLEAR_KEPT_REASONS) {
     assert.match(clear.description, new RegExp(`\`${reason}\``), `clear names kept reason ${reason}`);
   }
   const state = find('GET', '/state');

@@ -187,10 +187,13 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'Each `current`, `upcoming` and `history` row carries `qid` (the row\'s own ' +
           'opaque id: a track id is not unique, since a block may queue one track ' +
           'twice), `subsonic_id` (the track id, the same one /now-playing publishes), ' +
-          '`title`, `artist`, `album`, `requestedBy` (`auto`, `studio` for an ' +
-          'operator queue, or a listener\'s name), `source`, `queuedAt`, `startedAt`, ' +
-          '`endedAt` and `sent` (true once the row has been handed to the mixer; most ' +
-          'rows are, since the drain sends every row that has a successor). `block` ' +
+          '`title`, `artist`, `album`, `requestedBy` (`studio` for an operator\'s ' +
+          'queue, a listener\'s name for a request, null for the AI\'s own picks), ' +
+          '`queuedAt` and `sent` (true once the row has been handed to the mixer; most ' +
+          'rows are, since the drain sends every row that has a successor). Rows that ' +
+          'have aired (`current`, `history`) add `startedAt`, `endedAt` once over, and ' +
+          '`source`: how it got on air, `ai`, `operator`, `request`, or `auto` for a ' +
+          'fallback play the queue did not send. `block` ' +
           '(`{ id, label, index, size }`) marks a row queued by /dj/queue-block, and ' +
           '`stemSeam: true` a row that arrives through a rendered stem blend; both are ' +
           'absent otherwise. `current` adds `heardAt` when a between-tracks jingle ' +
@@ -225,7 +228,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         responseExample: {
           current: {
             qid: '7f2c91a04be3', subsonic_id: 'a1b2c3', title: 'Midnight City', artist: 'M83',
-            album: 'Hurry Up, We\'re Dreaming', requestedBy: 'auto', source: 'auto',
+            album: 'Hurry Up, We\'re Dreaming', requestedBy: null, source: 'ai',
             queuedAt: '2026-10-30T14:24:10.000Z', startedAt: '2026-10-30T14:28:02.000Z',
             sent: true, duration: 243.1,
           },
@@ -244,7 +247,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           airsAtIs: 'fade-start',
           airsAtFrom: 'heard',
           queueRev: '3f9a1c0b7d2e',
-          history: [{ qid: '6e11d8f3a90c', subsonic_id: 'j1k2l3', title: 'Nightcall', artist: 'Kavinsky', requestedBy: 'auto' }],
+          history: [{
+            qid: '6e11d8f3a90c', subsonic_id: 'j1k2l3', title: 'Nightcall', artist: 'Kavinsky', requestedBy: null,
+            source: 'ai', startedAt: '2026-10-30T14:23:55.000Z', endedAt: '2026-10-30T14:28:02.000Z',
+          }],
           nextTransition: 'Normal',
           autoPick: true,
           autoLink: true,
