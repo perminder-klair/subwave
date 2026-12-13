@@ -67,7 +67,7 @@ import { showKeyAt } from './show-boundary.js';
 import { programmeShowKey } from './resume-show.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transitions.js';
-import { buildSeamRead, readSeamMarkers } from './seam-read.js';
+import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
@@ -3387,6 +3387,16 @@ class Queue {
       // but, like a manual or rotate jingle, no voice.* or dj.say webhook: a
       // relay posting DJ speech would otherwise post the ID every N songs.
       if (kind !== 'jingle') {
+        // The seam read's own list of what aired (seam-read.ts): the mixer's
+        // marker keeps only the latest clip.
+        noteSpokenClip({
+          voiceId: handoff.voiceId,
+          airedAt,
+          channel,
+          kind,
+          personaName: persona?.name ?? (meta.personaName as string | undefined) ?? null,
+          durationMs: handoff.clipMs,
+        });
         notifySpoken({
           voiceId: handoff.voiceId,
           kind,

@@ -199,10 +199,53 @@ const nonNegative = (v: unknown): number | undefined => {
   return n != null && n >= 0 ? n : undefined;
 };
 
+// The spoken clips that aired lately, oldest first. voice-playing.json names
+// only the mixer's latest clip, so each line of a multi-voice exchange replaces
+// the one before it there, and a console that reads every few seconds would
+// draw one speaker of three. The queue records each clip as its air time is
+// measured (onSpoken); a clip whose air time is unknown is not recorded, and
+// the list starts empty after a restart, when `voice` still names the latest.
+const SPOKEN_KEEP_MS = 120_000;
+const SPOKEN_MAX = 24;
+type SpokenClip = NonNullable<SeamMarkers['voices']>[number];
+const spokenClips: SpokenClip[] = [];
+
+export function noteSpokenClip(clip: {
+  voiceId: string;
+  airedAt: number | null;
+  channel: 'say' | 'intro';
+  kind: string;
+  personaName?: string | null;
+  durationMs: number;
+}): void {
+  if (clip.airedAt == null || spokenClips.some(c => c.voiceId === clip.voiceId)) return;
+  spokenClips.push({
+    startedAt: clip.airedAt,
+    voiceId: clip.voiceId,
+    channel: clip.channel,
+    kind: clip.kind,
+    ...(clip.personaName ? { personaName: clip.personaName } : {}),
+    ...(Number.isFinite(clip.durationMs) && clip.durationMs > 0 ? { durationSec: tenth(clip.durationMs / 1000) } : {}),
+  });
+  // Lines are recorded as they air, but two awaits can settle out of order.
+  spokenClips.sort((a, b) => a.startedAt - b.startedAt);
+  if (spokenClips.length > SPOKEN_MAX) spokenClips.splice(0, spokenClips.length - SPOKEN_MAX);
+}
+
+// Test seam: forget every recorded clip.
+export function resetSpokenClips(): void {
+  spokenClips.length = 0;
+}
+
 // The latest start of each marker the mixer writes. A file that is absent,
 // unreadable or carries no usable stamp leaves its kind absent.
-export function readSeamMarkers(): SeamMarkers {
+export function readSeamMarkers(nowMs: number = Date.now()): SeamMarkers {
   const out: SeamMarkers = {};
+
+  // By its end, not its start: a long line stays while it plays.
+  const fresh = spokenClips.filter(c => c.startedAt + (c.durationSec ?? 0) * 1000 > nowMs - SPOKEN_KEEP_MS);
+  if (fresh.length !== spokenClips.length) spokenClips.splice(0, spokenClips.length, ...fresh);
+  if (fresh.length) out.voices = fresh.map(c => ({ ...c }));
 
   const j = readJson(config.liquidsoap.jinglePlayingFile);
   const jAt = stampMs(j?.startedAt);
