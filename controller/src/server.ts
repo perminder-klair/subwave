@@ -384,6 +384,15 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.error('[tagger] restart recovery failed:', err.message);
   }
 
+  // The first analysis after setup, still owed when the controller stopped
+  // (setup/first-analysis.ts). After the orphan recovery above, so the slot it
+  // reads is this process's own; not awaited, since a try can probe the analyzer.
+  void import('./setup/first-analysis.js')
+    .then(({ resumeFirstAnalysisAtBoot }) => resumeFirstAnalysisAtBoot())
+    .catch((err: unknown) => {
+      console.error('[first-analysis] boot resume failed:', err instanceof Error ? err.message : err);
+    });
+
   // So a restart doesn't re-air the same "on this day" fact (#577).
   try {
     const n = loadCuriosityLedger();

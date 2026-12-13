@@ -46,6 +46,10 @@ export interface AnalyzeOptions {
   // Widen to tracks with vocal_ranges_json NULL. Demucs is expensive and opt-in;
   // defaults from ANALYZE_VOCAL_ACTIVITY / settings.audio.vocalActivity.
   vocalBackfill?: boolean;
+  // Widen with the whole-file facets (loudness v2 + edges) over every track
+  // that needs them; defaults from ANALYZE_WHOLE_FILE. The first analysis after
+  // setup turns it on for that run alone (setup/first-analysis.ts).
+  wholeFileBackfill?: boolean;
   // A facet plan (music/acoustics-plan.ts) REPLACES the scope: exactly its
   // tracks, each with its own worker flags. reAnalyze and the four widenings
   // are ignored. Absent = today's pass, unchanged.
@@ -237,13 +241,17 @@ function automaticPlan(input: Omit<PlanInput, 'where'>): AcousticsPlan {
   return planAcoustics({ ...input, ids: isServed ? input.ids.filter(isServed) : input.ids, where: { kind: 'needs' } });
 }
 
-// The opt-in whole-file backfill (ANALYZE_WHOLE_FILE): a facet plan for
-// loudness v2 + edges over every track that needs either (or over `ids`),
-// exactly what `--facets loudness,edges` would plan. null when the switch is
-// off; an analyzer known to lack the facets gets nothing planned (skipped,
-// counted).
-export async function wholeFileBackfillPlan(limit?: number, ids?: readonly string[]): Promise<AcousticsPlan | null> {
-  if (!config.analyzer.wholeFile) return null;
+// The opt-in whole-file backfill (ANALYZE_WHOLE_FILE, or `on` for one run): a
+// facet plan for loudness v2 + edges over every track that needs either (or
+// over `ids`), exactly what `--facets loudness,edges` would plan. null when the
+// switch is off; an analyzer known to lack the facets gets nothing planned
+// (skipped, counted).
+export async function wholeFileBackfillPlan(
+  limit?: number,
+  ids?: readonly string[],
+  on: boolean = config.analyzer.wholeFile,
+): Promise<AcousticsPlan | null> {
+  if (!on) return null;
   const facets = [...db.WHOLE_FILE_FACETS];
   const available = await analyzer.isAvailable().catch(() => false);
   // An unknown answer can be a probe that reached the sidecar while its pool
@@ -341,14 +349,15 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   // switched on, or after a loudness version bump) still runs after the
   // regular pass, so it never holds a new track's bpm/key back for hours. A failing slice costs its own figures,
   // never the regular pass.
+  const wholeFile = opts.wholeFileBackfill ?? config.analyzer.wholeFile;
   const lead = await runWholeFileBackfill({
-    limit: opts.limit, ids: servedScope(opts.limit, (n) => db.needsAnalysisIds(n)), label: 'for the tracks about to be analysed', noticeSkip: false,
+    on: wholeFile, limit: opts.limit, ids: servedScope(opts.limit, (n) => db.needsAnalysisIds(n)), label: 'for the tracks about to be analysed', noticeSkip: false,
   });
   const stats = await runAnalysisPassOnce(opts);
   // The rest of the library (ids: every track that needs the facets); the one
   // slice that says when the analyzer cannot measure them.
   const rest = stats.available
-    ? await runWholeFileBackfill({ limit: opts.limit, ids: undefined, label: '', noticeSkip: true })
+    ? await runWholeFileBackfill({ on: wholeFile, limit: opts.limit, ids: undefined, label: '', noticeSkip: true })
     : null;
   // Last, so it sees the edges both slices just measured. Not gated on the
   // whole-file switch: it reads only edges already stored, whichever run
@@ -370,17 +379,18 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
 // (undefined: every track that needs the facets); `label` names the slice in
 // the log line; `noticeSkip` says the analyzer-cannot-measure notice, once per
 // run.
-async function runWholeFileBackfill({ limit, ids, label: what, noticeSkip }: {
+async function runWholeFileBackfill({ on, limit, ids, label: what, noticeSkip }: {
+  on: boolean;
   limit: number | undefined;
   ids: readonly string[] | undefined;
   label: string;
   noticeSkip: boolean;
 }): Promise<AnalyzeStats['wholeFile'] | null> {
-  if (!config.analyzer.wholeFile) return null;
+  if (!on) return null;
   if (ids && ids.length === 0) return null;
   try {
     if (!(await analyzer.isAvailable().catch(() => false))) return null;
-    const plan = await wholeFileBackfillPlan(limit, ids);
+    const plan = await wholeFileBackfillPlan(limit, ids, on);
     if (!plan) return null;
     const skipped = plan.byFacet.reduce((n, c) => n + (c.skipped['no-whole-file'] ?? 0), 0);
     if (skipped > 0 && plan.items.length === 0) {

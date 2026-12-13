@@ -339,6 +339,9 @@ export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: b
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (audio) args.push('--audio');
   if (vocal) args.push('--vocal');
+  // The opt-in whole-file backfill (ANALYZE_WHOLE_FILE, off by default) for
+  // this run alone: the first analysis after setup (setup/first-analysis.ts).
+  if (wholeFile) args.push('--whole-file');
   const detail = [
     Number.isFinite(limit) && (limit as number) > 0 ? `limit=${limit}` : null,
     audio ? 'audio' : null,
@@ -347,10 +350,7 @@ export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: b
   ]
     .filter(Boolean)
     .join(', ');
-  // `wholeFile` turns the opt-in whole-file backfill (ANALYZE_WHOLE_FILE, off
-  // by default) on for this run alone: the first analysis after setup, so a
-  // new station's tracks get the loudness curve their waveforms are drawn from.
-  spawnChild('analyze', args, detail, wholeFile ? { env: { ANALYZE_WHOLE_FILE: '1' } } : {});
+  spawnChild('analyze', args, detail);
 }
 
 // Walk Navidrome and prune library rows it no longer contains. No embeddings, no
@@ -395,7 +395,7 @@ function spawnChild(
   mode: TaggerMode,
   args: string[],
   detail: string,
-  opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit; env?: Record<string, string> } = {},
+  opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } = {},
 ) {
   const label = mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
   // detached:true makes the child a process-GROUP leader so stopTagger can signal the
@@ -405,7 +405,7 @@ function spawnChild(
   const child = spawn('npx', ['tsx', ...args], {
     cwd: '/app',
     detached: true,
-    env: { ...process.env, ...opts.env, [MANAGED_ENV]: '1' },
+    env: { ...process.env, [MANAGED_ENV]: '1' },
   });
   activeChild = child;
   const startedAt = new Date().toISOString();

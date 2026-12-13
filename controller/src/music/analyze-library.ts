@@ -13,12 +13,13 @@
 //                  music/prune-policy.ts lets it remove on its own
 //   --audio        backfill CLAP vectors on analysed tracks (implied by ANALYZE_AUDIO_EMBEDDING)
 //   --vocal        backfill Demucs vocal ranges (implied by ANALYZE_VOCAL_ACTIVITY)
+//   --whole-file   backfill whole-file loudness + edges (implied by ANALYZE_WHOLE_FILE)
 //
 // The walk otherwise runs only on an empty catalogue (first-run bootstrap).
 //
 // Facet mode — scope read from track_facet_status instead of the legacy
-// queries (music/acoustics-plan.ts). Never walks; --re-analyze/--audio/--vocal
-// are ignored.
+// queries (music/acoustics-plan.ts). Never walks; --re-analyze/--audio/--vocal/
+// --whole-file are ignored.
 //   --facets F[,F]       head, loudness, tail, clap, vocal, stems, edges, year
 //                        (year = the MusicBrainz original-year lookup for
 //                        era-suspect tracks; it never calls the analyzer)
@@ -171,6 +172,8 @@ async function main() {
   const audioBackfill = args.includes('--audio') ? true : undefined;
   // undefined → falls back to ANALYZE_VOCAL_ACTIVITY / settings.audio.vocalActivity.
   const vocalBackfill = args.includes('--vocal') ? true : undefined;
+  // undefined → falls back to ANALYZE_WHOLE_FILE.
+  const wholeFileBackfill = args.includes('--whole-file') ? true : undefined;
 
   await applyWizardOverlay();
   await settings.load();
@@ -299,7 +302,7 @@ async function main() {
   }
 
   const dirtyBefore = new Set(db.textVectorDirtyIds());
-  const stats = await runAnalysisPass({ limit, reAnalyze, audioBackfill, vocalBackfill });
+  const stats = await runAnalysisPass({ limit, reAnalyze, audioBackfill, vocalBackfill, wholeFileBackfill });
   analyzer.shutdown();
   console.log('[analyze] stats:', JSON.stringify(stats));
   // The vectors this pass's measurements marked (#2236) get their Sound: line now,

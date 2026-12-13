@@ -30,8 +30,7 @@ import { currentSelection, readSelection } from '../setup/music-source.js';
 import { applySelection, prepareSelection } from '../setup/music-source-save.js';
 import { saveSecrets, SECRET_ENV_KEYS, secretValueIssue } from '../setup/secrets.js';
 import { getSetupStatus } from '../setup/firstRun.js';
-import { startsFirstAnalysis } from '../setup/first-analysis-policy.js';
-import { startAnalyzer, tagger } from '../broadcast/tagger.js';
+import { armAfterSetup } from '../setup/first-analysis.js';
 import { stripManagedSecrets, stripManagedSettings } from '../setup/hosted.js';
 import { pingWith } from '../music/subsonic.js';
 
@@ -226,16 +225,12 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
     );
 
     const status = await getSetupStatus();
-    // The first finished setup starts the library's first analysis, whole-file
-    // loudness included (setup/first-analysis-policy.ts).
-    if (startsFirstAnalysis({ completedBefore: before.setupCompletedAt, needsSetup: status.needsSetup, running: tagger.running, hosted: status.hosted })) {
-      try {
-        startAnalyzer({ wholeFile: true });
-        queue.log('scheduler', 'Setup finished: analysing the library (bpm, key, intros and the loudness the waveforms are drawn from)');
-      } catch (err: any) {
-        queue.log('error', `The first library analysis did not start: ${err.message}`);
-      }
-    }
+    // The first finished setup of a new station arms the library's first
+    // analysis, whole-file loudness included, and tries it now
+    // (setup/first-analysis.ts). Setup is saved by now, so a failure here only
+    // logs.
+    await armAfterSetup({ completedBefore: before.setupCompletedAt, needsSetup: status.needsSetup, hosted: status.hosted })
+      .catch((err: any) => queue.log('error', `The first library analysis could not be armed: ${err.message}`));
 
     res.json({ ok: true, status, ...(managed.length ? { managed } : {}) });
   } catch (err: any) {
