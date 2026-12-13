@@ -1614,10 +1614,6 @@ def audit_rejects_direct_cacheable_reads(_page):
   // admin-query-imperative: operator-api-command
   return adminResponse(adminFetch, relPath, { method: endpoint.method });
 }\n""",
-        "personas/helpers.ts": """export async function run(style, seed, size) {
-  // admin-query-imperative: random-avatar-download
-  return fetch(`https://api.dicebear.com/9.x/${style}/png?seed=${seed}&size=${size}`);
-}\n""",
         "playlist-builder/generate.ts": """export async function run(fetcher, id) {
   const init = { method: 'POST' };
   // admin-query-imperative: generation-job-start

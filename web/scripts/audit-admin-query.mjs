@@ -222,13 +222,6 @@ const allowed = new Map([
       path: /^\/library\/tagger\/logs\/\$\{\}$/,
     }],
   ])],
-  ['personas/helpers.ts', new Map([
-    ['random-avatar-download', {
-      callee: 'nativeFetch',
-      method: 'GET',
-      path: /^https:\/\/api\.dicebear\.com\/9\.x\/\$\{\}\/png\?seed=\$\{\}&size=\$\{\}$/,
-    }],
-  ])],
   ['playlist-builder/generate.ts', new Map([
     ['generation-job-start', { callee: 'rawFetcher', method: 'POST', path: /^\/playlists\/generate\/jobs$/ }],
     ['generation-sync-fallback', { callee: 'rawFetcher', method: 'POST', path: /^\/playlists\/generate$/ }],

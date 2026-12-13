@@ -4,7 +4,7 @@ import type { Control } from 'react-hook-form';
 import { useController } from 'react-hook-form';
 import type { Persona, PersonasFormValues } from './types';
 import type { AdminAuth } from '../../../lib/adminAuth';
-import { NAME_MAX, TAGLINE_MAX, SOUL_MAX, MUSIC_LEAN_MAX, LANGUAGE_MAX, TAGS_MAX, TAG_MAX, TAG_RE } from './constants';
+import { NAME_MAX, TAGLINE_MAX, SOUL_MAX, MUSIC_LEAN_MAX, LANGUAGE_MAX, TAGS_MAX, TAG_MAX, TAG_RE, type WinkfoldPack } from './constants';
 import { Card } from '../ui';
 import { cn } from '../../../lib/cn';
 import { TagField } from '../TagField';
@@ -29,7 +29,7 @@ interface PersonaIdentityCardProps {
   tagSuggestions: string[];
   onTagDraftBlockedChange: (blocked: boolean) => void;
   onPickAvatar: (file: File) => void;
-  onGenerateAvatar: () => void;
+  onGenerateAvatar: (pack: WinkfoldPack, seed: string) => void;
   onClearAvatar: () => void;
 }
 
