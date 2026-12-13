@@ -25,12 +25,18 @@ import { checkDjBrain } from '../../llm/dj-brain.js';
 import { elevenLabsTtsModelIds, probeFishKey } from '../../llm/speech.js';
 import { elevenLabsKey } from '../../audio/elevenlabs.js';
 import { lastfmKeyRefusal, lastfmKeyTestMessage } from '../../music/lastfm-tag-policy.js';
+import { unreachableLlmHint } from '../../setup/llm-reach-policy.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
 
-// Distill a raw provider/SDK error into a one-line actionable message.
-function briefLlmError(err: unknown): string {
+// Distill a raw provider/SDK error into a one-line actionable message. With a
+// `target` (a self-hosted server: Ollama, locca, openai-compatible), a
+// connection that never opened is explained by its cause
+// (setup/llm-reach-policy.ts) rather than as undici's bare "fetch failed".
+function briefLlmError(err: unknown, target?: { url: string; name: string }): string {
+  const hint = target ? unreachableLlmHint(err, target.url, target.name) : null;
+  if (hint) return hint;
   const e = err as { message?: string; toString(): string } | null | undefined;
   const msg: string = (e?.message || e?.toString() || '').toLowerCase();
   if (msg.includes('401') || msg.includes('unauthorized') || msg.includes('invalid') && msg.includes('key') || msg.includes('incorrect api key')) {
@@ -416,7 +422,7 @@ function resolveProbeHeaders(raw: unknown, stored: unknown): Record<string, stri
 // question the live path does: a gateway routing on a header rejects a call
 // without it.
 router.post('/settings/llm/probe-compat', requireAdmin, async (req, res) => {
-  const { apiKey, baseUrl, model, headers } = req.body || {};
+  const { apiKey, baseUrl, model, headers, provider } = req.body || {};
   if (!baseUrl || typeof baseUrl !== 'string' || !baseUrl.trim()) {
     return res.status(400).json({ ok: false, message: 'baseUrl is required', latencyMs: 0 });
   }
@@ -461,7 +467,9 @@ router.post('/settings/llm/probe-compat', requireAdmin, async (req, res) => {
     });
     res.json({ ok: true, message: '✓ Model responded', latencyMs: Date.now() - t0 });
   } catch (err: unknown) {
-    res.json({ ok: false, message: briefLlmError(err), latencyMs: Date.now() - t0 });
+    // `provider` is optional: only a locca leg names itself.
+    const name = provider === 'locca' ? 'locca' : 'the server';
+    res.json({ ok: false, message: briefLlmError(err, { url: baseUrl.trim(), name }), latencyMs: Date.now() - t0 });
   }
 });
 
@@ -510,6 +518,10 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
   const timer = setTimeout(() => ctrl.abort(), 10_000);
 
   const resolveKey = (envName: string) => (process.env[envName] || '').trim() || '';
+  // The self-hosted server asked, to explain a connection that fails
+  // (setup/llm-reach-policy.ts); empty for a cloud API.
+  let target = '';
+  let targetName = 'the server';
 
   try {
     let models: string[] = [];
@@ -517,6 +529,8 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
     switch (provider) {
       case 'ollama': {
         const url = ollamaUrl || config.ollama.url || 'http://localhost:11434';
+        target = url;
+        targetName = 'Ollama';
         const r = await fetch(`${url}/api/tags`, { signal: ctrl.signal });
         if (!r.ok) throw new Error(`Ollama HTTP ${r.status}`);
         const data = (await r.json()) as { models?: unknown };
@@ -531,6 +545,8 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
         const url = baseUrl
           || (provider === 'locca' ? llmProvider.DEFAULT_LOCCA_BASE_URL : '');
         if (!url) throw new Error('baseUrl is required for openai-compatible');
+        target = url;
+        if (provider === 'locca') targetName = 'locca';
         await settings.load();
         // Inline key from the per-provider map (#657): both legs of a provider
         // share one entry, so it resolves by provider id, not by baseUrl.
@@ -706,7 +722,8 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
 
     res.json({ ok: true, models, provider });
   } catch (err: unknown) {
-    res.json({ ok: false, models: [], provider, error: (err as { message?: string })?.message || 'discovery failed' });
+    const hint = target ? unreachableLlmHint(err, target, targetName) : null;
+    res.json({ ok: false, models: [], provider, error: hint || (err as { message?: string })?.message || 'discovery failed' });
   } finally {
     clearTimeout(timer);
   }

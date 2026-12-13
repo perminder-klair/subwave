@@ -13,6 +13,7 @@ import { cleanSnippet, type SearchResponse, type SearchResult } from './search-s
 import {
   searchKeyFits, searchKeyMismatch, searchKeyRequired, searchProvidersRefusing,
 } from './search-key-policy.js';
+import { searchObjective } from './search-objective.js';
 
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search';
 const DDG_ENDPOINT = 'https://api.duckduckgo.com/';
@@ -59,9 +60,9 @@ function typedProviderError(provider: string, error: unknown): WebSearchProvider
   return new WebSearchProviderError(provider, reason, message, { cause: error });
 }
 
-// 30-min TTL cache keyed by `${provider}:${query}`. BOUNDED: the request path's
-// identifyRequestedTrack searches on a listener's free-text description, so the
-// key space is open-ended. Expired entries go first when the cap is reached, then
+// 30-min TTL cache keyed by provider, recency, objective and query. BOUNDED:
+// the request path's identifyRequestedTrack searches on a listener's free-text
+// description, so the key space is open-ended. Expired entries go first when the cap is reached, then
 // the least recently written.
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const CACHE_MAX_KEYS = 256;
@@ -407,9 +408,10 @@ export async function keenableSearch(
   query: string,
   recency?: 'day' | 'week' | 'month',
   signal?: AbortSignal,
+  objective?: string,
 ): Promise<SearchResponse> {
   const apiKey = searchKeySlot().key;
-  const { url, init } = buildKeenableRequest({ query, apiKey, recency });
+  const { url, init } = buildKeenableRequest({ query, apiKey, recency, objective });
   const res = await fetchWithTimeout(url, { ...init, signal, timeoutMs: 30_000, bodyDeadline: true });
   if (!res.ok) throw new Error(`Keenable HTTP ${res.status}`);
   const data = await res.json();
@@ -435,10 +437,13 @@ export function keenableKeySource(): 'settings' | 'env' | null {
 // mocking fetch. `X-Keenable-Title` is required on the keyless endpoint (it
 // answers 400 without it) and names the app on both. Recency becomes a
 // `published_after` date; pages with no known publish date can still come back.
+// An objective (search-objective.ts) rides beside the query once normalised,
+// and is left out entirely when empty, so the body is then exactly as before.
 export function buildKeenableRequest(opts: {
   query: string;
   apiKey?: string;
   recency?: 'day' | 'week' | 'month';
+  objective?: string;
   now?: Date;
 }): { url: string; init: RequestInit } {
   const apiKey = (opts.apiKey || '').trim();
@@ -459,6 +464,8 @@ export function buildKeenableRequest(opts: {
     const since = new Date((opts.now ?? new Date()).getTime() - days * 86_400_000);
     body.published_after = since.toISOString().slice(0, 10);
   }
+  const objective = searchObjective(opts.objective);
+  if (objective) body.objective = objective;
 
   return {
     url: keyed ? KEENABLE_ENDPOINT : `${KEENABLE_ENDPOINT}/public`,
@@ -718,21 +725,25 @@ export function parseSpecStreamResponse(data: unknown): SearchResponse {
 
 // Provider dispatcher — reads the active provider from live settings on every
 // call so admin-UI changes take effect immediately. Wraps the backend in a
-// 30-min memo. Cache key includes the provider and recency so two callsites
-// with different backends or hints don't share results.
+// 30-min memo. Cache key includes the provider, recency and objective so two
+// callsites with different backends or hints don't share results. The
+// objective (search-objective.ts) reaches Keenable only; every other backend
+// is called exactly as without one.
 export async function searchWeb(
   query: string,
-  opts?: { recency?: 'day' | 'week' | 'month'; signal?: AbortSignal },
+  opts?: { recency?: 'day' | 'week' | 'month'; signal?: AbortSignal; objective?: string },
 ): Promise<SearchResponse> {
   const provider = settings.get().search?.provider || 'duckduckgo';
   const recency = opts?.recency;
-  const key = `${provider}:${recency || ''}:${query.toLowerCase()}`;
+  const objective = searchObjective(opts?.objective);
+  // JSON, not a ':' join: an objective is free text and may hold the separator.
+  const key = JSON.stringify([provider, recency || '', objective || '', query.toLowerCase()]);
   try {
     return await memo(key, CACHE_TTL_MS, () => {
       if (provider === 'searxng') return searxngSearch(query, recency, opts?.signal);
       if (provider === 'tavily') return tavilySearch(query, opts?.signal);
       if (provider === 'brave') return braveSearch(query, recency, opts?.signal);
-      if (provider === 'keenable') return keenableSearch(query, recency, opts?.signal);
+      if (provider === 'keenable') return keenableSearch(query, recency, opts?.signal, objective);
       if (provider === 'parallel') return parallelSearch(query, recency);
       if (provider === 'firecrawl') return firecrawlSearch(query, recency, opts?.signal);
       if (provider === 'outcrawl') return outcrawlSearch(query, opts?.signal);

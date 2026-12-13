@@ -90,9 +90,11 @@ test('a fixed-endpoint gateway pins its key, shares it with embeddings, and has 
 // Each gateway's rule, pinned on the wire values it sends. A new gateway adds
 // its row here, which is where a copied lambda would have been caught (#2097).
 const GATEWAY_REASONING: Record<string, Record<string, string | undefined>> = {
+  // Requesty's router validates the field before it routes and refuses
+  // OpenAI's 'minimal' for every id, so off and forced send its 'none'.
   requesty: {
-    'openai/gpt-5.4-mini|off': 'minimal', 'openai/gpt-5.4-mini|on': undefined, 'openai/gpt-5.4-mini|forced': 'minimal',
-    'anthropic/claude-sonnet-5.5|off': 'minimal', 'gpt-4o-mini|off': 'minimal',
+    'openai/gpt-5.4-mini|off': 'none', 'openai/gpt-5.4-mini|on': undefined, 'openai/gpt-5.4-mini|forced': 'none',
+    'anthropic/claude-sonnet-5.5|off': 'none', 'anthropic/claude-haiku-5-5|forced': 'none', 'gpt-4o-mini|off': 'none',
   },
   // Bare OpenAI ids, so OpenAI's own rule: a dotted GPT-5 turns thinking off
   // with 'none' (it rejects 'minimal'), an undotted one with 'minimal', and a

@@ -137,10 +137,14 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
     openaiReasoningModelId(modelId)
       ? (reasoning ? onLevel(effort, 'medium') : /^gpt-5\.\d/i.test(modelId) ? 'none' : 'minimal')
       : undefined,
-  // 'minimal' when reasoning is off or a tool is forced, for every model id;
-  // the gateway tolerates the field on all of its `vendor/model` ids. Requesty's.
-  minimalWhenOff: ({ reasoning, forceNoThink, effort }) =>
-    (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'minimal'),
+  // 'none' when reasoning is off or a tool is forced, for every model id.
+  // Requesty's. Its router validates the field before it routes: it takes
+  // none/min/low/medium/high/xhigh/max for every `vendor/model` id and maps
+  // 'none' to each vendor's off (or its floor on a model that must think,
+  // a 1,024-token budget on Claude), but answers 400 "Invalid request" to
+  // OpenAI's 'minimal', whatever the model.
+  noneWhenOff: ({ reasoning, forceNoThink, effort }) =>
+    (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'none'),
   // A gateway that serializes the level to whatever vendor the `provider/model`
   // id resolves to. Gemma downstreams are the exception, same 400 as the google
   // entry (#1044), so omit the param for them. A thinking-mandatory Claude

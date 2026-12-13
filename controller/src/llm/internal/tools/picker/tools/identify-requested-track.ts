@@ -196,6 +196,12 @@ function shortLyricSearchQuery(reference: string): string {
 
 type WebSearchResponse = { answer?: string; results?: WebTrackResult[] };
 
+// Every search this tool makes states the same fixed purpose to providers
+// that rank by one (Keenable, #2553). Fixed on purpose: each query here is
+// built from the listener's own words (or a guess read from web text), and
+// Keenable logs objectives, so nothing a listener wrote may reach one.
+export const REQUEST_SEARCH_OBJECTIVE = 'Identify the exact song a radio listener is asking for, by its title and performing artist. Prefer lyric pages, official releases and music catalogues that credit the song.';
+
 type EvidenceSearchBudget = {
   readonly used: number;
   search(query: string): Promise<WebSearchResponse>;
@@ -210,7 +216,7 @@ function evidenceSearchBudget(state: { limit: number; used: number; seen: Set<st
       if (!key || seen.has(key) || state.used >= state.limit) return { answer: '', results: [] };
       seen.add(key);
       state.used++;
-      return searchWeb(query, { signal });
+      return searchWeb(query, { signal, objective: REQUEST_SEARCH_OBJECTIVE });
     },
   };
 }

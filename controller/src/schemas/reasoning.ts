@@ -13,10 +13,13 @@
 // the SDK's medium. A second announced upgrade change (#2450) is to reasoning
 // off, not Default: a Gemini id behind a hosted OpenAI-compatible proxy now
 // sends 'none' ('low' on the generations that cannot stop thinking) where it
-// sent nothing, unless the leg's Request parameters set the thinking. A level is only ever read while reasoning is on, and only
-// on a leg reasoningEffortOffered() accepts; anywhere else it is kept in
-// settings but sends nothing, so a saved level survives a provider switch and
-// back.
+// sent nothing, unless the leg's Request parameters set the thinking.
+// Another announced change (#2555) is to reasoning off and forced calls on
+// Requesty: they send 'none' where they sent 'minimal', which Requesty's
+// router refused with a 400 for every model id. A level is only ever read
+// while reasoning is on, and only on a leg reasoningEffortOffered() accepts;
+// anywhere else it is kept in settings but sends nothing, so a saved level
+// survives a provider switch and back.
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
@@ -139,7 +142,7 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
       return false;
     default:
       if (gatewayRule === 'openaiModels') return openaiReasoningModelId(model);
-      if (gatewayRule === 'minimalWhenOff') return true;
+      if (gatewayRule === 'noneWhenOff') return true;
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }

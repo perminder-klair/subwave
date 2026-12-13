@@ -120,3 +120,26 @@ test('a key with a control character is refused before any call, without echoing
   }
   assert.equal(outbound, 0, 'a malformed key reached a provider');
 });
+
+// Ollama on the host behind a firewall that drops Docker's connections: the
+// test says so, with the rule, instead of "fetch failed".
+test('an Ollama the station cannot reach is explained, not reported as fetch failed', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+    if (target.startsWith(base)) return realFetch(url, init);
+    throw new TypeError('fetch failed', {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    });
+  }) as typeof fetch);
+
+  const res = await fetch(`${base}/onboarding/test-llm`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'ollama', model: 'llama3.2', ollamaUrl: 'http://host.docker.internal:11434' }),
+  });
+  const body = await res.json() as { ok: boolean; error: string };
+  assert.equal(body.ok, false);
+  assert.match(body.error, /Can't reach Ollama at http:\/\/host\.docker\.internal:11434/);
+  assert.match(body.error, /sudo ufw allow proto tcp from 172\.16\.0\.0\/12 to any port 11434/);
+});
