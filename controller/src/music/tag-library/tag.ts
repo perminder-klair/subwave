@@ -2,6 +2,7 @@
 
 import * as db from '../library-db.js';
 import { primaryLeg, fallbackLeg, probeLegReachable } from '../../llm/provider.js';
+import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
 import { isUnreachable, isQuotaOrAuthError, isHoldError, errReason } from '../../llm/sdk.js';
 import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
@@ -271,8 +272,8 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
 // Dual-LLM mode activates when a fallback is configured, distinct from the
 // primary, and answers a cheap probe; otherwise one failover-capable consumer.
 export async function resolveTagConsumers(): Promise<TagConsumer[]> {
-  const primary = primaryLeg();
-  const fb = fallbackLeg();
+  const primary = primaryLeg(TAG_CALL_KIND);
+  const fb = fallbackLeg(TAG_CALL_KIND);
   if (!fb) return [{ label: primary.label }];
 
   const sameHost =

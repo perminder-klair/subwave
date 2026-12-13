@@ -64,6 +64,7 @@ import {
 } from '../schemas/settings.js';
 import { EMBEDDING_PROVIDER_IDS, LLM_PROVIDER_IDS } from '../schemas/providers.js';
 import { REASONING_EFFORTS, isReasoningEffort } from '../schemas/reasoning.js';
+import { validateCallModels } from '../schemas/llm-call-models.js';
 import { validateLlmBodyParams } from './compat-params.js';
 
 export { normalizeGeminiSafety } from '../schemas/settings.js';
@@ -425,6 +426,14 @@ export function applyLlmLegPatch(target: Record<string, unknown>, patch: unknown
       throw new Error(`${label}.reasoningEffort must be one of ${REASONING_EFFORTS.map((e) => `"${e}"`).join(', ')}`);
     }
     target.reasoningEffort = l.reasoningEffort;
+  }
+  // Per-call models. Whole-map REPLACE: the editor sends the full set.
+  if (l.callRouting !== undefined) {
+    if (typeof l.callRouting !== 'boolean') throw new Error(`${label}.callRouting must be a boolean`);
+    target.callRouting = l.callRouting;
+  }
+  if (l.callModels !== undefined) {
+    target.callModels = validateCallModels(l.callModels, `${label}.callModels`);
   }
   if (l.numCtx !== undefined) {
     target.numCtx = clampNumCtx(Number(l.numCtx), target.numCtx as number);

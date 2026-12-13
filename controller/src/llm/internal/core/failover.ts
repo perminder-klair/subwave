@@ -12,7 +12,7 @@ import * as settings from '../../../settings.js';
 import { ollamaBaseUrl, loccaBaseUrl } from '../provider/registry.js';
 import { guardGenerationModel, throwIfCancelled } from './generation.js';
 import type { Leg } from '../provider/legs.js';
-import { primaryLeg, fallbackLeg, probeLegReachable } from '../provider/legs.js';
+import { primaryLeg, fallbackLeg, probeLegReachable, currentPrimaryLegs } from '../provider/legs.js';
 import { capabilitiesFor } from '../provider/capabilities.js';
 import { withRefusalFailover } from './retry-policy.js';
 import { checkHold, holdKey, isHeld, noteFailure, noteSuccess, resetHoldsForTest } from './hold.js';
@@ -176,8 +176,14 @@ function legHoldKey(leg: Leg): string {
   return holdKey(leg.label, legEndpoint(leg), leg.cfg?.apiKey);
 }
 
+// A leg is current when it is the primary's own model or one of its
+// per-call models (schemas/llm-call-models.ts).
+function isCurrentPrimaryKey(key: string): boolean {
+  return currentPrimaryLegs().some((l) => stickyKey(l) === key);
+}
+
 function isCurrentPrimary(leg: Leg): boolean {
-  try { return stickyKey(primaryLeg()) === stickyKey(leg); } catch { return false; }
+  try { return isCurrentPrimaryKey(stickyKey(leg)); } catch { return false; }
 }
 
 const STICKY_VERDICT: Record<StickyState['kind'], string> = {
@@ -214,8 +220,14 @@ function startSticky(kind: StickyState['kind'], leg: Leg): StickyState | null {
 // operator switched model or server) clears it rather than inheriting it.
 function stickyHolds(primary: Leg): boolean {
   if (!sticky) return false;
-  if (sticky.key !== stickyKey(primary) || Date.now() >= sticky.until) {
+  if (Date.now() >= sticky.until) {
     clearSticky();
+    return false;
+  }
+  if (sticky.key !== stickyKey(primary)) {
+    // Another call kind's model (a per-call model) holds the window;
+    // it stays while that model is still current, and this call is not held.
+    if (!isCurrentPrimaryKey(sticky.key)) clearSticky();
     return false;
   }
   return true;
@@ -231,9 +243,8 @@ function scheduleStickyProbe(): void {
   probeTimer = setTimeout(async () => {
     probeTimer = null;
     if (!sticky || sticky.kind !== 'unreachable' || Date.now() >= sticky.until) return;
-    let leg: Leg;
-    try { leg = primaryLeg(); } catch { return; }
-    if (stickyKey(leg) !== sticky.key) { clearSticky(); return; }
+    const leg = currentPrimaryLegs().find((l) => stickyKey(l) === sticky!.key);
+    if (!leg) { clearSticky(); return; }
     if (!capabilitiesFor(leg.cfg.provider).reachabilityProbe) return;
     const down = sticky;
     let up = false;
@@ -314,9 +325,7 @@ function isBackupFailure(err: Parameters<typeof isGenerationControlError>[0], si
 
 export function failoverRoutingSnapshot(now: number = Date.now()): FailoverRouting | null {
   if (!backupRouting) return null;
-  let primary: Leg;
-  try { primary = primaryLeg(); } catch { return null; }
-  if (stickyKey(primary) !== backupRouting.primaryKey) return null;
+  if (!isCurrentPrimaryKey(backupRouting.primaryKey)) return null;
   if (!fallbackLeg()) return null;
   const { primaryKey: _key, ...shown } = backupRouting;
   const holding = sticky && sticky.key === backupRouting.primaryKey && now < sticky.until;
@@ -384,7 +393,7 @@ export async function withFailover<T>(
     const key = legHoldKey(leg);
     try {
       const r = await withRefusalFailover(
-        () => !pin && role === 'primary' && fallbackLeg() != null,
+        () => !pin && role === 'primary' && fallbackLeg(kind) != null,
         () => attempt(guardedLeg(leg, kind, role, onAnswer)),
       );
       noteSuccess(key);
@@ -396,7 +405,7 @@ export async function withFailover<T>(
   };
   throwIfCancelled(signal);
   if (pin) {
-    const leg = pin === 'fallback' ? fallbackLeg() : primaryLeg();
+    const leg = pin === 'fallback' ? fallbackLeg(kind) : primaryLeg(kind);
     if (!leg) throw new Error(`withFailover: pinned leg "${pin}" is not configured`);
     checkHold(legHoldKey(leg));
     const started = Date.now();
@@ -410,7 +419,7 @@ export async function withFailover<T>(
       throw err;
     }
   }
-  const primary = primaryLeg();
+  const primary = primaryLeg(kind);
   // A held primary (hold.ts) is not called: the backup takes the call if it
   // is not held itself, otherwise the call fails at once with HoldError.
   const primaryHeld = isHeld(legHoldKey(primary));
@@ -420,7 +429,7 @@ export async function withFailover<T>(
   // the primary still gets its normal try.
   const sticking = stickyHolds(primary);
   if (sticking || primaryHeld) {
-    const candidate = fallbackLeg();
+    const candidate = fallbackLeg(kind);
     const backup = candidate && !isHeld(legHoldKey(candidate)) ? candidate : null;
     if (!backup && primaryHeld) checkHold(legHoldKey(primary)); // throws, or claims the probe
     if (backup) {
@@ -470,7 +479,7 @@ export async function withFailover<T>(
     const backup = ((!isGenerationControlError(err) || isProviderRequestTimeout(err))
       && !signal?.aborted
       && (isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
-      ? fallbackLeg()
+      ? fallbackLeg(kind)
       : null;
     if (!backup || isHeld(legHoldKey(backup))) {
       logFailurePreview(kind, err);

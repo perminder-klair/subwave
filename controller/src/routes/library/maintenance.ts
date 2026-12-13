@@ -19,7 +19,7 @@ import * as embeddings from '../../music/embeddings.js';
 import { resolveEraYear } from '../../music/show-filter.js';
 import { tagBatch } from '../../music/tagger-core.js';
 import { tagInputFor, recordTagAnswer, tagPromptStamp } from '../../music/tag-library/tag-input.js';
-import { activeModelLabel } from '../../llm/provider.js';
+import { tagModelLabel } from '../../music/tag-library/tag-model-label.js';
 import { queue } from '../../broadcast/queue.js';
 import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
@@ -499,7 +499,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
     const outcome = recordTagAnswer(id, input, result, {
       source: 'llm',
       promptHash: tagPromptStamp(),
-      model: activeModelLabel(),
+      model: tagModelLabel(),
     });
     if (outcome === 'untaggable') {
       queue.log(

@@ -5,6 +5,7 @@ import * as settings from '../../../settings.js';
 import { languageModel, resolveModelId, ollamaBaseUrl, chatBaseUrl, llmCfg } from './registry.js';
 import { capabilitiesFor, discoveryStepsFor, DISCOVERY_STEPS_MIN } from './capabilities.js';
 import { resolveCompatibleMode, detectCompatibleMode, type CompatDetection } from './compat-detect.js';
+import { callModelFor } from '../../../schemas/llm-call-models.js';
 
 export interface Leg {
   cfg: any;       // the resolved llm config for this leg
@@ -34,8 +35,33 @@ export function legLabel(cfg: any): string {
 // The active primary leg. Throws on a misconfigured primary (empty model on a
 // cloud provider) exactly as languageModel() does today — that's a hard error
 // the caller surfaces, not something to silently route around.
-export function primaryLeg(): Leg {
-  const cfg = llmCfg();
+// `kind` (the call's telemetry kind) picks the leg's per-call model when
+// its `callModels` names one (schemas/llm-call-models.ts); everything else
+// about the leg, provider and credentials included, stays the leg's.
+// Each leg's `callRouting` switch: off, every call runs on the leg's own
+// model and its map is kept for later.
+function withCallModel(cfg: any, kind?: string): any {
+  if (!kind || cfg?.callRouting !== true || !cfg?.callModels) return cfg;
+  const model = callModelFor('', cfg.callModels, kind);
+  return model ? { ...cfg, model } : cfg;
+}
+
+// Every primary leg a call can run on now, the leg's own model and each
+// per-call model, for the failover's sticky window (a window judged on one of
+// them stays while any of them is current).
+export function currentPrimaryLegs(): Leg[] {
+  const legs: Leg[] = [];
+  try { legs.push(primaryLeg()); } catch { /* misconfigured: none */ }
+  const llm = settings.get().llm;
+  const callModels = llm?.callRouting === true ? llm?.callModels as Record<string, string> | undefined : undefined;
+  for (const kind of Object.keys(callModels ?? {})) {
+    try { legs.push(primaryLeg(kind)); } catch { /* skip */ }
+  }
+  return legs;
+}
+
+export function primaryLeg(kind?: string): Leg {
+  const cfg = withCallModel(llmCfg(), kind);
   return { cfg, model: languageModel(cfg), noThinkModel: languageModel(cfg, { forceNoThink: true }), label: legLabel(cfg) };
 }
 
@@ -44,14 +70,15 @@ export function primaryLeg(): Leg {
 // fallback never affects healthy calls. A bad config (e.g. cloud provider with
 // no model) degrades to "no fallback" rather than throwing over the primary's
 // own error.
-export function fallbackLeg(): Leg | null {
+export function fallbackLeg(kind?: string): Leg | null {
   const stored = settings.get().llm?.fallback;
   if (!stored || !stored.enabled) return null;
   // Resolve the fallback's inline key per-provider (issue #657) — the stored
   // fallback.apiKey slot is legacy/empty now. Empty → its env var, as before.
   const fb = resolveCompatibleMode({ ...stored, apiKey: settings.llmKeyFor(stored.provider) });
+  const cfg = withCallModel(fb, kind);
   try {
-    return { cfg: fb, model: languageModel(fb), noThinkModel: languageModel(fb, { forceNoThink: true }), label: legLabel(fb) };
+    return { cfg, model: languageModel(cfg), noThinkModel: languageModel(cfg, { forceNoThink: true }), label: legLabel(cfg) };
   } catch {
     return null;
   }

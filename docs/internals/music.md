@@ -251,6 +251,15 @@ An `openai-compatible` (local or hosted) or `locca` leg can carry two lists of `
 - Both lists are captured at construction, so both key the client cache. On hosted the no-think client is the same instance as the normal one unless `toolCallBodyParams` is non-empty, so a station with neither list sends exactly what it did before (`scripts/llm-body-params.test.ts`, and the #1693 tests unchanged). Both lists are in `LLM_LEG_FIELDS`, so a swap moves them with the leg.
 - A server may accept a budget field and ignore it (Hetzner took `chat_template_kwargs.thinking_budget` and thought until `length`), and may return an empty `reasoning_content` while thinking. Check `usage.completion_tokens_details.reasoning_tokens`, not `reasoning_content`.
 
+## Per-call models
+
+Each kind of LLM call (the `kind` every `djText` / `djObject` / `djAgent` call carries, the `[djAgentPick]` in the telemetry) can run on its own model, per leg: `llm.callModels` and `llm.fallback.callModels`, maps of catalogue row → model id on that leg's provider. The catalogue is `schemas/llm-call-models.ts` (`LLM_CALL_KINDS`, grouped by area for the Settings table); `llm-call-models.test.ts` fails when the code sends a kind the catalogue does not list. A row may carry aliases that must share one model: tagging's batch and one-track calls are one row, because every tag answer is stamped with the model label (`tag-model-label.ts`), and the tagger's leg probe reads the same row.
+
+- `legs.ts` `primaryLeg(kind)` / `fallbackLeg(kind)` swap only the model; provider, keys and URLs stay the leg's. No map, or a kind with no row, is today's leg exactly.
+- Failover runs per call: a pick on its tools model fails over to the backup leg's row for the same kind, or the backup model. The sticky window is keyed by the leg that went down; a call on another model is neither held by it nor clears it (`isCurrentPrimaryKey`).
+- Each leg's `callRouting` switch (off by default) gates its map: off, every call on that leg runs on the leg's own model and the map is kept. In Settings the switch opens the leg's table.
+- The maps and switches are leg fields (`LLM_LEG_FIELDS`), so the swap button moves each with its provider.
+
 ## Reasoning levels per leg
 
 `llm.reasoningEffort` and `llm.fallback.reasoningEffort` (#2296) are `default | low | medium | high`, read only while that leg's `reasoning` is on. The admin LLM card shows them as a Default / Low / Medium / High control under the Reasoning switch. `llm.reasoning` stays the on/off boolean, so everything that posts or reads it (the web form, the doctor's checks and review, a restored backup) is unchanged; `mcp-subwave` reads no LLM settings at all.
