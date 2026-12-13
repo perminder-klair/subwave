@@ -30,6 +30,8 @@ import { currentSelection, readSelection } from '../setup/music-source.js';
 import { applySelection, prepareSelection } from '../setup/music-source-save.js';
 import { saveSecrets, SECRET_ENV_KEYS, secretValueIssue } from '../setup/secrets.js';
 import { getSetupStatus } from '../setup/firstRun.js';
+import { startsFirstAnalysis } from '../setup/first-analysis-policy.js';
+import { startAnalyzer, tagger } from '../broadcast/tagger.js';
 import { stripManagedSecrets, stripManagedSettings } from '../setup/hosted.js';
 import { pingWith } from '../music/subsonic.js';
 
@@ -159,7 +161,8 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
 
     // A music-source choice (#692) is validated against the router's plugin
     // manifests up front for the same reason: nothing is written if it fails.
-    const prevSelection = readSelection(await loadSetupConfig());
+    const before = await loadSetupConfig();
+    const prevSelection = readSelection(before);
     const music = b.music && typeof b.music === 'object' ? await prepareSelection(b.music, prevSelection) : null;
     if (music && !music.ok) throw new Error(music.error);
 
@@ -222,7 +225,19 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
       queue.log('error', `Post-onboarding playlist refresh failed: ${err.message}`),
     );
 
-    res.json({ ok: true, status: await getSetupStatus(), ...(managed.length ? { managed } : {}) });
+    const status = await getSetupStatus();
+    // The first finished setup starts the library's first analysis, whole-file
+    // loudness included (setup/first-analysis-policy.ts).
+    if (startsFirstAnalysis({ completedBefore: before.setupCompletedAt, needsSetup: status.needsSetup, running: tagger.running, hosted: status.hosted })) {
+      try {
+        startAnalyzer({ wholeFile: true });
+        queue.log('scheduler', 'Setup finished: analysing the library (bpm, key, intros and the loudness the waveforms are drawn from)');
+      } catch (err: any) {
+        queue.log('error', `The first library analysis did not start: ${err.message}`);
+      }
+    }
+
+    res.json({ ok: true, status, ...(managed.length ? { managed } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, error: err.message || 'save failed' });
   }

@@ -333,8 +333,8 @@ export function startTagger(
 // Standalone analysis pass (bpm/key/intro + CLAP audio embeddings). `audio` and
 // `vocal` force backfill scopes that re-target rows missing an audio vector /
 // vocal_ranges_json. Same single-flight slot; caller rejects when tagger.running.
-export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean } = {}) {
-  const { limit, audio, vocal } = opts;
+export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean; wholeFile?: boolean } = {}) {
+  const { limit, audio, vocal, wholeFile } = opts;
   const args = ['src/music/analyze-library.ts'];
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (audio) args.push('--audio');
@@ -343,10 +343,14 @@ export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: b
     Number.isFinite(limit) && (limit as number) > 0 ? `limit=${limit}` : null,
     audio ? 'audio' : null,
     vocal ? 'vocal' : null,
+    wholeFile ? 'whole-file' : null,
   ]
     .filter(Boolean)
     .join(', ');
-  spawnChild('analyze', args, detail);
+  // `wholeFile` turns the opt-in whole-file backfill (ANALYZE_WHOLE_FILE, off
+  // by default) on for this run alone: the first analysis after setup, so a
+  // new station's tracks get the loudness curve their waveforms are drawn from.
+  spawnChild('analyze', args, detail, wholeFile ? { env: { ANALYZE_WHOLE_FILE: '1' } } : {});
 }
 
 // Walk Navidrome and prune library rows it no longer contains. No embeddings, no
@@ -391,7 +395,7 @@ function spawnChild(
   mode: TaggerMode,
   args: string[],
   detail: string,
-  opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } = {},
+  opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit; env?: Record<string, string> } = {},
 ) {
   const label = mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
   // detached:true makes the child a process-GROUP leader so stopTagger can signal the
@@ -401,7 +405,7 @@ function spawnChild(
   const child = spawn('npx', ['tsx', ...args], {
     cwd: '/app',
     detached: true,
-    env: { ...process.env, [MANAGED_ENV]: '1' },
+    env: { ...process.env, ...opts.env, [MANAGED_ENV]: '1' },
   });
   activeChild = child;
   const startedAt = new Date().toISOString();

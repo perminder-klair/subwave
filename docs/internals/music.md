@@ -666,7 +666,11 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    "not said" on the local backend. Without it a new track's tail was read
    before its edges on every local run (#2482).
 7. **They run when asked**, through the planner (`npm run analyze -- --facets
-   loudness,edges`, `--where`, `--ids`), plus an opt-in backfill:
+   loudness,edges`, `--where`, `--ids`), and once on a new station: the first
+   completed setup starts one analysis run with the backfill below turned on
+   for that run alone (`startAnalyzer({ wholeFile: true })`,
+   `setup/first-analysis-policy.ts`), so its tracks get the loudness curve the
+   desk's and the preview's waveforms are drawn from. Otherwise, an opt-in backfill:
    `ANALYZE_WHOLE_FILE=1` makes every regular analysis run carry the same plan
    over the tracks that need either facet (`wholeFileBackfillPlan`), under the
    same quiet gate and failure rules; it widens only on an analyzer that
