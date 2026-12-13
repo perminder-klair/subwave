@@ -681,8 +681,9 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    again every two minutes and at boot until it starts; it is dropped without
    starting only when the catalogue gains analysed rows some other way, or the
    station is hosted. The decisions are `setup/first-analysis-policy.ts`, the
-   arming, retry and logging `setup/first-analysis.ts`. Otherwise, an opt-in
-   backfill: `ANALYZE_WHOLE_FILE=1` (or `--whole-file` for one run) makes every
+   arming, retry and logging `setup/first-analysis.ts`. Otherwise, the
+   backfill: the whole-file lane (on by default since #2585; `--whole-file`
+   asks for it for one run) makes every
    regular analysis run carry the same plan
    over the tracks that need either facet (`wholeFileBackfillPlan`), under the
    same quiet gate and failure rules; it widens only on an analyzer that
@@ -691,9 +692,27 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    placed from fresh edges on its one read (the tail facet, below), then, after
    the regular pass, for the rest of the library, so a library-wide backfill
    never holds a new track's bpm and key back. A slice that throws is logged
-   and skipped, never fatal to the regular pass. The whole-file lane is off by
-   default, so an upgrade is byte-identical as far as it goes: a first library
-   pass reads every file once. (Every regular run then ends with the tail
+   and skipped, never fatal to the regular pass. **The lane is on by default,
+   and that is an announced upgrade change** (#2585): it is what the waveform
+   bars (`GET /library/track/:id/peaks`, `GET /now-playing/peaks`) are drawn
+   from, and with it off every station answered `peaks: null` for every track.
+   An existing station's next analysis run (a Library press, or a scheduled
+   tagging run that analyses) reads every file once, whole, from the music
+   server, `ANALYZE_WHOLE_FILE_CONCURRENCY` at a time, under the quiet gate.
+   What it measures changes what airs for each track it reaches: the `edges`
+   facet outranks the window figures in silence trim, the tail retake places
+   tails from those edges, and loudness v2 replaces the window figure the seam
+   gain reads. The Library's DJ-ready count takes any loudness figure, window
+   or whole-file, so it does not drop to zero while that read runs. A station
+   on a slow music server or a very large library turns it off to keep the old
+   behaviour. Who decides is `music/whole-file-switch.ts`: `ANALYZE_WHOLE_FILE`
+   set to an on or off word wins either way; unset (or malformed), the Library
+   toggle (Whole-file analysis, in the Library page's tagging panel; `settings.audio.wholeFile`) does; and
+   neither saying, it is on. `GET /settings` reports the outcome and who
+   decided it as `wholeFileLane`, and the toggle is locked while the env
+   decides, so the page never offers a switch `.env` would overrule. A flip
+   applies from the next analysis run, which reads settings as it starts.
+   (Every regular run then ends with the tail
    retake, the tail facet's rule 6, which places the tails those edges now
    allow. That retake is not part of the lane: it runs with the lane off too,
    wherever edges are stored, and is a behaviour change of #2482.) Requests carrying
@@ -758,7 +777,7 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    (a mono one upmixed for its edges, as above), and a failed probe measures
    the file as it is, as before.
 
-The window path (the default, without `ANALYZE_WHOLE_FILE`) follows the same
+The window path (with the whole-file lane off, and for a track the lane has not reached) follows the same
 rule: `measure_loudness` measures a decode of more than two channels as its
 stereo downmix (`stereo_downmix`, the same matrix over the WAV/FLAC default
 channel orders for 3 to 8 channels). Before it, pyloudnorm refused anything
@@ -1177,7 +1196,7 @@ The four routes are in the Connect catalog (`connect/catalog.ts`, the Library gr
 
 So a bar is a loudness reading, not a sample peak, which is what `scale: "loudness"` says. Short-term loudness smooths over 3 s: the bars show a track's shape (intro, breakdown, drop, fade), not each drum hit.
 
-**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass is opt-in, `ANALYZE_WHOLE_FILE=1` or `npm run analyze -- --facets loudness`, and a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
+**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass has not reached the track, or the lane was turned off and nobody ran `npm run analyze -- --facets loudness`; a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
 
 **Listeners read the same bars, for the play they can hear only** (#2585). `GET /now-playing/peaks?n=&songId=` (`routes/now-playing-peaks.ts`, station-gated by `requireStationAuth`) answers the admin read's body plus `play` and the play's span, `cueInMs`/`cueOutMs` in file time. It answers only for the on-air track, one of `RECENT_PLAYS` before it, or the first `upcoming` row (`broadcast/heard-play-policy.ts` `listenerPlay`, the window `/lyrics/current` uses, widened by the row up next), and 409s anything else, so a listener cannot walk the library by id and a never-play track the station is not airing never answers. The bars stay whole-file, so the answer is the admin's and the client crops: cutting them to the span would make two answers for one track. The cues are the play's own (`cueInFor`/`cueOutFor`): a drained play's stamped cues, byte 0 for a stem-blended play's start, and the trim policy for an auto-playlist play or an unsent row, whose cues the drain may still change, hence `play: 'next'` and `Cache-Control: private, no-cache` with Express's ETag rather than a long `max-age`.
 

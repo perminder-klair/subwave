@@ -755,6 +755,10 @@ export const DEFAULTS = {
     // vocal-absence intro detector. Needs the demucs stack; expensive, so opt-in.
     // ANALYZE_VOCAL_ACTIVITY=1 also enables it.
     vocalActivity: false,
+    // The whole-file analysis lane (music/whole-file-switch.ts): loudness v2
+    // with its curve (the waveform bars) and edges, on every analysis run. On
+    // by default (#2585); ANALYZE_WHOLE_FILE, when set, wins either way.
+    wholeFile: true,
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,

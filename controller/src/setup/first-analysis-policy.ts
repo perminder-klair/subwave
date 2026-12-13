@@ -2,11 +2,11 @@
 // armed one does on each try.
 //
 // A new station analyses nothing until someone asks: scheduled tagging is off
-// by default (`tagger.auto`) and the whole-file pass is opt-in
-// (ANALYZE_WHOLE_FILE). So it went on air with no bpm, key or intro for any
-// track, and with no loudness curve, which is what the operator desk and the
-// Library preview draw a track's waveform from. The first completed setup arms
-// one analysis run, whole-file included, so the library fills in from the
+// by default (`tagger.auto`). So it went on air with no bpm, key or intro for
+// any track, and with no loudness curve, which is what the operator desk, the
+// Library preview and a listener's player draw a track's waveform from. The
+// first completed setup arms one analysis run, whole-file included even where
+// the lane is off (music/whole-file-switch.ts), so the library fills in from the
 // start.
 //
 // Only a new station arms it. `setupCompletedAt` alone cannot say so: only the

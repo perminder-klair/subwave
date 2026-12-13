@@ -11,7 +11,7 @@
 //   - a track planned for window facets too sends its staged path AND the
 //     stream URL, so the whole-file facets still read the whole file;
 //   - the answers land as loudness v2 + edges and the pass settles them;
-//   - the backfill is off unless ANALYZE_WHOLE_FILE is set, and when on it is
+//   - the backfill is off with ANALYZE_WHOLE_FILE=0, and when on it is
 //     an ordinary facet plan over the tracks that need either facet.
 //
 // Real better-sqlite3 DB in a temp STATE_DIR; the analyzer and Navidrome are
@@ -91,7 +91,7 @@ process.env.NAVIDROME_USER = 'u';
 process.env.NAVIDROME_PASS = 'p';
 delete process.env.ANALYZE_AUDIO_EMBEDDING;
 delete process.env.ANALYZE_VOCAL_ACTIVITY;
-delete process.env.ANALYZE_WHOLE_FILE;
+process.env.ANALYZE_WHOLE_FILE = '0'; // on by default; these runs measure only what they plan
 delete process.env.ANALYZE_CONCURRENCY;
 process.env.ANALYZE_WHOLE_FILE_CONCURRENCY = '3';
 
@@ -184,8 +184,8 @@ test('whole-file-only plans take their own, wider lane', async () => {
   assert.equal(maxInflight, 1, 'a window facet keeps the analyze pool width');
 });
 
-test('the backfill is off unless ANALYZE_WHOLE_FILE is set', async () => {
-  assert.equal(config.analyzer.wholeFile, false, 'on by default');
+test('the backfill is off with ANALYZE_WHOLE_FILE=0, and plans when on', async () => {
+  assert.equal(config.analyzer.wholeFile, false, 'switched off by the env (on by default: whole-file-default.test.ts)');
   assert.equal(await wholeFileBackfillPlan(), null);
   setWholeFile(true);
   try {
@@ -240,6 +240,8 @@ test('the backfill says whether the analyzer lacks the facets or has not said', 
   assert.match(wholeFileSkipNotice(false), /reports it cannot run it .*rebuild the analyzer/);
   assert.match(wholeFileSkipNotice(null), /has not said whether it can run it/);
   assert.doesNotMatch(wholeFileSkipNotice(null), /reports it cannot/);
+  // On by default, so both name the opt-out as well as the rebuild.
+  for (const c of [false, null]) assert.match(wholeFileSkipNotice(c), /turn it off.*the Library page’s tagging panel, or ANALYZE_WHOLE_FILE=0/);
   // A capability that turned up after the first probe is read before planning.
   setWholeFile(true);
   wholeFileCapable = null;

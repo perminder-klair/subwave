@@ -84,6 +84,15 @@ export function useTaggerControls() {
   // null until the first poll lands — the toggles render disabled until then.
   const audioEnabled = audio ? !!audio.embeddings : null;
   const vocalEnabled = audio ? !!audio.vocalActivity : null;
+  // The whole-file lane (#2585). ANALYZE_WHOLE_FILE set in .env wins either
+  // way and locks the toggle; otherwise the saved toggle decides, read from
+  // values.audio so a flip shows before the refetch. null on a controller
+  // that predates the toggle (no wholeFileLane), which hides the row.
+  const lane = settings?.wholeFileLane;
+  const wholeFileLocked = lane?.source === 'env';
+  const wholeFileEnabled = !lane || !audio
+    ? null
+    : wholeFileLocked ? lane.on : audio.wholeFile !== false;
   const discogsTagsOn = settings?.values?.embedding?.enrichment?.discogsTags === true;
   const quietEnabled = audio ? !!audio.analyzeQuietOnly : null;
   const quietMins = audio
@@ -286,6 +295,24 @@ export function useTaggerControls() {
     },
   });
 
+  // The whole-file lane: waveform bars, whole-file loudness and edges trim.
+  // Turning it off keeps what was measured; turning it on reads every file not
+  // yet read once, on the next analysis run.
+  const toggleWholeFileM = useAdminMutation<boolean, boolean>({
+    request: async (next, fetcher) => {
+      await postAudioSetting(fetcher, { wholeFile: next });
+      return next;
+    },
+    onDone: next => {
+      patchAudioSetting({ wholeFile: next });
+      notify.ok(
+        next
+          ? 'whole-file analysis on — the next analysis run reads each file not yet measured'
+          : 'whole-file analysis off — tracks already measured keep their figures',
+      );
+    },
+  });
+
   // Quiet-times gate (#1099): analysis pauses while listeners are tuned in. The
   // pass re-reads the toggle each check, so a flip takes effect mid-run; env
   // ANALYZE_QUIET_ONLY still wins "on".
@@ -319,13 +346,13 @@ export function useTaggerControls() {
   // One shared busy flag: the panel disables every control while any is in flight.
   const busy = [
     startM, stopM, rescanM, reconcileM, confirmPruneM, analyzeM, vocalBackfillM, resetM,
-    toggleAudioM, toggleVocalM, toggleQuietM, saveQuietMinutesM,
+    toggleAudioM, toggleVocalM, toggleWholeFileM, toggleQuietM, saveQuietMinutesM,
   ].some(m => m.isPending);
 
   return {
     coverage, remaining, tagger, libStats, failures,
     batch, setBatch, busy, logOpen, setLogOpen,
-    audioEnabled, vocalEnabled, quietEnabled, quietMins, budgetMode, discogsTagsOn,
+    audioEnabled, vocalEnabled, wholeFileEnabled, wholeFileLocked, quietEnabled, quietMins, budgetMode, discogsTagsOn,
     llmLabel, embedLabel, musicServerUrl,
     startTagger: (steps?: TagSteps) => { startM.mutate(steps); },
     stopTagger: () => { stopM.mutate(); },
@@ -340,6 +367,7 @@ export function useTaggerControls() {
     // guard stops a pre-first-poll toggle writing `!null` over a real `true`.
     toggleAudio: () => { if (audioEnabled != null) toggleAudioM.mutate(!audioEnabled); },
     toggleVocal: () => { if (vocalEnabled != null) toggleVocalM.mutate(!vocalEnabled); },
+    toggleWholeFile: () => { if (wholeFileEnabled != null && !wholeFileLocked) toggleWholeFileM.mutate(!wholeFileEnabled); },
     toggleQuiet: () => { if (quietEnabled != null) toggleQuietM.mutate(!quietEnabled); },
     saveQuietMinutes: (minutes: number) => { saveQuietMinutesM.mutate(minutes); },
     countLibrary: () => { countLibraryM.mutate(); },

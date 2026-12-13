@@ -339,8 +339,8 @@ export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: b
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (audio) args.push('--audio');
   if (vocal) args.push('--vocal');
-  // The opt-in whole-file backfill (ANALYZE_WHOLE_FILE, off by default) for
-  // this run alone: the first analysis after setup (setup/first-analysis.ts).
+  // The whole-file backfill for this run even when the lane is off
+  // (music/whole-file-switch.ts): the first analysis after setup (setup/first-analysis.ts).
   if (wholeFile) args.push('--whole-file');
   const detail = [
     Number.isFinite(limit) && (limit as number) > 0 ? `limit=${limit}` : null,

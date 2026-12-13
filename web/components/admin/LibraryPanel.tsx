@@ -129,6 +129,9 @@ function LibraryBody() {
         discogsTagsOn={tag.discogsTagsOn}
         onToggleVocal={tag.toggleVocal}
         onVocalBackfill={tag.vocalBackfill}
+        wholeFileEnabled={tag.wholeFileEnabled}
+        wholeFileLocked={tag.wholeFileLocked}
+        onToggleWholeFile={tag.toggleWholeFile}
         quietEnabled={tag.quietEnabled}
         quietMinutes={tag.quietMins}
         onToggleQuiet={tag.toggleQuiet}
