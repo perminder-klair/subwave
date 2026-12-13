@@ -392,13 +392,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[560px]"
             />
             <div className="field-hint">
-              Where the text embeddings come from — used for the sounds-like
-              similarity and tag-propagation steps <em>only</em>. The mood &amp;
-              energy tagging calls themselves always use your DJ&rsquo;s LLM
-              provider (Settings → LLM), and bill there. Defaults to your DJ&rsquo;s
-              provider, so Ollama-local users get <code>nomic-embed-text</code> free.
-              Anthropic has no first-party embedding API; if your LLM is Anthropic,
-              pick OpenAI here (needs <code>OPENAI_API_KEY</code>).
+              Where the text embeddings come from, for sounds-like similarity and tag propagation{' '}
+              <em>only</em>. Mood and energy tagging always uses your DJ&rsquo;s LLM provider and bills
+              there. Defaults to your DJ&rsquo;s provider, so Ollama users get{' '}
+              <code>nomic-embed-text</code> free. Anthropic has no embedding API: pick OpenAI here (needs{' '}
+              <code>OPENAI_API_KEY</code>).
             </div>
             {embeddedMeta && embeddedMeta.model !== effectiveModel && (
               <div className="field-hint">
@@ -477,10 +475,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                       : 'No models discovered. Type a model ID manually.'}
             </div>
             <div className="field-hint">
-              Leave blank for the sensible default per provider. If you change
-              this on a tagged library, the next run will reject the new dim.
-              Hit <strong>Re-seed</strong> on the Library tab (or run{' '}
-              <code>--reseed</code>) to drop and rebuild the vectors.
+              Blank uses the provider&apos;s default. If you change it on a tagged library the next run
+              rejects the new dimension: hit <strong>Re-seed</strong> on the Library tab (or run{' '}
+              <code>--reseed</code>) to rebuild the vectors.
             </div>
             {embedSuggestions.length > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -568,9 +565,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               <HeaderRowsEditor idPrefix="embedding-header" rows={e.headers}
                 onChange={rows => setForm(f => ({ ...f, embedding: { ...f.embedding, headers: rows } }))} />
               <div className="field-hint">
-                Leave empty to use the chat connection&apos;s headers when embeddings
-                use the same provider and server. For a separate Azure embedding resource,
-                add its <code>api-key</code> here. Values are hidden after saving.
+                Empty uses the chat connection&apos;s headers when embeddings share its provider and
+                server. For a separate Azure embedding resource, add its <code>api-key</code> here. Values
+                are hidden after saving.
               </div>
             </div>
           )}
@@ -607,9 +604,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                   className="max-w-[360px]"
                 />
                 <div className="field-hint">
-                  Optional. Embeddings reuse your DJ&rsquo;s <code>{embedKeyVar}</code> automatically;
-                  only set this to run embeddings on a different provider than your DJ.
-                  Stored in <code>state/secrets.env</code>.
+                  Optional. Embeddings reuse your DJ&rsquo;s <code>{embedKeyVar}</code>; set this only to
+                  run them on a different provider. Stored in <code>state/secrets.env</code>.
                 </div>
               </div>
               <KeyStatus envVar={embedKeyVar} present={embedKeyPresent} />
@@ -674,11 +670,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              How many tracks the LLM tags by hand before propagation kicks in.
-              <code> 0</code> = auto: <code>~4% of the library</code> (floored at
-              200, capped at 2500). For a 5k library that&apos;s 200; for 50k,
-              2000. A denser seed set is often net-cheaper: more anchors means a
-              smaller (expensive) active-learning residual. CLI{' '}
+              Tracks the LLM tags before propagation takes over. <code>0</code> = auto, about 4% of the
+              library (at least 200, at most 2500). A denser seed set is often cheaper overall, because
+              fewer tracks are left for the LLM afterwards. CLI{' '}
               <code>--seeds N</code> overrides this.
             </div>
           </div>
@@ -703,10 +697,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              How many nearest tagged neighbours vote on an untagged track&apos;s
-              moods + energy. Default <code>10</code>, a broader, steadier vote
-              than the old 5. Very high values dilute the vote on a sparsely-tagged
-              library (coverage below counts against confidence).
+              Nearest tagged neighbours that vote on an untagged track&apos;s moods and energy. Default{' '}
+              <code>10</code>. Very high values dilute the vote on a sparsely tagged library.
             </div>
           </div>
 
@@ -727,10 +719,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              Fraction of the total voting <em>weight</em> a mood must carry to
-              propagate (neighbours vote weighted by similarity, so close matches
-              count for more). Default <code>0.4</code>. Higher = stricter, fewer
-              propagated tags; lower = looser, more drift.
+              Share of the voting <em>weight</em> a mood needs to propagate; neighbours are weighted by
+              similarity. Default <code>0.4</code>. Higher is stricter, with fewer propagated tags.
             </div>
           </div>
 
@@ -751,13 +741,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              Minimum confidence for a propagated tag to be accepted; below it the
-              track is queued for (pricier) LLM tagging. Confidence is{' '}
-              <code>topSim × coverage</code>: the nearest tagged neighbour&apos;s
-              similarity times the fraction of neighbours that were tagged. Being a
-              product of two sub-1 numbers it compounds fast, so the default is{' '}
-              <code>0.35</code>, not 0.6 (0.6 rejected even strong matches and sent
-              most tracks to the LLM).
+              Least confidence for a propagated tag; below it the track goes to the LLM, which costs
+              more. Confidence is{' '}
+              <code>topSim × coverage</code>: the nearest tagged neighbour&apos;s similarity times the share
+              of neighbours that were tagged. Default{' '}
+              <code>0.35</code>; 0.6 rejected even strong matches.
             </div>
           </div>
 
@@ -778,12 +766,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              Lets tracks with a &ldquo;sounds-like&rdquo; (CLAP) vector pull
-              audio-similar neighbours into the mood vote, scaled by this weight;
-              sound is the stronger mood signal for instrumentals and tracks with
-              thin metadata. <code>0</code> = text-only vote; <code>1</code> =
-              trust audio similarity as much as text. Default <code>0.5</code>.
-              Only applies where the acoustic analysis has produced audio vectors.
+              Lets tracks with a &ldquo;sounds-like&rdquo; (CLAP) vector bring audio-similar neighbours
+              into the mood vote, at this weight. <code>0</code> = text only; <code>1</code> = trust audio
+              as much as text. Default <code>0.5</code>. Needs audio vectors from the acoustic analysis.
             </div>
           </div>
 
@@ -791,12 +776,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Fill missing energy from the audio</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Some tagging models answer a track&apos;s moods but leave its energy
-                out, and a show with strict filters then drops that track. With this
-                on, a tagged track with no energy gets one from its measured sound:
-                high, medium or low. An energy that is already there is never
-                changed, and nor are your own tags. Runs at the end of every tagging
-                run and analysis pass.
+                Some tagging models give a track&apos;s moods and leave out its energy, and a show with
+                strict filters then drops it. On, such a track gets an energy from its measured sound. An
+                energy already there, and your own tags, are never changed.
               </div>
             </div>
             <Seg
@@ -822,11 +804,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Correct the AI’s energy where the audio is clear</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Replaces an energy the AI gave only where the measured sound
-                strongly says otherwise, for example a loud, driving track the AI
-                called low. Ambiguous tracks keep the AI’s answer, and your own tags
-                are never touched. Runs at the end of every tagging run and analysis
-                pass.
+                Replaces an AI energy only where the measured sound strongly disagrees, such as a loud,
+                driving track called low. Ambiguous tracks keep the AI’s answer; your own tags are never
+                touched.
               </div>
             </div>
             <Seg
@@ -864,10 +844,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               className="max-w-[180px]"
             />
             <div className="field-hint">
-              Max rounds of (LLM-tag the uncertain residual → re-propagate)
-              after the first propagation pass. <code>0</code> skips active
-              learning entirely. CLI <code>--max-rounds N</code> overrides
-              this.
+              Most rounds of LLM-tagging the uncertain tracks and propagating again. <code>0</code>
+              skips it. CLI <code>--max-rounds N</code> overrides this.
             </div>
           </div>
         </div>
@@ -879,13 +857,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Last.fm tags</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                With a Last.fm API key configured (Listeners → Last.fm), crowd
-                tags come straight from the Last.fm API and work on vanilla
-                Navidrome.
-                Auto fetches them when a key is set and skips them when none is.
-                On without a key falls back to Navidrome&apos;s{' '}
-                <code>getArtistInfo2</code>, which only surfaces tags on a custom
-                Navidrome, so leave it on Auto unless you have that setup.
+                With a Last.fm API key (Listeners → Last.fm), crowd tags come from the Last.fm API. Auto
+                fetches them when a key is set. On without a key falls back to Navidrome&apos;s{' '}
+                <code>getArtistInfo2</code>, which only works on a custom Navidrome, so leave it on Auto.
               </div>
               {e.enrichment.lastfmTags === null && (
                 <div className="mt-1 max-w-[480px] text-[13px] leading-[1.5] text-ink">
@@ -919,12 +893,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Last.fm track tags</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Last.fm tags above describe the artist, so every song by an act
-                gets the same list. This adds each song&apos;s own tags ahead of
-                them, so two songs by one artist can read differently. It needs
-                one Last.fm call per track, about 50 minutes on a 10,000-track
-                library, on the next tagging run and resuming on the runs after
-                it, then re-embeds the tracks that changed.
+                Last.fm tags describe the artist, so every song by an act gets the same list. This adds
+                each song&apos;s own tags ahead of them. It costs one Last.fm call per track, about 50 minutes
+                for 10,000 tracks, spread over tagging runs, then re-embeds the tracks that changed.
               </div>
             </div>
             {trackTagsBlocker ? (
@@ -956,18 +927,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Tags from Discogs (genres and styles, per album)</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Adds each album&apos;s Discogs genres and styles (for example
-                new wave, post-punk, electronic) to the tags the mood tagger
-                and show tag rules read, beside any Last.fm tags. Tagging runs
-                look up only the new tracks they enrich anyway, one lookup per
-                album (none for a new track of an album already looked up), so
-                turning it on adds no work for tracks already in the library:
-                their tags, mood tags and similarity vectors stay as they are.
-                To look up older tracks, Retag a track, or tick &ldquo;Discogs
-                tags for the whole library&rdquo; under Enrich metadata when you
-                start a tagging run (at Discogs&apos; limit of 60 a minute:
-                hours for a large library). A Re-enrich keeps the Discogs tags
-                already looked up. Needs the Discogs token below.
+                Adds each album&apos;s Discogs genres and styles (new wave, post-punk, electronic) to the
+                tags the mood tagger and show tag rules read. Tagging runs look up only new tracks, one
+                lookup per album, so tracks already in the library stay as they are. For older tracks, Retag
+                one, or tick &ldquo;Discogs tags for the whole library&rdquo; under Enrich metadata (Discogs
+                allows 60 a minute: hours for a large library). Needs the Discogs token below.
               </div>
               {!discogsSet && (
                 <div className="mt-1 text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
@@ -998,10 +962,8 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
             <div>
               <div className="text-[13px] font-bold">Lyrics</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                Fetch a short lyric excerpt per track and fold it into the
-                embedding text. Improves propagation quality on
-                lyrically-driven tracks (folk, hip-hop, singer-songwriter);
-                negligible effect on instrumentals.
+                Folds a short lyric excerpt into each track&apos;s embedding text. Helps on lyric-driven
+                tracks (folk, hip-hop, singer-songwriter); no effect on instrumentals.
               </div>
             </div>
             <Seg

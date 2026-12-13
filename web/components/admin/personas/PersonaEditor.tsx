@@ -156,8 +156,8 @@ export function PersonaEditor({
               onClick: onExportBundle,
               disabled: exporting || isNew || exportStale,
               title: isNew || exportStale
-                ? 'Save this persona first — the export is built from what the station has stored'
-                : 'Download a zip of this persona — its cloned voice sample and any jingles that name it travel with it',
+                ? 'Save first. The export is built from what the station has stored.'
+                : 'Download a zip of this persona, with its cloned voice sample and any jingles that name it',
             },
             {
               id: 'share',

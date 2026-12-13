@@ -88,9 +88,8 @@ function GeminiSafetyEditor({ value, onChange, idPrefix }: {
         ))}
       </div>
       <div {...aria.descriptionProps} className="field-hint mt-2">
-        Checked categories block content with medium or high probability of harm.
-        Unchecked categories allow it. Primary and fallback settings are independent
-        and apply only when that model uses Google.
+        Checked categories block content with a medium or high probability of harm. Primary and
+        fallback are set separately, and apply only when that model uses Google.
       </div>
     </div>
   );
@@ -282,21 +281,15 @@ function BodyParamsFields({ leg, bodyParams, toolCallBodyParams, setForm }: {
           ))}
         </div>
         <div className="field-hint">
-          Extra fields added to the body of every request to this server, in the
-          server&apos;s own words: SUB/WAVE&apos;s reasoning switch does nothing on a
-          hosted connection, so <strong>thinking settings go here</strong> (for a
-          Qwen3 on Hetzner or vLLM, <code>enable_thinking</code> = <code>false</code>;
-          the Fill button adds that row, and nothing is stored until you save).
-          Values like <code>false</code>, <code>128</code> or{' '}
-          <code>{'{"enable_thinking":false}'}</code> are sent as JSON. A field
-          never replaces one SUB/WAVE sets itself, and <code>model</code>,{' '}
-          <code>messages</code>, <code>tools</code>, <code>tool_choice</code>,{' '}
-          <code>max_tokens</code> and the like are refused. A server may accept
-          a budget field and ignore it (Hetzner does with{' '}
-          <code>thinking_budget</code>), so check{' '}
-          <code>usage.completion_tokens_details.reasoning_tokens</code> in the
-          debug log, not <code>reasoning_content</code>, which can be empty
-          while the model thinks.
+          Extra fields for the body of every request to this server. SUB/WAVE&apos;s reasoning switch
+          does nothing on a hosted connection, so <strong>thinking settings go here</strong> (for a
+          Qwen3 on Hetzner or vLLM, <code>enable_thinking</code> = <code>false</code>; Fill adds that
+          row). Values like <code>false</code>, <code>128</code> or{' '}
+          <code>{'{"enable_thinking":false}'}</code> are sent as JSON. A field never replaces one
+          SUB/WAVE sets, and <code>model</code>, <code>messages</code>, <code>tools</code>,{' '}
+          <code>tool_choice</code> and <code>max_tokens</code> are refused. A server may accept a
+          budget field and ignore it, so check{' '}
+          <code>usage.completion_tokens_details.reasoning_tokens</code> in the debug log.
         </div>
       </div>
       <div className="field">
@@ -310,14 +303,11 @@ function BodyParamsFields({ leg, bodyParams, toolCallBodyParams, setForm }: {
           addLabel="Add override"
         />
         <div className="field-hint">
-          Laid over the request parameters on picks, structured answers and every
-          other call that forces a tool. <strong>Put the off-switch for a thinking
-          setting here</strong>: a model that thinks there truncates mid-thought or
-          is refused, and two short calls (search verification, the 64-token
-          link fallback) fail outright if thinking reaches them. A value of{' '}
-          <code>null</code> removes that field from these calls. DashScope&apos;s
-          Qwen also rejects a forced tool choice while thinking; if it errors on
-          picks, set Tool choice to Auto above.
+          Laid over the request parameters on picks, structured answers and every call that forces
+          a tool. <strong>Put the off-switch for thinking here</strong>: a model that thinks on these
+          calls truncates or is refused, and two short calls fail outright. <code>null</code> removes
+          a field from these calls. DashScope&apos;s Qwen also rejects a forced tool choice while
+          thinking; if picks error, set Tool choice to Auto.
         </div>
       </div>
     </>
@@ -852,14 +842,11 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                Tokens of context for <strong>local</strong> Ollama models.
-                Ollama&apos;s own default is 4096, which is too small for the DJ
-                agent: the prompt gets truncated and the model fails to pick a
-                track (the &ldquo;agent did not call the done tool&rdquo; error).
-                16384 is a safe default for a 7&ndash;9B model on a 12GB GPU;
-                raise it for reasoning models, lower it on tight VRAM. Set 0 to
-                use Ollama&apos;s default. Ignored for cloud models (<code>:cloud</code> or
-                <code>-cloud</code>) and for ollama.com.
+                Context tokens for <strong>local</strong> Ollama models. Ollama&apos;s default of 4096
+                truncates the DJ agent&apos;s prompt, and the pick fails (&ldquo;agent did not call the done
+                tool&rdquo;). 16384 suits a 7&ndash;9B model on a 12GB GPU; raise it for reasoning models,
+                lower it on tight VRAM. 0 uses Ollama&apos;s default. Ignored for cloud models
+                (<code>:cloud</code> or <code>-cloud</code>) and ollama.com.
               </div>
               <ContextSizing
                 adminFetch={adminFetch}
@@ -913,11 +900,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 options={COMPAT_MODE_OPTIONS}
                 onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, compatibleMode: v as CompatMode } }))} />
               <div className="field-hint">
-                Auto-detect asks the server what it is: llama.cpp, LM Studio, vLLM
-                or Ollama run as a local model; a cloud model or public API runs as
-                a hosted service; anything it cannot tell stays local. Hosted uses
-                native structured output and leaves sampling and reasoning controls
-                to the service. Local keeps the llama.cpp/vLLM request adjustments.
+                Auto-detect asks the server what it is: llama.cpp, LM Studio, vLLM or Ollama run as local;
+                a cloud model or public API runs as hosted; anything unclear stays local. Hosted uses native
+                structured output and leaves sampling and reasoning to the service.
                 {compatDetectedNote(form.llm.compatibleMode, data.llm?.compatDetection?.primary)}
               </div>
             </div>
@@ -982,9 +967,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   </Btn>
                 </div>
                 <div className="field-hint">
-                  Optional: only needed when the server requires bearer authentication
-                  (e.g. llama.cpp <code>--api-key</code>). Saved to{' '}
-                  <code>settings.json</code>, takes effect on next save.
+                  Only if the server requires bearer authentication (llama.cpp <code>--api-key</code>).
+                  Saved to <code>settings.json</code>.
                 </div>
               </div>
               {compatKeyTest && <KeyTestResult result={compatKeyTest} />}
@@ -1000,14 +984,10 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 onChange={rows => setForm(f => ({ ...f, llm: { ...f.llm, headers: rows } }))}
               />
               <div className="field-hint">
-                Sent on every request to this server, on top of the bearer token.
-                Only needed for gateways that route on a header of their own —
-                e.g. OpenCode Zen Go requires <code>x-opencode-session</code>,
-                whose value only has to be opaque and stable. Leave empty for a
-                plain llama.cpp / vLLM / LM Studio server. Values are hidden once
-                saved; a row showing <code>•••••• (on file)</code> keeps its
-                stored value unless you retype it, and clearing a row&apos;s
-                value or removing the row drops the header.
+                Sent on every request, on top of the bearer token. Only for gateways that route on their
+                own header: OpenCode Zen Go needs <code>x-opencode-session</code>, any stable opaque value.
+                Values are hidden once saved; a row showing <code>•••••• (on file)</code> keeps its value
+                unless you retype it, and clearing or removing a row drops the header.
               </div>
             </div>
           )}
@@ -1037,14 +1017,11 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                Repetition penalty sent to the local server (llama.cpp, vLLM, LM
-                Studio). llama.cpp&apos;s own default is <code>1.0</code> = OFF,
-                which lets the track-picker agent run away repeating a token block
-                and never finish a pick. <strong>1.15</strong> is a sane floor;
-                raise toward 1.25 if a model still loops. Set <code>1.0</code> to
-                disable (e.g. a vLLM server that rejects the{' '}
-                <code>repeat_penalty</code> field; its name there is{' '}
-                <code>repetition_penalty</code>).
+                Repetition penalty for the local server (llama.cpp, vLLM, LM Studio). llama.cpp&apos;s
+                default of <code>1.0</code> is off, which lets the picker loop on a token block and never
+                finish. <strong>1.15</strong> is a sound floor; go toward 1.25 if a model still loops.{' '}
+                <code>1.0</code> disables it, for a vLLM server that rejects <code>repeat_penalty</code>
+                (it calls it <code>repetition_penalty</code>).
               </div>
             </div>
           )}
@@ -1156,17 +1133,12 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                 onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, toolChoice: v } }))}
               />
               <div className="field-hint">
-                How the picker forces the model to return a structured pick.
-                <code>Required</code> (default) sends{' '}
-                <code>tool_choice:&quot;required&quot;</code>, the reliable path for
-                local models. Switch to <code>Auto</code> only if your server
-                <strong> crashes</strong> on a tool call: some newer vLLM images
-                (notably Intel/XPU builds) mishandle the guided-decoding backend
-                that <code>required</code> engages, while <code>auto</code> never
-                does. On <code>Auto</code> a capable model still calls the tool;
-                misses fall back to the stateless picker. Claude Sonnet 5.5,
-                Opus 5.5 and Fable 5 refuse forced tool calls, so they always
-                run on <code>Auto</code> whatever this is set to.
+                How the picker forces a structured pick. <code>Required</code> (default) sends{' '}
+                <code>tool_choice:&quot;required&quot;</code>, the reliable path for local models. Use{' '}
+                <code>Auto</code> only if your server <strong>crashes</strong> on a tool call, as some newer
+                vLLM images do (Intel/XPU builds). On <code>Auto</code> a capable model still calls the tool,
+                and a miss falls back to the stateless picker. Claude Sonnet 5.5, Opus 5.5 and Fable 5 refuse
+                forced tool calls, so they always run on <code>Auto</code>.
               </div>
             </div>
           )}
@@ -1181,13 +1153,10 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
             <div>
               <div className="text-[13px] font-bold">Use a backup LLM</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                When the primary host can&apos;t be reached (connection refused,
-                DNS failure, timeout, e.g. a GPU box that&apos;s powered off), the
-                call is retried once against this backup, then routes straight back
-                to the primary on the next call. A primary that&apos;s up but busy
-                (rate-limited or erroring) is <em>not</em> failed over. Heavy work
-                like library tagging stays on the primary, so a smaller backup
-                model is fine here.
+                When the primary host can&apos;t be reached (refused, DNS failure, timeout), the call is
+                retried once on this backup, and the next call goes back to the primary. A primary that is
+                up but rate-limited or erroring is <em>not</em> failed over. Library tagging stays on the
+                primary, so a smaller backup model is fine.
               </div>
             </div>
             <Seg
@@ -1399,8 +1368,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   />
                   <div className="field-hint">
                     Repetition penalty for the backup local server. <strong>1.15</strong>{' '}
-                    is a sane floor (llama.cpp&apos;s own default is <code>1.0</code> =
-                    off); set <code>1.0</code> to disable.
+                    is a sound floor; <code>1.0</code> disables it.
                   </div>
                 </div>
               )}
@@ -1421,12 +1389,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                     className="max-w-[200px]"
                   />
                   <div className="field-hint">
-                    The backup resolves its own budget, since it may be a different
-                    provider running a different model. <strong>0 = auto</strong>.
-                    Note the DJ is told how many rounds it has before a pick starts,
-                    and that promise has to hold on whichever leg ends up running &mdash;
-                    so the station uses the <em>lower</em> of the two numbers whenever
-                    the backup is enabled. 0&ndash;5.
+                    The backup has its own budget. <strong>0 = auto</strong>. The DJ is told its rounds before
+                    a pick starts, so with the backup enabled the station uses the <em>lower</em> of the two.
+                    0&ndash;5.
                   </div>
                 </div>
               )}
@@ -1535,10 +1500,9 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                     }
                   />
                   <div className="field-hint">
-                    The backup&rsquo;s own setting, as for the primary above: <code>Required</code>{' '}
-                    (default) is the reliable path for local models; switch to <code>Auto</code> only
-                    if this backup&rsquo;s server crashes on a tool call. It moves with the leg when
-                    you swap the primary and backup.
+                    As for the primary: <code>Required</code>{' '}
+                    (default) is the reliable path for local models; use <code>Auto</code> only if this
+                    backup&rsquo;s server crashes on a tool call. It moves with the leg when you swap.
                   </div>
                 </div>
               )}
@@ -1643,13 +1607,10 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
             className="max-w-[200px]"
           />
           <div className="field-hint">
-            Caps the tokens the model may generate per response: the size
-            of each reply, not a daily total. <strong>0 = use the built-in
-            defaults</strong> (the default). Set a value (500&ndash;8000) to
-            shrink it: useful on a local model with a small context window, where
-            an oversized allowance crowds out the system prompt and tool
-            list and risks truncation, especially with reasoning off, where
-            replies are short anyway. Values between 1 and 499 round up to 500.
+            The most tokens the model may generate per response. <strong>0 = the built-in
+            defaults</strong>. A value (500&ndash;8000) shrinks it, for a local model with a small
+            context window where a large allowance crowds out the prompt and tool list. 1 to 499 round
+            up to 500.
           </div>
         </div>
       </Card>
@@ -1687,10 +1648,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           <div>
             <div className="text-[13px] font-bold">Pause DJ when empty</div>
             <div className="field-hint mt-1 max-w-[440px]">
-              When on, the DJ stops all LLM calls (picks, links, IDs, hourly,
-              segments, requests) while Icecast reports zero listeners. The stream
-              keeps playing from the auto playlist, and the DJ resumes the moment
-              someone tunes in.
+              On, the DJ makes no LLM calls while nobody is listening. The stream plays from the auto
+              playlist and the DJ resumes when someone tunes in.
             </div>
           </div>
           <Seg
@@ -1720,12 +1679,10 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
             className="max-w-[200px]"
           />
           <div className="field-hint">
-            Hard ceiling on tokens the DJ may spend per day (UTC), counted from
-            the same usage stats as the token ticker. <strong>0 = unlimited</strong>
-            {' '}(the default; leave it off for a free local model). When set,
-            the DJ drops to the cheap picker and mutes optional segments as it
-            nears the cap, then stops calling the model entirely and coasts on the
-            auto playlist once it&rsquo;s hit; music never stops.
+            The most tokens the DJ may spend per day (UTC). <strong>0 = unlimited</strong>
+            {' '}(the default). Near the cap the DJ drops to the cheap picker and mutes optional
+            segments; at the cap it stops calling the model and coasts on the auto playlist. Music never
+            stops.
           </div>
         </div>
 
@@ -1745,9 +1702,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
               className="max-w-[200px]"
             />
             <div className="field-hint">
-              At this percent of the cap the DJ enters the cheap tier: stateless
-              pool picks, no links or station IDs, no weather/news/etc. 0 or 100
-              disables the soft tier (straight to the hard cap).
+              At this percent of the cap the DJ goes to the cheap tier: stateless pool picks, no links,
+              station IDs or weather and news. 0 or 100 skips the tier.
             </div>
           </div>
         )}
@@ -1757,10 +1713,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
             <div>
               <div className="text-[13px] font-bold">Always answer requests</div>
               <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
-                When on, listener requests are still answered by the AI DJ even
-                over the cap; a human asked, so honour it. When off,
-                requests over the cap fall back to plain library matching like
-                everything else.
+                On, the AI DJ still answers listener requests over the cap. Off, requests over the cap
+                fall back to plain library matching.
               </div>
             </div>
             <Seg
