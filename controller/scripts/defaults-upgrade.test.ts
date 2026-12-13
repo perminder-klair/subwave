@@ -1,9 +1,9 @@
 // Recommended defaults an upgrade turns on (settings/defaults-upgrade.ts):
-// silence trim, equal-power crossfades, the audible fade end, tail readings
-// from the curve and energy fill-in are on by default, and a station that has
-// already saved (so stores each as an explicit `false`) is switched on once,
-// saved at boot, after which an operator's "off" sticks. Voice levelling is on
-// only for a station that has never saved.
+// silence trim, equal-power crossfades, tail readings from the curve and
+// energy fill-in are on by default, and a station that has already saved (so
+// stores each as an explicit `false`) is switched on once, saved at boot,
+// after which an operator's "off" sticks. The audible fade end stays opt-in.
+// Voice levelling is on only for a station that has never saved.
 //
 // Run: `npm test -- defaults-upgrade`.
 import test from 'node:test';
@@ -22,7 +22,7 @@ const U = await import('../src/settings/defaults-upgrade.js');
 
 const SETTINGS = path.join(STATE_DIR, 'settings.json');
 
-// A station saved before the upgrade: every section whole, the five off.
+// A station saved before the upgrade: every section whole, the four off.
 const savedBefore = {
   silenceTrim: { enabled: false, minGapMs: 1500 },
   transitions: { equalPowerCrossfade: false, fadeAudibleEnd: false, tailFromCurve: false },
@@ -38,11 +38,10 @@ async function coldLoad(stored: object | null) {
   return settings.get();
 }
 
-function five(s: { silenceTrim: { enabled: boolean }; transitions: Record<string, boolean>; embedding: { audioEnergy: { fillEmpty: boolean } } }) {
+function four(s: { silenceTrim: { enabled: boolean }; transitions: Record<string, boolean>; embedding: { audioEnergy: { fillEmpty: boolean } } }) {
   return [
     s.silenceTrim.enabled,
     s.transitions.equalPowerCrossfade,
-    s.transitions.fadeAudibleEnd,
     s.transitions.tailFromCurve,
     s.embedding.audioEnergy.fillEmpty,
   ];
@@ -50,7 +49,8 @@ function five(s: { silenceTrim: { enabled: boolean }; transitions: Record<string
 
 test('a revision lists what it turns on; a station past it has nothing pending', () => {
   assert.equal(U.DEFAULTS_REVISION, 1);
-  assert.equal(U.pendingTurnOn(0).length, 5);
+  assert.equal(U.pendingTurnOn(0).length, 4);
+  assert.ok(!U.pendingTurnOn(0).some(p => p.join('.') === 'transitions.fadeAudibleEnd'), 'the audible fade end stays opt-in');
   assert.deepEqual(U.pendingTurnOn(1), []);
   for (const bad of [undefined, -1, 1.5, '1', null]) assert.equal(U.storedDefaultsRevision({ defaultsRevision: bad }), 0, String(bad));
   assert.equal(U.storedDefaultsRevision({ defaultsRevision: 1 }), 1);
@@ -58,13 +58,15 @@ test('a revision lists what it turns on; a station past it has nothing pending',
 
 test('a saved station is switched on, saved once at boot, and told so', async () => {
   const s = await coldLoad(savedBefore);
-  assert.deepEqual(five(s), [true, true, true, true, true], 'on in memory at load');
+  assert.deepEqual(four(s), [true, true, true, true], 'on in memory at load');
+  assert.equal(s.transitions.fadeAudibleEnd, false, 'the audible fade end is left as stored');
   assert.equal(s.tts.voiceLevelling, false, 'a stored voice mix is kept');
   const line = await settings.applyPendingDefaultsUpgrade();
   assert.match(line ?? '', /silence trim.*equal-power/);
   const disk = JSON.parse(readFileSync(SETTINGS, 'utf8'));
   assert.equal(disk.defaultsRevision, 1);
-  assert.deepEqual(five(disk), [true, true, true, true, true], 'written to settings.json');
+  assert.deepEqual(four(disk), [true, true, true, true], 'written to settings.json');
+  assert.equal(disk.transitions.fadeAudibleEnd, false);
   assert.equal(readFileSync(LIQ_EQUAL_POWER_CROSSFADE_PATH, 'utf8'), 'true', 'and to the mixer file');
   assert.equal(await settings.applyPendingDefaultsUpgrade(), null, 'once');
 });
@@ -76,17 +78,26 @@ test('an operator who turns one off keeps it off through a restart', async () =>
   const s = await coldLoad(JSON.parse(readFileSync(SETTINGS, 'utf8')));
   assert.equal(s.silenceTrim.enabled, false);
   assert.equal(s.transitions.equalPowerCrossfade, false);
-  assert.equal(s.transitions.fadeAudibleEnd, true);
+  assert.equal(s.transitions.tailFromCurve, true);
   assert.equal(await settings.applyPendingDefaultsUpgrade(), null);
 });
 
 test('a station that never saved takes the defaults, voice levelling included, and writes nothing', async () => {
   const s = await coldLoad(null);
-  assert.deepEqual(five(s), [true, true, true, true, true]);
+  assert.deepEqual(four(s), [true, true, true, true]);
+  assert.equal(s.transitions.fadeAudibleEnd, false);
   assert.equal(s.tts.voiceLevelling, true);
   assert.equal(s.defaultsRevision, 1);
   assert.equal(await settings.applyPendingDefaultsUpgrade(), null);
   assert.equal(existsSync(SETTINGS), false, 'boot does not create settings.json');
+});
+
+test('a station that saved before voice levelling existed keeps it off', async () => {
+  const { voiceLevelling: _v, ...tts } = savedBefore.tts;
+  const s = await coldLoad({ ...savedBefore, tts });
+  assert.equal(s.tts.voiceLevelling, false);
+  const malformed = await coldLoad({ ...savedBefore, tts: { ...tts, voiceLevelling: 'yes' } });
+  assert.equal(malformed.tts.voiceLevelling, false);
 });
 
 test("a new station's seed file (its name alone) is not a save", async () => {

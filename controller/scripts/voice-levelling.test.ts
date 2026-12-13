@@ -64,14 +64,13 @@ test.after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test('a stored false cold-loads OFF; absent and malformed take the default, ON', async () => {
-  // On only where no save stored a value: a station that saved keeps its own,
-  // so a hand-calibrated voice mix survives the upgrade (settings/defaults-upgrade.ts).
-  await coldLoad(false);
-  assert.equal(settings.get().tts.voiceLevelling, false);
-  for (const value of [undefined, 'true', 1, null, {}]) {
+test('absent, malformed and false settings cold-load OFF', async () => {
+  // Each load below is a saved station (it stores a tts block), so an absent or
+  // malformed value keeps the pre-existing OFF; only a station that never saved
+  // reads the default ON (settings/defaults-upgrade.ts voiceLevellingUnset).
+  for (const value of [undefined, 'true', 1, null, {}, false]) {
     await coldLoad(value);
-    assert.equal(settings.get().tts.voiceLevelling, true, `stored ${JSON.stringify(value)}`);
+    assert.equal(settings.get().tts.voiceLevelling, false, `stored ${JSON.stringify(value)}`);
   }
 });
 
@@ -115,10 +114,10 @@ test('OFF skips the render-time ebur128 pass; true measures, including the combi
   assert.equal(readFileSync(capture, 'utf8'), '', 'jingles retain their separate levelling path');
 });
 
-test('a cold-loaded stored false preserves the exact old URI despite a cached trim', audioTest, async () => {
+test('cold-loaded absent, malformed and false preserve the exact old URI despite a cached trim', audioTest, async () => {
   await measureClipLevel(fixture);
   assert.ok(levelTrimDb(fixture) > 6);
-  for (const value of [false]) {
+  for (const value of [undefined, 'true', false]) {
     await coldLoad(value);
     const id = `off-${String(value)}`;
     // One file each: nothing consumes it, and a second write to one path

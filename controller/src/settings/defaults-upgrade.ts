@@ -13,14 +13,23 @@
 //     (equalPowerCrossfade is read from one at mixer start) hold it;
 //   - after that an operator who turns one off keeps it off: their save
 //     writes `false` beside the current revision, and nothing flips it again.
+// A station that never saved (no settings.json, or a new station's seed file)
+// already reads the new DEFAULTS, so boot writes nothing for it
+// (`toSaveAtBoot`).
 //
 // A revision's list never changes once released. A later recommendation is a
 // new revision with its own list, so a station that took revision 1 gets only
 // the new one.
 //
-// Voice levelling is deliberately not here (#2585 follow-up): it is on for a
-// station that has never saved, and off where a save stored the operator's
-// hand-calibrated voice mix, which is exactly what its DEFAULTS change does.
+// Only settings that cannot cut audible music are listed. The audible fade end
+// (transitions.fadeAudibleEnd) stays opt-in: with the whole-track curve it can
+// cut up to a minute of a quiet coda, and only an ear can tell a coda from
+// noise (music.md, `npm run curve-ab`).
+//
+// Voice levelling is deliberately not here either (#2585 follow-up): it is on
+// for a station that has never saved, and off for one that has, whether or not
+// its save predates the key, so a hand-calibrated voice mix is kept
+// (`voiceLevellingUnset`).
 
 export type SettingPath = readonly [string, ...string[]];
 
@@ -30,7 +39,6 @@ export const DEFAULTS_UPGRADES: ReadonlyArray<{ revision: number; turnOn: readon
     turnOn: [
       ['silenceTrim', 'enabled'],
       ['transitions', 'equalPowerCrossfade'],
-      ['transitions', 'fadeAudibleEnd'],
       ['transitions', 'tailFromCurve'],
       ['embedding', 'audioEnergy', 'fillEmpty'],
     ],
@@ -43,6 +51,27 @@ export const DEFAULTS_REVISION = Math.max(0, ...DEFAULTS_UPGRADES.map(u => u.rev
 export function storedDefaultsRevision(stored: unknown): number {
   const v = (stored as { defaultsRevision?: unknown } | null)?.defaultsRevision;
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0;
+}
+
+/** A settings.json written by a save: every save writes each section whole,
+ * so a section object is the mark. A seed file (a new station's name, #1960)
+ * or no file at all has none. */
+export function savedStation(stored: unknown): boolean {
+  const s = (stored ?? {}) as Record<string, unknown>;
+  return ['tts', 'transitions', 'silenceTrim'].some(k => s[k] != null && typeof s[k] === 'object');
+}
+
+/** What boot must save: the settings switched on at load, for a station that
+ * has saved before. Empty otherwise, so boot writes nothing. */
+export function toSaveAtBoot(stored: unknown, turnedOn: readonly SettingPath[]): SettingPath[] {
+  return turnedOn.length > 0 && savedStation(stored) ? [...turnedOn] : [];
+}
+
+/** tts.voiceLevelling when settings.json holds no boolean for it: on for a
+ * station that never saved, off for one that did (absent or malformed keeps
+ * the pre-existing behaviour, an upgrade is byte-identical for its voices). */
+export function voiceLevellingUnset(stored: unknown): boolean {
+  return !savedStation(stored);
 }
 
 /** The settings a station at `revision` has yet to be switched on for. */
@@ -67,7 +96,6 @@ export function defaultsUpgradeLine(paths: readonly SettingPath[]): string {
   const names: Record<string, string> = {
     'silenceTrim.enabled': 'silence trim',
     'transitions.equalPowerCrossfade': 'equal-power crossfades (after the next mixer restart)',
-    'transitions.fadeAudibleEnd': 'fade-outs cut where they go quiet',
     'transitions.tailFromCurve': 'track endings read from the whole-file loudness curve',
     'embedding.audioEnergy.fillEmpty': 'energy from the audio for tracks the tagger left without one',
   };

@@ -103,6 +103,8 @@ import {
   defaultsUpgradeLine,
   pendingTurnOn,
   storedDefaultsRevision,
+  toSaveAtBoot,
+  voiceLevellingUnset,
   type SettingPath,
 } from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
@@ -385,13 +387,6 @@ export function migratedFromCandidatePool(): boolean {
 // What load() switched on for this station that no save has written yet
 // (settings/defaults-upgrade.ts); boot saves it once.
 let defaultsUpgradePending: SettingPath[] = [];
-
-// A station whose settings.json came from a save: every save writes each
-// section whole, so a section object is the mark. A seed file (a new
-// station's name, #1960) or no file at all has none.
-function savedBefore(stored: Record<string, unknown>): boolean {
-  return ['tts', 'transitions', 'silenceTrim'].some(k => stored[k] != null && typeof stored[k] === 'object');
-}
 
 /**
  * Saves the recommended defaults load() switched on, once, through update(),
@@ -892,7 +887,7 @@ export async function load() {
     scheduleOverride,
     steer: normalizeSteer(stored.steer),
     tts: {
-      voiceLevelling: ttsVoiceLevellingSchema.catch(DEFAULTS.tts.voiceLevelling).parse(stored.tts?.voiceLevelling),
+      voiceLevelling: ttsVoiceLevellingSchema.catch(voiceLevellingUnset(stored)).parse(stored.tts?.voiceLevelling),
       // Station-wide voice switch. Coerce missing/non-boolean (every settings.json
       // written before this key existed) to the default `true`, so an upgrade is
       // byte-identical. See DEFAULTS.tts.enabled.
@@ -1529,7 +1524,7 @@ export async function load() {
   const turnOn = pendingTurnOn(storedDefaultsRevision(stored));
   applyTurnOn(loaded, turnOn);
   loaded.defaultsRevision = DEFAULTS_REVISION;
-  defaultsUpgradePending = turnOn.length > 0 && savedBefore(stored) ? turnOn : [];
+  defaultsUpgradePending = toSaveAtBoot(stored, turnOn);
   setCache(loaded);
   if (typeof stored.timezone === 'string' && stored.timezone.trim() && !loaded.timezone) {
     console.warn(`[settings] ignoring invalid timezone "${stored.timezone.trim()}" — using Auto (container TZ)`);

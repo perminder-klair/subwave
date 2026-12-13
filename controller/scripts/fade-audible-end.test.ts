@@ -133,12 +133,12 @@ test('outro_json keeps a valid curve and drops a malformed one', () => {
 
 // ── settings ─────────────────────────────────────────────────────────────────
 
-test('absent/malformed settings coerce to on (the default) and 20 dB', async () => {
-  await coldLoad({ defaultsRevision: 1 }, { bare: true });
-  assert.equal(settings.get().transitions.fadeAudibleEnd, true);
+test('absent/malformed settings coerce to off and 20 dB', async () => {
+  await coldLoad({}, { bare: true });
+  assert.equal(settings.get().transitions.fadeAudibleEnd, false);
   assert.equal(settings.get().transitions.fadeAudibleEndDb, 20);
-  await coldLoad({ defaultsRevision: 1, transitions: { fadeAudibleEnd: 'yes', fadeAudibleEndDb: 'loud' } }, { bare: true });
-  assert.equal(settings.get().transitions.fadeAudibleEnd, true);
+  await coldLoad({ transitions: { fadeAudibleEnd: 'yes', fadeAudibleEndDb: 'loud' } }, { bare: true });
+  assert.equal(settings.get().transitions.fadeAudibleEnd, false);
   assert.equal(settings.get().transitions.fadeAudibleEndDb, 20);
   for (const db of [14.9, 35.1, -20, Number.NaN, null, '25']) {
     await coldLoad({ transitions: { fadeAudibleEndDb: db } });

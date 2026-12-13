@@ -348,9 +348,10 @@ export const DEFAULTS = {
     // jingleRatio: 0). Manual /dj/segment triggers stay exempt. Policy lives in
     // exactly one place: broadcast/voice-policy.ts.
     enabled: true,
-    // On for a station that has never saved; one that has saved stored its own
-    // value, so a hand-calibrated voice mix is kept on upgrade. Not in the
-    // upgrade's switch-on list for that reason (settings/defaults-upgrade.ts).
+    // On for a station that has never saved. One that has saved keeps the value
+    // it stored, and reads off where its save predates the key, so a
+    // hand-calibrated voice mix is kept on upgrade (settings/defaults-upgrade.ts
+    // voiceLevellingUnset; not in the upgrade's switch-on list).
     voiceLevelling: true,
     defaultEngine: 'piper',
     // Operator-chosen rescue voice — the TTS analogue of settings.llm.fallback.
@@ -813,8 +814,9 @@ export const DEFAULTS = {
     // within fadeAudibleEndDb of the track's own loudness (music/silence-trim.ts).
     // Off = the floor's cut. A controller-side cue point, so no mixer restart:
     // it applies from the next queued track; tracks without a curve keep the
-    // floor's cut. On by default (settings/defaults-upgrade.ts).
-    fadeAudibleEnd: true,
+    // floor's cut. Opt-in, and not in the recommended-defaults upgrade
+    // (settings/defaults-upgrade.ts): it can cut a quiet coda, which is music.
+    fadeAudibleEnd: false,
     fadeAudibleEndDb: 20,
     // Read the tail's level readings (fade or cold, wind-down start, tail
     // loudness, the audible-end curve) off the whole-file loudness curve

@@ -940,7 +940,7 @@ sample) and `scripts/tail-placement.test.ts` (versions, the tolerance, live
 promotion, no overwrite, the request and the stamp end to end).
 
 **Tail v3 adds the tail's short-term loudness curve, and a fade can be cut at
-its AUDIBLE end** (`transitions.fadeAudibleEnd`, on by default and turned on once by the upgrade, `settings/defaults-upgrade.ts`, and
+its AUDIBLE end** (`transitions.fadeAudibleEnd`, off by default and left out of the recommended-defaults upgrade, because it can cut a quiet coda, and
 `transitions.fadeAudibleEndDb`, 15–35, default 20). The silence trim's absolute
 floor (-50 dBFS) is the right cut for dead air, but on a FADE it lands seconds
 after the music stopped being audible: measured on production, a fade whose
