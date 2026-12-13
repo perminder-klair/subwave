@@ -9,7 +9,7 @@ import { useOnAir } from './onAir';
 import styles from './landing.module.css';
 
 const LINKS = [
-  { href: '/desktop', label: 'Desktop' },
+  { href: '/studio', label: 'Studio' },
   { href: '/manual', label: 'Manual' },
   { href: '/setup', label: 'Setup' },
 ] as const;

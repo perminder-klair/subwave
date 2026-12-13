@@ -16,8 +16,8 @@ import {
 } from '@/lib/desktopDownloads';
 import s from './download.module.css';
 
-// /download's two working parts: the one big button for the computer the
-// visitor is on, and under it every build, a column per system.
+// /download's two working parts: the headline and one button for the computer
+// the visitor is on, and under them every build, a column per system.
 //
 // The server reads the system from the request (page.tsx) and renders the
 // right button first time, so nothing shifts on load. Only two things need the
@@ -32,11 +32,6 @@ const APP_STORE_URL = 'https://apps.apple.com/app/sub-wave/id6778786696';
 const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.getsubwave.app';
 
 const OS_NAME: Record<DesktopOs, string> = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
-const THIS: Record<DesktopOs, string> = {
-  mac: 'For this Mac',
-  windows: 'For this PC',
-  linux: 'For this computer',
-};
 const SYSTEMS: DesktopOs[] = ['mac', 'windows', 'linux'];
 
 function isDesktop(os: VisitorOs): os is DesktopOs {
@@ -106,19 +101,30 @@ export default function DownloadPicker({
   const phone = os === 'ios' || os === 'android';
   const hint = started ? installHint(started) : null;
 
+  // The headline names the visitor's system, so the page says at a glance what
+  // the button below it will fetch.
+  const headline =
+    picked && isDesktop(os)
+      ? `Download for ${OS_NAME[os]}.`
+      : phone
+        ? 'This one is for a computer.'
+        : 'Download the desktop app.';
+
   return (
     <>
-      <div className={s.panel}>
-        <div className={s.main}>
+      <div className={s.top}>
+        <div className={s.lead}>
+          <h1 className={s.h1}>{headline}</h1>
+          <p className={s.what}>
+            The SUB/WAVE desktop app: a player for any station, and the Studio for running your
+            own.
+          </p>
+
           {picked && isDesktop(os) ? (
             <>
-              <p className={s.tag}>
-                <span className={s.lamp} aria-hidden="true" />
-                {THIS[os]}
-              </p>
               <a href={picked.primary.url} className={s.go} onClick={() => setStarted(picked.primary)}>
                 <span className={s.goText}>
-                  <b>Download for {OS_NAME[os]}</b>
+                  <b>Download</b>
                   <span>{meta(picked.primary)}</span>
                 </span>
                 <span className={s.goArrow} aria-hidden="true">
@@ -126,28 +132,21 @@ export default function DownloadPicker({
                 </span>
               </a>
               {picked.others.length > 0 ? (
-                <ul className={s.alts}>
-                  {picked.others.map((b) => (
-                    <li key={b.id}>
-                      <a href={b.url} className={s.alt} onClick={() => setStarted(b)}>
-                        <b>{b.label}</b>
-                        <span>
-                          {b.kind}
-                          {b.bytes ? ` · ${formatSize(b.bytes)}` : ''}
-                        </span>
-                        <i aria-hidden="true">↓</i>
+                <p className={s.others}>
+                  {os === 'mac' ? 'Not this Mac?' : 'Another package?'}{' '}
+                  {picked.others.map((b, i) => (
+                    <span key={b.id}>
+                      {i > 0 ? ' · ' : ''}
+                      <a href={b.url} onClick={() => setStarted(b)}>
+                        {b.label} ({b.kind})
                       </a>
-                    </li>
+                    </span>
                   ))}
-                </ul>
+                </p>
               ) : null}
             </>
           ) : phone ? (
             <>
-              <p className={s.tag}>
-                <span className={s.lamp} aria-hidden="true" />
-                {os === 'ios' ? 'For this iPhone or iPad' : 'For this phone'}
-              </p>
               <a
                 href={os === 'ios' ? APP_STORE_URL : GOOGLE_PLAY_URL}
                 target="_blank"
@@ -155,35 +154,17 @@ export default function DownloadPicker({
                 className={s.go}
               >
                 <span className={s.goText}>
-                  <b>{os === 'ios' ? 'Get it on the App Store' : 'Get it on Google Play'}</b>
-                  <span>The desktop app is for a computer. Its builds are listed below.</span>
+                  <b>{os === 'ios' ? 'Get the iPhone app' : 'Get the Android app'}</b>
+                  <span>{os === 'ios' ? 'On the App Store' : 'On Google Play'}</span>
                 </span>
                 <span className={s.goArrow} aria-hidden="true">
                   ↗
                 </span>
               </a>
+              <p className={s.others}>The desktop builds are listed below, for when you are at a computer.</p>
             </>
           ) : (
-            <>
-              <p className={s.tag}>
-                <span className={s.lamp} aria-hidden="true" />
-                Pick your computer
-              </p>
-              <ul className={s.alts}>
-                {SYSTEMS.map((sys) => {
-                  const p = pickBuilds(release, sys, { macArch, linux: linuxBuild });
-                  return p ? (
-                    <li key={sys}>
-                      <a href={p.primary.url} className={s.alt} onClick={() => setStarted(p.primary)}>
-                        <b>{OS_NAME[sys]}</b>
-                        <span>{meta(p.primary)}</span>
-                        <i aria-hidden="true">↓</i>
-                      </a>
-                    </li>
-                  ) : null;
-                })}
-              </ul>
-            </>
+            <p className={s.others}>Pick your computer from the builds below.</p>
           )}
 
           <div className={s.status} role="status" aria-live="polite">
@@ -208,9 +189,14 @@ export default function DownloadPicker({
             </a>
           </p>
         </div>
-        <div className={s.shot} aria-hidden="true">
-          <img src="/screenshots/apps/desktop.webp" alt="" width={1400} height={943} decoding="async" />
-        </div>
+        <img
+          className={s.shot}
+          src="/screenshots/apps/desktop.webp"
+          alt="The SUB/WAVE desktop app: a track on air, with the booth open beside it"
+          width={1400}
+          height={943}
+          decoding="async"
+        />
       </div>
 
       <section className={s.all} aria-labelledby="all-builds">

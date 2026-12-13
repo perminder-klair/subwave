@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
-import d from './desktop.module.css';
+import d from './studio.module.css';
 
 // "It has a key for everything. So does this page." Five of the app's screens,
 // each on the key that opens it in the app. The keys are real buttons (a

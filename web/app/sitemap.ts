@@ -8,7 +8,7 @@ const ROUTES = [
   '/',
   '/listen',
   '/landing',
-  '/desktop',
+  '/studio',
   '/download',
   '/community',
   '/stations',

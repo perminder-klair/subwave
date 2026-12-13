@@ -78,7 +78,7 @@ export default function DesktopApp() {
         <h2>Run it from the same sheet.</h2>
         <p>
           The sheet that installed the station also starts it, stops it, updates it and puts
-          it on a public address. <Link href="/desktop" className="bs-link">The desktop page</Link>{' '}
+          it on a public address. <Link href="/studio" className="bs-link">The Studio page</Link>{' '}
           shows the rest of the app, the Studio included.
         </p>
         <div className="bs-callout">

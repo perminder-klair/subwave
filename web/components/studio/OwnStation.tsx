@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
-import d from './desktop.module.css';
+import d from './studio.module.css';
 
 // "A station of your own": the two ways the app offers, each as the steps the
 // app walks through. Flipping the switch lights the steps one at a time and

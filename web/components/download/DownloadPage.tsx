@@ -9,7 +9,7 @@ import {
 import DialFooter from '../landing/DialFooter';
 import Masthead from '../landing/Masthead';
 import l from '../landing/landing.module.css';
-import d from '../desktop/desktop.module.css';
+import d from '../studio/studio.module.css';
 import DownloadPicker from './DownloadPicker';
 import s from './download.module.css';
 
@@ -48,13 +48,11 @@ export default function DownloadPage({
 
       <main id="download-main">
         <section className={cn(l.sec, l.hot, s.hero)}>
-          <p className={d.label}>SUB/WAVE for the desktop</p>
-          <h1 className={d.h1}>Get the receiver.</h1>
-
           {release ? (
             <DownloadPicker release={release} initialOs={os} linuxBuild={linuxBuild} released={released} />
           ) : (
             <div className={s.down}>
+              <h1 className={l.h2x}>Download the desktop app.</h1>
               <p className={l.lede}>
                 This page could not read the latest release just now. The files are on the
                 app&rsquo;s release page, for macOS, Windows and Linux.
@@ -91,7 +89,7 @@ export default function DownloadPage({
                 </li>
               </ol>
               <div className={d.acts}>
-                <Link href="/desktop" className={l.btn}>
+                <Link href="/studio" className={l.btn}>
                   See what is in the app <span aria-hidden="true">→</span>
                 </Link>
                 <Link href="/setup/desktop" className={l.textLink}>
