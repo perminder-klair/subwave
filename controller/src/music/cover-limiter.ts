@@ -19,7 +19,14 @@ import { createFifoLimiter } from '../util/fifo-limiter.js';
 export const COVER_MAX_IN_FLIGHT = 4;
 export const COVER_QUEUE_DEADLINE_MS = 10_000;
 
+// Tests shorten the deadline to reach the 503 without waiting 10 s.
+let queueDeadlineMs = COVER_QUEUE_DEADLINE_MS;
+
+export function _setCoverQueueDeadlineForTests(ms: number | null): void {
+  queueDeadlineMs = ms ?? COVER_QUEUE_DEADLINE_MS;
+}
+
 export const coverLimiter = createFifoLimiter({
   max: COVER_MAX_IN_FLIGHT,
-  queueTimeoutMs: COVER_QUEUE_DEADLINE_MS,
+  queueTimeoutMs: () => queueDeadlineMs,
 });

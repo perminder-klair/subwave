@@ -256,9 +256,23 @@ export function candidateFilterTracks() {
   return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
+// The rows candidateFilterTracks walks, as id, title and artist only.
+export function trackTitles() {
+  return loaded ? rejectHeld(db.trackTitles()) : [];
+}
+
 export async function* candidateFilterTrackBatches() {
   if (!loaded) return;
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
+}
+
+export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {
+  if (!language || !loaded) return [];
+  return blocklist.rejectBlocked(db.songsByLanguage(language));
+}
+
+export function languagesByIds(ids: readonly string[]): Map<string, db.LanguageTagProjection> {
+  return loaded ? db.languagesByIds(ids) : new Map();
 }
 
 // One library row in the same slim shape every pool source hands back, so

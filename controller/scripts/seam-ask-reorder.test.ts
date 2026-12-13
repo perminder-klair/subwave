@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { listen } from './test-utils/http.js';
+import { listen, failingMusicServer } from './test-utils/http.js';
 
 // ── a fake Liquidsoap with a dj_queue ───────────────────────────────────────
 let djQueue: { rid: string; id: string; uri: string }[] = [];
@@ -62,7 +62,8 @@ process.env.LIQUIDSOAP_PORT = String(mixerAddress.port);
 const root = createTempDir(join(tmpdir(), 'subwave-seam-ask-reorder-'));
 process.env.STATE_DIR = root;
 process.env.LRCLIB_URL = 'http://127.0.0.1:9';
-process.env.NAVIDROME_URL = 'http://127.0.0.1:9';
+// It answers every call with an error at once (test-utils/http.ts).
+process.env.NAVIDROME_URL = await failingMusicServer();
 delete process.env.ADMIN_USER;
 delete process.env.ADMIN_PASS;
 

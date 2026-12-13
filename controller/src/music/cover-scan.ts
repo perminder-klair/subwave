@@ -18,6 +18,12 @@ import * as subsonic from './subsonic.js';
 import { SCAN_READ_WAIT_MS, scanReadFresh, type CoverScanState } from './cover-policy.js';
 
 let last: { at: number; state: CoverScanState } | null = null;
+// Tests shorten the wait to reach a slow read without waiting 2 s.
+let readWaitMs = SCAN_READ_WAIT_MS;
+
+export function _setScanReadWaitForTests(ms: number | null): void {
+  readWaitMs = ms ?? SCAN_READ_WAIT_MS;
+}
 let inflight: Promise<CoverScanState> | null = null;
 let generation = 0;
 
@@ -39,7 +45,7 @@ export async function coverScanState(): Promise<CoverScanState> {
   if (last && scanReadFresh(last.at, Date.now())) return last.state;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<CoverScanState>((resolve) => {
-    timer = setTimeout(() => resolve(null), SCAN_READ_WAIT_MS);
+    timer = setTimeout(() => resolve(null), readWaitMs);
     timer.unref?.();
   });
   try {

@@ -43,10 +43,16 @@ export const MIN_GAP_MS = requestGapMs(MB_ROOT);
 // musicbrainz.org. A mirror's gap is 0: one request at a time, unspaced.
 let gate: Promise<void> = Promise.resolve();
 let lastStart = 0;
+// Tests only: the spacing between request starts (null restores MIN_GAP_MS).
+let gapMs = MIN_GAP_MS;
+
+export function _setMusicBrainzGapForTests(ms: number | null): void {
+  gapMs = ms ?? MIN_GAP_MS;
+}
 
 function throttled<T>(fn: () => Promise<T>): Promise<T> {
   const run = gate.then(async () => {
-    const wait = lastStart + MIN_GAP_MS - Date.now();
+    const wait = lastStart + gapMs - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastStart = Date.now();
     return fn();

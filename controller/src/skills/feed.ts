@@ -487,12 +487,18 @@ interface FeedFailure { key: string; url: string; error: string }
 // merge that waited past it would lose the feeds that answered, and its abandoned
 // run would then burn items nobody received. A feed still out at this point has
 // failed: it takes the skip path, with time left to hand back the rest.
-const MERGED_FEED_DEADLINE_MS = 6_000;
+export const MERGED_FEED_DEADLINE_MS = 6_000;
+// Tests shorten it, so a hung feed fails in milliseconds rather than 6 s.
+let mergedDeadlineMs = MERGED_FEED_DEADLINE_MS;
+
+export function _setMergedFeedDeadlineForTests(ms: number | null): void {
+  mergedDeadlineMs = ms ?? MERGED_FEED_DEADLINE_MS;
+}
 
 // Every reason here came through fetchHeadlines, so its message holds no URL.
 function failureText(reason: unknown): string {
   if (!(reason instanceof Error)) return 'fetch failed';
-  return reason.name === 'AbortError' ? `no answer within ${MERGED_FEED_DEADLINE_MS / 1000}s` : reason.message;
+  return reason.name === 'AbortError' ? `no answer within ${mergedDeadlineMs / 1000}s` : reason.message;
 }
 
 // A feed named in a log line: host and path. The query is dropped, both for
@@ -525,7 +531,7 @@ async function fetchMerged(
   const feeds = [{ key: FEED_URL_KEY, url: feed.url }, ...Object.entries(feed.extraUrls || {}).map(([key, url]) => ({ key, url }))];
   const opts = { maxItems: feed.maxItems, maxAgeDays: feed.maxAgeDays ?? null };
   if (feeds.length === 1) return fetchHeadlines({ feedUrl: feed.url, ...opts });
-  const results = await Promise.allSettled(feeds.map(({ url }) => fetchHeadlines({ feedUrl: url, ...opts, deadlineMs: MERGED_FEED_DEADLINE_MS, requireFeed: true })));
+  const results = await Promise.allSettled(feeds.map(({ url }) => fetchHeadlines({ feedUrl: url, ...opts, deadlineMs: mergedDeadlineMs, requireFeed: true })));
   const lists = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   const failures = results.flatMap((r, i) => (r.status === 'rejected'
     ? [{ ...feeds[i], error: failureText(r.reason) }]
