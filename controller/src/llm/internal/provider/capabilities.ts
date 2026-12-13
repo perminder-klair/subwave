@@ -8,7 +8,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReason
 import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
   MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
-  geminiAlwaysThinksModelId, openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
+  openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
 interface ThinkingArgs {
@@ -159,7 +159,7 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
     if (openaiModelId(modelId)) return REASONING_RULES.openaiModels(args);
     if (gemmaModelId(modelId)) return undefined;
     if (reasoning && !forceNoThink) return onLevel(effort, undefined);
-    return geminiAlwaysThinksModelId(modelId) ? undefined : 'none';
+    return cheaperInferenceGeminiRefusesNone(modelId) ? undefined : 'none';
   },
   // A gateway that serializes the level to whatever vendor the `provider/model`
   // id resolves to. Gemma downstreams are the exception, same 400 as the google
@@ -373,6 +373,17 @@ const THINKING_MANDATORY_GEMINI_RE = /gemini-(?:2[-.]5|3(?:[-.]\d+)?)-pro\b/i;
 
 export function thinkingMandatoryGeminiModel(modelId: string): boolean {
   return THINKING_MANDATORY_GEMINI_RE.test(String(modelId || ''));
+}
+
+// Cheaper Inference's own Gemini quirk, wider than the list above: it answers
+// 'none' with 400 "Gemini 3 thinking cannot be disabled" on every Gemini from
+// 3 on, Flash included, while 2.x takes it (probed, #2564). So
+// openaiModelsElseNone sends these ids no field with reasoning off. An id with
+// no generation number (gemini-exp-1206) counts too, which also sends nothing.
+const CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE = /(?:^|\/)gemini-(?![12][.-])/i;
+
+export function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
+  return CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE.test(String(modelId || ''));
 }
 
 // Body fields through which an operator already says how a hosted model
