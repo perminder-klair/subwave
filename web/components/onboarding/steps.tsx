@@ -38,6 +38,7 @@ import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
 import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
 import { SourcePicker } from '../admin/music/SourcePicker';
+import { llmNext } from './llmGate';
 import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
@@ -81,11 +82,11 @@ function TestPill({ result }: { result: { ok: boolean | null; msg?: string } }) 
   );
 }
 
-function NextButton({ disabled }: { disabled: boolean }) {
+function NextButton({ disabled, label = 'Next →' }: { disabled: boolean; label?: string }) {
   return (
     <div className="mt-2 flex justify-end">
       <Button type="submit" variant="solid" disabled={disabled}>
-        Next →
+        {label}
       </Button>
     </div>
   );
@@ -341,6 +342,9 @@ const llmStepSchema = z.object({
 export function LlmStep({ w }: { w: WizardController }) {
   const [busy, setBusy] = useState(false);
   const [brainCheck, setBrainCheck] = useState<{ ok: boolean; msg: string } | null>(null);
+  // The values whose test failed on Next: the step held once to say so, and
+  // Next with the same values goes on (the model can be fixed in Settings).
+  const [heldFor, setHeldFor] = useState<string | null>(null);
   const form = useZodForm(llmStepSchema, {
     provider: w.data.llm.provider,
     model: w.data.llm.model,
@@ -418,6 +422,24 @@ export function LlmStep({ w }: { w: WizardController }) {
       setBrainCheck({ ok: c.ok, msg: c.message });
       if (!c.ok) return;
       djBrainVoice = c.voice;
+    } else {
+      // Untested values are tested here; a failure holds the step once
+      // (llmGate.ts).
+      const key = JSON.stringify(liveValues);
+      let ok = testedRef.current === key ? w.data.llmTest.ok : null;
+      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'test') {
+        setBusy(true);
+        testedRef.current = key;
+        try {
+          ok = (await w.testLlm(v)).ok;
+        } finally {
+          setBusy(false);
+        }
+      }
+      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
+        setHeldFor(key);
+        return;
+      }
     }
     w.patch({
       llm: v,
@@ -553,7 +575,15 @@ export function LlmStep({ w }: { w: WizardController }) {
         {isDjBrain && brainCheck && !brainCheck.ok && (
           <p role="alert" className="text-sm text-destructive">{brainCheck.msg}</p>
         )}
-        <NextButton disabled={busy || !form.formState.isValid} />
+        {heldFor !== null && heldFor === JSON.stringify(liveValues) && !w.data.llmTest.ok && (
+          <p role="alert" className="text-sm text-destructive">
+            The station couldn&apos;t get an answer from this model, so the DJ would stay quiet. Fix it above, or continue and set it later in Settings.
+          </p>
+        )}
+        <NextButton
+          disabled={busy || !form.formState.isValid}
+          label={busy ? 'Testing…' : heldFor !== null && heldFor === JSON.stringify(liveValues) ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
