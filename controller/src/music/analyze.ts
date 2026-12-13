@@ -47,8 +47,9 @@ export interface AnalyzeOptions {
   // defaults from ANALYZE_VOCAL_ACTIVITY / settings.audio.vocalActivity.
   vocalBackfill?: boolean;
   // Widen with the whole-file facets (loudness v2 + edges) over every track
-  // that needs them; defaults from ANALYZE_WHOLE_FILE. The first analysis after
-  // setup turns it on for that run alone (setup/first-analysis.ts).
+  // that needs them; defaults from ANALYZE_WHOLE_FILE (on unless set off). The
+  // first analysis after setup asks for it even when the env turns it off
+  // (setup/first-analysis.ts).
   wholeFileBackfill?: boolean;
   // A facet plan (music/acoustics-plan.ts) REPLACES the scope: exactly its
   // tracks, each with its own worker flags. reAnalyze and the four widenings
@@ -183,7 +184,7 @@ export interface AnalyzeStats {
   audioEmbedded: number;
   // Includes instrumentals (stored as []). 0 when off or demucs is absent.
   vocalAnalyzed: number;
-  // The opt-in whole-file backfill that followed the pass (absent when it
+  // The whole-file backfill that followed the pass (absent when it
   // did not run).
   wholeFile?: { analyzed: number; failed: number; scope: number };
   // The automatic tail retake that followed (absent when it planned nothing).
@@ -241,7 +242,7 @@ function automaticPlan(input: Omit<PlanInput, 'where'>): AcousticsPlan {
   return planAcoustics({ ...input, ids: isServed ? input.ids.filter(isServed) : input.ids, where: { kind: 'needs' } });
 }
 
-// The opt-in whole-file backfill (ANALYZE_WHOLE_FILE, or `on` for one run): a
+// The whole-file backfill (ANALYZE_WHOLE_FILE, on by default, or `on` for one run): a
 // facet plan for loudness v2 + edges over every track that needs either (or
 // over `ids`), exactly what `--facets loudness,edges` would plan. null when the
 // switch is off; an analyzer known to lack the facets gets nothing planned
@@ -270,7 +271,7 @@ export async function wholeFileBackfillPlan(
   });
 }
 
-// Why the opt-in backfill planned nothing for tracks that need it. Only an
+// Why the backfill planned nothing for tracks that need it. Only an
 // analyzer that SAYS it cannot run the facets is known to lack them; one that
 // has not said is either an image that predates them or one whose workers had
 // not started when it was asked, and is asked again next run.
@@ -338,7 +339,7 @@ function hasMeasuredTail(t: { outro?: unknown; tailSilenceMs?: number | null } |
 
 export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<AnalyzeStats> {
   if (opts.plan) return runAnalysisPassOnce(opts);
-  // The whole-file facets ride a regular run only when the operator opted in,
+  // The whole-file facets ride a regular run while the lane is on (the default),
   // as facet plans (same quiet gate, same failure rules). The regular pass
   // places each track's tail window from its stored edges
   // (analyzer.tailWindowFor), so the tracks it is about to analyse get theirs

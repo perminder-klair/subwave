@@ -681,8 +681,9 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    again every two minutes and at boot until it starts; it is dropped without
    starting only when the catalogue gains analysed rows some other way, or the
    station is hosted. The decisions are `setup/first-analysis-policy.ts`, the
-   arming, retry and logging `setup/first-analysis.ts`. Otherwise, an opt-in
-   backfill: `ANALYZE_WHOLE_FILE=1` (or `--whole-file` for one run) makes every
+   arming, retry and logging `setup/first-analysis.ts`. Otherwise, the
+   backfill: `ANALYZE_WHOLE_FILE` (on by default since #2585; `0` turns it off,
+   and `--whole-file` asks for it for one run) makes every
    regular analysis run carry the same plan
    over the tracks that need either facet (`wholeFileBackfillPlan`), under the
    same quiet gate and failure rules; it widens only on an analyzer that
@@ -691,9 +692,20 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    placed from fresh edges on its one read (the tail facet, below), then, after
    the regular pass, for the rest of the library, so a library-wide backfill
    never holds a new track's bpm and key back. A slice that throws is logged
-   and skipped, never fatal to the regular pass. The whole-file lane is off by
-   default, so an upgrade is byte-identical as far as it goes: a first library
-   pass reads every file once. (Every regular run then ends with the tail
+   and skipped, never fatal to the regular pass. **The lane is on by default,
+   and that is an announced upgrade change** (#2585): it is what the waveform
+   bars (`GET /library/track/:id/peaks`, `GET /now-playing/peaks`) are drawn
+   from, and with it off every station answered `peaks: null` for every track.
+   An existing station's next analysis run (a Library press, or a scheduled
+   tagging run that analyses) reads every file once, whole, from the music
+   server, `ANALYZE_WHOLE_FILE_CONCURRENCY` at a time, under the quiet gate.
+   What it measures changes what airs for each track it reaches: the `edges`
+   facet outranks the window figures in silence trim, the tail retake places
+   tails from those edges, and loudness v2 replaces the window figure the seam
+   gain reads. The Library's DJ-ready count takes any loudness figure, window
+   or whole-file, so it does not drop to zero while that read runs. A station
+   on a slow music server or a very large library sets `ANALYZE_WHOLE_FILE=0`
+   to keep the old behaviour. (Every regular run then ends with the tail
    retake, the tail facet's rule 6, which places the tails those edges now
    allow. That retake is not part of the lane: it runs with the lane off too,
    wherever edges are stored, and is a behaviour change of #2482.) Requests carrying
@@ -758,7 +770,7 @@ file beyond the curve's frames, two bytes per 100 ms (`FrameLog`). Ten rules:
    (a mono one upmixed for its edges, as above), and a failed probe measures
    the file as it is, as before.
 
-The window path (the default, without `ANALYZE_WHOLE_FILE`) follows the same
+The window path (with `ANALYZE_WHOLE_FILE=0`, and for a track the lane has not reached) follows the same
 rule: `measure_loudness` measures a decode of more than two channels as its
 stereo downmix (`stereo_downmix`, the same matrix over the WAV/FLAC default
 channel orders for 3 to 8 channels). Before it, pyloudnorm refused anything
@@ -1177,7 +1189,7 @@ The four routes are in the Connect catalog (`connect/catalog.ts`, the Library gr
 
 So a bar is a loudness reading, not a sample peak, which is what `scale: "loudness"` says. Short-term loudness smooths over 3 s: the bars show a track's shape (intro, breakdown, drop, fade), not each drum hit.
 
-**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass is opt-in, `ANALYZE_WHOLE_FILE=1` or `npm run analyze -- --facets loudness`, and a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
+**A track the pass has not read answers `{ id, peaks: null, reason }` with a 200**, at once, so the client keeps its plain seek bar. The reasons are `not-measured` (no curve stored: the whole-file pass has not reached the track, or `ANALYZE_WHOLE_FILE=0` turned it off and nobody ran `npm run analyze -- --facets loudness`; a window loudness figure carries no curve), `no-curve` (the pass ran and had none to give, or the stored value does not parse) and `too-short` (under one 3 s window). Zeros would draw a silent track, and an error would read as a fault. 404 is only an id the library does not hold. Like the preview, this is the operator's own view, so a never-play track still answers.
 
 **Do not answer a missing curve by decoding on the read.** That puts ffmpeg, a full read of the file from the music server and seconds of CPU behind an admin click, on the controller that is also feeding the mixer. Coverage is the analysis pass's job: turn the whole-file pass on and the bars arrive as it reaches each track. True peaks, if they are ever wanted, are an analyzer change answered under a new `scale` value, not a change to what `loudness` bars mean: the ebur128 lines the worker already parses carry a per-frame true peak (`FTPK`), so it costs no second decode, but it needs a second stored series and one more whole-file read of every track already measured.
 

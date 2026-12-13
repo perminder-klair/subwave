@@ -140,7 +140,7 @@ process.env.NAVIDROME_USER = 'u';
 process.env.NAVIDROME_PASS = 'p';
 delete process.env.ANALYZE_AUDIO_EMBEDDING;
 delete process.env.ANALYZE_VOCAL_ACTIVITY;
-delete process.env.ANALYZE_WHOLE_FILE;
+process.env.ANALYZE_WHOLE_FILE = '0'; // on by default; these runs measure only what they plan
 
 const db = await import('../src/music/library-db.js');
 const P = await import('../src/music/acoustics-plan.js');
