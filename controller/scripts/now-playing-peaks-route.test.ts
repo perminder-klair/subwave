@@ -27,6 +27,7 @@ const { queue } = await import('../src/broadcast/queue.js');
 const { router } = await import('../src/routes/now-playing-peaks.js');
 const { router: adminPeaks } = await import('../src/routes/library/peaks.js');
 const { listenerPlay, cueInFor, cueOutFor } = await import('../src/broadcast/heard-play-policy.js');
+const { nowPlayingPeaksSchema } = await import('../src/schemas/peaks.js');
 
 await library.load();
 const song = { title: 'Song', artist: 'Artist', album: 'Album', duration: 240 };
@@ -175,10 +176,30 @@ test('the policy: a stem-blended play starts at byte zero; an unsent row is not 
   const blended = { track: { id: 'a' }, source: 'dj', sent: true, stemSeam: true, cueInSec: 7.7, cueOutSec: 200 };
   assert.equal(cueInFor(blended, () => 3), null);
   assert.equal(cueOutFor(blended, () => 3), 200);
+
+  // An unsent row up next answers with no record, so the cues are the policy's
+  // forecast, not a stamp the drain may still change.
   const unsent = { track: { id: 'a' }, source: 'dj', sent: false, cueInSec: 7.7 };
-  assert.equal(cueInFor(unsent, () => 3), 3, 'an unsent row is asked of the policy');
-  assert.equal(cueOutFor(unsent, () => null), null);
+  const forecast = listenerPlay('a', 'x', null, [], [unsent]);
+  assert.deepEqual(forecast, { play: null, when: 'next' });
+  assert.equal(cueInFor(forecast!.play, () => 3), 3, 'an unsent row is asked of the policy');
+  assert.equal(cueOutFor(forecast!.play, () => null), null);
+  const sent = { ...unsent, sent: true };
+  assert.deepEqual(listenerPlay('a', 'x', null, [], [sent]), { play: sent, when: 'next' }, 'a sent row carries its stamp');
+
+  // cueInFor is the rule /lyrics/current had: a record's stamp wins whatever its
+  // `sent`, and only an auto play or no record asks the policy.
+  assert.equal(cueInFor(unsent, () => 3), 7.7);
+  assert.equal(cueInFor({ ...unsent, source: 'auto' }, () => 3), 3);
+
   // The row up next is never the on-air track itself.
   const cur = { track: { id: 'x' } };
   assert.deepEqual(listenerPlay('x', 'x', cur, [], [{ track: { id: 'x' } }]), { play: cur, when: 'on-air' });
+});
+
+test('the answer schema: a `play` this client does not know reads as next, never as final', () => {
+  const ok = { id: 'a', peaks: null };
+  assert.equal(nowPlayingPeaksSchema.parse({ ...ok, play: 'cued' }).play, 'next');
+  assert.equal(nowPlayingPeaksSchema.parse(ok).play, 'next');
+  assert.equal(nowPlayingPeaksSchema.parse({ ...ok, play: 'recent' }).play, 'recent');
 });

@@ -20,11 +20,13 @@ export const PEAKS_UNAVAILABLE_REASONS = ['not-measured', 'no-curve', 'too-short
 
 // Which of the plays a listener may ask about this one is. `next` has not aired:
 // its cues are the queue's forecast until it does, so ask again once it is on air.
+// A value this client does not know reads as `next`, the one that asks again,
+// never as a final answer.
 export const PEAKS_PLAYS = ['on-air', 'recent', 'next'] as const;
 
 export const nowPlayingPeaksSchema = z.object({
   id: z.string(),
-  play: z.enum(PEAKS_PLAYS).catch('on-air'),
+  play: z.enum(PEAKS_PLAYS).catch('next'),
   // n bars from 0 to 1 across the WHOLE file, 0 to durationMs; null when the
   // track has none (`reason` says why), so the player keeps its stand-in.
   peaks: z.array(z.number()).nullable(),

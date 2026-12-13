@@ -47,6 +47,11 @@ export type ListenerPlayWhen = 'on-air' | 'recent' | 'next';
 // first: the rest of the order can still move under an edit, and a player
 // needs nothing past the next seam. A coast play has no row, so the track the
 // auto playlist airs next is never known here.
+//
+// A row not sent yet answers with no record (`play: null`), like an on-air
+// track with none: the drain stamps its cues only as it hands the row to the
+// mixer, so until then the cue helpers ask the trim policy, a forecast. Doing
+// that here, not in cueInFor, keeps cueInFor the rule /lyrics/current had.
 export function listenerPlay(
   songId: string,
   onAirId: string | null,
@@ -57,16 +62,15 @@ export function listenerPlay(
   const heard = heardPlay(songId, onAirId, current, history);
   if (heard !== undefined) return { play: heard, when: songId === onAirId ? 'on-air' : 'recent' };
   const next = upcoming[0];
-  if (next?.track?.id === songId && songId !== onAirId) return { play: next, when: 'next' };
+  if (next?.track?.id === songId && songId !== onAirId) return { play: next.sent ? next : null, when: 'next' };
   return undefined;
 }
 
-// Whether the queue has stamped this play's cue points: the drain writes them
-// as it hands the row to the mixer, so an aired play has them and an unsent
-// upcoming row does not yet. An auto-playlist play never has a record of its
-// cues: its playlist line carried the trim policy's.
+// Whether the queue has a record of this play's cue points: the drain stamps
+// them as it hands the row to the mixer. An auto-playlist play never has one:
+// its playlist line carried the trim policy's.
 function stamped(play: PlayRecord | null): play is PlayRecord {
-  return !!play && play.source !== 'auto' && (play.sent !== false);
+  return !!play && play.source !== 'auto';
 }
 
 // Where in the file the listener's clock for this play starts. That clock is
@@ -78,9 +82,10 @@ function stamped(play: PlayRecord | null): play is PlayRecord {
 //     renders over a trimmed head, so there is no trim to account for either.)
 //   - any other drained play starts at the cue the queue stamped, the one
 //     Liquidsoap got.
-//   - an auto-playlist play, or a row not sent yet, has no stamped cue, so the
-//     trim policy is asked, as /now-playing does. For an unsent row that is a
-//     forecast: the drain may still add a cue of its own.
+//   - an auto-playlist play, or no record at all (listenerPlay gives a row not
+//     sent yet none), has no stamped cue, so the trim policy is asked, as
+//     /now-playing does. For an unsent row that is a forecast: the drain may
+//     still add a cue of its own.
 export function cueInFor(play: PlayRecord | null, policyCueInSec: () => number | null): number | null {
   if (stamped(play)) return play.stemSeam ? null : (play.cueInSec ?? null);
   return policyCueInSec();
@@ -89,7 +94,10 @@ export function cueInFor(play: PlayRecord | null, policyCueInSec: () => number |
 // Where in the file the play ends, null for the file's own end. A drained play
 // ends at the cue the queue stamped (the trim, a length cap, a show-boundary
 // fade or a blend's exit, whichever comes first); otherwise the trim policy's,
-// on the same terms as cueInFor.
+// on the same terms as cueInFor. This is the file's last aired second, under
+// the crossfade too: a grid cross (`gridCrossSec`) only shortens how long the
+// exit overlaps the next track (queue/pure.ts exitOverlapSec), never where the
+// file stops, so it never moves this cue.
 export function cueOutFor(play: PlayRecord | null, policyCueOutSec: () => number | null): number | null {
   if (stamped(play)) return play.cueOutSec ?? null;
   return policyCueOutSec();
