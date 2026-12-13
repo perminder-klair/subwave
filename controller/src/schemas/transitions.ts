@@ -271,12 +271,16 @@ export const seamMarkersSchema = z.object({
      *  tail added); absent when its file can't be read. */
     durationSec: z.number().optional(),
   }).optional(),
-  /** The spoken clips that aired lately, oldest first, `voice` among them:
-   *  the mixer's marker names only its latest clip, so the lines of a
+  /** The DJ speech that aired in the last two minutes, oldest first: the
+   *  mixer's marker names only its latest clip, so the lines of a
    *  multi-voice exchange (banter) each replace the one before. From the
    *  controller's own record of what aired, so it starts empty after a
-   *  restart. `kind` is the segment's ('link', 'banter', ...); `personaName`
-   *  is who spoke, absent for the station's host. Absent on an older station. */
+   *  restart and omits a clip whose air time was not measured. An over-music
+   *  jingle ID is not speech and is never listed, though `voice` can name
+   *  one. `kind` is the segment's ('link', 'banter', ...); `personaName` is
+   *  the persona the line was written for (an exchange names every speaker,
+   *  the host included), absent when the segment named none. Absent on an
+   *  older station. */
   voices: z.array(z.object({
     startedAt: z.number(),
     voiceId: z.string(),

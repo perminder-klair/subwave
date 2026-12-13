@@ -205,6 +205,8 @@ const nonNegative = (v: unknown): number | undefined => {
 // draw one speaker of three. The queue records each clip as its air time is
 // measured (onSpoken); a clip whose air time is unknown is not recorded, and
 // the list starts empty after a restart, when `voice` still names the latest.
+// readSeamMarkers drops the clips that have aged out as it reads, so the list
+// stays bounded by time as well as by SPOKEN_MAX.
 const SPOKEN_KEEP_MS = 120_000;
 const SPOKEN_MAX = 24;
 type SpokenClip = NonNullable<SeamMarkers['voices']>[number];
