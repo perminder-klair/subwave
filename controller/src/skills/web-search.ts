@@ -60,9 +60,9 @@ function typedProviderError(provider: string, error: unknown): WebSearchProvider
   return new WebSearchProviderError(provider, reason, message, { cause: error });
 }
 
-// 30-min TTL cache keyed by provider, recency, objective and query. BOUNDED: the request path's
-// identifyRequestedTrack searches on a listener's free-text description, so the
-// key space is open-ended. Expired entries go first when the cap is reached, then
+// 30-min TTL cache keyed by provider, recency, objective and query. BOUNDED:
+// the request path's identifyRequestedTrack searches on a listener's free-text
+// description, so the key space is open-ended. Expired entries go first when the cap is reached, then
 // the least recently written.
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const CACHE_MAX_KEYS = 256;
