@@ -87,6 +87,37 @@
   background: var(--ink);
 }
 
+/* On a phone the bar is two rows, not four: the nameplate and the on-air chip,
+   then the sections on one line that scrolls sideways. Wrapped, it stood 180px
+   tall and stuck to the top of a 700px screen. */
+@media (max-width: 700px) {
+  .header {
+    gap: 0 12px;
+    padding-top: 6px;
+  }
+  .header > .chip {
+    max-width: min(240px, 52vw);
+    margin-left: auto;
+  }
+  .nav {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    gap: 0 22px;
+    margin-inline: calc(-1 * clamp(16px, 3.4vw, 48px));
+    padding-inline: clamp(16px, 3.4vw, 48px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+  .navLink {
+    flex: none;
+  }
+}
+
 /* ── Wordmark: an off-register plate that pulls into register on hover, and a
    slash that turns into a spinning record. Carried over from the broadsheet
    masthead (.bs-wordmark-plate). ─────────────────────────────────────────── */
