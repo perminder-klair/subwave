@@ -528,6 +528,17 @@ test('update() re-posting the same ratio asks for no restart', async () => {
   assert.equal(again.requiresRestart, false);
 });
 
+test('a partial Sub/Shows settings patch preserves its other pools', async () => {
+  const hostId = DEFAULTS.personas[0]!.id;
+  await settings.update({ subShows: { eligibleHostPersonaIds: [hostId] } });
+  await settings.update({ subShows: { eligibleSkillNames: ['look-ahead'] } });
+  assert.deepEqual(settings.get().subShows, {
+    eligibleHostPersonaIds: [hostId],
+    eligibleGuestPersonaIds: null,
+    eligibleSkillNames: ['look-ahead'],
+  });
+});
+
 test('update() refuses a bad value with the pre-conversion message', async () => {
   await assert.rejects(() => settings.update({ jingleRatio: 99999 }), (err: Error) => {
     assert.equal(err.message, JINGLE_MSG);
@@ -567,7 +578,7 @@ test('the converted keys are exactly the ones with schemas', () => {
     'pauseTalkMinSeconds', 'personas',
     'picker',
     'privacy', 'requests', 'schedule', 'scheduleOverride', 'scrobble', 'search',
-    'sfx', 'shows', 'silenceTrim', 'station', 'stationDescription', 'steer', 'stream',
+    'sfx', 'shows', 'silenceTrim', 'station', 'stationDescription', 'steer', 'stream', 'subShows',
     'tagger', 'theme', 'timezone', 'transitions', 'tts', 'ui', 'weather', 'weatherMoods',
     'webhooks', 'webhooksPolicy',
   ]);

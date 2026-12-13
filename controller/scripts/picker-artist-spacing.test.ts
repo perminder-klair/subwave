@@ -110,6 +110,15 @@ async function pick(window: number, q: any, songs = [repeat, fresh], mode = 'cho
   offered = [];
   clearPoolCache();
   clearPlaylistCache();
+  if (excluded.length) {
+    const id = 's_artist_spacing_exclusion';
+    await settings.update({
+      shows: [{ id, name: 'Test', personaId: settings.get().personas[0]!.id, excludedPlaylistIds: ['excluded'] }],
+      scheduleOverride: { showId: id, startedAt: Date.now() - 60_000, expiresAt: Date.now() + 60_000 },
+    });
+  } else {
+    await settings.update({ shows: [], scheduleOverride: null });
+  }
   const activeShow = excluded.length ? { excludedPlaylistIds: ['excluded'], name: 'Test' } : null;
   return pickViaPool(q, { dominantMood: null, activeShow, time: { period: 'day' } }, null, null, opts);
 }
@@ -190,9 +199,13 @@ test('a single eligible artist keeps music available and logs spacing relaxation
 
 test('excluded fresh artists cannot hide an eligible recent artist', async () => {
   const { q, logs } = snapshot();
-  assert.equal((await pick(24, q, [repeat, fresh], 'choose', [fresh]))?.song.id, repeat.id);
-  assert.deepEqual(offered[0].map(s => s.id), [repeat.id]);
-  assert.ok(logs.some(l => l.includes('spacing relaxed')));
+  try {
+    assert.equal((await pick(24, q, [repeat, fresh], 'choose', [fresh]))?.song.id, repeat.id);
+    assert.deepEqual(offered[0].map(s => s.id), [repeat.id]);
+    assert.ok(logs.some(l => l.includes('spacing relaxed')));
+  } finally {
+    await settings.update({ shows: [], scheduleOverride: null });
+  }
 });
 
 test('blocked tracks stay blocked when spacing relaxes', async () => {
