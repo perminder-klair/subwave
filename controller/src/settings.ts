@@ -97,6 +97,14 @@ import {
   rawMaxTrackSec,
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
+import {
+  applyTurnOn,
+  DEFAULTS_REVISION,
+  defaultsUpgradeLine,
+  pendingTurnOn,
+  storedDefaultsRevision,
+  type SettingPath,
+} from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
@@ -372,6 +380,31 @@ const storedRuntime = (v: unknown): 'agentic' | 'direct' | undefined =>
 let candidatePoolMigrated = false;
 export function migratedFromCandidatePool(): boolean {
   return candidatePoolMigrated;
+}
+
+// What load() switched on for this station that no save has written yet
+// (settings/defaults-upgrade.ts); boot saves it once.
+let defaultsUpgradePending: SettingPath[] = [];
+
+// A station whose settings.json came from a save: every save writes each
+// section whole, so a section object is the mark. A seed file (a new
+// station's name, #1960) or no file at all has none.
+function savedBefore(stored: Record<string, unknown>): boolean {
+  return ['tts', 'transitions', 'silenceTrim'].some(k => stored[k] != null && typeof stored[k] === 'object');
+}
+
+/**
+ * Saves the recommended defaults load() switched on, once, through update(),
+ * so settings.json and the mixer's files hold them and an operator's later
+ * "off" sticks. Returns the booth line to write, or null when there was
+ * nothing to save. Boot calls it before the mixer files are checked.
+ */
+export async function applyPendingDefaultsUpgrade(): Promise<string | null> {
+  const paths = defaultsUpgradePending;
+  if (paths.length === 0) return null;
+  await update({});
+  defaultsUpgradePending = [];
+  return defaultsUpgradeLine(paths);
 }
 
 export async function load() {
@@ -1489,6 +1522,14 @@ export async function load() {
           : DEFAULTS.musicSource.reportRealPath,
     },
   };
+  // Recommended defaults an upgrade turns on once for a station already
+  // running (settings/defaults-upgrade.ts). A station that never saved holds
+  // DEFAULTS, which already say on, so only one that saved has anything to
+  // write; boot saves it (applyPendingDefaultsUpgrade).
+  const turnOn = pendingTurnOn(storedDefaultsRevision(stored));
+  applyTurnOn(loaded, turnOn);
+  loaded.defaultsRevision = DEFAULTS_REVISION;
+  defaultsUpgradePending = turnOn.length > 0 && savedBefore(stored) ? turnOn : [];
   setCache(loaded);
   if (typeof stored.timezone === 'string' && stored.timezone.trim() && !loaded.timezone) {
     console.warn(`[settings] ignoring invalid timezone "${stored.timezone.trim()}" — using Auto (container TZ)`);

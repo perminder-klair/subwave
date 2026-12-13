@@ -348,8 +348,10 @@ export const DEFAULTS = {
     // jingleRatio: 0). Manual /dj/segment triggers stay exempt. Policy lives in
     // exactly one place: broadcast/voice-policy.ts.
     enabled: true,
-    // Opt-in so existing stations keep their calibrated voice mix on upgrade.
-    voiceLevelling: false,
+    // On for a station that has never saved; one that has saved stored its own
+    // value, so a hand-calibrated voice mix is kept on upgrade. Not in the
+    // upgrade's switch-on list for that reason (settings/defaults-upgrade.ts).
+    voiceLevelling: true,
     defaultEngine: 'piper',
     // Operator-chosen rescue voice — the TTS analogue of settings.llm.fallback.
     // Speaks when a persona's engine is known-unavailable up front or throws
@@ -689,13 +691,15 @@ export const DEFAULTS = {
     // cluster by album. 0 = text-only; 1 = trust audio as much as text.
     audioFusionWeight: 0.5,
     // Energy from the audio the analyzer heard (music/propagated-energy.ts),
-    // beyond the always-on correction of a propagated guess. Both opt-in.
+    // beyond the always-on correction of a propagated guess. fillEmpty is on
+    // (an upgrade turns it on once, settings/defaults-upgrade.ts); overruleLlm
+    // is opt-in.
     // fillEmpty: a tagged track the LLM gave moods and no energy gets one from
     //   its audio (the middle band is medium), so strict shows stop dropping it.
     // overruleLlm: an LLM energy is replaced where the audio is strongly
     //   decisive (ENERGY_OVERRULE_Z) and says otherwise. Never an operator's.
     audioEnergy: {
-      fillEmpty: false,
+      fillEmpty: true,
       overruleLlm: false,
     },
     batchSize: 25,
@@ -800,21 +804,24 @@ export const DEFAULTS = {
     // different songs dip ~3 dB mid-fade), true = equal-power (cos out, sin^1.5
     // in, level held within 0.7 dB). Effects, stem-blend clip seams, jingles
     // and beds keep their own curves. Read once by the mixer at startup, so a
-    // change needs a restart.
-    equalPowerCrossfade: false,
+    // change needs a restart. On by default; an upgrade turns it on once
+    // (settings/defaults-upgrade.ts) and the mixer hears it at its next start.
+    equalPowerCrossfade: true,
     // Cut a FADE ending where it stops being audible instead of at the silence
     // trim's absolute floor (-50 dBFS), which on a fade lands seconds after the
     // music did: the tail's loudness curve (tail v3) is read for the last point
     // within fadeAudibleEndDb of the track's own loudness (music/silence-trim.ts).
-    // Off = today's cut. A controller-side cue point, so no mixer restart: it
-    // applies from the next queued track; tracks without a curve keep today's cut.
-    fadeAudibleEnd: false,
+    // Off = the floor's cut. A controller-side cue point, so no mixer restart:
+    // it applies from the next queued track; tracks without a curve keep the
+    // floor's cut. On by default (settings/defaults-upgrade.ts).
+    fadeAudibleEnd: true,
     fadeAudibleEndDb: 20,
     // Read the tail's level readings (fade or cold, wind-down start, tail
     // loudness, the audible-end curve) off the whole-file loudness curve
-    // instead of the librosa tail facet (music/tail-levels.ts). Off = today's
-    // readings. Controller-side, so no mixer restart.
-    tailFromCurve: false,
+    // instead of the librosa tail facet (music/tail-levels.ts). Off = the
+    // facet's readings. Controller-side, so no mixer restart. On by default
+    // (settings/defaults-upgrade.ts); a track without a curve keeps the facet's.
+    tailFromCurve: true,
     // Per-effect kill switches (#1565). All on: the kit is what DJ mode IS, and
     // before this block the only way to drop one gesture was to turn djMode off
     // and lose all six. Resolved through settings/transition-effects.ts, which
@@ -864,11 +871,12 @@ export const DEFAULTS = {
   // Dead-air trim — cut near-silent runs off the head/tail of a track so a bad
   // rip's leading blank or a long mastering gap doesn't air as silence
   // (music/silence-trim.ts stamps liq_cue_in / liq_cue_out; Liquidsoap cuts
-  // at request resolution). OFF by default: it acts on a MEASUREMENT, and
-  // an upgrade must sound byte-identical until the operator asks for this.
-  // Controller-side only — no mixer restart.
+  // at request resolution). On by default, an announced upgrade change that
+  // turns it on once for running stations too (settings/defaults-upgrade.ts):
+  // the whole-file lane measures every track's edges by default (#2585), so
+  // the measurement it acts on is there. Controller-side only — no mixer restart.
   silenceTrim: {
-    enabled: false,
+    enabled: true,
     // Gaps shorter than this are left alone. A track legitimately opens a beat
     // after zero, and a segued album's inter-track space is deliberate; only a
     // gap the listener would call dead air is worth a cue point.

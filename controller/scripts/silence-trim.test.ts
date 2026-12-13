@@ -36,8 +36,16 @@ const settings = await import('../src/settings.js');
 const { resolveSilenceTrim, shiftOnsetMs } = await import('../src/music/silence-trim.js');
 
 
-// Load a hand-written settings.json the way a controller restart would.
-async function coldLoad(silenceTrim: Record<string, unknown> | undefined) { await coldLoadSettings(silenceTrim === undefined ? {} : { silenceTrim }); }
+// Load a hand-written settings.json the way a controller restart would, from a
+// station past the recommended-defaults upgrade (settings/defaults-upgrade.ts)
+// with the fade's audible end off, so only the trim itself is under test.
+async function coldLoad(silenceTrim: Record<string, unknown> | undefined) {
+  await coldLoadSettings({
+    defaultsRevision: 1,
+    transitions: { fadeAudibleEnd: false, tailFromCurve: false },
+    ...(silenceTrim === undefined ? {} : { silenceTrim }),
+  });
+}
 
 // A 200s track with a 6s leading blank and a 9s trailing one. `tailStartMs`
 // is where that trailing gap opens, absolute: 200s - 9s.
@@ -54,12 +62,15 @@ test('the operator dial survives a cold load', async () => {
   assert.equal(settings.get().silenceTrim.minGapMs, 4_000);
 });
 
-test('absent settings coerce to today: nothing trimmed', async () => {
+test('absent settings coerce to the default: on, at the 1.5 s floor', async () => {
   await coldLoad(undefined);
-  assert.deepEqual(resolveSilenceTrim(GAPPY), { cueInSec: null, cueOutSec: null });
-  // …and a malformed block reads as absent rather than as "enabled".
+  assert.equal(settings.get().silenceTrim.enabled, true);
+  assert.deepEqual(resolveSilenceTrim(GAPPY), { cueInSec: 5.75, cueOutSec: 191.25 });
+  // …and a malformed block reads as absent: the default, never a guess.
   await coldLoad({ enabled: 'yes please', minGapMs: 'soon' } as Record<string, unknown>);
-  assert.deepEqual(resolveSilenceTrim(GAPPY), { cueInSec: null, cueOutSec: null });
+  assert.deepEqual(resolveSilenceTrim(GAPPY), { cueInSec: 5.75, cueOutSec: 191.25 });
+  // A track the analysis has not measured keeps its cue points untouched.
+  assert.deepEqual(resolveSilenceTrim({ duration: 200 }), { cueInSec: null, cueOutSec: null });
 });
 
 test('an out-of-range cold-load threshold cannot weaken the safety floor', async () => {
