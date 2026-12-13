@@ -84,6 +84,7 @@ export interface AdminQueryOpts<T> {
   refetchInterval?: UseQueryOptions<T>['refetchInterval'];
   placeholderData?: UseQueryOptions<T>['placeholderData'];
   refetchOnMount?: UseQueryOptions<T>['refetchOnMount'];
+  refetchOnWindowFocus?: UseQueryOptions<T>['refetchOnWindowFocus'];
   toastOnError?: boolean;
 }
 
@@ -114,6 +115,7 @@ export function useAdminQuery<T>(opts: AdminQueryOpts<T>): UseQueryResult<T> {
     ...(opts.refetchInterval !== undefined ? { refetchInterval: opts.refetchInterval } : {}),
     ...(opts.placeholderData !== undefined ? { placeholderData: opts.placeholderData } : {}),
     ...(opts.refetchOnMount !== undefined ? { refetchOnMount: opts.refetchOnMount } : {}),
+    ...(opts.refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus: opts.refetchOnWindowFocus } : {}),
   });
   useQueryErrorToast(query.error, opts.toastOnError ?? false);
   return query;

@@ -55,6 +55,7 @@ test('settings.update strips each inline secret', async () => {
       lastfm: { apiKey: 'lfm\nkey', apiSecret: 'lfm\nsecret', sessionKey: 'lfm\nsession' },
       listenbrainz: { userToken: 'lb\ntoken' },
     },
+    sleeveNotes: { providers: { genius: { accessToken: 'gen\ntoken' } } },
     webhooks: [{ url: 'https://example.com/hook', events: ['track.play'], authHeader: 'Bearer wh\npart2' }],
   });
   const s = settings.get();
@@ -67,6 +68,7 @@ test('settings.update strips each inline secret', async () => {
   assert.equal(s.scrobble.lastfm.apiSecret, 'lfmsecret');
   assert.equal(s.scrobble.lastfm.sessionKey, 'lfmsession');
   assert.equal(s.scrobble.listenbrainz.userToken, 'lbtoken');
+  assert.equal(s.sleeveNotes.providers.genius.accessToken, 'gentoken');
   assert.equal(s.webhooks[0].authHeader, 'Bearer whpart2');
 });
 
