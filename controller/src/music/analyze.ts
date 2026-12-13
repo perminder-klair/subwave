@@ -274,12 +274,15 @@ export async function wholeFileBackfillPlan(
 // Why the backfill planned nothing for tracks that need it. Only an
 // analyzer that SAYS it cannot run the facets is known to lack them; one that
 // has not said is either an image that predates them or one whose workers had
-// not started when it was asked, and is asked again next run.
+// not started when it was asked, and is asked again next run. The lane is on by
+// default (#2585), so an operator who never chose it is told how to turn it off.
 export function wholeFileSkipNotice(capability: boolean | null): string {
   return capability === false
-    ? 'Whole-file analysis is on, but the analyzer reports it cannot run it (no ffmpeg in its image) — rebuild the analyzer'
-    : 'Whole-file analysis is on, but the analyzer has not said whether it can run it — an image that predates it ' +
-      '(rebuild the analyzer), or one whose workers were still starting; skipped this run, asked again next run';
+    ? 'Whole-file analysis is on (the default), but the analyzer reports it cannot run it (no ffmpeg in its image) — ' +
+      'rebuild the analyzer, or set ANALYZE_WHOLE_FILE=0 to turn it off'
+    : 'Whole-file analysis is on (the default), but the analyzer has not said whether it can run it — an image that ' +
+      'predates it (rebuild the analyzer, or set ANALYZE_WHOLE_FILE=0 to turn it off), or one whose workers were ' +
+      'still starting; skipped this run, asked again next run';
 }
 
 // The automatic tail retake (#2482): `tail` ('needs') over every stored tail
