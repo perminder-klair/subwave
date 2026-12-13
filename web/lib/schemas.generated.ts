@@ -490,11 +490,13 @@ export function isDjSegmentType(value: unknown): value is DjSegmentType {
  *   * `airing` (409) — the change into that track has started;
  *   * `break-armed` (409) — a pause-and-talk break is in the mixer behind the
  *     row, so the bed ahead of it can't be resized;
+ *   * `flow` (409) — the row is a Sub/Flow member. A Flow airs as one
+ *     prepared file with protected joins, so nothing is placed inside it;
  *   * `mixer-busy` (503) — the mixer did not answer in time; try again;
  *   * `not-placeable` (400) — a segment about the moment it is written in (a
  *     time check, a link, banter, a programme intro or outro).
  */
-export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable'] as const;
+export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable', 'flow'] as const;
 export type PlaceRefusalReason = (typeof PLACE_REFUSAL_REASONS)[number];
 
 /**
@@ -3034,12 +3036,16 @@ export type QueueClearBody = z.infer<typeof queueClearBodySchema>;
  *     rows and listener requests move around them.
  *   * `out-of-range`: up from the top, down from the bottom, or an index past
  *     the end.
+ *   * `flow`: the edit would move a Sub/Flow member, split a queued Flow, or
+ *     change the order at or after a Flow already handed to the mixer. A Flow
+ *     plays as one prepared file, so its rows move only together, and only
+ *     by moving the rows around it before it is sent.
  *   * `mixer-busy`: the station was handing a track to the mixer for longer
  *     than an edit waits, or the mixer would not give back a row behind the
  *     one it takes next just then. Nothing moved; try again in a moment.
  */
 export const QUEUE_EDIT_REFUSALS = [
-  'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy',
+  'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy', 'flow',
 ] as const;
 export type QueueEditRefusal = (typeof QUEUE_EDIT_REFUSALS)[number];
 
@@ -4867,7 +4873,14 @@ export const audioPatchSchema = settingsBlockOf({
 // that BOTH pick paths read. A new key, so there is no hand-rolled branch to
 // reproduce: `settingsNumberLike` is chosen on merit (Number() refuses '6abc'
 // and keeps the fraction) rather than to preserve an accident.
+export const flowProtectionSchema = z.object({
+  flowProtectBeforeSec: z.number().int().min(1).max(30),
+  flowProtectAfterSec: z.number().int().min(1).max(30),
+});
+
 export const pickerPatchSchema = settingsBlockOf({
+  ...flowProtectionSchema.shape,
+  flowAllowAboveMax: z.boolean(),
   albumHours: settingsNumberLike(
     PICKER_ALBUM_HOURS_BOUNDS,
     `picker.albumHours must be between ${PICKER_ALBUM_HOURS_BOUNDS.min} and ${PICKER_ALBUM_HOURS_BOUNDS.max} (0 = off)`,
@@ -6200,6 +6213,7 @@ function showObjectSchema(ctx: ShowSchemaContext) {
       // Show-boundary fade (#1574). TRI-STATE like maxTrackSeconds: null =
       // inherit. A plain showBool() would read an untouched show as an explicit
       // false and opt it out of a station default just turned on.
+      flowAllowAboveMax: z.boolean().nullable().optional().transform(v => v ?? null),
       fadeAtShowEnd: z
         .union([z.null(), z.literal(''), z.boolean()])
         .optional()
@@ -6388,6 +6402,7 @@ export function repairShowForLoad(
       ? raw.segmentSkill.trim().slice(0, SHOW_SEGMENT_SKILL_MAX)
       : undefined,
     preparationSkill: typeof raw.preparationSkill === 'string' ? raw.preparationSkill.trim().slice(0, SHOW_SEGMENT_SKILL_MAX) : undefined,
+    flowAllowAboveMax: typeof raw.flowAllowAboveMax === 'boolean' ? raw.flowAllowAboveMax : null,
     themeId: typeof raw.themeId === 'string'
       ? raw.themeId.trim().slice(0, SHOW_THEME_ID_MAX)
       : undefined,
@@ -7127,6 +7142,18 @@ export function steerClause(text: string | null | undefined): string {
 export function quotedSteer(text: string | null | undefined): string {
   return typeof text === 'string' ? text.trim().replace(/"/g, "'") : '';
 }
+
+// ─── from controller/src/schemas/sub-flow.ts ─────────────────────────────
+
+export const subFlowNameSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+});
+
+export const subFlowInputSchema = subFlowNameSchema.extend({
+  enabled: z.boolean(),
+  trackIds: z.array(z.string().min(1).max(128)).min(2).max(3),
+  revision: z.number().int().positive().optional(),
+}).strict().refine(value => new Set(value.trackIds).size === value.trackIds.length, 'Tracks must be different');
 
 // ─── from controller/src/schemas/transitions.ts ──────────────────────────
 

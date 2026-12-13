@@ -63,3 +63,14 @@ test('an answer\'s order replaces the cached one; no order leaves it alone', () 
   assert.equal(next?.queue?.autoPick, true);
   assert.equal(withOrder(status, { error: 'boom' }), status);
 });
+
+test('a Sub/Flow row offers no arrows, only its remove, and a Flow refusal is said plainly', () => {
+  const flow = { id: 'occ', label: 'Side A', index: 1, size: 2 };
+  const q = [row('a'), row('f', { flow: { ...flow, index: 0 } }), row('g', { flow })];
+  const c = rowControls(q, 2, { queueRev: 'r', runsAs: 'manual', steerQueued: none });
+  assert.equal(c.editable, true);
+  assert.equal(c.movable, false);
+  assert.equal(c.next || c.up || c.down, false);
+  assert.match(c.why ?? '', /Sub\/Flow/);
+  assert.match(refusalText({ reason: 'flow' }, 409), /one sequence/);
+});

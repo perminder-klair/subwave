@@ -24,6 +24,12 @@
 //     the row the mixer takes next can have: it takes rows in order. A row
 //     behind it the mixer will not give back just then is `mixer-busy`.
 //
+// A Sub/Flow is one unit. Its members are separate rows for display and
+// history, but the mixer gets one prepared file, so a move may not pick up a
+// member, may not put another row between members, and may not change the
+// order at or after a Flow row already handed to the mixer (it cannot be taken
+// back member by member). Moving the rows around an unsent Flow is fine.
+//
 // Clear upcoming removes every row that can still come back from the mixer.
 // The one committed row plays. Listener requests stay in Auto, where nobody
 // approved them and someone is waiting; in Manual they go with the rest (the
@@ -101,6 +107,33 @@ export function planMove(input: {
   const next = order.filter((q) => q !== qid);
   next.splice(target, 0, qid);
   return { ok: true, order: next, landedAfterCommitted, changed: target !== from };
+}
+
+/** A row as the Flow rule reads it: its Flow occurrence, and whether sent. */
+export interface FlowEditRow {
+  qid: string;
+  flowId?: string | null;
+  sent?: boolean;
+}
+
+/**
+ * Whether a planned move breaks a Sub/Flow, as `flow`, or null when it does
+ * not. `rows` is the order before the move, `planned` the order after it.
+ */
+export function flowMoveRefusal(rows: readonly FlowEditRow[], qid: string, planned: readonly string[]): 'flow' | null {
+  const byQid = new Map(rows.map(row => [row.qid, row]));
+  if (byQid.get(qid)?.flowId) return 'flow';
+  const lastIndex = new Map<string, number>();
+  for (const [index, q] of planned.entries()) {
+    const flowId = byQid.get(q)?.flowId;
+    if (!flowId) continue;
+    const previous = lastIndex.get(flowId);
+    if (previous != null && previous !== index - 1) return 'flow';
+    lastIndex.set(flowId, index);
+  }
+  const k = firstDivergence(rows.map(row => row.qid), planned);
+  if (k >= 0 && rows.slice(k).some(row => row.flowId && row.sent)) return 'flow';
+  return null;
 }
 
 /**

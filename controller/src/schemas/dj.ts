@@ -157,11 +157,13 @@ export function isDjSegmentType(value: unknown): value is DjSegmentType {
  *   * `airing` (409) — the change into that track has started;
  *   * `break-armed` (409) — a pause-and-talk break is in the mixer behind the
  *     row, so the bed ahead of it can't be resized;
+ *   * `flow` (409) — the row is a Sub/Flow member. A Flow airs as one
+ *     prepared file with protected joins, so nothing is placed inside it;
  *   * `mixer-busy` (503) — the mixer did not answer in time; try again;
  *   * `not-placeable` (400) — a segment about the moment it is written in (a
  *     time check, a link, banter, a programme intro or outro).
  */
-export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable'] as const;
+export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable', 'flow'] as const;
 export type PlaceRefusalReason = (typeof PLACE_REFUSAL_REASONS)[number];
 
 /**
