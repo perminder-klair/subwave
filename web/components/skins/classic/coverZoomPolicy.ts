@@ -1,6 +1,10 @@
 // The classic skin's cover zoom: the decisions it makes, kept pure so they
 // are pinned without a DOM (cover-zoom.test.tsx).
 //
+// Named apart from CoverZoom.tsx on purpose: on a case-insensitive disk (macOS,
+// Windows) `./CoverZoom` and `./coverZoom` are one path, and an import of the
+// component resolved to this module instead.
+//
 // A press on the stage's cover enlarges it while there is a cover to show and
 // opens the timeline as before when there is none (no art yet, off air), so
 // the button never does nothing.

@@ -16,7 +16,7 @@ import TuneInOverlay from './TuneInOverlay';
 import DotRail from './DotRail';
 import CoverAmbient from './CoverAmbient';
 import CoverZoom from './CoverZoom';
-import { coverZoomDismissed, skinShortcutsDisabled } from './coverZoom';
+import { coverZoomDismissed, skinShortcutsDisabled } from './coverZoomPolicy';
 import AmbientLyrics from './AmbientLyrics';
 import CommandPalette, { type PlayerDrawer } from './CommandPalette';
 import ShortcutsDialog from './ShortcutsDialog';
