@@ -286,8 +286,6 @@ body {
 .bs-step-body h3,
 .bs-navidrome-copy h2,
 .bs-news-hero h1,
-.bs-news-lead-headline,
-.bs-news-headline,
 .bs-article-head h1,
 .bs-prose h2,
 .bs-prose h3,
@@ -308,7 +306,6 @@ body {
 .admin-root .track-row .dur,
 .admin-root .log .t,
 .admin-root .term,
-.bs-news-ver,
 .bs-frame-url,
 .bs-code,
 .bs-code-inline,
@@ -4550,142 +4547,15 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     max-width: 60ch;
 }
 
-/* Dateline strip — category pill + date + version + reading time. */
-.bs-news-dateline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-news-tag {
-    display: inline-block;
-    padding: 2px 9px;
-    border: 1px solid var(--accent);
-    color: var(--accent);
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    font-weight: 700;
-}
-.bs-news-ver {
-    font-variant-numeric: tabular-nums;
-    color: var(--accent-2); /* version numbers as second-ink data */
-    font-weight: 700;
-}
-.bs-news-read {
-    color: var(--muted);
-}
-
-/* Lead story — the newest dispatch, the page's one boxed card. */
-.bs-news-lead {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: clamp(20px, 3vw, 32px);
-    background: var(--surface);
-    border: 1px solid var(--ink);
-    color: inherit;
-    text-decoration: none;
-}
-.bs-news-lead-headline {
-    margin: 0;
-    font-size: clamp(30px, 4.6vw, 56px);
-    line-height: 1.02;
-    letter-spacing: -0.02em; /* display serif */
-    font-weight: 800;
-    text-wrap: balance;
-    max-width: 20ch;
-    transition: color 120ms;
-}
-.bs-news-lead:hover .bs-news-lead-headline {
-    color: var(--accent);
-}
-.bs-news-lead-deck {
-    margin: 0;
-    font-size: clamp(16px, 1.5vw, 20px);
-    line-height: 1.5;
-    color: var(--muted);
-    max-width: 56ch;
-}
-
-/* "Read the full dispatch →" — accent call-to-action used on lead + cards. */
-.bs-news-more {
-    font-size: 11px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--accent);
-    transition: gap 120ms;
-}
-
-/* Archive grid — the remaining dispatches, each under a top hairline. */
-.bs-news-grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: clamp(24px, 3vw, 44px);
-    padding-top: clamp(28px, 4vw, 44px);
-}
-.bs-news-item {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-.bs-news-headline {
-    margin: 0;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.12;
-    letter-spacing: -0.01em; /* small heading */
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-news-headline a {
-    color: var(--ink);
-    text-decoration: none;
-    transition: color 120ms;
-}
-.bs-news-headline a:hover {
-    color: var(--accent);
-}
-.bs-news-excerpt {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
-}
-.bs-news-item .bs-news-more {
-    margin-top: auto;
-}
 .bs-news-empty {
     padding: 40px 0;
     font-size: 15px;
     color: var(--muted);
 }
 
-/* Article page */
-.bs-news-back {
-    display: inline-block;
-    margin: clamp(16px, 3vw, 28px) 0 8px;
-    font-size: 11px;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--muted);
-    text-decoration: none;
-    transition: color 120ms;
-}
-.bs-news-back:hover {
-    color: var(--accent);
-}
+/* The long-form page head and prose, for /privacy and /terms, which stand
+   outside the shared header. The news pages are set in
+   components/news/*.module.css and share none of this. */
 .bs-article-head {
     display: flex;
     flex-direction: column;
@@ -5695,12 +5565,7 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
 .bs-paper .bs-setup-hero h1,
 .bs-paper .bs-step-body h3,
 .bs-paper .bs-navidrome-copy h2,
-.bs-paper .bs-news-hero h1,
-.bs-paper .bs-news-lead-headline,
-.bs-paper .bs-news-headline,
-.bs-paper .bs-article-head h1,
-.bs-paper .bs-prose h2,
-.bs-paper .bs-prose h3 {
+.bs-paper .bs-news-hero h1 {
     font-weight: 400;
     font-style: normal;
     letter-spacing: 0;
@@ -5708,8 +5573,7 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     text-transform: uppercase;
 }
 .bs-paper .bs-setup-hero h1,
-.bs-paper .bs-news-hero h1,
-.bs-paper .bs-article-head h1 {
+.bs-paper .bs-news-hero h1 {
     font-size: clamp(52px, 8.4vw, 120px);
     line-height: 0.92;
 }
@@ -5717,17 +5581,6 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     font-size: clamp(36px, 4.6vw, 64px);
     max-width: 26ch;
 }
-.bs-paper .bs-news-lead-headline {
-    font-size: clamp(34px, 4.4vw, 60px);
-}
-.bs-paper .bs-news-headline {
-    font-size: clamp(24px, 2.2vw, 30px);
-    line-height: 1.02;
-}
-.bs-paper .bs-prose h2 {
-    font-size: clamp(30px, 3.2vw, 44px);
-}
-.bs-paper .bs-prose h3,
 .bs-paper .bs-step-body h3 {
     font-size: clamp(22px, 2.2vw, 28px);
     line-height: 1.05;
@@ -5776,120 +5629,7 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     color: var(--ink);
 }
 
-/* The dispatch page. The head is an accent band from edge to edge, like the
-   landing page's hero; under it the text runs in one centred reading column
-   with the date, author and reading time in a rail to its left. */
-.bs-paper .bs-article-head {
-    max-width: none;
-    gap: 18px;
-    margin: -8px calc(-1 * clamp(16px, 3.4vw, 48px)) 0;
-    padding: clamp(28px, 4vw, 56px) clamp(16px, 3.4vw, 48px) clamp(28px, 3.6vw, 48px);
-    background: var(--accent);
-    color: var(--ink);
-}
-.bs-paper .bs-article-head .bs-eyebrow {
-    color: var(--ink);
-}
-.bs-paper .bs-article-head h1 {
-    max-width: 20ch;
-    font-size: clamp(40px, 6.2vw, 92px);
-    line-height: 0.95;
-    text-wrap: balance;
-}
-.bs-paper .bs-article-deck {
-    max-width: 58ch;
-    color: var(--ink);
-    font-size: clamp(18px, 1.7vw, 24px);
-    font-weight: 500;
-    line-height: 1.35;
-}
-.bs-article-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr);
-    gap: 0 clamp(24px, 3vw, 48px);
-    padding-top: clamp(28px, 4vw, 56px);
-}
-.bs-article-rail {
-    position: sticky;
-    top: 80px;
-    display: flex;
-    flex-direction: column;
-    align-self: start;
-    gap: 18px;
-    padding-top: 6px;
-    border-top: 2px solid var(--ink);
-}
-.bs-paper .bs-article-byline {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    color: var(--ink);
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0;
-    text-transform: none;
-}
-.bs-paper .bs-article-rail .bs-news-back {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0;
-    text-transform: none;
-}
-.bs-paper .bs-article-body .bs-prose {
-    max-width: none;
-    margin: 0;
-    font-size: 18px;
-    line-height: 1.65;
-}
-/* The opening paragraph is the standfirst; the drop cap is gone. */
-.bs-paper .bs-article-body .bs-prose > p:first-of-type {
-    font-size: clamp(20px, 1.7vw, 24px);
-    font-weight: 500;
-    line-height: 1.45;
-}
-.bs-paper .bs-prose > p:first-of-type::first-letter {
-    float: none;
-    padding: 0;
-    color: inherit;
-    font-size: inherit;
-    font-weight: inherit;
-    line-height: inherit;
-}
-.bs-paper .bs-prose h2 {
-    margin: 1.6em 0 0.5em;
-    padding-top: 0.5em;
-    border-top: 2px solid var(--ink);
-}
-.bs-paper .bs-prose img,
-.bs-paper .bs-prose video {
-    border: 2px solid var(--ink);
-}
-.bs-paper .bs-article .bs-manual-pagelinks {
-    max-width: 720px;
-    margin-inline: auto;
-}
-@media (max-width: 1000px) {
-    .bs-article-body {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 24px;
-    }
-    .bs-article-rail {
-        position: static;
-        flex-flow: row wrap;
-        align-items: center;
-        justify-content: space-between;
-        padding-top: 12px;
-    }
-    .bs-paper .bs-article-byline {
-        flex-flow: row wrap;
-        gap: 4px 16px;
-    }
-    .bs-paper .bs-article-body .bs-prose {
-        max-width: 720px;
-    }
-}
-/* Previous / next, under an article and under a manual page. */
+/* Previous / next, under a manual page. */
 .bs-paper .bs-manual-pagelinks {
     border-top: 2px solid var(--ink);
 }
