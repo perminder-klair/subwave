@@ -21,6 +21,7 @@ import { Switch } from '../../ui/switch';
 import { ScrollArea } from '../../ui/scroll-area';
 import { cn } from '../../../lib/cn';
 import { TextField, TextareaField, SwitchField, ToggleGroupField } from '../../../lib/form-fields';
+import { Eyebrow } from '../ui';
 import { Chip, DualRange, Eyeb, Tog } from './bits';
 import { usePlaylistGenresQuery, usePlaylistMatchQuery, usePlaylistSearchQuery } from './queries';
 import type { RecipeFormValues, RecipePreset } from './recipe';
@@ -190,12 +191,12 @@ export function RecipeRail({
   const byMinutes = values.lengthUnit === 'minutes';
 
   return (
-    <aside className="flex min-h-0 flex-none flex-col border-b border-ink bg-[var(--card-bg)] lg:w-[380px] lg:border-r lg:border-b-0">
+    <aside className="flex min-h-0 flex-none flex-col border-b border-ink lg:w-[380px] lg:border-r lg:border-b-0">
       <ScrollArea className="min-h-0 flex-1">
         <div className="px-5 pt-4 pb-[26px]">
 
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">Recipe</span>
+            <Eyebrow className="text-vermilion">recipe</Eyebrow>
             <button
               type="button"
               onClick={onReset}
@@ -205,7 +206,7 @@ export function RecipeRail({
               <RotateCcw className="size-3" /> reset
             </button>
           </div>
-          <h1 className="mb-3 font-display text-[22px] font-bold tracking-[-0.01em]">
+          <h1 className="mb-3 text-[20px] font-extrabold tracking-[-0.02em]">
             Describe the set
           </h1>
 

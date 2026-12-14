@@ -805,7 +805,7 @@ export default function PlaylistBuilderPanel() {
 
   return (
     <div className="min-w-0">
-      <div ref={frameRef} className="flex min-w-0 flex-col lg:h-[calc(100dvh-146px)] lg:min-h-[480px] lg:flex-row">
+      <div ref={frameRef} className="flex min-w-0 flex-col border border-ink bg-[var(--card-bg)] lg:h-[calc(100dvh-146px)] lg:min-h-[480px] lg:flex-row">
 
         <RecipeRail
           adminFetch={adminFetch}
@@ -839,7 +839,7 @@ export default function PlaylistBuilderPanel() {
               placeholder="Untitled set"
               aria-label="Playlist name"
               maxLength={PLAYLIST_NAME_MAX}
-              className="min-w-0 flex-1 basis-full border-b border-transparent bg-transparent py-0.5 font-display text-2xl font-bold tracking-[-0.01em] text-ink outline-none placeholder:text-muted/50 hover:border-separator-soft focus:border-[var(--accent)] sm:basis-0"
+              className="min-w-0 flex-1 basis-full border-b border-transparent bg-transparent py-0.5 text-[22px] font-extrabold tracking-[-0.02em] text-ink outline-none placeholder:text-muted/50 hover:border-separator-soft focus:border-[var(--accent)] sm:basis-0"
             />
             <div className="flex flex-none items-center gap-1.5">
               {dirty && (
@@ -1070,7 +1070,9 @@ export default function PlaylistBuilderPanel() {
                               hot={hotRow === i}
                               selected={selected.has(uid)}
                               startSec={starts[i] ?? 0}
-                              seam={i < tracks.length - 1 && flow ? (seams[i] ?? null) : undefined}
+                              // With nothing measured there is no seam to show: forty "not
+                              // scored" marks say one thing forty times.
+                              seam={i < tracks.length - 1 && flow && stats.scored > 0 ? (seams[i] ?? null) : undefined}
                               bpm={bpmAt(i)}
                               musicalKey={keyAt(i)}
                               previewStatus={previewStatusOf(t.id)}
@@ -1105,7 +1107,7 @@ export default function PlaylistBuilderPanel() {
                 </ScrollArea>
 
                 {previewing && player && (
-                  <div className="flex-none border-t border-ink bg-[var(--card-bg)] px-4 py-2 sm:px-6">
+                  <div className="flex-none border-t border-ink px-4 py-2 sm:px-6">
                     <div className="mb-1 truncate font-mono text-[10px] text-muted">
                       previewing <b className="text-ink">{previewing.title}</b>{previewing.artist ? ` · ${previewing.artist}` : ''}
                     </div>
@@ -1122,8 +1124,8 @@ export default function PlaylistBuilderPanel() {
             {showEmpty && (
               <div className="flex flex-1 items-center justify-center p-8 lg:p-10">
                 <div className="w-full max-w-[520px]">
-                  <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">New set</div>
-                  <h2 className="mb-2.5 font-display text-[32px] font-bold tracking-[-0.01em]">
+                  <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-vermilion uppercase">New set</div>
+                  <h2 className="mb-2.5 text-[26px] font-extrabold tracking-[-0.02em]">
                     Nothing in the set yet.
                   </h2>
                   <p className="mb-[26px] text-sm leading-[1.55] text-muted">
@@ -1183,7 +1185,7 @@ export default function PlaylistBuilderPanel() {
                 <div className="flex flex-none items-center justify-center gap-4 px-6 pt-10 pb-[26px]">
                   <div className="size-[34px] flex-none animate-spin rounded-full border-2 border-separator-strong border-t-[var(--accent)]" />
                   <div>
-                    <div className="font-display text-[22px] font-bold">Assembling your set…</div>
+                    <div className="text-[20px] font-extrabold tracking-[-0.02em]">Assembling your set…</div>
                     <div className="mt-1 font-mono text-[11px] text-muted">Scanning candidate tracks · sequencing by energy arc</div>
                   </div>
                 </div>
@@ -1201,7 +1203,7 @@ export default function PlaylistBuilderPanel() {
               <div className="flex flex-1 items-center justify-center p-8 lg:p-10">
                 <div className="max-w-[460px] text-center">
                   <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">0 results</div>
-                  <h2 className="mb-2.5 font-display text-[28px] font-bold">
+                  <h2 className="mb-2.5 text-[24px] font-extrabold tracking-[-0.02em]">
                     Nothing matched this recipe.
                   </h2>
                   <p className="mb-[22px] text-sm leading-[1.55] text-muted">
@@ -1254,7 +1256,7 @@ export default function PlaylistBuilderPanel() {
                 <div className="font-mono text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
                   {tracks.length} tracks · {fmtRun(totalSec)}
                 </div>
-                <h3 id="pb-save-title" className="mt-0.5 font-display text-xl font-bold">Save playlist</h3>
+                <h3 id="pb-save-title" className="mt-0.5 text-xl font-extrabold tracking-[-0.02em]">Save playlist</h3>
               </div>
               <IconBtn onClick={() => setSaveOpen(false)} title="close"><X className="size-4" /></IconBtn>
             </div>

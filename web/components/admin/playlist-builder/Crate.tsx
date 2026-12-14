@@ -21,6 +21,8 @@ import { errorMessage, notify } from '@/lib/notify';
 import { PLAYLIST_NAME_MAX } from '@/lib/schemas.generated';
 import { Button } from '../../ui/button';
 import { V3AlertDialog } from '../../ui/alert-dialog';
+import { EmptyState } from '../../ui/empty-state';
+import { Btn, Eyebrow, Metric, Pill } from '../ui';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
@@ -150,7 +152,7 @@ function Sleeve({ adminFetch, enabled, playlist: p, busy, onOpen, onQueue, onDup
       <div className="flex min-w-0 flex-1 flex-col gap-2 px-3 pt-2.5 pb-3">
         <div className="flex items-start justify-between gap-2">
           <button type="button" onClick={onOpen} className="min-w-0 text-left">
-            <span className="block truncate font-display text-[17px] leading-tight font-bold hover:text-vermilion">{p.name}</span>
+            <span className="block truncate text-[15px] leading-tight font-extrabold tracking-[-0.01em] hover:text-vermilion">{p.name}</span>
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -345,55 +347,63 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
   );
 
   return (
-    <div className="min-w-0 px-4 pt-2 pb-12 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-ink pb-4">
-        <div className="min-w-0">
-          <div className="mb-1 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">The crate</div>
-          <h1 className="font-display text-[34px] leading-none font-bold tracking-[-0.02em]">Playlists</h1>
-          <p className="mt-2 font-mono text-[11px] text-muted">
-            {playlists === null
-              ? (index.isError ? 'the music server did not answer' : 'reading the music server…')
-              : <><b className="text-ink">{totals.sets}</b> set{totals.sets === 1 ? '' : 's'} · <b className="text-ink">{fmtRun(totals.seconds)}</b> of music · <b className="text-ink">{totals.synced}</b> following a recipe</>}
-          </p>
+    <div className="grid min-w-0 gap-4">
+      {/* The page head every admin screen opens on: what this is, in one
+          line, with its figures and its one main action on the right. */}
+      <section className="card">
+        <div className="stack-mobile grid grid-cols-[1fr_auto] items-center gap-4 p-4">
+          <div className="min-w-0">
+            <Eyebrow className="text-vermilion">playlists · the crate</Eyebrow>
+            <h1 className="mt-1.5 text-[22px] font-extrabold tracking-[-0.02em]">
+              Build a set, hear how it flows, save it to the music server.
+            </h1>
+            <p className="mt-1 max-w-[62ch] text-[11px] leading-[1.6] text-muted">
+              Every playlist on Navidrome is here. Describe a vibe and the station assembles an ordered set from
+              its library; reshape it by hand, then pin it to a show or put it straight on air.
+            </p>
+          </div>
+          <div className="flex flex-none flex-col items-start gap-2.5 sm:items-end">
+            <div className="flex gap-6">
+              <Metric n={playlists === null ? '—' : String(totals.sets)} l={totals.sets === 1 ? 'set' : 'sets'} />
+              <Metric n={playlists === null ? '—' : fmtRun(totals.seconds)} l="of music" />
+              <Metric n={playlists === null ? '—' : String(totals.synced)} l="synced" accent={totals.synced > 0} />
+            </div>
+            <Button variant="accent" size="sm" className="min-h-9 sm:min-h-0" onClick={() => onNew()}>
+              <FilePlus2 data-icon="inline-start" />New set
+            </Button>
+          </div>
         </div>
-        <Button variant="accent" className="h-10" onClick={() => onNew()}>
-          <FilePlus2 data-icon="inline-start" />New set
-        </Button>
-      </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-separator-soft px-4 py-2.5">
+          <span className="caption">start a set from</span>
+          {PRESETS.map(p => (
+            <Pill key={p.id} onClick={() => onNew(p)} title={p.hint}>{p.label}</Pill>
+          ))}
+        </div>
+      </section>
 
       {draft && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--accent)] bg-vermilion/5 px-4 py-3" role="status">
-          <div className="min-w-0">
-            <div className="font-mono text-[10px] font-bold tracking-[0.16em] text-vermilion uppercase">Unsaved draft</div>
-            <div className="mt-0.5 truncate text-sm">
-              <b>{draft.name || 'Untitled set'}</b>
-              <span className="text-muted"> · {draft.tracks} track{draft.tracks === 1 ? '' : 's'}{draft.at ? ` · edited ${relTime(draft.at)}` : ''} · kept in this browser</span>
+        <section className="card border-[var(--accent)]" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <Eyebrow className="text-vermilion">unsaved draft</Eyebrow>
+              <div className="mt-1 truncate text-sm">
+                <b>{draft.name || 'Untitled set'}</b>
+                <span className="text-muted"> · {draft.tracks} track{draft.tracks === 1 ? '' : 's'}{draft.at ? ` · edited ${relTime(draft.at)}` : ''} · kept in this browser</span>
+              </div>
+            </div>
+            <div className="flex flex-none gap-2">
+              <Btn className="min-h-9 sm:min-h-0" onClick={onDiscardDraft}>Discard</Btn>
+              <Btn tone="accent" className="min-h-9 sm:min-h-0" onClick={onResumeDraft}>Resume</Btn>
             </div>
           </div>
-          <div className="flex flex-none gap-2">
-            <Button variant="ghost" size="sm" className="h-8" onClick={onDiscardDraft}>Discard</Button>
-            <Button variant="solid" size="sm" className="h-8" onClick={onResumeDraft}>Resume</Button>
-          </div>
-        </div>
+        </section>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2">
-        <span className="font-mono text-[10px] text-muted">Start a set from</span>
-        {PRESETS.map(p => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => onNew(p)}
-            title={p.hint}
-            className="border border-separator-strong bg-bg px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.03em] text-ink transition hover:border-ink"
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-
       {playlists !== null && playlists.length > 0 && (
-        <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="caption w-full sm:w-auto">
+            your sets · {shown && shown.length !== playlists.length ? `${shown.length} of ` : ''}{playlists.length} playlist{playlists.length === 1 ? '' : 's'}
+          </span>
           <label className="flex min-w-[200px] flex-1 items-center gap-2 border border-separator-strong bg-field px-2.5 focus-within:border-ink sm:max-w-[320px]">
             <Search className="size-3.5 flex-none text-muted" />
             <input
@@ -424,29 +434,30 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
 
       {shown === null ? (
         index.isError ? (
-          <div className="mt-8 border border-ink p-6">
-            <div className="font-display text-xl font-bold">The music server did not answer.</div>
-            <p className="mt-1.5 text-sm text-muted">Playlists live on Navidrome, so the crate is empty until it does. You can still build a set and save it once it is back.</p>
-            <Button variant="secondary" className="mt-4 h-9" onClick={() => { void index.refetch(); }}>Try again</Button>
-          </div>
+          <section className="card">
+            <EmptyState
+              title="The music server did not answer"
+              description="Playlists live on Navidrome, so the crate is empty until it does. You can still build a set and save it once it is back."
+              action={<Btn onClick={() => { void index.refetch(); }}>Try again</Btn>}
+            />
+          </section>
         ) : (
-          <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-busy="true">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" aria-busy="true">
             {[0, 1, 2, 3, 4].map(i => <div key={i} className="aspect-[3/4] animate-pulse border border-separator-soft bg-ink-soft" />)}
           </div>
         )
       ) : playlists && playlists.length === 0 ? (
-        <div className="mt-8 max-w-[560px] border border-ink p-6">
-          <div className="mb-2 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">Empty crate</div>
-          <h2 className="font-display text-[26px] leading-tight font-bold">No playlists on the music server yet.</h2>
-          <p className="mt-2 text-sm leading-[1.55] text-muted">
-            Describe a vibe and the station reads its library and returns an ordered set you can reshape by hand, hear, and save to Navidrome. A saved set can anchor a show, or go straight on air.
-          </p>
-          <Button variant="accent" className="mt-4 h-10" onClick={() => onNew()}>Build the first set</Button>
-        </div>
+        <section className="card">
+          <EmptyState
+            title="No playlists yet"
+            description="Describe a vibe and the station reads its library and returns an ordered set you can hear, reshape and save. A saved set can anchor a show, or go straight on air."
+            action={<Btn tone="accent" onClick={() => onNew()}>Build the first set</Btn>}
+          />
+        </section>
       ) : shown.length === 0 ? (
-        <p className="mt-8 font-mono text-[12px] text-muted">No playlists match.</p>
+        <section className="card"><EmptyState compact title="No playlists match" description="Clear the search or the filter to see the rest." /></section>
       ) : (
-        <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {shown.map(p => (
             <Sleeve
               key={p.id}
