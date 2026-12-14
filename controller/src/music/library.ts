@@ -466,11 +466,6 @@ function slimTrack(r: SlimTrackInput) {
 }
 
 export type LibraryTrack = ReturnType<typeof slimTrack>;
-export type LibraryCandidateTrack = Omit<LibraryTrack, 'title' | 'artist' | 'album'> & {
-  title?: string;
-  artist?: string;
-  album?: string;
-};
 
 // Ids only, for callers that sample a bucket rather than read it: no row
 // mapping, no JSON parsing. Not blocklist-filtered — check what you keep.
@@ -499,7 +494,7 @@ export function songsByLanguage(language: string | null | undefined): LibraryTra
 // KNN over the text embedding space. `seed` is normally a track id, but the
 // picker agent often passes a title — an id miss retries the string as a
 // title. No embedding and no title match gives [], and callers fall back.
-export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): Array<LibraryCandidateTrack & { _similarity?: number }> {
+export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): Array<LibraryTrack & { _similarity: number }> {
   if (!loaded || !seed) return [];
   let hits = db.knnById(seed, k, opts);
   if (hits.length === 0) {
@@ -509,7 +504,7 @@ export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): 
       if (hits.length) break;
     }
   }
-  const out: Array<LibraryCandidateTrack & { _similarity?: number }> = [];
+  const out: Array<LibraryTrack & { _similarity: number }> = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
     if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));

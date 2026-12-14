@@ -208,8 +208,6 @@ export interface ObservatoryTrackRow {
   year: number | null;
   genres: string[];
   genre: string | null;
-  language: TrackRecord['language'];
-  languages: string[];
   durationSec: number | null;
   moods: string[];
   energy: string | null;
@@ -230,8 +228,6 @@ export interface ObservatoryTrackRow {
 }
 
 const OBSERVATORY_COLS = `id, title, artist, album, year, genres, genre, duration_sec,
-  language_primary, languages, language_mode, language_source, language_confidence,
-  language_checked_at, language_model, language_contract_version,
   moods, energy, source, confidence, bpm, musical_key, analysis_confidence,
   loudness_lufs, pace_json, vocal_ranges_json, map_x, map_y, explicit_status,
   ${ERA_YEAR_SQL} AS era_year,
@@ -259,19 +255,6 @@ export function rowToObservatory(row: ObservatorySourceRow): ObservatoryTrackRow
     year: row.year,
     genres: row.genres ? safeParseArray(row.genres) : [],
     genre: row.genre,
-    language: row.language_checked_at && row.language_mode && row.language_source && row.language_confidence
-      ? {
-          primaryLanguage: row.language_primary ?? null,
-          languages: row.languages ? safeParseArray(row.languages) : [],
-          mode: row.language_mode,
-          source: row.language_source,
-          confidence: row.language_confidence,
-          contractVersion: row.language_contract_version ?? 1,
-          model: row.language_model ?? null,
-          checkedAt: row.language_checked_at,
-        }
-      : null,
-    languages: row.languages ? safeParseArray(row.languages) : [],
     durationSec: row.duration_sec,
     moods: row.moods ? safeParseArray(row.moods) : [],
     energy: row.energy ?? null,

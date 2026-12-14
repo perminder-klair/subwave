@@ -36,9 +36,9 @@ import { pickNoteLanguageClause } from '../broadcast/dj-agent/pick-reason-langua
 // superset of show-filter's FilterTrack and recency's CandidateLike.
 interface Candidate {
   id?: string;
-  title?: string;
-  artist?: string;
-  album?: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
   // Album-cooldown surface. A missing flag is "no evidence", not a compilation.
   albumArtist?: string | null;
   isCompilation?: boolean | null;
@@ -625,8 +625,8 @@ export function summariseRecent(queue: { current?: QueueEntry | null; history: Q
       const tags = i.track.id ? library.getPlaybackMeta(i.track.id) : null;
       // Omitted, not nulled: nulls on un-tagged entries are wasted tokens.
       return {
-        title: i.track.title,
-        artist: i.track.artist,
+        title: i.track.title ?? undefined,
+        artist: i.track.artist ?? undefined,
         moods: tags?.moods?.length ? tags.moods : undefined,
         energy: tags?.energy || undefined,
       };
