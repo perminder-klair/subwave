@@ -10,6 +10,7 @@ import { useTaggerControls } from './library/useTaggerControls';
 import BrowseTab from './library/tabs/BrowseTab';
 import SearchTab from './library/tabs/SearchTab';
 import EraReviewSection from './library/EraReviewSection';
+import SceneVocabSection from './library/SceneVocabSection';
 import TracksTab from './library/tabs/TracksTab';
 import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
@@ -60,6 +61,15 @@ function LibraryBody() {
   // "Add 12" with 9 off-screen rows is a foot-gun. Lives here rather than in
   // the provider because only the panel knows the tab changed.
   useEffect(() => { clearSelection(); }, [tab, clearSelection]);
+
+  // The figures the tab strip shows beside a name. Only what waits on the
+  // operator is an alert; the never-play total is just a size.
+  const overview = tag.coverage?.overview;
+  const tabCounts = {
+    tracks: { n: tag.remaining ?? 0, alert: true, label: 'need tags' },
+    era: { n: overview?.attention.eraAlbums ?? 0, alert: true, label: 'albums to review' },
+    blocked: { n: overview?.blocked.total ?? 0, label: 'tracks never play' },
+  };
 
   return (
     // grid-cols-1: the implicit `auto` track is sized by min-content, so a
@@ -144,8 +154,9 @@ function LibraryBody() {
         onClearFailures={tag.clearFailures}
       />
 
-      <Tabs tab={tab} setTab={setTab} />
+      <Tabs tab={tab} setTab={setTab} counts={tabCounts} />
 
+      <div className="lib-tabpanel" role="tabpanel" aria-label={tab}>
       {tab === 'browse' && (
         <BrowseTab
           moods={moods} setMoods={setMoods}
@@ -174,7 +185,9 @@ function LibraryBody() {
 
       {tab === 'era' && <EraReviewSection />}
 
-      {tab !== 'blocked' && tab !== 'history' && selected.size > 0 && (
+      {tab === 'genres' && <SceneVocabSection />}
+
+      {tab !== 'blocked' && tab !== 'history' && tab !== 'genres' && selected.size > 0 && (
         <AddToPlaylistBar
           count={selected.size}
           playlists={playlists}
@@ -198,6 +211,7 @@ function LibraryBody() {
           taggerBusy={tag.busy}
         />
       )}
+      </div>
 
     </div>
   );
