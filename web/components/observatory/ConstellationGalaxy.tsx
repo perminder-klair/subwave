@@ -34,12 +34,42 @@ interface Props {
   focus?: { t: ObsTrack; n: number } | null;
   onHover: (t: ObsTrack | null, e?: React.MouseEvent) => void;
   onSelect: (t: ObsTrack | null) => void;
+  // A hand-picked set (the lasso's), by node idx. While it is non-empty, the
+  // rest of the sky dims as it does around a filter.
+  marked?: Set<number>;
+  // The station on the map: the track on air, what is queued in order, and the
+  // latest airings oldest first. Absent on the showcase.
+  live?: LiveMarks | null;
+  // Lasso mode: a drag draws a loop instead of panning. Shift-drag lassos in
+  // either mode; Alt adds to the current set instead of replacing it.
+  lasso?: boolean;
+  onLasso?: (idx: number[], additive: boolean) => void;
+  // The camera to open on (a shared link's), and every settled camera after.
+  initialView?: View | null;
+  onViewChange?: (v: View) => void;
 }
 
-interface View {
+export interface LiveMarks {
+  onAir: ObsTrack | null;
+  upcoming: ObsTrack[];
+  trail: ObsTrack[];
+}
+
+export interface View {
   k: number;
   tx: number;
   ty: number;
+}
+
+// Point-in-polygon (even-odd ray cast), in the map's own coordinates.
+export function insideLoop(x: number, y: number, loop: ReadonlyArray<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const a = loop[i]!;
+    const b = loop[j]!;
+    if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
 }
 
 const K_MIN = 0.65;
@@ -56,6 +86,7 @@ const SETTLED = 1e8; // uElapsed value meaning "entrance long over"
 const GENRE_LABEL_MAX_K = 4; // constellation names gone past this zoom
 const TRACK_LABEL_MIN_K = 2; // track titles appear from this zoom
 const TRACK_LABEL_CAP = 64;
+const UPCOMING_MARKS = 5; // queued tracks drawn on the map, in order
 const LABEL_CELL_W = 118; // css-px declutter grid
 const LABEL_CELL_H = 24;
 
@@ -198,6 +229,12 @@ export default function ConstellationGalaxy({
   focus,
   onHover,
   onSelect,
+  marked,
+  live,
+  lasso = false,
+  onLasso,
+  initialView,
+  onViewChange,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -234,7 +271,14 @@ export default function ConstellationGalaxy({
   );
   const toneCss = (tone: number | null) => rgbCss(toneRgb(palette, tone));
 
-  const [view, setView] = useState<View>({ k: 1, tx: 0, ty: 0 });
+  const [view, setView] = useState<View>(() => initialView ?? { k: 1, tx: 0, ty: 0 });
+  // Report a settled camera, not every frame of a drag or a fly-to.
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  useEffect(() => {
+    const id = setTimeout(() => onViewChangeRef.current?.(view), 400);
+    return () => clearTimeout(id);
+  }, [view]);
   const viewRef = useRef(view);
   viewRef.current = view;
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -249,6 +293,9 @@ export default function ConstellationGalaxy({
   const moveRaf = useRef<number | null>(null);
   const suppressClick = useRef(false);
   const downAt = useRef<{ x: number; y: number } | null>(null);
+  // The loop being drawn, in map coordinates, and whether it adds to the set.
+  const [loop, setLoop] = useState<{ x: number; y: number }[] | null>(null);
+  const loopRef = useRef<{ pts: { x: number; y: number }[]; additive: boolean } | null>(null);
 
   const neighbourSet = useMemo(() => new Set((neighbours || []).map((t) => t.idx)), [neighbours]);
   const filtering = matchSet.size < lib.tracks.length;
@@ -406,6 +453,9 @@ export default function ConstellationGalaxy({
   // geometry, rebuilt only when the dataset changes
   const entranceStart = useRef(0);
   const entranceRaf = useRef<number | null>(null);
+  // The sky draws itself in once. A refreshed library (the periodic
+  // revalidation, a new map size) swaps the geometry under a settled view.
+  const enteredRef = useRef(false);
   useEffect(() => {
     const gl = glRef.current;
     if (!gl) return;
@@ -466,7 +516,13 @@ export default function ConstellationGalaxy({
     gl.scene.add(nebula, links, stars);
     Object.assign(gl, { geo, linkGeo, stars, nebula, links });
 
-    if (!reducedMotion) {
+    const replay = !reducedMotion && !enteredRef.current;
+    enteredRef.current = true;
+    if (!replay) {
+      gl.starMat.uniforms.uElapsed!.value = SETTLED;
+      gl.nebulaMat.uniforms.uElapsed!.value = SETTLED;
+    }
+    if (replay) {
       entranceStart.current = performance.now();
       gl.starMat.uniforms.uElapsed!.value = 0;
       gl.nebulaMat.uniforms.uElapsed!.value = 0;
@@ -529,17 +585,20 @@ export default function ConstellationGalaxy({
     const sarr = sizeA.array as Float32Array;
     const aarr = alpha.array as Float32Array;
     const rarr = ring.array as Float32Array;
+    const picking = !!marked && marked.size > 0;
     for (let i = 0; i < n; i++) {
       const t = tracks[i]!;
       const matched = matchSet.has(t.idx);
       const isSel = selected != null && selected.idx === t.idx;
       const isNb = neighbourSet.has(t.idx);
+      const isMarked = picking && marked!.has(t.idx);
       const base = 3.4 + (t.confidence ?? 0.5) * 2.2;
-      sarr[i] = isSel ? base + 4 : isNb ? base + 1.6 : base;
+      sarr[i] = isSel ? base + 4 : isNb ? base + 1.6 : isMarked ? base + 1.2 : base;
       let op = matched ? 1 : 0.07;
       if (selected && matched && !isSel && !isNb) op = filtering ? 0.5 : 0.32;
+      if (picking && matched && !isMarked && !isSel && !isNb) op = Math.min(op, 0.18);
       aarr[i] = op;
-      const tone = isSel ? 1 : nodeTone(t, colorBy);
+      const tone = isSel ? 1 : nodeTone(t, colorBy, lib.toneScale);
       const k = 3 * (tone == null ? TONE_STEPS : Math.round(Math.max(0, Math.min(1, tone)) * (TONE_STEPS - 1)));
       carr[i * 3] = toneLut[k]!;
       carr[i * 3 + 1] = toneLut[k + 1]!;
@@ -551,7 +610,7 @@ export default function ConstellationGalaxy({
     alpha.needsUpdate = true;
     ring.needsUpdate = true;
     invalidate();
-  }, [lib, matchSet, colorBy, selected, neighbourSet, filtering, toneLut, invalidate]);
+  }, [lib, matchSet, colorBy, selected, neighbourSet, filtering, toneLut, invalidate, marked]);
 
   // camera + point scale follow the view
   useEffect(() => {
@@ -674,6 +733,14 @@ export default function ConstellationGalaxy({
     [lib, pickGrid],
   );
 
+  // Screen point → map coordinates, under the current camera.
+  const toUser = (clientX: number, clientY: number) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    const { ox, oy, f } = fit(r.width, r.height);
+    const v = viewRef.current;
+    return { x: ((clientX - r.left - ox) / f - v.tx) / v.k, y: ((clientY - r.top - oy) / f - v.ty) / v.k };
+  };
+
   // pan + zoom + pinch
   const clampK = (k: number) => Math.max(K_MIN, Math.min(K_MAX, k));
   const commitView = (next: View) => {
@@ -720,6 +787,17 @@ export default function ConstellationGalaxy({
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     downAt.current = { x: e.clientX, y: e.clientY };
     onHover(null);
+    if (onLasso && pointers.current.size === 1 && (lasso || e.shiftKey)) {
+      const u = toUser(e.clientX, e.clientY);
+      loopRef.current = { pts: [u], additive: e.altKey };
+      setLoop([u]);
+      return;
+    }
+    if (loopRef.current) {
+      // A second finger abandons the loop and pinches instead.
+      loopRef.current = null;
+      setLoop(null);
+    }
     if (pointers.current.size === 2) {
       drag.current = null;
       const r = wrapRef.current!.getBoundingClientRect();
@@ -739,6 +817,18 @@ export default function ConstellationGalaxy({
   const onPointerMove = (e: React.PointerEvent) => {
     if (pointers.current.has(e.pointerId)) {
       pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    const lp = loopRef.current;
+    if (lp && pointers.current.has(e.pointerId)) {
+      const u = toUser(e.clientX, e.clientY);
+      const prev = lp.pts[lp.pts.length - 1]!;
+      // A point per ~2 screen px is plenty, and keeps the test below cheap.
+      const { f } = fit(wrapRef.current!.clientWidth, wrapRef.current!.clientHeight);
+      if (Math.hypot(u.x - prev.x, u.y - prev.y) * viewRef.current.k * f >= 2) {
+        lp.pts.push(u);
+        setLoop(lp.pts.slice());
+      }
+      return;
     }
     if (pinch.current && pointers.current.size >= 2) {
       const r = wrapRef.current!.getBoundingClientRect();
@@ -766,6 +856,30 @@ export default function ConstellationGalaxy({
     onHover(hit || null, hit ? e : undefined);
   };
   const onPointerEnd = (e: React.PointerEvent) => {
+    const lp = loopRef.current;
+    if (lp && pointers.current.has(e.pointerId)) {
+      pointers.current.delete(e.pointerId);
+      loopRef.current = null;
+      setLoop(null);
+      downAt.current = null;
+      if (lp.pts.length >= 3) {
+        suppressClick.current = true;
+        // Only what the filters leave in view can be caught.
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (const p of lp.pts) {
+          x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+          y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+        }
+        const caught: number[] = [];
+        for (const t of lib.tracks) {
+          if (t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1) continue;
+          if (!matchSet.has(t.idx)) continue;
+          if (insideLoop(t.x, t.y, lp.pts)) caught.push(t.idx);
+        }
+        onLasso?.(caught, lp.additive);
+      }
+      return;
+    }
     pointers.current.delete(e.pointerId);
     if (pinch.current && pointers.current.size < 2) {
       pinch.current = null;
@@ -895,10 +1009,10 @@ export default function ConstellationGalaxy({
     <div
       className="cmap cmap-galaxy"
       ref={wrapRef}
-      style={{ ...stageVars, cursor: dragging ? 'grabbing' : hovered ? 'pointer' : 'grab' }}
+      style={{ ...stageVars, cursor: lasso || loop ? 'crosshair' : dragging ? 'grabbing' : hovered ? 'pointer' : 'grab' }}
       tabIndex={0}
       role="application"
-      aria-label="library map — arrow keys pan, plus and minus zoom, zero resets, click a star to inspect it"
+      aria-label="library map — arrow keys pan, plus and minus zoom, zero resets, click a star to inspect it, shift-drag to lasso a set"
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -930,6 +1044,23 @@ export default function ConstellationGalaxy({
               </span>
             );
           })}
+          {live?.onAir && (
+            <span
+              className="cmap-livelabel on"
+              style={{ transform: `translate(${live.onAir.x}px, ${live.onAir.y}px) scale(var(--inv, 1)) translate(-50%, -26px)` }}
+            >
+              ON AIR
+            </span>
+          )}
+          {live?.upcoming.slice(0, UPCOMING_MARKS).map((t, i) => (
+            <span
+              key={`up-${t.idx}-${i}`}
+              className="cmap-livelabel"
+              style={{ transform: `translate(${t.x}px, ${t.y}px) scale(var(--inv, 1)) translate(-50%, -22px)` }}
+            >
+              {i + 1}
+            </span>
+          ))}
         </div>
       </div>
 
@@ -940,6 +1071,107 @@ export default function ConstellationGalaxy({
         style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
       >
         <g transform={transform}>
+          {live && live.trail.length > 1 && (
+            <g className="cmap-trail">
+              {live.trail.slice(1).map((t, i) => {
+                const a = live.trail[i]!;
+                return (
+                  <line
+                    key={`tr-${i}`}
+                    x1={a.x}
+                    y1={a.y}
+                    x2={t.x}
+                    y2={t.y}
+                    stroke="var(--ink)"
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                    // Older legs fade; the newest is the brightest.
+                    strokeOpacity={0.12 + 0.5 * ((i + 1) / live.trail.length)}
+                  />
+                );
+              })}
+              {live.trail.map((t, i) => (
+                <circle
+                  key={`td-${i}`}
+                  cx={t.x}
+                  cy={t.y}
+                  r={2.2}
+                  fill="var(--ink)"
+                  fillOpacity={0.2 + 0.6 * ((i + 1) / live.trail.length)}
+                />
+              ))}
+            </g>
+          )}
+          {live?.onAir && live.upcoming.length > 0 && (
+            <g className="cmap-next">
+              {[live.onAir, ...live.upcoming.slice(0, UPCOMING_MARKS)].slice(1).map((t, i, arr) => {
+                const from = i === 0 ? live.onAir! : arr[i - 1]!;
+                return (
+                  <line
+                    key={`nx-${i}`}
+                    x1={from.x}
+                    y1={from.y}
+                    x2={t.x}
+                    y2={t.y}
+                    stroke="var(--accent)"
+                    strokeWidth={1}
+                    strokeDasharray="2 3"
+                    vectorEffect="non-scaling-stroke"
+                    strokeOpacity={0.75 - i * 0.12}
+                  />
+                );
+              })}
+            </g>
+          )}
+          {live?.upcoming.slice(0, UPCOMING_MARKS).map((t, i) => (
+            <circle
+              key={`uq-${t.idx}-${i}`}
+              cx={t.x}
+              cy={t.y}
+              r={7}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth={1.1}
+              strokeOpacity={0.85 - i * 0.12}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          {live?.onAir && (
+            <g>
+              <circle
+                cx={live.onAir.x}
+                cy={live.onAir.y}
+                r={10}
+                fill="none"
+                stroke="var(--accent)"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+              {!reducedMotion && (
+                <circle
+                  cx={live.onAir.x}
+                  cy={live.onAir.y}
+                  r={14}
+                  fill="none"
+                  stroke="var(--accent)"
+                  strokeWidth={1.4}
+                  vectorEffect="non-scaling-stroke"
+                  className="cmap-ripple"
+                />
+              )}
+            </g>
+          )}
+          {loop && loop.length > 1 && (
+            <polygon
+              points={loop.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="var(--accent)"
+              fillOpacity={0.08}
+              stroke="var(--accent)"
+              strokeWidth={1.2}
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
           {selected && (
             <g className="cmap-wire">
               {neighbours.map((n, i) => (
@@ -1000,20 +1232,20 @@ export default function ConstellationGalaxy({
 
       <div className="cmap-legend">
         <span className="t-caption ad-muted">{legendLabel(colorBy)}</span>
-        {colorBy === 'energy' || colorBy === 'confidence' || colorBy === 'loudness' || colorBy === 'pace' ? (
+        {isRamp(colorBy) ? (
           <>
             <div className="legend-ramp">
               <span className="lr-bar" style={{ background: rampGradient(palette) }} />
-              <span className="t-caption ad-muted">{RAMP_ENDS[colorBy][0]}</span>
+              <span className="t-caption ad-muted">{rampEnds(colorBy, lib)[0]}</span>
               <span className="t-caption ad-muted" style={{ marginLeft: 'auto' }}>
-                {RAMP_ENDS[colorBy][1]}
+                {rampEnds(colorBy, lib)[1]}
               </span>
             </div>
-            {(colorBy === 'loudness' || colorBy === 'pace') && (
+            {HOLLOW_LABEL[colorBy] && (
               <div className="legend-keys">
                 <span>
                   <i className="lk hollow" style={{ borderColor: toneCss(null) }} />
-                  NOT MEASURED
+                  {HOLLOW_LABEL[colorBy]}
                 </span>
               </div>
             )}
@@ -1069,11 +1301,36 @@ export default function ConstellationGalaxy({
   );
 }
 
-const RAMP_ENDS: Record<'energy' | 'confidence' | 'loudness' | 'pace', [string, string]> = {
-  energy: ['LOW', 'HIGH'],
-  confidence: ['0.0', '1.0'],
-  loudness: ['QUIET', 'LOUD'],
-  pace: ['CALM', 'DRIVING'],
+type RampMode = 'energy' | 'confidence' | 'loudness' | 'pace' | 'plays' | 'aired' | 'era';
+const RAMP_MODES = new Set<ColorBy>(['energy', 'confidence', 'loudness', 'pace', 'plays', 'aired', 'era']);
+const isRamp = (c: ColorBy): c is RampMode => RAMP_MODES.has(c);
+
+function rampEnds(c: RampMode, lib: LibraryData): [string, string] {
+  switch (c) {
+    case 'energy':
+      return ['LOW', 'HIGH'];
+    case 'confidence':
+      return ['0.0', '1.0'];
+    case 'loudness':
+      return ['QUIET', 'LOUD'];
+    case 'pace':
+      return ['CALM', 'DRIVING'];
+    case 'plays':
+      return ['1×', `${Math.max(1, lib.toneScale.maxPlays).toLocaleString()}×`];
+    case 'aired':
+      return ['1 YR+', 'NOW'];
+    case 'era':
+      return [String(lib.toneScale.eraLo), String(lib.toneScale.eraHi)];
+  }
+}
+
+// What a hollow star means on each ramp; absent where every star is measured.
+const HOLLOW_LABEL: Partial<Record<RampMode, string>> = {
+  loudness: 'NOT MEASURED',
+  pace: 'NOT MEASURED',
+  plays: 'NEVER AIRED',
+  aired: 'NEVER AIRED',
+  era: 'NO YEAR',
 };
 
 function legendLabel(c: ColorBy): string {
@@ -1090,6 +1347,12 @@ function legendLabel(c: ColorBy): string {
       return 'NODE COLOUR · PACE';
     case 'vocal':
       return 'NODE COLOUR · VOICE';
+    case 'plays':
+      return 'NODE COLOUR · TIMES AIRED';
+    case 'aired':
+      return 'NODE COLOUR · LAST AIRED';
+    case 'era':
+      return 'NODE COLOUR · ERA';
     default:
       return 'NODE COLOUR · ACOUSTIC ANALYSIS';
   }
