@@ -5651,6 +5651,24 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     .observatory-root:not(.obs-embed) .stage-hint { display: none; }
 }
 
+/* Rail controls sit on booth glass, so an unfilled button reads as the glass
+   itself. Off, they are a solid paper tile with an inset sheen; hovered, a
+   step toward ink; on, ink or accent as before. */
+.observatory-root .obs-rail .flt-tog:not(.on),
+.observatory-root .obs-rail .flt-chip:not(.on) {
+    background: color-mix(in oklab, var(--bg) 88%, transparent);
+    border-color: color-mix(in oklab, var(--ink) 18%, transparent);
+    box-shadow: inset 0 1px 0 var(--booth-sheen), 0 1px 0 color-mix(in oklab, var(--ink) 8%, transparent);
+}
+.observatory-root .obs-rail .flt-tog:not(.on):hover,
+.observatory-root .obs-rail .flt-chip:not(.on):hover {
+    background: color-mix(in oklab, var(--ink) 9%, var(--bg));
+    border-color: var(--ink);
+}
+.observatory-root .obs-rail .flt-chip-more:not(.on) { background: transparent; box-shadow: none; border-style: dashed; }
+.observatory-root .obs-rail .flt-tog:focus-visible,
+.observatory-root .obs-rail .flt-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* Live layer, lasso, sound search and the console's dossier controls. */
 .observatory-root button.obs-live { border: 1px solid transparent; background: transparent; color: var(--ink); font-family: inherit; padding: 5px 8px; cursor: pointer; transition: border-color 0.12s; }
 .observatory-root button.obs-live:hover { border-color: var(--separator-strong); }
