@@ -4250,10 +4250,51 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-counts-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 11px; color: var(--muted); }
 .admin-root .lib-counts-legend b { color: var(--ink); }
 .admin-root .lib-counts-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
-.admin-root .lib-counts-check {
-    margin-top: 10px; padding: 6px 10px; font-size: 11.5px; color: var(--ink);
-    border-left: 3px solid var(--accent); background: color-mix(in oklab, var(--accent) 7%, transparent);
+/* Library jobs board: one button per job, its state on the second line. Ink
+   border and tracked caps, the admin's own button face, so they read as buttons. */
+.admin-root .lib-doors { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); flex: 1 1 520px; }
+.admin-root .lib-door {
+    display: flex; align-items: center; gap: 10px; text-align: left; font-family: inherit; cursor: pointer;
+    padding: 8px 12px; border: 1px solid var(--ink); background: var(--card-bg); color: var(--ink);
+    transition: background 0.12s;
 }
+.admin-root .lib-door > svg { flex: none; }
+.admin-root .lib-door:hover { background: var(--ink-soft); }
+.admin-root .lib-door:active { background: var(--ink); color: var(--bg); }
+.admin-root .lib-door:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.admin-root .lib-door:disabled { opacity: 0.5; cursor: not-allowed; pointer-events: none; }
+.admin-root .lib-door-title { display: block; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; }
+.admin-root .lib-door-state { display: block; margin-top: 1px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.admin-root .lib-door:active .lib-door-state { color: inherit; }
+.admin-root .lib-door-state--done::before { content: "✓ "; }
+.admin-root .lib-door-arrow { transition: transform 0.12s; }
+.admin-root .lib-door:hover .lib-door-arrow { transform: translateX(3px); }
+.admin-root .lib-door--primary { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+.admin-root .lib-door--primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+.admin-root .lib-door--primary .lib-door-state { color: color-mix(in oklab, var(--bg) 85%, transparent); }
+
+/* status list under the tiles: one fact a row, the glyph column says whose move it is */
+.admin-root .lib-status { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--separator-strong); }
+.admin-root .lib-status-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+    padding: 9px 2px; border-bottom: 1px solid var(--separator-strong);
+}
+.admin-root .lib-status-glyph {
+    flex: none; align-self: flex-start; width: 22px; height: 22px; margin-top: 1px;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid currentColor; border-radius: 50%; color: var(--muted);
+}
+.admin-root .lib-status-row--todo .lib-status-glyph { color: var(--accent); background: var(--accent-soft); }
+.admin-root .lib-status-row--blocked .lib-status-glyph { color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, transparent); }
+/* The basis lets the action drop under the text on a narrow screen, where its
+   left padding lines it up with the title. */
+.admin-root .lib-status-body { flex: 1 1 260px; min-width: 0; }
+.admin-root .lib-status-title { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.admin-root .lib-status-row--ok .lib-status-title,
+.admin-root .lib-status-row--auto .lib-status-title { font-weight: 600; }
+.admin-root .lib-status-detail { display: block; margin-top: 2px; max-width: 110ch; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.admin-root .lib-status-detail code { font-size: 11px; }
+.admin-root .lib-status-action { flex: none; margin-left: auto; padding-left: 34px; }
 /* indeterminate run progress (e.g. library walk — no total known yet) */
 .admin-root .lib-bar.indet > span {
     width: 30% !important;
@@ -4335,33 +4376,54 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-pass.on .box svg { display: block; }
 .admin-root .lib-pass-name { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; display: block; color: var(--ink); }
 .admin-root .lib-pass-hint { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 3px; display: block; }
+.admin-root .lib-pass-note {
+    display: block; margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--separator-strong);
+    font-size: 11px; line-height: 1.5; color: var(--ink);
+}
+/* An option that rides on the step above it: indented, lighter, tucked under. */
+.admin-root .lib-pass.sub { width: auto; margin: -4px 0 0 26px; padding: 9px 12px; border-style: dashed; }
+.admin-root .lib-pass.sub.on { border-style: solid; }
 
-/* tabs — content-sized cells, horizontal scroll on narrow screens (no wrap) */
-.admin-root .lib-tabs {
-    display: flex; border: 1px solid var(--ink); flex-wrap: nowrap;
-    overflow-x: auto; background: var(--card-bg);
+/* Genres tab: one genre a row, the whole row is the tick target */
+.admin-root .lib-genre-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; cursor: pointer; }
+.admin-root .lib-genre-row:hover { background: var(--ink-soft); }
+.admin-root .lib-genre-row.on { background: var(--accent-soft); }
+.admin-root .lib-genre-bar { flex: none; width: 120px; height: 4px; background: var(--ink-soft); }
+.admin-root .lib-genre-bar > span { display: block; height: 100%; background: var(--muted); }
+@media (max-width: 640px) { .admin-root .lib-genre-bar { width: 56px; } }
+
+/* tabs: three captioned groups; each group is one ink-bordered run of cells,
+   and the groups wrap as whole units on a narrow screen */
+.admin-root .lib-tabs { display: flex; flex-wrap: wrap; gap: 10px 14px; }
+.admin-root .lib-tabgroup { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
+.admin-root .lib-tabgroup-cap {
+    font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 700; color: var(--muted);
+}
+.admin-root .lib-tabgroup-row {
+    display: flex; flex-wrap: wrap; border: 1px solid var(--ink); background: var(--card-bg);
 }
 .admin-root .lib-tab {
-    /* fill the strip but never shrink below content — narrow screens scroll */
     flex: 1 0 auto; font-family: inherit; background: transparent;
-    border: 0; border-left: 1px solid var(--ink); cursor: pointer; color: var(--ink);
-    padding: 10px 18px; text-align: left; white-space: nowrap;
-    display: flex; align-items: center; gap: 10px;
-    transition: background 0.12s;
+    /* A ring instead of a left border, so a wrapped row still has its dividers. */
+    border: 0; box-shadow: 0 0 0 0.5px var(--ink); cursor: pointer; color: var(--ink);
+    padding: 10px 14px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    transition: background 0.12s, color 0.12s;
 }
-.admin-root .lib-tab:first-child { border-left: 0; }
 .admin-root .lib-tab:hover { background: var(--ink-soft); }
+.admin-root .lib-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .admin-root .lib-tab.on { background: var(--ink); color: var(--bg); }
 .admin-root .lib-tab svg { flex: none; }
-.admin-root .lib-tab-name {
-    font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; font-weight: 700;
-    display: block;
+.admin-root .lib-tab-name { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; font-weight: 700; }
+.admin-root .lib-tab-count { font-size: 10px; color: var(--muted); }
+.admin-root .lib-tab-count--alert {
+    color: var(--bg); background: var(--accent); padding: 1px 5px; font-weight: 700;
 }
-.admin-root .lib-tab-sub {
-    font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted);
-    display: block; margin-top: 2px;
-}
-.admin-root .lib-tab.on .lib-tab-sub { color: color-mix(in oklab, var(--bg) 60%, transparent); }
+.admin-root .lib-tab.on .lib-tab-count:not(.lib-tab-count--alert) { color: color-mix(in oklab, var(--bg) 65%, transparent); }
+/* The open tab's content. The floor keeps the page from getting shorter when a
+   long tab gives way to a short or still-loading one, which is what made the
+   page jump: the browser had to pull the scroll position up to fit. */
+.admin-root .lib-tabpanel { min-height: calc(100dvh - 8rem); display: grid; align-content: start; gap: 1.25rem; }
 
 /* filter chips */
 .admin-root .lib-chip {
