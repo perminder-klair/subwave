@@ -9,6 +9,7 @@ import * as blocklist from '../../music/blocklist.js';
 import { usableDescriptors } from '../../music/audio-descriptors.js';
 import { crowdTagGroups } from '../../music/crowd-tags-policy.js';
 import { mixesAfter } from '../../music/library-mixes.js';
+import { playableSpanSec, resolveTrimAndAudibleEnd } from '../../music/silence-trim.js';
 import { fingerprintOf, observatoryNodes, packNodes } from '../../music/observatory-payload.js';
 import * as likes from '../../broadcast/likes.js';
 import { queue } from '../../broadcast/queue.js';
@@ -223,7 +224,58 @@ router.get('/library/observatory/track/:id', requireAdmin, async (req, res) => {
         likeCount: liked?.likeCount ?? 0,
         likedByOperator: liked?.likedByOperator ?? false,
         blockedBy: blocklist.hitOf(t),
+        // The outro's own vocal spans (absolute ms): the instrumental verdict
+        // reads both windows, so the dossier draws both.
+        tailVocalRanges: t.tailVocalRanges ?? null,
       },
+      // How the station plays this file. `cue*` are what the mixer would be
+      // handed now (music/silence-trim.ts, through its own switches: both
+      // null when trim is off); the measured edges beside them are the
+      // evidence. `playableSec` is the span it makes sound.
+      playout: (() => {
+        const trim = resolveTrimAndAudibleEnd(t);
+        return {
+          trimOn: settings.get()?.silenceTrim?.enabled === true,
+          cueInSec: trim.cueInSec ?? null,
+          cueOutSec: trim.cueOutSec ?? null,
+          audibleEndSec: trim.audibleEnd?.endSec ?? null,
+          playableSec: playableSpanSec(t),
+          leadSilenceMs: t.leadSilenceMs ?? null,
+          tailSilenceMs: t.tailSilenceMs ?? null,
+          tailStartMs: t.tailStartMs ?? null,
+          edgeLeadMs: t.edgeLeadMs ?? null,
+          edgeTailMs: t.edgeTailMs ?? null,
+          decodedDurationMs: t.decodedDurationMs ?? null,
+        };
+      })(),
+      // Downbeats only (the beat grid is four times the size and the dossier
+      // draws bars): the opening window's and the outro's, with where they came from.
+      grid: {
+        bars: t.bars ?? null,
+        tailBars: t.outro?.bars ?? null,
+        source: t.gridProvenance ? `beat-this ${t.gridProvenance.model}` : t.bars ? 'librosa' : null,
+        tailSource: t.outro?.gridProvenance ? `beat-this ${t.outro.gridProvenance.model}` : t.outro?.bars ? 'librosa' : null,
+      },
+      // The era year and the evidence behind it (#842, #1418).
+      era: {
+        year: t.year ?? null,
+        originalYear: t.originalYear ?? null,
+        originalYearSource: t.originalYearSource ?? null,
+        originalYearCheckedAt: t.originalYearCheckedAt ?? null,
+        isCompilation: t.isCompilation ?? null,
+        yearUntrusted: t.yearUntrusted ?? null,
+      },
+      // Whether the tagger heard the audio, and when each source last answered.
+      provenance: {
+        taggedMeasured: t.taggedMeasured ?? null,
+        enrichedAt: t.enrichedAt ?? null,
+        lastfmTrackTagsAt: t.lastfmTrackTagsAt ?? null,
+        discogsTagsAt: t.discogsTagsAt ?? null,
+      },
+      // What each analysis pass made of this track (track_facet_status).
+      facets: db.trackFacetRows(id),
+      airings: db.playsForTrack(id, 12),
+      file: db.trackFile(id),
       // Peak-scaled to whole numbers in [-127, 127]: the dossier draws one cell
       // per dimension, and the raw floats were most of this answer's bytes.
       textFingerprint: fingerprintOf(textVec),

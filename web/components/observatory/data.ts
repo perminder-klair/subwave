@@ -298,7 +298,18 @@ export interface TrackDetail {
     likeCount?: number;
     likedByOperator?: boolean;
     blockedBy?: BlockRef | null;
+    // The outro's own vocal spans, absolute ms.
+    tailVocalRanges?: Section[] | null;
   };
+  // Everything below is absent from a controller before the dossier's
+  // second pass; the dossier leaves out what it lacks.
+  playout?: Playout;
+  grid?: GridSummary;
+  era?: EraEvidence;
+  provenance?: TagProvenance;
+  facets?: FacetRow[];
+  airings?: Airing[];
+  file?: TrackFile | null;
   // Peak-scaled learned vectors, whole numbers in [-127, 127], one per dimension.
   textFingerprint: number[] | null;
   audioFingerprint: number[] | null;
@@ -311,6 +322,78 @@ export interface TrackDetail {
   // What the track lacks for a mix ranking, when mixesInto is empty for that reason.
   mixesMissing: Array<'bpm' | 'key'>;
 }
+
+// How the station plays the file (controller music/silence-trim.ts): the cue
+// points the mixer would be handed now (null with trim off) and the measured
+// edges they come from.
+export interface Playout {
+  trimOn: boolean;
+  cueInSec: number | null;
+  cueOutSec: number | null;
+  audibleEndSec: number | null;
+  playableSec: number | null;
+  leadSilenceMs: number | null;
+  tailSilenceMs: number | null;
+  tailStartMs: number | null;
+  edgeLeadMs: number | null;
+  edgeTailMs: number | null;
+  decodedDurationMs: number | null;
+}
+
+// Downbeats (ms) for the opening window and the outro, and what measured them.
+export interface GridSummary {
+  bars: number[] | null;
+  tailBars: number[] | null;
+  source: string | null;
+  tailSource: string | null;
+}
+
+export interface EraEvidence {
+  year: number | null;
+  originalYear: number | null;
+  originalYearSource: string | null;
+  originalYearCheckedAt: string | null;
+  isCompilation: boolean | null;
+  yearUntrusted: boolean | null;
+}
+
+export interface TagProvenance {
+  taggedMeasured: boolean | null;
+  enrichedAt: string | null;
+  lastfmTrackTagsAt: string | null;
+  discogsTagsAt: string | null;
+}
+
+// One analysis pass's verdict on the track (track_facet_status).
+export interface FacetRow {
+  facet: string;
+  status: 'ok' | 'unmeasurable' | 'failed';
+  version: number;
+  attempts: number;
+  reason: string | null;
+  unmeasurableReason: string | null;
+  at?: string | null;
+}
+
+export interface Airing {
+  playedAt: string;
+  showName: string | null;
+  requestedBy: string | null;
+  source: string | null;
+  transition: string | null;
+}
+
+export interface TrackFile {
+  id: string;
+  filePath: string | null;
+  fileSuffix: string | null;
+  fileSize: number | null;
+  bitRate: number | null;
+  durationSec: number | null;
+}
+
+// The analysis passes, in the order the dossier lists them.
+export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'year'] as const;
 
 export interface Neighbour {
   id: string;
@@ -1053,6 +1136,7 @@ export function buildMockDetail(track: ObsTrack): TrackDetail {
       likedByOperator: track.likedByOperator,
       blockedBy: null,
     },
+    ...mockDossierExtras(track, totalMs, rng, fade),
     textFingerprint: embeddingVector(seed, 768).map((v) => Math.round(v * 127)),
     audioFingerprint: track.analysed ? embeddingVector(seed ^ 0x9e37, 512).map((v) => Math.round(v * 127)) : null,
     mixNext: [],
@@ -1102,4 +1186,97 @@ export function unpackObservatory(packed: PackedNodes): RawTrack[] {
     }
   }
   return rows as unknown as RawTrack[];
+}
+
+// The showcase's playout, grid, pedigree, passes and airings, from the same
+// seeded stream as the rest of the mock dossier.
+function mockDossierExtras(
+  track: ObsTrack,
+  totalMs: number,
+  rng: () => number,
+  fade: boolean,
+): Pick<TrackDetail, 'playout' | 'grid' | 'era' | 'provenance' | 'facets' | 'airings' | 'file'> {
+  const lead = Math.round(120 + rng() * 600);
+  const tail = Math.round((fade ? 1800 : 300) + rng() * 900);
+  const bpm = track.bpm ?? 110;
+  const barMs = (60_000 / bpm) * 4;
+  const bars = (from: number, to: number) => {
+    const out: number[] = [];
+    for (let t = from; t < to; t += barMs) out.push(Math.round(t));
+    return out;
+  };
+  const headEnd = Math.min(totalMs, 30_000);
+  const tailFrom = Math.max(0, totalMs - 25_000);
+  const analysed = track.analysed;
+  const plays = track.plays ?? 0;
+  const last = track.lastPlayedAt ?? MOCK_NOW;
+  const shows = ['Night Shift', 'Morning Drive', 'Sunday Slow', null];
+  return {
+    playout: {
+      trimOn: true,
+      cueInSec: analysed ? lead / 1000 : null,
+      cueOutSec: analysed ? (totalMs - tail) / 1000 : null,
+      audibleEndSec: analysed && fade ? (totalMs - tail - 2400) / 1000 : null,
+      playableSec: analysed ? (totalMs - lead - tail) / 1000 : null,
+      leadSilenceMs: analysed ? lead : null,
+      tailSilenceMs: analysed ? tail : null,
+      tailStartMs: analysed ? tailFrom : null,
+      edgeLeadMs: analysed ? lead : null,
+      edgeTailMs: analysed ? totalMs - tail : null,
+      decodedDurationMs: analysed ? totalMs : null,
+    },
+    grid: {
+      bars: analysed ? bars(lead, headEnd) : null,
+      tailBars: analysed ? bars(tailFrom + (barMs - (tailFrom % barMs)), totalMs - tail) : null,
+      source: analysed ? 'librosa' : null,
+      tailSource: analysed ? 'librosa' : null,
+    },
+    era: {
+      year: track.year,
+      originalYear: track.eraYear !== track.year ? (track.eraYear ?? null) : null,
+      originalYearSource: track.eraYear !== track.year ? 'musicbrainz' : null,
+      originalYearCheckedAt: null,
+      isCompilation: false,
+      yearUntrusted: false,
+    },
+    provenance: { taggedMeasured: analysed, enrichedAt: null, lastfmTrackTagsAt: null, discogsTagsAt: null },
+    facets: FACET_ORDER.map((facet) => ({
+      facet,
+      status: analysed ? 'ok' : facet === 'year' ? 'ok' : 'unmeasurable',
+      version: 1,
+      attempts: analysed ? 0 : 1,
+      reason: null,
+      unmeasurableReason: analysed ? null : 'not analysed yet',
+    })) as FacetRow[],
+    airings: Array.from({ length: Math.min(plays, 8) }, (_, i) => ({
+      playedAt: new Date(last - i * (2 + rng() * 9) * 86_400_000).toISOString(),
+      showName: shows[Math.floor(rng() * shows.length)] ?? null,
+      requestedBy: rng() < 0.15 ? 'listener' : null,
+      source: 'ai',
+      transition: null,
+    })),
+    file: {
+      id: track.id,
+      filePath: `${track.artist}/${track.album}/${track.title}.flac`,
+      fileSuffix: 'flac',
+      fileSize: Math.round(totalMs * 4.4),
+      bitRate: 1411,
+      durationSec: track.durationSec,
+    },
+  };
+}
+
+// A loudness-like envelope for the showcase's waveform: the pace curve,
+// roughened, so the sample dossier draws a plausible wave.
+export function mockPeaks(track: ObsTrack, detail: TrackDetail, bars = 120): number[] {
+  const rng = mulberry32((track._eseed >>> 0) ^ 0x9ea5);
+  const pace = detail.track.pace ?? [];
+  const total = (track.durationSec ?? 210) * 1000;
+  return Array.from({ length: bars }, (_, i) => {
+    const at = ((i + 0.5) / bars) * total;
+    const span = pace.find((p) => at >= p.startMs && at < p.endMs);
+    const base = span ? span.value : 0.5;
+    const edge = Math.min(1, i / 4, (bars - 1 - i) / 6);
+    return Math.max(0.04, Math.min(1, (0.35 + base * 0.6) * (0.75 + rng() * 0.25) * edge));
+  });
 }

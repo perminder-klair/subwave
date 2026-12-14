@@ -26,6 +26,7 @@ import {
 } from '../../lib/observatory';
 import { StatsView, Dossier, SelectionPanel, type NeighbourMode, type NeighbourRow, type StatKind } from './panels';
 import { DossierCover, DossierToolbar, SelectionActions } from './ObservatoryControls';
+import { fetchTrackPeaks, libraryKeys } from '../admin/library/queries';
 import Tooltip, { type TipState } from './Tooltip';
 import type { LiveMarks, View } from './ConstellationGalaxy';
 import { EMPTY_URL_STATE, parseObsUrl, writeObsUrl, type ObsUrlState } from './url-state';
@@ -331,6 +332,15 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
     request: (f, signal) => fetchTrackDetail(f, selectedId!, signal),
   });
   const detail = selectedId && detailQ.data?.track.id === selectedId ? detailQ.data : undefined;
+  // The score's waveform: the stored loudness curve, under the key the
+  // Library's preview bar caches it by, so both read one copy.
+  const peaksQ = useAdminQuery<number[] | null>({
+    key: libraryKeys.peaks(selectedId ?? ''),
+    adminFetch,
+    enabled: real && !!selectedId,
+    staleTime: Infinity,
+    request: (f, signal) => fetchTrackPeaks(f, selectedId!, signal),
+  });
 
   const liveQ = useAdminQuery<LiveState>({
     key: observatoryKeys.live(),
@@ -1084,6 +1094,8 @@ export default function ObservatoryApp({ adminFetch }: { adminFetch: AdminFetch 
                 neighbourMode={nbMode}
                 onNeighbourMode={setNbMode}
                 onSelect={jumpTo}
+                peaks={peaksQ.data ?? null}
+                now={lib.toneScale.now}
               />
             ) : markedTracks.length ? (
               <SelectionPanel

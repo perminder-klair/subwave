@@ -130,8 +130,13 @@ test('the dossier shows the history and lists a neighbour that is off the map as
       neighbours: [{ id: 'gone', title: 'Elsewhere', artist: 'Off Map', meta: '—', energyVal: null, node: null }],
     }),
   );
-  assert.match(html, />AIRED</);
-  assert.match(html, />LAST AIRED</);
+  assert.match(html, />AIRINGS?</);
+  assert.match(html, />LAST ON AIR</);
+  for (const card of ['THE SCORE', 'ON AIR LOG', 'ANALYSIS PASSES', 'PEDIGREE']) {
+    assert.match(html, new RegExp(`>${card}<`), `${card} card`);
+  }
+  assert.match(html, /SOUNDS FOR/, 'the score reads out the playable span');
+  assert.match(html, /class="score-cue out"/, 'the OUT cue is flagged');
   assert.match(html, /aria-selected="true"[^>]*>SOUNDS LIKE</);
   assert.match(html, /disabled=""[^>]*title="not on this map/);
 });

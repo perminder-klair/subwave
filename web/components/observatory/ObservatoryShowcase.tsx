@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import ConstellationGalaxy from './ConstellationGalaxy';
 import Tooltip, { type TipState } from './Tooltip';
 import { StatsView, Dossier, nodeRows } from './panels';
-import { buildMockLibrary, buildMockDetail, nearest, type ObsTrack } from './data';
+import { buildMockLibrary, buildMockDetail, mockPeaks, nearest, type ObsTrack } from './data';
 
 // The Library Observatory embedded on the public landing page. Runs on the
 // seeded mock library + mock dossier only: no admin auth, no controller.
@@ -80,6 +80,8 @@ export default function ObservatoryShowcase() {
               loading={false}
               neighbours={nodeRows(mixNodes)}
               onSelect={setSelected}
+              peaks={detail ? mockPeaks(selected, detail) : null}
+              now={lib.toneScale.now}
               onClose={() => setSelected(null)}
             />
           ) : (

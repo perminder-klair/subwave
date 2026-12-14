@@ -16,6 +16,9 @@ import {
   CAMELOT_KEYS,
   type BlockRef,
   type ObsFlag,
+  FACET_ORDER,
+  type Airing,
+  type FacetRow,
   type ObsTrack,
   type ObservatoryStats,
   type TrackDetail,
@@ -246,105 +249,217 @@ function LoudnessRiver({ list }: { list: ObsTrack[] }) {
   );
 }
 
-// Song shape -- one shared time axis (0..duration) across three lanes: pace
-// curve, vocal presence, key bands. Percent-based HTML so it stays crisp at any
-// panel width; only the pace curve is SVG.
-function SongShape({ detail, durationSec }: { detail: TrackDetail; durationSec: number | null }) {
+const clock = (ms: number | null | undefined) => {
+  if (ms == null || !Number.isFinite(ms)) return '—';
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+// THE SCORE — the track end to end on one shared clock: the waveform with
+// the cut the mixer makes (trimmed silence hatched, IN and OUT flagged, the
+// audible end dashed), then pace, both vocal windows, key and bars, with the
+// structural sections drawn through every lane. Percent-positioned HTML so it
+// stays crisp at any width; only the wave and the pace curve are SVG.
+function TrackScore({ detail, durationSec, peaks }: { detail: TrackDetail; durationSec: number | null; peaks?: number[] | null }) {
   const d = detail.track;
+  const po = detail.playout;
   const pace = d.pace ?? [];
   const structure = d.structure ?? [];
-  const vocal = d.vocalRanges; // null = not analysed, [] = instrumental
+  const headVox = d.vocalRanges; // null = not analysed, [] = instrumental
+  const tailVox = d.tailVocalRanges ?? null;
   const keys = d.keyRanges ?? [];
-
-  // Prefer real duration, else the furthest analysed endMs.
-  const spans = [...pace, ...structure, ...(vocal ?? []), ...keys];
-  const total = Math.max(1, durationSec != null ? durationSec * 1000 : 0, ...spans.map((s) => s.endMs));
-  const pct = (ms: number) => Math.max(0, Math.min(100, (ms / total) * 100));
-
   const outro = d.outro ?? null;
+  const bars = [...(detail.grid?.bars ?? []), ...(detail.grid?.tailBars ?? [])];
 
-  if (!pace.length && !structure.length && vocal == null && !keys.length && !outro) {
-    return <span className="t-caption ad-muted">no acoustic analysis</span>;
+  const spans = [...pace, ...structure, ...(headVox ?? []), ...(tailVox ?? []), ...keys];
+  const total = Math.max(
+    1,
+    po?.decodedDurationMs ?? 0,
+    durationSec != null ? durationSec * 1000 : 0,
+    ...spans.map((x) => x.endMs),
+  );
+  const pct = (ms: number) => Math.max(0, Math.min(100, (ms / total) * 100));
+  const at = (ms: number) => pct(ms) + '%';
+  const wide = (a: number, b: number) => Math.max(0.4, pct(b) - pct(a)) + '%';
+
+  if (!pace.length && !structure.length && headVox == null && !keys.length && !outro && !peaks?.length) {
+    return <span className="t-caption ad-muted">no acoustic analysis yet</span>;
   }
+
+  const inMs = po?.cueInSec != null ? po.cueInSec * 1000 : null;
+  const outMs = po?.cueOutSec != null ? po.cueOutSec * 1000 : null;
+  const audibleMs = po?.audibleEndSec != null ? po.audibleEndSec * 1000 : null;
 
   let pacePath = '';
   if (pace.length) {
-    const pts = pace.map((p) => {
-      const mx = pct((p.startMs + p.endMs) / 2);
-      const my = 96 - Math.max(0, Math.min(1, p.value)) * 88;
-      return [mx, my] as const;
-    });
-    pacePath = `M${pts[0]![0]} 96 ` + pts.map(([px, py]) => `L${px} ${py}`).join(' ') + ` L${pts[pts.length - 1]![0]} 96 Z`;
+    const pts = pace.map((p) => [pct((p.startMs + p.endMs) / 2), 96 - Math.max(0, Math.min(1, p.value)) * 88] as const);
+    pacePath = `M${pts[0]![0]} 96 ` + pts.map(([x, y]) => `L${x} ${y}`).join(' ') + ` L${pts[pts.length - 1]![0]} 96 Z`;
   }
 
-  const introPct = d.introMs != null ? pct(d.introMs) : null;
+  // A tick a minute, or every 30 s on a short track.
+  const step = total > 240_000 ? 60_000 : 30_000;
+  const ticks: number[] = [];
+  for (let t = step; t < total - step / 3; t += step) ticks.push(t);
+
+  const lanes: Array<[string, ReactNode, string]> = [
+    [
+      'WAVE',
+      <>
+        {peaks && peaks.length ? (
+          <svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" className="score-svg" aria-hidden="true">
+            {peaks.map((p, i) => {
+              const h = Math.max(3, p * 94);
+              const ms = ((i + 0.5) / peaks.length) * total;
+              const cut = (inMs != null && ms < inMs) || (outMs != null && ms > outMs);
+              return <rect key={i} x={i + 0.18} width={0.64} y={50 - h / 2} height={h} className={cut ? 'score-peak cut' : 'score-peak'} />;
+            })}
+          </svg>
+        ) : pacePath ? (
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="score-svg" aria-hidden="true">
+            <path d={pacePath} className="score-pace ghost" />
+          </svg>
+        ) : null}
+        {inMs != null && inMs > 0 && <span className="score-trim" style={{ left: 0, width: at(inMs) }} />}
+        {outMs != null && outMs < total && <span className="score-trim" style={{ left: at(outMs), right: 0 }} />}
+        {outro && (
+          <span
+            className={'score-outro' + (outro.ending === 'fade' ? ' fade' : '')}
+            style={{ left: at(outro.startMs), width: wide(outro.startMs, outMs ?? total) }}
+            title={`${outro.ending} ending${outro.lufs != null ? ` · tail ${outro.lufs.toFixed(1)} LUFS` : ''}${outro.bpm != null ? ` · tail ${Math.round(outro.bpm)} bpm` : ''}`}
+          />
+        )}
+        {!peaks?.length && <span className="score-note">loudness curve not read yet</span>}
+      </>,
+      'score-lane-wave',
+    ],
+    [
+      'PACE',
+      pacePath ? (
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="score-svg" aria-hidden="true">
+          <path d={pacePath} className="score-pace" />
+        </svg>
+      ) : (
+        <span className="score-note">—</span>
+      ),
+      'score-lane-pace',
+    ],
+    [
+      'VOICE',
+      headVox == null && tailVox == null ? (
+        <span className="score-note">not analysed</span>
+      ) : (headVox ?? []).length === 0 && (tailVox ?? []).length === 0 ? (
+        <span className="score-note">instrumental</span>
+      ) : (
+        <>
+          {(headVox ?? []).map((v, i) => (
+            <span key={`h${i}`} className="score-vox" style={{ left: at(v.startMs), width: wide(v.startMs, v.endMs) }} />
+          ))}
+          {(tailVox ?? []).map((v, i) => (
+            <span key={`t${i}`} className="score-vox tail" style={{ left: at(v.startMs), width: wide(v.startMs, v.endMs) }} title="outro window" />
+          ))}
+        </>
+      ),
+      'score-lane-thin',
+    ],
+    [
+      'KEY',
+      keys.length ? (
+        keys.map((k, i) => (
+          <span
+            key={i}
+            className="score-key"
+            style={{ left: at(k.startMs), width: wide(k.startMs, k.endMs), background: keyRangeColor(k.tonic, k.mode) }}
+            title={`${k.tonic} ${k.mode}`}
+          />
+        ))
+      ) : (
+        <span className="score-note">—</span>
+      ),
+      'score-lane-thin',
+    ],
+    [
+      'BARS',
+      bars.length ? (
+        bars.map((b, i) => <span key={i} className={'score-bar' + (i % 4 === 0 ? ' phrase' : '')} style={{ left: at(b) }} />)
+      ) : (
+        <span className="score-note">no grid</span>
+      ),
+      'score-lane-thin',
+    ],
+  ];
+
   const keyLegend = Array.from(new Map(keys.map((k) => [`${k.tonic} ${k.mode}`, k])).values()).slice(0, 6);
+  const trimmedIn = inMs != null && inMs > 0 ? inMs : null;
+  const trimmedOut = outMs != null && outMs < total ? total - outMs : null;
 
   return (
-    <div className="songshape">
-      <div className="ss-row">
-        <span className="ss-label">PACE</span>
-        <div className="ss-lane ss-lane-pace">
-          {pacePath && (
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="ss-pace-svg">
-              <path d={pacePath} className="ss-pace" />
-            </svg>
-          )}
-          {structure.map((s, i) => (i === 0 ? null : <span key={i} className="ss-sect" style={{ left: pct(s.startMs) + '%' }} />))}
-          {introPct != null && <span className="ss-intro" style={{ left: introPct + '%' }} title="intro ends" />}
-          {outro && (
-            <span
-              className={outro.ending === 'fade' ? 'ss-outro ss-outro-fade' : 'ss-outro'}
-              style={{ left: pct(outro.startMs) + '%', width: 100 - pct(outro.startMs) + '%' }}
-              title={`${outro.ending} ending${outro.lufs != null ? ` · tail ${outro.lufs.toFixed(1)} LUFS` : ''}${outro.bpm != null ? ` · tail ${outro.bpm} bpm` : ''}`}
-            />
-          )}
+    <div className="score">
+      <div className="score-body">
+        <div className="score-labels" aria-hidden="true">
+          {lanes.map(([label, , cls]) => (
+            <span key={label} className={'score-label ' + cls}>
+              {label}
+            </span>
+          ))}
+          <span className="score-label score-lane-ruler" />
+        </div>
+        <div className="score-tracks">
+          {lanes.map(([label, body, cls]) => (
+            <div key={label} className={'score-lane ' + cls}>
+              {body}
+            </div>
+          ))}
+          <div className="score-lane score-lane-ruler" aria-hidden="true">
+            <span className="score-tick-l" style={{ left: 0 }}>0:00</span>
+            {ticks.map((t) => (
+              <span key={t} className="score-tick-l" style={{ left: at(t) }}>
+                {clock(t)}
+              </span>
+            ))}
+            <span className="score-tick-l end" style={{ right: 0 }}>{clock(total)}</span>
+          </div>
+          {/* drawn through every lane */}
+          <div className="score-overlay" aria-hidden="true">
+            {structure.map((x, i) =>
+              i === 0 ? null : (
+                <span key={i} className="score-sect" style={{ left: at(x.startMs) }}>
+                  {/* Named only where the section is wide enough to hold its name. */}
+                  {x.kind && pct(x.endMs) - pct(x.startMs) >= 11 && <i>{x.kind}</i>}
+                </span>
+              ),
+            )}
+            {d.introMs != null && <span className="score-intro" style={{ left: at(d.introMs) }} title="intro ends" />}
+            {audibleMs != null && <span className="score-audible" style={{ left: at(audibleMs) }} title="audible end" />}
+            {trimmedIn != null && (
+              <span className="score-cue in" style={{ left: at(trimmedIn) }}>
+                <b>IN</b>
+              </span>
+            )}
+            {outMs != null && outMs < total && (
+              <span className="score-cue out" style={{ left: at(outMs) }}>
+                <b>OUT</b>
+              </span>
+            )}
+          </div>
         </div>
       </div>
-
-      <div className="ss-row">
-        <span className="ss-label">VOICE</span>
-        <div className="ss-lane ss-lane-thin">
-          {vocal == null ? (
-            <span className="ss-note">not analysed</span>
-          ) : vocal.length === 0 ? (
-            <span className="ss-note">instrumental</span>
-          ) : (
-            vocal.map((v, i) => (
-              <span
-                key={i}
-                className="ss-vox"
-                style={{ left: pct(v.startMs) + '%', width: Math.max(0.5, pct(v.endMs) - pct(v.startMs)) + '%' }}
-              />
-            ))
-          )}
-        </div>
+      <div className="score-read t-caption">
+        {po?.playableSec != null ? (
+          <span>
+            SOUNDS FOR <b className="t-nums">{clock(po.playableSec * 1000)}</b> OF {clock(total)}
+          </span>
+        ) : (
+          <span>LENGTH {clock(total)}</span>
+        )}
+        {trimmedIn != null && <span>IN +{(trimmedIn / 1000).toFixed(1)}s</span>}
+        {trimmedOut != null && <span>OUT −{(trimmedOut / 1000).toFixed(1)}s</span>}
+        {po && <span className={po.trimOn ? 'acc' : 'ad-muted'}>TRIM {po.trimOn ? 'ON' : 'OFF'}</span>}
+        {outro && <span>{outro.ending === 'fade' ? 'FADES OUT' : 'COLD END'}</span>}
+        {d.peakDb != null && <span>PEAK {d.peakDb.toFixed(1)} dB</span>}
+        {detail.grid?.source && <span className="ad-muted">GRID {detail.grid.source.toUpperCase()}</span>}
       </div>
-
-      <div className="ss-row">
-        <span className="ss-label">KEY</span>
-        <div className="ss-lane ss-lane-thin">
-          {keys.length ? (
-            keys.map((k, i) => (
-              <span
-                key={i}
-                className="ss-key"
-                style={{
-                  left: pct(k.startMs) + '%',
-                  width: Math.max(0.5, pct(k.endMs) - pct(k.startMs)) + '%',
-                  background: keyRangeColor(k.tonic, k.mode),
-                }}
-                title={`${k.tonic} ${k.mode}`}
-              />
-            ))
-          ) : (
-            <span className="ss-note">—</span>
-          )}
-        </div>
-      </div>
-
       {keyLegend.length > 0 && (
-        <div className="ss-legend">
+        <div className="ss-legend score-legend">
           {keyLegend.map((k) => (
             <span key={`${k.tonic}-${k.mode}`} className="ss-legend-item">
               <span className="ss-swatch" style={{ background: keyRangeColor(k.tonic, k.mode) }} />
@@ -353,16 +468,228 @@ function SongShape({ detail, durationSec }: { detail: TrackDetail; durationSec: 
           ))}
         </div>
       )}
+    </div>
+  );
+}
 
-      {outro && (
-        <div className="ss-legend">
-          <span className="ss-legend-item">
-            <span className={outro.ending === 'fade' ? 'ss-swatch ss-swatch-outro fade' : 'ss-swatch ss-swatch-outro'} />
-            {outro.ending === 'fade' ? 'fade-out ending' : 'cold ending'}
-            {outro.lufs != null ? ` · tail ${outro.lufs.toFixed(1)} LUFS` : ''}
-            {outro.bpm != null ? ` · tail ${outro.bpm} bpm` : ''}
+// The four vital signs as instruments rather than numbers alone: a dot that
+// beats at the track's tempo, its key's seat on the Camelot ring, a stepped
+// energy meter, and the length with the part that sounds marked.
+function Readouts({ track, playout }: { track: ObsTrack; playout?: TrackDetail['playout'] }) {
+  const bpm = track.bpm != null ? Math.round(track.bpm) : null;
+  const key = track.musicalKey;
+  const kn = key ? Number.parseInt(key, 10) : NaN;
+  const ring = key?.endsWith('B') ? 12 : 8;
+  const ka = Number.isFinite(kn) ? ((kn - 1) / 12) * Math.PI * 2 - Math.PI / 2 : 0;
+  const band = track.energy === 'high' ? 3 : track.energy === 'medium' ? 2 : track.energy === 'low' ? 1 : 0;
+  const totalMs = playout?.decodedDurationMs ?? (track.durationSec != null ? track.durationSec * 1000 : null);
+  const inMs = playout?.cueInSec != null ? playout.cueInSec * 1000 : 0;
+  const outMs = playout?.cueOutSec != null ? playout.cueOutSec * 1000 : totalMs;
+  return (
+    <div className="readouts">
+      <div className="readout">
+        <span className="readout-v t-nums">
+          {bpm ?? '—'}
+          {bpm != null && (
+            <i className="readout-pulse" style={{ animationDuration: `${(60 / Math.max(40, Math.min(220, bpm))).toFixed(3)}s` }} aria-hidden="true" />
+          )}
+        </span>
+        <span className="t-caption ad-muted">BPM</span>
+      </div>
+      <div className="readout">
+        <span className="readout-v t-nums acc readout-key">
+          {key ?? '—'}
+          {key && Number.isFinite(kn) && (
+            <svg viewBox="0 0 30 30" className="readout-ring" aria-hidden="true">
+              <circle cx="15" cy="15" r="12" />
+              <circle cx="15" cy="15" r="8" />
+              <circle cx={15 + Math.cos(ka) * ring} cy={15 + Math.sin(ka) * ring} r="2.6" className="dot" />
+            </svg>
+          )}
+        </span>
+        <span className="t-caption ad-muted">KEY</span>
+      </div>
+      <div className="readout">
+        <span className="readout-v readout-energy" aria-label={`energy ${track.energy ?? 'unknown'}`}>
+          {[1, 2, 3].map((n) => (
+            <i key={n} className={n <= band ? 'on' : ''} style={{ height: 5 + n * 4 }} />
+          ))}
+          <em>{track.energy ?? '—'}</em>
+        </span>
+        <span className="t-caption ad-muted">ENERGY</span>
+      </div>
+      <div className="readout">
+        <span className="readout-v t-nums">{clock(totalMs)}</span>
+        {totalMs != null && outMs != null && (
+          <span className="readout-span" aria-hidden="true">
+            <i style={{ left: `${(inMs / totalMs) * 100}%`, right: `${100 - (outMs / totalMs) * 100}%` }} />
           </span>
-        </div>
+        )}
+        <span className="t-caption ad-muted">LENGTH</span>
+      </div>
+    </div>
+  );
+}
+
+// ON AIR LOG — the latest airings as marks on a line, newest at the right,
+// then as a list. `now` is the map's load time; without it the newest airing
+// is the line's right end.
+function AirLog({ airings, now }: { airings: Airing[]; now?: number }) {
+  const times = airings.map((a) => Date.parse(a.playedAt)).filter(Number.isFinite);
+  if (!times.length) return <span className="t-caption ad-muted">never aired</span>;
+  const right = Math.max(now ?? 0, ...times);
+  const left = Math.min(...times, right - 7 * 86_400_000);
+  const x = (t: number) => ((t - left) / Math.max(1, right - left)) * 100;
+  return (
+    <div className="airlog">
+      <div className="airlog-line" aria-hidden="true">
+        {times.map((t, i) => (
+          <i key={i} className={i === 0 ? 'last' : ''} style={{ left: `${x(t)}%` }} />
+        ))}
+        <span className="airlog-end l t-caption">{agoText(left, right)}</span>
+        <span className="airlog-end r t-caption">{now ? 'NOW' : 'LATEST'}</span>
+      </div>
+      <div className="mixlist">
+        {airings.slice(0, 6).map((a, i) => (
+          <div key={i} className="airlog-row">
+            <span className="t-nums airlog-when" title={new Date(a.playedAt).toLocaleString()}>
+              {agoText(Date.parse(a.playedAt), now)}
+            </span>
+            <span className="airlog-show">{a.showName || 'between shows'}</span>
+            {a.requestedBy && <span className="ad-pill acc">REQUEST</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const ERA_SOURCE: Record<string, string> = {
+  'album-tag': 'the album tag',
+  musicbrainz: 'MusicBrainz',
+  discogs: 'Discogs',
+  manual: 'set by hand',
+};
+
+function fmtBytes(n: number | null | undefined): string | null {
+  if (n == null || !(n > 0)) return null;
+  return n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${(n / 1e6).toFixed(1)} MB`;
+}
+
+// PEDIGREE — why the record says what it says: where the year came from,
+// how the tags were made, when each outside source last answered, and the file.
+function Pedigree({ detail, track }: { detail: TrackDetail; track: ObsTrack }) {
+  const d = detail.track;
+  const era = detail.era;
+  const pv = detail.provenance;
+  const f = detail.file;
+  const rows: Array<[string, ReactNode]> = [];
+  if (era) {
+    const eraYear = era.originalYear ?? (era.yearUntrusted ? null : era.year);
+    const bits: string[] = [];
+    if (era.originalYear != null) bits.push(`original year, from ${ERA_SOURCE[era.originalYearSource ?? ''] ?? era.originalYearSource ?? 'a lookup'}`);
+    else if (era.yearUntrusted) bits.push('the file year is a release date, not the recording');
+    else if (era.year != null) bits.push('the file year');
+    if (era.originalYear != null && era.year != null && era.year !== era.originalYear) bits.push(`the file says ${era.year}`);
+    if (era.isCompilation) bits.push('compilation');
+    rows.push([
+      'ERA',
+      <>
+        <b className="t-nums">{eraYear ?? 'unknown'}</b> <span className="ad-muted">{bits.join(' · ')}</span>
+      </>,
+    ]);
+  }
+  rows.push([
+    'TAGGED',
+    <>
+      {d.source ? <b>{d.source}</b> : '—'}
+      {d.model ? <span className="ad-muted"> by {d.model}</span> : null}
+      {pv?.taggedMeasured === true && <span className="ped-flag ok">heard the audio</span>}
+      {pv?.taggedMeasured === false && <span className="ped-flag">tags only, blind</span>}
+      {d.taggedAt && <span className="ad-muted"> · {agoText(Date.parse(d.taggedAt))}</span>}
+    </>,
+  ]);
+  const sources = [
+    pv?.lastfmTrackTagsAt ? `Last.fm ${agoText(Date.parse(pv.lastfmTrackTagsAt))}` : null,
+    pv?.discogsTagsAt ? `Discogs ${agoText(Date.parse(pv.discogsTagsAt))}` : null,
+    pv?.enrichedAt ? `enriched ${agoText(Date.parse(pv.enrichedAt))}` : null,
+  ].filter(Boolean);
+  if (sources.length) rows.push(['SOURCES', <span key="sources" className="ad-muted">{sources.join(' · ')}</span>]);
+  if (f && (f.fileSuffix || f.fileSize || f.bitRate || f.filePath)) {
+    const bits = [f.fileSuffix?.toUpperCase(), fmtBytes(f.fileSize), f.bitRate ? `${f.bitRate} kbps` : null].filter(Boolean);
+    rows.push([
+      'FILE',
+      <>
+        <b>{bits.join(' · ') || '—'}</b>
+        {f.filePath && (
+          <span className="ped-path" title={f.filePath}>
+            {f.filePath}
+          </span>
+        )}
+      </>,
+    ]);
+  }
+  rows.push([
+    'ANALYSIS',
+    <span key="analysis" className="ad-muted">
+      {d.analysisVersion != null ? `v${d.analysisVersion}` : 'not analysed'}
+      {d.taggerVersion ? ` · tagger v${d.taggerVersion}` : ''}
+      {d.introMs != null ? ` · intro ${(d.introMs / 1000).toFixed(1)}s` : ''}
+    </span>,
+  ]);
+  rows.push(['ID', <span key="id" className="ped-path t-nums">{track.id}</span>]);
+  return (
+    <dl className="pedigree">
+      {rows.map(([k, v]) => (
+        <Fragment key={k}>
+          <dt className="t-caption ad-muted">{k}</dt>
+          <dd>{v}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+const FACET_LABEL: Record<string, string> = {
+  head: 'OPENING',
+  loudness: 'LOUDNESS',
+  tail: 'OUTRO',
+  clap: 'SOUND (CLAP)',
+  vocal: 'VOCALS',
+  stems: 'STEMS',
+  edges: 'EDGES',
+  year: 'YEAR LOOKUP',
+};
+
+// ANALYSIS PASSES — one chip per pass: measured, unmeasurable, failed, or
+// never tried; the reasons for anything short of measured are listed under.
+function Passes({ facets }: { facets: FacetRow[] }) {
+  const by = new Map(facets.map((f) => [f.facet, f]));
+  const notes = facets.filter((f) => f.status !== 'ok' && (f.unmeasurableReason || f.reason));
+  return (
+    <div className="passes">
+      <div className="passes-grid">
+        {FACET_ORDER.map((name) => {
+          const f = by.get(name);
+          const state = f ? f.status : 'none';
+          const why = f ? f.unmeasurableReason || f.reason || '' : 'never tried';
+          return (
+            <span key={name} className={'pass ' + state} title={why ? `${FACET_LABEL[name]}: ${why}` : FACET_LABEL[name]}>
+              <i aria-hidden="true">{state === 'ok' ? '●' : state === 'failed' ? '✕' : state === 'unmeasurable' ? '◌' : '·'}</i>
+              {FACET_LABEL[name]}
+              {f && f.attempts > 1 && <em className="t-nums">×{f.attempts}</em>}
+            </span>
+          );
+        })}
+      </div>
+      {notes.length > 0 && (
+        <ul className="passes-notes t-caption">
+          {notes.map((f) => (
+            <li key={f.facet} className={f.status}>
+              <b>{FACET_LABEL[f.facet] ?? f.facet}</b> {f.unmeasurableReason || f.reason}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -729,6 +1056,8 @@ export function Dossier({
   neighbourMode = 'sound',
   onNeighbourMode,
   onSelect,
+  peaks,
+  now,
 }: {
   track: ObsTrack;
   detail: TrackDetail | null;
@@ -740,8 +1069,11 @@ export function Dossier({
   neighbourMode?: NeighbourMode;
   onNeighbourMode?: (m: NeighbourMode) => void;
   onSelect: (t: ObsTrack) => void;
+  // The stored loudness curve as bars (GET /library/track/:id/peaks), for the score's wave.
+  peaks?: number[] | null;
+  // The map's load time, the right end of the on-air log.
+  now?: number;
 }) {
-  const dur = (s: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`);
   const d = detail?.track;
   const lastfm = d?.lastfmTags ?? null;
   const crowd = d?.crowdTagGroups ?? (lastfm && lastfm.length ? [{ label: 'Last.fm', tags: lastfm }] : []);
@@ -767,21 +1099,25 @@ export function Dossier({
         <span className="t-caption ad-muted">TRACK DOSSIER{loading ? ' · LOADING…' : ''}</span>
       </div>
 
-      <div className={'dossier-title-block' + (cover ? ' with-cover' : '')}>
-        {cover && <div className="dossier-cover">{cover}</div>}
-        <div className="dossier-title-text">
-          <div className="t-caption ad-muted">
+      <div className="dossier-sleeve">
+        <div className="sleeve-art">
+          <span className="sleeve-disc" aria-hidden="true" />
+          {cover ?? (
+            <span className="lib-thumb sleeve-letter" aria-hidden="true">
+              {(track.album || track.title || '?').trim()[0]?.toUpperCase() || '?'}
+            </span>
+          )}
+        </div>
+        <div className="sleeve-text">
+          {year && <span className="sleeve-year t-nums" aria-hidden="true">{year}</span>}
+          <div className="t-caption ad-muted sleeve-kicker">
             {(genreText(track) || 'UNFILED')}
             {year ? ` · ${year}` : ''}
-            {explicit === 'explicit' ? ' · EXPLICIT' : ''}
+            {explicit === 'explicit' ? <span className="sleeve-e" title="explicit">E</span> : null}
           </div>
           <h2 className="dossier-title">{track.title || 'Untitled'}</h2>
           <div className="dossier-artist">{track.artist || 'Unknown artist'}</div>
-          {track.album && (
-            <div className="t-caption ad-muted" style={{ marginTop: 4 }}>
-              {track.album}
-            </div>
-          )}
+          {track.album && <div className="t-caption ad-muted sleeve-album">{track.album}</div>}
         </div>
       </div>
       {d?.blockedBy && (
@@ -791,44 +1127,36 @@ export function Dossier({
       )}
       {toolbar}
 
-      <div className="ad-strip dossier-strip">
-        <div className="ad-strip-cell">
-          <span className="ad-strip-v t-nums">{track.bpm != null ? Math.round(track.bpm) : '—'}</span>
-          <span className="t-caption ad-muted">BPM</span>
-        </div>
-        <div className="ad-strip-cell">
-          <span className="ad-strip-v t-nums acc">{track.musicalKey ?? '—'}</span>
-          <span className="t-caption ad-muted">KEY</span>
-        </div>
-        <div className="ad-strip-cell">
-          <span className="ad-strip-v t-nums" style={{ textTransform: 'uppercase', fontSize: 13 }}>
-            {track.energy ?? '—'}
-          </span>
-          <span className="t-caption ad-muted">ENERGY</span>
-        </div>
-        <div className="ad-strip-cell">
-          <span className="ad-strip-v t-nums">{dur(track.durationSec)}</span>
-          <span className="t-caption ad-muted">LENGTH</span>
-        </div>
-      </div>
+      <Readouts track={track} playout={detail?.playout} />
 
       {plays != null && (
-        <div className="ad-strip dossier-strip">
-          <div className="ad-strip-cell">
-            <span className="ad-strip-v t-nums">{plays.toLocaleString()}</span>
-            <span className="t-caption ad-muted">AIRED</span>
+        <div className="airstats">
+          <div>
+            <span className="airstats-v t-nums">{plays.toLocaleString()}</span>
+            <span className="t-caption ad-muted">{plays === 1 ? 'AIRING' : 'AIRINGS'}</span>
           </div>
-          <div className="ad-strip-cell" style={{ gridColumn: 'span 2' }}>
-            <span className="ad-strip-v" style={{ fontSize: 13 }} title={lastPlayedAt ? new Date(lastPlayedAt).toLocaleString() : undefined}>
-              {agoText(lastPlayedAt)}
+          <div>
+            <span className="airstats-v" title={lastPlayedAt ? new Date(lastPlayedAt).toLocaleString() : undefined}>
+              {agoText(lastPlayedAt, now)}
             </span>
-            <span className="t-caption ad-muted">LAST AIRED</span>
+            <span className="t-caption ad-muted">LAST ON AIR</span>
           </div>
-          <div className="ad-strip-cell">
-            <span className={'ad-strip-v t-nums' + (likedByOperator ? ' acc' : '')}>{(likeCount ?? 0).toLocaleString()}</span>
-            <span className="t-caption ad-muted">{likedByOperator ? 'LIKES · ♥' : 'LIKES'}</span>
+          <div>
+            <span className={'airstats-v t-nums' + (likedByOperator ? ' acc' : '')}>
+              {likedByOperator ? '♥ ' : ''}
+              {(likeCount ?? 0).toLocaleString()}
+            </span>
+            <span className="t-caption ad-muted">
+              {likedByOperator ? `YOU + ${Math.max(0, (likeCount ?? 0) - 1)} LISTENERS` : 'LISTENER LIKES'}
+            </span>
           </div>
         </div>
+      )}
+
+      {detail && (
+        <Card title="THE SCORE" sub="HOW IT PLAYS, END TO END">
+          <TrackScore detail={detail} durationSec={track.durationSec} peaks={peaks} />
+        </Card>
       )}
 
       <Card title="TAGS" sub={(track.source ?? '—').toUpperCase()}>
@@ -912,7 +1240,7 @@ export function Dossier({
             <Meter
               value={loudnessToVal(d.loudnessLufs)}
               label="LOUDNESS"
-              display={`${d.loudnessLufs.toFixed(1)} LUFS${d.peakDb != null ? ` · ${d.peakDb.toFixed(1)} dB PK` : ''}`}
+              display={`${d.loudnessLufs.toFixed(1)} LUFS`}
             />
           )}
         </div>
@@ -971,9 +1299,9 @@ export function Dossier({
         )}
       </Card>
 
-      {detail && (
-        <Card title="SONG SHAPE" sub="ACOUSTIC TIMELINE">
-          <SongShape detail={detail} durationSec={track.durationSec} />
+      {detail?.airings && (
+        <Card title="ON AIR LOG" sub={detail.airings.length ? `LATEST ${detail.airings.length}` : undefined}>
+          <AirLog airings={detail.airings} now={now} />
         </Card>
       )}
 
@@ -1007,21 +1335,17 @@ export function Dossier({
         ) : null}
       </Card>
 
-      <div className="dossier-foot t-caption ad-muted">
-        <div>ID {track.id.slice(0, 16)}…</div>
-        <div>
-          SOURCE {track.source ?? '—'}
-          {d?.taggerVersion ? ` · v${d.taggerVersion}` : ''}
-          {d?.model ? ` · ${d.model}` : ''}
-        </div>
-        {d?.taggedAt && <div>TAGGED {agoText(Date.parse(d.taggedAt))}</div>}
-        {d?.introMs != null && (
-          <div>
-            INTRO {(d.introMs / 1000).toFixed(1)}s
-            {d?.analysisVersion != null ? ` · ANALYSIS v${d.analysisVersion}` : ''}
-          </div>
-        )}
-      </div>
+      {detail?.facets && (
+        <Card title="ANALYSIS PASSES" sub={`${detail.facets.filter((f) => f.status === 'ok').length} / ${FACET_ORDER.length} MEASURED`}>
+          <Passes facets={detail.facets} />
+        </Card>
+      )}
+
+      {detail && (
+        <Card title="PEDIGREE" sub="WHERE THIS RECORD COMES FROM">
+          <Pedigree detail={detail} track={track} />
+        </Card>
+      )}
     </div>
   );
 }

@@ -141,6 +141,15 @@ test('the bulk, dossier and live reads carry the station history', async () => {
     assert.ok(Array.isArray(d.soundsLike) && Array.isArray(d.mixNext) && Array.isArray(d.mixesInto));
     assert.equal(d.textFingerprint, null, 'no vector, no fingerprint');
     assert.equal('textEmbedding' in d, false, 'the raw vectors are no longer sent');
+    assert.equal(d.era.originalYear, 1984);
+    assert.equal(d.era.year, 2011, 'the file year rides beside the era year it lost to');
+    assert.equal(d.airings.length, 3);
+    assert.ok(d.airings[0].playedAt > d.airings[2].playedAt, 'newest airing first');
+    assert.equal(typeof d.playout.trimOn, 'boolean');
+    assert.ok('cueInSec' in d.playout && 'decodedDurationMs' in d.playout);
+    assert.ok(Array.isArray(d.facets));
+    assert.equal(d.file.id, 'aired');
+    assert.equal(d.grid.bars, null, 'an unanalysed track has no grid');
 
     const live = await fetch(`${base}/library/observatory/live`);
     assert.equal(live.status, 200);
