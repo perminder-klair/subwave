@@ -60,6 +60,7 @@ import { notify } from '../../lib/notify';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { Button } from '../ui/button';
 import { V3Alert } from '../ui/alert';
+import { EmptyArt } from '../iso/EmptyArt';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -1124,6 +1125,9 @@ export default function PlaylistBuilderPanel() {
             {showEmpty && (
               <div className="flex flex-1 items-center justify-center p-8 lg:p-10">
                 <div className="w-full max-w-[520px]">
+                  {/* The drawing every admin "nothing here yet" carries, in
+                      construction lines: not built yet. */}
+                  <EmptyArt kind="tapes" className="mb-4 w-[150px] max-w-full" />
                   <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-vermilion uppercase">New set</div>
                   <h2 className="mb-2.5 text-[26px] font-extrabold tracking-[-0.02em]">
                     Nothing in the set yet.
