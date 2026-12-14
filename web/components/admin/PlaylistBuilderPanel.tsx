@@ -831,8 +831,8 @@ export default function PlaylistBuilderPanel() {
 
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink px-4 pt-1.5 pb-2.5 sm:px-6">
-            <Button variant="ghost" size="sm" className="h-8" onClick={() => setScreen('crate')} title="back to every playlist · this set is kept">
-              <ArrowLeft data-icon="inline-start" />Crate
+            <Button variant="solid" size="sm" className="h-8" onClick={() => setScreen('crate')} title="back to every playlist · this set is kept">
+              <ArrowLeft data-icon="inline-start" />All playlists
             </Button>
             <input
               value={name}
