@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import ConstellationGalaxy from './ConstellationGalaxy';
 import Tooltip, { type TipState } from './Tooltip';
-import { StatsView, Dossier } from './panels';
+import { StatsView, Dossier, nodeRows } from './panels';
 import { buildMockLibrary, buildMockDetail, nearest, type ObsTrack } from './data';
 
 // The Library Observatory embedded on the public landing page. Runs on the
@@ -78,7 +78,7 @@ export default function ObservatoryShowcase() {
               track={selected}
               detail={detail}
               loading={false}
-              mixNodes={mixNodes}
+              neighbours={nodeRows(mixNodes)}
               onSelect={setSelected}
               onClose={() => setSelected(null)}
             />

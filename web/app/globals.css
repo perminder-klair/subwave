@@ -4419,39 +4419,39 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-row.flash { animation: lib-flash 1.1s ease-out; }
 @keyframes lib-flash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 
-.admin-root .lib-thumb {
+:is(.admin-root, .observatory-root) .lib-thumb {
     width: 56px; height: 56px; border: 1px solid var(--ink);
     display: flex; align-items: center; justify-content: center;
     font-weight: 800; font-size: 15px; flex: none; overflow: hidden;
     background: var(--ink-soft); color: var(--muted);
 }
-.admin-root .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+:is(.admin-root, .observatory-root) .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* The cover is the row's play button (library/TrackTable.tsx PreviewButton). */
-.admin-root .lib-play { position: relative; display: block; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
-.admin-root .lib-play:disabled { cursor: default; }
-.admin-root .lib-play-icon {
+:is(.admin-root, .observatory-root) .lib-play { position: relative; display: block; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+:is(.admin-root, .observatory-root) .lib-play:disabled { cursor: default; }
+:is(.admin-root, .observatory-root) .lib-play-icon {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: var(--on-accent); background: color-mix(in oklab, var(--accent) 72%, transparent);
     opacity: 0; transition: opacity 0.12s;
 }
-.admin-root .lib-play:hover .lib-play-icon,
-.admin-root .lib-play:focus-visible .lib-play-icon,
-.admin-root .lib-play-on .lib-play-icon { opacity: 1; }
-.admin-root .lib-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.admin-root, .observatory-root) .lib-play:hover .lib-play-icon,
+:is(.admin-root, .observatory-root) .lib-play:focus-visible .lib-play-icon,
+:is(.admin-root, .observatory-root) .lib-play-on .lib-play-icon { opacity: 1; }
+:is(.admin-root, .observatory-root) .lib-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* No hover on touch: a quiet badge says the cover plays. */
 @media (hover: none) {
-    .admin-root .lib-play:not(.lib-play-on) .lib-play-icon {
+    :is(.admin-root, .observatory-root) .lib-play:not(.lib-play-on) .lib-play-icon {
         opacity: 1; inset: auto 0 0 auto; width: 22px; height: 22px;
     }
 }
 /* The preview's progress bar, under its row. */
-.admin-root .lib-preview {
+:is(.admin-root, .observatory-root) .lib-preview {
     display: flex; align-items: center; gap: 10px;
     padding: 6px 16px 10px; border-bottom: 1px dashed var(--separator-strong);
     background: var(--ink-soft);
 }
-.admin-root .lib-preview-time { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
-.admin-root .lib-preview-time:first-child { text-align: right; }
+:is(.admin-root, .observatory-root) .lib-preview-time { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
+:is(.admin-root, .observatory-root) .lib-preview-time:first-child { text-align: right; }
 .admin-root .lib-title { font-size: 13px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-root .lib-artist { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 /* album — third line of the title cell */
@@ -5649,6 +5649,83 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     .observatory-root:not(.obs-embed) .obs-side { border-left: 0; overflow-y: visible; }
     .observatory-root:not(.obs-embed) .rail-foot { margin-top: 0; }
     .observatory-root:not(.obs-embed) .stage-hint { display: none; }
+}
+
+/* Live layer, lasso, sound search and the console's dossier controls. */
+.observatory-root button.obs-live { border: 1px solid transparent; background: transparent; color: var(--ink); font-family: inherit; padding: 5px 8px; cursor: pointer; transition: border-color 0.12s; }
+.observatory-root button.obs-live:hover { border-color: var(--separator-strong); }
+.observatory-root button.obs-live:not(.on) { color: var(--muted); }
+.observatory-root .obs-live-dot.off { background: var(--muted); }
+.observatory-root .obs-live-dot.off::after { display: none; }
+.observatory-root .obs-refresh { display: inline-flex; }
+.observatory-root .obs-refresh:disabled { cursor: default; opacity: 0.6; }
+.observatory-root .obs-top-reset:disabled { cursor: default; opacity: 0.45; }
+.observatory-root .obs-top-reset:disabled:hover { background: transparent; color: var(--ink); }
+
+.observatory-root .rail-search-mode { margin-bottom: 6px; }
+.observatory-root .rail-search-mode .flt-tog { padding: 6px 4px; font-size: 9px; }
+.observatory-root .rail-sound { display: flex; align-items: center; gap: 8px; margin-top: 7px; text-transform: none; letter-spacing: 0.04em; }
+.observatory-root .rail-sound > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.observatory-root .rail-x { flex: none; border: 1px solid var(--separator-strong); background: transparent; color: var(--ink); width: 22px; height: 22px; cursor: pointer; font-size: 13px; line-height: 1; }
+.observatory-root .rail-x:hover { border-color: var(--ink); }
+
+.observatory-root .stage-head { align-items: center; padding: 10px 22px; }
+.observatory-root .stage-head-l { flex: 1; min-width: 0; }
+.observatory-root .stage-head .stage-title { font-size: 13px; font-weight: 600; letter-spacing: 0; max-width: none; margin-top: 3px; line-height: 1.3; }
+.observatory-root .stage-onair { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 46%; border: 1px solid var(--accent); background: transparent; color: var(--ink); padding: 6px 12px; cursor: pointer; text-align: left; font-family: inherit; transition: background 0.12s; }
+.observatory-root .stage-onair:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 10%, transparent); }
+.observatory-root .stage-onair:disabled { cursor: default; border-color: var(--separator-strong); }
+.observatory-root .stage-onair .obs-live-dot { flex: none; }
+.observatory-root .stage-onair-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.observatory-root .stage-onair-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.observatory-root .stage-onair-next { flex: none; }
+.observatory-root .stage-tool { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 1px solid var(--separator-strong); background: transparent; color: var(--ink); font-family: inherit; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 700; padding: 7px 10px; cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+.observatory-root .stage-tool svg { width: 13px; height: 13px; }
+.observatory-root .stage-tool:hover { border-color: var(--ink); }
+.observatory-root .stage-tool.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.observatory-root .cmap-livelabel { position: absolute; left: 0; top: 0; transform-origin: 0 0; font-size: 9px; letter-spacing: 0.18em; font-weight: 800; color: var(--accent); white-space: nowrap; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.95); }
+.observatory-root .cmap-livelabel.on { font-size: 10px; letter-spacing: 0.24em; }
+
+.observatory-root .obs-bar-btn { width: 100%; border: 0; background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
+.observatory-root .obs-bar-btn:hover { background: var(--ink-soft); }
+.observatory-root .obs-bar-btn.on .obs-bar-l { color: var(--accent); font-weight: 700; }
+.observatory-root .obs-bar-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.observatory-root .kw-pick { display: flex; align-items: center; gap: 8px; }
+
+.observatory-root .nb-tabs { display: inline-flex; gap: 0; }
+.observatory-root .nb-tab { border: 1px solid var(--separator-strong); border-left-width: 0; background: transparent; color: var(--muted); font-family: inherit; font-size: 8px; letter-spacing: 0.12em; font-weight: 700; padding: 4px 6px; cursor: pointer; }
+.observatory-root .nb-tab:first-child { border-left-width: 1px; }
+.observatory-root .nb-tab.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.observatory-root .mix-row:disabled { cursor: default; opacity: 0.55; }
+.observatory-root .mix-row:disabled:hover { background: transparent; }
+
+.observatory-root .dossier-title-block.with-cover { display: flex; gap: 14px; align-items: flex-start; }
+.observatory-root .dossier-title-text { flex: 1; min-width: 0; }
+.observatory-root .dossier-cover .lib-thumb { width: 84px; height: 84px; font-size: 22px; }
+.observatory-root .dossier-blocked { border: 1px solid var(--danger); color: var(--danger); padding: 7px 10px; text-transform: none; letter-spacing: 0.04em; font-weight: 700; }
+.observatory-root .dossier-tools { display: flex; flex-direction: column; gap: 8px; }
+.observatory-root .dossier-tools .dossier-queue { margin-top: 0; flex: 1; }
+.observatory-root .dossier-toolrow { display: flex; gap: 6px; }
+.observatory-root .dossier-tool { flex: none; border: 1px solid var(--separator-strong); background: transparent; color: var(--ink); font-family: inherit; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; padding: 9px 10px; cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+.observatory-root .dossier-tool:hover:not(:disabled) { border-color: var(--ink); }
+.observatory-root .dossier-tool:disabled { cursor: default; opacity: 0.55; }
+.observatory-root .dossier-tool.on { border-color: var(--accent); color: var(--accent); }
+.observatory-root .dossier-tool.danger { border-color: var(--danger); color: var(--danger); }
+.observatory-root .dossier-preview .lib-preview { padding: 6px 8px; border: 1px solid var(--separator-strong); border-bottom-style: solid; }
+.observatory-root .dossier-outcome { text-transform: none; letter-spacing: 0.04em; }
+.observatory-root .dossier-outcome.err { color: var(--danger); }
+.observatory-root .dossier-outcome.ok { color: var(--muted); }
+
+.observatory-root .sel-actions { display: flex; flex-direction: column; gap: 8px; }
+.observatory-root .sel-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.observatory-root .sel-field .obs-maxsel { flex: 1; min-width: 0; }
+.observatory-root .sel-input { border: 1px solid var(--separator-strong); background: var(--field); color: var(--ink); font-family: inherit; font-size: 12px; padding: 8px 10px; outline: none; }
+.observatory-root .sel-input:focus { border-color: var(--accent); }
+
+@media (max-width: 900px) {
+    .observatory-root:not(.obs-embed) .stage-head { flex-wrap: wrap; }
+    .observatory-root:not(.obs-embed) .stage-onair { max-width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

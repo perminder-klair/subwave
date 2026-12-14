@@ -13,7 +13,7 @@ function dossier(overrides: Partial<TrackDetail['track']>): string {
     track,
     detail: { ...detail, track: { ...detail.track, ...overrides } },
     loading: false,
-    mixNodes: [],
+    neighbours: [],
     onSelect: () => {},
     onClose: () => {},
   }));
