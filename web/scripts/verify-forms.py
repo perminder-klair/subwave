@@ -2240,7 +2240,13 @@ def playlists(page):
     premise.
     """
     page.goto(f"{WEB}/admin/playlists")
+    # The page opens on the crate (every playlist on the music server); the
+    # recipe rail is the editor's, one press in. The crate's own read fails
+    # here (unreachable Navidrome, see above) and the button is there anyway.
+    page.get_by_role("button", name="New set", exact=True).click()
     page.wait_for_selector("text=Describe the set")
+    # The year window is folded under "Catalogue", which unmounts while shut.
+    page.get_by_role("button", name="Catalogue").click()
 
     # 1. The year DualRange clamps rather than ever allowing an inverted
     #    window — see the docstring for why this replaces the brief's literal

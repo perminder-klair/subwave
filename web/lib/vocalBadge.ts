@@ -8,9 +8,9 @@
 //
 // `unknown` decides what a null means where it is shown. The Library's rows
 // always carry the verdict, so null there is "not measured" and is badged. The
-// playlist builder's rows carry it only from the generator (a track added by
-// hand or loaded from a saved playlist arrives with null), so there null means
-// the view does not know, and shows nothing. Undefined (a payload without the
+// playlist builder's rows carry it from the generator and from an opened
+// playlist, but a track added by hand (a search result) arrives with null, so
+// there null means the view does not know, and shows nothing. Undefined (a payload without the
 // field) never shows a badge.
 
 export type VocalVerdict = boolean | null | undefined;

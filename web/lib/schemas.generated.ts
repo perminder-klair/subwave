@@ -2592,6 +2592,10 @@ export const playlistGenerationResultSchema = z.object({
     energy: z.string().nullable(),
     moods: z.array(z.string()),
     instrumental: z.boolean().nullable(),
+    // Optional: a controller from before the deck showed tempo and key sends
+    // neither, and the web must still read its answer mid-upgrade.
+    bpm: z.number().nullable().optional(),
+    key: z.string().nullable().optional(),
   })),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -2615,6 +2619,19 @@ export type PlaylistGenerationResult = z.infer<typeof playlistGenerationResultSc
 // name the library list then has to render; the save modal's input runs the
 // same rule as an inline error rather than a silent maxLength truncation.
 export const PLAYLIST_NAME_MAX = 120;
+
+// The description saved as the Navidrome playlist's comment. Lenient like the
+// knobs: the curator writes it, so a long one is cut, never refused.
+export const PLAYLIST_COMMENT_MAX = 500;
+
+// How many new tracks one sync may append, and how many past syncs a recipe
+// remembers. A cap outside the range reads as absent (the stored one stands).
+export const PLAYLIST_SYNC_CAP_MAX = 100;
+export const PLAYLIST_SYNC_HISTORY_MAX = 12;
+
+// The most tracks one flow read scores or arranges. A longer deck is read up
+// to here: the arrange walk is n², on the controller's only thread.
+export const PLAYLIST_FLOW_MAX = 1000;
 
 // Explicit null reads as absent — the hand-rolled readers these replace used
 // `typeof v === 'string' ? v : undefined`, so null has always meant "not set".
@@ -2737,7 +2754,44 @@ export const playlistSaveSchema = z.preprocess(
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
+    // All three are optional and lenient: a caller from before they existed
+    // sends none, and saves exactly as it did.
+    comment: z.unknown().optional().transform((v) =>
+      (typeof v === 'string' ? v.trim().slice(0, PLAYLIST_COMMENT_MAX) : undefined)),
+    public: z.unknown().optional().transform((v) => (typeof v === 'boolean' ? v : undefined)),
+    perSyncCap: z.unknown().optional().transform((v) =>
+      (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= PLAYLIST_SYNC_CAP_MAX ? (v as number) : undefined)),
   }),
+);
+
+// POST /playlists/flow — the seams of a deck in the order given, or in a
+// better-flowing one when `arrange` is set. The ids are the deck's, duplicates
+// included, so the answer speaks in positions.
+export const playlistFlowSchema = z.preprocess(
+  playlistBody,
+  z.object({
+    songIds: playlistIdList.refine((ids) => ids.length > 0, 'songIds is required'),
+    arrange: z.unknown().optional().transform((v) => v === true),
+    arc: playlistText,
+  }),
+);
+
+// POST /playlists/similar — stand-ins for one deck track.
+export const playlistSimilarSchema = z.preprocess(
+  playlistBody,
+  z.object({
+    trackId: z.string({ error: 'trackId is required' }).trim().min(1, 'trackId is required').max(200),
+    // The track the stand-in would follow, so each one says how it mixes in.
+    afterId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    excludeTrackIds: playlistIdList,
+  }),
+);
+
+// POST /playlists/match — how many library tracks the recipe's own filters
+// leave. Knobs only, lenient as everywhere.
+export const playlistMatchSchema = z.preprocess(
+  playlistBody,
+  z.object({ knobs: playlistLooseRecord }),
 );
 
 // POST /playlists/:id/tracks — append.
@@ -2822,6 +2876,7 @@ export function normalizeRecipeRow(raw: unknown): {
   createdAt: string;
   lastSyncedAt: string | null;
   lastResult: { added: number; at: string } | null;
+  history: Array<{ added: number; at: string }>;
 } | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -2841,6 +2896,13 @@ export function normalizeRecipeRow(raw: unknown): {
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
     lastSyncedAt: typeof r.lastSyncedAt === 'string' ? r.lastSyncedAt : null,
     lastResult,
+    // Past syncs, newest first. A row from before the history reads as none.
+    history: (Array.isArray(r.history) ? r.history : [])
+      .filter((h): h is { added: number; at: string } =>
+        !!h && typeof h === 'object' && Number.isInteger((h as { added?: unknown }).added)
+        && typeof (h as { at?: unknown }).at === 'string')
+      .map((h) => ({ added: h.added, at: h.at }))
+      .slice(0, PLAYLIST_SYNC_HISTORY_MAX),
   };
 }
 

@@ -1149,6 +1149,51 @@ without an episode), since its coast is the episode source itself.
 
 Pinned by `scripts/library-mixes.test.ts`: `keyCompat` for every pair on the wheel and `bpmCompat`'s tiers (both were rewritten over the two measurements, behaviour unchanged), the bands against every score, that a score is `mixCompat`'s own answer for every pair of keys at every tempo and never rises as a pair drifts, the wording, what is left out, the page filled past blocked rows, one row per recording (and `scripts/recording-dedupe.test.ts` for the rule), the like flags, the limits, the unanalysed answers, and the query plan with and without `ANALYZE`. The route is in the Connect catalog (`connect/catalog.ts`, the Library group), so admin → Connect and the OpenAPI export document it.
 
+## The playlist builder (`/admin/playlists`)
+
+The page opens on the crate, every Navidrome playlist as a sleeve, and one
+press in is the set editor: a recipe rail beside the deck it fills. The web
+side is `web/components/admin/PlaylistBuilderPanel.tsx` over
+`playlist-builder/`, whose rules are pure modules with their own tests
+(`recipe.ts`, `deck.ts`, `draft-store.ts`). The controller side is
+`routes/playlists.ts`.
+
+- **An opened playlist is the whole playlist.** `GET /playlists/:id` reads
+  through `subsonic.getPlaylistDetail`, which keeps never-play tracks and flags
+  them (`blockedBy`). The editor saves back the list it was shown, so the
+  filtered read it used before deleted those tracks from Navidrome on the next
+  save. Airing paths still read through `getPlaylist`, which drops them.
+- **A recipe with nothing to match on is never stored.** The candidate pool
+  reads an absent knob as no filter, so an empty recipe matches the library and
+  a sync would append arbitrary new tracks. `POST /playlists` checks
+  `playlistHasIntent` before it stores one: an empty recipe keeps the one
+  already stored, and with none stored the playlist saves unsynced and says so
+  (`synced: false`). The editor closes the other half: opening a synced
+  playlist restores the rail from its stored recipe (`recipeToForm`), because
+  the next Update stores the rail back. `recipe.test.ts` holds the round trip.
+- **A seam is the Mixes fit.** `POST /playlists/flow` scores each pair of
+  neighbours with `mix-fit.ts`, out of the key one track ends in and into the
+  key the next opens in, so the deck calls a pair tight where the station would
+  beat-blend it. It answers in positions, because a deck can hold a track
+  twice. With `arrange` it also answers a better order
+  (`music/playlist-flow.ts`): a greedy walk on `mixCompat`, and under a shaped
+  arc the deck's own energies are dealt to the positions first, so the walk
+  chooses only among tracks of the energy that position takes. Weighing energy
+  against the seam left tracks the walk could never place piled at the end.
+- **"Skip recent plays" is the route's to fill.** The generator filters on
+  `recentPlayIds`, which the generate routes supply from
+  `queue.recentlyPlayedIds(24)` when the knob is on. Before, nothing supplied
+  them and the switch did nothing.
+- `POST /playlists/similar` offers stand-ins for one deck track from the sound
+  index, then the text index, less the never-play list and what the deck holds.
+  `POST /playlists/match` counts what `library.filter` can count (moods, one
+  energy, the vocal verdict, the year window): a ceiling, which the rail words
+  as an estimate.
+- A save's `comment`, `public` and `perSyncCap` are optional. A caller that
+  sends none saves as before: an overwrite makes the playlist public.
+- The unsaved deck is kept in the browser's `localStorage`, never on the
+  controller, so leaving the editor asks nothing and replacing the deck does.
+
 ## The admin preview player (Library rows)
 
 A Library row's cover (Browse, Search, Tracks, Liked and History) is a play button: the operator hears a library track in their own browser, never on air, with a bar under the row to seek, and its own level and mute beside the stop button (kept in the browser's `localStorage`; iOS lets no page set an audio element's level, so there it offers mute only). One audio element serves the whole admin (`web/components/admin/library/preview-player.ts`), so starting a track stops the one before, and the preview stops when the last table leaves the screen.
