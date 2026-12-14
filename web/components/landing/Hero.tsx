@@ -25,6 +25,7 @@ export default function Hero() {
               Get the apps <span aria-hidden="true">↓</span>
             </Link>
           </div>
+          <p className={styles.heroApps}>Apps for macOS, Windows, Linux, iPhone and Android</p>
         </div>
         <p className={styles.heroSub}>
           One stream. Everyone tuned in hears the same thing at the same time. It plays from your

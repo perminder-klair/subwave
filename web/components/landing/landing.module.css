@@ -396,6 +396,16 @@
   flex-wrap: wrap;
   gap: 12px;
 }
+/* Says where "Get the apps" leads: the desktop and phone downloads. */
+.heroApps {
+  margin: -4px 0 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
 .heroLine {
   margin: 0;
   font-size: clamp(30px, 3.4vw, 50px);
