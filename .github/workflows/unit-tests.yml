@@ -41,6 +41,17 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
+      - name: Install ffmpeg for controller tests
+        if: matrix.package == 'controller'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install router dependencies for controller tests
+        if: matrix.package == 'controller'
+        working-directory: router
+        run: npm ci --no-audit --no-fund
+
       # Controller tests import web helpers for the shared dashboard shapes.
       - name: Install web dependencies for controller tests
         if: matrix.package == 'controller'
