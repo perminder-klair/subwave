@@ -99,7 +99,7 @@ test('GET reports direct Navidrome and the router inventory', async () => {
   assert.equal(body.routerError, null);
   assert.deepEqual(body.router.active, [], 'the router idles in navidrome mode');
   const names = body.router.plugins.map((p: any) => p.name).sort();
-  assert.deepEqual(names, ['jellyfin', 'mock', 'navidrome', 'plex']);
+  assert.deepEqual(names, ['crates', 'jellyfin', 'mock', 'navidrome', 'plex']);
   const jf = body.router.plugins.find((p: any) => p.name === 'jellyfin');
   assert.ok(jf.config.some((f: any) => f.key === 'apiKey' && f.type === 'secret'));
 });

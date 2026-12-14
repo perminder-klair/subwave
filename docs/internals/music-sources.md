@@ -6,7 +6,7 @@ How SUB/WAVE plays from something other than Navidrome (#692): the music router,
 
 ```
 navidrome mode (default):  controller ──Subsonic──► Navidrome
-router mode:               controller ──Subsonic──► router ──► plugin (jellyfin | plex | navidrome | mock | installed)
+router mode:               controller ──Subsonic──► router ──► plugin (jellyfin | plex | navidrome | crates | mock | installed)
                                                        ▲   ▲
                               Liquidsoap subhttp ──────┘   └────── analyzer URL fallback
 ```
@@ -66,9 +66,22 @@ The router (`router/`) speaks exactly the Subsonic dialect `controller/src/music
 
 ### Plugins and trust
 
-Built-ins (`router/src/sources/{mock,navidrome,jellyfin,plex}`) and installed plugins (`state/router/plugins/<name>/`) load through the same loader and the same enforcement layer — a built-in is a pre-installed plugin, which is what proves the contract is sufficient. Built-ins are scanned first and win every name or prefix clash. Installed plugins are re-imported on Rescan with an mtime cache-buster (as `controller/src/skills/loader.ts` does for `tool.mjs`).
+Built-ins (`router/src/sources/{crates,mock,navidrome,jellyfin,plex}`) and installed plugins (`state/router/plugins/<name>/`) load through the same loader and the same enforcement layer — a built-in is a pre-installed plugin, which is what proves the contract is sufficient. Built-ins are scanned first and win every name or prefix clash. Installed plugins are re-imported on Rescan with an mtime cache-buster (as `controller/src/skills/loader.ts` does for `tool.mjs`).
 
 A plugin is code with the same trust as a skill's `tool.mjs`. The compose service mounts **only `state/router/`**, so a plugin cannot read `secrets.env`, `setup-config.json`, sessions or LLM keys, and the router has no Docker socket. The AIO image runs the router in the one container, so that isolation is a property of the split images.
+
+### Starter crates
+
+The `crates` built-in is how a station with no library plays real music: Creative Commons tracks picked for SUB/WAVE. A **crate** is one JSON file, `<baseUrl>/<id>.json`, listing tracks with their licence, size, SHA-256 and the URL of the audio. `router/src/sources/crates/crate.ts` is the format and its reader. The crate files live in the community repo's `crates/` folder, so a merge there ships; the audio is the assets of a GitHub release in a separate repo, never files in a git history, so a track that is taken down is really gone and a takedown aimed at the audio cannot take the catalogue with it. Moving the audio to another host is a change to the crate file's URLs.
+
+- **The whole crate is the library at once.** A track not yet on disk is proxied from its URL (`{ url }`, the router forwarding Range), and a copy is downloaded in the background for every play after. `stream()` never waits on a download: a slow one would outlast the router's op timeout.
+- **Only a verified copy is kept.** `cache.ts` keeps a download only when its size and SHA-256 match the crate, names it by that hash, and does not retry a failed one for ten minutes. A proxied first play is not hashed; the media guard still refuses a text body.
+- **A track taken out of its crate leaves the disk**, but only on a list read live from every crate the station plays: a crate read from its kept copy may be behind, so it removes nothing. The cache deletes only names it writes.
+- **The last crate file that parsed is kept** (`data/crates/crates/<id>.json`), so a station that has played keeps its list and its downloaded tracks with the network gone. A crate that never loaded is an error, never an empty library.
+- **A crate is read leniently per track and strictly as a whole.** A track with no licence, a bad hash, an unknown audio extension or a plain-http URL on another origin is dropped with a warning; a file that is not a crate, a newer `schema`, or no usable track is an error.
+- **Track ids are the crate's own** (`jam-<jamendo id>`), not per crate, so a track in two crates, or one that stays when the operator picks another crate, keeps its row. That is why neither setting is marked `affectsIds`.
+
+Not carried yet: a track's licence does not reach the controller (the `Song` contract has no field for it), so credit on air is the DJ naming the artist and the crate's `CREDITS.md`; and a crate ships no mood tags or analysis, so a new station tags and analyses these tracks as it would any library. `tools/jamendo/crate.mjs` builds a crate from a `pull.mjs` folder and keeps to CC BY, CC BY-SA and CC0 by default.
 
 ## The controller side
 
@@ -77,7 +90,7 @@ A plugin is code with the same trust as a skill's `tool.mjs`. The compose servic
 - `setup/music-source-save.ts` — validate-then-apply, shared by `POST /settings/music-source` and `/onboarding/save` so both refuse the same drafts. A draft is checked against the router's manifests (required fields, plugin load errors) before anything is written, and after the router builds it every source must answer its health probe (`unservedSource`): a wrong key or an unreachable server is refused like a plugin that fails to build, the router's previous config is restored and the station keeps its source. The manifest check alone let a typo go live and starve the station at the next track.
 - `routes/settings/music-source.ts` — `GET`/`POST /settings/music-source`, `/test`, `/rescan`, `/activity`.
 - `web/components/admin/music/` and `web/components/admin/router/` — Admin → Music source (`/admin/music`; `/admin/router` and Settings → Music source forward to it), one page with four tabs:
-  - **Source** (`music/SourceTab.tsx`) — "where is your music?" as cards (`sourceDraft.ts sourceOptions`, shared with the onboarding wizard's first step): Navidrome means the direct connection, the rest are router plugins, the demo library is tagged *no setup*, and the router's Navidrome plugin and merges live under *Advanced* (`choiceOf`), so one server never appears twice. A fresh router Navidrome source is seeded from the direct connection (`navidromeFromDirect`): the same URL, so the same ids, and its password borrowed — the controller reuses it for that server only (`setup/music-source.ts withDirectNavidrome`, on save and Test), and the draft stops counting it once its URL changes (`storedSecretKeys`). Routed Navidrome is labelled *Navidrome via router* (`selectionLabel`), never plain *Navidrome*, so a switch never names what is already on air. A switch is a deliberate step: the draft is tested first (the save would refuse a source that does not answer, so the operator learns why before confirming), a dialog says what the switch does to the library, and the re-link's progress (`GET /library/tagger`'s `switchPending` and `progress`), then any held rows, show on the tab.
+  - **Source** (`music/SourceTab.tsx`) — "where is your music?" as cards (`sourceDraft.ts sourceOptions`, shared with the onboarding wizard's first step): Navidrome means the direct connection, the rest are router plugins, the starter crate is tagged *no setup* (the demo library of generated tones stays, last, for testing), and the router's Navidrome plugin and merges live under *Advanced* (`choiceOf`), so one server never appears twice. A fresh router Navidrome source is seeded from the direct connection (`navidromeFromDirect`): the same URL, so the same ids, and its password borrowed — the controller reuses it for that server only (`setup/music-source.ts withDirectNavidrome`, on save and Test), and the draft stops counting it once its URL changes (`storedSecretKeys`). Routed Navidrome is labelled *Navidrome via router* (`selectionLabel`), never plain *Navidrome*, so a switch never names what is already on air. A switch is a deliberate step: the draft is tested first (the save would refuse a source that does not answer, so the operator learns why before confirming), a dialog says what the switch does to the library, and the re-link's progress (`GET /library/tagger`'s `switchPending` and `progress`), then any held rows, show on the tab.
   - **Source channels, Signal path, Service matrix** (`router/`) — one channel strip per plugin (health, counts, latency, capabilities, settings), the Signal path monitor over `/activity` (polled every 1.5s only while that tab is open), and the service matrix (`/internal/status`'s `endpoints` crossed with each plugin's capabilities). Read-only: a second way to switch would skip the Source tab's test, confirmation and progress. A standby plugin's capabilities are the ones it had when last built (selected or Tested) since the router started, and `unknown` until then — never guessed.
 - `setup/firstRun.ts` — router mode needs a source, not Navidrome credentials.
 - `routes/settings/core.ts` — the direct-Navidrome section reads and writes the *stored* connection; in router mode its save does not touch the live one.
@@ -97,7 +110,7 @@ That walk's `adoptAndPrune` runs adoption with `matchByMetadata`: orphaned rows 
 
 | Where | What |
 | --- | --- |
-| `router/scripts/*.test.ts` (`npm --prefix router test`) | id codec, normalisation, loader, HTTP surface, merge, conformance on mock / the example plugin / the navidrome plugin against a second router; live Jellyfin/Plex/Navidrome when `CONFORMANCE_*` env is set |
+| `router/scripts/*.test.ts` (`npm --prefix router test`) | id codec, normalisation, loader, HTTP surface, merge, conformance on mock / the example plugin / the navidrome plugin against a second router; the starter-crate source against a crate served over HTTP (`crates.test.ts`); live Jellyfin/Plex/Navidrome when `CONFORMANCE_*` env is set |
 | `controller/scripts/router-contract.test.ts` | every `subsonic.ts` export against a live router |
 | `controller/scripts/music-source*.test.ts`, `source-switch.test.ts` | selection, routes, secrets, first-run, adoption |
 | `web/components/admin/music/sourceDraft.test.ts` | the form's dirty/identity/payload rules |

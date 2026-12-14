@@ -1,0 +1,14 @@
+{
+  "name": "crates",
+  "label": "Starter crate",
+  "description": "Creative Commons music picked for SUB/WAVE, downloaded as it is first played. No server and no files of your own: real tracks, licensed for broadcast, to hear the station before connecting a library.",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "idPrefix": "crate",
+  "entry": "index.ts",
+  "homepage": "https://github.com/getsubwave/community/tree/main/crates",
+  "config": [
+    { "key": "crates", "label": "Crates", "type": "string", "default": "starter", "placeholder": "starter", "help": "One crate id, or several separated by commas. The crates are listed in the community repo's crates/ folder.", "affectsIds": false },
+    { "key": "baseUrl", "label": "Crate index", "type": "url", "default": "https://raw.githubusercontent.com/getsubwave/community/main/crates", "env": "SUBWAVE_CRATES_URL", "help": "Where <crate>.json is fetched from. Change it only to use a mirror or your own crates.", "affectsIds": false }
+  ]
+}

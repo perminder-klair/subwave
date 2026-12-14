@@ -36,10 +36,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
-import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
+import { CRATES, DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
 import { SourcePicker } from '../admin/music/SourcePicker';
 import { llmNext, nextStillApplies } from './llmGate';
 import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
+import { CRATES_CREDITS_URL } from '@/lib/repo';
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
@@ -103,7 +104,7 @@ const navidromeStepSchema = z.object({
 
 // Step 1 is "where is your music?" (#692): the same source cards as Admin →
 // Music source. Navidrome is the direct connection (the form below); the rest
-// are served by the SUB/WAVE music router. The demo library needs no setup, so
+// are served by the SUB/WAVE music router. The starter crate needs no setup, so
 // a newcomer without a server is never stuck here.
 export function NavidromeStep({ w }: { w: WizardController }) {
   const [plugins, setPlugins] = useState<MusicPluginInfo[] | null>(null);
@@ -137,7 +138,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
     <div>
       <StepHeader
         title="Where is your music?"
-        blurb="Pick the library the AI DJ plays from. No server ready? Start with the demo library and connect yours later in Admin → Music source."
+        blurb="Pick the library the AI DJ plays from. No server ready? Start with the starter crate and connect yours later in Admin → Music source."
       />
       <div className="mb-6">
         <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
@@ -172,6 +173,20 @@ function LicensingNote() {
   );
 }
 
+function CrateLicensingNote() {
+  return (
+    <V3Alert title="Music licensing">
+      Every track in a crate is published by its artist under a Creative
+      Commons licence that allows it to be broadcast. Most ask for credit:
+      the DJ names the artist, and each crate lists its tracks and their
+      licences in the{' '}
+      <a className="underline" href={CRATES_CREDITS_URL} target="_blank" rel="noreferrer">crate&apos;s credits</a>.
+      You are the broadcaster, so read them before a public station plays
+      these tracks. Not legal advice.
+    </V3Alert>
+  );
+}
+
 function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPluginInfo }) {
   const saved = w.data.music.sources[0];
   const [source, setSource] = useState<DraftSource>(() => (saved?.plugin === plugin.name ? saved : blankSource(plugin)));
@@ -179,6 +194,9 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
   const [test, setTest] = useState<{ ok: boolean | null; msg?: string }>({ ok: null });
   const missing = missingFields(source, plugin);
   const demo = plugin.name === 'mock';
+  // The starter crate has settings (which crate, a mirror), but none a newcomer
+  // needs: the defaults play, and Admin → Music source shows the fields.
+  const crate = plugin.name === CRATES;
 
   const onTest = async () => {
     setTesting(true);
@@ -216,6 +234,12 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
             The demo library is generated tones, not music: enough to hear the DJ, the jingles and the mixer working.
             Connect your real library any time from Admin → Music source.
           </p>
+        ) : crate ? (
+          <p className="text-sm leading-relaxed text-muted">
+            The starter crate is Creative Commons music picked for SUB/WAVE: real tracks, with nothing to install.
+            Each one is downloaded the first time it plays, then kept on this machine.
+            Connect your own library any time from Admin → Music source.
+          </p>
         ) : (
           <SourceFields
             plugin={plugin}
@@ -235,7 +259,7 @@ function RouterSourceForm({ w, plugin }: { w: WizardController; plugin: MusicPlu
             <TestPill result={test} />
           </div>
         )}
-        {!demo && <LicensingNote />}
+        {crate ? <CrateLicensingNote /> : !demo && <LicensingNote />}
         <NextButton disabled={missing.length > 0} />
       </div>
     </form>

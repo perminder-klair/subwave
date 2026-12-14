@@ -124,7 +124,8 @@ Two Enter prompts during the installer (`Run subwave init now?`, then
 `Bring the stack up now?`) and the stack is on-air. `subwave setup`
 connects Navidrome and your LLM, or do the same in the browser at
 `http://localhost:7700/onboarding`, which also offers Jellyfin, Plex,
-installed source plugins and a no-setup demo library.
+installed source plugins and a no-setup starter crate of Creative Commons
+music.
 
 No clone, no Node on the host. `subwave status / logs / doctor / update`
 work from anywhere afterwards.
@@ -141,7 +142,7 @@ mv .env.example .env
 # Edit .env: set ADMIN_USER, ADMIN_PASS, SITE_URL (three vars, that's it).
 docker compose up -d
 # Then open https://your-host/onboarding. The web wizard collects your music
-# source (Navidrome, Jellyfin, Plex or the demo library), LLM, TTS, DJ persona,
+# source (Navidrome, Jellyfin, Plex or the starter crate), LLM, TTS, DJ persona,
 # and offers to render jingles.
 ```
 

@@ -22,7 +22,8 @@ export default function MusicSources() {
           <li><strong>Jellyfin</strong> — favourites become stars, playlists are shared both ways. Needs the server URL and an API key (Dashboard → API Keys).</li>
           <li><strong>Plex</strong> — a 10-star rating is a star; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
           <li><strong>Installed plugins</strong> — any other backend, such as the example <em>Music folder</em> plugin that plays files straight from disk.</li>
-          <li><strong>Demo library</strong> — generated tones, no server. Hear the DJ, jingles and mixer working, then connect your real library.</li>
+          <li><strong>Starter crate</strong> — Creative Commons music picked for SUB/WAVE, with no server and no files of your own. Each track is downloaded the first time it plays. Start here, then connect your real library.</li>
+          <li><strong>Demo library</strong> — generated tones, no server and no internet. For testing the mixer, not for listening.</li>
         </ul>
         <p>
           Everything but direct Navidrome is served by the <strong>music router</strong>, a small

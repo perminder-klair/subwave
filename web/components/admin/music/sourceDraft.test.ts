@@ -110,19 +110,20 @@ const plugin = (name: string, over: Partial<MusicPluginInfo> = {}): MusicPluginI
 
 test('the picker lists direct Navidrome first, the router twin nowhere, and the demo last', () => {
   const opts = sourceOptions(
-    [plugin('mock', { label: 'Demo library' }), plugin('folder', { builtin: false, description: 'Files in a folder' }), plugin('plex'), plugin('navidrome'), plugin('jellyfin'), plugin('broken', { error: 'bad manifest' })],
+    [plugin('mock', { label: 'Demo library' }), plugin('crates', { label: 'Starter crate' }), plugin('folder', { builtin: false, description: 'Files in a folder' }), plugin('plex'), plugin('navidrome'), plugin('jellyfin'), plugin('broken', { error: 'bad manifest' })],
     null,
   );
-  assert.deepEqual(opts.map((o) => o.id), ['navidrome', 'jellyfin', 'plex', 'folder', 'mock']);
+  assert.deepEqual(opts.map((o) => o.id), ['navidrome', 'jellyfin', 'plex', 'crates', 'folder', 'mock']);
   assert.equal(opts[0]!.tag, 'recommended');
-  assert.deepEqual([opts[3]!.tag, opts[3]!.blurb], ['installed', 'Files in a folder']);
-  assert.equal(opts[4]!.tag, 'no setup');
+  assert.equal(opts[3]!.tag, 'no setup');
+  assert.deepEqual([opts[4]!.tag, opts[4]!.blurb], ['installed', 'Files in a folder']);
+  assert.equal(opts[5]!.tag, undefined);
   assert.ok(opts.every((o) => !o.disabled));
 });
 
 test('with the router down its sources still show, disabled with the reason', () => {
   const opts = sourceOptions(null, 'connect ECONNREFUSED');
-  assert.deepEqual(opts.map((o) => o.id), ['navidrome', 'jellyfin', 'plex', 'mock']);
+  assert.deepEqual(opts.map((o) => o.id), ['navidrome', 'jellyfin', 'plex', 'crates', 'mock']);
   assert.equal(opts[0]!.disabled, undefined);
   assert.match(opts[1]!.disabled ?? '', /not answering \(connect ECONNREFUSED\)/);
 });
