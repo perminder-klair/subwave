@@ -22,7 +22,7 @@ import { PLAYLIST_NAME_MAX } from '@/lib/schemas.generated';
 import { Button } from '../../ui/button';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { EmptyState } from '../../ui/empty-state';
-import { Btn, Eyebrow, Metric, Pill } from '../ui';
+import { Btn, Eyebrow, Metric, Pill, Seg } from '../ui';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
@@ -341,11 +341,6 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
     }
   });
 
-  const filterBtn = (on: boolean) => cn(
-    'border px-2.5 py-1 font-mono text-[10px] font-bold tracking-[0.08em] uppercase transition',
-    on ? 'border-ink bg-ink text-bg' : 'border-separator-strong text-muted hover:border-ink hover:text-ink',
-  );
-
   return (
     <div className="grid min-w-0 gap-4">
       {/* The page head every admin screen opens on: what this is, in one
@@ -400,36 +395,32 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
       )}
 
       {playlists !== null && playlists.length > 0 && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="caption w-full sm:w-auto">
+        <>
+          <span className="caption mt-1">
             your sets · {shown && shown.length !== playlists.length ? `${shown.length} of ` : ''}{playlists.length} playlist{playlists.length === 1 ? '' : 's'}
           </span>
-          <label className="flex min-w-[200px] flex-1 items-center gap-2 border border-separator-strong bg-field px-2.5 focus-within:border-ink sm:max-w-[320px]">
-            <Search className="size-3.5 flex-none text-muted" />
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search playlists…"
-              aria-label="Search playlists"
-              className="w-full bg-transparent py-[7px] text-sm text-ink outline-none placeholder:text-muted/60"
-            />
-          </label>
-          <div className="flex gap-1" role="group" aria-label="Filter playlists">
-            {FILTERS.map(f => (
-              <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)} className={filterBtn(filter === f.id)}>
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <div className="ml-auto flex items-center gap-1" role="group" aria-label="Sort playlists">
-            <span className="mr-1 hidden font-mono text-[10px] text-muted sm:inline">sort</span>
-            {SORTS.map(s => (
-              <button key={s.id} type="button" aria-pressed={sort === s.id} onClick={() => setSort(s.id)} className={filterBtn(sort === s.id)}>
-                {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
+          {/* The same bar the Shows and Personas rosters filter with: a card,
+              so the field and the controls sit on a surface. */}
+          <section className="card p-3.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+              <label className="flex w-full flex-none items-center gap-2 border border-separator-strong bg-field px-2.5 focus-within:border-ink sm:w-auto sm:min-w-[220px] sm:flex-1">
+                <Search className="size-3.5 flex-none text-muted" />
+                <input
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Search playlists…"
+                  aria-label="Search playlists"
+                  className="w-full bg-transparent py-[7px] text-sm text-ink outline-none placeholder:text-muted/60"
+                />
+              </label>
+              <Seg aria-label="Filter playlists" value={filter} options={FILTERS} onChange={v => setFilter(v as Filter)} />
+              <div className="flex items-center gap-2 sm:ml-auto">
+                <span className="caption">sort</span>
+                <Seg aria-label="Sort playlists" value={sort} options={SORTS} onChange={v => setSort(v as Sort)} />
+              </div>
+            </div>
+          </section>
+        </>
       )}
 
       {shown === null ? (
