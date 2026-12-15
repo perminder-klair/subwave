@@ -10,6 +10,8 @@
 //
 // Track ids are the crate's own, so a track that sits in two crates, or stays
 // when the operator picks another crate, is one row with its tags and likes.
+// Two crates giving one id to different audio is a publishing mistake: the
+// first crate listed keeps the id, and the load says so.
 
 import { createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,15 +19,29 @@ import { join } from 'node:path';
 import { defineSource, type Album, type Artist, type Song, type StreamResult } from '../../sdk/index.js';
 import { createAudioCache } from './cache.js';
 import { parseCrate, parseCrateList, type Crate, type CrateTrack } from './crate.js';
+import { timing } from './timing.js';
 
 const DEFAULT_BASE = 'https://raw.githubusercontent.com/getsubwave/community/main/crates';
-const REFRESH_MS = 6 * 60 * 60_000;
-// After a refresh that failed, how long the held library stands before the next try.
-const RETRY_MS = 10 * 60_000;
+// How many of a load's notes (dropped tracks, shared ids) reach the log.
+const NOTES_SHOWN = 5;
 
 const hash = (s: string) => createHash('sha1').update(s).digest('hex').slice(0, 20);
 const lower = (s: unknown) => String(s ?? '').toLowerCase();
-const shuffle = <T>(xs: readonly T[]) => [...xs].sort(() => Math.random() - 0.5);
+
+// Fisher-Yates: every order equally likely, unlike sorting on a random key.
+function shuffle<T>(xs: readonly T[]): T[] {
+  const out = [...xs];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+
+function logNotes(warn: (msg: string) => void, notes: readonly string[]): void {
+  for (const note of notes.slice(0, NOTES_SHOWN)) warn(note);
+  if (notes.length > NOTES_SHOWN) warn(`and ${notes.length - NOTES_SHOWN} more like it`);
+}
 
 interface Library {
   songs: Map<string, Song>;
@@ -35,11 +51,20 @@ interface Library {
   genres: Map<string, { name: string; songs: Song[]; albums: Set<string> }>;
 }
 
-function build(crates: Crate[]): Library {
+/** The library of these crates, and a note for each id two of them give to different audio. */
+function build(crates: Crate[]): { lib: Library; clashes: string[] } {
   const lib: Library = { songs: new Map(), tracks: new Map(), albums: new Map(), artists: new Map(), genres: new Map() };
+  const clashes: string[] = [];
+  const crateOf = new Map<string, string>();
   for (const crate of crates) {
     for (const t of crate.tracks) {
-      if (lib.tracks.has(t.id)) continue;
+      const held = lib.tracks.get(t.id);
+      if (held) {
+        // The same audio in two crates is one track, by design; different audio under one id is not.
+        if (held.sha256 !== t.sha256) clashes.push(`track id '${t.id}' is in '${crateOf.get(t.id)}' and '${crate.id}' with different audio; playing the one in '${crateOf.get(t.id)}'`);
+        continue;
+      }
+      crateOf.set(t.id, crate.id);
       // A track with no album is a single: an album of its own, named for it.
       const albumName = t.album ?? t.title;
       const artistId = hash(`artist:${lower(t.artist)}`);
@@ -88,7 +113,7 @@ function build(crates: Crate[]): Library {
     if (genres.length) a.album.genres = genres;
   }
   for (const a of lib.artists.values()) a.artist.albumCount = a.albums.length;
-  return lib;
+  return { lib, clashes };
 }
 
 function fileStream(file: string, size: number, contentType: string, range: string | undefined): StreamResult {
@@ -115,6 +140,11 @@ export default defineSource((ctx) => {
   let lib: Library | null = null;
   let nextLoadAt = 0;
   let loading: Promise<Library> | null = null;
+  // Before the first list: the last load's error, answered again until nextLoadAt.
+  let firstLoadError: Error | null = null;
+  let firstLoadFailures = 0;
+  let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
 
   // One crate: the live file, else the copy kept from the last time it parsed.
   async function loadCrate(id: string): Promise<{ crate: Crate; fresh: boolean }> {
@@ -124,8 +154,8 @@ export default defineSource((ctx) => {
       const res = await ctx.fetch(url, { redirect: 'follow' });
       if (!res.ok) throw new Error(res.status === 404 ? 'no such crate' : `HTTP ${res.status}`);
       const body = await res.text();
-      const crate = parseCrate(JSON.parse(body), url);
-      for (const note of crate.dropped.slice(0, 5)) ctx.log.warn(`crate '${id}': dropped ${note}`);
+      const crate = parseCrate(JSON.parse(body), url, id);
+      logNotes((note) => ctx.log.warn(`crate '${id}': dropped ${note}`), crate.dropped);
       try {
         mkdirSync(keptDir, { recursive: true });
         writeFileSync(kept, body);
@@ -136,7 +166,7 @@ export default defineSource((ctx) => {
     } catch (err) {
       let held: Crate;
       try {
-        held = parseCrate(JSON.parse(readFileSync(kept, 'utf8')), url);
+        held = parseCrate(JSON.parse(readFileSync(kept, 'utf8')), url, id);
       } catch {
         throw new Error(`crate '${id}' (${url}): ${(err as Error).message}`);
       }
@@ -149,33 +179,77 @@ export default defineSource((ctx) => {
     if (wanted.invalid.length) throw new Error(`not a crate id: ${wanted.invalid.join(', ')}`);
     if (!wanted.ids.length) throw new Error('no crate chosen');
     const loaded = await Promise.all(wanted.ids.map(loadCrate));
-    const built = build(loaded.map((l) => l.crate));
+    const { lib: built, clashes } = build(loaded.map((l) => l.crate));
+    logNotes((note) => ctx.log.warn(note), clashes);
     const fresh = loaded.every((l) => l.fresh);
+    cache.hold(new Set([...built.tracks.values()].map((t) => t.sha256)));
     // Only a list that is wholly current may take audio off the disk: a crate
     // read from its kept copy may be behind, and a failed one names nothing.
-    if (fresh) {
-      const removed = cache.sweep(new Set([...built.tracks.values()].map((t) => t.sha256)));
-      if (removed) ctx.log.info(`removed ${removed} cached file(s) no longer in ${wanted.ids.join(', ')}`);
-    }
+    if (fresh) scheduleSweep();
+    else cancelSweep();
     if (!lib) ctx.log.info(`${built.songs.size} tracks from ${wanted.ids.join(', ')}`);
     lib = built;
-    nextLoadAt = Date.now() + (fresh ? REFRESH_MS : RETRY_MS);
+    nextLoadAt = Date.now() + (fresh ? timing.refreshMs : timing.retryMs);
     return built;
   }
 
+  // Deferred, so an instance that is only being probed closes before it can
+  // sweep (timing.ts); cache.sweep() also keeps whatever another open instance
+  // lists or is downloading.
+  function scheduleSweep(): void {
+    if (closed || sweepTimer) return;
+    sweepTimer = setTimeout(() => {
+      sweepTimer = null;
+      const removed = cache.sweep();
+      if (removed) ctx.log.info(`removed ${removed} cached file(s) no longer in ${wanted.ids.join(', ')}`);
+    }, timing.sweepDelayMs);
+    sweepTimer.unref?.();
+  }
+  function cancelSweep(): void {
+    if (sweepTimer) clearTimeout(sweepTimer);
+    sweepTimer = null;
+  }
+
+  // One load at a time, and one outcome logged per load whoever is waiting on it.
+  function startLoad(): Promise<Library> {
+    const job = load()
+      .then(
+        (built) => {
+          firstLoadError = null;
+          firstLoadFailures = 0;
+          return built;
+        },
+        (err: Error) => {
+          if (lib) {
+            nextLoadAt = Date.now() + timing.retryMs;
+            ctx.log.warn(`refresh failed: ${err.message}; playing the ${lib.songs.size} tracks already listed`);
+          } else {
+            const steps = timing.firstLoadBackoffMs;
+            nextLoadAt = Date.now() + steps[Math.min(firstLoadFailures, steps.length - 1)]!;
+            firstLoadFailures++;
+            firstLoadError = err;
+          }
+          throw err;
+        },
+      )
+      .finally(() => {
+        loading = null;
+      });
+    // A refresh runs behind the held library, with nobody awaiting it.
+    job.catch(() => {});
+    return job;
+  }
+
   // The library, refreshed in the background once it is old: a play never
-  // waits on the crate host once the station holds a list.
+  // waits on the crate host once the station holds a list. Before the first
+  // list, a failed load is answered again until its backoff ends.
   function library(): Promise<Library> {
-    if (lib && Date.now() < nextLoadAt) return Promise.resolve(lib);
-    loading ??= load().finally(() => {
-      loading = null;
-    });
-    if (!lib) return loading;
-    loading.catch((err: Error) => {
-      nextLoadAt = Date.now() + RETRY_MS;
-      ctx.log.warn(`refresh failed: ${err.message}`);
-    });
-    return Promise.resolve(lib);
+    if (Date.now() < nextLoadAt) {
+      if (lib) return Promise.resolve(lib);
+      if (firstLoadError) return Promise.reject(firstLoadError);
+    }
+    loading ??= startLoad();
+    return lib ? Promise.resolve(lib) : loading;
   }
 
   return {
@@ -260,6 +334,8 @@ export default defineSource((ctx) => {
     },
 
     close() {
+      closed = true;
+      cancelSweep();
       cache.close();
     },
   };

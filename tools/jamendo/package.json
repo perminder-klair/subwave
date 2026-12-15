@@ -8,7 +8,8 @@
     "jamendo-pull": "./pull.mjs"
   },
   "scripts": {
-    "start": "node pull.mjs"
+    "start": "node pull.mjs",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

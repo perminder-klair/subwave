@@ -6,10 +6,16 @@
 // Nothing here is awaited by a play: stream() proxies the track's URL until
 // its copy has landed (index.ts), because a download can outlast the router's
 // op timeout on a slow link.
+//
+// Several instances of this source can be open on one directory at once: the
+// one on air, a Test the operator ran on an unsaved form, the next selection
+// built before it is swapped in. A sweep is one instance's decision, but the
+// disk is shared, so it keeps every file any open instance lists or is
+// downloading, and it stands down while an open instance has no list yet.
 
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { SourceLogger } from '../../sdk/index.js';
@@ -24,13 +30,32 @@ const RETRY_AFTER_MS = 10 * 60_000;
 const KEPT_RE = /^[0-9a-f]{64}\.[a-z0-9]{2,5}$/;
 const PART_RE = /^[0-9a-f]{64}\.[a-z0-9]{2,5}\.part$/;
 
+// The open instances on each directory, process-wide. On globalThis, not in
+// module scope: an installed copy of this plugin is re-imported on Rescan, and
+// two module copies must still see each other.
+interface Holder {
+  /** The hashes this instance's library lists; null until a list has loaded. */
+  keep: ReadonlySet<string> | null;
+  /** The hashes it is downloading. */
+  inflight: ReadonlyMap<string, unknown>;
+}
+const HOLDERS_KEY = '__subwaveCrateAudioHolders';
+const g = globalThis as typeof globalThis & { [HOLDERS_KEY]?: Map<string, Set<Holder>> };
+const holdersByDir = (g[HOLDERS_KEY] ??= new Map<string, Set<Holder>>());
+
 export interface AudioCache {
   /** The verified local file for this track, if it has landed. */
   path(track: CrateTrack): string | undefined;
   /** Ask for a local copy. Returns at once; settles when the attempt is over. */
   want(track: CrateTrack): Promise<void>;
-  /** Delete every cached file whose hash is not in `keep`: a track taken out of its crate leaves the disk. */
-  sweep(keep: ReadonlySet<string>): number;
+  /** Record the hashes this instance's library lists, so another instance's sweep keeps them. */
+  hold(keep: ReadonlySet<string>): void;
+  /**
+   * Delete every cached file no open instance lists, and every partial
+   * download no open instance is writing: a track taken out of its crate
+   * leaves the disk. Removes nothing while an open instance has no list yet.
+   */
+  sweep(): number;
   close(): void;
 }
 
@@ -41,6 +66,11 @@ export function createAudioCache(dir: string, fetchFn: typeof fetch, log: Source
   const aborts = new Set<AbortController>();
   let running = 0;
   let closed = false;
+  const key = resolve(dir);
+  const holder: Holder = { keep: null, inflight };
+  let holders = holdersByDir.get(key);
+  if (!holders) holdersByDir.set(key, (holders = new Set()));
+  holders.add(holder);
 
   const fileOf = (t: CrateTrack) => join(dir, `${t.sha256}.${t.suffix}`);
 
@@ -117,12 +147,20 @@ export function createAudioCache(dir: string, fetchFn: typeof fetch, log: Source
       return job;
     },
 
-    sweep(keep) {
-      if (!existsSync(dir)) return 0;
+    hold(keep) {
+      holder.keep = keep;
+    },
+
+    sweep() {
+      if (closed || !existsSync(dir)) return 0;
+      const open = [...(holdersByDir.get(key) ?? [])];
+      if (open.some((h) => !h.keep)) return 0;
+      const listed = (sha: string) => open.some((h) => h.keep!.has(sha));
+      const writing = (sha: string) => open.some((h) => h.inflight.has(sha));
       let removed = 0;
       for (const name of readdirSync(dir)) {
         const sha = name.slice(0, 64);
-        const stale = KEPT_RE.test(name) ? !keep.has(sha) : PART_RE.test(name) && !inflight.has(sha);
+        const stale = KEPT_RE.test(name) ? !listed(sha) && !writing(sha) : PART_RE.test(name) && !writing(sha);
         if (!stale) continue;
         try {
           rmSync(join(dir, name), { force: true });
@@ -136,6 +174,9 @@ export function createAudioCache(dir: string, fetchFn: typeof fetch, log: Source
 
     close() {
       closed = true;
+      const set = holdersByDir.get(key);
+      set?.delete(holder);
+      if (set && !set.size) holdersByDir.delete(key);
       for (const c of aborts) c.abort(new Error('source closed'));
       for (const go of waiting.splice(0)) go();
     },

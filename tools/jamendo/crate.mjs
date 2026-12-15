@@ -12,12 +12,27 @@
 // Only CC BY, CC BY-SA and CC0 tracks go in by default: a crate is played by
 // stations that may earn money (no NC) and is crossfaded and talked over (no
 // ND). --licenses widens it; whoever does answers for it.
+//
+// The crate file is read back with the router's own reader before it is
+// written (router/src/sources/crates/crate.ts), so a track a station would drop
+// fails here instead. That import needs `npm --prefix router install` and a
+// Node that runs TypeScript (22.18 or newer).
 
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import NodeID3 from 'node-id3';
+
+const READER = resolve(dirname(fileURLToPath(import.meta.url)), '../../router/src/sources/crates/crate.ts');
+let parseCrate;
+try {
+  ({ parseCrate } = await import(READER));
+} catch (err) {
+  console.error(`cannot load the router's crate reader (${READER}): ${err.message}\nRun \`npm --prefix router install\` from the repo root, on Node 22.18 or newer.`);
+  process.exit(1);
+}
 
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -57,6 +72,20 @@ function licence(url) {
   return { slug, name, url: String(url).replace(/^http:/, 'https:') };
 }
 
+// A cover is named for what it is, not what its tag claims: the bytes decide,
+// and the tag's MIME type only when the bytes are not an image this knows.
+const IMAGE_EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
+function imageType(buf, tagMime) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.length > 6 && /^GIF8[79]a$/.test(buf.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  if (buf.length > 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  // node-id3 reports 'image/jpeg', or a bare 'jpeg' from older tags.
+  const mime = String(tagMime || '').toLowerCase();
+  const full = mime.includes('/') ? mime : `image/${mime}`;
+  return IMAGE_EXT[full] ? full : undefined;
+}
+
 const mdCell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
 
 const manifestPath = join(inDir, '_manifest.json');
@@ -68,13 +97,13 @@ const pulled = JSON.parse(await readFile(manifestPath, 'utf8'));
 await mkdir(assetsDir, { recursive: true });
 // A second run replaces the first: only names this tool writes are removed.
 for (const name of await readdir(assetsDir)) {
-  if (/^(jam-\d+\.mp3|cover-[0-9a-f]{16}\.jpg)$/.test(name)) await rm(join(assetsDir, name));
+  if (/^(jam-\d+\.mp3|cover-[0-9a-f]{16}\.(jpg|png|gif|webp))$/.test(name)) await rm(join(assetsDir, name));
 }
 
 const tracks = [];
 const credits = [];
 const covers = new Map(); // sha256 of the image -> asset name
-const skipped = { licence: 0, missing: 0 };
+const skipped = { licence: 0, missing: 0, cover: 0 };
 
 for (const e of pulled) {
   if (tracks.length >= limit) break;
@@ -96,11 +125,13 @@ for (const e of pulled) {
 
   let cover;
   const image = id3.image && typeof id3.image === 'object' ? id3.image.imageBuffer : undefined;
-  if (image?.length) {
+  const type = image?.length ? imageType(image, id3.image.mime) : undefined;
+  if (image?.length && !type) skipped.cover++;
+  if (type) {
     const sum = createHash('sha256').update(image).digest('hex');
     cover = covers.get(sum);
     if (!cover) {
-      cover = `cover-${sum.slice(0, 16)}.jpg`;
+      cover = `cover-${sum.slice(0, 16)}.${IMAGE_EXT[type]}`;
       covers.set(sum, cover);
       await writeFile(join(assetsDir, cover), image);
     }
@@ -142,6 +173,19 @@ const crate = {
   ...(typeof args.description === 'string' ? { description: args.description } : {}),
   tracks,
 };
+// What a station will make of it: any track its reader would drop stops the build.
+const crateUrl = `https://raw.githubusercontent.com/getsubwave/community/main/crates/${args.id}.json`;
+let read;
+try {
+  read = parseCrate(JSON.parse(JSON.stringify(crate)), crateUrl, args.id);
+} catch (err) {
+  console.error(`the crate does not read back: ${err.message}`);
+  process.exit(1);
+}
+if (read.dropped.length || read.tracks.length !== tracks.length) {
+  console.error(`a station would drop ${read.dropped.length} track(s) from this crate:\n  ${read.dropped.join('\n  ')}`);
+  process.exit(1);
+}
 await writeFile(join(outDir, `${args.id}.json`), JSON.stringify(crate, null, 2) + '\n');
 await writeFile(
   join(outDir, `${args.id}.CREDITS.md`),
@@ -160,7 +204,7 @@ await writeFile(
 const assets = tracks.length + covers.size;
 const bytes = tracks.reduce((n, t) => n + t.size, 0);
 console.log(`${tracks.length} tracks, ${covers.size} covers, ${(bytes / 1e9).toFixed(2)} GB -> ${assetsDir}`);
-console.log(`skipped: ${skipped.licence} outside ${[...allowed].join(', ')}, ${skipped.missing} with no file`);
+console.log(`skipped: ${skipped.licence} outside ${[...allowed].join(', ')}, ${skipped.missing} with no file${skipped.cover ? `; ${skipped.cover} cover(s) of an unknown image type left out` : ''}`);
 if (assets > MAX_ASSETS) console.log(`\n!! ${assets} assets is over GitHub's ${MAX_ASSETS} a release: lower --limit, or split the crate.`);
 console.log(`\nNext, by hand:
   1. Listen through ${assetsDir}. To leave a track out, delete its file under ${inDir} and run this again.

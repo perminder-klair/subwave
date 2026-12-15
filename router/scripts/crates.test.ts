@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import type { SourceContext, SourcePlugin, StreamResult } from '../src/sdk/index.js';
 import factory from '../src/sources/crates/index.js';
 import { parseCrate, parseCrateList } from '../src/sources/crates/crate.js';
+import { timing } from '../src/sources/crates/timing.js';
 import { runConformance } from './conformance.js';
 import { wav } from './helpers.js';
 
@@ -26,6 +27,11 @@ let base = '';
 let crateFile: unknown;
 let audioHits = 0;
 let audioDown = false;
+// Crates other than 'starter', by id; and how often each crate file was asked for.
+const otherCrates: Record<string, unknown> = {};
+const crateHits: Record<string, number> = {};
+// While set, two.wav sends a few bytes and holds the rest until it is called.
+let stallTwo: Promise<void> | null = null;
 
 function track(id: string, file: string, extra: Record<string, unknown> = {}) {
   return {
@@ -56,14 +62,23 @@ const starter = () => ({
 before(async () => {
   server = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
-    if (path === '/starter.json') {
-      if (crateFile === undefined) return void res.writeHead(503).end();
-      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(crateFile));
+    const crate = /^\/([a-z0-9-]+)\.json$/.exec(path)?.[1];
+    if (crate) {
+      crateHits[crate] = (crateHits[crate] ?? 0) + 1;
+      const file = crate === 'starter' ? crateFile : otherCrates[crate];
+      if (file === undefined) return void res.writeHead(crate === 'starter' ? 503 : 404).end();
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(file));
     }
     if (path === '/cover.png') return void res.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
     const body = audio[path.replace('/audio/', '')];
     if (!body || audioDown) return void res.writeHead(404).end();
     audioHits++;
+    if (stallTwo && path === '/audio/two.wav') {
+      const hold = stallTwo;
+      res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': body.length });
+      res.write(body.subarray(0, 8));
+      return void hold.then(() => res.end(body.subarray(8)));
+    }
     const m = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));
     if (m) {
       const start = Number(m[1]);
@@ -78,6 +93,8 @@ before(async () => {
   const addr = server.address();
   base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
   crateFile = starter();
+  // Sweeps run as soon as a live list loads, unless a test says otherwise.
+  timing.sweepDelayMs = 0;
 });
 
 after(async () => {
@@ -104,6 +121,8 @@ async function source(dataDir?: string, config: Record<string, string> = {}): Pr
 }
 
 const cached = (dataDir: string) => (existsSync(join(dataDir, 'audio')) ? readdirSync(join(dataDir, 'audio')).sort() : []);
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function until(what: string, ok: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -232,19 +251,158 @@ test('a track taken out of its crate leaves the disk, on a current list only', a
   await first.plugin.stream('t1', {});
   await first.plugin.stream('t2', {});
   await until('both copies to land', () => cached(first.dataDir).length === 2);
+  await first.plugin.close?.();
   const good = crateFile;
   try {
     crateFile = undefined;
-    await (await source(first.dataDir)).plugin.stats!();
+    const held = await source(first.dataDir);
+    await held.plugin.stats!();
+    await pause(100);
     assert.equal(cached(first.dataDir).length, 2, 'a kept list removes nothing');
+    await held.plugin.close?.();
 
     crateFile = { ...starter(), tracks: [track('t2', 'two.wav')] };
     const { plugin } = await source(first.dataDir);
     assert.equal((await plugin.stats!()).songs, 1);
+    await until('the taken-down copy to go', () => cached(first.dataDir).length === 1);
     assert.deepEqual(cached(first.dataDir), [`${sha(audio['two.wav']!)}.wav`]);
   } finally {
     crateFile = good;
   }
+});
+
+test('a second instance with other crates leaves the first one\'s files and its download in flight', async () => {
+  otherCrates.jazz = { schema: 1, id: 'jazz', name: 'Jazz', tracks: [track('j1', 'three.wav')] };
+  let release!: () => void;
+  stallTwo = new Promise<void>((go) => (release = go));
+  try {
+    const live = await source();
+    await live.plugin.stream('t1', {});
+    await until('t1 to land', () => cached(live.dataDir).length === 1);
+    await live.plugin.stream('t2', {});
+    await until('t2 to be downloading', () => cached(live.dataDir).some((n) => n.endsWith('.part')));
+
+    // Admin -> Test on a draft naming another crate: a second instance on the same disk.
+    const draft = await source(live.dataDir, { crates: 'jazz' });
+    assert.equal((await draft.plugin.stats!()).songs, 1);
+    await pause(100);
+    assert.deepEqual(cached(live.dataDir), [`${sha(audio['one.wav']!)}.wav`, `${sha(audio['two.wav']!)}.wav.part`]);
+    await draft.plugin.close?.();
+
+    release();
+    await until('t2 to land', () => cached(live.dataDir).length === 2 && !cached(live.dataDir).some((n) => n.endsWith('.part')));
+    assert.deepEqual(await bytesOf(await live.plugin.stream('t2', {})), audio['two.wav']);
+  } finally {
+    release();
+    stallTwo = null;
+    delete otherCrates.jazz;
+  }
+});
+
+test('an instance closed soon after it loads, as a Test is, never sweeps', async () => {
+  otherCrates.jazz = { schema: 1, id: 'jazz', name: 'Jazz', tracks: [track('j1', 'three.wav')] };
+  const delay = timing.sweepDelayMs;
+  try {
+    const live = await source();
+    await live.plugin.stream('t1', {});
+    await until('t1 to land', () => cached(live.dataDir).length === 1);
+    await live.plugin.close?.();
+
+    timing.sweepDelayMs = 150;
+    const probe = await source(live.dataDir, { crates: 'jazz' });
+    await probe.plugin.stats!();
+    await probe.plugin.close?.();
+    await pause(300);
+    assert.equal(cached(live.dataDir).length, 1, 'the probe removed nothing');
+  } finally {
+    timing.sweepDelayMs = delay;
+    delete otherCrates.jazz;
+  }
+});
+
+test('before any list has loaded, a failed load is not fetched again until its backoff ends', async () => {
+  const steps = timing.firstLoadBackoffMs;
+  timing.firstLoadBackoffMs = [200];
+  try {
+    const { plugin } = await source(undefined, { crates: 'gone' });
+    await assert.rejects(() => plugin.stats!(), /crate 'gone' .*no such crate/);
+    await assert.rejects(() => plugin.stats!(), /crate 'gone' .*no such crate/);
+    await assert.rejects(() => plugin.song('t1'), /no such crate/);
+    assert.equal(crateHits.gone, 1, 'one fetch for three calls inside the backoff');
+    await pause(250);
+    await assert.rejects(() => plugin.stats!(), /no such crate/);
+    assert.equal(crateHits.gone, 2, 'tried again once the backoff ended');
+
+    otherCrates.gone = { ...starter(), id: 'gone' };
+    await pause(250);
+    assert.equal((await plugin.stats!()).songs, 3, 'a crate published meanwhile loads at the next try');
+  } finally {
+    timing.firstLoadBackoffMs = steps;
+    delete otherCrates.gone;
+  }
+});
+
+test('a failed refresh is logged once, however many calls were waiting, and the held list plays on', async () => {
+  const refresh = timing.refreshMs;
+  timing.refreshMs = 0;
+  try {
+    const { plugin, dataDir, warnings } = await source();
+    assert.equal((await plugin.stats!()).songs, 3);
+    rmSync(join(dataDir, 'crates'), { recursive: true, force: true });
+    const good = crateFile;
+    crateFile = undefined;
+    try {
+      const songs = await Promise.all(Array.from({ length: 6 }, () => plugin.song('t1')));
+      assert.ok(songs.every((s) => s?.id === 't1'), 'every caller is answered from the held list');
+      await until('the refresh to fail', () => warnings.some((w) => /refresh failed/.test(w)));
+      await pause(50);
+      assert.equal(warnings.filter((w) => /refresh failed/.test(w)).length, 1);
+      const hits = crateHits.starter;
+      await plugin.song('t2');
+      assert.equal(crateHits.starter, hits, 'no new fetch before the retry wait');
+    } finally {
+      crateFile = good;
+    }
+  } finally {
+    timing.refreshMs = refresh;
+  }
+});
+
+test('two crates giving one id to different audio is warned about; the same audio in both is one track', async () => {
+  otherCrates.dupe = { schema: 1, id: 'dupe', name: 'Dupe', tracks: [track('t1', 'two.wav'), track('t2', 'two.wav'), track('d1', 'three.wav')] };
+  try {
+    const { plugin, warnings } = await source(undefined, { crates: 'starter, dupe' });
+    assert.equal((await plugin.stats!()).songs, 4);
+    const clashes = warnings.filter((w) => /different audio/.test(w));
+    assert.equal(clashes.length, 1, clashes.join('\n'));
+    assert.match(clashes[0]!, /track id 't1' is in 'starter' and 'dupe' with different audio; playing the one in 'starter'/);
+    assert.equal((await plugin.song('t1'))!.size, audio['one.wav']!.length);
+  } finally {
+    delete otherCrates.dupe;
+  }
+});
+
+test('a crate file that names another crate is refused', async () => {
+  assert.throws(() => parseCrate({ ...starter(), id: 'x' }, `${base}/y.json`, 'y'), /is crate 'x', not 'y'/);
+  otherCrates.alias = starter();
+  try {
+    await assert.rejects(async () => (await source(undefined, { crates: 'alias' })).plugin.stats!(), /is crate 'starter', not 'alias'/);
+  } finally {
+    delete otherCrates.alias;
+  }
+});
+
+test('random picks are a fair shuffle: every order of three tracks about as often', async () => {
+  const { plugin } = await source();
+  const counts = new Map<string, number>();
+  const runs = 3000;
+  for (let i = 0; i < runs; i++) {
+    const order = (await plugin.randomSongs(3, {})).map((s) => s.id).join(',');
+    counts.set(order, (counts.get(order) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 6);
+  // Expected 500 each (sd about 20); a sort on a random key gives some orders 1 in 4.
+  for (const [order, n] of counts) assert.ok(n > 400 && n < 600, `${order} came ${n} times in ${runs}`);
 });
 
 test('an unknown or malformed crate id is an error, never an empty library', async () => {

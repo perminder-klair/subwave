@@ -87,14 +87,19 @@ function suffixOf(url: string): string | undefined {
   return ext && AUDIO_TYPES[ext] ? ext : undefined;
 }
 
-/** Read a crate file fetched from `crateUrl`. Throws when it is not a usable crate. */
-export function parseCrate(raw: unknown, crateUrl: string): Crate {
+/**
+ * Read a crate file fetched from `crateUrl`. Throws when it is not a usable
+ * crate, or, given `expectedId`, when the file names another crate: a mirror
+ * that serves one crate under another's name is not that crate.
+ */
+export function parseCrate(raw: unknown, crateUrl: string, expectedId?: string): Crate {
   const head = crateSchema.safeParse(raw);
   if (!head.success) {
     const schema = (raw as { schema?: unknown } | null)?.schema;
     if (typeof schema === 'number' && schema !== CRATE_SCHEMA) throw new Error(`crate schema ${schema} is newer than this station reads (${CRATE_SCHEMA}); update SUB/WAVE`);
     throw new Error(`not a crate file: ${head.error.issues[0]?.path.join('.') || 'root'} ${head.error.issues[0]?.message ?? 'is invalid'}`);
   }
+  if (expectedId !== undefined && head.data.id !== expectedId) throw new Error(`the file at ${crateUrl} is crate '${head.data.id}', not '${expectedId}'`);
   const origin = new URL(crateUrl).origin;
   const tracks: CrateTrack[] = [];
   const dropped: string[] = [];

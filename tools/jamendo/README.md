@@ -105,8 +105,15 @@ It writes, under `./crate-out` (`--out`):
 crate-out/
   starter.json          # the crate file: tracks, licences, sizes, SHA-256, asset URLs
   starter.CREDITS.md    # attribution, one row a track
-  starter-v1/           # jam-<id>.mp3 and cover-<hash>.jpg, ready to be one release's assets
+  starter-v1/           # jam-<id>.mp3 and cover-<hash>.<jpg|png|gif|webp>, ready to be one release's assets
 ```
+
+A cover is named for the image it is (its bytes, or the tag's MIME type when
+the bytes are not a known image); one of an unknown type is left out. Before
+writing the crate file the tool reads it back with the router's own reader
+(`router/src/sources/crates/crate.ts`) and stops if a station would drop any
+track, so that import needs `npm --prefix router install` and Node 22.18 or
+newer. `npm test` here runs the tool on a generated fixture folder.
 
 It uploads nothing and prints the two steps left: create the release with
 `gh release create`, then open a PR adding the crate file and its credits to the
