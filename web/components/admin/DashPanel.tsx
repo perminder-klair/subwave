@@ -110,6 +110,7 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
+import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
 
 // QueueItemAction reveals on the row's hover, as the remove button does. A
 // disabled arrow stays hidden until then too, and only dims once shown.
@@ -651,8 +652,9 @@ export default function DashPanel() {
 
       {err && <ErrorState error={err} />}
 
-      {/* Bands, each cut to what it holds, so no two columns line up down the
-          page. A band stacks to one column on a phone. */}
+      <Card title="Mixing Desk" right={<MixingDeskStatus />}>
+        <NowPlayingWaveform />
+      </Card>
 
       {/* What plays next, and the microphone. The one exception to the bands'
           own widths: the same split as the joins below, so the gutters meet. */}

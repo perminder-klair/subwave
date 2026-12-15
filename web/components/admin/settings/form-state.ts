@@ -48,7 +48,11 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       minGapMs: String(v.silenceTrim?.minGapMs ?? 1500),
     },
     transitions: {
-      pairDrain: v.transitions?.pairDrain ?? true,
+      stemsEnabled: v.transitions?.stemsEnabled !== false,
+      stemsStyle: v.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: v.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: v.transitions?.newStyleStemBlends === true,
+      newStyleStemBeats: v.transitions?.newStyleStemBeats === true,
       stemBlends: v.transitions?.stemBlends ?? false,
       pickTimeStems: v.transitions?.pickTimeStems === true,
       equalPowerCrossfade: v.transitions?.equalPowerCrossfade !== false,
@@ -62,6 +66,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         TRANSITION_EFFECTS.map(k => [k, v.transitions?.effects?.[k] !== false]),
       ) as Record<TransitionEffect, boolean>,
       stemCache: v.audio?.stemCache ?? false,
+      beatGridPickTimeDevice: v.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       stemCacheGb: String(v.audio?.stemCacheGb ?? 15),
     },
     archive: {

@@ -1,0 +1,59 @@
+import type { StationState } from '../../../lib/types';
+
+const STEM_PREVIEW_LEAD_SECONDS = 20;
+
+/** Open Auto preview early enough for the stem waveform requests to finish. */
+export function shouldAutoExpandStemPreview(nowMs: number, startAt: number | undefined, durationSec: number) {
+  if (startAt == null || !Number.isFinite(startAt) || !(durationSec > 0)) return false;
+  const position = (nowMs - startAt) / 1000;
+  return position >= -STEM_PREVIEW_LEAD_SECONDS && position < durationSec;
+}
+
+/** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view. */
+export function waveformSnapPosition(elapsedSeconds: number) {
+  const elapsed = Math.max(0, elapsedSeconds);
+  const snappedSeconds = Math.floor(elapsed / 30) * 30;
+  return { snappedSeconds, playheadPercent: 25 + (elapsed - snappedSeconds) / 30 * 50 };
+}
+
+/** Stem transition metadata changes at incoming entry, inside the rendered clip. */
+export function stemTransitionWindow(
+  stem: { kind: 'stem-beats' | 'stem-blend'; durationSec: number; incomingAtSec: number; clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number },
+  forecastAt: number | undefined,
+  leadMs: number,
+) {
+  const liveClip = Date.parse(stem.clipAiredAt ?? '');
+  const liveEntry = Date.parse(stem.incomingAiredAt ?? '');
+  // The queue forecast is the start of the rendered file. An observed
+  // incoming entry is a different boundary inside that file.
+  const listenerDelay = Math.max(0, leadMs);
+  const startAt = Number.isFinite(liveClip) ? liveClip + listenerDelay
+    : Number.isFinite(liveEntry) ? liveEntry + listenerDelay - (stem.markerOffsetSec ?? stem.incomingAtSec) * 1000
+    : forecastAt == null ? undefined : forecastAt - (stem.forecastOffsetSec ?? 0) * 1000;
+  if (startAt == null || !Number.isFinite(startAt) || !(stem.durationSec > 0)) return null;
+  return { startAt, endAt: startAt + stem.durationSec * 1000,
+    confirmed: Number.isFinite(liveClip) || Number.isFinite(liveEntry) };
+}
+
+/** The forecast is live-edge time; the deck follows the listener's buffer. */
+export function queuedTransition(state: StationState, currentId: string | undefined, leadMs: number) {
+  const next = state.upcoming[0];
+  if (!currentId || !next?.subsonic_id || next.subsonic_id === currentId) return null;
+  // During listener buffering, /state can already describe a different pair.
+  if (state.current?.subsonic_id && state.current.subsonic_id !== currentId) return null;
+  const liveAt = Date.parse(next.airsAt ?? '');
+  if (!Number.isFinite(liveAt)) return null;
+  const label = state.nextTransition?.trim();
+  return {
+    airedAt: liveAt + Math.max(0, Number.isFinite(leadMs) ? leadMs : 0),
+    label: label || 'Transition pending',
+    armed: !!label,
+  };
+}
+
+/** Rendered clips have their own file origin. Beat ticks still use the song clock. */
+export function segmentOffsets(sourceIn: number, clip?: 'entry' | 'lead', entrySeconds = 0) {
+  if (clip === 'entry') return { fileStart: 0, gridStart: sourceIn - entrySeconds };
+  if (clip === 'lead') return { fileStart: 0, gridStart: sourceIn };
+  return { fileStart: sourceIn, gridStart: sourceIn };
+}
