@@ -88,15 +88,30 @@ function isSidecar(data: unknown): boolean {
 
 // A sink that writes into a response, waiting on back-pressure. A client that
 // goes away rejects the next write, which stops the archive.
-function responseSink(res: express.Response, onFirstChunk: () => void) {
+//
+// Each wait races 'drain' against 'close', then aborts the loser: a bare
+// once() keeps its listener (and its 'error' listener) until the event fires,
+// so every back-pressured chunk of a large export left two on the response,
+// tens of thousands by the end, and a MaxListenersExceededWarning in the log.
+export function responseSink(
+  res: Pick<express.Response, 'headersSent' | 'destroyed' | 'writableEnded' | 'write'> & NodeJS.EventEmitter,
+  onFirstChunk: () => void,
+) {
   return async (chunk: Buffer) => {
     if (!res.headersSent) onFirstChunk();
     if (res.destroyed || res.writableEnded) throw new Error('the download was closed');
     if (!res.write(chunk)) {
-      await Promise.race([
-        once(res, 'drain'),
-        once(res, 'close').then(() => { throw new Error('the download was closed'); }),
-      ]);
+      const settled = new AbortController();
+      const { signal } = settled;
+      try {
+        await Promise.race([
+          once(res, 'drain', { signal }),
+          once(res, 'close', { signal }).then(() => { throw new Error('the download was closed'); }),
+        ]);
+      } finally {
+        // The loser rejects with an AbortError the race has already observed.
+        settled.abort();
+      }
     }
   };
 }

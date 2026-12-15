@@ -12,8 +12,11 @@
 // first sweeps its OWN half-written temps (a killed run gets no unlink), and a
 // free-space watch stops a write that would not fit. The archive is streamed,
 // so its size is not known until it is written: the watch measures the free
-// space before the first byte and again every FREE_SPACE_CHECK_BYTES, and stops
-// the write (unlinking the temp) once it would leave less than the headroom.
+// space before the first byte and again every FREE_SPACE_CHECK_BYTES, and each
+// measurement must cover everything written before the next one (the chunk in
+// hand plus a whole FREE_SPACE_CHECK_BYTES) on top of the headroom, or the run
+// stops and unlinks its temp. Asking only for the chunk in hand let the
+// unchecked stretch after a passing check run the volume to zero.
 // It FAILS OPEN — an unmeasurable filesystem still gets the write attempted.
 import { randomBytes } from 'node:crypto';
 import { open, readdir, rename, statfs, unlink } from 'node:fs/promises';
@@ -128,7 +131,19 @@ const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
 export const FREE_SPACE_CHECK_BYTES = 64 * 1024 * 1024;
 
 /** The free-space watch stopped the write; its message is the operator's. */
-class DiskShortError extends Error {}
+export class DiskShortError extends Error {}
+
+// The watch's two inputs, swappable so a test can run a disk low part-way
+// through a run without filling one.
+let probeFreeSpace: () => Promise<number> = freeSpaceBytes;
+let checkEveryBytes = FREE_SPACE_CHECK_BYTES;
+
+export function _setFreeSpaceWatchForTests(
+  patch: { probe?: () => Promise<number>; checkBytes?: number } | null,
+): void {
+  probeFreeSpace = patch?.probe ?? freeSpaceBytes;
+  checkEveryBytes = patch?.checkBytes ?? FREE_SPACE_CHECK_BYTES;
+}
 
 /**
  * Stream the archive into `<target>.<hex>.tmp` (the grammar the sweep and
@@ -147,16 +162,17 @@ async function writeArchiveFile(target: string): Promise<number> {
     try {
       await writeBackupZip(async (chunk) => {
         if (written >= nextCheck) {
-          // Room for what is about to be written plus the headroom, measured
-          // again every FREE_SPACE_CHECK_BYTES of output.
-          const shortfall = freeSpaceShortfall(await freeSpaceBytes(), chunk.length);
+          // Room for everything written before the next measurement (this
+          // chunk, then up to a whole interval) plus the headroom.
+          const shortfall = freeSpaceShortfall(await probeFreeSpace(), checkEveryBytes + chunk.length);
           if (shortfall !== null) {
             throw new DiskShortError(
-              `backup skipped — free space on ${STATE_DIR} fell ${mb(shortfall)} MB short of the `
-              + `${mb(FREE_SPACE_HEADROOM_BYTES)} MB headroom after ${mb(written)} MB of the archive`,
+              `backup skipped — the next ${mb(checkEveryBytes + chunk.length)} MB of the archive plus `
+              + `${mb(FREE_SPACE_HEADROOM_BYTES)} MB headroom is ${mb(shortfall)} MB short on ${STATE_DIR} `
+              + `after ${mb(written)} MB written`,
             );
           }
-          nextCheck = written + FREE_SPACE_CHECK_BYTES;
+          nextCheck = written + checkEveryBytes;
         }
         // A FileHandle write may land short; loop until the chunk is down.
         for (let off = 0; off < chunk.length;) {

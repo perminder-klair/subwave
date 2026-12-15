@@ -14,6 +14,8 @@
 //  - a damaged library.db member refuses the restore BEFORE anything is
 //    written (it used to fail at the last step, with media and settings
 //    already replaced);
+//  - the export's response sink waits on back-pressure without leaving a
+//    listener behind per wait (a large export waits tens of thousands of times);
 //  - the real size: with SUBWAVE_BIG_BACKUP_TEST=1, a library.db over 2 GiB
 //    goes through the scheduled run and back through POST /backup/import-file.
 //    Opt-in because it writes ~11 GB of temp files and holds a 2.2 GB archive
@@ -44,7 +46,7 @@ const AdmZip = (await import('adm-zip')).default;
 const express = (await import('express')).default;
 const { StoreZipWriter } = await import('../src/util/zip-stream.js');
 const { backupZipBuffer, BACKUP_FORMAT, BACKUP_VERSION } = await import('../src/backup/zip.js');
-const { router } = await import('../src/routes/backup.js');
+const { router, responseSink } = await import('../src/routes/backup.js');
 
 const app = express();
 app.use(express.json());
@@ -193,6 +195,72 @@ test('GET /backup/file streams a stored archive byte for byte', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-length'), String(bytes.length));
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
+});
+
+test('the export sink leaves no listener behind per back-pressured write', async () => {
+  // A bare once('close') per wait stayed on the response until it closed: 400
+  // waits left 400 'close' and 400 'error' listeners and a MaxListeners warning.
+  const http = await import('node:http');
+  const warnings: string[] = [];
+  const onWarning = (w: Error) => { if (w.name === 'MaxListenersExceededWarning') warnings.push(w.message); };
+  process.on('warning', onWarning);
+  const counts: { waits: number; close: number; error: number } = { waits: 0, close: 0, error: 0 };
+  const srv = http.createServer(async (_req, res) => {
+    // Counts the writes the response pushed back on, each one a wait.
+    const write = res.write.bind(res) as (chunk: Buffer) => boolean;
+    (res as any).write = (chunk: Buffer) => {
+      const ok = write(chunk);
+      if (!ok) counts.waits++;
+      return ok;
+    };
+    const sink = responseSink(res as any, () => res.setHeader('Content-Type', 'application/zip'));
+    const chunk = Buffer.alloc(64 * 1024);
+    for (let i = 0; i < 400; i++) await sink(chunk);
+    counts.close = res.listenerCount('close');
+    counts.error = res.listenerCount('error');
+    res.end();
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = srv.address() as import('node:net').AddressInfo;
+    const body = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.arrayBuffer());
+    assert.equal(body.byteLength, 400 * 64 * 1024);
+    await new Promise((r) => setImmediate(r)); // let a late warning land
+    assert.ok(counts.waits > 10, `the client pushed back (${counts.waits} waits)`);
+    assert.ok(counts.close <= 3 && counts.error <= 3,
+      `listeners stay bounded (close ${counts.close}, error ${counts.error})`);
+    assert.deepEqual(warnings, []);
+  } finally {
+    process.off('warning', onWarning);
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('the export sink rejects once the client goes away mid-wait', async () => {
+  const http = await import('node:http');
+  let outcome: Promise<unknown> | null = null;
+  const srv = http.createServer((_req, res) => {
+    const sink = responseSink(res as any, () => {});
+    outcome = (async () => {
+      const chunk = Buffer.alloc(256 * 1024);
+      for (let i = 0; i < 10_000; i++) await sink(chunk);
+    })();
+    outcome.catch(() => {});
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = srv.address() as import('node:net').AddressInfo;
+    await new Promise<void>((resolve) => {
+      const req = http.get({ host: '127.0.0.1', port }, (r) => {
+        r.once('data', () => { req.destroy(); resolve(); }); // read one chunk, then hang up
+      });
+      req.on('error', () => {});
+    });
+    await assert.rejects(outcome!, /the download was closed/);
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
 });
 
 test('a library.db over 2 GiB backs up on schedule and restores', {
