@@ -421,7 +421,8 @@ test('Last.fm: a refused key says why, in the tagging run\'s words', async (t) =
   assert.equal(
     r.message,
     'Last.fm refused this key: since 1 December 2026 Last.fm requires a Pro subscription on the key owner’s account for '
-      + 'tag lookups (scrobbling still works). Subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger.',
+      + 'tag lookups (scrobbling still works). Subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger '
+      + 'and turn on Tags from Discogs there (a free Discogs token, no subscription).',
   );
   assert.equal(outbound.length, 1);
   assert.match(outbound[0].url, /^https:\/\/ws\.audioscrobbler\.com\/2\.0\/\?method=artist\.getinfo&/);
@@ -435,6 +436,31 @@ test('Last.fm: a refused key says why, in the tagging run\'s words', async (t) =
   const good = await testKey({ key: 'LASTFM_API_KEY', value: 'lf-pro' });
   assert.equal(good.ok, true);
   assert.equal(good.message, '✓ Last.fm API key valid');
+});
+
+// #2401: a tagging run stops asking about a key Last.fm refused; a Test the
+// key passes (its owner has taken Pro since) lets the next run ask again.
+test('Last.fm: a key that passes its test is asked again by the next tagging run', async (t) => {
+  const lastfm = await import('../src/music/lastfm.js');
+  const before = process.env.LASTFM_API_KEY;
+  process.env.LASTFM_API_KEY = 'lf-was-refused';
+  try {
+    stubProvider(t, 403, { message: 'Pro Required', error: 33 });
+    await lastfm.getArtistTopTags('Act', { gate: lastfm.createLastfmKeyGate() });
+    assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required');
+    t.mock.restoreAll();
+    stubProvider(t, 403, { message: 'Pro Required', error: 33 });
+    assert.equal((await testKey({ key: 'LASTFM_API_KEY', value: 'lf-was-refused' })).ok, false);
+    assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required', 'a failed test keeps it');
+    t.mock.restoreAll();
+    stubProvider(t, 200, { artist: { name: 'Radiohead' } });
+    assert.equal((await testKey({ key: 'LASTFM_API_KEY', value: 'lf-was-refused' })).ok, true);
+    assert.equal(lastfm.rememberedLastfmRefusal(), null);
+  } finally {
+    if (before === undefined) delete process.env.LASTFM_API_KEY;
+    else process.env.LASTFM_API_KEY = before;
+    lastfm.forgetLastfmRefusal();
+  }
 });
 
 test('Discogs: the identity call with the token in the header names the user', async (t) => {

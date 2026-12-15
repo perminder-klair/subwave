@@ -10,7 +10,7 @@ import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
+import { lastfmKeyRefusedLine, lastfmKeyRememberedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
@@ -140,17 +140,23 @@ export async function phaseEnrich(
   enrichedYears = await backfillOriginalYears(yearIds, reEnrich, concurrency);
   if (discogsScope) await backfillDiscogsTags(discogsScope);
 
+  // A remembered refusal already said why at info level; only a key refused this
+  // run makes the closing line a warning.
   logEvent(
-    gate.refusal ? 'warning' : 'info',
+    gate.refusal && !gate.remembered ? 'warning' : 'info',
     `Metadata fetched for ${enrichedTracks.toLocaleString('en-GB')} tracks ` +
       `(${gate.refusal ? 'Last.fm tags skipped' : `${enrichedTags} Last.fm`}, ` +
       `${enrichedLyrics} lyrics, ${enrichedYears} original years)`,
   );
 }
 
-// The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
+// The step's gate: its one line when Last.fm refuses the key (lastfm.ts). A
+// key refused by an earlier run is not asked again, and that is no news, so its
+// line is info, not a warning on every run.
 function createStepKeyGate(): lastfm.LastfmKeyGate {
-  return lastfm.createLastfmKeyGate((refusal) => logEvent('warning', lastfmKeyRefusedLine(refusal)));
+  return lastfm.createLastfmKeyGate((refusal, remembered) => remembered
+    ? logEvent('info', lastfmKeyRememberedLine(refusal))
+    : logEvent('warning', lastfmKeyRefusedLine(refusal)));
 }
 
 // Track-level Last.fm tags, opt-in (embedding.enrichment.lastfmTrackTags). One

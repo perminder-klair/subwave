@@ -31,6 +31,7 @@ import { requireAdmin } from '../../middleware/auth.js';
 import { validateSettingsBody } from '../../middleware/validate.js';
 import { saveSecrets, SECRET_ENV_KEYS } from '../../setup/secrets.js';
 import { forgetDiscogsRefusal } from '../../music/discogs.js';
+import { forgetLastfmRefusal } from '../../music/lastfm.js';
 import { stripSecretControlChars } from '../../schemas/settings.js';
 import { taggerView } from '../../broadcast/tagger.js';
 import { wholeFileDecision } from '../../music/whole-file-switch.js';
@@ -298,6 +299,9 @@ router.post('/settings', requireAdmin, validateSettingsBody(), async (req, res) 
     // Re-detect a changed LLM connection in the background: the save must not
     // wait on a probe of a server that may be down.
     if (body?.llm !== undefined) void logCompatDetection();
+    // A Last.fm key saved here (Listeners → Last.fm) is asked again, even one
+    // Last.fm refused before: its owner may have taken Pro since (lastfm.ts).
+    if (body?.scrobble?.lastfm?.apiKey !== undefined) forgetLastfmRefusal();
     // Re-probe now so the admin badge doesn't wait out the 30s probe tick.
     if (body?.tts?.remote?.url !== undefined) {
       await remoteTts.refresh();
@@ -405,6 +409,8 @@ router.post('/settings/secrets', requireAdmin, async (req, res) => {
     await saveSecrets(allowed);
     // A saved Discogs token is asked again, even one Discogs refused before.
     if ('DISCOGS_TOKEN' in allowed) forgetDiscogsRefusal();
+    // And a saved Last.fm key, even the same one: its owner may have taken Pro.
+    if ('LASTFM_API_KEY' in allowed) forgetLastfmRefusal();
     res.json({ saved: Object.keys(allowed), ...managed });
   } catch (err: unknown) {
     console.error('[settings/secrets]', err);

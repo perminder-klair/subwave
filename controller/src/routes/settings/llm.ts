@@ -25,6 +25,7 @@ import { checkDjBrain } from '../../llm/dj-brain.js';
 import { elevenLabsTtsModelIds, probeFishKey } from '../../llm/speech.js';
 import { elevenLabsKey } from '../../audio/elevenlabs.js';
 import { lastfmKeyRefusal, lastfmKeyTestMessage } from '../../music/lastfm-tag-policy.js';
+import { forgetLastfmRefusal } from '../../music/lastfm.js';
 import { unreachableLlmHint } from '../../setup/llm-reach-policy.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
@@ -297,6 +298,9 @@ async function probeKey(
         const refusal = lastfmKeyRefusal(j);
         return { ok: false, message: refusal ? lastfmKeyTestMessage(refusal) : (j?.message || `Request failed (${r.status})`) };
       }
+      // A key that reads now is asked again by the next tagging run, even one
+      // Last.fm refused earlier in the process (lastfm.ts).
+      forgetLastfmRefusal();
       return { ok: true, message: '✓ Last.fm API key valid' };
     }
     case 'LISTENBRAINZ_USER_TOKEN': {

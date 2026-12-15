@@ -64,22 +64,52 @@ export interface TagLookup {
 
 const NOT_ANSWERED: TagLookup = { tags: [], answered: false, rateLimited: false };
 
+// A key Last.fm refused is remembered for the rest of the process, against the
+// key it was sent with, as discogs.ts remembers a refused token (#2401). Without
+// it, every tagging run (a scheduled one a day, on Auto) spent a request and a
+// warning to learn again that a key without Pro cannot read tags. A different
+// key is asked as usual; saving the key, or a Settings test it passes, forgets
+// the refusal (routes/settings), so a key whose owner has since taken Pro is
+// asked again without a restart. Only a refusal is remembered: an outage or a
+// rate limit stays the pacer's, run by run.
+let refusedKey: { key: string; refusal: LastfmKeyRefusal } | null = null;
+
+export function forgetLastfmRefusal(): void {
+  refusedKey = null;
+}
+
+// The refusal Last.fm gave the configured key earlier in this process, or null.
+export function rememberedLastfmRefusal(): LastfmKeyRefusal | null {
+  const key = resolveKey();
+  return key !== '' && refusedKey?.key === key ? refusedKey.refusal : null;
+}
+
 // One per pass (or per Retag click), shared by every lookup in it: once Last.fm
 // refuses the key (lastfm-tag-policy.ts), nothing else in the pass asks. Until a
 // first reply has come back, only one request is out, so a refused key costs one
 // request, not one per worker in the pool. Any other first reply opens the gate,
 // an outage included: that stays the pacer's business, at the pool's width.
-// `onRefused` runs once, with the first refusal.
+// `onRefused` runs once, with the first refusal. A key refused earlier in the
+// process (rememberedLastfmRefusal) closes the gate at its first admit, before
+// any request, and `onRefused` hears it with `remembered` true: the pass asks
+// nothing, and its caller says so in its own words. Judged at the first admit,
+// not at creation, so a pass that never asks Last.fm never reports it.
 export interface LastfmKeyGate {
   readonly refusal: LastfmKeyRefusal | null;
+  // The refusal is the remembered one: this pass sent no request.
+  readonly remembered: boolean;
   // Resolves when a request may go out; false once the key has been refused.
   admit(): Promise<boolean>;
   // The reply to an admitted request: its refusal, or null for anything else.
   settle(refusal: LastfmKeyRefusal | null): void;
 }
 
-export function createLastfmKeyGate(onRefused?: (refusal: LastfmKeyRefusal) => void): LastfmKeyGate {
+export function createLastfmKeyGate(
+  onRefused?: (refusal: LastfmKeyRefusal, remembered: boolean) => void,
+): LastfmKeyGate {
   let refusal: LastfmKeyRefusal | null = null;
+  let remembered = false;
+  let checked = false;
   let open = false;
   let probe: Promise<void> | null = null;
   let release = () => {};
@@ -87,7 +117,19 @@ export function createLastfmKeyGate(onRefused?: (refusal: LastfmKeyRefusal) => v
     get refusal() {
       return refusal;
     },
+    get remembered() {
+      return remembered;
+    },
     async admit() {
+      if (!checked) {
+        checked = true;
+        const known = rememberedLastfmRefusal();
+        if (known && !refusal) {
+          refusal = known;
+          remembered = true;
+          onRefused?.(known, true);
+        }
+      }
       for (;;) {
         if (refusal) return false;
         if (open) return true;
@@ -101,7 +143,7 @@ export function createLastfmKeyGate(onRefused?: (refusal: LastfmKeyRefusal) => v
     settle(reply) {
       if (reply && !refusal) {
         refusal = reply;
-        onRefused?.(reply);
+        onRefused?.(reply, false);
       }
       if (!reply) open = true;
       if (probe) {
@@ -143,11 +185,12 @@ async function askTopTags(
   try {
     if (pacer && !(await pacer.turn())) return NOT_ANSWERED;
 
+    const key = resolveKey();
     const params = new URLSearchParams({
       method,
       ...query,
       autocorrect: '1',
-      api_key: resolveKey(),
+      api_key: key,
       format: 'json',
     });
 
@@ -164,6 +207,7 @@ async function askTopTags(
       const data = r.ok ? await r.json() : await r.json().catch(() => null);
       const verdict = classifyTopTagsResponse(r.status, data);
       if (verdict === 'key-refused') refusal = lastfmKeyRefusal(data);
+      if (refusal) refusedKey = { key, refusal };
       // An unknown track is a normal miss, and a library has thousands of them. A
       // refused key is the gate's to report, once for the pass.
       if (!r.ok && !(refusal && gate) && (verdict !== 'miss' || method === 'artist.getTopTags')) {

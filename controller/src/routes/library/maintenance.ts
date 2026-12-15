@@ -8,7 +8,7 @@ import * as coverage from '../../music/library-coverage.js';
 import { exportAttentionCsv } from '../../music/library-overview.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
+import { lastfmKeyRefusedLine, lastfmKeyRememberedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
@@ -382,9 +382,11 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         // else Navidrome's getArtistInfo2 (#532). With track tags on, the same
         // merge and the same write as its track pass: the upsert below then sees
         // an unchanged list and leaves the stamp alone. A key Last.fm refuses is
-        // said once, in the bulk run's words, and the second lookup isn't sent.
-        const gate = lastfm.createLastfmKeyGate((refusal) =>
-          queue.log('warn', `/library/retag ${id}: ${lastfmKeyRefusedLine(refusal)}`));
+        // said once, in the bulk run's words, and the second lookup isn't sent. A
+        // key refused earlier in the process sends nothing, and the click still
+        // says why.
+        const gate = lastfm.createLastfmKeyGate((refusal, remembered) =>
+          queue.log('warn', `/library/retag ${id}: ${remembered ? lastfmKeyRememberedLine(refusal) : lastfmKeyRefusedLine(refusal)}`));
         if (trackTagsOn) {
           lastfmTags = db.recordLastfmTrackTags(id, await lastfm.getMergedTags(song.artist, song.title, { count: 10, gate }));
         } else {

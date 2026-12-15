@@ -69,15 +69,26 @@ function refusalCause(refusal: LastfmKeyRefusal): string {
   }
 }
 
+// Without Pro, Discogs is the crowd tag source that needs no subscription
+// (discogs-tags.ts), so the Pro refusal points there.
 function refusalFix(refusal: LastfmKeyRefusal): string {
   return refusal === 'pro-required'
-    ? 'subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger'
+    ? 'subscribe to Last.fm Pro, or turn Last.fm tags off in Settings → Library tagger and turn on Tags from Discogs there (a free Discogs token, no subscription)'
     : 'check the API key in Settings → Listeners → Last.fm, or turn Last.fm tags off in Settings → Library tagger';
 }
 
 // One line for a run (or a Retag) that skipped its Last.fm tags.
 export function lastfmKeyRefusedLine(refusal: LastfmKeyRefusal): string {
   return `Last.fm refused the API key: ${refusalCause(refusal)}. Tags skipped; ${refusalFix(refusal)}.`;
+}
+
+// The line for a pass that asked nothing because the same key was refused
+// earlier in this process (lastfm.ts rememberedLastfmRefusal). It says how the
+// key gets asked again, since nothing else will.
+export function lastfmKeyRememberedLine(refusal: LastfmKeyRefusal): string {
+  return `Last.fm tags skipped. Last.fm refused this API key earlier: ${refusalCause(refusal)}. ` +
+    `It is not asked again until the key is saved or passes its Test in Settings → Listeners → Last.fm, ` +
+    `or the controller restarts. To stop this, ${refusalFix(refusal)}.`;
 }
 
 // The Settings key test's answer for the same refusal.
