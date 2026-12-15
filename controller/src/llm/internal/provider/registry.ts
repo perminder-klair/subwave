@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { config } from '../../../config.js';
 import * as settings from '../../../settings.js';
 import { recordRawRequest, rawDebugEnabled } from '../telemetry/raw-debug.js';
-import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort } from './capabilities.js';
+import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort, ollamaBehindCompatible } from './capabilities.js';
 import { openaiCompatibleGateway } from '../../../schemas/providers.js';
 import { resolveCompatibleMode } from './compat-detect.js';
 import { llmBodyParamsBody, llmToolCallOverrides } from '../../../settings/compat-params.js';
@@ -101,7 +101,10 @@ export function noThinkFetch(url: any, init: any, baseFetch: any = fetch) {
 //     OpenRouter-style `reasoning` block; each covers a different server
 //     (llama.cpp dialect, Gemma-4 leaking thought into `content`, GLM reading
 //     top-level `thinking.type`). reasoningMandatoryModel carries the
-//     effort:'minimal' exception.
+//     effort:'minimal' exception. An operator's `reasoning_effort` suppresses
+//     the `thinking` and `reasoning` blocks (#2575). A leg Auto-detect found to
+//     be Ollama's /v1 (ollamaBehindCompatible) gets `reasoning_effort: 'none'`
+//     instead of the whole set, the only off-switch that endpoint reads.
 //   • parallel_tool_calls:false, only when tools are present (strict servers
 //     reject the field otherwise) — the agent is one call per step, and the
 //     peg-gemma4 parser 500s on a second call in one turn (#940).
@@ -113,6 +116,9 @@ export function noThinkFetch(url: any, init: any, baseFetch: any = fetch) {
 export function openAICompatibleFetch(cfg: any, baseFetch: any = fetch, forceNoThink = false) {
   const penalty = appliedRepeatPenalty(cfg);
   const noThink = forceNoThink || cfg?.reasoning !== true;
+  // Auto-detect found Ollama behind this leg (#2575): it gets Ollama's one
+  // thinking switch in place of the llama.cpp/OpenRouter set.
+  const ollamaV1 = ollamaBehindCompatible(cfg);
   return (url: any, init: any) => {
     if (init?.body && typeof init.body === 'string') {
       try {
@@ -120,19 +126,30 @@ export function openAICompatibleFetch(cfg: any, baseFetch: any = fetch, forceNoT
         if (penalty != null && body.repeat_penalty === undefined) {
           body.repeat_penalty = penalty;
         }
-        if (noThink) {
+        if (noThink && ollamaV1) {
+          // Ollama's /v1 reads only reasoning_effort (or reasoning.effort, which
+          // it reads first): an operator's own either one stands.
+          if (body.reasoning_effort == null && body.reasoning === undefined) {
+            body.reasoning_effort = 'none';
+          }
+        } else if (noThink) {
           body.chat_template_kwargs = {
             ...(body.chat_template_kwargs || {}),
             enable_thinking: false,
           };
           if (body.reasoning_format === undefined) body.reasoning_format = 'deepseek';
+          // An operator's reasoning_effort is the server's own word for it, and
+          // a server reading `reasoning` before it (Ollama's /v1) would take our
+          // `reasoning: {enabled:false}` as "the model's default" and cancel it
+          // (#2575), so neither block is added beside one.
+          const operatorEffort = body.reasoning_effort != null;
           // A proxy forwarding this to a thinking-mandatory Claude model would
           // turn it into the 400 it exists to avoid; `reasoning` below carries
           // the minimal-effort ask for those instead.
-          if (body.thinking === undefined && !thinkingMandatoryModel(String(body.model || ''))) {
+          if (!operatorEffort && body.thinking === undefined && !thinkingMandatoryModel(String(body.model || ''))) {
             body.thinking = { type: 'disabled' };
           }
-          if (body.reasoning === undefined) {
+          if (!operatorEffort && body.reasoning === undefined) {
             body.reasoning = reasoningMandatoryModel(String(body.model || ''))
               ? mandatoryReasoningFloor()
               : { enabled: false };
@@ -389,7 +406,7 @@ export function languageModel(cfg: any = llmCfg(), opts: { forceNoThink?: boolea
   // repeat_penalty and num_ctx are captured at construction, so both key the
   // cache or an edit reads as ignored until the controller restarts (#1327).
   const apiKey = pinnedApiKey(cfg);
-  const sig = `${cfg.provider}|${id}|k${credentialSig(apiKey)}|${ollamaBaseUrl(cfg)}|${baseUrlSig}|${cfg.reasoning ? 'r1' : 'r0'}|${(constructionNoThink || bodyNoThink || overrideNoThink) ? 'nt1' : 'nt0'}|ctx${appliedNumCtx(cfg) ?? ''}|rp${appliedRepeatPenalty(cfg) ?? ''}|hd${headersSig(cfg)}|cm${cfg.compatibleMode || 'local'}|bp${bodyParamsSig(cfg)}|re${openRouterReasoningEffort(cfg) ?? ''}`;
+  const sig = `${cfg.provider}|${id}|k${credentialSig(apiKey)}|${ollamaBaseUrl(cfg)}|${baseUrlSig}|${cfg.reasoning ? 'r1' : 'r0'}|${(constructionNoThink || bodyNoThink || overrideNoThink) ? 'nt1' : 'nt0'}|ctx${appliedNumCtx(cfg) ?? ''}|rp${appliedRepeatPenalty(cfg) ?? ''}|hd${headersSig(cfg)}|cm${cfg.compatibleMode || 'local'}|bp${bodyParamsSig(cfg)}|re${openRouterReasoningEffort(cfg) ?? ''}|cs${cfg.compatServer ?? ''}`;
 
   const cached = clientCache.get(sig);
   if (cached) return cached;
