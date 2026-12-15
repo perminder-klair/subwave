@@ -78,7 +78,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
 
 // Columns whose value can't be decided by "is it null" alone. Each is handled
 // explicitly in mergeRow(); listed here so columnPlan() can account for them.
-const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound'];
+const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound', 'transition_refresh_due'];
 
 // Default carried values to new ?? old. This list documents an explicit choice for columnPlan;
 // unlisted carried columns use the same behavior.
@@ -181,6 +181,12 @@ function mergeRow(plan: ColumnPlan, oldRow: Row, newRow: Row, movedTextVector: b
   merged.text_vector_dirty = movedTextVector ? (oldRow.text_vector_dirty ?? 0) : (newRow.text_vector_dirty ?? 0);
   // The Sound: words the vector was built from describe the vector too (#2236).
   merged.text_vector_sound = movedTextVector ? (oldRow.text_vector_sound ?? null) : (newRow.text_vector_sound ?? null);
+
+  // A pending transition refresh follows the track across an ID rotation. A
+  // replacement discovered by the walk may also need refresh, so retain either marker.
+  merged.transition_refresh_due = Number(
+    oldRow.transition_refresh_due === 1 || newRow.transition_refresh_due === 1,
+  );
 
   return merged;
 }

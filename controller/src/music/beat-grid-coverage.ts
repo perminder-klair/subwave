@@ -20,7 +20,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { getDb, getDbNonce } from './library-db.js';
 
-export type BeatGridCounts = { total: number; whole: number; legacy: number };
+export type BeatGridCounts = { total: number; whole: number; legacy: number; blendOutgoing: number };
 
 // Size is the inexpensive staleness check. Preparation and playback still
 // validate the complete source fingerprint before accepting a grid.
@@ -71,10 +71,14 @@ async function countOnce(): Promise<void> {
   const db = getDb();
   const nonce = getDbNonce();
   if (!db) return;
-  const next: BeatGridCounts = { total: 0, whole: 0, legacy: 0 };
+  const next: BeatGridCounts = { total: 0, whole: 0, legacy: 0, blendOutgoing: 0 };
   const window = db.prepare('SELECT rowid FROM tracks WHERE rowid > ? ORDER BY rowid LIMIT 64').pluck();
   const tally = db.prepare(`SELECT count(*) AS total,
       count(CASE WHEN ${CURRENT_GRID_SQL} AND g.status = 'ready' THEN 1 END) AS whole,
+      count(CASE WHEN ${CURRENT_GRID_SQL} AND g.status = 'ready' AND coalesce(t.duration_sec, 0) > 0
+        AND coalesce(CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.startMs') END, 0) > 0
+        AND json_extract(CASE WHEN json_valid(t.outro_json) THEN t.outro_json ELSE '{}' END, '$.startMs') < t.duration_sec * 1000
+        THEN 1 END) AS blendOutgoing,
       count(CASE WHEN json_array_length(CASE WHEN json_valid(t.bars_json) THEN t.bars_json END) > 0
         OR json_array_length(CASE WHEN json_valid(t.outro_json) THEN t.outro_json END, '$.bars') > 0 THEN 1 END) AS legacy
       ${GRID_LIBRARY_ROWS_SQL} WHERE t.rowid > ? AND t.rowid <= ?`);
@@ -88,6 +92,7 @@ async function countOnce(): Promise<void> {
     next.total += chunk.total;
     next.whole += chunk.whole;
     next.legacy += chunk.legacy;
+    next.blendOutgoing += chunk.blendOutgoing;
     compactLegacyWholeBeatGridRows(from, to);
     from = to;
   }

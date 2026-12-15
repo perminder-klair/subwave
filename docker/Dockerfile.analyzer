@@ -28,7 +28,7 @@ FROM python:3.11-slim-bookworm
 # ffmpeg + libsndfile1: librosa codec coverage for the Navidrome stream
 # formats. curl: operator healthchecks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates ffmpeg libsndfile1 \
+    curl ca-certificates ffmpeg libsndfile1 rubberband-cli \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Analyzer venv ----------------------------------------------------------
@@ -123,6 +123,8 @@ COPY docker/analyzer/server.py /app/server.py
 # The SAME worker the controller runs in-process — single source of truth.
 COPY controller/scripts/analyze_worker.py /app/workers/analyze_worker.py
 COPY controller/scripts/beat_this_grid.py /app/workers/beat_this_grid.py
+COPY controller/scripts/stem_beats_cues.py /app/workers/stem_beats_cues.py
+COPY controller/scripts/stem_beats_audition.py /app/workers/stem_beats_audition.py
 
 # Shared state mount — the controller pre-fetches tracks into
 # /var/sub-wave/analyze-tmp. mkdir'd here so the image runs standalone too.

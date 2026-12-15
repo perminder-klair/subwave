@@ -24,6 +24,7 @@ import { readFile, unlink, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { STATE_DIR } from './config.js';
 import { writeFileAtomic } from './util/atomic-file.js';
+import { envStr } from './util/env.js';
 import { DEFAULT_THEME_ID, isValidThemeId, listThemes } from './themes.js';
 import { isValidTimezone, setStationTimezone } from './time.js';
 // The bitrate vocabularies are no longer read here — the archive/stream
@@ -1366,8 +1367,13 @@ export async function load() {
         : DEFAULTS.audio.analyzeQuietMinutes,
     },
     transitions: {
+      stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
+      stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
+      newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
       pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
       fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
@@ -2661,6 +2667,13 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // 500 → 1000 (#1257) — at the measured ~13 MB/track a 500 GB budget stops
     // short of a ~50k-track library.
     const au = parseSettingsPatchKey<Record<string, unknown>>('audio', patch.audio);
+    if (au.wholeTrackBeatGrids !== undefined) {
+      const wholeTrackEnabled = cur.audio.wholeTrackBeatGrids
+        ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
+      if (wholeTrackEnabled && au.wholeTrackBeatGrids !== true) {
+        throw new Error('Whole-track Beat This grids are a one-way opt-in and cannot be disabled.');
+      }
+    }
     for (const k of [
       'embeddings',
       'vocalActivity',
@@ -2682,7 +2695,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),

@@ -369,6 +369,21 @@ async def test_facet_contract():
     assert worker_calls == [{"id": "1", "path": audio.name, "complete": False, "facets": ["tail"]}], worker_calls
     assert result == {"ok": True, "facets": facet_answer["facets"], "source": facet_answer["source"]}, result
 
+    # Rendering already extracted windows has no original track to analyze.
+    worker_calls.clear()
+    render = {"outgoing": {"directory": "/stems/tail"}, "incoming": {"directory": "/stems/head"}}
+    await server.analyze(server.AnalyzeRequest(facets=["stem_beats_audition"], stem_beats_audition=render))
+    assert worker_calls == [{
+        "id": "1", "facets": ["stem_beats_audition"], "stem_beats_audition": render,
+    }], worker_calls
+    for facets in (["stem_beats_audition"], ["stem_beats_window"], ["head"]):
+        try:
+            await server.analyze(server.AnalyzeRequest(facets=facets))
+        except HTTPException as error:
+            assert error.status_code == 400
+        else:
+            raise AssertionError(f"source-less {facets} request was accepted")
+
     # The whole-file facets stream the music server's URL: a path request
     # carries it as stream_url, and a URL-only request needs no path check.
     worker_calls.clear()

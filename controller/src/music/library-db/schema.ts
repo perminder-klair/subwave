@@ -716,6 +716,13 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
+  d.exec(`CREATE TABLE IF NOT EXISTS stem_beats_cues (
+    track_id TEXT NOT NULL PRIMARY KEY REFERENCES whole_track_beat_grids(track_id)
+      ON UPDATE CASCADE ON DELETE CASCADE,
+    grid_revision TEXT NOT NULL,
+    cues_json TEXT NOT NULL
+  )`);
+  seedStaleTransitionRefresh(d);
   return effectiveDim;
 }
 
@@ -723,6 +730,20 @@ const WHOLE_BEAT_GRID_COLUMNS: Array<[string, string]> = [
   ['grid_blob', 'BLOB'], ['encoding_version', 'INTEGER'], ['status', 'TEXT'],
   ['source_bytes', 'INTEGER'], ['model', 'TEXT'], ['model_sha256', 'TEXT'], ['measured_at', 'TEXT'],
 ];
+
+function seedStaleTransitionRefresh(d: Database.Database): void {
+  d.exec(`CREATE TABLE IF NOT EXISTS transition_refresh_migrations (name TEXT PRIMARY KEY)`);
+  if (d.prepare(`SELECT 1 FROM transition_refresh_migrations WHERE name = 'stale-grid-source-size-v1'`).get()) return;
+  d.transaction(() => {
+    const inserted = d.prepare(`INSERT OR IGNORE INTO transition_refresh_migrations(name) VALUES ('stale-grid-source-size-v1')`).run();
+    if (!inserted.changes) return;
+    d.prepare(`UPDATE tracks SET transition_refresh_due = 1
+      WHERE file_size IS NOT NULL AND EXISTS (
+        SELECT 1 FROM whole_track_beat_grids g
+        WHERE g.track_id = tracks.id AND g.source_bytes IS NOT NULL AND g.source_bytes != tracks.file_size
+      )`).run();
+  }).immediate();
+}
 
 // What an open owes the whole-track grid table, read without a write lock: the
 // table, its added columns, its status index, legacy JSON rows whose indexed
@@ -1002,6 +1023,8 @@ function ensureNamedColumns(d: Database.Database): void {
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
     ['grid_provenance_json', 'TEXT'],
+    // 1 = transition grids/cues need refreshing after an accepted replacement.
+    ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

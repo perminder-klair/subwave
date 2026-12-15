@@ -348,16 +348,6 @@ export async function checkTuning(s: StationSettings | null): Promise<Finding[]>
         });
       }
     }
-    // Stem blends ride the pair-drain scheduling — without it no seam is ever
-    // pair-annotated and a blend can never be inserted.
-    if (s?.transitions?.stemBlends && s?.transitions?.pairDrain === false) {
-      out.push({
-        label: 'stem transitions',
-        status: 'warn',
-        detail: 'stem blends are on but pair-drain scheduling is off',
-        hint: 'Stem-blend seams requires Pair-aware transitions — a blend can only be inserted at a pair-aware drain. Re-enable Pair-aware transitions or turn Stem-blend seams off in Settings → Stems → Stem transitions.',
-      });
-    }
   } catch { /* analyzer unavailable — skip */ }
 
   // --- Broadcast encoder load vs host CPU ---

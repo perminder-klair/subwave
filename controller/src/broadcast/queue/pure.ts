@@ -17,6 +17,7 @@ interface TransitionItem {
   track: Track;
   sent?: boolean;
   stemSeam?: boolean;
+  stemBlend?: { kind?: string } | null;
 }
 
 // Human-readable description of the NEXT FINALISED seam the operator will
@@ -33,7 +34,7 @@ export function nextTransitionLabel(
   incoming: TransitionItem | null | undefined,
 ): string | null {
   if (!incoming || incoming.sent !== true) return null;
-  if (incoming.stemSeam) return 'Stem blend';
+  if (incoming.stemSeam) return outgoing?.stemBlend?.kind === 'stem-beats' ? 'Stem Beats' : 'Stem blend';
   // radio.liq reads liq_show_fade off the OUTGOING track and disarms all six
   // gestures, on both sides of the seam: what airs is the plain crossfade.
   if (outgoing?.track.showFade) return 'Normal';
@@ -936,6 +937,14 @@ function stationOverlapSec(stationCrossSec: number): number {
 // stamp. 0 without a measured clip length. The incoming's cue in skips what
 // the clip played, but only once its own drain stamps it: until then
 // `pendingStemCueInSec` is that part, still inside its playable span.
+// The clip's outgoing-only lead belongs to the departing track for a split
+// handoff. Older single-file clips still put the whole render on the incoming clock.
+export function stemOutgoingLeadSec(item: Pick<QueueItem, 'stemBlend'> | null | undefined): number {
+  const blend = item?.stemBlend;
+  const timing = blend?.beatsPlayback?.timing;
+  return blend?.leadPath && blend.entryPath && timing ? timing.incomingEntryFrame / timing.sampleRate : 0;
+}
+
 export function stemClipExtraSec(
   outgoing: Pick<QueueItem, 'track' | 'stemBlend'> | null | undefined,
   incoming: Pick<QueueItem, 'stemSeam'>,
@@ -943,7 +952,7 @@ export function stemClipExtraSec(
 ): number {
   const clipSec = Number((outgoing?.stemBlend as { clipSec?: unknown } | null | undefined)?.clipSec);
   if (!incoming.stemSeam || !Number.isFinite(clipSec) || clipSec <= 0) return 0;
-  return Math.max(0, clipSec - exitOverlapSec(outgoing, stationCrossSec));
+  return Math.max(0, clipSec - stemOutgoingLeadSec(outgoing) - exitOverlapSec(outgoing, stationCrossSec));
 }
 
 // The head of a stem-seam track the clip already plays, while its own cue in

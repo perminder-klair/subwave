@@ -94,6 +94,11 @@ export const beatGridBackfillBodySchema = z.preprocess(
     limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
       .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
     refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+    trackIds: z.array(z.string().min(1, { error: BEAT_GRID_BACKFILL_ERROR }), { error: BEAT_GRID_BACKFILL_ERROR })
+      .min(1, { error: BEAT_GRID_BACKFILL_ERROR }).max(5000, { error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;

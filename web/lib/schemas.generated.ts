@@ -153,6 +153,11 @@ export const beatGridBackfillBodySchema = z.preprocess(
     limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
       .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
     refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+    trackIds: z.array(z.string().min(1, { error: BEAT_GRID_BACKFILL_ERROR }), { error: BEAT_GRID_BACKFILL_ERROR })
+      .min(1, { error: BEAT_GRID_BACKFILL_ERROR }).max(5000, { error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
@@ -4873,11 +4878,14 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  // stemBlends is documented as needing pairDrain, but that dependency is
-  // resolved at drain time in broadcast/drain-policy.ts and has never been a
-  // save-time refusal. Do not add one here.
+  stemsEnabled: settingsBoolLike(),
+  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
+  newStyleStemBlends: settingsBoolLike(),
+  cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
+  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
   stemBlends: settingsBoolLike(),
+  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
   pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
@@ -7794,6 +7802,8 @@ export const seamItemSchema = z.object({
   stemSeam: z.literal(true).optional(),
   /** A rendered stem clip airs right after this track. */
   stemBlend: z.literal(true).optional(),
+  /** A rendered Stem Beats clip airs right after this track. */
+  stemBeats: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
   /** Who decides each side of this track (seam-ask-policy.ts askedBySide):

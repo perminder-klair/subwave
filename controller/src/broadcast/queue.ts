@@ -1,3 +1,5 @@
+import { createSerialFileWriter } from '../util/atomic-file.js';
+import { outputStartedAt, outputTrackStartedAt } from './output-timeline.js';
 import { prepareEpisodeContext } from './show-preparation.js';
 // Queue class and public singleton; helper implementations live in queue/.
 
@@ -11,7 +13,9 @@ import { config, STATE_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
-import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
+import { planStemBeatsPair } from '../music/stem-beats-pair.js';
+import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
+import { cancelAnalyzerJobWait } from '../music/analyzer-job-slot.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import * as library from '../music/library.js';
@@ -120,6 +124,8 @@ import {
   remainingSec,
   shouldDeadlinePick,
   DEADLINE_PICK_COOLDOWN_SEC,
+  HARD_DEADLINE_SEC,
+  STEM_BEATS_PICK_LEAD_SEC,
 } from './drain-policy.js';
 import {
   commitSatisfied,
@@ -136,6 +142,8 @@ import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
+import * as stemBeats from './stem-beats.js';
+import { regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
 import * as pickStems from './pick-stems.js';
 import type {
   DjGestures,
@@ -184,6 +192,7 @@ import {
   pendingStemCueInSec,
   seamStartSec,
   stemClipExtraSec,
+  stemOutgoingLeadSec,
   voiceChannelFor,
 } from './queue/pure.js';
 import {
@@ -644,6 +653,7 @@ class Queue {
   _handoffGenerationTimer: NodeJS.Timeout | null = null;
   _lengthDropped = new WeakSet<QueueItem>();
   _renderBlend = stemBlend.maybeRenderBlend;
+  _renderStemBeats = stemBeats.maybeRenderStemBeats;
   _pickStems = pickStems.maybeSeparateAtPick;
   _preparedBlends = new WeakMap<QueueItem, { successor: QueueItem; track: NonNullable<QueueItem['stemBlend']>['originalExit'] }>();
   _introRenders = new IntroRenderTracker<QueueItem>(); // timed-out pre-renders stay reusable by airIntro
@@ -662,6 +672,9 @@ class Queue {
   // onQueued has not reserved the song for it. Counted so an optional overlay
   // ID cannot take the song's opening from it (see whileTalkInFlight).
   _talkInFlight = 0;
+  private readonly _speechForecasts = new Map<string, {
+    voiceId: string; expectedAt: string; durationMs: number; text: string;
+  }>();
   _overlayMixerStatus = async () => overlayMixerStatus(await liquidsoapControl.sendCommand('jingle_overlay_status'));
   _onMusicStartedForJingles = jingleShowSync.onMusicStarted;
   _bedCatalog = beds.catalog;
@@ -849,27 +862,28 @@ class Queue {
   // would drop tracks already handed to Liquidsoap's dj_queue — they'd still
   // play but reappear as untracked `auto` plays. Debounced so a burst of
   // mutations writes once.
+  private readonly writeQueue = createSerialFileWriter(config.queue.file);
+
   persist() {
     if (this._persistTimer) return;
-    this._persistTimer = setTimeout(async () => {
+    this._persistTimer = setTimeout(() => {
       this._persistTimer = null;
-      try {
-        await writeFileAtomic(config.queue.file, JSON.stringify({
-          upcoming: this.upcoming,
-          current: this.current,
-          history: this.history,
-          pendingHandoff: pendingHandoffSnapshot(this._pendingVoice),
-          // Persist the absolute rotate count so controller restarts do not reset the jingle interval.
-          // #1619.
-          tracksSinceJingle: this._tracksSinceJingle,
-          tracksSinceOverlay: this._tracksSinceOverlay,
-          lastRotateJingle: this._lastRotateJingle,
-          savedAt: new Date().toISOString(),
-        }, null, 2));
-      } catch (err) {
-        console.error('[queue] persist failed:', (err as Error).message);
-      }
+      this.persistNow().catch(err => console.error('[queue] persist failed:', (err as Error).message));
     }, 500);
+  }
+
+  persistNow() {
+    if (this._persistTimer) { clearTimeout(this._persistTimer); this._persistTimer = null; }
+    return this.writeQueue(JSON.stringify({
+      upcoming: this.upcoming,
+      current: this.current,
+      history: this.history,
+      pendingHandoff: pendingHandoffSnapshot(this._pendingVoice),
+      tracksSinceJingle: this._tracksSinceJingle,
+      tracksSinceOverlay: this._tracksSinceOverlay,
+      lastRotateJingle: this._lastRotateJingle,
+      savedAt: new Date().toISOString(),
+    }, null, 2));
   }
 
   // Write the rolling recent-plays sidecar. Separate from `persist()` because
@@ -913,6 +927,15 @@ class Queue {
             blend.outCueSec = blend.blendStartSec;
           }
           delete blend.blendStartSec;
+        }
+      }
+      for (const item of [this.current, this.history[0]]) {
+        const blend = item?.stemBlend;
+        if (blend?.leadPath && Number.isFinite(blend.leadOutputAt)) {
+          this.stemOutputStarts.set(blend.leadPath, blend.leadOutputAt!);
+        }
+        if (blend?.entryPath && Number.isFinite(blend.entryOutputAt)) {
+          this.stemOutputStarts.set(blend.entryPath, blend.entryOutputAt!);
         }
       }
       // Restore the rotate's count (#1619). Repaired, not trusted: this file is
@@ -2170,13 +2193,16 @@ class Queue {
     const startedMs = effectiveStartedAtMs(cur, nowMs, { uncapped: true });
     let durSec = Number(cur.track?.duration) || 0;
     if (!durSec && cur.track?.id) durSec = Number(library.get(cur.track.id)?.durationSec) || 0;
-    return remainingSec(
+    const remaining = remainingSec(
       nowMs,
       startedMs,
       durSec > 0 ? durSec : null,
       cur.cueOutSec ?? null,
       cur.cueInSec ?? null,
     );
+    if (remaining == null) return remaining;
+    return remaining + stemOutgoingLeadSec(cur)
+      + stemClipExtraSec(this.history[0], cur, Number(settings.get()?.crossfadeDuration) || 0);
   }
 
   // Record that the stream idle monitor froze the on-air track (#2403). If a
@@ -2349,14 +2375,19 @@ class Queue {
     return cut.cueOutSec;
   }
 
-  // Whether pair-aware drains are in effect. The toggle is transitions.
-  // pairDrain, but the feature only pays off under a DJ-mode persona — both
-  // consumers of the hold (applyPairStamps, maybeRenderBlend) no-op without
-  // djMode, so holding would cost dj_queue visibility (and a wider restart
-  // window) for nothing. Non-DJ personas keep the eager drain byte-for-byte.
+  // DJ-mode drains hold for a known successor so they can plan the seam.
+  // Personas without DJ mode hand tracks to the mixer as they become ready.
   pairDrainActive(): boolean {
-    return settings.get().transitions?.pairDrain !== false
-      && !!settings.getEffectivePersona()?.djMode;
+    return !!settings.getEffectivePersona()?.djMode;
+  }
+
+  latestStemPreparation() {
+    const blend = [...this.upcoming].reverse().find(item => item.stemBlend?.prepTiming)?.stemBlend
+      ?? [this.current, ...this.history].find(item => item?.stemBlend?.prepTiming)?.stemBlend;
+    return blend?.prepTiming ? {
+      kind: blend.kind,
+      ...blend.prepTiming,
+    } : null;
   }
 
   // Basenames of rendered transition clips that haven't AIRED yet — the clip
@@ -2367,10 +2398,13 @@ class Queue {
   // out-age the sweep window while still queued in dj_queue.
   pendingClipPaths(): Set<string> {
     const names = new Set<string>();
-    const collect = (i: { stemBlend?: { clipPath: string } | null } | null | undefined) => {
-      if (i?.stemBlend?.clipPath) names.add(basename(i.stemBlend.clipPath));
+    const collect = (i: Pick<QueueItem, 'stemBlend'> | null | undefined) => {
+      for (const file of [i?.stemBlend?.clipPath, i?.stemBlend?.leadPath, i?.stemBlend?.entryPath]) {
+        if (file) names.add(basename(file));
+      }
     };
     collect(this.current);
+    collect(this.history[0]);
     for (const u of this.upcoming) collect(u);
     return names;
   }
@@ -2421,7 +2455,7 @@ class Queue {
   // request arriving IS the successor arriving, so FIFO is never inverted by
   // draining around a held item). The watcher tick re-runs this as the clock
   // advances; past the hard deadline the item drains with track-intrinsic
-  // stamps only. transitions.pairDrain off → eager drain, today's behaviour.
+  // stamps only.
   // A sent music/bed/silence handoff is already owned by the mixer. Never
   // interrupt it; only unsent automatic choices are subject to the live ceiling.
   private selectionShow(item: Pick<QueueItem, 'selectionShowAt'>) {
@@ -2495,6 +2529,12 @@ class Queue {
       || this.closedShowHolding(item, preparing) != null;
   }
 
+  private async removeStemRenderFiles(blend: NonNullable<QueueItem['stemBlend']>) {
+    for (const file of [blend.clipPath, blend.entryPath, blend.leadPath]) {
+      if (file) await unlink(file).catch(() => {});
+    }
+  }
+
   // A render is only a proposal until the outgoing URI is published. Its
   // successor has heard none of that head yet, so cancellation must restore it
   // without asking the mixer to remove a clip it has never received.
@@ -2508,7 +2548,7 @@ class Queue {
     if (!item.stemBlend || item.sent) return;
     const prepared = this._preparedBlends.get(item);
     const successor = prepared?.successor ?? this.upcoming[this.upcoming.indexOf(item) + 1];
-    const clipPath = item.stemBlend.clipPath;
+    const unpublished = item.stemBlend;
     const originalExit = prepared?.track ?? item.stemBlend.originalExit;
     delete item.stemBlend;
     delete item.cueOutSec;
@@ -2528,7 +2568,7 @@ class Queue {
       delete successor.stemCueInSec;
       delete successor.cueInSec;
     }
-    await unlink(clipPath).catch(() => {});
+    await this.removeStemRenderFiles(unpublished);
   }
 
   async dropAboveCeiling(item: QueueItem): Promise<boolean> {
@@ -2548,6 +2588,26 @@ class Queue {
     return true;
   }
 
+  private async recoverSplitPublications() {
+    for (const [index, item] of this.upcoming.entries()) {
+      const blend = item.stemBlend;
+      if (!blend?.splitPublicationPending || !blend.entryPath) continue;
+      const next = this.upcoming[index + 1];
+      const marker = await this.readNowPlayingFromDisk();
+      const queued = existsSync(config.liquidsoap.queueFile)
+        && (await readFile(config.liquidsoap.queueFile, 'utf8').catch(() => '')).includes(blend.entryPath);
+      if (queued || marker?.filename === blend.entryPath || marker?.filename === blend.leadPath
+          || await liquidsoapControl.hasPendingStemPart(blend.entryPath)) {
+        item.sent = true;
+        if (next?.track.id === blend.incomingTrackId && next) next.lengthPolicyCommitted = true;
+      } else {
+        await this.discardUnpublishedBlend(item);
+      }
+      delete blend.splitPublicationPending;
+      await this.persistNow();
+    }
+  }
+
   async drainToLiquidsoap(force = false) {
     this.invalidateObsoleteHostSpeech();
     if (this.senderBusy) {
@@ -2561,6 +2621,7 @@ class Queue {
     }
     this.senderBusy = true;
     try {
+      await this.recoverSplitPublications();
       while (true) {
         // A successor also contributes audio to a rendered seam. Validate the
         // entire unsent queue, not only its head, before preparing linked work.
@@ -2703,9 +2764,21 @@ class Queue {
           successor = this.upcoming[this.upcoming.indexOf(item) + 1] ?? null;
           if (successor) {
             pairTiming = this.applyPairStamps(item, successor);
+            if (stemBeatsEnabled() && item.track.id && successor.track.id
+              && !cappedExit && boundaryCueSec == null) {
+              try {
+                const proposal = planStemBeatsPair(item.track.id, successor.track.id);
+                if (proposal.outcome === 'ready') logEvent('stemBeats.pairPlanned', {
+                  outgoingId: item.track.id, incomingId: successor.track.id, mode: proposal.tempo.mode,
+                  clipSeconds: proposal.timing.clipFrames / proposal.timing.sampleRate,
+                });
+              } catch (err) {
+                this.log('warn', `Stem Beats pair planning failed: ${(err as Error).message}`);
+              }
+            }
             // Stem-blend seam (feature: stem-blend transitions): with the
             // pair known, try to upgrade this seam to a pre-rendered blend.
-            // Cache-hit-only + deadline-raced inside; null → the plain
+            // Preparation is bounded by the drain clock; null → the plain
             // pair-aware crossfade just stamped above.
             try {
               // The render's window is the ahead-extended clock (time until
@@ -2713,15 +2786,41 @@ class Queue {
               // from the hold decision above: the TTS await between them can
               // run tens of seconds on a slow engine, and a stale window
               // would let the render overrun the drain's hard fallback.
-              // Both trim edges are blend vetoes, for the same reason
-              // outCapped is: the clip is mixed FROM the outgoing tail and the
-              // incoming head, so a cut that lands inside either region makes
-              // the rendered seam describe audio that no longer airs. The
-              // incoming side is the sharper one — a successor's leading blank
-              // is baked into the clip, so the blend would air the very silence
-              // the trim exists to remove.
+              // The incoming trim is a veto because the clip starts from the
+              // successor's untrimmed head. A tail trim is checked against the
+              // actual outgoing splice before extracting windows.
               const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
-              const blend = await this._renderBlend(
+              const remainingSec = this.remainingUntilItemAirs(item);
+              const canRenderStemBeats = !cappedExit && boundaryCueSec == null && inTrim.cueInSec == null;
+              if (stemBeatsEnabled() && !canRenderStemBeats) {
+                const reason = cappedExit || boundaryCueSec != null
+                  ? 'the outgoing track is capped or cut at a show boundary'
+                  : 'the incoming head has a silence trim';
+                this.log('mix', `Stem Beats fallback: ${reason}`);
+              }
+              const pairStillAdjacent = () => {
+                const index = this.upcoming.indexOf(item);
+                return index >= 0 && this.upcoming[index + 1] === successor;
+              };
+              // This is the ahead-of-air pair drain. Bound evidence prep
+              // separately so the render keeps its own runway.
+              const prepBudgetMs = Math.min(20_000, Math.floor(((remainingSec ?? 0) - HARD_DEADLINE_SEC - 35) * 1000));
+              if (canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
+                await prepareStemPairEvidence([item.track, successor.track], Date.now() + prepBudgetMs,
+                  pairStillAdjacent, (kind, message) => this.log(kind, message));
+              }
+              const beats = canRenderStemBeats && pairStillAdjacent()
+                ? await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
+                  (kind, message) => this.log(kind, message), {
+                    occurrence: JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt]),
+                    pairStillAdjacent,
+                    outTrimEndSec: trim.cueOutSec,
+                    outCueInSec: Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, trim.cueInSec ?? 0),
+                  })
+                : null;
+              // Stem Beats is the first New Style attempt; Regular Stem Blend
+              // keeps its own eligibility and runs independently on a miss.
+              const blend = beats ?? (pairStillAdjacent() ? await this._renderBlend(
                 item.track, successor.track, this.remainingUntilItemAirs(item), {
                   // A boundary cut is a capped exit as far as the blend is
                   // concerned — same veto, same reason: the clip describes a
@@ -2729,9 +2828,12 @@ class Queue {
                   outCapped: cappedExit || boundaryCueSec != null,
                   outTrimEndSec: trim.cueOutSec,
                   inHeadTrimmed: inTrim.cueInSec != null,
+                  pairStillAdjacent,
+                  log: message => this.log('mix', message),
                 },
-              );
-              if (blend && this.upcoming.includes(item) && this.upcoming.includes(successor) && !this.drainIneligible(successor)) {
+              ) : null);
+              if (blend && item.track.id && successor.track.id
+                && pairStillAdjacent() && !this.drainIneligible(successor)) {
                 const previousBlend = item.stemBlend;
                 // A recovered proposal already stripped this track's exit.
                 // Keep the FIRST snapshot across re-renders; legacy proposals
@@ -2751,19 +2853,22 @@ class Queue {
                 delete item.track.loop;
                 delete item.track.loopBar;
                 item.track.crossSec = stemBlend.CLIP_SEAM_CROSS_SEC;
-                item.stemBlend = { ...blend, originalExit: originalExit ? Object.fromEntries(
+                item.stemBlend = { ...blend, kind: beats ? 'stem-beats' : 'stem-blend',
+                  mode: regularStemWorkingMode() ? 'new-style' : 'legacy',
+                  incomingTrackId: successor.track.id, originalExit: originalExit ? Object.fromEntries(
                   STEM_BLEND_EXIT_KEYS.filter(key => key in originalExit)
                     .map(key => [key, originalExit[key]]),
                 ) : undefined };
                 item.cueOutSec = blend.outCueSec;
                 successor.stemSeam = true;
                 successor.stemCueInSec = blend.inCueSec;
-                this.log('mix', `stem blend armed: ${item.track.title} ✕ ${successor.track.title} (cut ${blend.outCueSec}s, cue-in ${blend.inCueSec}s, clip ${blend.clipSec}s)`);
+                const label = beats ? 'Stem Beats' : 'Stem Blend';
+                this.log('mix', `${label} armed: ${item.track.title} ✕ ${successor.track.title} (cut ${blend.outCueSec}s, cue-in ${blend.inCueSec}s, clip ${blend.clipSec}s)`);
                 if (previousBlend && previousBlend.clipPath !== blend.clipPath) {
-                  await unlink(previousBlend.clipPath).catch(() => {});
+                  await this.removeStemRenderFiles(previousBlend);
                 }
               } else if (blend) {
-                await unlink(blend.clipPath).catch(() => {});
+                await this.removeStemRenderFiles(blend);
               }
             } catch (err) {
               this.log('error', `Stem blend failed (falling back to plain crossfade): ${(err as Error).message}`);
@@ -2930,14 +3035,27 @@ class Queue {
         // Queue-file writes wait longer than the default 1.5s: with a clip
         // following, two back-to-back writes are the norm and one missed
         // 1.0s poll must not overwrite an unconsumed handoff.
+        const split = item.stemBlend;
+        const splitPublishedWithTrack = !!(split?.leadPath && split.entryPath && successor);
+        const handoffUri = () => {
+          const trackUri = uri();
+          if (!split?.leadPath || !split.entryPath || !successor) return trackUri;
+          const cross = stemBlend.CLIP_SEAM_CROSS_SEC;
+          return JSON.stringify([trackUri, subsonic.getClipUri(item.track, split.leadPath, cross, successor.track.id ?? undefined),
+            subsonic.getClipUri(successor.track, split.entryPath, cross)]);
+        };
         let written: boolean;
         try {
-          written = await writeHandoff(config.liquidsoap.queueFile, uri, {
+          if (splitPublishedWithTrack && split) {
+            split.splitPublicationPending = true;
+            await this.persistNow();
+          }
+          written = await writeHandoff(config.liquidsoap.queueFile, handoffUri, {
             maxWaitMs: 5000,
             beforeWrite: () => this.upcoming.includes(item)
               && !this.drainIneligible(item)
               && JSON.stringify(lengthLimits) === JSON.stringify(settings.effectiveTrackLengthLimits())
-              && !(item.stemBlend && successor && (!this.upcoming.includes(successor) || this.drainIneligible(successor))),
+              && !(item.stemBlend && successor && (this.upcoming[this.upcoming.indexOf(item) + 1] !== successor || this.drainIneligible(successor))),
             onWritten: () => {
               // Publication is the ownership boundary, before another await
               // can change settings or an operator can cancel the seam.
@@ -2950,29 +3068,21 @@ class Queue {
           await this.discardUnpublishedBlend(item);
           throw err;
         }
+        if (splitPublishedWithTrack && split) {
+          delete split.splitPublicationPending;
+          if (written) await this.persistNow();
+        }
         if (!written) {
           await this.discardUnpublishedBlend(item);
           if (successor) await this.dropAboveCeiling(successor);
           await this.dropAboveCeiling(item);
           continue;
         }
-        if (item.stemBlend) {
-          // The clip rides right behind its outgoing track, annotated as the
-          // INCOMING track so now-playing flips when the blend begins. Reuse
-          // the successor the blend was rendered FOR — NOT a fresh index
-          // lookup: the writeHandoff above can wait seconds, and an operator
-          // cancel in that window would land the clip's annotation on
-          // whatever item slid into the slot (the clip would air carrying an
-          // unrelated track's identity).
+        if (item.stemBlend && !splitPublishedWithTrack) {
           if (successor && this.upcoming.includes(successor)) {
             const clipUri = subsonic.getClipUri(successor.track, item.stemBlend.clipPath, stemBlend.CLIP_SEAM_CROSS_SEC);
             await writeHandoff(config.liquidsoap.queueFile, clipUri, { maxWaitMs: 5000 });
           } else {
-            // Successor cancelled between the render and the clip write: skip
-            // the clip. The early cue_out already annotated on the outgoing
-            // track airs as the accepted abrupt-but-crossfaded exit; dropping
-            // the flag keeps the sweep's keep-set and the cancel cascade
-            // honest about "no clip queued".
             delete item.stemBlend;
             this.log('mix', `stem-blend successor cancelled mid-handoff — clip skipped; "${item.track.title}" exits early into a plain crossfade`);
           }
@@ -3401,6 +3511,12 @@ class Queue {
     if (this._overlayBoundary) this._overlayBoundary.speech = true;
     try {
       const safeText = normalizeForDisplay(text);
+      this._speechForecasts.set(q.voiceId, {
+        voiceId: q.voiceId,
+        expectedAt: new Date(Date.now() + q.estimatedAirInMs).toISOString(),
+        durationMs: q.clipMs,
+        text: safeText,
+      });
       notifyQueued({
         voiceId: q.voiceId,
         kind,
@@ -3416,11 +3532,26 @@ class Queue {
     }
   }
 
+  deskSpeechStatus() {
+    const now = Date.now();
+    for (const [voiceId, forecast] of this._speechForecasts) {
+      if (Date.parse(forecast.expectedAt) + forecast.durationMs + 90_000 < now) this._speechForecasts.delete(voiceId);
+    }
+    return {
+      speechForecasts: [...this._speechForecasts.values()],
+      speechPreparing: this._talkInFlight > 0,
+      preparedSpeech: this._speechForecasts.size > 0
+        || this._pendingVoice?.clips.some(clip => existsSync(clip.wavPath)) === true
+        || [this.current, ...this.upcoming].some(item => !!item && !item.introAired && !!item.introWav && existsSync(item.introWav)),
+    };
+  }
+
   async onSpoken(handoff: VoiceHandoff, {
     kind, channel, text, meta = {}, persona = null, logText = null, legacy = true,
     settlesHandoff = true,
   }: SegmentDesc): Promise<boolean> {
     const airedAt = await handoff.aired;
+    this._speechForecasts.delete(handoff.voiceId);
     try {
       const safeText = normalizeForDisplay(text);
       const safeLogText = logText == null ? safeText : normalizeForDisplay(logText);
@@ -5199,7 +5330,12 @@ class Queue {
       }
       const item = consumed[consumed.length - 1];
       const source = playSource(item);
-      this.current = { ...item, startedAt: new Date().toISOString(), source };
+      const inbound = this.history[0]?.stemBlend;
+      const observedEntry = inbound?.entryPath && item.stemSeam && inbound.incomingTrackId === item.track.id
+        ? inbound.entryOutputAt ?? (inbound.entryPath === np.filename && typeof np.outputStartedAt === 'number'
+          ? np.outputStartedAt : Date.now())
+        : Date.now();
+      this.current = { ...item, startedAt: new Date(observedEntry).toISOString(), source };
       if (item.gridExitBaselineSec != null && typeof np.cueOutSec === 'number'
         && (np.cueOutSec === item.cueOutSec || np.cueOutSec === item.gridExitBaselineSec)) {
         this.current.cueOutSec = np.cueOutSec;
@@ -5770,7 +5906,11 @@ class Queue {
     if (this.pickerBusy || this.pickGateClosed()) return;
     if (!this.pairDrainActive()) return;
     const rem = this.remainingSecOnAir();
-    if (!shouldDeadlinePick(rem)) return;
+    const leadSec = this.upcoming.length > 0
+      && (stemBeatsEnabled() || regularStemBlendsEnabled())
+      ? STEM_BEATS_PICK_LEAD_SEC
+      : undefined;
+    if (!shouldDeadlinePick(rem, leadSec)) return;
     // Attempt cooldown: the watcher tick re-enters every 1.5s for the whole
     // window, so a FAST-failing pick (LLM host down) would otherwise re-fire
     // dozens of times per window. A success stops matching the conditions
@@ -6109,8 +6249,7 @@ class Queue {
     // cue_out then airs as an abrupt-but-crossfaded exit (accepted, logged).
     if (item.stemSeam && item.track?.id) {
       try {
-        const clipRid = await liquidsoapControl.resolveClipRid(item.track.id);
-        if (clipRid && await liquidsoapControl.removeFromDjQueue(clipRid)) {
+        if (await liquidsoapControl.removePendingStemClip(item.track.id)) {
           this.log('scheduler', `removed the rendered transition clip for ${item.track.title} along with it`);
         } else {
           this.log('scheduler', `transition clip for ${item.track.title} could not be removed — its predecessor will exit early into the clip`);
@@ -6136,8 +6275,7 @@ class Queue {
         if (!next.sent) {
           let clipRemoved = false;
           try {
-            const clipRid = await liquidsoapControl.resolveClipRid(next.track.id);
-            clipRemoved = !!clipRid && await liquidsoapControl.removeFromDjQueue(clipRid);
+            clipRemoved = await liquidsoapControl.removePendingStemClip(next.track.id);
           } catch { /* best-effort */ }
           if (clipRemoved) {
             delete next.stemSeam;
@@ -6405,17 +6543,15 @@ class Queue {
       }
     }
     if (item.stemSeam && id) {
-      const clipRid = await liquidsoapControl.resolveClipRid(id).catch(() => null);
-      if (clipRid) await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+      await liquidsoapControl.removePendingStemClip(id).catch(() => false);
     }
     if (item.stemBlend) {
       const successor = this.upcoming[this.upcoming.indexOf(item) + 1];
       if (successor?.track?.id) {
-        const clipRid = await liquidsoapControl.resolveClipRid(successor.track.id).catch(() => null);
-        const pulled = !!clipRid && await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+        const pulled = await liquidsoapControl.removePendingStemClip(successor.track.id).catch(() => false);
         // The clip is this row's own render; once the mixer no longer holds it,
         // nothing will. A clip still queued is left on disk for it to play.
-        if (pulled) await unlink(item.stemBlend.clipPath).catch(() => {});
+        if (pulled) await this.removeStemRenderFiles(item.stemBlend);
       }
       const originalExit = item.stemBlend.originalExit;
       for (const key of STEM_BLEND_EXIT_KEYS) {
@@ -6685,7 +6821,7 @@ class Queue {
           ? null
           : startBehind
             + Math.max(0, durationSec - pendingStemCueInSec(item))
-            + stemClipExtraSec(prev, item, stationCrossSec);
+            + stemClipExtraSec(prev, item, stationCrossSec) + stemOutgoingLeadSec(item);
       }
       prev = item;
       idle = false;
@@ -7222,11 +7358,13 @@ class Queue {
       queued: !!(this.upcoming[0] || this.current),
       quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),
       pickTimeStems: pickStems.mayClaimAnalyzer(),
-    })) return;
+    })) return cancelAnalyzerJobWait('pick-time-grid');
+    const tracks = [this.upcoming[0]?.track, this.current?.track];
+    prioritizeQueuedWholeBeatGrid(tracks);
     const { tagger } = await import('./tagger.js');
-    if (beatGridBackground.busyVeto({ taggerRunning: tagger.running, bulkPassRunning: bulkPassRunning() })) return;
-    if (settings.get().audio.beatGridBackgroundPaused) return;
-    await prepareQueuedWholeBeatGrid([this.upcoming[0]?.track, this.current?.track]);
+    if (beatGridBackground.busyVeto({ taggerRunning: tagger.running, bulkPassRunning: bulkPassRunning() })) return cancelAnalyzerJobWait('pick-time-grid');
+    if (settings.get().audio.beatGridBackgroundPaused) return cancelAnalyzerJobWait('pick-time-grid');
+    await prepareQueuedWholeBeatGrid(tracks, (kind, message) => this.log(kind, message));
   }
 
   // An exchange's break (#2435): onPauseTalkStarted's single-voice release,
@@ -7365,10 +7503,28 @@ class Queue {
   // Poll now-playing.json every 1.5s and dispatch track changes. Each tick also
   // refreshes the in-memory copy getNowPlaying() serves, so the per-listener
   // /now-playing poll never has to touch the disk.
+  private readonly stemOutputStarts = new Map<string, number>();
+
+  stemOutputStartedAt(clipPath: string): number | undefined {
+    return this.stemOutputStarts.get(clipPath);
+  }
+
   startWatcher() {
     const tick = async () => {
       this._nowPlaying = await this.readNowPlayingFromDisk();
       this._nowPlayingFresh = true;
+      const marker = this._nowPlaying;
+      if (typeof marker?.filename === 'string' && typeof marker.outputStartedAt === 'number') {
+        const blend = [this.current?.stemBlend, this.history[0]?.stemBlend].find(candidate =>
+          candidate && [candidate.clipPath, candidate.leadPath, candidate.entryPath].some(file => file === marker.filename));
+        if (blend && !this.stemOutputStarts.has(marker.filename)) {
+          this.stemOutputStarts.set(marker.filename, marker.outputStartedAt);
+          if (marker.filename === blend.leadPath) blend.leadOutputAt = marker.outputStartedAt;
+          if (marker.filename === blend.entryPath) blend.entryOutputAt = marker.outputStartedAt;
+          if (this.stemOutputStarts.size > 12) this.stemOutputStarts.delete(this.stemOutputStarts.keys().next().value!);
+          this.persist();
+        }
+      }
       this.onTrackStarted(this._nowPlaying);
       this.recheckJingleSeam();
       // Beds ride the same tick rather than a poller of their own — a bed's
@@ -7381,9 +7537,9 @@ class Queue {
       // tick. Drain holds are time-gated, and push() only fires the drain on
       // mutation — the clock advancing past a deadline has to re-trigger it
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
+      void this.maybePrepareQueuedBeatGrid().catch(() => {}); // Optional work stays off the handoff path.
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
-      void this.maybePrepareQueuedBeatGrid().catch(() => {}); // Optional work stays off the handoff path.
       // Auto-return (S19) rides this tick rather than a timer of its own: the
       // deadline moves with every press and every queue change, and 1.5s is
       // well inside a clock counted in minutes.
@@ -7405,7 +7561,7 @@ class Queue {
   }
 
   snapshot() {
-    const mapItem = (i: QueueItem) => ({
+    const mapItem = (i: QueueItem, previous?: QueueItem | null) => ({
       // The row's own id, which a queue edit addresses (S2). Opaque and per
       // row: a track id is not unique in the queue.
       qid: this.qidOf(i),
@@ -7431,6 +7587,9 @@ class Queue {
       // pair drain, cleared if the clip is pulled with a cancel, so it's
       // definitive, not a prediction; absent = plain crossfade.
       stemSeam: i.stemSeam || undefined,
+      stemBeats: i.stemBlend?.kind === 'stem-beats' || undefined,
+      stemBeatsIn: (i.stemSeam && previous?.stemBlend?.kind === 'stem-beats'
+        && previous.stemBlend.incomingTrackId === i.track.id) || undefined,
     });
     // Running-order timing. `duration` is the playable span in seconds,
     // the same measure as /now-playing's; `airsAt` is the upcoming item's
@@ -7443,7 +7602,7 @@ class Queue {
     return {
       current: this.current
         ? {
-            ...mapItem(this.current),
+            ...mapItem(this.current, this.history[0]),
             // Shift the published on-air start by accumulated/active idle-pause
             // time (#2403) so listener clocks and progress bars count audible
             // playback only, while history retains the original air timestamp.
@@ -7460,7 +7619,7 @@ class Queue {
           }
         : null,
       upcoming: this.upcoming.map((item, n) => ({
-        ...mapItem(item),
+        ...mapItem(item, n === 0 ? this.current : this.upcoming[n - 1]),
         // No edit can move or remove this row (S2): a pause-and-talk break is
         // in the mixer ahead of it (queue-edit-policy.ts breakArmedAhead), so
         // a console disables its controls. Absent otherwise. The row the mixer
@@ -7491,7 +7650,7 @@ class Queue {
       // The revision of the upcoming order (S2, queue-edit-policy.ts): an edit
       // sends the one it read, and a stale one is refused with this order.
       queueRev: this.queueRevision(),
-      history: this.history.map(mapItem),
+      history: this.history.map((item, n) => mapItem(item, this.history[n + 1])),
       // One operator-facing answer for the imminent FINALISED seam. Effect
       // flags live on opposite sides of the pair and remain proposals until
       // the incoming item drains, so derive + gate this here rather than
@@ -7669,14 +7828,36 @@ class Queue {
     const np = this._nowPlayingFresh
       ? this._nowPlaying
       : await this.readNowPlayingFromDisk();
-    return np ? { ...np } : null;
+    if (!np) return null;
+    const copy = { ...np };
+    const current = this.current;
+    if (current && current.track.id === copy.subsonic_id && current.startedAt) {
+      const inbound = this.history[0]?.stemBlend;
+      const onLead = current.stemBlend?.leadPath && current.stemBlend.leadPath === copy.filename;
+      const afterEntry = inbound?.entryPath && copy.filename !== inbound.entryPath && current.stemSeam;
+      if (onLead || afterEntry) {
+        const anchor = Date.parse(current.startedAt);
+        if (Number.isFinite(anchor)) copy.outputStartedAt = copy.outputTrackStartedAt ?? ((inbound?.entryPath && this.stemOutputStartedAt(inbound.entryPath)) || anchor);
+      }
+    }
+    return copy;
   }
 
   // Read the now-playing JSON Liquidsoap writes
   async readNowPlayingFromDisk() {
     try {
       const raw = await readFile(config.liquidsoap.nowPlayingFile, 'utf8');
-      return JSON.parse(raw);
+      const nowPlaying = JSON.parse(raw);
+      if (typeof nowPlaying?.subsonic_id !== 'string') return nowPlaying;
+      try {
+        const output = JSON.parse(await readFile(config.liquidsoap.streamClockFile, 'utf8'));
+        const startedAt = outputStartedAt(nowPlaying, output);
+        if (startedAt != null) {
+          nowPlaying.outputStartedAt = startedAt;
+          nowPlaying.outputTrackStartedAt = outputTrackStartedAt(output, startedAt);
+        }
+      } catch { /* The output marker may not have arrived yet. */ }
+      return nowPlaying;
     } catch {
       return null;
     }

@@ -3,6 +3,10 @@
 // scripts/drain-policy.test.ts..
 export const DRAIN_DEADLINE_SEC = 120;
 
+// A Stem Beats successor needs time for missing evidence, extraction and
+// tempo-stretch rendering before the same mixer commitment cutoff.
+export const STEM_BEATS_PICK_LEAD_SEC = 240;
+
 // Past this the held item is sent with track-intrinsic stamps only: Liquidsoap
 // needs the next track resolved well before the crossfade. Never risk dead air
 // for a prettier seam.
@@ -112,6 +116,6 @@ export function drainAction(opts: {
 
 // Whether the deadline routine fires the successor pick this tick: inside the
 // deadline window and not past the hard deadline, which owns the endgame.
-export function shouldDeadlinePick(remaining: number | null): boolean {
-  return remaining != null && remaining < DRAIN_DEADLINE_SEC && remaining >= HARD_DEADLINE_SEC;
+export function shouldDeadlinePick(remaining: number | null, leadSec = DRAIN_DEADLINE_SEC): boolean {
+  return remaining != null && remaining < leadSec && remaining >= HARD_DEADLINE_SEC;
 }

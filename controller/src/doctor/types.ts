@@ -91,7 +91,7 @@ export interface StationSettings {
   shows?: Array<{ name?: string; personaId?: string; guestPersonaIds?: string[] }>;
   search?: { provider?: string };
   audio?: { embeddings?: boolean; vocalActivity?: boolean; stemCache?: boolean; stemCacheGb?: number };
-  transitions?: { pairDrain?: boolean; stemBlends?: boolean };
+  transitions?: { stemBlends?: boolean };
   stream?: { opusEnabled?: boolean; flacEnabled?: boolean; aacEnabled?: boolean };
   archive?: { enabled?: boolean };
   crossfadeDuration?: number;

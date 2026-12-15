@@ -1353,13 +1353,14 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
 // and the controller's lastSeenKey dedup swallows the identical second fire at
 // cue-in. `subwave_clip="1"` stops the telnet rid helpers
 // (liquidsoap-control.ts) mistaking the clip for the track itself.
-export function getClipUri(song, clipPath: string, crossSec: number) {
+export function getClipUri(song, clipPath: string, crossSec: number, leadIntoId?: string) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
     `album="${escAnnotate(song.album)}"`,
     `subsonic_id="${escAnnotate(song.id)}"`,
     'subwave_clip="1"',
+    ...(leadIntoId ? [`subwave_stem_lead_into="${escAnnotate(leadIntoId)}"`] : []),
     `liq_cross_duration="${escAnnotate(crossSec)}"`,
     // The cue lead both clip seams were cut with (broadcast/stem-seam.ts):
     // radio.liq aligns the clip on it rather than on what `cross` buffered.

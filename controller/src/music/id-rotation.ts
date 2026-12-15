@@ -3,6 +3,7 @@
 // acknowledging it only after every write succeeds. Older JSON handoffs remain
 // readable so an interrupted run from the first implementation can recover.
 
+import { claimStemCacheGate } from './stem-cache-gate.js';
 import { existsSync } from 'node:fs';
 import { readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -51,6 +52,16 @@ async function readManifest(): Promise<RotationManifest | null> {
 // the stored cache size follows the move and a walk running meanwhile knows
 // to measure both dirs again (#2317).
 async function moveStemDirs(map: ReadonlyMap<string, string>): Promise<void> {
+  const release = claimStemCacheGate();
+  if (!release) throw new Error('Stem cache cleanup is running. Retry the library operation after it finishes.');
+  try {
+    await moveStemDirsWithGate(map);
+  } finally {
+    release();
+  }
+}
+
+async function moveStemDirsWithGate(map: ReadonlyMap<string, string>): Promise<void> {
   const writes = new stemCache.StemDirWrites();
   for (const [old, neu] of map) {
     try {

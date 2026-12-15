@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +36,8 @@ let malformed = false;
 let sparse = false;
 let missingModel = false;
 let workerFailed = false;
+let cueRequests = 0;
+let replaceWhileFittingCues = false;
 let measured = 0;
 let facetRequests = 0;
 let lastGridDevice: string | undefined;
@@ -59,6 +61,23 @@ const sidecar = createServer(async (req, res) => {
   }
   if (facet === 'beat_grid') lastGridOptIn = payload.whole_beat_grid_opt_in;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
+  if (facet === 'stem_beats_window') {
+    const { destination, ...window } = payload.stem_beats_window;
+    for (const name of ['drums', 'bass', 'other', 'vocals']) {
+      await writeFile(join(destination, `${window.side}-${name}.flac`), 'fixture');
+    }
+    if (window.originalEdgeSamples) await writeFile(join(destination, 'original-edge.flac'), 'fixture');
+    return answer({ stem_beats_window: { ...window, sampleRate: 44100, model: 'htdemucs' } });
+  }
+  if (facet === 'stem_beats_cues') {
+    cueRequests++;
+    assert.equal(payload.stem_beats_grid.source.sha256, current.sha256);
+    if (replaceWhileFittingCues) current = fingerprint('f');
+    return answer({ stem_beats_cues: {
+      incoming: [{ sourceSeconds: 0.5, bpm: 120, strength: 1, reason: 'opening', timingSource: 'fitted-grid' }],
+      outgoing: [],
+    } });
+  }
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
     return answer({ beat_grid_source: current });
   }
@@ -80,7 +99,7 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 
 const db = await import('../src/music/library-db.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
-const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, prepareStemBeatsCues, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
 const { compactLegacyWholeBeatGridRows, refreshBeatGridCoverage } = await import('../src/music/beat-grid-coverage.js');
 await db.open({ embeddingDim: 8 });
 const file = { title: 'Fixture', artist: 'Fixture', fileSize: 123 };
@@ -138,8 +157,7 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(lastGridComplete, true);
   assert.equal(facetRequests, beforeMeasurement + 1);
   delete process.env.MUSIC_LIBRARY_PATH;
-  await wholeTrack(false);
-  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
+  await assert.rejects(wholeTrack(false), /one-way opt-in/);
   db.close();
   await db.open({ embeddingDim: 8 });
   await wholeTrack(true);
@@ -416,10 +434,22 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     }
     // Off, a saved grid is kept and nothing airs on it, whatever the
     // analyzer's own window-grid switch says.
-    await wholeTrack(false);
-    assert.equal(cachedWholeBeatGrid(id), null);
-    assert.doesNotMatch(await handoff(), /subwave_grid/);
-    await wholeTrack(true);
+    const { setCache } = await import('../src/settings/store.js');
+    const settingsFile = join(state, 'settings.json');
+    const savedSettings = await readFile(settingsFile, 'utf8');
+    const unopted = JSON.parse(savedSettings);
+    delete unopted.audio.wholeTrackBeatGrids;
+    try {
+      await writeFile(settingsFile, JSON.stringify(unopted));
+      setCache(null);
+      await settings.load();
+      assert.equal(cachedWholeBeatGrid(id), null);
+      assert.doesNotMatch(await handoff(), /subwave_grid/);
+    } finally {
+      await writeFile(settingsFile, savedSettings);
+      setCache(null);
+      await settings.load();
+    }
     db.clearTrackAudio(id);
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
@@ -464,7 +494,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   await refreshBeatGridCoverage();
   sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[250]', 'backfill-second');
   for (let i = 0; i < 5; i++) {
-    assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1 });
+    assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1, blendOutgoing: 0 });
     await delay(20);
   }
   sql.prepare('UPDATE tracks SET bars_json = NULL WHERE id = ?').run('backfill-second');
@@ -498,7 +528,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   assert.equal(beatGridStatus().job?.ready, 1);
   // The backfill's end asks for a count at once.
   for (let i = 0; i < 50 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
-  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1 });
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1, blendOutgoing: 0 });
   assert.equal(startBeatGridBackfill(0, false, () => false), true);
   assert.equal(pauseBeatGridBackfill(true), true);
   for (let i = 0; i < 25 && !beatGridStatus().job?.waiting; i++) await delay(20);
@@ -516,16 +546,238 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   assert.equal(measured, before + 1);
 });
 
+test('retagged transition refresh re-measures the grid and clears its due marker', async (t) => {
+  const id = 'retagged-refresh-target';
+  const settings = await import('../src/settings.js');
+  const beforeSettings = settings.get();
+  const previousSource = current;
+  const previousMount = process.env.MUSIC_LIBRARY_PATH;
+  const mount = join(state, 'retagged-refresh-mount');
+  await mkdir(mount, { recursive: true });
+  await writeFile(join(mount, 'Fixture.flac'), Buffer.alloc(123));
+  process.env.MUSIC_LIBRARY_PATH = mount;
+  current = fingerprint('f');
+  measureFixture = async () => ({ ...playbackGrid, source: current });
+  db.upsertTrackMeta(id, { ...file, filePath: 'Fixture.flac' });
+  await settings.update({
+    audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false },
+    transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: false, newStyleStemBlends: true },
+  });
+  const { beatGridStatus, startBeatGridBackfill, _setBackfillPacingForTests } = await import('../src/music/beat-grid-backfill.js');
+  _setBackfillPacingForTests({ waitMs: 10, yieldMs: 10 });
+  t.after(() => _setBackfillPacingForTests(null));
+  try {
+    assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    db.requireDb().prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(id);
+    assert.equal(beatGridStatus().retaggedCount, 1);
+    const before = measured;
+    assert.equal(startBeatGridBackfill(0, true, () => false, [id], true, undefined, false, true), true);
+    for (let i = 0; i < 150 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+    assert.equal(beatGridStatus().job?.status, 'complete');
+    assert.equal(beatGridStatus().job?.kind, 'retagged-refresh');
+    assert.equal(measured, before + 1);
+    assert.equal(beatGridStatus().retaggedCount, 0);
+  } finally {
+    measureFixture = undefined;
+    current = previousSource;
+    if (previousMount === undefined) delete process.env.MUSIC_LIBRARY_PATH;
+    else process.env.MUSIC_LIBRARY_PATH = previousMount;
+    await settings.update({
+      audio: { beatGridBackgroundPaused: beforeSettings.audio.beatGridBackgroundPaused },
+      transitions: {
+        stemsEnabled: beforeSettings.transitions.stemsEnabled,
+        stemsStyle: beforeSettings.transitions.stemsStyle,
+        newStyleStemBeats: beforeSettings.transitions.newStyleStemBeats,
+        newStyleStemBlends: beforeSettings.transitions.newStyleStemBlends,
+      },
+    });
+  }
+});
+
+test('Stem Beats reuses verified cues and rejects results from a replaced recording', async () => {
+  const id = 'stem-beats-cue-test';
+  const previousSource = current;
+  const settings = await import('../src/settings.js');
+  const old = settings.get().transitions;
+  await settings.update({ transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true } });
+  current = fingerprint('d');
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  db.upsertTrackMeta(id, file);
+  try {
+    assert.equal((await prepareStemBeatsCues(id)).outcome, 'conflict');
+    assert.equal((await prepareWholeBeatGrid(id)).outcome, 'measured');
+    const short = await prepareStemBeatsCues(id);
+    assert.equal(short.outcome, 'conflict');
+    assert.equal(short.code, 'coverage');
+    assert.equal(cueRequests, 0);
+    measureFixture = async () => ({ ...playbackGrid, source: current });
+    assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    const first = await prepareStemBeatsCues(id);
+    assert.ok(first.outcome === 'measured');
+    const reused = await prepareStemBeatsCues(id);
+    assert.ok(reused.outcome === 'reused');
+    assert.deepEqual(reused.cues.incoming, first.cues.incoming);
+    assert.deepEqual(reused.cues.outgoing, first.cues.outgoing);
+    assert.equal(cueRequests, 1);
+
+    assert.equal((await prepareWholeBeatGrid(id, 'cpu', true)).outcome, 'measured');
+    replaceWhileFittingCues = true;
+    assert.equal((await prepareStemBeatsCues(id)).outcome, 'conflict');
+    assert.equal(cueRequests, 2);
+    assert.equal(db.requireDb().prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id = ?').pluck().get(id), undefined);
+  } finally {
+    measureFixture = undefined;
+    replaceWhileFittingCues = false;
+    current = previousSource;
+    await settings.update({ transitions: { stemsEnabled: old.stemsEnabled, stemsStyle: old.stemsStyle, newStyleStemBeats: old.newStyleStemBeats } });
+  }
+});
+
+test('the selected pair fills missing grids and cues in one encounter and reuses them on retry', async (t) => {
+  const tracks = ['stem-beats-cold-out', 'stem-beats-cold-in'].map(id => ({ id, duration: 120 }));
+  const previousSource = current;
+  const settings = await import('../src/settings.js');
+  const { prepareStemPairEvidence } = await import('../src/music/whole-beat-grid.js');
+  const originalTransitions = settings.get().transitions;
+  const paused = settings.get().audio.beatGridBackgroundPaused;
+  const downbeats = process.env.ANALYZE_DOWNBEATS;
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  current = fingerprint('e');
+  for (const { id } of tracks) {
+    db.upsertTrackMeta(id, { ...file, genres: ['House'] });
+    db.requireDb().prepare('UPDATE tracks SET bpm = 120 WHERE id = ?').run(id);
+  }
+  measureFixture = async () => ({ ...playbackGrid, source: current });
+  try {
+    await settings.update({
+      audio: { beatGridBackgroundPaused: false },
+      transitions: { stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true },
+    });
+    const beforeCues = cueRequests;
+    const beforeGrids = measured;
+    await prepareStemPairEvidence(tracks, Date.now() - 1, () => true);
+    await prepareStemPairEvidence(tracks, Date.now() + 5000, () => false);
+    assert.equal(measured, beforeGrids);
+    await settings.update({ audio: { analyzeQuietOnly: true, beatGridPickTimeDevice: 'gpu' } });
+    try {
+      await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
+      assert.equal(cueRequests, beforeCues);
+      assert.equal(measured, beforeGrids);
+    } finally {
+      await settings.update({ audio: { analyzeQuietOnly: false } });
+    }
+    await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
+    assert.equal(measured, beforeGrids + 2);
+    assert.equal(cueRequests, beforeCues + 2);
+    for (const { id } of tracks) assert.ok(cachedWholeBeatGrid(id));
+    const beforeRetry = facetRequests;
+    await prepareStemPairEvidence(tracks, Date.now() + 5000, () => true);
+    assert.equal(facetRequests, beforeRetry);
+
+    const { cachedStemBeatsCues, listStemBeatsCandidates } = await import('../src/music/whole-beat-grid.js');
+    const { id } = tracks[0];
+    const candidate = () => listStemBeatsCandidates().find(track => track.id === id);
+    const sql = db.requireDb();
+    const saved = sql.prepare('SELECT cues_json FROM stem_beats_cues WHERE track_id = ?').pluck().get(id) as string;
+    const replace = sql.prepare('UPDATE stem_beats_cues SET cues_json = ? WHERE track_id = ?');
+    assert.equal(candidate()?.incomingReady, true);
+    for (const stale of [JSON.stringify({ ...JSON.parse(saved), cuePolicy: 2 }), '{']) {
+      replace.run(stale, id);
+      assert.equal(candidate()?.scanned, false);
+      assert.equal(cachedStemBeatsCues(id), null);
+      await prepareQueuedWholeBeatGrid(tracks);
+      assert.equal(candidate()?.incomingReady, true);
+      assert.deepEqual(cachedStemBeatsCues(id)?.cues, JSON.parse(saved));
+    }
+    const { startBeatGridBackfill, beatGridStatus, _setBackfillPacingForTests } = await import('../src/music/beat-grid-backfill.js');
+    _setBackfillPacingForTests({ waitMs: 10, yieldMs: 10 });
+    t.after(() => _setBackfillPacingForTests(null));
+    for (const selected of [true, false]) {
+      replace.run(JSON.stringify({ ...JSON.parse(saved), cuePolicy: 2 }), id);
+      assert.equal(startBeatGridBackfill(1, false, () => false, selected ? [id, id] : undefined, false, undefined, !selected), true);
+      assert.equal(startBeatGridBackfill(1, false, () => false), false);
+      for (let i = 0; i < 150 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+      const job = beatGridStatus().job;
+      assert.equal(job?.status, 'complete');
+      assert.equal(job.total, 1);
+      assert.equal(job.cuesPrepared, 1);
+      assert.equal(job.cueFailed, 0);
+      assert.deepEqual(cachedStemBeatsCues(id)?.cues, JSON.parse(saved));
+      await delay(10);
+      assert.equal(beatGridStatus().job?.elapsedMs, job.elapsedMs);
+    }
+    assert.equal((await prepareStemBeatsCues(id, true)).outcome, 'measured');
+    assert.deepEqual(cachedStemBeatsCues(id)?.cues, JSON.parse(saved));
+    assert.equal(cueRequests, beforeCues + 7);
+    assert.equal(measured, beforeGrids + 2);
+  } finally {
+    measureFixture = undefined;
+    current = previousSource;
+    if (downbeats === undefined) delete process.env.ANALYZE_DOWNBEATS;
+    else process.env.ANALYZE_DOWNBEATS = downbeats;
+    await settings.update({ audio: { beatGridBackgroundPaused: paused }, transitions: { stemsEnabled: originalTransitions.stemsEnabled,
+      stemsStyle: originalTransitions.stemsStyle, newStyleStemBeats: originalTransitions.newStyleStemBeats } });
+  }
+});
+
+test('Stem Beats pair planning chooses source-matched cues and bounded split-tempo windows', async () => {
+  const { planStemBeatsPair } = await import('../src/music/stem-beats-pair.js');
+  const outId = 'plan-stem-out', inId = 'plan-stem-in';
+  const sql = db.requireDb();
+  const putGrid = sql.prepare('INSERT INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)');
+  const putCues = sql.prepare('INSERT OR REPLACE INTO stem_beats_cues (track_id, grid_revision, cues_json) VALUES (?, ?, ?)');
+  const cue = { strength: 1, timingSource: 'fitted-grid', timingValidated: true };
+  const downbeats = process.env.ANALYZE_DOWNBEATS;
+  process.env.ANALYZE_DOWNBEATS = 'beat-this';
+  try {
+    for (const id of [outId, inId]) {
+      db.upsertTrackMeta(id, file);
+      putGrid.run(id, 'current', JSON.stringify(playbackGrid));
+    }
+    putCues.run(outId, 'current', JSON.stringify({ cuePolicy: 3,
+      outgoing: [{ ...cue, sourceSeconds: 90, phraseEndSeconds: playbackGrid.durationMs / 1000, bpm: 120, reason: 'ending' }],
+      incoming: [],
+    }));
+    const incoming = (bpm: number, sourceSeconds: number) => JSON.stringify({ cuePolicy: 3,
+      incoming: [{ ...cue, sourceSeconds, bpm, reason: 'opening' }], outgoing: [],
+    });
+    putCues.run(inId, 'stale', incoming(128, 24));
+    assert.equal(planStemBeatsPair(outId, inId).outcome, 'missing-cues');
+    putCues.run(inId, 'current', incoming(150, 24));
+    assert.equal(planStemBeatsPair(outId, inId).outcome, 'tempo-rejected');
+    putCues.run(inId, 'current', incoming(128, 0.5));
+    assert.equal(planStemBeatsPair(outId, inId).outcome, 'window-unavailable');
+    putCues.run(inId, 'current', incoming(128, 24));
+    const proposal = planStemBeatsPair(outId, inId);
+    assert.equal(proposal.outcome, 'ready');
+    if (proposal.outcome !== 'ready') throw new Error('missing Stem Beats proposal');
+    assert.equal(proposal.tempo.mode, 'split');
+    assert.equal(proposal.incoming.revision, 'current');
+    assert.deepEqual(proposal.outgoing.source, playbackGrid.source);
+    assert.ok(proposal.timing.clipFrames <= 120 * 44100);
+    const { withStemBeatsWindows } = await import('../src/music/stem-beats-extraction.js');
+    const directory = await withStemBeatsWindows(proposal, Date.now() + 5000, async ({ outgoing, incoming }) => {
+      assert.equal(outgoing.startSample, proposal.timing.outgoingStartSample);
+      assert.ok(outgoing.endSample / 44.1 < playbackGrid.durationMs);
+      assert.equal(incoming.endSample, proposal.timing.incomingResumeSample);
+      await access(join(incoming.directory, 'head-vocals.flac'));
+      return incoming.directory;
+    });
+    await assert.rejects(access(directory), { code: 'ENOENT' });
+    sql.prepare("UPDATE whole_track_beat_grids SET revision = 'changed' WHERE track_id = ?").run(inId);
+    await assert.rejects(withStemBeatsWindows(proposal, Date.now() + 5000, async () => {}), /plan is stale/);
+
+  } finally {
+    if (downbeats === undefined) delete process.env.ANALYZE_DOWNBEATS;
+    else process.env.ANALYZE_DOWNBEATS = downbeats;
+  }
+});
+
 test('station defaults to Legacy and persists an explicit Whole-track choice', async () => {
   const settings = await import('../src/settings.js');
   const { wholeBeatGridEnabled } = await import('../src/music/whole-beat-grid.js');
   const { DEFAULTS } = await import('../src/settings/defaults.js');
   assert.equal(DEFAULTS.audio.wholeTrackBeatGrids, false);
-  await wholeTrack(false);
-  process.env.ANALYZE_DOWNBEATS = 'beat-this';
-  assert.equal(wholeBeatGridEnabled(), false, 'the window-grid switch never turns it on');
-  delete process.env.ANALYZE_DOWNBEATS;
-  assert.equal(wholeBeatGridEnabled(), false);
   await settings.update({ audio: { wholeTrackBeatGrids: true } });
   await settings.load();
   assert.equal(wholeBeatGridEnabled(), true);
@@ -538,9 +790,9 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   await prepareQueuedWholeBeatGrid([{ id: 'opt-in-pick', duration: 120 }]);
   assert.equal(lastGridDevice, 'gpu');
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
-  await settings.update({ audio: { wholeTrackBeatGrids: false } });
-  assert.equal(wholeBeatGridEnabled(), false);
-  assert.equal(cachedWholeBeatGrid('opt-in-test'), null);
+  await assert.rejects(settings.update({ audio: { wholeTrackBeatGrids: false } }), /one-way opt-in/);
+  assert.equal(wholeBeatGridEnabled(), true);
+  assert.ok(cachedWholeBeatGrid('opt-in-test'));
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
 });
 
