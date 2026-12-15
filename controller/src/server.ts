@@ -72,6 +72,7 @@ import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
 import { router as accessRoutes } from './routes/access.js';
 import { attachMicSocket, router as micRoutes } from './routes/mic.js';
+import { router as mixingDeskRoutes } from './routes/mixing-desk.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
@@ -173,6 +174,7 @@ app.use(doctorRoutes);
 app.use(connectRoutes);
 app.use(mcpRoutes);
 app.use(nowPlayingFileRoutes);
+app.use(mixingDeskRoutes);
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(httpErrorHandler);
 

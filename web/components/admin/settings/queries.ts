@@ -17,6 +17,8 @@ import { errorMessage } from '@/lib/notify';
 import { resetGeminiLibraryDefaults } from '../tts/geminiLibraryQueries';
 import { patchMovesStemUsage, type StemUsageResponse } from './stem-budget';
 
+export const beatGridsQueryKey = ['library', 'beat-grids'] as const;
+
 export const settingsKeys = {
   all: ['settings'] as const,
   detail: () => ['settings', 'detail'] as const,
@@ -171,6 +173,9 @@ export function useSettingsMutation<TSettings>({
       // The budget field's note reads the usage route, whose answer follows the
       // saved budget and pick-time setting: without this it lagged a save
       // until its own refetch.
+      if ((patch.audio as { beatGridPickTimeDevice?: unknown } | undefined)?.beatGridPickTimeDevice !== undefined) {
+        void client.invalidateQueries({ queryKey: beatGridsQueryKey });
+      }
       if (patchMovesStemUsage(patch)) {
         void client.invalidateQueries({ queryKey: settingsKeys.stemUsage() });
       }

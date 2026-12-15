@@ -370,7 +370,7 @@ function Joint({
               <span className={cn('text-[10px] font-bold tracking-[0.14em] uppercase', shape.inked ? 'text-ink' : 'text-muted')}>
                 {label}
               </span>
-              {to?.stemSeam ? <span className="text-[10px] text-vermilion/80">rendered stem blend</span> : null}
+              {to?.stemSeam ? <span className="text-[10px] text-vermilion/80">rendered stem transition</span> : null}
               {from?.showFade ? <span className="text-[10px] text-muted">show change: plain fade out</span> : null}
             </div>
             <div className="mono-num flex flex-wrap gap-x-2 text-[10px] text-muted">
