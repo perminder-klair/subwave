@@ -58,8 +58,9 @@ function notifyLike(track: Record<string, unknown> | null | undefined, via: 'lis
   try {
     webhooks.notify('track.like', {
       title: text(track?.title) || 'unknown',
-      artist: text(track?.artist),
-      album: text(track?.album),
+      // Blank is null, as in track.play (`artist || null`).
+      artist: text(track?.artist) || null,
+      album: text(track?.album) || null,
       sourceTrackId: text(track?.id),
       via,
       count,

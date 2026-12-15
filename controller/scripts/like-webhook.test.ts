@@ -4,9 +4,15 @@
 // identifies the listener, and never delays or fails the HTTP reply.
 //
 // Delivery is asynchronous, so a test waits until the expected body arrives. A
-// "must not fire" test sends a later sentinel like that MUST arrive, then checks
-// that nothing for the subject came first. Every test sets up its own hooks and
-// songs, so each passes when run alone.
+// "must not fire" test does not judge by what has ARRIVED: each delivery is its
+// own POST on its own connection, so a stray one could land after anything the
+// test waits for. It judges by what was SENT: the test wraps the global fetch
+// and records every POST to the receiver the moment it is made, which is inside
+// the route, before its reply (notify → postOne → fetchWithTimeout → fetch all
+// run synchronously up to the network). It still waits for a later sentinel
+// like and a short settle, in case a future change sends after the reply, and
+// then counts both what was sent and what arrived. Every test sets up its own
+// hooks and songs, so each passes when run alone.
 //
 // Run: `npm test -- like-webhook`.
 
@@ -61,6 +67,20 @@ const receiver = createServer((req, res) => {
 const rport = await listen(receiver);
 after(() => receiver.closeAllConnections());
 
+// Every POST to the receiver, recorded when fetch is CALLED, not when it lands
+// (see the header). Only requests to the receiver are recorded; the test's own
+// calls to the app pass straight through.
+interface Sent { path: string; body: Record<string, unknown> }
+const sent: Sent[] = [];
+const realFetch = globalThis.fetch;
+const receiverOrigin = `http://127.0.0.1:${rport}`;
+globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin === receiverOrigin) sent.push({ path: url.pathname, body: JSON.parse(String(init?.body)) });
+  return realFetch(input, init);
+}) as typeof fetch;
+after(() => { globalThis.fetch = realFetch; });
+
 const app = express();
 app.use(express.json());
 app.use(router);
@@ -77,13 +97,17 @@ async function subscribe(events: string[], { star = false, hang = false } = {}) 
     likes: { enabled: true, starInNavidrome: star },
     webhooks: [{ id: `${id}_x`.replace(/[^a-z0-9_]/g, '_'), url: `http://127.0.0.1:${rport}/${hang ? 'hang' : 'ok'}/${id}`, events, enabled: true }],
   });
-  return { mine: () => hits.filter((h) => h.path.endsWith(`/${id}`)) };
+  return {
+    mine: () => hits.filter((h) => h.path.endsWith(`/${id}`)),
+    sent: () => sent.filter((x) => x.path.endsWith(`/${id}`)),
+  };
 }
+type Hook = Awaited<ReturnType<typeof subscribe>>;
 
 // The on-air track as /like reads it: now-playing id plus the queue's own item.
-function onAir(id: string, startedAt = new Date().toISOString()) {
-  (queue as any).getNowPlaying = async () => ({ subsonic_id: id, title: 'Teardrop', artist: 'Massive Attack', startedAt });
-  (queue as any).current = { track: { id, title: 'Teardrop', artist: 'Massive Attack', album: 'Mezzanine' } };
+function onAir(id: string, startedAt = new Date().toISOString(), { artist = 'Massive Attack', album = 'Mezzanine' } = {}) {
+  (queue as any).getNowPlaying = async () => ({ subsonic_id: id, title: 'Teardrop', artist, startedAt });
+  (queue as any).current = { track: { id, title: 'Teardrop', artist, album } };
 }
 
 let ipn = 0;
@@ -101,12 +125,23 @@ const opLike = (id: string, body: object = { title: 'Angel', artist: 'Massive At
     body: JSON.stringify(body),
   });
 
-// Proves delivery has caught up: a later like must arrive, so anything the
-// subject sent earlier would already be in the list.
-async function sentinel(h: { mine: () => Hit[] }) {
+// How long a stray delivery gets to land after the sentinel. Loopback delivery
+// takes a few ms; this only backs up the send-time count, which is the proof.
+const SETTLE_MS = 300;
+
+// The subject's requests have all been answered. A later like must be sent and
+// arrive, then delivery settles, and only then are the subject's deliveries
+// counted, both as sent and as arrived. The sent count alone is sound for the
+// current routes (they send before they reply); the sentinel and settle also
+// catch a send that a future change moves after the reply.
+async function assertFired(h: Hook, song: string, n: number) {
   const id = uid('sentinel');
   assert.equal((await opLike(id)).status, 200);
+  assert.ok(h.sent().some((x) => x.body.sourceTrackId === id), 'the sentinel was sent before its reply');
   await until('the sentinel delivery', () => h.mine().some((x) => x.body.sourceTrackId === id));
+  await sleep(SETTLE_MS);
+  assert.equal(h.sent().filter((x) => x.body.sourceTrackId === song).length, n, 'sent for the subject');
+  assert.equal(h.mine().filter((x) => x.body.sourceTrackId === song).length, n, 'arrived for the subject');
 }
 
 test('a listener like fires track.like once, with track.play fields, via and count', async () => {
@@ -115,9 +150,8 @@ test('a listener like fires track.like once, with track.play fields, via and cou
   onAir(song);
   assert.equal((await like(freshIp())).status, 200);
   await until('the delivery', () => h.mine().length >= 1);
-  await sentinel(h);
+  await assertFired(h, song, 1);
   const subject = h.mine().filter((x) => x.body.sourceTrackId === song);
-  assert.equal(subject.length, 1);
   const { t, ...rest } = subject[0].body;
   assert.ok(!Number.isNaN(Date.parse(t)));
   assert.deepEqual(rest, {
@@ -151,8 +185,7 @@ test('a duplicate like (same listener, same airing) fires nothing', async () => 
   await sleep(2100); // past the per-client cooldown, so the store, not the limiter, answers
   const r = await like(ip);
   assert.equal(((await r.json()) as any).alreadyLiked, true);
-  await sentinel(h);
-  assert.equal(h.mine().filter((x) => x.body.sourceTrackId === song).length, 1);
+  await assertFired(h, song, 1);
 });
 
 test('a refused like fires nothing: stale song, rate limited, nothing on air, disabled', async () => {
@@ -168,8 +201,7 @@ test('a refused like fires nothing: stale song, rate limited, nothing on air, di
   onAir(song, '2026-12-14T10:10:00Z');
   assert.equal((await like(freshIp())).status, 403);
   await settings.update({ likes: { enabled: true } });
-  await sentinel(h);
-  assert.equal(h.mine().filter((x) => x.body.sourceTrackId === song).length, 0);
+  await assertFired(h, song, 0);
 });
 
 test('an operator like fires with via operator; a repeat fires nothing', async () => {
@@ -190,8 +222,7 @@ test('an operator like fires with via operator; a repeat fires nothing', async (
   });
   const again = await opLike(song);
   assert.equal(((await again.json()) as any).added, false);
-  await sentinel(h);
-  assert.equal(h.mine().filter((x) => x.body.sourceTrackId === song).length, 1);
+  await assertFired(h, song, 1);
 });
 
 test('an unknown field is null and a missing title is "unknown"', async () => {
@@ -206,16 +237,32 @@ test('an unknown field is null and a missing title is "unknown"', async () => {
   assert.equal(b.sourceTrackId, song);
 });
 
+test('a blank artist or album is null, as in track.play, on both routes', async () => {
+  const h = await subscribe(['track.like']);
+  const opSong = uid('song');
+  await opLike(opSong, { title: 'Angel', artist: '', album: '' });
+  const song = uid('song');
+  onAir(song, undefined, { artist: '', album: '' });
+  assert.equal((await like(freshIp())).status, 200);
+  await until('both deliveries', () => h.mine().length >= 2);
+  for (const id of [opSong, song]) {
+    const b = h.mine().find((x) => x.body.sourceTrackId === id)!.body;
+    assert.equal(b.artist, null, `artist for ${id}`);
+    assert.equal(b.album, null, `album for ${id}`);
+  }
+});
+
 test('an operator like with an object as album replies 200 and sends album null', async () => {
   const h = await subscribe(['track.like']);
   const song = uid('song');
-  let deep: any = {};
-  for (let i = 0; i < 5000; i++) deep = { deep };
+  // 5000 levels is valid JSON for the parser but would make JSON.stringify throw
+  // if it were forwarded. Built as text: stringifying such an object here would
+  // throw in the test itself on Node 24's default stack.
+  const deep = '{"deep":'.repeat(5000) + '{}' + '}'.repeat(5000);
   const r = await fetch(`${base}/likes/song/${song}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    // 5000 levels is valid JSON for the parser but would make JSON.stringify throw if it were forwarded.
-    body: `{"title":"T","album":${JSON.stringify(deep)},"artist":{"a":1},"year":2020}`,
+    body: `{"title":"T","album":${deep},"artist":{"a":1},"year":2020}`,
   });
   assert.equal(r.status, 200);
   assert.equal(((await r.json()) as any).added, true);
@@ -234,8 +281,7 @@ test('unlike and clear fire nothing', async () => {
   await fetch(`${base}/likes/song/${song}/operator`, { method: 'DELETE' });
   await fetch(`${base}/likes/song/${song}`, { method: 'DELETE' });
   await fetch(`${base}/likes`, { method: 'DELETE' });
-  await sentinel(h);
-  assert.equal(h.mine().filter((x) => x.body.sourceTrackId === song).length, 1);
+  await assertFired(h, song, 1);
 });
 
 test('a hook not subscribed to track.like gets nothing, and the event fires with starInNavidrome on', async () => {
@@ -248,10 +294,14 @@ test('a hook not subscribed to track.like gets nothing, and the event fires with
     ],
   });
   const at = (suffix: string) => hits.filter((x) => x.path.endsWith(`/${id}-${suffix}`));
+  const sentTo = (suffix: string) => sent.filter((x) => x.path.endsWith(`/${id}-${suffix}`));
   onAir(uid('song'));
   assert.equal((await like(freshIp())).status, 200);
   assert.equal((await opLike(uid('song'))).status, 200);
+  assert.equal(sentTo('sub').length, 2, 'both sent before their replies');
   await until('both deliveries to the subscribed hook', () => at('sub').length >= 2);
+  await sleep(SETTLE_MS);
+  assert.equal(sentTo('other').length, 0);
   assert.equal(at('other').length, 0);
 });
 
