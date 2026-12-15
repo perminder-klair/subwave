@@ -3,7 +3,9 @@
 // clear and move the mark; a mass of them is held with the sizes and the mark
 // left alone, and Reconcile says so rather than "in sync"; --confirm-replaced
 // clears a held mass; --accept-replaced clears nothing and the same files are
-// not found again, those within the mark's margin included; a single-facet
+// not found again, those within the mark's margin included; a named answer
+// (--confirm-replaced=size, #2549) clears one signal's candidates and accepts the
+// other's, under the threshold too, and a file found by both counts as size; a single-facet
 // write or a failed attempt does not hide a held candidate; a partial read is
 // acted on without moving the mark; a failed ping keeps the size check and sends
 // no password. The policy and the DB writes on their own
@@ -51,7 +53,9 @@ const by = (id: string) => songs.find(s => s.id === id) as Song;
 // The events a run flagged as a hold, for the panel to keep once it stops.
 const holdsIn = (out: string) => out.split('\n')
   .filter(line => line.startsWith('[event] '))
-  .map(line => JSON.parse(line.slice('[event] '.length)) as { kind: string; text: string; hold?: boolean })
+  .map(line => JSON.parse(line.slice('[event] '.length)) as {
+    kind: string; text: string; hold?: boolean; replaced?: { bySize: number; byChangeTime: number };
+  })
   .filter(event => event.hold);
 
 function subsonic(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -222,6 +226,7 @@ test('a mass replacement is held: nothing clears, the sizes and the mark stay, a
   assert.equal(holds.length, 1, 'the panel is told, not just the log');
   assert.equal(holds[0].kind, 'warning');
   assert.match(holds[0].text, /--accept-replaced/);
+  assert.deepEqual(holds[0].replaced, { bySize: 1, byChangeTime: MASS }, 'the split rides the hold, for a client to recommend an answer');
   assert.equal(stored('s0').bpm, 100);
   assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS, 'a held size is not stored');
   assert.equal(mark(), MARK, 'a held clear does not move the mark');
@@ -315,6 +320,64 @@ test('accept wins over confirm: given both, nothing is lost', async () => {
   by('s0').updatedAt = CHANGED;
   await reconcile('--confirm-replaced', '--accept-replaced');
   assert.equal(stored('s0').bpm, 100);
+});
+
+test('--confirm-replaced=size clears the new sizes and accepts the change times, and neither is found again', async () => {
+  massChange();
+  const stemDir = join(stems.stemsRoot(), 's0');
+  mkdirSync(stemDir, { recursive: true });
+
+  const answered = await reconcile('--confirm-replaced=size');
+
+  assert.doesNotMatch(answered.out, /NOT cleared/);
+  assert.deepEqual(holdsIn(answered.out), []);
+  assert.match(answered.out, /1 file\(s\) replaced at the same path/);
+  assert.match(answered.out, new RegExp(`${MASS} file\\(s\\) accepted`));
+  assert.equal(stored(`s${MASS}`).bpm, null, 'the new size clears');
+  assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS + 5);
+  assert.equal(stored('s0').bpm, 100, 'a change time alone keeps its analysis');
+  assert.equal(existsSync(stemDir), true, 'and its stems');
+  assert.equal(mark(), CHANGED, 'the mark moves');
+
+  const next = await reconcile();
+  assert.match(next.check, /0 by size, 0 by change time/);
+  assert.match(next.label, /in sync/i);
+});
+
+test('--accept-replaced=time is the same answer', async () => {
+  massChange();
+  await reconcile('--accept-replaced=time');
+  assert.equal(stored(`s${MASS}`).bpm, null);
+  assert.equal(stored('s0').bpm, 100);
+});
+
+test('--confirm-replaced=time is the mirror: the change times clear, the new size is accepted', async () => {
+  massChange();
+  await reconcile('--confirm-replaced=time');
+  assert.equal(stored('s0').bpm, null, 'the change times clear');
+  assert.equal(stored(`s${MASS}`).bpm, 100, 'the new size keeps its analysis');
+  assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS + 5, 'and its size is stored');
+});
+
+test('an unknown signal is no answer: the mass stays held', async () => {
+  massChange();
+  const { out } = await reconcile('--confirm-replaced=all');
+  assert.match(out, /NOT cleared/);
+  assert.equal(stored(`s${MASS}`).bpm, 100);
+  assert.equal(mark(), MARK);
+});
+
+test('under the threshold a named answer still applies, and a file found by both signals counts as size', async () => {
+  by('s0').size += 5;
+  by('s0').updatedAt = CHANGED;
+  by('s1').updatedAt = CHANGED;
+
+  const { check } = await reconcile('--accept-replaced=time');
+
+  assert.match(check, /1 by size, 1 by change time/, 'one file, one signal');
+  assert.equal(stored('s0').bpm, null, 'size and change time: the size verdict');
+  assert.equal(stored('s1').bpm, 100, 'a change time alone is accepted, where without an answer it would clear');
+  assert.equal(mark(), CHANGED);
 });
 
 test('a single-facet write or a failed attempt does not hide a held candidate', async () => {

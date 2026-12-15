@@ -25,6 +25,7 @@ import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
 import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import { parseReplacedAnswer } from '../../schemas/replaced-answer.js';
 import {
   beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
   type BeatGridBackfillBody, type BeatGridSettingsBody,
@@ -311,8 +312,8 @@ router.post('/library/analyze', requireAdmin, (req, res) => {
 router.post('/library/reconcile', requireAdmin, (req, res) => {
   if (tagger.running) return res.status(409).json({ error: 'a tagger/analyzer run is already active', tagger });
   startReconcile({
-    confirmReplaced: req.body?.confirmReplaced === true,
-    acceptReplaced: req.body?.acceptReplaced === true,
+    confirmReplaced: parseReplacedAnswer(req.body?.confirmReplaced),
+    acceptReplaced: parseReplacedAnswer(req.body?.acceptReplaced),
     // Remove the rows a walk held back (a mass removal, music/prune-policy.ts).
     confirmPrune: req.body?.confirmPrune === true,
   });

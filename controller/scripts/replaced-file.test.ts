@@ -6,7 +6,8 @@
 // decideReplacedClear's mass hold), the facet rows follow, and the walk drops
 // the stem files (stem-cache.forgetStems). Metadata and the year stay. The
 // operator can instead accept a file (acceptReplacedFiles): nothing clears and
-// the measurements date from then. The walk itself is replaced-file-walk.test.ts.
+// the measurements date from then. The answer is one verdict per signal, size
+// or change time (#2549). The walk itself is replaced-file-walk.test.ts.
 //
 // Run: npm test -- replaced-file
 
@@ -25,6 +26,7 @@ await db.open({ embeddingDim: 8, adoptStoredDim: true });
 const { checkFacets } = await import('../src/music/facet-check.js');
 const stems = await import('../src/music/stem-cache.js');
 const policy = await import('../src/music/replaced-file-policy.js');
+const { parseReplacedAnswer } = await import('../src/schemas/replaced-answer.js');
 
 after(async () => { db.close(); await removeTempDir(dir); });
 
@@ -85,25 +87,71 @@ test('a future-dated file is never a change, and a future mark reads as now', ()
   assert.equal(policy.capMark(null, now), null);
 });
 
+// The decision for a split of candidates and an answer (#2549).
+const decide = (bySize: number, byChangeTime: number, knownTracks: number, answer?: Parameters<typeof policy.replacedAnswerFromArgs>[0]) =>
+  policy.decideReplacedClear({ bySize, byChangeTime, knownTracks, answer: answer && policy.replacedAnswerFromArgs(answer) });
+const clearAll = { held: false, size: 'clear', time: 'clear' };
+const acceptAll = { held: false, size: 'accept', time: 'accept' };
+const sizeClearTimeAccept = { held: false, size: 'clear', time: 'accept' };
+
 test('a mass replacement is held, like a mass prune: nothing cleared without --confirm-replaced', () => {
   // A tag editor's "save all" changes every file's size and date.
-  assert.deepEqual(policy.decideReplacedClear({ candidates: 5, knownTracks: 72_000, confirmed: false }), { clear: true });
-  const held = policy.decideReplacedClear({ candidates: 40_000, knownTracks: 72_000, confirmed: false });
-  assert.equal(held.clear, false);
-  assert.match((held as { message: string }).message, /--confirm-replaced/);
-  assert.match((held as { message: string }).message, /--accept-replaced/);
-  assert.deepEqual(policy.decideReplacedClear({ candidates: 40_000, knownTracks: 72_000, confirmed: true }), { clear: true });
-  // The prune's threshold: max(200, 2 % of the library).
-  assert.equal(policy.decideReplacedClear({ candidates: 1_440, knownTracks: 72_000, confirmed: false }).clear, true);
-  assert.equal(policy.decideReplacedClear({ candidates: 1_441, knownTracks: 72_000, confirmed: false }).clear, false);
-  assert.equal(policy.decideReplacedClear({ candidates: 200, knownTracks: 50, confirmed: false }).clear, true);
+  assert.deepEqual(decide(5, 0, 72_000), clearAll);
+  const held = decide(30_000, 10_000, 72_000);
+  assert.equal(held.held, true);
+  const message = (held as { message: string }).message;
+  assert.match(message, /--confirm-replaced\b/);
+  assert.match(message, /--accept-replaced/);
+  assert.match(message, /--confirm-replaced=size/, 'the split answer is offered');
+  assert.match(message, /30,000 by size, 10,000 by change time/, 'and the split it is for');
+  assert.deepEqual(decide(30_000, 10_000, 72_000, ['--confirm-replaced']), clearAll);
+  // The prune's threshold: max(200, 2 % of the library), on the total of both signals.
+  assert.deepEqual(decide(1_000, 440, 72_000), clearAll);
+  assert.equal(decide(1_000, 441, 72_000).held, true);
+  assert.equal(decide(0, 1_441, 72_000).held, true);
+  assert.deepEqual(decide(150, 50, 50), clearAll);
 });
 
 test('accepting clears nothing, whatever the count, and wins over confirming', () => {
-  const accepted = { clear: false, reason: 'accepted' };
-  assert.deepEqual(policy.decideReplacedClear({ candidates: 40_000, knownTracks: 72_000, confirmed: false, accepted: true }), accepted);
-  assert.deepEqual(policy.decideReplacedClear({ candidates: 5, knownTracks: 72_000, confirmed: false, accepted: true }), accepted);
-  assert.deepEqual(policy.decideReplacedClear({ candidates: 40_000, knownTracks: 72_000, confirmed: true, accepted: true }), accepted);
+  assert.deepEqual(decide(30_000, 10_000, 72_000, ['--accept-replaced']), acceptAll);
+  assert.deepEqual(decide(5, 0, 72_000, ['--accept-replaced']), acceptAll);
+  assert.deepEqual(decide(30_000, 10_000, 72_000, ['--confirm-replaced', '--accept-replaced']), acceptAll);
+});
+
+test('a named answer answers each signal: confirm=size is accept=time', () => {
+  for (const answer of [['--confirm-replaced=size'], ['--accept-replaced=time'], ['--confirm-replaced=size', '--accept-replaced=time']]) {
+    assert.deepEqual(decide(67, 222, 2_000, answer), sizeClearTimeAccept, answer.join(' '));
+  }
+  // The mirror, for symmetry.
+  for (const answer of [['--confirm-replaced=time'], ['--accept-replaced=size']]) {
+    assert.deepEqual(decide(67, 222, 2_000, answer), { held: false, size: 'accept', time: 'clear' }, answer.join(' '));
+  }
+  // A bare flag beside a named one: the named one's accept still wins its signal.
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced', '--confirm-replaced=size']), sizeClearTimeAccept);
+  assert.deepEqual(decide(67, 222, 2_000, ['--accept-replaced', '--confirm-replaced=size']), acceptAll);
+  // Answers that disagree on a signal accept it: nothing is lost.
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced=size', '--confirm-replaced=time']), acceptAll);
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced=size', '--accept-replaced=size']), acceptAll);
+});
+
+test('a named answer holds under the threshold too: there it keeps tag-only changes', () => {
+  // A few candidates clear on their own; told to, the change-time ones are accepted instead.
+  assert.deepEqual(decide(3, 4, 72_000), clearAll);
+  assert.deepEqual(decide(3, 4, 72_000, ['--accept-replaced=time']), sizeClearTimeAccept);
+});
+
+test('an unknown value is no answer: the walk stays held', () => {
+  assert.deepEqual(policy.replacedAnswerFromArgs(['--confirm-replaced=all', '--accept-replaced=', '--accept-replacedx']), { confirm: [], accept: [] });
+  assert.equal(decide(30_000, 10_000, 72_000, ['--confirm-replaced=sizes']).held, true);
+  assert.deepEqual(policy.replacedAnswerFromArgs(['node', 'x.ts', '--confirm-replaced=size', '--accept-replaced']),
+    { confirm: ['size'], accept: [true] });
+});
+
+test('the body value: true or a signal name, anything else is no answer', () => {
+  assert.equal(parseReplacedAnswer(true), true);
+  assert.equal(parseReplacedAnswer('size'), 'size');
+  assert.equal(parseReplacedAnswer('time'), 'time');
+  for (const raw of ['true', 1, false, 'Size', 'all', null, undefined, {}]) assert.equal(parseReplacedAnswer(raw), undefined, String(raw));
 });
 
 test('a held candidate keeps its old size, so the next walk finds it again', () => {

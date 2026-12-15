@@ -3,9 +3,11 @@
 // so one of these signals is the only way the new audio ever gets measured.
 // Pure: scripts/replaced-file.test.ts. Callers: library-db.upsertTrackMeta (the
 // size), music/file-changes.ts (Navidrome's own change time) and the walk
-// (tag-library/flags.ts), which clears the candidates behind decideReplacedClear.
+// (tag-library/flags.ts), which clears or accepts the candidates of each signal
+// behind decideReplacedClear.
 
 import { pruneHoldThreshold } from './prune-policy.js';
+import { REPLACED_SIGNALS, type ReplacedAnswerValue, type ReplacedSignal } from '../schemas/replaced-answer.js';
 
 // Any Subsonic server: the walked size differs from a known stored one. A
 // stored NULL (a row walked before file facts existed) is not a change. Misses
@@ -77,29 +79,93 @@ export function capMark(newest: string | null | undefined, now: number = Date.no
 // stems, and some real events trip both signals across the whole library: a
 // ReplayGain, Picard or beets "save all" (size and mtime on every file), a
 // NAS migration or restore that does not keep mtimes, then a full scan. Held
-// like a mass prune (music/prune-policy.ts, the same threshold): above it the
-// walk clears nothing and says so. The candidates are found again by the next
-// walk (the size is not stored and the change-time mark does not move while
-// held), until the operator answers. --confirm-replaced clears them.
-// --accept-replaced, the answer for a tag edit, clears nothing: the sizes are
-// stored, the measurements date from now (acceptedAt) and the mark moves, so the
-// same files are not found again. Given both, accept wins: it loses nothing.
-export type ReplacedDecision =
-  | { clear: true }
-  | { clear: false; reason: 'accepted' }
-  | { clear: false; reason: 'held'; message: string };
+// like a mass prune (music/prune-policy.ts, the same threshold, on the total of
+// both signals): above it the walk clears nothing and says so. The candidates
+// are found again by the next walk (the size is not stored and the change-time
+// mark does not move while held), until the operator answers.
+//
+// The answer is one verdict per signal (#2549), because the two usually have
+// different causes: a change time on a file of the same size is almost always a
+// tag write in place (accept), a new size is often a real replacement, such as a
+// quality upgrade at the same path (clear). A file found by both counts as size
+// (the walk checks the size first), so it follows the size verdict.
+//   clear:  the candidate's analysis is erased for re-analysis (clearTrackAudio).
+//   accept: nothing is cleared: the sizes are stored, the measurements date from
+//           now (acceptedAt) and the mark moves, so the same files are not found
+//           again (library-db acceptReplacedFiles).
+// --confirm-replaced clears every signal and --accept-replaced accepts every
+// signal, as before. A named one answers both: --confirm-replaced=size clears
+// the size candidates and accepts the change-time ones, the same answer as
+// --accept-replaced=time. Every flag given votes on each signal, and accept wins
+// a disagreement, since it loses nothing (both bare flags accept everything, as
+// they always did). A signal nobody answered clears under the threshold, as
+// every candidate did before this answer existed, and holds the walk above it.
+// A named answer applies under the threshold too: there, --accept-replaced=time
+// keeps the analysis of change-time candidates that would otherwise have
+// cleared on their own.
+export type ReplacedVerdict = 'clear' | 'accept';
 
-export function decideReplacedClear(opts: { candidates: number; knownTracks: number; confirmed: boolean; accepted?: boolean }): ReplacedDecision {
-  if (opts.accepted) return { clear: false, reason: 'accepted' };
+/** The operator's answer: every value each flag was given (a CLI may repeat one). */
+export interface ReplacedAnswer {
+  confirm?: readonly ReplacedAnswerValue[];
+  accept?: readonly ReplacedAnswerValue[];
+}
+
+// What one flag value says about one signal: its own verdict for a signal it
+// covers (true, or that signal's name), the opposite for the other signal.
+function vote(value: ReplacedAnswerValue, signal: ReplacedSignal, own: ReplacedVerdict): ReplacedVerdict {
+  if (value === true || value === signal) return own;
+  return own === 'clear' ? 'accept' : 'clear';
+}
+
+/** Each signal's verdict, or null when nobody answered it. Accept wins a disagreement. */
+export function replacedSignalVerdicts(answer: ReplacedAnswer): Record<ReplacedSignal, ReplacedVerdict | null> {
+  const verdict = (signal: ReplacedSignal): ReplacedVerdict | null => {
+    const votes = [
+      ...(answer.confirm ?? []).map(v => vote(v, signal, 'clear')),
+      ...(answer.accept ?? []).map(v => vote(v, signal, 'accept')),
+    ];
+    if (votes.includes('accept')) return 'accept';
+    return votes.length ? 'clear' : null;
+  };
+  return { size: verdict('size'), time: verdict('time') };
+}
+
+/** The answer a walk was started with, from its command line. An unknown value (`--confirm-replaced=all`) is no answer. */
+export function replacedAnswerFromArgs(args: readonly string[]): ReplacedAnswer {
+  const values = (flag: string): ReplacedAnswerValue[] => args.flatMap((arg): ReplacedAnswerValue[] => {
+    if (arg === flag) return [true];
+    if (!arg.startsWith(`${flag}=`)) return [];
+    const named = arg.slice(flag.length + 1);
+    return (REPLACED_SIGNALS as readonly string[]).includes(named) ? [named as ReplacedSignal] : [];
+  });
+  return { confirm: values('--confirm-replaced'), accept: values('--accept-replaced') };
+}
+
+/** How a hold's candidates split between the signals: on the hold event and the tagger's `replacedHold`. */
+export interface ReplacedSplit { bySize: number; byChangeTime: number }
+
+export type ReplacedDecision =
+  | { held: false; size: ReplacedVerdict; time: ReplacedVerdict }
+  | { held: true; message: string };
+
+export function decideReplacedClear(opts: ReplacedSplit & { knownTracks: number; answer?: ReplacedAnswer }): ReplacedDecision {
+  const verdicts = replacedSignalVerdicts(opts.answer ?? {});
+  const candidates = opts.bySize + opts.byChangeTime;
   const limit = pruneHoldThreshold(opts.knownTracks);
-  if (opts.candidates <= limit || opts.confirmed) return { clear: true };
+  const unanswered = (opts.bySize > 0 && !verdicts.size) || (opts.byChangeTime > 0 && !verdicts.time);
+  if (candidates <= limit || !unanswered) {
+    return { held: false, size: verdicts.size ?? 'clear', time: verdicts.time ?? 'clear' };
+  }
+  const n = (x: number) => x.toLocaleString('en-GB');
   return {
-    clear: false,
-    reason: 'held',
-    message: `${opts.candidates.toLocaleString('en-GB')} tracks look replaced at the same path since they were measured `
-      + `(more than ${limit.toLocaleString('en-GB')}): their audio analysis was NOT cleared. A tag editor's `
-      + '"save all" or a restore that reset file dates does this. If the audio did not change, run the reconcile '
-      + 'with --accept-replaced to keep the analysis. If the files really were replaced, run it with '
-      + '--confirm-replaced to clear it for re-analysis. docs/deployment.md has the commands.',
+    held: true,
+    message: `${n(candidates)} tracks look replaced at the same path since they were measured `
+      + `(more than ${n(limit)}; ${n(opts.bySize)} by size, ${n(opts.byChangeTime)} by change time): `
+      + 'their audio analysis was NOT cleared. A tag editor\'s "save all" or a restore that reset file dates does '
+      + 'this. If the audio did not change, run the reconcile with --accept-replaced to keep the analysis. If the '
+      + 'files really were replaced, run it with --confirm-replaced to clear it for re-analysis. To answer the two '
+      + 'apart, --confirm-replaced=size clears the files whose size changed and keeps the analysis of those found '
+      + 'by change time alone (usually a tag write in place). docs/deployment.md has the commands.',
   };
 }
