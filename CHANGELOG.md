@@ -12,6 +12,43 @@
   independent. Operators who already reconfigured profiles under #1777 must
   mark those profiles before upgrading. See [upgrade and recovery steps](docs/multi-station.md#upgrading-existing-profiles).
 
+## [1.37.0](https://github.com/perminder-klair/subwave/compare/v1.36.0...v1.37.0) (2026-12-15)
+
+
+### Features
+
+* **analysis:** measure the whole file by default ([#2588](https://github.com/perminder-klair/subwave/issues/2588)) ([cf716c0](https://github.com/perminder-klair/subwave/commit/cf716c068f9f71d3a4ff3df312079d08c56b5287))
+* **library:** one tagger dialog, a status list, grouped tabs and a jobs board ([#2591](https://github.com/perminder-klair/subwave/issues/2591)) ([9e44b90](https://github.com/perminder-klair/subwave/commit/9e44b900e5d22002bd9daff069ac6978e83d03c4))
+* **observatory:** live layer, station history, lasso sets and a shareable view ([#2593](https://github.com/perminder-klair/subwave/issues/2593)) ([61c3a9a](https://github.com/perminder-klair/subwave/commit/61c3a9aa573a9262cfeeaaa13d94f6a1ae5d7938))
+* **onboarding:** analyse the library when setup finishes, whole-file loudness included ([#2572](https://github.com/perminder-klair/subwave/issues/2572)) ([1027e6c](https://github.com/perminder-klair/subwave/commit/1027e6c6fa81483551a4faa2f25ee4867a097969))
+* **peaks:** publish the on-air track's bars for listener players ([#2587](https://github.com/perminder-klair/subwave/issues/2587)) ([0433a9d](https://github.com/perminder-klair/subwave/commit/0433a9dd3fb108c4b4b1a9b101c562616b6663a0))
+* **personas:** generate avatars with Winkfold, drawn in the browser ([#2582](https://github.com/perminder-klair/subwave/issues/2582)) ([fc0efbc](https://github.com/perminder-klair/subwave/commit/fc0efbccf0a7d69f08a00381c4a150a724134d82))
+* **playlists:** a crate of every playlist and a set editor that hears the seams ([#2592](https://github.com/perminder-klair/subwave/issues/2592)) ([80d73c6](https://github.com/perminder-klair/subwave/commit/80d73c65548954113e4da1f4aea2dc08767bbe09))
+* **seam-read:** list every spoken clip that aired lately, with who spoke ([#2581](https://github.com/perminder-klair/subwave/issues/2581)) ([4c90db5](https://github.com/perminder-klair/subwave/commit/4c90db5ea090188890db6cd99a6b556378a02673))
+* **search:** send a code-written objective to Keenable ([#2573](https://github.com/perminder-klair/subwave/issues/2573)) ([ccffe38](https://github.com/perminder-klair/subwave/commit/ccffe38b194012e0b84972d2f9d1c7e260d7a6cc))
+* **settings:** turn on five recommended defaults, once, for every station ([#2589](https://github.com/perminder-klair/subwave/issues/2589)) ([f5c09ce](https://github.com/perminder-klair/subwave/commit/f5c09ce86d48351c6ab610093ac6e2335cf32a8f))
+* **web:** badge the vocal verdict both ways in the Library and the playlist builder ([#2563](https://github.com/perminder-klair/subwave/issues/2563)) ([88aad5c](https://github.com/perminder-klair/subwave/commit/88aad5c40f19260ec6571caf3f2ce4b1aab40073))
+* **webhooks:** track.like event for listener and operator hearts ([#2596](https://github.com/perminder-klair/subwave/issues/2596)) ([1fb7358](https://github.com/perminder-klair/subwave/commit/1fb73584ba12e65cfbdf1a3039b0b098f05631ce))
+* **web:** redesign the Dash and trim admin helper text ([#2568](https://github.com/perminder-klair/subwave/issues/2568)) ([c668ea8](https://github.com/perminder-klair/subwave/commit/c668ea81ca05a7f76d57d9922ab3a5917ca5bd7b))
+
+
+### Bug Fixes
+
+* **backup:** stream the archive so a library.db past 2 GiB backs up and restores ([#2597](https://github.com/perminder-klair/subwave/issues/2597)) ([6bd7f2e](https://github.com/perminder-klair/subwave/commit/6bd7f2ea7bb199a0e56fa0a3aed15cd2fc400303))
+* **llm:** Cheaper Inference turns reasoning off for every vendor's model, not only OpenAI's ([#2564](https://github.com/perminder-klair/subwave/issues/2564)) ([2d86ca1](https://github.com/perminder-klair/subwave/commit/2d86ca1cc317fedebcc6672ca82d8815e39cfaf2))
+* **llm:** Requesty turns reasoning off with 'none', never 'minimal' ([#2555](https://github.com/perminder-klair/subwave/issues/2555)) ([91fafe8](https://github.com/perminder-klair/subwave/commit/91fafe8dce9525a33df5394d692f50dea3ae8333))
+* **onboarding:** say why the LLM can't be reached, and test it before leaving the step ([#2571](https://github.com/perminder-klair/subwave/issues/2571)) ([377c57c](https://github.com/perminder-klair/subwave/commit/377c57c8ee45602693d3653fdb3c1253d5871376))
+* **picker:** take a one-candidate guard re-pick without a model call, and cap runaway pick notes ([#2547](https://github.com/perminder-klair/subwave/issues/2547)) ([42d2a65](https://github.com/perminder-klair/subwave/commit/42d2a65025a30ea4b16adfa919fcc83a1269b2a7))
+* **seam-read:** carry the library's BPM and key for queued tracks ([#2586](https://github.com/perminder-klair/subwave/issues/2586)) ([2d7c3e9](https://github.com/perminder-klair/subwave/commit/2d7c3e9426f4ad25111c6a89fb12fa58598bb3ef))
+* **settings:** persist live mic values in DJ Behaviour ([#2583](https://github.com/perminder-klair/subwave/issues/2583)) ([2b6bd2d](https://github.com/perminder-klair/subwave/commit/2b6bd2d0acd4886007f0a7adb6f59949adb3cfc4))
+
+
+### Documentation
+
+* **config:** NO_REPEAT_WINDOW seeds the default, the saved setting wins ([#2590](https://github.com/perminder-klair/subwave/issues/2590)) ([bbf6478](https://github.com/perminder-klair/subwave/commit/bbf64785bb6acf003dcad3a022c93cef59e55044))
+* **connect:** catalogue the queue edits and every /state field ([#2570](https://github.com/perminder-klair/subwave/issues/2570)) ([6431427](https://github.com/perminder-klair/subwave/commit/6431427aa7d6e8272bdb0acbe87ac4c7d6b948e0)), closes [#2550](https://github.com/perminder-klair/subwave/issues/2550)
+* **news:** dispatches for 1.36, the operator desk and Alexa ([#2569](https://github.com/perminder-klair/subwave/issues/2569)) ([df3d551](https://github.com/perminder-klair/subwave/commit/df3d551fe3edac3035cf2fc75b2274d2eeb569ff))
+
 ## [1.36.0](https://github.com/perminder-klair/subwave/compare/v1.35.0...v1.36.0) (2026-12-12)
 
 
