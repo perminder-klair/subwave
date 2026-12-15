@@ -463,16 +463,46 @@ function mentionsTrack(
 // just before it — the off-by-one a listener request causes when it slips ahead
 // of the pick after the link was rendered. A forward-looking link (doesn't name
 // the previous track) always airs, even if a request jumped ahead, so there's no
-// silent hand-off. Items with no linkPrev (request intros) always air too. Pure
-// + exported so the guard is unit-pinned (scripts/stale-link.test.ts) without
-// touching disk or TTS.
+// silent hand-off. Items with no linkPrev always air too.
+//
+// A listener request's intro is covered the same way (#2595): push() stamps
+// its linkPrev with the row it queued behind, because the model can name that
+// row although it is told not to, and a queue move or remove can then take it
+// away before the request airs.
+//
+// When the predecessor's artist is this item's own artist, only its TITLE
+// counts as naming it: a line that names its own track's artist ("here's more
+// Elvis Costello") says nothing stale, and a request for the same artist as
+// the track ahead of it is common.
+//
+// Pure + exported so the guard is unit-pinned (scripts/stale-link.test.ts)
+// without touching disk or TTS.
 export function shouldDropStaleLink(
-  item: { linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null; introScript?: string | null } | null,
+  item: {
+    linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
+    introScript?: string | null;
+    track?: { artist?: string | null } | null;
+  } | null,
   predecessor: { id?: string | null; title?: string | null } | null,
 ): boolean {
   if (!item?.linkPrev) return false;
   if (sameTrack(item.linkPrev, predecessor)) return false;   // names the right track → fine
-  return mentionsTrack(item.introScript, item.linkPrev);     // wrong predecessor — only drop if it's actually named
+  // Wrong predecessor — only drop if it's actually named.
+  const named = sharesArtist(item.linkPrev.artist, item.track?.artist)
+    ? { title: item.linkPrev.title }
+    : item.linkPrev;
+  return mentionsTrack(item.introScript, named);
+}
+
+// Do two artist credits name the same act? One containing the other counts
+// ("Elvis Costello" and "Elvis Costello & The Attractions"), on the same
+// four-character floor mentionsTrack applies, so a short credit can't match
+// incidentally.
+function sharesArtist(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a || '').toLowerCase().trim();
+  const y = (b || '').toLowerCase().trim();
+  if (x.length < 4 || y.length < 4) return false;
+  return x.includes(y) || y.includes(x);
 }
 
 // Ordinary speech explicitly owned by the live show's host becomes obsolete
@@ -553,6 +583,7 @@ export function boundaryCarriesTrackVoice(
     introKind?: string | null;
     introAired?: boolean;
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
+    track?: { artist?: string | null } | null;
     linkClockAt?: number | null;
   } | null | undefined,
   predecessor: { id?: string | null; title?: string | null } | null,
