@@ -10,7 +10,7 @@ import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
-import { lastfmKeyRefusedLine, lastfmKeyRememberedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import { logEvent } from './log.js';
@@ -154,9 +154,8 @@ export async function phaseEnrich(
 // key refused by an earlier run is not asked again, and that is no news, so its
 // line is info, not a warning on every run.
 function createStepKeyGate(): lastfm.LastfmKeyGate {
-  return lastfm.createLastfmKeyGate((refusal, remembered) => remembered
-    ? logEvent('info', lastfmKeyRememberedLine(refusal))
-    : logEvent('warning', lastfmKeyRefusedLine(refusal)));
+  return lastfm.createLastfmKeyGate((refusal, remembered) =>
+    logEvent(remembered ? 'info' : 'warning', lastfmKeySkippedLine(refusal, remembered)));
 }
 
 // Track-level Last.fm tags, opt-in (embedding.enrichment.lastfmTrackTags). One

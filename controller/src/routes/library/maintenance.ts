@@ -8,7 +8,7 @@ import * as coverage from '../../music/library-coverage.js';
 import { exportAttentionCsv } from '../../music/library-overview.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
-import { lastfmKeyRefusedLine, lastfmKeyRememberedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
@@ -386,7 +386,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         // key refused earlier in the process sends nothing, and the click still
         // says why.
         const gate = lastfm.createLastfmKeyGate((refusal, remembered) =>
-          queue.log('warn', `/library/retag ${id}: ${remembered ? lastfmKeyRememberedLine(refusal) : lastfmKeyRefusedLine(refusal)}`));
+          queue.log('warn', `/library/retag ${id}: ${lastfmKeySkippedLine(refusal, remembered)}`));
         if (trackTagsOn) {
           lastfmTags = db.recordLastfmTrackTags(id, await lastfm.getMergedTags(song.artist, song.title, { count: 10, gate }));
         } else {

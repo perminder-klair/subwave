@@ -84,11 +84,18 @@ export function lastfmKeyRefusedLine(refusal: LastfmKeyRefusal): string {
 
 // The line for a pass that asked nothing because the same key was refused
 // earlier in this process (lastfm.ts rememberedLastfmRefusal). It says how the
-// key gets asked again, since nothing else will.
+// key gets asked again, since nothing else will. Not the card's Test button:
+// that one scrobbles (POST /scrobble/test), which a key without Pro still may.
 export function lastfmKeyRememberedLine(refusal: LastfmKeyRefusal): string {
   return `Last.fm tags skipped. Last.fm refused this API key earlier: ${refusalCause(refusal)}. ` +
-    `It is not asked again until the key is saved or passes its Test in Settings → Listeners → Last.fm, ` +
+    `It is not asked again until the key is re-entered and saved in Settings → Listeners → Last.fm, ` +
     `or the controller restarts. To stop this, ${refusalFix(refusal)}.`;
+}
+
+// Which of the two a pass's gate reports (LastfmKeyGate's onRefused): the
+// enrich step and Retag both say it through here.
+export function lastfmKeySkippedLine(refusal: LastfmKeyRefusal, remembered: boolean): string {
+  return remembered ? lastfmKeyRememberedLine(refusal) : lastfmKeyRefusedLine(refusal);
 }
 
 // The Settings key test's answer for the same refusal.

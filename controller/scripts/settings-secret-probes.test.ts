@@ -454,6 +454,8 @@ test('Last.fm: a key that passes its test is asked again by the next tagging run
     assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required', 'a failed test keeps it');
     t.mock.restoreAll();
     stubProvider(t, 200, { artist: { name: 'Radiohead' } });
+    assert.equal((await testKey({ key: 'LASTFM_API_KEY', value: 'lf-someone-elses' })).ok, true);
+    assert.equal(lastfm.rememberedLastfmRefusal(), 'pro-required', 'another key passing keeps it');
     assert.equal((await testKey({ key: 'LASTFM_API_KEY', value: 'lf-was-refused' })).ok, true);
     assert.equal(lastfm.rememberedLastfmRefusal(), null);
   } finally {

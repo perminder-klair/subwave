@@ -638,7 +638,7 @@ test('a key refused by an earlier run is not asked again, and the run says so on
   const said = events.filter(e => e.text.startsWith('Last.fm tags skipped. Last.fm refused this API key earlier'));
   assert.equal(said.length, 1);
   assert.equal(said[0].kind, 'info');
-  assert.match(said[0].text, /until the key is saved or passes its Test in Settings → Listeners → Last\.fm/);
+  assert.match(said[0].text, /until the key is re-entered and saved in Settings → Listeners → Last\.fm, or the controller restarts/);
   assert.match(said[0].text, /turn on Tags from Discogs/);
   const summary = events.find(e => e.text.startsWith('Metadata fetched'));
   assert.equal(summary?.kind, 'info');
