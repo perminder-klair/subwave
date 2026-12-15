@@ -106,7 +106,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
       <SectionHeader
         eyebrow="station"
         title="How the DJ identifies this radio on air."
-        sub="The station name is substituted into the DJ prompt as {station}. The location is the point the Open-Meteo forecast is read for, and stays private to this page. The on-air location is what the DJ actually says and what public listeners see; set it to a broader area if you'd rather not name your exact town. The timezone sets the clock the DJ lives on; locale controls how station times are displayed. All apply live, no mixer restart."
+        sub="The station's name, where it is, and the clock it keeps. Everything here applies live, with no mixer restart, unless a field says otherwise."
         metrics={[
           { n: data.values?.station || 'SUB/WAVE', l: 'station', accent: true },
         ]}
@@ -126,7 +126,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
           />
           <SettingsFieldError path="station" errors={fieldErrors} />
           <div className="field-hint">
-            Substituted into the DJ prompt’s {'{station}'} placeholder (current: {data.values?.station || 'SUB/WAVE'}). Applies live.
+            <code>{'{station}'}</code> in the DJ prompt (now: {data.values?.station || 'SUB/WAVE'}).
           </div>
         </div>
 
@@ -143,10 +143,8 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
           />
           <SettingsFieldError path="stationDescription" errors={fieldErrors} />
           <div className="field-hint">
-            The blurb shown when someone shares a link to this station on social
-            media or chat. Stays the same whoever is on air; leave it empty and
-            the preview falls back to the current DJ’s tagline, which changes
-            with the schedule. Never read on air. {form.stationDescription.length}/200.
+            Shown when a link to the station is shared. Empty, the preview uses the on-air DJ’s tagline,
+            which changes with the schedule. Never read on air. {form.stationDescription.length}/200.
           </div>
         </div>
       </Card>
@@ -189,9 +187,8 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             </div>
           ) : null}
           <div className="field-hint">
-            The point the Open-Meteo forecast is read for (current: {data.values?.weather?.locationName} @ {data.values?.weather?.lat}, {data.values?.weather?.lng}).
-            Stays on this page: never spoken on air, never returned by a public
-            endpoint. Applies live.
+            Where the Open-Meteo forecast is read for (now: {data.values?.weather?.locationName} @ {data.values?.weather?.lat}, {data.values?.weather?.lng}).
+            Private: never spoken on air, never returned by a public endpoint.
           </div>
         </div>
 
@@ -207,15 +204,13 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             maxLength={80}
           />
           <div className="field-hint">
-            What the DJ says on air and what listeners see: the {'{location}'} placeholder, plus
-            the location in the public now-playing and DJ responses. Leave blank to use the
-            location above (currently saying{' '}
+            What the DJ says and listeners see, as <code>{'{location}'}</code> and in the public now-playing.
+            Blank uses the location above (now saying{' '}
             <span className="text-foreground">
               {data.values?.weather?.onAirLocation || data.values?.weather?.locationName}
             </span>
-            ). Set a broader area if pairing your station name with your exact town would identify
-            you; the forecast still reads the precise coordinates. Applies live; the DJ may still
-            reference the old name until the current session rolls.
+            ). Name a broader area if your exact town would identify you; the forecast keeps the precise
+            point. The DJ may use the old name until the current session rolls.
           </div>
         </div>
 
@@ -239,7 +234,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             </SelectContent>
           </Select>
           <div className="field-hint">
-            What the DJ announces on air (current: {data.values?.weather?.units === 'imperial' ? 'Imperial / °F' : 'Metric / °C'}). Applies live.
+            What the DJ announces (now: {data.values?.weather?.units === 'imperial' ? 'Imperial / °F' : 'Metric / °C'}).
           </div>
         </div>
       </Card>
@@ -281,9 +276,8 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             </div>
           )}
           <div className="field-hint">
-            Drives everything the DJ derives from the clock: time-of-day moods, schedule slots,
-            hourly time checks, festival dates. Applies live. Hourly archive filenames still follow
-            the server’s TZ.
+            Sets time-of-day moods, schedule slots, hourly time checks and festival dates.
+            Hourly archive filenames still follow the server’s TZ.
           </div>
         </div>
       </Card>
@@ -306,7 +300,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             </SelectContent>
           </Select>
           <div className="field-hint">
-            Sets station-facing display language and clock style. US English uses AM/PM for visible clock times. Applies live.
+            Display language and clock style. US English shows AM/PM.
           </div>
         </div>
       </Card>
@@ -323,10 +317,9 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              On: <code>/</code> and <code>/listen</code> ask for the station password
-              before showing the player. Hides the interface only — the now-playing
-              JSON stays public, so pair it with the stream password to actually gate
-              the audio. Applies live.
+              On, <code>/</code> and <code>/listen</code> ask for the station password before showing the
+              player. It hides the interface only: the now-playing JSON stays public, so add the stream
+              password to gate the audio.
             </div>
           </div>
 
@@ -345,12 +338,10 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Icecast checks every listener connect against the controller, on every
-              mount. Turning this on or off needs a mixer restart (Broadcast & mixer) to
-              re-render the Icecast config; password changes apply live. While it&apos;s
-              on, the tune-in files (<code>/listen.pls</code>, <code>/listen.m3u</code>)
-              are disabled, and if the controller is down new listeners can&apos;t
-              connect (already-tuned listeners keep playing).
+              Icecast checks every listener connect against the controller, on every mount. Turning it
+              on or off needs a mixer restart (Broadcast & mixer); password changes apply live. While
+              on, <code>/listen.pls</code> and <code>/listen.m3u</code> are disabled, and with the
+              controller down new listeners can&apos;t connect (those already tuned keep playing).
             </div>
           </div>
 
@@ -367,13 +358,11 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               className="w-[320px] max-w-full"
             />
             <div className="field-hint break-words">
-              One password for everyone, used by both locks above (Icecast is
-              basic-auth only, so there are no per-user accounts). The web player asks
-              for it once and remembers it. Radio apps, VLC, Sonos and the native app
-              tune in with <code>https://listener:PASSWORD@your-station/stream.mp3</code>
-              {' '}— or append <code>?auth=PASSWORD</code> where userinfo isn&apos;t
-              supported. No whitespace; max 128 chars. Required before either lock can
-              be turned on.
+              One password for everyone, used by both locks above; Icecast has no per-user accounts.
+              The web player asks once and remembers it. Radio apps, VLC, Sonos and the native app use{' '}
+              <code>https://listener:PASSWORD@your-station/stream.mp3</code>, or{' '}
+              <code>?auth=PASSWORD</code> where that form isn&apos;t supported. No whitespace, up to 128
+              characters. Needed before either lock can turn on.
             </div>
           </div>
         </div>
@@ -392,10 +381,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Off closes the request line instantly, no restart needed — the fast way to shut
-              requests down mid-raid. During the incident that prompted this page, the only
-              switch was an env var that needed a restart to flip; this applies live. Track picks
-              and everything else keep playing either way.
+              Off closes the request line at once, for a raid. Track picks and everything else keep playing.
             </div>
           </div>
 
@@ -414,8 +400,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              How many requested tracks may sit queued ahead of the auto-picker at once,
-              regardless of who asked. Clamped 1&ndash;50.
+              Requested tracks that may wait ahead of the auto-picker at once, whoever asked. 1&ndash;50.
             </div>
           </div>
 
@@ -434,8 +419,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Minimum gap enforced between any two requests, station-wide — the basic anti-spam
-              throttle. Clamped 5&ndash;600s.
+              Least time between any two requests, station-wide. 5&ndash;600s.
             </div>
           </div>
 
@@ -454,7 +438,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Requests any one IP address may make per hour. Clamped 1&ndash;100.
+              Requests one IP address may make per hour. 1&ndash;100.
             </div>
           </div>
 
@@ -473,8 +457,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Requests the whole station accepts per hour, summed across every listener.
-              Clamped 5&ndash;500.
+              Requests the whole station accepts per hour. 5&ndash;500.
             </div>
           </div>
 
@@ -493,8 +476,7 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              Blocks the same track being requested again until this many minutes have passed.
-              0 turns the check off. Clamped 0&ndash;1440.
+              Minutes before the same track can be requested again. 0 turns it off. 0&ndash;1440.
             </div>
           </div>
 
@@ -508,8 +490,8 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
               }
             />
             <div className="field-hint">
-              On: an IP can&apos;t queue a second request until its first one has played. Stops
-              one listener from stacking the whole queue with requests of their own.
+              On, an IP can&apos;t queue a second request until its first has played, so one listener
+              can&apos;t stack the queue.
             </div>
           </div>
         </div>
@@ -526,14 +508,11 @@ export function StationSection({ data, form, setForm, busy, saveSettings, fieldE
             }
           />
           <div className="field-hint">
-            On: <code>/schedule</code> and <code>/personas</code> include every
-            persona&apos;s soul, so an external site can render the whole roster with
-            bios in one request. Off (the default) publishes names, taglines and
-            avatars only. A soul is the persona&apos;s system prompt rather than a
-            written bio, so leave this off if yours carry private direction — the
-            tagline is the field meant for public display. Either way{' '}
-            <code>/dj</code> keeps publishing the on-air persona&apos;s soul, as it
-            always has. Applies live.
+            On, <code>/schedule</code> and <code>/personas</code> include every persona&apos;s soul, so
+            an external site can render the roster with bios in one request. Off (the default) publishes
+            names, taglines and avatars only. A soul is the persona&apos;s system prompt, so leave this
+            off if yours carry private direction. <code>/dj</code> publishes the on-air persona&apos;s soul
+            either way.
           </div>
         </div>
       </Card>

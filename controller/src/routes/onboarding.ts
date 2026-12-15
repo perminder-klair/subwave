@@ -30,6 +30,8 @@ import { currentSelection, readSelection } from '../setup/music-source.js';
 import { applySelection, prepareSelection } from '../setup/music-source-save.js';
 import { saveSecrets, SECRET_ENV_KEYS, secretValueIssue } from '../setup/secrets.js';
 import { getSetupStatus } from '../setup/firstRun.js';
+import { armAfterSetup } from '../setup/first-analysis.js';
+import { unreachableLlmHint } from '../setup/llm-reach-policy.js';
 import { stripManagedSecrets, stripManagedSettings } from '../setup/hosted.js';
 import { pingWith } from '../music/subsonic.js';
 
@@ -68,6 +70,10 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
   const keyIssue = apiKey ? secretValueIssue(apiKey) : null;
   if (keyIssue) return res.json({ ok: false, error: keyIssue });
 
+  // The server a self-hosted provider is called at, to explain a connection
+  // that fails (setup/llm-reach-policy.ts); empty for a cloud API.
+  let target = '';
+  let targetName = 'the server';
   try {
     let m: any;
     switch (provider) {
@@ -80,6 +86,7 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
       case 'openai-compatible':
         // noThinkFetch so a thinking model returns visible content, not reasoning.
         m = createOpenAI({ baseURL: baseUrl, apiKey: apiKey || 'unused', fetch: noThinkFetch }).chat(model);
+        target = baseUrl;
         break;
       case 'locca':
         // openai-compatible llama.cpp; base URL defaults to the host locca server.
@@ -88,6 +95,8 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
           apiKey: apiKey || 'unused',
           fetch: noThinkFetch,
         }).chat(model);
+        target = baseUrl || DEFAULT_LOCCA_BASE_URL;
+        targetName = 'locca';
         break;
       case 'google':
         m = createGoogleGenerativeAI(apiKey ? { apiKey } : {})(model);
@@ -114,6 +123,8 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
         }
         const url = ollamaUrl || 'http://localhost:11434';
         m = createOllama({ baseURL: url })(model);
+        target = url;
+        targetName = 'Ollama';
         break;
       }
     }
@@ -130,7 +141,8 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
     });
     res.json({ ok: true, sample: (out.text || '').trim().slice(0, 60) });
   } catch (err: any) {
-    res.json({ ok: false, error: err.message || 'LLM call failed' });
+    const hint = target ? unreachableLlmHint(err, target, targetName) : null;
+    res.json({ ok: false, error: hint || err.message || 'LLM call failed' });
   }
 });
 
@@ -159,7 +171,8 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
 
     // A music-source choice (#692) is validated against the router's plugin
     // manifests up front for the same reason: nothing is written if it fails.
-    const prevSelection = readSelection(await loadSetupConfig());
+    const before = await loadSetupConfig();
+    const prevSelection = readSelection(before);
     const music = b.music && typeof b.music === 'object' ? await prepareSelection(b.music, prevSelection) : null;
     if (music && !music.ok) throw new Error(music.error);
 
@@ -222,7 +235,15 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
       queue.log('error', `Post-onboarding playlist refresh failed: ${err.message}`),
     );
 
-    res.json({ ok: true, status: await getSetupStatus(), ...(managed.length ? { managed } : {}) });
+    const status = await getSetupStatus();
+    // The first finished setup of a new station arms the library's first
+    // analysis, whole-file loudness included, and tries it now
+    // (setup/first-analysis.ts). Setup is saved by now, so a failure here only
+    // logs.
+    await armAfterSetup({ completedBefore: before.setupCompletedAt, needsSetup: status.needsSetup, hosted: status.hosted })
+      .catch((err: any) => queue.log('error', `The first library analysis could not be armed: ${err.message}`));
+
+    res.json({ ok: true, status, ...(managed.length ? { managed } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, error: err.message || 'save failed' });
   }

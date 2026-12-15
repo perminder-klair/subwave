@@ -67,7 +67,7 @@ import { showKeyAt } from './show-boundary.js';
 import { programmeShowKey } from './resume-show.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transitions.js';
-import { buildSeamRead, readSeamMarkers } from './seam-read.js';
+import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
@@ -235,6 +235,22 @@ import * as seamAsk from './seam-ask-policy.js';
 
 // A queue row's id (S2): short, opaque, unique enough within one queue.
 const newQid = () => randomBytes(6).toString('hex');
+
+// The library's BPM and key for a track, for QueueItem.libraryMix (#2584):
+// one lean primary-key read (no acoustic blobs) at the moment a track is
+// queued or an untracked play starts, so the once-a-second seam read answers
+// from memory. Guarded: push() is on a listener request's critical path, and
+// a display stamp may never decide whether a track is queued.
+function libraryMixOf(id: string | null | undefined): QueueItem['libraryMix'] {
+  if (!id) return undefined;
+  try {
+    const rec = library.getPlaybackMeta(id);
+    if (!rec || (rec.bpm == null && rec.musicalKey == null)) return undefined;
+    return { bpm: rec.bpm ?? null, musicalKey: rec.musicalKey ?? null };
+  } catch {
+    return undefined;
+  }
+}
 
 // Placed voice drops as the voice chain holds them, back to back, each padded
 // like any clip; their lengths were measured when they came in (voice-drop.ts).
@@ -1273,6 +1289,7 @@ class Queue {
         ? introHostSpeech?.showKey ?? session.getSession()?.key ?? null
         : null,
       aiPicked,
+      libraryMix: libraryMixOf(track?.id),
       selectionShowAt: Number.isFinite(selectionAt) ? selectionAt : null,
       showKey: showKeyAt(typeof selectionAt === 'number' && Number.isFinite(selectionAt) ? selectionAt : Date.now()),
       block: block ?? undefined,
@@ -1385,6 +1402,21 @@ class Queue {
       this.persist();
     }
     return dropped;
+  }
+
+  // Fill QueueItem.libraryMix (#2584) on the rows that lack it, once the
+  // library is open: rows recovered from a queue.json written before the stamp
+  // existed, and a play the watcher stamped before library.load() finished
+  // (getPlaybackMeta answers null until then). Boot calls it once; a row whose
+  // track the library doesn't hold simply stays unstamped.
+  backfillLibraryMix(): number {
+    let filled = 0;
+    for (const item of [this.current, ...this.upcoming]) {
+      if (!item || item.libraryMix) continue;
+      const stamp = libraryMixOf(item.track?.id);
+      if (stamp) { item.libraryMix = stamp; filled++; }
+    }
+    return filled;
   }
 
   // Resolve {bpm, key} for a queued track: from the track object if it carries
@@ -3387,6 +3419,16 @@ class Queue {
       // but, like a manual or rotate jingle, no voice.* or dj.say webhook: a
       // relay posting DJ speech would otherwise post the ID every N songs.
       if (kind !== 'jingle') {
+        // The seam read's own list of what aired (seam-read.ts): the mixer's
+        // marker keeps only the latest clip.
+        noteSpokenClip({
+          voiceId: handoff.voiceId,
+          airedAt,
+          channel,
+          kind,
+          personaName: persona?.name ?? (meta.personaName as string | undefined) ?? null,
+          durationMs: handoff.clipMs,
+        });
         notifySpoken({
           voiceId: handoff.voiceId,
           kind,
@@ -5180,6 +5222,7 @@ class Queue {
           album: np.album,
         },
         requestedBy: null,
+        libraryMix: libraryMixOf(np.subsonic_id),
         startedAt: new Date().toISOString(),
         source: 'auto',
       };

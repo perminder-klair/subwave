@@ -97,6 +97,16 @@ import {
   rawMaxTrackSec,
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
+import {
+  applyTurnOn,
+  DEFAULTS_REVISION,
+  defaultsUpgradeLine,
+  pendingTurnOn,
+  storedDefaultsRevision,
+  toSaveAtBoot,
+  voiceLevellingUnset,
+  type SettingPath,
+} from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
@@ -372,6 +382,24 @@ const storedRuntime = (v: unknown): 'agentic' | 'direct' | undefined =>
 let candidatePoolMigrated = false;
 export function migratedFromCandidatePool(): boolean {
   return candidatePoolMigrated;
+}
+
+// What load() switched on for this station that no save has written yet
+// (settings/defaults-upgrade.ts); boot saves it once.
+let defaultsUpgradePending: SettingPath[] = [];
+
+/**
+ * Saves the recommended defaults load() switched on, once, through update(),
+ * so settings.json and the mixer's files hold them and an operator's later
+ * "off" sticks. Returns the booth line to write, or null when there was
+ * nothing to save. Boot calls it before the mixer files are checked.
+ */
+export async function applyPendingDefaultsUpgrade(): Promise<string | null> {
+  const paths = defaultsUpgradePending;
+  if (paths.length === 0) return null;
+  await update({});
+  defaultsUpgradePending = [];
+  return defaultsUpgradeLine(paths);
 }
 
 export async function load() {
@@ -859,7 +887,7 @@ export async function load() {
     scheduleOverride,
     steer: normalizeSteer(stored.steer),
     tts: {
-      voiceLevelling: ttsVoiceLevellingSchema.catch(DEFAULTS.tts.voiceLevelling).parse(stored.tts?.voiceLevelling),
+      voiceLevelling: ttsVoiceLevellingSchema.catch(voiceLevellingUnset(stored)).parse(stored.tts?.voiceLevelling),
       // Station-wide voice switch. Coerce missing/non-boolean (every settings.json
       // written before this key existed) to the default `true`, so an upgrade is
       // byte-identical. See DEFAULTS.tts.enabled.
@@ -1314,6 +1342,7 @@ export async function load() {
       beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
+      wholeFile: typeof stored.audio?.wholeFile === 'boolean' ? stored.audio.wholeFile : DEFAULTS.audio.wholeFile,
       stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
         ? stored.audio.stemCacheGb
@@ -1488,6 +1517,14 @@ export async function load() {
           : DEFAULTS.musicSource.reportRealPath,
     },
   };
+  // Recommended defaults an upgrade turns on once for a station already
+  // running (settings/defaults-upgrade.ts). A station that never saved holds
+  // DEFAULTS, which already say on, so only one that saved has anything to
+  // write; boot saves it (applyPendingDefaultsUpgrade).
+  const turnOn = pendingTurnOn(storedDefaultsRevision(stored));
+  applyTurnOn(loaded, turnOn);
+  loaded.defaultsRevision = DEFAULTS_REVISION;
+  defaultsUpgradePending = toSaveAtBoot(stored, turnOn);
   setCache(loaded);
   if (typeof stored.timezone === 'string' && stored.timezone.trim() && !loaded.timezone) {
     console.warn(`[settings] ignoring invalid timezone "${stored.timezone.trim()}" — using Auto (container TZ)`);
@@ -2621,6 +2658,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     for (const k of [
       'embeddings',
       'vocalActivity',
+      'wholeFile',
       'beatGridBackgroundPaused',
       'beatGridPickTimeDevice',
       'wholeTrackBeatGrids',

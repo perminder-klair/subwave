@@ -8,6 +8,24 @@
 //   npm test -- --jobs 12        # run up to 12 files at once
 //   npm test -- --jobs auto      # one file per available CPU
 //   TEST_CONCURRENCY=8 npm test  # same as --jobs 8
+//   npm test -- --file-timeout 60   # kill a file still running after 60 s
+//   TEST_FILE_TIMEOUT=off npm test  # no file watchdog (a paused debugger)
+//
+// Nothing a file does can stall the run silently. node prints a file's results
+// only once its process exits, so a file that never exits used to hang the run
+// with no output at all (#2576). Two bounds now end it:
+//
+//   - --test-timeout fails a test still running after 180 s, by name, and the
+//     file's later tests still run. That is enough when nothing else keeps the
+//     process alive.
+//   - The file watchdog (test-utils/file-watchdog.ts) kills a file's whole
+//     process tree once it has run past the file limit (DEFAULT_FILE_TIMEOUT_
+//     SECONDS in test-utils/run-args.ts, or --file-timeout / TEST_FILE_TIMEOUT).
+//     That covers a test that left a ref'd timer, socket or child behind. The
+//     runner names the file as it kills it and again at the end, node reports
+//     it failed with whatever it printed, the other files run on, and the run
+//     exits non-zero. No watchdog on Windows (it reads `ps`), and a run where
+//     `ps` can't be read says once that the watchdog is off.
 //
 // Two shapes coexist: a plain script reporting one pass/fail off its exit
 // code, and the node:test shape reporting per assertion. Prefer node:test for
@@ -55,9 +73,10 @@
 
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
+import { startFileWatchdog } from './test-utils/file-watchdog.js';
 import { parseRunArgs, type RunArgs } from './test-utils/run-args.js';
 import { STATE_DIR_PREFIX, sweepStaleStateDirs } from './test-utils/stale-state-dirs.js';
 
@@ -70,7 +89,7 @@ try {
   console.error((error as Error).message);
   process.exit(1);
 }
-const { jobs, filter } = runArgs; // filter: optional substring
+const { jobs, filter, fileTimeoutMs } = runArgs; // filter: optional substring
 
 const files = readdirSync(scriptsDir)
   .filter((f) => f.endsWith('.test.ts'))
@@ -99,7 +118,17 @@ delete testEnv.MUSICBRAINZ_URL;
 // unref-server-sockets.ts: a fixture server's idle keep-alive connections no
 // longer hold a finished file open for 5 s). The spec reporter is forced so a
 // non-TTY doesn't fall back to TAP.
-const { status } = spawnSync(
+//
+// --test-timeout bounds each test, not the file or the run. The parent prints a
+// file's results only once its process exits, so a test whose promise never
+// settles used to stall the run silently (#2576); now it fails, named, and the
+// file's later tests still run. It can't end a process kept alive by a handle
+// the test left open (a ref'd timer or socket): the file watchdog below does.
+// The bound is three times the slowest test (stem-usage-orderings' two-process
+// walks, ~60 s on a dev box), so a busy host doesn't trip it.
+const TEST_TIMEOUT_MS = 180_000;
+const paths = files.map((f) => join(scriptsDir, f));
+const child = spawn(
   process.execPath,
   [
     '--import',
@@ -110,8 +139,9 @@ const { status } = spawnSync(
     pathToFileURL(join(scriptsDir, 'test-utils', 'unref-server-sockets.ts')).href,
     '--test',
     `--test-concurrency=${jobs}`,
+    `--test-timeout=${TEST_TIMEOUT_MS}`,
     '--test-reporter=spec',
-    ...files.map((f) => join(scriptsDir, f)),
+    ...paths,
   ],
   {
     stdio: 'inherit',
@@ -119,5 +149,38 @@ const { status } = spawnSync(
   },
 );
 
+// The file watchdog (test-utils/file-watchdog.ts): a file whose process is
+// still running past the limit has its process tree killed, and node reports it
+// failed with whatever it printed. Named here as it happens, and again last.
+const killed: string[] = [];
+const stopWatchdog = child.pid === undefined || fileTimeoutMs === null
+  ? () => {}
+  : startFileWatchdog({
+    runnerPid: child.pid,
+    files: paths,
+    limitMs: fileTimeoutMs,
+    onKill: (path, elapsedMs) => {
+      const name = path.slice(scriptsDir.length + 1);
+      killed.push(name);
+      console.error(`\n✖ ${name} was still running after ${Math.round(elapsedMs / 1000)} s, past the ${fileTimeoutMs / 1000} s file limit: killed its process tree. Its output so far is reported with its results.\n`);
+    },
+    onUnavailable: (reason) => {
+      console.error(`\n⚠ The file watchdog is off for this run (${reason}): a file that never exits will hang the run without output.\n`);
+    },
+  });
+
+const status = await new Promise<number>((resolve) => {
+  child.on('error', (error) => {
+    console.error(`Could not start node --test: ${error.message}`);
+    resolve(1);
+  });
+  child.on('exit', (code) => resolve(code ?? 1));
+});
+stopWatchdog();
+if (killed.length > 0) {
+  console.error(`\n✖ The file watchdog killed ${killed.length} file(s) still running past ${(fileTimeoutMs ?? 0) / 1000} s (--file-timeout, TEST_FILE_TIMEOUT):`);
+  for (const name of killed) console.error(`  ${name}`);
+}
+
 rmSync(stateDir, { recursive: true, force: true });
-process.exit(status ?? 1);
+process.exit(killed.length > 0 && status === 0 ? 1 : status);

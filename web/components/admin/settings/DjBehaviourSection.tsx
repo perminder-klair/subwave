@@ -91,7 +91,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
       <SectionHeader
         eyebrow="dj behaviour"
         title="When and how the DJ speaks."
-        sub="Where scheduled speech lands, how segments gather their facts, and the cues around a show change. Voices live under TTS voice; what plays lives under Music selection."
+        sub="Where scheduled speech lands, how segments gather their facts, and the cues around a show change."
       />
 
       <Card title="Talk placement" sub="when scheduled speech may air">
@@ -140,9 +140,9 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
           />
           <div {...segmentRuntimeAria.descriptionProps} className="field-hint">
             Both use the same briefs, schedules, cooldowns and evidence rules. <strong>Direct</strong>{' '}
-            fetches the skill&apos;s data in the controller and makes one writing call, and suits small or
-            local models. <strong>Agentic</strong> lets a tool-capable model decide how to use the skill&apos;s
-            tools; its runs share the agent deadline under Music selection.
+            fetches the skill&apos;s data and makes one writing call; it suits small or local models.{' '}
+            <strong>Agentic</strong> lets a tool-capable model decide how to use the skill&apos;s tools, within
+            the agent deadline under Music selection.
           </div>
         </div>
       </Card>
@@ -187,8 +187,8 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
             onChange={v => setBehaviour({ releaseYearMentions: v as typeof form.djBehaviour.releaseYearMentions })}
           />
           <div {...linkStyleAria.descriptionProps} className="field-hint">
-            Release years stay verified in the library. This sets how often one is handed to the DJ for a
-            link, so links stay grounded without every one sounding like metadata.
+            How often a verified release year is handed to the DJ for a link, so not every link
+            sounds like metadata.
           </div>
         </div>
       </Card>
@@ -216,8 +216,9 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
             className="max-w-[200px]"
           />
           <div className="field-hint">
-            The music comes back by itself at this limit, even if the mic is still open or the console
-            has gone. It can&apos;t be turned off. {MIC_MAX_SECONDS_BOUNDS.min}&ndash;{MIC_MAX_SECONDS_BOUNDS.max}.
+            The music comes back at this limit, even with the mic still open or the console gone.
+            It can&apos;t be turned off.
+            {MIC_MAX_SECONDS_BOUNDS.min}&ndash;{MIC_MAX_SECONDS_BOUNDS.max}.
           </div>
           <SettingsFieldError path="mic.maxSeconds" errors={fieldErrors} {...micLimitAria.errorProps} />
         </div>
@@ -235,10 +236,9 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
               className="max-w-[200px]"
             />
             <div className="field-hint">
-              In Manual (and Assist, which runs as Manual for now), the clock starts when your last
-              track ends and the fallback playlist takes over: a track of yours queued or still playing
-              holds it, however long. Every on-air press starts it again. When it runs out the station
-              switches itself back to Auto and the DJ picks again. It can't be turned off.{' '}
+              In Manual (and Assist, which runs as Manual for now) the clock starts when your last track
+              ends; a track of yours queued or playing holds it, and every on-air press restarts it. When
+              it runs out the station returns to Auto. It can&apos;t be turned off.{' '}
               {AUTO_RETURN_MINUTES_BOUNDS.min}&ndash;{AUTO_RETURN_MINUTES_BOUNDS.max}.
             </div>
             <SettingsFieldError path="autoReturn.minutes" errors={fieldErrors} {...autoReturnAria.errorProps} />
@@ -256,8 +256,8 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
               className="max-w-[200px]"
             />
             <div className="field-hint">
-              On shows with Pause-and-talk enabled, eligible skill segments at least this long pause the
-              music and speak in the clear. Shorter segments keep the usual ducked delivery. 5&ndash;90.
+              On shows with Pause-and-talk, skill segments at least this long pause the music and speak
+              in the clear; shorter ones stay ducked. 5&ndash;90.
             </div>
             <SettingsFieldError path="pauseTalkMinSeconds" errors={fieldErrors} {...pauseTalkAria.errorProps} />
           </div>
@@ -297,9 +297,8 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
             </div>
           </div>
           <div className="field-hint mt-3">
-            Every DJ script carries this much recent aired speech so the host can avoid repeating topics
-            and phrasing. Larger values use more model context. The session rolls after four hours;
-            extended and storyteller segments keep their longer per-line detail automatically.
+            How much recent aired speech each DJ script carries, so the host avoids repeating itself.
+            More uses more model context. The session rolls after four hours.
           </div>
         </Card>
 
@@ -326,16 +325,15 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
 
         <Card title="Extended Sleeve Notes" sub="coming soon">
           <div className="field-hint">
-            Soon, the DJ will be able to add optional, source-backed editorial notes, such as release
-            credits or wider artist context, with provider provenance. Album, trusted release year and
-            station-play history already come from today&apos;s Verified Facts packet; this future layer
-            will stay opt-in and separate from show steering.
+            Coming: optional, source-backed editorial notes such as release credits or artist
+            context, with their source named. Album, release year and station-play history already
+            come from the Verified Facts packet.
           </div>
         </Card>
       </Advanced>
 
       <SaveBar
-        note="DJ behaviour applies to newly scheduled speech straight away · no mixer restart."
+        note="DJ behaviour applies to newly scheduled speech straight away."
         busy={busy}
         onSave={save}
         saveLabel="Save DJ behaviour"

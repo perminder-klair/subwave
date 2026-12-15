@@ -33,6 +33,7 @@ import { saveSecrets, SECRET_ENV_KEYS } from '../../setup/secrets.js';
 import { forgetDiscogsRefusal } from '../../music/discogs.js';
 import { stripSecretControlChars } from '../../schemas/settings.js';
 import { taggerView } from '../../broadcast/tagger.js';
+import { wholeFileDecision } from '../../music/whole-file-switch.js';
 import { scheduledTagView } from '../../broadcast/tag-schedule.js';
 import { currentMode as budgetCurrentMode } from '../../broadcast/dj-budget.js';
 import { skillCatalog } from '../../skills/_agent.js';
@@ -85,6 +86,10 @@ router.get('/settings', requireAdmin, async (req, res) => {
       taggerSchedule: await scheduledTagView().catch(() => null),
       // Daily-token-budget tier (normal|soft|hard); 'normal' when the cap is off.
       budget: { mode: budgetCurrentMode() },
+      // The whole-file analysis lane as it runs (music/whole-file-switch.ts):
+      // `source: 'env'` locks the Library toggle, since ANALYZE_WHOLE_FILE set
+      // either way overrules values.audio.wholeFile.
+      wholeFileLane: wholeFileDecision(),
       ollama: { url: config.ollama.url, model: config.ollama.model },
       // Password never leaves the process (passSet only). Env flags are
       // per-field because server.ts applies setup-config per-field. This is
@@ -110,6 +115,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         handover: { offsetMinutes: handoverOffsetMinutes() },
         // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
         autoReturn: { minutes: autoReturnMinutes() },
+        // The DJ Behaviour form saves and hydrates both live-mic controls here.
+        mic: s.mic,
         djBehaviour: s.djBehaviour,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,

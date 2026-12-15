@@ -1463,6 +1463,52 @@ export function fishAudioIssue(cloud: unknown): string | null {
   return null;
 }
 
+// ─── from controller/src/schemas/peaks.ts ────────────────────────────────
+
+// The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
+// query and its answer. Mirrored into the web bundle, so a player and the
+// controller read one definition of each.
+
+// A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
+export const PEAKS_SONG_ID_MAX = 200;
+
+// `songId` names the track the player is showing: the on-air track, one of the
+// plays just before it, or the one up next. Absent means the on-air track.
+// `n` is left to the route's barCount(), which reads a value that is not a
+// number as the default, as the admin read does: never an error.
+export const nowPlayingPeaksQuerySchema = z.object({
+  songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
+});
+
+// Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
+// this client does not know still reads as "no bars".
+export const PEAKS_UNAVAILABLE_REASONS = ['not-measured', 'no-curve', 'too-short'] as const;
+
+// Which of the plays a listener may ask about this one is. `next` has not aired:
+// its cues are the queue's forecast until it does, so ask again once it is on air.
+// A value this client does not know reads as `next`, the one that asks again,
+// never as a final answer.
+export const PEAKS_PLAYS = ['on-air', 'recent', 'next'] as const;
+
+export const nowPlayingPeaksSchema = z.object({
+  id: z.string(),
+  play: z.enum(PEAKS_PLAYS).catch('next'),
+  // n bars from 0 to 1 across the WHOLE file, 0 to durationMs; null when the
+  // track has none (`reason` says why), so the player keeps its stand-in.
+  peaks: z.array(z.number()).nullable(),
+  reason: z.enum(PEAKS_UNAVAILABLE_REASONS).optional().catch(undefined),
+  durationMs: z.number().optional(),
+  // What a bar measures. Draw only the scales you know.
+  scale: z.string().optional(),
+  // The span of the file this play airs, in file time. The listener's clock
+  // (elapsed since now-playing's start) is file time less cueInMs; null means
+  // the file's own start or end.
+  cueInMs: z.number().nullable().optional(),
+  cueOutMs: z.number().nullable().optional(),
+});
+
+export type NowPlayingPeaks = z.infer<typeof nowPlayingPeaksSchema>;
+
 // ─── from controller/src/schemas/persona.ts ──────────────────────────────
 
 // Shared persona + prompt-library schema — a DJ persona's shape and the
@@ -2546,6 +2592,10 @@ export const playlistGenerationResultSchema = z.object({
     energy: z.string().nullable(),
     moods: z.array(z.string()),
     instrumental: z.boolean().nullable(),
+    // Optional: a controller from before the deck showed tempo and key sends
+    // neither, and the web must still read its answer mid-upgrade.
+    bpm: z.number().nullable().optional(),
+    key: z.string().nullable().optional(),
   })),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -2569,6 +2619,19 @@ export type PlaylistGenerationResult = z.infer<typeof playlistGenerationResultSc
 // name the library list then has to render; the save modal's input runs the
 // same rule as an inline error rather than a silent maxLength truncation.
 export const PLAYLIST_NAME_MAX = 120;
+
+// The description saved as the Navidrome playlist's comment. Lenient like the
+// knobs: the curator writes it, so a long one is cut, never refused.
+export const PLAYLIST_COMMENT_MAX = 500;
+
+// How many new tracks one sync may append, and how many past syncs a recipe
+// remembers. A cap outside the range reads as absent (the stored one stands).
+export const PLAYLIST_SYNC_CAP_MAX = 100;
+export const PLAYLIST_SYNC_HISTORY_MAX = 12;
+
+// The most tracks one flow read scores or arranges. A longer deck is read up
+// to here: the arrange walk is n², on the controller's only thread.
+export const PLAYLIST_FLOW_MAX = 1000;
 
 // Explicit null reads as absent — the hand-rolled readers these replace used
 // `typeof v === 'string' ? v : undefined`, so null has always meant "not set".
@@ -2691,7 +2754,44 @@ export const playlistSaveSchema = z.preprocess(
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
+    // All three are optional and lenient: a caller from before they existed
+    // sends none, and saves exactly as it did.
+    comment: z.unknown().optional().transform((v) =>
+      (typeof v === 'string' ? v.trim().slice(0, PLAYLIST_COMMENT_MAX) : undefined)),
+    public: z.unknown().optional().transform((v) => (typeof v === 'boolean' ? v : undefined)),
+    perSyncCap: z.unknown().optional().transform((v) =>
+      (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= PLAYLIST_SYNC_CAP_MAX ? (v as number) : undefined)),
   }),
+);
+
+// POST /playlists/flow — the seams of a deck in the order given, or in a
+// better-flowing one when `arrange` is set. The ids are the deck's, duplicates
+// included, so the answer speaks in positions.
+export const playlistFlowSchema = z.preprocess(
+  playlistBody,
+  z.object({
+    songIds: playlistIdList.refine((ids) => ids.length > 0, 'songIds is required'),
+    arrange: z.unknown().optional().transform((v) => v === true),
+    arc: playlistText,
+  }),
+);
+
+// POST /playlists/similar — stand-ins for one deck track.
+export const playlistSimilarSchema = z.preprocess(
+  playlistBody,
+  z.object({
+    trackId: z.string({ error: 'trackId is required' }).trim().min(1, 'trackId is required').max(200),
+    // The track the stand-in would follow, so each one says how it mixes in.
+    afterId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    excludeTrackIds: playlistIdList,
+  }),
+);
+
+// POST /playlists/match — how many library tracks the recipe's own filters
+// leave. Knobs only, lenient as everywhere.
+export const playlistMatchSchema = z.preprocess(
+  playlistBody,
+  z.object({ knobs: playlistLooseRecord }),
 );
 
 // POST /playlists/:id/tracks — append.
@@ -2776,6 +2876,7 @@ export function normalizeRecipeRow(raw: unknown): {
   createdAt: string;
   lastSyncedAt: string | null;
   lastResult: { added: number; at: string } | null;
+  history: Array<{ added: number; at: string }>;
 } | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -2795,6 +2896,13 @@ export function normalizeRecipeRow(raw: unknown): {
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
     lastSyncedAt: typeof r.lastSyncedAt === 'string' ? r.lastSyncedAt : null,
     lastResult,
+    // Past syncs, newest first. A row from before the history reads as none.
+    history: (Array.isArray(r.history) ? r.history : [])
+      .filter((h): h is { added: number; at: string } =>
+        !!h && typeof h === 'object' && Number.isInteger((h as { added?: unknown }).added)
+        && typeof (h as { at?: unknown }).at === 'string')
+      .map((h) => ({ added: h.added, at: h.at }))
+      .slice(0, PLAYLIST_SYNC_HISTORY_MAX),
   };
 }
 
@@ -2819,7 +2927,7 @@ export const PROVIDER_GROUPS = ['network', 'vendor', 'gateway'] as const;
 export type ProviderGroup = (typeof PROVIDER_GROUPS)[number];
 
 // The reasoning rules in capabilities.ts a fixed-endpoint gateway can pick.
-export type GatewayReasoningRule = 'openaiModels' | 'minimalWhenOff' | 'vendorRouted';
+export type GatewayReasoningRule = 'openaiModels' | 'noneWhenOff' | 'vendorRouted' | 'openaiModelsElseNone';
 
 export interface LlmProviderEntry {
   id: string;
@@ -2908,18 +3016,20 @@ export const LLM_PROVIDER_CATALOG: readonly LlmProviderEntry[] = [
     id: 'requesty', label: 'Requesty', longLabel: 'Requesty (multi-vendor aggregator)', blurb: 'Multi-vendor aggregator',
     group: 'gateway', kind: 'cloud', envVar: 'REQUESTY_API_KEY', keyPlaceholder: 'Requesty API key',
     exampleModel: 'openai/gpt-4o-mini', cliLabel: 'Requesty — multi-vendor',
-    openaiCompatible: { baseUrl: 'https://router.requesty.ai/v1', reasoning: 'minimalWhenOff' },
+    openaiCompatible: { baseUrl: 'https://router.requesty.ai/v1', reasoning: 'noneWhenOff' },
     embedding: { defaultModel: 'openai/text-embedding-3-small', suggestions: VENDOR_PREFIXED_OPENAI_EMBEDDING_MODELS },
   },
   {
-    // Bare OpenAI ids (gpt-5.4-mini), not `vendor/model`, so OpenAI's own
-    // reasoning rule, never Requesty's: dotted GPT-5s reject 'minimal' (#2097).
+    // Bare ids from many vendors (gpt-5.4-mini, claude-haiku-5.5,
+    // deepseek-v4.1-flash), not `vendor/model`: OpenAI's own rule for OpenAI
+    // ids (dotted GPT-5s reject 'minimal', #2097), 'none' when off for the
+    // rest, or a thinking-by-default model (DeepSeek) thinks with reasoning off.
     // GET /models answers a bad or missing bearer with 401 invalid_api_key.
     id: 'cheaperinference', label: 'Cheaper Inference', longLabel: 'Cheaper Inference (multi-vendor aggregator)',
     blurb: 'Multi-vendor aggregator',
     group: 'gateway', kind: 'cloud', envVar: 'CHEAPER_INFERENCE_API_KEY', keyPlaceholder: 'Cheaper Inference API key',
     exampleModel: 'gpt-5.4-mini', cliLabel: 'Cheaper Inference — multi-vendor',
-    openaiCompatible: { baseUrl: 'https://api.cheaperinference.com/v1', reasoning: 'openaiModels' },
+    openaiCompatible: { baseUrl: 'https://api.cheaperinference.com/v1', reasoning: 'openaiModelsElseNone' },
     embedding: { defaultModel: 'text-embedding-3-small', suggestions: OPENAI_EMBEDDING_MODELS },
   },
   {
@@ -3067,10 +3177,15 @@ export type QueueClearKeptReason = (typeof QUEUE_CLEAR_KEPT_REASONS)[number];
 // the SDK's medium. A second announced upgrade change (#2450) is to reasoning
 // off, not Default: a Gemini id behind a hosted OpenAI-compatible proxy now
 // sends 'none' ('low' on the generations that cannot stop thinking) where it
-// sent nothing, unless the leg's Request parameters set the thinking. A level is only ever read while reasoning is on, and only
-// on a leg reasoningEffortOffered() accepts; anywhere else it is kept in
-// settings but sends nothing, so a saved level survives a provider switch and
-// back.
+// sent nothing, unless the leg's Request parameters set the thinking.
+// A third announced change (#2555) is to reasoning off and forced calls on
+// Requesty: they send 'none' where they sent 'minimal', which Requesty's
+// router refused with a 400 for every model id. A fourth (#2564) is also to
+// reasoning off: a non-OpenAI id on Cheaper Inference now sends 'none' where
+// it sent nothing (still nothing for Gemini 3+ and Gemma). A level is only
+// ever read while reasoning is on, and only on a leg reasoningEffortOffered()
+// accepts; anywhere else it is kept in settings but sends nothing, so a saved
+// level survives a provider switch and back.
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
@@ -3113,6 +3228,13 @@ export function geminiModelId(modelId: unknown): boolean {
 const GEMMA_MODEL_RE = /(^|\/)gemma-/i;
 export function gemmaModelId(modelId: unknown): boolean {
   return GEMMA_MODEL_RE.test(String(modelId || ''));
+}
+
+// Any OpenAI model id, bare (gpt-4o, gpt-5.4-mini, o3, chatgpt-4o-latest,
+// codex-mini-latest), on a gateway that serves several vendors' bare ids.
+const OPENAI_MODEL_RE = /^(?:gpt-|o\d|chatgpt-|codex-)/i;
+export function openaiModelId(modelId: unknown): boolean {
+  return OPENAI_MODEL_RE.test(String(modelId || ''));
 }
 
 // OpenAI ids that take reasoning_effort; gpt-4-class models 400 on any effort.
@@ -3193,7 +3315,8 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
       return false;
     default:
       if (gatewayRule === 'openaiModels') return openaiReasoningModelId(model);
-      if (gatewayRule === 'minimalWhenOff') return true;
+      if (gatewayRule === 'noneWhenOff') return true;
+      if (gatewayRule === 'openaiModelsElseNone') return openaiModelId(model) ? openaiReasoningModelId(model) : !gemmaModelId(model);
       if (gatewayRule === 'vendorRouted') return !gemmaModelId(model);
       return false;
   }
@@ -4845,6 +4968,7 @@ export const localeSchema = z
 export const audioPatchSchema = settingsBlockOf({
   embeddings: settingsBoolLike(),
   vocalActivity: settingsBoolLike(),
+  wholeFile: settingsBoolLike(),
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
@@ -7402,6 +7526,24 @@ export const seamMarkersSchema = z.object({
      *  tail added); absent when its file can't be read. */
     durationSec: z.number().optional(),
   }).optional(),
+  /** The DJ speech that aired in the last two minutes, oldest first: the
+   *  mixer's marker names only its latest clip, so the lines of a
+   *  multi-voice exchange (banter) each replace the one before. From the
+   *  controller's own record of what aired, so it starts empty after a
+   *  restart and omits a clip whose air time was not measured. An over-music
+   *  jingle ID is not speech and is never listed, though `voice` can name
+   *  one. `kind` is the segment's ('link', 'banter', ...); `personaName` is
+   *  the persona the line was written for (an exchange names every speaker,
+   *  the host included), absent when the segment named none. Absent on an
+   *  older station. */
+  voices: z.array(z.object({
+    startedAt: z.number(),
+    voiceId: z.string(),
+    channel: z.enum(['say', 'intro']).optional(),
+    kind: z.string().optional(),
+    personaName: z.string().optional(),
+    durationSec: z.number().optional(),
+  })).optional(),
   /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
   pauseTalk: z.object({
     startedAt: z.number(),
@@ -7513,6 +7655,7 @@ export const WEBHOOK_EVENTS = [
   'dj.say',              // station ID / weather / hourly — heavy-ducked voice
   'dj.link',              // between-track auto-DJ link — light-ducked voice
   'request.received',    // a listener submitted a request
+  'track.like',          // a song was liked: a listener's heart or the operator's, once per new like
   // The same speech as dj.say/dj.link, but as a WINDOW rather than a ping:
   // start carries the measured duration, end fires when the words finish (#1382).
   // Subscribe to these instead of dj.* when you need the segment's real extent.

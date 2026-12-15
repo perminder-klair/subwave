@@ -264,7 +264,10 @@ router.get('/now-playing', async (req, res) => {
       }
     }
     // cueOutSec and gridCrossSec are mixer/queue coordination state, not
-    // listener metadata.
+    // listener metadata, so the raw stamps stay off this poll. A player that
+    // draws the track's waveform gets the aired span from
+    // GET /now-playing/peaks instead (`cueInMs`/`cueOutMs`, #2585), on purpose:
+    // it is the one read that needs it, asked once per track.
     if (nowPlaying) {
       delete nowPlaying.cueOutSec;
       delete nowPlaying.gridCrossSec;

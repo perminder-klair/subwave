@@ -217,7 +217,7 @@ export interface EmbeddingEnrichmentForm {
   lyrics: boolean;
 }
 
-/** Energy from the measured audio (music/propagated-energy.ts); both opt-in. */
+/** Energy from the measured audio (music/propagated-energy.ts); fillEmpty is on by default, overruleLlm opt-in. */
 export interface AudioEnergyForm {
   fillEmpty: boolean;
   overruleLlm: boolean;

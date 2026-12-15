@@ -104,7 +104,7 @@ export default function SkillsPanel() {
   const communityQuery = useCommunitySkillsQuery(adminFetch, queryEnabled);
   const settingsQuery = useSettingsQuery<{
     values?: {
-      personas?: Array<{ id?: string; name?: string; skills?: string[] | null }>;
+      personas?: Array<{ id?: string; name?: string; tagline?: string; avatar?: unknown; skills?: string[] | null }>;
       shows?: Array<{ id?: string; name?: string; personaId?: string; segmentSkill?: string; preparationSkill?: string }>;
     };
   }>({ adminFetch, enabled: queryEnabled });
@@ -122,6 +122,8 @@ export default function SkillsPanel() {
       personas: ps.map(p => ({
         id: String(p.id || ''),
         name: String(p.name || ''),
+        tagline: typeof p.tagline === 'string' ? p.tagline : '',
+        avatar: !!p.avatar,
         skills: Array.isArray(p.skills) ? p.skills.map(String) : null,
       })).filter(p => p.id) as PersonaLite[],
       shows: sh.map(s => ({

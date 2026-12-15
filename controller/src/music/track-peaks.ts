@@ -44,8 +44,10 @@ const SHORT_TERM_WINDOW_MS = 3_000;
 const ABS_GATE_TENTHS = -700;
 
 // Why a track has no bars:
-//   not-measured  the whole-file loudness pass has not read it (the pass is
-//                 opt-in, or the figure predates the curve);
+//   not-measured  the whole-file loudness pass has not read it (it has not
+//                 reached the track yet, the lane is off (Library toggle or
+//                 ANALYZE_WHOLE_FILE=0),
+//                 or the figure predates the curve);
 //   no-curve      the pass ran and had no curve to give (the stored
 //                 unavailable marker), or the stored value does not parse;
 //   too-short     the file is shorter than one 3 s window: measured, and

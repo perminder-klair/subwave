@@ -333,16 +333,20 @@ export function startTagger(
 // Standalone analysis pass (bpm/key/intro + CLAP audio embeddings). `audio` and
 // `vocal` force backfill scopes that re-target rows missing an audio vector /
 // vocal_ranges_json. Same single-flight slot; caller rejects when tagger.running.
-export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean } = {}) {
-  const { limit, audio, vocal } = opts;
+export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean; wholeFile?: boolean } = {}) {
+  const { limit, audio, vocal, wholeFile } = opts;
   const args = ['src/music/analyze-library.ts'];
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (audio) args.push('--audio');
   if (vocal) args.push('--vocal');
+  // The whole-file backfill for this run even when the lane is off
+  // (music/whole-file-switch.ts): the first analysis after setup (setup/first-analysis.ts).
+  if (wholeFile) args.push('--whole-file');
   const detail = [
     Number.isFinite(limit) && (limit as number) > 0 ? `limit=${limit}` : null,
     audio ? 'audio' : null,
     vocal ? 'vocal' : null,
+    wholeFile ? 'whole-file' : null,
   ]
     .filter(Boolean)
     .join(', ');

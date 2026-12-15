@@ -158,7 +158,9 @@ test('the audible-end controls hydrate, save and dirty the Broadcast section onl
   for (const path of ['transitions.equalPowerCrossfade', 'transitions.fadeAudibleEnd', 'transitions.fadeAudibleEndDb']) {
     const edited = structuredClone(baseline);
     const leaf = path.split('.')[1] as 'equalPowerCrossfade' | 'fadeAudibleEnd' | 'fadeAudibleEndDb';
-    (edited.transitions as unknown as Record<string, unknown>)[leaf] = leaf === 'fadeAudibleEndDb' ? '30' : true;
+    const tr = edited.transitions as unknown as Record<string, unknown>;
+    // Flip, never set: an absent equal-power reads as on (the controller default).
+    tr[leaf] = leaf === 'fadeAudibleEndDb' ? '30' : !tr[leaf];
     assert.deepEqual(dirtyPaths(edited, baseline, keys), [path], path);
   }
 });

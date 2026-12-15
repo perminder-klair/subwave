@@ -10,10 +10,10 @@ import { fmtClock } from '../../../lib/format';
 import type { StationLocale } from '../../../lib/types';
 import { cn } from '../../../lib/cn';
 import { useZodForm, applyServerFieldErrors } from '@/lib/form';
-import { SwitchField, TextField, TextareaField } from '@/lib/form-fields';
-import { FieldLabel } from '@/components/ui/field';
+import { TextField, TextareaField } from '@/lib/form-fields';
 import { Card, Btn, Pill, Seg } from '../ui';
 import { SlotMenu } from '../schedule/bits';
+import { Bar } from './Bar';
 import { useShowPlaylistsQuery } from '../shows/queries';
 import {
   steerRequestSchema,
@@ -33,9 +33,12 @@ import {
   type SteerTrack,
   type TakeoverWindow,
 } from './queries';
-import { previewKeyOf, previewSizeKey, previewState, startSentence, type SteerPreview, type SteerStartInputs } from './steer-start';
+import { hasLean, previewKeyOf, previewSizeKey, previewState, startSentence, toggleLean, type SteerPreview, type SteerStartInputs } from './steer-start';
 
 const PRESETS = [15, 30, 60, 120];
+// Directions an operator reaches for most, one press each. A press adds the
+// phrase to the direction (or takes it back out); the text stays theirs to edit.
+const LEANS = ['more upbeat', 'mellower', 'older', 'newer', 'deeper cuts', 'the hits', 'less talk', 'more talk'];
 // Seg ids for the two ends that are not a minute count.
 const ONCE_SEG = 'once';
 const SCHEDULE_SEG = 'schedule';
@@ -249,8 +252,19 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
               </span>
             )}
             {live.prompt && <span className="text-[13px] font-bold break-words text-ink">{live.prompt}</span>}
-            <span className="mono-num text-[10px] text-muted">
-              {`ends ${fmtClock(live.expiresAt, tz, locale)} · ${Math.max(1, Math.ceil((live.expiresAt - now) / 60_000))} min left`}
+            {/* The steer's own length, run down from the left as it is spent. */}
+            <Bar
+              from="right"
+              value={(live.expiresAt - now) / (live.expiresAt - live.startedAt)}
+              className="mt-1 h-[5px] w-full bg-[color-mix(in_oklab,var(--accent)_22%,transparent)]"
+              fillClass="fill-vermilion"
+            />
+            <span className="mono-num flex items-baseline justify-between gap-2 text-[10px] text-muted">
+              <span>{`since ${fmtClock(live.startedAt, tz, locale)}`}</span>
+              <span>
+                <span className="text-[13px] font-bold text-ink">{Math.max(1, Math.ceil((live.expiresAt - now) / 60_000))}</span>
+                {` min left · ends ${fmtClock(live.expiresAt, tz, locale)}`}
+              </span>
             </span>
           </div>
           {queued.length > 0 && (
@@ -275,127 +289,155 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
           </Btn>
         </div>
       ) : (
-        <div className="@container grid gap-5">
-          <div className="grid gap-3">
-            <div className="grid gap-1.5">
-              <FieldLabel>Playlist</FieldLabel>
-              <Controller
-                control={form.control}
-                name="playlistId"
-                render={({ field }) => (
-                  <SlotMenu<string | null>
-                    ariaLabel="Choose a playlist to play exclusively"
-                    className="min-h-9 w-full min-w-0 justify-between text-[12px]"
-                    label={(
-                      <span className="min-w-0 flex-1 truncate text-left">
-                        {playlistName(field.value) ?? (playlistsQuery.isError ? 'playlists unavailable' : 'No playlist — steer by direction only')}
-                      </span>
-                    )}
-                    options={[
-                      { key: null, label: 'No playlist' },
-                      ...playlists.map(p => ({ key: p.id, label: p.songCount != null ? `${p.name} · ${p.songCount}` : p.name })),
-                    ]}
-                    onSelect={key => field.onChange(key)}
-                  />
-                )}
-              />
-              <span className="text-[10px] text-muted">
-                plays only this list, no repeats until it runs through
-              </span>
-            </div>
-            <div className="grid gap-1">
-              <TextareaField
-                control={form.control}
-                name="prompt"
-                label={hasPlaylist ? 'Direction (optional)' : 'Direction'}
-                rows={2}
-                maxLength={STEER_PROMPT_MAX}
-                placeholder="more upbeat 2020s pop, and keep the talk short"
-              />
-              <div className="flex justify-between gap-3 text-[10px] text-muted">
-                <span>nudges picks and talk; can't add music</span>
-                <span className="mono-num whitespace-nowrap">{promptLength} / {STEER_PROMPT_MAX}</span>
-              </div>
-            </div>
-          </div>
+        <div className="@container grid gap-3">
+          {/* What: the direction, and the phrases that go into it in one press. */}
           <div className="grid gap-1.5">
-            <div className="flex items-end justify-between gap-3">
-              <FieldLabel>For how long</FieldLabel>
-              <span className="mono-num flex items-baseline gap-1.5 text-[var(--accent)]" aria-live="polite">
-                {until === 'once'
-                  ? <span className="text-[12px] font-bold tracking-[0.12em] uppercase">one track</span>
-                  : endsAt != null
-                    ? <><span className="text-[10px] text-muted">until</span><span className="text-[22px] leading-none font-bold">{fmtClock(endsAt, tz, locale)}</span></>
-                    : <span className="text-[12px] text-muted">—</span>}
+            <TextareaField
+              control={form.control}
+              name="prompt"
+              label={hasPlaylist ? 'Direction (optional)' : 'Direction'}
+              rows={2}
+              maxLength={STEER_PROMPT_MAX}
+              placeholder="more upbeat 2020s pop, and keep the talk short"
+              className="[&_[data-slot=field-label]]:sr-only"
+            />
+            <div className="flex flex-wrap items-center gap-1">
+              <div role="group" aria-label="Add to the direction" className="contents">
+                {LEANS.map(lean => {
+                  const on = hasLean(promptValue, lean);
+                  return (
+                    <button
+                      key={lean}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => form.setValue('prompt', toggleLean(promptValue, lean), { shouldValidate: true, shouldDirty: true })}
+                      className={cn(
+                        'min-h-8 border px-2 py-[3px] text-[10px] font-medium transition-colors sm:min-h-0',
+                        on ? 'border-vermilion bg-[var(--accent-soft)] text-ink' : 'border-separator-strong text-muted hover:bg-[var(--overlay)] hover:text-ink',
+                      )}
+                    >
+                      {on ? '− ' : '+ '}{lean}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="mono-num ml-auto text-[10px] whitespace-nowrap text-muted" title="Nudges picks and talk; can't add music">
+                {promptLength} / {STEER_PROMPT_MAX}
               </span>
             </div>
-            {/* The strip and its exact-minutes box share a row, the box right-justified
-                into the space the strip leaves; a narrow card wraps it below. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Controller
-                control={form.control}
-                name="until"
-                render={({ field }) => (
-                  <Seg
-                    aria-label="Steer duration"
-                    fill="grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]"
-                    value={field.value === 'once' ? ONCE_SEG : field.value === 'schedule-change' ? SCHEDULE_SEG : String(minutes ?? '')}
-                    options={[
-                      { id: ONCE_SEG, label: 'once', title: 'Queue one track and store no steer' },
-                      ...PRESETS.map(m => ({ id: String(m), label: m < 60 ? `${m}m` : `${m / 60}h` })),
-                      { id: SCHEDULE_SEG, label: 'next show', title: 'Until the weekly schedule moves to the next show' },
-                    ]}
-                    onChange={id => {
-                      if (id === ONCE_SEG || id === SCHEDULE_SEG) {
-                        field.onChange(id === ONCE_SEG ? 'once' : 'schedule-change');
-                        form.setValue('minutes', undefined, { shouldValidate: true });
-                        return;
-                      }
-                      field.onChange('fixed');
-                      form.setValue('minutes', Number(id), { shouldValidate: true });
-                    }}
-                  />
-                )}
-              />
-              {until === 'fixed' && (
-                <div className="ml-auto flex items-center gap-2 text-[10px] text-muted">
-                  <span>or exactly</span>
-                  <TextField
-                    control={form.control}
-                    name="minutes"
-                    label="Minutes"
-                    numeric
-                    className="w-16 min-w-0 [&_[data-slot=field-label]]:sr-only [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
-                    min={STEER_MIN_MINUTES}
-                    max={STEER_MAX_MINUTES}
-                  />
-                  <span>min</span>
-                </div>
-              )}
-            </div>
-            {untilSchedule && (
-              <span className="text-[10px] text-muted">
-                {windowQuery.isError
-                  ? 'schedule unavailable; the end is set when you start'
-                  : windowQuery.data ? `until the next show · ${windowQuery.data.minutes} min` : 'reading the schedule…'}
-              </span>
-            )}
-            {until === 'once' && <span className="text-[10px] text-muted">no steer kept</span>}
           </div>
-          <div className="grid gap-3 @min-[480px]:grid-cols-2 [&_[data-slot=field-description]]:text-[11px] [&_[data-slot=field-description]]:leading-snug">
-            <SwitchField
+
+          {/* How long: the strip, an exact count beside it, and when that ends. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Controller
+              control={form.control}
+              name="until"
+              render={({ field }) => (
+                <Seg
+                  aria-label="Steer duration"
+                  fill="grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]"
+                  value={field.value === 'once' ? ONCE_SEG : field.value === 'schedule-change' ? SCHEDULE_SEG : String(minutes ?? '')}
+                  options={[
+                    { id: ONCE_SEG, label: 'once', title: 'Queue one track and store no steer' },
+                    ...PRESETS.map(m => ({ id: String(m), label: m < 60 ? `${m}m` : `${m / 60}h` })),
+                    { id: SCHEDULE_SEG, label: 'next show', title: 'Until the weekly schedule moves to the next show' },
+                  ]}
+                  onChange={id => {
+                    if (id === ONCE_SEG || id === SCHEDULE_SEG) {
+                      field.onChange(id === ONCE_SEG ? 'once' : 'schedule-change');
+                      form.setValue('minutes', undefined, { shouldValidate: true });
+                      return;
+                    }
+                    field.onChange('fixed');
+                    form.setValue('minutes', Number(id), { shouldValidate: true });
+                  }}
+                />
+              )}
+            />
+            {until === 'fixed' && (
+              <div className="flex items-center gap-1.5 text-[10px] text-muted">
+                <TextField
+                  control={form.control}
+                  name="minutes"
+                  label="Minutes"
+                  numeric
+                  className="w-14 min-w-0 [&_[data-slot=field-label]]:sr-only [&_input]:px-2 [&_input]:py-[6px] [&_input]:text-[12px]"
+                  min={STEER_MIN_MINUTES}
+                  max={STEER_MAX_MINUTES}
+                />
+                <span>min</span>
+              </div>
+            )}
+            <span className="mono-num ml-auto text-[11px] whitespace-nowrap text-muted" aria-live="polite">
+              {until === 'once'
+                ? 'one track, no steer kept'
+                : untilSchedule && windowQuery.isError
+                  ? 'the end is set when you start'
+                  : endsAt != null
+                    ? <>until <span className="text-[13px] font-bold text-vermilion">{fmtClock(endsAt, tz, locale)}</span></>
+                    : untilSchedule ? 'reading the schedule…' : '—'}
+            </span>
+          </div>
+
+          {/* With what: a playlist to keep to, and the two ways it can begin. */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Controller
+              control={form.control}
+              name="playlistId"
+              render={({ field }) => (
+                <SlotMenu<string | null>
+                  ariaLabel="Choose a playlist to play exclusively"
+                  className="min-h-8 min-w-[160px] flex-1 justify-between text-[11px]"
+                  label={(
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {playlistName(field.value) ?? (playlistsQuery.isError ? 'playlists unavailable' : 'Any music — no playlist')}
+                    </span>
+                  )}
+                  options={[
+                    { key: null, label: 'No playlist' },
+                    ...playlists.map(p => ({ key: p.id, label: p.songCount != null ? `${p.name} · ${p.songCount}` : p.name })),
+                  ]}
+                  onSelect={key => field.onChange(key)}
+                />
+              )}
+            />
+            <Controller
               control={form.control}
               name="startNow"
-              label="Start now"
-              description="skip the track already queued"
+              render={({ field }) => (
+                <Pill
+                  tone={field.value ? 'accent' : undefined}
+                  dot={field.value}
+                  pressed={field.value}
+                  onClick={() => field.onChange(!field.value)}
+                  title="Skip the track already queued, so the steer applies at once"
+                  className="min-h-8"
+                >
+                  Start now
+                </Pill>
+              )}
             />
-            <SwitchField
+            <Controller
               control={form.control}
               name="introduce"
-              label="Introduce on air"
-              description="the host flags the change before the first track"
+              render={({ field }) => (
+                <Pill
+                  tone={field.value ? 'accent' : undefined}
+                  dot={field.value}
+                  pressed={field.value}
+                  onClick={() => field.onChange(!field.value)}
+                  title="The host flags the change on air before the first track"
+                  className="min-h-8"
+                >
+                  Introduce on air
+                </Pill>
+              )}
             />
           </div>
+          {hasPlaylist && (
+            <span className="-mt-1.5 text-[10px] text-muted">plays only this list, no repeats until it runs through</span>
+          )}
+
           {preview && preview.picks.length > 0 && (
             <div className={cn('grid gap-0.5 border px-2.5 py-2 text-[11px]', shown === 'stale' ? 'border-ink/15 text-muted line-through' : 'border-ink/30 text-ink')}>
               <span className="text-[10px] text-muted no-underline">opening tracks</span>
@@ -413,28 +455,27 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
               )}
             </div>
           )}
-          <div className="grid gap-2 border-t border-ink/15 pt-3">
-          <div className="text-[11px] text-ink">{startSentence(preview, inputs, now)}</div>
-          <div className="grid grid-cols-2 gap-2">
-            <Btn
-              sm
-              disabled={busy || !form.formState.isValid || shown === 'valid'}
-              onClick={runPreview}
-              title={shown === 'valid'
-                ? 'Change the playlist, direction or length to preview again'
-                : shown === 'resized' ? 'No model call: the tracks are remembered' : 'One model call'}
-            >
-              {previewMutation.isPending
-                ? 'working it out…'
-                : shown === 'resized' ? 'Preview (no model call)' : 'Preview (one model call)'}
-            </Btn>
-            <Btn tone="accent" sm disabled={busy || !form.formState.isValid} onClick={start}>
-              {startMutation.isPending ? 'starting…' : 'Start steer →'}
-            </Btn>
-          </div>
-          <div className="text-[10px] text-muted">
-            schedule untouched · ends any takeover
-          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-ink/15 pt-2.5">
+            <div className="min-w-[180px] flex-1 text-[11px] leading-snug text-ink">
+              {startSentence(preview, inputs, now)}
+              <span className="text-muted"> Schedule untouched; ends any takeover.</span>
+            </div>
+            <div className="flex gap-1.5">
+              <Btn
+                sm
+                disabled={busy || !form.formState.isValid || shown === 'valid'}
+                onClick={runPreview}
+                title={shown === 'valid'
+                  ? 'Change the playlist, direction or length to preview again'
+                  : shown === 'resized' ? 'No model call: the tracks are remembered' : 'One model call'}
+              >
+                {previewMutation.isPending ? 'working it out…' : 'Preview'}
+              </Btn>
+              <Btn tone="accent" sm disabled={busy || !form.formState.isValid} onClick={start}>
+                {startMutation.isPending ? 'starting…' : 'Start steer →'}
+              </Btn>
+            </div>
           </div>
         </div>
       )}

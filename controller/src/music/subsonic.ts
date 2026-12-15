@@ -939,6 +939,21 @@ export async function getPlaylist(id, { signal, includeBlocked = false }: { sign
   return includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 
+// A playlist as the builder edits it: its own name, comment and visibility
+// beside every song it holds. Never-play tracks stay in, because the editor
+// saves the list it was shown and a filtered read would delete them from
+// Navidrome on the next save; the caller flags them instead.
+export async function getPlaylistDetail(id: string, { signal }: { signal?: AbortSignal } = {}) {
+  const r = await call('getPlaylist', { id }, { ...RETRY_FAST_TRANSPORT, signal });
+  const p = r.playlist || {};
+  return {
+    name: typeof p.name === 'string' ? p.name : '',
+    comment: typeof p.comment === 'string' ? p.comment : '',
+    public: !!p.public,
+    songs: (p.entry || []).filter((s: any) => !isStationArchive(s)),
+  };
+}
+
 // Playlist mutations: song-id lists ride the query string, so they are chunked
 // to keep URLs under length limits.
 const PLAYLIST_CHUNK = 100;

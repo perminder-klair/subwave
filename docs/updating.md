@@ -49,6 +49,13 @@ The tag database is the expensive thing in there. It represents every LLM
 enrichment pass over your library; rebuilding it costs hours and tokens, not
 just a rescan.
 
+The archive is written as it is built, one file at a time, so neither the
+export nor a scheduled backup needs memory in proportion to the database, and
+a `library.db` past 2 GiB backs up and restores like a small one. A restore
+unpacks and checks the database before it changes anything: a damaged copy
+refuses the restore, rather than failing after your media and settings were
+already replaced.
+
 ### Or let the station take them for you
 
 The export above is a button someone has to press. **Admin → Settings → Backup
@@ -84,6 +91,10 @@ A few things worth knowing before you turn it on:
   find nothing due — but with the cadence set to `off` no run happens at all, so
   an orphan from before you switched it off stays until you switch it back on.
   It is inert, and safe to delete by hand.
+- **A run stops before the disk is full.** The archive's size is only known
+  once it is written, so the run measures the free space as it writes and stops
+  (deleting what it wrote) if continuing would leave less than 64 MB on the
+  `state/` volume. The next hourly check tries again.
 
 ### 2. Write down the version you're on
 
