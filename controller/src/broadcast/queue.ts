@@ -1181,7 +1181,12 @@ class Queue {
   // time (#189) is only valid while this pick is still immediately-next; a
   // listener request slipping in ahead of it would make the baked-in "that was
   // X" name the wrong song, so airIntro uses linkPrev to detect that and drop
-  // the back-announce. Null for request intros, which never back-announce.
+  // the back-announce. A listener request's intro is told never to
+  // back-announce, but the model can still name the row it queues behind, and
+  // a queue move or remove can take that row away before the request airs
+  // (#2595). So a request intro with no linkPrev of its own is stamped here
+  // with that row: the last upcoming row, else the track on air (requests
+  // append to the end). shouldDropStaleLink then covers it like a link.
   //
   // `linkClockAt` is the air moment the script was written against, set only
   // when the generator gave the model a clock to speak (#1314). airIntro drops
@@ -1231,6 +1236,13 @@ class Queue {
         : 'on the never-play blocklist, refused';
       this.log('blocked', `${track?.title} — ${track?.artist} (${why})`);
       return -2;
+    }
+    // A listener request intro's back-announce target (see the header above):
+    // the row it is about to queue behind. push() has no await before
+    // upcoming.push() below, so this is the row it appends after. An operator's
+    // row is left alone: a manual line is exempt from the automatic gates.
+    if (requestedBy && !operator && introScript && !linkPrev) {
+      linkPrev = this.upcoming.at(-1)?.track ?? this.current?.track ?? null;
     }
     const selectionAt = selectionShowAt instanceof Date ? selectionShowAt.getTime() : selectionShowAt;
     if (!requestedBy && aboveKnownTrackCeiling(track, this.selectionMaxSecFor({ selectionShowAt: selectionAt }))) {

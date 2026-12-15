@@ -22,7 +22,7 @@ import { shouldDropCrossSessionLink, shouldDropObsoleteHostSpeech, shouldDropSta
 const X = { id: 'song-X', title: 'Track Xenon', artist: 'Artist X' };
 const R = { id: 'song-R', title: 'Request Rondo', artist: 'Artist R' };
 
-test('no linkPrev (request intro never back-announces) → always airs', () => {
+test('no linkPrev (a bare track, or a request queued into an empty station) → always airs', () => {
   assert.equal(shouldDropStaleLink({ linkPrev: null, introScript: 'anything' }, R), false);
   assert.equal(shouldDropStaleLink({ introScript: 'anything' }, R), false);
   assert.equal(shouldDropStaleLink({ linkPrev: null }, null), false);
@@ -80,6 +80,54 @@ test('short/common titles (<4 chars) do not trigger an incidental match', () => 
   assert.equal(
     shouldDropStaleLink({ linkPrev: shortPrev, introScript: 'OK everyone, here we go' }, R),
     false,
+  );
+});
+
+// #2595: a request queued behind a station pick had its intro written naming
+// that pick; the request was then moved to play next and the pick removed.
+// push() stamps a request intro's linkPrev with the row it queued behind, so
+// the line is judged like a link.
+const GOON = { id: 'goon', title: 'Goon Squad', artist: 'Elvis Costello & The Attractions' };
+const GLASS = { id: 'glass', title: 'The Glass Bead Game', artist: 'Thievery Corporation' };
+const FLOWERS = { id: 'flowers', title: 'Flowers Bloom', artist: 'Mandalay' };
+const ISSUE_LINE = 'And now, as we gently wash out from Elvis Costello\'s spirited "Goon Squad", here comes Mandalay with "Flowers Bloom"';
+
+test('#2595: a request intro naming a pick that was moved past and removed → dropped', () => {
+  assert.equal(shouldDropStaleLink({ linkPrev: GOON, introScript: ISSUE_LINE, track: FLOWERS }, GLASS), true);
+});
+
+test('#2595: the same request intro with its predecessor left in place → airs', () => {
+  assert.equal(shouldDropStaleLink({ linkPrev: GOON, introScript: ISSUE_LINE, track: FLOWERS }, GOON), false);
+});
+
+test('#2595: a forward-only request intro airs after its predecessor was removed', () => {
+  assert.equal(
+    shouldDropStaleLink({ linkPrev: GOON, introScript: 'Here comes Mandalay with "Flowers Bloom", just for you', track: FLOWERS }, GLASS),
+    false,
+  );
+});
+
+test('same artist as the predecessor: naming the artist alone is not a back-announce', () => {
+  const ALISON = { id: 'alison', title: 'Alison', artist: 'Elvis Costello & The Attractions' };
+  // The request is by the removed pick's artist, so its own credit names it.
+  assert.equal(
+    shouldDropStaleLink({ linkPrev: GOON, introScript: 'Here\'s Elvis Costello & The Attractions with "Alison", for Sam', track: ALISON }, GLASS),
+    false,
+  );
+  // One credit containing the other is the same act.
+  assert.equal(
+    shouldDropStaleLink({ linkPrev: GOON, introScript: 'Elvis Costello now, with "Alison"', track: { ...ALISON, artist: 'Elvis Costello' } }, GLASS),
+    false,
+  );
+  // The predecessor's TITLE still names it.
+  assert.equal(
+    shouldDropStaleLink({ linkPrev: GOON, introScript: 'After "Goon Squad", more Elvis Costello with "Alison"', track: ALISON }, GLASS),
+    true,
+  );
+  // A different artist's credit is still a match on the artist.
+  assert.equal(
+    shouldDropStaleLink({ linkPrev: GOON, introScript: 'That was Elvis Costello & The Attractions. Now Mandalay', track: FLOWERS }, GLASS),
+    true,
   );
 });
 
