@@ -540,7 +540,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             <AlertTriangle className="size-4 shrink-0 text-vermilion" strokeWidth={2} aria-hidden />
             <span className="min-w-0 flex-1">
               <strong className="tracking-[0.08em] uppercase">Saved — not yet on air.</strong>{' '}
-              The live stream is still running the previous mixer settings. Restart the mixer to apply what you saved.
+              The live stream is still running the previous mixer settings (bitrate, format,
+              crossfade, jingle frequency, live mic). Restart the mixer to apply what you saved.
             </span>
             <Btn
               sm
