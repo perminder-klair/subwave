@@ -23,5 +23,11 @@ export function compatDetectedNote(mode: CompatMode, detected: CompatDetectionVi
   if (mode !== 'auto') return '';
   if (!detected) return ' Detecting on save.';
   if (!detected.mode) return ` Detected: nothing conclusive (${detected.evidence}), so running as a local model.`;
-  return ` Detected: ${detected.mode === 'hosted' ? 'hosted service' : 'local model'} (${detected.server ?? detected.mode}: ${detected.evidence}).`;
+  const found = ` Detected: ${detected.mode === 'hosted' ? 'hosted service' : 'local model'} (${detected.server ?? detected.mode}: ${detected.evidence}).`;
+  return detected.server === 'ollama' ? found + OLLAMA_NATIVE_HINT : found;
 }
+
+// Ollama's /v1 endpoint ignores the llama.cpp thinking switches, so the
+// controller sends it `reasoning_effort` alone (#2575); its native API is the
+// tuned path for Ollama, and the one a station should be on.
+const OLLAMA_NATIVE_HINT = ' This server is Ollama: the Ollama provider (its native API, base URL without /v1) is the faster, tuned path for it.';
