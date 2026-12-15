@@ -359,6 +359,13 @@ test('--confirm-replaced=time is the mirror: the change times clear, the new siz
   assert.equal(stored(`s${MASS}`).file_size, SIZE + MASS + 5, 'and its size is stored');
 });
 
+test('--confirm-replaced size, with a space, is the same answer, never the bare flag', async () => {
+  massChange();
+  await reconcile('--confirm-replaced', 'size');
+  assert.equal(stored(`s${MASS}`).bpm, null, 'the new size clears');
+  assert.equal(stored('s0').bpm, 100, 'a change time alone keeps its analysis');
+});
+
 test('an unknown signal is no answer: the mass stays held', async () => {
   massChange();
   const { out } = await reconcile('--confirm-replaced=all');

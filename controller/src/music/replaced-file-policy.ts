@@ -131,13 +131,22 @@ export function replacedSignalVerdicts(answer: ReplacedAnswer): Record<ReplacedS
   return { size: verdict('size'), time: verdict('time') };
 }
 
-/** The answer a walk was started with, from its command line. An unknown value (`--confirm-replaced=all`) is no answer. */
+/**
+ * The answer a walk was started with, from its command line. The value may
+ * follow `=` or a space (`--confirm-replaced=size`, `--confirm-replaced size`),
+ * as `--limit N` takes its number: the spaced slip must never read as the bare
+ * flag, which would clear the signal the operator meant to keep. The CLI takes
+ * no positional arguments, so a word after the flag that is not another flag is
+ * its value. An unknown value (`=all`, ` all`) is no answer.
+ */
 export function replacedAnswerFromArgs(args: readonly string[]): ReplacedAnswer {
-  const values = (flag: string): ReplacedAnswerValue[] => args.flatMap((arg): ReplacedAnswerValue[] => {
-    if (arg === flag) return [true];
-    if (!arg.startsWith(`${flag}=`)) return [];
-    const named = arg.slice(flag.length + 1);
-    return (REPLACED_SIGNALS as readonly string[]).includes(named) ? [named as ReplacedSignal] : [];
+  const named = (value: string): ReplacedAnswerValue[] =>
+    (REPLACED_SIGNALS as readonly string[]).includes(value) ? [value as ReplacedSignal] : [];
+  const values = (flag: string): ReplacedAnswerValue[] => args.flatMap((arg, i): ReplacedAnswerValue[] => {
+    if (arg.startsWith(`${flag}=`)) return named(arg.slice(flag.length + 1));
+    if (arg !== flag) return [];
+    const next = args[i + 1];
+    return next !== undefined && !next.startsWith('-') ? named(next) : [true];
   });
   return { confirm: values('--confirm-replaced'), accept: values('--accept-replaced') };
 }

@@ -270,7 +270,11 @@ curl -u "$ADMIN_USER:$ADMIN_PASS" -X POST https://radio.example.com/api/library/
 is the other way round: it clears the change-time files and keeps the files
 whose size changed. A file found both ways counts as a size change. If two
 answers disagree about one kind of file, it is accepted, since that loses
-nothing. Any other value is no answer, and the files stay on hold. While a run
+nothing: naming both (`--confirm-replaced=size --confirm-replaced=time`) accepts
+everything, not clears it, so use the bare `--confirm-replaced` to clear all.
+Any other value is no answer: a held walk stays held, and below the threshold
+the files clear as they would with no answer at all. On the command line the
+value may follow a space too (`--confirm-replaced size`). While a run
 is held, `GET /api/library/tagger` has the split as `tagger.replacedHold`
 (`{"bySize": 67, "byChangeTime": 222}`), until the next run starts.
 

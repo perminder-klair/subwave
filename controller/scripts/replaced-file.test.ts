@@ -147,6 +147,22 @@ test('an unknown value is no answer: the walk stays held', () => {
     { confirm: ['size'], accept: [true] });
 });
 
+test('a value after a space is the flag\'s value, never the bare flag (#2606 review)', () => {
+  // The issue's real hold: 67 by size, 222 by change time.
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced', 'size']), sizeClearTimeAccept, 'not clear-all');
+  assert.deepEqual(decide(67, 222, 2_000, ['--accept-replaced', 'time']), sizeClearTimeAccept);
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced', 'time']), { held: false, size: 'accept', time: 'clear' });
+  assert.deepEqual(decide(67, 222, 2_000, ['--accept-replaced', 'size']), { held: false, size: 'accept', time: 'clear' });
+  assert.deepEqual(policy.replacedAnswerFromArgs(['node', 'x.ts', '--reconcile-only', '--confirm-replaced', 'size', '--accept-replaced']),
+    { confirm: ['size'], accept: [true] });
+  // A following flag is not a value: the bare flag stands.
+  assert.deepEqual(policy.replacedAnswerFromArgs(['--confirm-replaced', '--limit', '5']), { confirm: [true], accept: [] });
+  assert.deepEqual(decide(67, 222, 2_000, ['--confirm-replaced']), clearAll, 'last on the line: the bare flag');
+  // An unknown spaced word is no answer, like `=all`: held above the threshold.
+  assert.deepEqual(policy.replacedAnswerFromArgs(['--confirm-replaced', 'all']), { confirm: [], accept: [] });
+  assert.equal(decide(67, 222, 2_000, ['--confirm-replaced', 'all']).held, true);
+});
+
 test('the body value: true or a signal name, anything else is no answer', () => {
   assert.equal(parseReplacedAnswer(true), true);
   assert.equal(parseReplacedAnswer('size'), 'size');
