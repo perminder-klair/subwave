@@ -45,7 +45,7 @@ const { router } = await import('../src/routes/backup.js');
 const { BACKUP_FORMAT, BACKUP_VERSION } = await import('../src/backup/zip.js');
 const { readTemplate, discoverSeededKinds } = await import('../src/skills/loader.js');
 const blocklist = await import('../src/music/blocklist.js');
-const { buildBackupZip } = await import('../src/backup/zip.js');
+const { backupZipBuffer } = await import('../src/backup/zip.js');
 await blocklist.load();
 await blocklist.add({ type: 'track', id: 'station-own', name: 'Kept Out', artist: 'A', album: 'B' });
 await discoverSeededKinds();
@@ -176,7 +176,7 @@ test('a restored library.db forgets the walk: hearts wait for the next clean one
 });
 
 test('a backup carries the never-play list', async () => {
-  const zip = await buildBackupZip();
+  const zip = new AdmZip(await backupZipBuffer());
   const member = zip.getEntry('blocklist.json');
   assert.ok(member, 'blocklist.json is in the archive');
   assert.deepEqual(JSON.parse(member.getData().toString('utf8')).entries.map((e: any) => e.id), ['alb-restored']);
