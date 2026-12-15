@@ -16,6 +16,7 @@ import { followMovedHearts } from '../music/heart-follow.js';
 import { recordWalk } from '../music/library-walk.js';
 import { createIdRotationRecovery, type RotationRecoveryResult, type RotatedIdEvidence } from '../music/id-rotation-recovery.js';
 import { refreshTaggerFallback, runTaggerFollowups, type MaintenanceMode } from './tagger-followups.js';
+import type { ReplacedAnswerValue } from '../schemas/replaced-answer.js';
 import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, SWITCH_BLOCKS_PREFIX, type TaggerProgress, type TaggerEvent, type TaggerRotation, type SwitchBlocksReport } from '../music/tagger-progress.js';
 import { writePidfile, clearPidfile, readPidfile, isPidAlive, MANAGED_ENV } from '../music/tagger-lock.js';
 import path from 'node:path';
@@ -58,11 +59,15 @@ type TaggerState = {
   // What the current (or last) run held back for the operator, in its words. A
   // held run exits 0, so this outlives it, until the next run starts.
   holds: string[];
+  // A replaced-file hold in the current (or last) run, by signal (#2549): what
+  // a client reads to recommend --confirm-replaced=size or an answer for all,
+  // without parsing `holds`. null without one; reset when the next run starts.
+  replacedHold: { bySize: number; byChangeTime: number } | null;
 };
 
 export const tagger: TaggerState = {
   running: false, startedAt: null, pid: null, lastLog: [], mode: null, progress: null, lastRun: null,
-  runLogId: null, holds: [],
+  runLogId: null, holds: [], replacedHold: null,
 };
 
 // The full run log. `lastLog` above stays the short tail every snapshot carries;
@@ -232,12 +237,19 @@ export function createRunEndReporter(
 
 // The operator's answer to a replaced-file hold (music/replaced-file-policy.ts),
 // for the two runs that walk. The admin UI sends neither: both are API-only.
-type ReplacedAnswer = { confirmReplaced?: boolean; acceptReplaced?: boolean; confirmPrune?: boolean };
+// `true` answers every candidate, 'size' or 'time' names a signal (#2549,
+// schemas/replaced-answer.ts), forwarded as `--confirm-replaced=size` and so on.
+type ReplacedAnswer = { confirmReplaced?: ReplacedAnswerValue; acceptReplaced?: ReplacedAnswerValue; confirmPrune?: boolean };
+
+function replacedFlag(flag: string, value: ReplacedAnswerValue | undefined): string[] {
+  if (value === true) return [flag];
+  return value === 'size' || value === 'time' ? [`${flag}=${value}`] : [];
+}
 
 function replacedFlags({ confirmReplaced, acceptReplaced, confirmPrune }: ReplacedAnswer): string[] {
   return [
-    ...(confirmReplaced ? ['--confirm-replaced'] : []),
-    ...(acceptReplaced ? ['--accept-replaced'] : []),
+    ...replacedFlag('--confirm-replaced', confirmReplaced),
+    ...replacedFlag('--accept-replaced', acceptReplaced),
     // The operator's answer to a held mass removal (music/prune-policy.ts).
     ...(confirmPrune ? ['--confirm-prune'] : []),
   ];
@@ -420,6 +432,7 @@ function spawnChild(
   tagger.mode = mode;
   tagger.progress = null;
   tagger.holds = [];
+  tagger.replacedHold = null;
   // One log and one file per run; openRunLog owns the id, retention and the
   // refused-file fallback. The previous id is passed so a run started in the
   // same second never shares it. The previous log is left open: 'exit' (which
@@ -520,6 +533,7 @@ function spawnChild(
             tagger.lastLog.push({ kind: ev.kind, text: ev.text, at: ev.at });
             if (ev.hold) {
               tagger.holds.push(ev.text);
+              if (ev.replaced) tagger.replacedHold = { bySize: ev.replaced.bySize, byChangeTime: ev.replaced.byChangeTime };
               runEnd.hold(ev.text);
             }
             thisRunLog.event(ev, (raw) => stripLogPrefix(raw) === ev.text);
