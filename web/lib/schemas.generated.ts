@@ -7655,6 +7655,7 @@ export const WEBHOOK_EVENTS = [
   'dj.say',              // station ID / weather / hourly — heavy-ducked voice
   'dj.link',              // between-track auto-DJ link — light-ducked voice
   'request.received',    // a listener submitted a request
+  'track.like',          // a song was liked: a listener's heart or the operator's, once per new like
   // The same speech as dj.say/dj.link, but as a WINDOW rather than a ping:
   // start carries the measured duration, end fires when the words finish (#1382).
   // Subscribe to these instead of dj.* when you need the segment's real extent.
