@@ -541,7 +541,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             <span className="min-w-0 flex-1">
               <strong className="tracking-[0.08em] uppercase">Saved — not yet on air.</strong>{' '}
               The live stream is still running the previous mixer settings (bitrate, format,
-              crossfade, jingle frequency). Restart the mixer to apply what you saved.
+              crossfade, jingle frequency, live mic). Restart the mixer to apply what you saved.
             </span>
             <Btn
               sm

@@ -115,6 +115,8 @@ router.get('/settings', requireAdmin, async (req, res) => {
         handover: { offsetMinutes: handoverOffsetMinutes() },
         // Auto-return (S19): minutes a Manual station may sit with no DJ track queued.
         autoReturn: { minutes: autoReturnMinutes() },
+        // The DJ Behaviour form saves and hydrates both live-mic controls here.
+        mic: s.mic,
         djBehaviour: s.djBehaviour,
         maxTrackSeconds: s.maxTrackSeconds,
         maxTrackLengthMode: s.maxTrackLengthMode,

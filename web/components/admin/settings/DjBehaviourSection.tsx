@@ -333,7 +333,7 @@ export function DjBehaviourSection({ form, setForm, busy, saveSettings, fieldErr
       </Advanced>
 
       <SaveBar
-        note="DJ behaviour applies to newly scheduled speech straight away · no mixer restart."
+        note="DJ behaviour applies to newly scheduled speech straight away."
         busy={busy}
         onSave={save}
         saveLabel="Save DJ behaviour"
