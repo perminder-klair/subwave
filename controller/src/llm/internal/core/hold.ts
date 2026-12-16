@@ -14,10 +14,16 @@
 //             brain sends the month reset) but at most PROBE_EVERY_MS, so one
 //             probe an hour picks up a plan upgrade or a raised cap the same
 //             day instead of on the 1st.
-//   failing — the target is down or overloaded: 5xx, rate limits, timeouts,
+//   failing — the target is down or overloaded: 5xx, rate limits,
 //             unreachable. From the second consecutive failed call, calls wait
 //             30 s, 1, 2, 4… up to 15 min (jittered), or the target's own
 //             Retry-After when longer (capped at an hour).
+//
+// A provider request timeout is neither. It says as much about the call as the
+// target: a slow homelab Ollama times out on a 25-track tagging batch and
+// answers the next short link, and a hold keyed per target would pause both.
+// A call that got no answer is not billed either, so it is not what this
+// guards against.
 //
 // While a hold lasts, a call fails at once with HoldError and no network
 // request; callers take the path they already take when the model fails.
@@ -26,11 +32,22 @@
 // keyed by target, model and a hash of the key, so changing any of them in
 // Settings starts clean. Process-local: a restart forgets it, which costs one
 // probe.
+//
+// A failure no rule above reads still settles the probe: one with an HTTP
+// status (a 400, say) means the target answered, which clears the hold, and
+// one without (our own deadline, a cancel) frees the probe slot for the next
+// caller instead of turning calls away until PROBE_TIMEOUT_MS.
+//
+// An operator's own press goes through regardless (withHoldBypass): manual
+// triggers are exempt from every automatic gate, and a press after a plan
+// upgrade on the same key is how the operator finds out it worked. It claims
+// no probe slot, and its outcome is noted like any other call.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import {
-  errReason, retryAfterMs, isGenerationControlError, isModelUnavailable, isProviderRequestTimeout, isQuotaOrAuthError,
-  isRateLimited, isServerExhausted, isTransient, isUnreachable, isUpstreamOverloaded,
+  errReason, retryAfterMs, isGenerationControlError, isModelUnavailable, isQuotaOrAuthError,
+  isRateLimited, isServerExhausted, isTransient, isUnreachable, isUpstreamOverloaded, unwrapSdkError,
 } from './pure.js';
 
 export type HoldKind = 'refused' | 'failing';
@@ -57,6 +74,26 @@ const FAILING_THRESHOLD = 2;
 
 const holds = new Map<string, HoldState>();
 
+// An operator press in flight (withHoldBypass). The scope closes when its
+// function settles, so work it left running (a fire-and-forget drain) does
+// not keep the bypass.
+interface BypassScope { open: boolean }
+const bypass = new AsyncLocalStorage<BypassScope>();
+
+/** Run an operator's manual press: calls inside it are not turned away by a hold. */
+export async function withHoldBypass<T>(fn: () => Promise<T>): Promise<T> {
+  const scope: BypassScope = { open: true };
+  try {
+    return await bypass.run(scope, fn);
+  } finally {
+    scope.open = false;
+  }
+}
+
+function bypassing(): boolean {
+  return bypass.getStore()?.open === true;
+}
+
 export class HoldError extends Error {
   readonly code = 'LLM_ON_HOLD';
   constructor(readonly target: string, readonly kind: HoldKind, readonly retryAt: number, readonly reason: string) {
@@ -81,11 +118,11 @@ export function holdKey(label: string, endpoint: string, apiKey: unknown): strin
 export function classifyFailure(err: unknown): HoldKind | null {
   const e = err as any;
   if (!e || isHoldError(e)) return null;
-  // The caller's own budget or cancellation says nothing about the target; a
-  // provider request timeout (no answer at all) does.
-  if (isGenerationControlError(e) && !isProviderRequestTimeout(e)) return null;
+  // The caller's own budget or cancellation says nothing about the target, and
+  // neither does a provider request timeout (the header above).
+  if (isGenerationControlError(e)) return null;
   if (isQuotaOrAuthError(e) || isModelUnavailable(e)) return 'refused';
-  if (isProviderRequestTimeout(e) || isUnreachable(e) || isServerExhausted(e) || isRateLimited(e)
+  if (isUnreachable(e) || isServerExhausted(e) || isRateLimited(e)
     || isUpstreamOverloaded(e) || isTransient(e)) return 'failing';
   return null;
 }
@@ -100,11 +137,12 @@ export function holdMs(kind: HoldKind, failures: number, retryAfter: number | nu
 
 /**
  * Throws HoldError if `key` is held; otherwise lets the call through. An
- * expired hold lets exactly one caller through as the probe.
+ * expired hold lets exactly one caller through as the probe. An operator press
+ * (withHoldBypass) always goes through and claims no probe.
  */
 export function checkHold(key: string, now: number = Date.now()): void {
   const h = holds.get(key);
-  if (!h || !h.kind) return;
+  if (!h || !h.kind || bypassing()) return;
   if (now < h.until || now < h.probeUntil) {
     h.calls++;
     throw new HoldError(h.label, h.kind, Math.max(h.until, h.probeUntil), h.reason);
@@ -128,8 +166,13 @@ export function noteSuccess(key: string): void {
 /** Record a failed call; returns the hold it started or extended, if any. */
 export function noteFailure(key: string, label: string, err: unknown, now: number = Date.now()): HoldKind | null {
   const kind = classifyFailure(err);
-  if (!kind) return null;
   const prev = holds.get(key);
+  if (!kind) {
+    if (!prev || isHoldError(err)) return null;
+    if (answered(err)) noteSuccess(key);
+    else prev.probeUntil = 0;
+    return null;
+  }
   const failures = (prev?.failures ?? 0) + 1;
   const reason = errReason(err as any);
   if (kind === 'failing' && failures < FAILING_THRESHOLD) {
@@ -140,6 +183,13 @@ export function noteFailure(key: string, label: string, err: unknown, now: numbe
   holds.set(key, { kind, until: now + ms, failures, reason, since: prev?.kind ? prev.since : now, label, probeUntil: 0, calls: prev?.calls ?? 0 });
   console.log(`[llm-hold] ${label} ${kind === 'refused' ? 'refused' : 'failing'} (${reason}) — pausing calls for ${Math.round(ms / 1000)}s`);
   return kind;
+}
+
+// The target sent an HTTP answer, even an error one: it is up and not refusing.
+function answered(err: unknown): boolean {
+  const e = unwrapSdkError(err as any) as any;
+  const status = e?.statusCode ?? e?.status ?? e?.cause?.statusCode ?? e?.cause?.status;
+  return typeof status === 'number' && status > 0;
 }
 
 export interface HoldSnapshot {

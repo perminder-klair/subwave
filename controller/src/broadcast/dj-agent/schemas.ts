@@ -396,11 +396,13 @@ export function pickSystem(
       ? instruction('picker', 'finding-candidates-multi', { rounds })
       : instruction('picker', 'finding-candidates');
   // Order is for prompt caching (subwave-brain #30). Providers cache a byte-
-  // identical prefix — system prompt, then tool definitions, then messages —
-  // so the blocks that never change (frame, criteria, rules, the discovery
-  // contract) come first, then what changes with the persona, then what
-  // changes with the show. A show or persona change used to invalidate all of
-  // it, tools included, because the persona and show blocks led.
+  // identical prefix of the request, and the system prompt sits ahead of the
+  // messages (where the tool definitions fall varies: Anthropic sends them
+  // first, OpenAI-style APIs after the system prompt). So the blocks that never
+  // change (frame, criteria, rules, the discovery contract) come first, then
+  // what changes with the persona, then what changes with the show. A show or
+  // persona change used to invalidate the whole system prompt, and on an
+  // OpenAI-style API the tools after it, because the persona and show blocks led.
   //
   // The picker writes no listener-facing speech (pickSchemaBase above), so
   // the speech-only rules the talk prompts carry are not sent here: the

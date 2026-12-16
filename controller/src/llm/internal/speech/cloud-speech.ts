@@ -390,7 +390,8 @@ export async function speak(
   // Cross-call hold (llm/internal/core/hold.ts, subwave-brain #30): a voice
   // that refused (a spent voice budget, a bad key) or keeps failing is not
   // called again until the hold expires, so each line goes straight to the
-  // local fallback instead of a 429 first. One probe an hour lifts a refusal.
+  // local fallback instead of a 429 first. One probe an hour lifts a refusal,
+  // and so does an operator press (a voice preview: core/hold.ts withHoldBypass).
   const holdTarget = holdKey(`cloud-tts:${c.provider}:${c.model || ''}`, c.baseUrl || c.provider,
     c.provider === 'fish-audio' ? process.env.FISH_API_KEY : c.apiKey);
   checkHold(holdTarget);

@@ -140,7 +140,7 @@ export async function checkLlm(
       status: h.kind === 'refused' ? 'fail' : 'warn',
       detail: `${h.target} ${h.kind === 'refused' ? 'refused' : 'keeps failing'} (${h.reason}) — paused, tried again in ${mins} min; ${h.heldCalls} call${h.heldCalls === 1 ? '' : 's'} held back`,
       hint: h.kind === 'refused'
-        ? 'The provider will keep refusing until something changes: a monthly cap resets on the 1st, or upgrade the plan or fix the key. One call an hour checks; changing the key or model in Settings retries at once.'
+        ? 'The provider will keep refusing until something changes: a monthly cap resets on the 1st, or upgrade the plan or fix the key. One call an hour checks. A manual press (Say, a segment, a skill, a voice preview) or a new key or model in Settings tries again at once.'
         : 'The provider is down or overloaded. Calls back off (30 s up to 15 min) and resume as soon as one succeeds.',
     });
   }

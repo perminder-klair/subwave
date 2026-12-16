@@ -146,6 +146,64 @@ test('pinned calls are held too', async () => {
     (e: any) => hold.isHoldError(e));
 });
 
+test('an operator press goes through a hold, claims no probe, and its success lifts the hold', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  await assert.rejects(call(null), (e: any) => hold.isHoldError(e));
+  // Within the hour: an automatic call waits, a press goes through.
+  assert.equal(await hold.withHoldBypass(() => call(null)), 'brain', 'the plan was upgraded on the same key');
+  assert.deepEqual(holdsSnapshot(), [], 'the press lifted the hold');
+  assert.equal(await call(null), 'brain', 'automatic calls resume');
+});
+
+test('an operator press that is refused again keeps the hold', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  await assert.rejects(hold.withHoldBypass(() => call(capped)), /Monthly token budget/);
+  assert.equal(attempts['openai-compatible:dj-brain'], 2);
+  await assert.rejects(call(null), (e: any) => hold.isHoldError(e), 'still paused for automatic calls');
+});
+
+test('work a press leaves running does not keep its bypass', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  let leftRunning!: Promise<unknown>;
+  await hold.withHoldBypass(async () => {
+    leftRunning = new Promise((r) => setTimeout(r, 5)).then(() => call(null));
+  });
+  await assert.rejects(leftRunning, (e: any) => hold.isHoldError(e));
+});
+
+test('a probe answered with an error the hold does not read lifts the hold', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  const badRequest = () => Object.assign(new Error('Bad request'), { statusCode: 400 });
+  await later(hold.PROBE_EVERY_MS + 1000, async () => {
+    await assert.rejects(call(badRequest), /Bad request/);
+    assert.deepEqual(holdsSnapshot(), [], 'the brain answered: it is up and no longer refusing');
+    assert.equal(await call(null), 'brain');
+  });
+});
+
+test('a probe that never reached the provider frees the probe slot at once', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  const deadline = () => Object.assign(new Error('agent deadline'), { name: 'AgentDeadlineError' });
+  await later(hold.PROBE_EVERY_MS + 1000, async () => {
+    await assert.rejects(call(deadline), /agent deadline/);
+    assert.equal(holdsSnapshot().length, 1, 'still held: nothing was learned');
+    assert.equal(await call(null), 'brain', 'the next caller is the probe, not turned away for two minutes');
+  });
+});
+
+test('provider timeouts never start a hold', async () => {
+  await configure(brain);
+  const timeout = () => Object.assign(new Error('Provider generation exceeded 45000ms'), { code: 'PROVIDER_REQUEST_TIMEOUT' });
+  for (let i = 0; i < 3; i++) await assert.rejects(call(timeout), /exceeded/);
+  assert.deepEqual(holdsSnapshot(), [], 'a slow call says as much about the call as the target');
+  assert.equal(attempts['openai-compatible:dj-brain'], 3);
+});
+
 test('classifyFailure and holdMs', () => {
   assert.equal(hold.classifyFailure(capped()), 'refused');
   assert.equal(hold.classifyFailure(Object.assign(new Error('Invalid or inactive key'), { statusCode: 401 })), 'refused');
@@ -153,6 +211,7 @@ test('classifyFailure and holdMs', () => {
   assert.equal(hold.classifyFailure(Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' })), 'failing');
   assert.equal(hold.classifyFailure(Object.assign(new Error('x'), { name: 'AgentDeadlineError' })), null, 'our own deadline says nothing about the provider');
   assert.equal(hold.classifyFailure(new SyntaxError('Unexpected token')), null);
+  assert.equal(hold.classifyFailure(Object.assign(new Error('x'), { code: 'PROVIDER_REQUEST_TIMEOUT' })), null);
   assert.equal(hold.classifyFailure(new hold.HoldError('t', 'refused', 0, 'r')), null);
 
   const mid = () => 0.5;
