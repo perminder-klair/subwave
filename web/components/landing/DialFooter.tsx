@@ -1,7 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  createRadioStatic,
+  radioStaticEnabled,
+  setRadioStaticEnabled,
+  type DialSound,
+  type RadioStatic,
+} from '@/lib/radioStatic';
 import { IS_OFFICIAL_HOST } from '@/lib/site';
 import styles from './landing.module.css';
 
@@ -9,7 +16,8 @@ import styles from './landing.module.css';
 // header, as the glass of a radio dial: three bands of
 // links under one frequency scale, and a needle that follows the pointer (or
 // the focused link). On a link the readout names it; between links it reads
-// static and the big wordmark breaks into scan lines. The dial is decoration
+// static and the big wordmark breaks into scan lines, and the dial hisses
+// (lib/radioStatic.ts; a whistle as a link tunes in, a switch to turn it off). The dial is decoration
 // over ordinary links: without a mouse, and on a narrow screen, they are three
 // plain rows and the needle, scale and readout are gone.
 //
@@ -79,6 +87,24 @@ export default function DialFooter() {
   // The link under the needle, and whether a pointer is on the dial at all.
   const [tuned, setTuned] = useState<string | null>(null);
   const [live, setLive] = useState(false);
+  const dialState: DialSound = tuned ? 'tuned' : live ? 'static' : 'rest';
+
+  // The sound follows the same three states the glass shows. Made on mount,
+  // silent until the page has had a click or a key press (lib/radioStatic.ts).
+  const sound = useRef<RadioStatic | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
+  useEffect(() => {
+    setSoundOn(radioStaticEnabled());
+    const s = createRadioStatic();
+    sound.current = s;
+    return () => {
+      s.dispose();
+      sound.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    sound.current?.set(dialState);
+  }, [dialState]);
 
   // Move the needle to a screen x, kept on the scale, and print its frequency.
   // Written straight to the DOM: this runs on every pointer move, and the
@@ -95,6 +121,7 @@ export default function DialFooter() {
     if (freqRef.current) {
       freqRef.current.textContent = (LOW + ((x - s.left) / s.width) * SPAN).toFixed(1);
     }
+    sound.current?.tune((x - s.left) / s.width);
   };
 
   const linkProps = (label: string) => ({
@@ -177,6 +204,19 @@ export default function DialFooter() {
             </a>
           )}
           <span className={styles.footLegal}>
+            <button
+              type="button"
+              className={styles.footSound}
+              aria-pressed={soundOn}
+              onClick={() => {
+                const next = !soundOn;
+                setRadioStaticEnabled(next);
+                setSoundOn(next);
+                if (!next) sound.current?.set('rest');
+              }}
+            >
+              Dial static: {soundOn ? 'on' : 'off'}
+            </button>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
           </span>

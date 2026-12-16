@@ -5,21 +5,214 @@
    only under prefers-reduced-motion: no-preference, and html.lite stills it. */
 
 /* ── Site header ─────────────────────────────────────────────────────────── */
+/* Two looks, switched by MastheadView's scroll hook. At the top of a page it is
+   the flat broadsheet bar: paper with an ink rule. Scrolled, it turns to
+   edge-to-edge frosted glass (--hdr-glass), which turns opaque wherever
+   globals.css strips the blur (html.lite, reduced motion) or it never existed.
+   The glass is the ::before layer, so the links never move. `data-tucked` slides it away on a scroll down, never while it
+   holds focus or an open menu. */
 .header {
+  --hdr-pad: clamp(16px, 3.4vw, 48px);
+  --hdr-glass: color-mix(in oklab, var(--bg) 72%, transparent);
   position: sticky;
   top: 0;
   z-index: 40;
+  isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0 28px;
-  min-height: 56px;
-  padding: 0 clamp(16px, 3.4vw, 48px);
-  background: var(--bg);
+  min-height: 60px;
+  padding: 0 var(--hdr-pad);
   color: var(--ink);
-  border-bottom: 2px solid var(--ink);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+.header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg);
+  border-bottom: 2px solid var(--ink);
+}
+.header[data-scrolled]::before {
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
+  background: var(--hdr-glass);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 55%, transparent),
+    0 12px 32px -16px color-mix(in oklab, var(--ink) 45%, transparent),
+    0 2px 6px -2px color-mix(in oklab, var(--ink) 18%, transparent);
+}
+.header[data-tucked]:not(:focus-within):not(:has([data-state='open'])) {
+  transform: translateY(calc(-100% - 2px));
+}
+/* The section pill hangs below the bar, so it would stay on screen: it goes too. */
+.header[data-tucked]:not(:focus-within):not(:has([data-state='open'])) .chapters {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+}
+:global(html.lite) .header {
+  --hdr-glass: var(--bg);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+}
+/* The landing page's section index (Chapters.tsx): a glass pill hanging under
+   the bar, hidden until the hero has gone. Same glass as the scrolled bar. */
+.chapters {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.chapters[data-shown] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.chapterPill,
+.chapterList {
+  border: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
+  background: var(--hdr-glass);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 55%, transparent),
+    0 10px 26px -14px color-mix(in oklab, var(--ink) 45%, transparent);
+  color: var(--ink);
+}
+.chapterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chapterPill:hover .chapterCaret,
+.chapters[data-state='open'] .chapterCaret {
+  color: var(--accent);
+}
+.chapterNum {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.6;
+}
+.chapterCaret {
+  font-size: 10px;
+}
+.chapterList {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  min-width: 220px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.chapterList a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 10px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.chapterList a span {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  opacity: 0.55;
+}
+.chapterList a:hover,
+.chapterList a:focus-visible {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+.chapterList a[aria-current='location'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.chapterList a[aria-current='location'] span {
+  color: var(--accent);
+  opacity: 1;
+}
+/* A jump from the index lands the section below the bar and its pill. */
+.page main [id] {
+  scroll-margin-top: 104px;
+}
+/* How far down the page the reader is: a hairline of accent along the glass's
+   bottom edge. It needs a scroll timeline; without one it stays hidden. */
+.progress {
+  display: none;
+}
+@supports (animation-timeline: scroll()) {
+  .progress {
+    display: block;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent);
+    transform-origin: 0 50%;
+    transform: scaleX(0);
+    opacity: 0;
+    pointer-events: none;
+    animation: hdr-progress linear both;
+    animation-timeline: scroll(root);
+  }
+  .header[data-scrolled] .progress {
+    opacity: 1;
+  }
+}
+@keyframes hdr-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .header {
+    transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .header::before {
+    transition:
+      background-color 200ms,
+      border-color 200ms,
+      box-shadow 280ms;
+  }
+  .progress {
+    transition: opacity 200ms;
+  }
+  .chapters {
+    transition:
+      opacity 200ms,
+      translate 280ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    translate: -50% -6px;
+  }
+  .chapters[data-shown] {
+    translate: -50% 0;
+  }
 }
 .nav {
   display: flex;
@@ -413,12 +606,101 @@
   line-height: 1.02;
   letter-spacing: -0.03em;
 }
-.heroSub {
+.heroSide {
+  display: flex;
   flex: 2 1 340px;
+  flex-direction: column;
+  gap: 18px;
   min-width: 0;
+}
+.heroSub {
   margin: 0;
   font-size: 19px;
   line-height: 1.45;
+}
+/* The on-air card: ink on the accent, like the hero's buttons, with the cover
+   on the left and a play key on the right. */
+.airCard {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 460px;
+  padding: 10px 14px 10px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  text-decoration: none;
+}
+.airCover {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--bg) 12%, var(--ink));
+}
+.airCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.airCover .disc {
+  width: 48px;
+  height: 48px;
+}
+.airText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.airText > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.airLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.airTitle {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.airArtist {
+  font-size: 15px;
+  opacity: 0.85;
+}
+.airHost {
+  margin-top: 2px;
+  font-size: 13px;
+  opacity: 0.6;
+}
+.airPlay {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 14px;
+  transition: transform 160ms;
+}
+.airCard:hover .airPlay,
+.airCard:focus-visible .airPlay {
+  transform: scale(1.08);
 }
 /* The rule between the hero and the player: what is on air, pointing down. */
 .heroAir {
@@ -799,6 +1081,35 @@
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+.mic figcaption:has(.micPlay) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.micPlay {
+  display: inline-flex;
+  flex: none;
+  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font: inherit;
+  cursor: pointer;
+}
+.micPlay span {
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.micPlay:hover,
+.micPlay[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--ink);
 }
 /* Tall enough for the longest line, so turning a dial moves nothing below. */
 .mic blockquote {
@@ -1756,6 +2067,23 @@
 .footLegal {
   display: flex;
   gap: 24px;
+}
+.footSound {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.footSound:hover {
+  color: var(--ink);
 }
 
 /* ── Motion ──────────────────────────────────────────────────────────────── */

@@ -1,51 +1,68 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
+import clips from './djDialClips.json';
+import { DIALS, START, STOPS, clipKey, lineFor, type Level } from './djDialLines';
 import styles from './landing.module.css';
 
 // "Turn a dial": three of a persona's behaviour dials, each a button with three
-// stops, and the same 3am link rewritten for where they stand. The lines are
-// written for this page (one clause per dial, joined), not generated: it is a
-// drawing of what the dials do, in words.
+// stops, and the same 3am link rewritten for where they stand (djDialLines.ts).
+// Each line has a voiced clip (scripts/render-dj-dial-clips.mts), played only
+// while its stored text matches the line; with none, there is no play key.
+// Turning a dial while a clip plays says the new line straight away.
 
-type Level = 0 | 1 | 2;
-const STOPS = ['low', 'medium', 'high'] as const;
 const TURN = [styles.dialLo, styles.dialMid, styles.dialHi];
+const CLIPS: Record<string, { text: string; file: string }> = clips.clips;
 
-const DIALS = [
-  {
-    id: 'warmth',
-    label: 'Warmth',
-    says: [
-      'Three oh seven.',
-      'Still up? Good. Stay a while.',
-      'Hey, night owl. I was hoping you were still here.',
-    ],
-  },
-  {
-    id: 'local',
-    label: 'Local colour',
-    says: [
-      '',
-      'It is raining on the ring road.',
-      'Rain on the ring road, the last bus long gone, and the chip shop has its shutters down.',
-    ],
-  },
-  {
-    id: 'humour',
-    label: 'Humour',
-    says: [
-      'Here is the next record.',
-      'This next one is better than sleep.',
-      'This next one is better than sleep, and I would know. I have never tried it.',
-    ],
-  },
-] as const;
+function clipFor(levels: readonly Level[], line: string): string | null {
+  const c = CLIPS[clipKey(levels)];
+  return c && c.text === line ? c.file : null;
+}
 
 export default function DjDials() {
-  const [levels, setLevels] = useState<Level[]>([1, 1, 2]);
-  const line = DIALS.map((d, i) => d.says[levels[i] ?? 0]).filter(Boolean).join(' ');
+  const [levels, setLevels] = useState<Level[]>(START);
+  const line = lineFor(levels);
+  const clip = clipFor(levels, line);
+  const [playing, setPlaying] = useState(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  // One element for every clip, made on the first press.
+  const player = () => {
+    if (!audio.current) {
+      const a = new Audio();
+      a.preload = 'auto';
+      a.addEventListener('ended', () => setPlaying(false));
+      a.addEventListener('pause', () => setPlaying(false));
+      a.addEventListener('play', () => setPlaying(true));
+      audio.current = a;
+    }
+    return audio.current;
+  };
+  const say = (file: string) => {
+    const a = player();
+    a.src = file;
+    a.currentTime = 0;
+    a.play().catch(() => setPlaying(false));
+  };
+
+  // A dial turned mid-clip: say the new line, or stop if it has no clip.
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  useEffect(() => {
+    if (!playingRef.current) return;
+    if (clip) say(clip);
+    else audio.current?.pause();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new line restarts the clip
+  }, [clip]);
+
+  useEffect(
+    () => () => {
+      audio.current?.pause();
+      audio.current = null;
+    },
+    [],
+  );
 
   return (
     <div className={styles.duo}>
@@ -53,6 +70,17 @@ export default function DjDials() {
         <figcaption>
           <span className={styles.dot} aria-hidden="true" />
           03:07 · Link · on the mic
+          {clip ? (
+            <button
+              type="button"
+              className={styles.micPlay}
+              aria-pressed={playing}
+              onClick={() => (playing ? audio.current?.pause() : say(clip))}
+            >
+              <span aria-hidden="true">{playing ? '❚❚' : '▶'}</span>
+              {playing ? 'Stop' : 'Hear it'}
+            </button>
+          ) : null}
         </figcaption>
         {/* Keyed by the line, so each rewrite plays the entrance again. */}
         <blockquote key={line} aria-live="polite">
