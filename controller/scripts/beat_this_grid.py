@@ -98,13 +98,18 @@ def bt_peak_frames(logits):
 def bt_beats_downbeats(beat_logits, down_logits):
     """(beats_s, downbeats_s): upstream's minimal postprocessing. Every
     downbeat is moved onto its nearest beat, so the bars are a subset of the
-    beats, then duplicates are dropped."""
+    beats, then duplicates are dropped. With no beats there is nothing for a
+    downbeat to sit on, so there are no downbeats either: a speech or ambient
+    recording (no beat peak, a few stray downbeat peaks) is an empty grid, which
+    the worker stores as `sparse`, not output validate_grid rejects as corrupt
+    and every backfill measures again."""
     import numpy as np
 
     beats = bt_peak_frames(beat_logits) / BT_FPS
     downs = bt_peak_frames(down_logits) / BT_FPS
-    if len(beats) > 0:
-        downs = np.asarray([beats[int(np.argmin(np.abs(beats - d)))] for d in downs])
+    if len(beats) == 0:
+        return beats, np.empty(0)
+    downs = np.asarray([beats[int(np.argmin(np.abs(beats - d)))] for d in downs])
     return beats, np.unique(downs)
 
 

@@ -277,6 +277,18 @@ def t_peaks_and_snapping():
     assert set(downs) <= set(beats)
 
 
+def t_no_beats_means_no_downbeats():
+    # Speech or ambient audio: no beat peak, but the downbeat head still finds
+    # a few. The grid is empty, which validates (the worker stores it as
+    # sparse), instead of unsnapped downbeats that validate_grid refuses.
+    x = np.full(60, -5.0, np.float32)
+    d = np.full(60, -5.0, np.float32)
+    d[[13, 41]] = 3.0
+    beats, downs = grid.bt_beats_downbeats(x, d)
+    assert len(beats) == 0 and len(downs) == 0, (list(beats), list(downs))
+    grid.validate_grid(beats, downs, 60 / 50)
+
+
 def _band_track(sr=22050, bpm=120.0, seconds=30.0, lead_beats=1):
     """A small band in 4/4: kick on 1 and 3, snare on 2 and 4, eighth-note
     hats, and a bass note plus chord that change on every downbeat (a crash
@@ -550,6 +562,7 @@ test("tracker on: beats and bars from it, bars ⊂ beats, offset applied", t_tra
 test("chunk starts and padding follow upstream's split_piece", t_chunk_starts)
 test("aggregation writes every frame from the earliest chunk", t_frame_logits_cover_every_frame_once)
 test("peak picking, plateau dedup and downbeat snapping", t_peaks_and_snapping)
+test("no beats means no downbeats: an empty grid, never a rejected one", t_no_beats_means_no_downbeats)
 test("tail learned grid survives librosa tempo failure; legacy tail still degrades", t_tail_grid_survives_librosa_failure)
 test("hybrid evidence never vetoes; legacy/fallback grids have no learned label", t_evidence_never_vetoes_and_fallback_is_unlabelled)
 test("invalid timestamp output is rejected; absent evidence stays unknown", t_invalid_output_and_missing_evidence)

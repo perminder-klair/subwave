@@ -184,7 +184,12 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
     if (answer?.status === 'unavailable') {
       return { outcome: 'unavailable', reason: answer.reason ?? 'Beat This is unavailable on the analyzer.' };
     }
-    if (answer?.status !== 'ok') return { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.' };
+    if (answer?.status !== 'ok') {
+      // The worker's own reason says why (a rejected model output, a decode
+      // failure); without it every failure read alike in the logs.
+      const why = typeof answer?.reason === 'string' && answer.reason.trim() ? ` (${answer.reason.trim()})` : '';
+      return { outcome: 'failed', reason: `The analyzer could not measure a whole-track beat grid${why}.` };
+    }
     if (cached && sameSource(cached.source, beatGridSourceSchema.safeParse(answer.data?.beat_grid_source).data)) {
       return isCurrent() ? { outcome: 'reused', grid: cached } : sourceChanged;
     }
