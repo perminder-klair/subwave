@@ -1381,73 +1381,7 @@ header.bs-masthead-lift {
     transform: rotate(180deg);
 }
 
-/* The panel hangs off the Item rather than a shared viewport (see the note in
-   components/ui/navigation-menu.tsx), so the Item is the positioning context. */
-.bs-masthead-menu li {
-    position: relative;
-}
-.bs-masthead-panel {
-    position: absolute;
-    top: calc(100% + 10px);
-    /* Centred on the trigger, then clamped into the viewport on narrow screens
-       so the panel can't hang off the edge of a phone. */
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 30;
-    max-width: calc(100vw - 24px);
-}
-.bs-masthead-panel-list {
-    list-style: none;
-    margin: 0;
-    padding: 6px;
-    display: grid;
-    gap: 2px;
-    width: 272px;
-    max-width: 100%;
-    /* --surface is near-identical to the page on every theme, which left the panel
-       looking like unstyled text over the article. The border and hard shadow
-       separate it, so the fill is the plain opaque page colour. */
-    background: var(--bg);
-    border: 1px solid var(--ink);
-    /* Hard offset, no blur. */
-    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.18);
-}
-.bs-masthead-panel-item {
-    display: grid;
-    gap: 1px;
-    padding: 9px 11px;
-    text-decoration: none;
-    color: var(--ink);
-    transition: background-color 160ms ease;
-}
-.bs-masthead-panel-item:hover,
-.bs-masthead-panel-item:focus-visible {
-    background: rgba(0, 0, 0, 0.05);
-    outline: none;
-}
-.bs-masthead-panel-tag {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-masthead-panel-item:hover .bs-masthead-panel-tag {
-    color: var(--accent);
-}
-.bs-masthead-panel-title {
-    font-family: var(--font-display), Georgia, serif;
-    font-size: 19px;
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.01em;
-}
-.bs-masthead-panel-blurb {
-    font-size: 12px;
-    line-height: 1.45;
-    color: var(--muted);
-}
-
+/* The panel and its contents are drawn by landing.module.css (cm*). */
 /* Hide Community below 640px; its destinations remain in Back Pages. display:none also removes its separator. */
 @media (max-width: 639px) {
     .bs-masthead-community {

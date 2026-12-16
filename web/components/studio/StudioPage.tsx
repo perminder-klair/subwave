@@ -1,11 +1,11 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { IS_OFFICIAL_HOST } from '@/lib/site';
 import DialFooter from '../landing/DialFooter';
 import Masthead from '../landing/Masthead';
 import StudioDesk from '../landing/StudioDesk';
 import l from '../landing/landing.module.css';
+import DeskScene from './DeskScene';
 import GoPublic from './GoPublic';
 import Hands from './Hands';
 import KeyTour from './KeyTour';
@@ -28,7 +28,7 @@ import d from './studio.module.css';
 // public address, and any display of who else is at the desk.
 
 const ROOMS = [
-  ['Desk', 'Both decks, the join between them and the lanes, drawn the way DJ software would. Your hands are here too.'],
+  ['Desk', 'Both decks, the join between them and the lanes, drawn the way DJ software would, with your own controls underneath.'],
   ['Library', 'Tracks, albums, artists and genres. Search by name or by sound, hear a track privately, then queue it on air.'],
   ['Mixes', 'Which tracks sit well beside which, ranked by tempo and key.'],
   ['Host', 'Say a line, fire a segment or run a skill, and pick the moment it lands.'],
@@ -44,8 +44,8 @@ const CREW = [
 const SHARED = [
   ['Revoke one, keep the rest.', 'Revoking a computer signs it out at once. The others carry on.'],
   ['Two hands, one queue.', 'Every edit names the order it was looking at. If someone moved the queue first, nothing changes and the app offers to try again on the new order.'],
-  ['One live mic at a time.', 'A station opens one mic at once. While it is armed or open, the AI host stays quiet.'],
-  ['The log knows who.', 'The station’s booth log notes which computer sent each thing to air. Listeners never see a name.'],
+  ['One live mic at a time.', 'While a mic is armed or open, nobody else can open one and the AI host stays quiet.'],
+  ['The log names the computer.', 'The station’s booth log notes which computer sent each thing to air. Listeners never see a name.'],
   ['Only the password makes keys.', 'A paired computer can’t pair another. Making and revoking takes the station’s own password.'],
 ] as const;
 
@@ -60,16 +60,6 @@ const AROUND = [
   ['1-2-3-4', 'A four-step check of a new station that says in words what is wrong.'],
 ] as const;
 
-/** A chapter's number and name, above its headline. */
-function Chapter({ n, children }: { n: number; children: ReactNode }) {
-  return (
-    <p className={d.chapter}>
-      <b>{String(n).padStart(2, '0')}</b>
-      {children}
-    </p>
-  );
-}
-
 export default function StudioPage() {
   return (
     <div className={l.page}>
@@ -83,7 +73,6 @@ export default function StudioPage() {
 
       <main id="studio-main" className={d.story}>
         <section className={cn(l.sec, l.hot, d.hero)}>
-          <p className={d.label}>The Studio, in the SUB/WAVE desktop app</p>
           <h1 className={d.h1}>Take the desk.</h1>
           <div className={d.heroRow}>
             <p className={l.lede}>
@@ -100,25 +89,39 @@ export default function StudioPage() {
               </a>
             </div>
           </div>
+          <DeskScene />
         </section>
 
         <section id="on-air" className={l.sec}>
           <div className={l.stack}>
-            <Chapter n={1}>Before you touch anything</Chapter>
             <div className={l.split}>
               <h2 className={l.h2x}>It is already on air.</h2>
               <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
                 The station is picking tracks, writing its links and talking. Open the Studio and
-                the Desk shows every join as it happens. It is a window onto the mix, not a mixer:
-                the sound is made at the station.
+                the Desk shows every join as it happens. You watch the mix there; the station
+                makes the sound.
               </p>
             </div>
             <div className={d.studio}>
-              <div className={cn(l.inkOuter, d.deskWrap)}>
-                <div className={l.inkInner}>
-                  <StudioDesk />
+              <figure className={d.appWin}>
+                <div className={d.appBar} aria-hidden="true">
+                  <span className={d.lights}>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className={d.appTitle}>SUB/WAVE · Studio</span>
+                  <span className={d.appLive}>
+                    <span className={d.miniDot} />
+                    On air
+                  </span>
                 </div>
-              </div>
+                <div className={cn(l.inkOuter, d.deskWrap)}>
+                  <div className={l.inkInner}>
+                    <StudioDesk />
+                  </div>
+                </div>
+              </figure>
               <ol className={d.rooms}>
                 {ROOMS.map(([name, note]) => (
                   <li key={name}>
@@ -134,7 +137,6 @@ export default function StudioPage() {
         <section id="pair" className={l.inkOuter}>
           <div className={cn(l.sec, l.inkInner)}>
             <div className={l.stack}>
-              <Chapter n={2}>Getting in</Chapter>
               <div className={l.split}>
                 <h2 className={l.h2x}>Pair your computer.</h2>
                 <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
@@ -151,7 +153,7 @@ export default function StudioPage() {
                 </p>
                 <p className={l.lede}>
                   <strong>The key lives in the system keychain,</strong> on macOS and Windows. The
-                  station keeps only a fingerprint of it, never the key.
+                  station keeps only a fingerprint of it.
                 </p>
               </div>
             </div>
@@ -160,17 +162,16 @@ export default function StudioPage() {
 
         <section id="manual" className={cn(l.sec, l.hot)}>
           <div className={l.stack}>
-            <Chapter n={3}>Taking over</Chapter>
             <div className={l.split}>
               <h2 className={l.h2x}>Switch to Manual. Now it is yours.</h2>
               <p className={cn(l.lede, l.ledeNarrow)}>
                 One switch at the end of the Studio&rsquo;s tabs decides who is driving. The
-                station keeps the lights on either way.
+                music keeps playing either way.
               </p>
             </div>
             <ModeSwitch />
             <p className={l.lede}>
-              <strong>Forget to hand it back? It hands itself back.</strong> A station left in
+              <strong>If you forget to hand it back, it hands itself back.</strong> A station left in
               Manual with nobody at the desk returns to Auto, ten minutes after your last track
               ends or your last press, whichever came later. You can set that from one minute to
               two hours, but you can&rsquo;t turn it off.
@@ -180,7 +181,6 @@ export default function StudioPage() {
 
         <section id="hands" className={l.sec}>
           <div className={l.stack}>
-            <Chapter n={4}>On the air</Chapter>
             <div className={l.split}>
               <h2 className={l.h2x}>Your hands on it.</h2>
               <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
@@ -198,7 +198,6 @@ export default function StudioPage() {
         <section id="crew" className={l.inkOuter}>
           <div className={cn(l.sec, l.inkInner)}>
             <div className={l.stack}>
-              <Chapter n={5}>Not alone</Chapter>
               <div className={l.split}>
                 <h2 className={l.h2x}>More than one DJ.</h2>
                 <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
@@ -230,7 +229,6 @@ export default function StudioPage() {
 
         <section id="own" className={cn(l.sec, l.hot)}>
           <div className={l.stack}>
-            <Chapter n={6}>No station yet</Chapter>
             <div className={l.split}>
               <h2 className={l.h2x}>Start one from the app.</h2>
               <p className={cn(l.lede, l.ledeNarrow)}>
@@ -245,7 +243,6 @@ export default function StudioPage() {
 
         <section id="public" className={l.sec}>
           <div className={l.stack}>
-            <Chapter n={7}>Out of the house</Chapter>
             <div className={l.split}>
               <h2 className={l.h2x}>Then put it on the internet.</h2>
               <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
@@ -257,7 +254,7 @@ export default function StudioPage() {
             {IS_OFFICIAL_HOST ? (
               <div className={l.pair}>
                 <p className={l.lede}>
-                  <strong>Want an address that stays?</strong> A hosted station lives at
+                  <strong>For an address that stays,</strong> host the station with us. It lives at
                   your-name.subw.app, and we run the mixer, the stream, the DJ and its voice.
                 </p>
                 <Link href="/cloud" className={l.textLink}>
