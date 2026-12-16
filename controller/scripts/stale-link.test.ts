@@ -17,7 +17,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldDropCrossSessionLink, shouldDropObsoleteHostSpeech, shouldDropStaleLink } from '../src/broadcast/queue.js';
+import { boundaryCarriesTrackVoice, shouldDropCrossSessionLink, shouldDropObsoleteHostSpeech, shouldDropStaleLink } from '../src/broadcast/queue.js';
+import { staleLinkNamed } from '../src/broadcast/queue/pure.js';
 
 const X = { id: 'song-X', title: 'Track Xenon', artist: 'Artist X' };
 const R = { id: 'song-R', title: 'Request Rondo', artist: 'Artist R' };
@@ -129,6 +130,113 @@ test('same artist as the predecessor: naming the artist alone is not a back-anno
     shouldDropStaleLink({ linkPrev: GOON, introScript: 'That was Elvis Costello & The Attractions. Now Mandalay', track: FLOWERS }, GLASS),
     true,
   );
+});
+
+// #2610: a request intro is judged against every row its prompt saw behind
+// it (linkSeen: the track on air, then each upcoming row), not only linkPrev.
+// X on air, picks Y and Z queued, then the request R.
+const PUMP = { id: 'pump', title: 'Pump It Up', artist: 'Nick Lowe' };
+const SEEN = [GLASS, GOON, PUMP];
+const request = (introScript: string, extra: Record<string, unknown> = {}) =>
+  ({ linkPrev: PUMP, linkSeen: SEEN, introScript, track: FLOWERS, ...extra });
+
+test('#2610: a line naming the track that was on air, with two picks played first → dropped, naming it', () => {
+  const line = 'That was Thievery Corporation with "The Glass Bead Game", and now Mandalay';
+  assert.equal(shouldDropStaleLink(request(line), PUMP), true);
+  assert.equal(staleLinkNamed(request(line), PUMP)?.id, GLASS.id, 'the row the line named, for the booth log');
+});
+
+test('#2610: a line naming the first queued pick, the last one played first → dropped', () => {
+  assert.equal(staleLinkNamed(request('After "Goon Squad", here comes Mandalay'), PUMP)?.id, GOON.id);
+});
+
+test('#2610: a line naming the row that really plays first, or nothing behind it → airs', () => {
+  assert.equal(shouldDropStaleLink(request('After Nick Lowe\'s "Pump It Up", here comes Mandalay'), PUMP), false);
+  assert.equal(shouldDropStaleLink(request('Here comes Mandalay with "Flowers Bloom", just for you'), PUMP), false);
+});
+
+test('#2610: the #2595 case still drops when every row is judged', () => {
+  // R moved to play next and Z removed: X plays first, and the line names Z.
+  assert.equal(staleLinkNamed(request('After "Pump It Up", here comes Mandalay'), GLASS)?.id, PUMP.id);
+});
+
+test('#2610: an item without linkSeen (a link, or a request saved before) is judged on linkPrev alone', () => {
+  const line = 'That was Thievery Corporation, and now Mandalay';
+  assert.equal(shouldDropStaleLink({ linkPrev: PUMP, introScript: line, track: FLOWERS }, PUMP), false);
+  assert.equal(shouldDropStaleLink({ linkPrev: PUMP, linkSeen: null, introScript: line, track: FLOWERS }, PUMP), false);
+});
+
+test('#2610: the bed decision reads linkSeen through the same guard', () => {
+  const line = 'That was Thievery Corporation, and now Mandalay';
+  assert.equal(boundaryCarriesTrackVoice(request(line), PUMP), false);
+  assert.equal(boundaryCarriesTrackVoice(request('Here comes Mandalay'), PUMP), true);
+});
+
+test('#2610: a seen row by the true predecessor\'s artist is named only by its title', () => {
+  const CRUEL = { id: 'cruel', title: 'Cruel to Be Kind', artist: 'Nick Lowe' };
+  const seen = { linkSeen: [GLASS, CRUEL, PUMP] };
+  assert.equal(shouldDropStaleLink(request('Nick Lowe there, and now Mandalay', seen), PUMP), false);
+  assert.equal(staleLinkNamed(request('After "Cruel to Be Kind", here comes Mandalay', seen), PUMP)?.id, CRUEL.id);
+  // The same rule for linkPrev itself: a request by its artist jumped ahead.
+  const LOWE_REQUEST = { id: 'heart', title: 'Heart of the City', artist: 'Nick Lowe' };
+  assert.equal(shouldDropStaleLink({ linkPrev: PUMP, introScript: 'More Nick Lowe now', track: FLOWERS }, LOWE_REQUEST), false);
+  assert.equal(shouldDropStaleLink({ linkPrev: PUMP, introScript: 'After "Pump It Up", more', track: FLOWERS }, LOWE_REQUEST), true);
+});
+
+test('#2610: a seen row by the request\'s own artist is named only by its title', () => {
+  const BEAUTIFUL = { id: 'beautiful', title: 'Beautiful', artist: 'Mandalay' };
+  const seen = { linkSeen: [GLASS, BEAUTIFUL, PUMP] };
+  assert.equal(shouldDropStaleLink(request('More Mandalay now, with "Flowers Bloom"', seen), PUMP), false);
+  assert.equal(staleLinkNamed(request('After "Beautiful", more Mandalay', seen), PUMP)?.id, BEAUTIFUL.id);
+});
+
+test('#2610: a seen row that is another version of the item\'s own song is not named by its title', () => {
+  const COHEN = { id: 'cohen', title: 'Hallelujah', artist: 'Leonard Cohen' };
+  const BUCKLEY = { id: 'buckley', title: 'Hallelujah', artist: 'Jeff Buckley' };
+  const cover = { linkPrev: PUMP, linkSeen: [GLASS, COHEN, PUMP], track: BUCKLEY };
+  assert.equal(shouldDropStaleLink({ ...cover, introScript: 'Here is Jeff Buckley with "Hallelujah"' }, PUMP), false);
+  assert.equal(shouldDropStaleLink({ ...cover, introScript: 'Leonard Cohen\'s "Hallelujah", sung by Jeff Buckley' }, PUMP), false,
+    'the song\'s writer is its credit, not a back-announce');
+  // The other seen rows are still judged.
+  assert.equal(staleLinkNamed({ ...cover, introScript: 'That was Thievery Corporation; here is Jeff Buckley' }, PUMP)?.id, GLASS.id);
+});
+
+// #2610, a behaviour change for every line the guard judges: a title or credit
+// names a row only as a whole word. It was a bare substring test.
+const named = (line: string, row: { id: string; title: string; artist: string }) =>
+  shouldDropStaleLink({ linkPrev: row, introScript: line, track: FLOWERS }, GLASS);
+
+test('#2610: whole words only — a title inside a longer word does not name it', () => {
+  const HOME = { id: 'home', title: 'Home', artist: 'Someone Else' };
+  const RAIN = { id: 'rain', title: 'Rain', artist: 'Someone Else' };
+  const BLUR = { id: 'song2', title: 'Song 2', artist: 'Blur' };
+  assert.equal(named('Catch the train with Mandalay', RAIN), false);
+  assert.equal(named('A blurry start to the hour with Mandalay', BLUR), false);
+  assert.equal(named('Homeward now with Mandalay', HOME), false);
+});
+
+test('#2610: whole words still match at spaces, punctuation and every occurrence', () => {
+  const HOME = { id: 'home', title: 'Home', artist: 'Someone Else' };
+  const HELP = { id: 'help', title: 'Help!', artist: 'The Beatles' };
+  assert.equal(named('That was "Home", and now Mandalay', HOME), true);
+  assert.equal(named('Homeward bound, but first: home.', HOME), true, 'a later whole occurrence counts');
+  assert.equal(named('After Help! here is Mandalay', HELP), true, 'a title ending in punctuation');
+  assert.equal(named('The Beatles\' finest, and now Mandalay', HELP), true, 'a possessive');
+  assert.equal(named('THAT WAS HOME', HOME), true, 'case is folded');
+  // The limit of a word test: a title that is a common word matches the word.
+  assert.equal(named('Welcome home, Jas: here comes Mandalay', HOME), true);
+});
+
+test('#2610: scripts without spaces and a change of script are word edges', () => {
+  const GOON_SQUAD = { id: 'goon', title: 'Goon Squad', artist: 'Elvis Costello & The Attractions' };
+  const RADIOHEAD = { id: 'creep', title: 'Creep', artist: 'Radiohead' };
+  const JIHEN = { id: 'jihen', title: '群青日和', artist: '東京事変' };
+  assert.equal(named('Goon Squadに続いて、Mandalayです', GOON_SQUAD), true, 'Japanese runs on into the name');
+  assert.equal(named('Goon Squad를 들었어요', GOON_SQUAD), true, 'a Korean particle');
+  assert.equal(named('我们刚听了東京事変的歌', JIHEN), true, 'a Han name inside a Han line');
+  assert.equal(named('שמענו לRadiohead', RADIOHEAD), true, 'a Hebrew particle glued in front');
+  assert.equal(named('песня Radioheadа', RADIOHEAD), true, 'a Cyrillic case ending glued after');
+  assert.equal(named('Radioheadesque, and now Mandalay', RADIOHEAD), false, 'a Latin ending is the same word');
 });
 
 test('a Carol link held across a Carol → Dante show change is dropped', () => {

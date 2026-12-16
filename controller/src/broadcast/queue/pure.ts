@@ -8,6 +8,7 @@
 import { knownTrackLengthSeconds } from '../../music/track-duration.js';
 import * as settings from '../../settings.js';
 import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
+import { letterScript, writtenWithoutSpaces } from '../../util/script-leak-policy.js';
 import type { QueueItem, Track } from './types.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
@@ -439,11 +440,16 @@ function sameTrack(
   return !!norm(a.title) && norm(a.title) === norm(b.title);
 }
 
-// Does this spoken line actually name `track` (by title or artist)? A coarse
-// case-insensitive substring test — enough to tell a forward-looking link
+// Does this spoken line actually name `track` (by title or artist)? A
+// case-insensitive whole-word test — enough to tell a forward-looking link
 // ("here's something new") from one that back-announces a specific track ("that
 // was Blue Monday by New Order"). The ≥4-char floor keeps a tiny/common title
-// ("OK", "Go", "Up") from matching incidental words in unrelated patter.
+// ("OK", "Go", "Up") from matching incidental words in unrelated patter, and
+// the word edges keep a longer one from matching inside a word: a queued
+// "Home" is not named by "homeward", nor "Rain" by "train" (#2610). Until
+// #2610 this was a bare substring test. A title that is itself a common word
+// still matches that word ("welcome home" names "Home"): no word test can tell
+// them apart.
 function mentionsTrack(
   text: string | null | undefined,
   track: { title?: string | null; artist?: string | null } | null,
@@ -452,8 +458,58 @@ function mentionsTrack(
   if (!hay || !track) return false;
   const t = (track.title || '').toLowerCase().trim();
   const a = (track.artist || '').toLowerCase().trim();
-  return (t.length >= 4 && hay.includes(t)) || (a.length >= 4 && hay.includes(a));
+  return (t.length >= 4 && namesWhole(hay, t)) || (a.length >= 4 && namesWhole(hay, a));
 }
+
+// Does `name` occur in `line` with a word edge on both sides? Both are lower
+// case already. Every occurrence is tried, so "homeward home" still names
+// "Home".
+function namesWhole(line: string, name: string): boolean {
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  const last = codePointBefore(name, name.length);
+  for (let at = line.indexOf(name); at !== -1; at = line.indexOf(name, at + 1)) {
+    const end = at + name.length;
+    if (at > 0 && joinsWord(codePointBefore(line, at), first)) continue;
+    if (end < line.length && joinsWord(last, String.fromCodePoint(line.codePointAt(end)!))) continue;
+    return true;
+  }
+  return false;
+}
+
+function codePointBefore(s: string, at: number): string {
+  const low = s.charCodeAt(at - 1);
+  return at >= 2 && low >= 0xdc00 && low <= 0xdfff ? s.slice(at - 2, at) : s.slice(at - 1, at);
+}
+
+// Do two adjacent characters sit inside one word? Only when both are letters,
+// digits or marks, and neither belongs to a script written without spaces
+// between words (Chinese, Japanese, Korean, Thai, …), where a name runs
+// straight into the next word, a particle included («Goon Squadに», «Goon
+// Squad를»). A change of script is an edge too: a Hebrew or Arabic particle
+// glued in front of a Latin name («לRadiohead») and a Cyrillic case ending
+// after one («Radioheadа») are grammar the station already keeps
+// (util/script-leak-policy.ts), and the name is still said. A digit, a mark
+// or a letter of an unknown script joins any other word character, as \b
+// would, except a letter of a script written without spaces.
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+
+function joinsWord(a: string, b: string): boolean {
+  if (!WORD_CHAR.test(a) || !WORD_CHAR.test(b)) return false;
+  const sa = letterScript(a);
+  const sb = letterScript(b);
+  if (writtenWithoutSpaces(sa) || writtenWithoutSpaces(sb)) return false;
+  return sa === sb || sa === null || sb === null;
+}
+
+// The rows the stale-link guard judges, and what it is handed about the track
+// that really played first. Callers pass a full Track; only these are read.
+type StaleLinkRow = { id?: string | null; title?: string | null; artist?: string | null };
+type StaleLinkItem = {
+  linkPrev?: StaleLinkRow | null;
+  linkSeen?: readonly (StaleLinkRow | null | undefined)[] | null;
+  introScript?: string | null;
+  track?: { title?: string | null; artist?: string | null } | null;
+};
 
 // Should airIntro DROP this item's intro/link as a stale back-announce? Links
 // are written forward-looking (introduce the pick, never name the just-played
@@ -468,30 +524,50 @@ function mentionsTrack(
 // A listener request's intro is covered the same way (#2595): push() stamps
 // its linkPrev with the row it queued behind, because the model can name that
 // row although it is told not to, and a queue move or remove can then take it
-// away before the request airs.
+// away before the request airs. It is judged against every row its prompt saw
+// behind it as well (`linkSeen`, #2610): the request agent is shown the track
+// on air and the note of every queued pick, so "that was X, and now…" can be
+// written with Y and Z still to play first. Each row is judged the same way;
+// the one that really plays first never trips it. An item without linkSeen (a
+// link, or a request saved before #2610) is judged on linkPrev alone.
 //
-// When the predecessor's artist is this item's own artist, only its TITLE
-// counts as naming it: a line that names its own track's artist ("here's more
-// Elvis Costello") says nothing stale, and a request for the same artist as
-// the track ahead of it is common.
+// Naming a row's artist says nothing stale when that artist is this item's
+// own ("here's more Elvis Costello"; a request for the same artist as the
+// track ahead of it is common) or the true predecessor's ("Nick Lowe there,
+// …" after Nick Lowe, with another of his tracks also seen): then only the
+// row's TITLE names it. And a row that is another version of this item's own
+// song (the same title: a cover queued ahead of the request) is never named,
+// by title or artist: "Leonard Cohen's Hallelujah" over Jeff Buckley's is the
+// song's credit, not a back-announce (util/request-claim.ts reads a cover the
+// same way).
 //
-// Pure + exported so the guard is unit-pinned (scripts/stale-link.test.ts)
-// without touching disk or TTS.
-export function shouldDropStaleLink(
-  item: {
-    linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
-    introScript?: string | null;
-    track?: { artist?: string | null } | null;
-  } | null,
-  predecessor: { id?: string | null; title?: string | null } | null,
-): boolean {
-  if (!item?.linkPrev) return false;
-  if (sameTrack(item.linkPrev, predecessor)) return false;   // names the right track → fine
-  // Wrong predecessor — only drop if it's actually named.
-  const named = sharesArtist(item.linkPrev.artist, item.track?.artist)
-    ? { title: item.linkPrev.title }
-    : item.linkPrev;
-  return mentionsTrack(item.introScript, named);
+// Returns the row the line names, for the booth log, else null. Pure +
+// exported so the guard is unit-pinned (scripts/stale-link.test.ts) without
+// touching disk or TTS.
+export function staleLinkNamed(
+  item: StaleLinkItem | null,
+  predecessor: StaleLinkRow | null,
+): StaleLinkRow | null {
+  if (!item?.linkPrev) return null;
+  const rows = [item.linkPrev, ...(Array.isArray(item.linkSeen) ? item.linkSeen : [])];
+  for (const row of rows) {
+    if (!row) continue;
+    if (sameTrack(row, predecessor)) continue;   // the track that really plays first
+    if (sameTitle(row.title, item.track?.title)) continue;
+    const titleOnly = sharesArtist(row.artist, item.track?.artist)
+      || sharesArtist(row.artist, predecessor?.artist);
+    if (mentionsTrack(item.introScript, titleOnly ? { title: row.title } : row)) return row;
+  }
+  return null;
+}
+
+export function shouldDropStaleLink(item: StaleLinkItem | null, predecessor: StaleLinkRow | null): boolean {
+  return staleLinkNamed(item, predecessor) !== null;
+}
+
+function sameTitle(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a || '').toLowerCase().trim();
+  return !!x && x === (b || '').toLowerCase().trim();
 }
 
 // Do two artist credits name the same act? One containing the other counts
@@ -583,10 +659,11 @@ export function boundaryCarriesTrackVoice(
     introKind?: string | null;
     introAired?: boolean;
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
-    track?: { artist?: string | null } | null;
+    linkSeen?: readonly ({ id?: string | null; title?: string | null; artist?: string | null } | null | undefined)[] | null;
+    track?: { title?: string | null; artist?: string | null } | null;
     linkClockAt?: number | null;
   } | null | undefined,
-  predecessor: { id?: string | null; title?: string | null } | null,
+  predecessor: { id?: string | null; title?: string | null; artist?: string | null } | null,
   opts: { voiceAllowed?: boolean; wavExists?: (path: string) => boolean; nowMs?: number } = {},
 ): boolean {
   if (!item) return false;
