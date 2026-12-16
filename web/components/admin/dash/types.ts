@@ -101,6 +101,9 @@ export interface ActResponse {
   ok?: boolean;
   spoken?: string;
   error?: string;
+  // `/dj/skill`: the skill ran and had nothing worth saying, and why.
+  aired?: boolean;
+  reason?: string;
 }
 
 // Mirrors broadcast/trusted-proxies-pure.ts. `known: false` is an older
