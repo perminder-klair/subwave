@@ -18,7 +18,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boundaryCarriesTrackVoice, shouldDropCrossSessionLink, shouldDropObsoleteHostSpeech, shouldDropStaleLink } from '../src/broadcast/queue.js';
-import { staleLinkNamed } from '../src/broadcast/queue/pure.js';
+import { requestIntroSeesRow, staleLinkNamed } from '../src/broadcast/queue/pure.js';
 
 const X = { id: 'song-X', title: 'Track Xenon', artist: 'Artist X' };
 const R = { id: 'song-R', title: 'Request Rondo', artist: 'Artist R' };
@@ -133,8 +133,9 @@ test('same artist as the predecessor: naming the artist alone is not a back-anno
 });
 
 // #2610: a request intro is judged against every row its prompt saw behind
-// it (linkSeen: the track on air, then each upcoming row), not only linkPrev.
-// X on air, picks Y and Z queued, then the request R.
+// it (linkSeen: the track on air, then each upcoming AI pick and listener
+// request), not only linkPrev. X on air, picks Y and Z queued, then the
+// request R.
 const PUMP = { id: 'pump', title: 'Pump It Up', artist: 'Nick Lowe' };
 const SEEN = [GLASS, GOON, PUMP];
 const request = (introScript: string, extra: Record<string, unknown> = {}) =>
@@ -201,12 +202,32 @@ test('#2610: a seen row that is another version of the item\'s own song is not n
   assert.equal(staleLinkNamed({ ...cover, introScript: 'That was Thievery Corporation; here is Jeff Buckley' }, PUMP)?.id, GLASS.id);
 });
 
-// #2610, a behaviour change for every line the guard judges: a title or credit
-// names a row only as a whole word. It was a bare substring test.
+// #2610: a linkSeen row is named only by a whole word. linkPrev keeps the
+// substring test it had before, links and request intros alike.
 const named = (line: string, row: { id: string; title: string; artist: string }) =>
+  shouldDropStaleLink({ linkPrev: PUMP, linkSeen: [row], introScript: line, track: FLOWERS }, PUMP);
+const namedAsPrev = (line: string, row: { id: string; title: string; artist: string }) =>
   shouldDropStaleLink({ linkPrev: row, introScript: line, track: FLOWERS }, GLASS);
+const RADIOHEAD = { id: 'creep', title: 'Creep', artist: 'Radiohead' };
+const SPLIN = { id: 'splin', title: 'Выхода нет', artist: 'Сплин' };
+const INFLECTED = [
+  ['Po Radioheadu tu máme Mandalay', RADIOHEAD, 'Czech'],
+  ['Nach Radioheads Klassiker jetzt Mandalay', RADIOHEAD, 'German'],
+  ['Radioheadin jälkeen Mandalay', RADIOHEAD, 'Finnish'],
+  ['После Сплина — Mandalay', SPLIN, 'Russian'],
+] as const;
 
-test('#2610: whole words only — a title inside a longer word does not name it', () => {
+test('#2610: linkPrev keeps the substring test — a name with an inflected ending → dropped', () => {
+  for (const [line, row, language] of INFLECTED) assert.equal(namedAsPrev(line, row), true, language);
+  // So a name inside a longer word still trips it, as before #2610.
+  assert.equal(namedAsPrev('Catch the train with Mandalay', { id: 'rain', title: 'Rain', artist: 'Someone Else' }), true);
+});
+
+test('#2610: a linkSeen row is matched on whole words, so an inflected name of one airs', () => {
+  for (const [line, row, language] of INFLECTED) assert.equal(named(line, row), false, language);
+});
+
+test('#2610: linkSeen rows, whole words only — a title inside a longer word does not name it', () => {
   const HOME = { id: 'home', title: 'Home', artist: 'Someone Else' };
   const RAIN = { id: 'rain', title: 'Rain', artist: 'Someone Else' };
   const BLUR = { id: 'song2', title: 'Song 2', artist: 'Blur' };
@@ -215,7 +236,7 @@ test('#2610: whole words only — a title inside a longer word does not name it'
   assert.equal(named('Homeward now with Mandalay', HOME), false);
 });
 
-test('#2610: whole words still match at spaces, punctuation and every occurrence', () => {
+test('#2610: linkSeen rows, whole words still match at spaces, punctuation and every occurrence', () => {
   const HOME = { id: 'home', title: 'Home', artist: 'Someone Else' };
   const HELP = { id: 'help', title: 'Help!', artist: 'The Beatles' };
   assert.equal(named('That was "Home", and now Mandalay', HOME), true);
@@ -227,9 +248,8 @@ test('#2610: whole words still match at spaces, punctuation and every occurrence
   assert.equal(named('Welcome home, Jas: here comes Mandalay', HOME), true);
 });
 
-test('#2610: scripts without spaces and a change of script are word edges', () => {
+test('#2610: linkSeen rows, scripts without spaces and a change of script are word edges', () => {
   const GOON_SQUAD = { id: 'goon', title: 'Goon Squad', artist: 'Elvis Costello & The Attractions' };
-  const RADIOHEAD = { id: 'creep', title: 'Creep', artist: 'Radiohead' };
   const JIHEN = { id: 'jihen', title: '群青日和', artist: '東京事変' };
   assert.equal(named('Goon Squadに続いて、Mandalayです', GOON_SQUAD), true, 'Japanese runs on into the name');
   assert.equal(named('Goon Squad를 들었어요', GOON_SQUAD), true, 'a Korean particle');
@@ -237,6 +257,22 @@ test('#2610: scripts without spaces and a change of script are word edges', () =
   assert.equal(named('שמענו לRadiohead', RADIOHEAD), true, 'a Hebrew particle glued in front');
   assert.equal(named('песня Radioheadа', RADIOHEAD), true, 'a Cyrillic case ending glued after');
   assert.equal(named('Radioheadesque, and now Mandalay', RADIOHEAD), false, 'a Latin ending is the same word');
+});
+
+test('#2610: linkSeen takes the AI\'s picks and listener requests, never an operator\'s row', () => {
+  assert.equal(requestIntroSeesRow({ aiPicked: true, requestedBy: null }), true, 'an AI pick');
+  assert.equal(requestIntroSeesRow({ requestedBy: 'Sam' }), true, 'a listener request');
+  assert.equal(requestIntroSeesRow({ requestedBy: 'studio', operator: true }), false, 'an operator\'s track');
+  assert.equal(
+    requestIntroSeesRow({ requestedBy: 'studio', operator: true, block: { id: 'b', label: 'Adele', index: 1, size: 11 } }),
+    false, 'an operator block',
+  );
+  assert.equal(requestIntroSeesRow({ aiPicked: true, steer: 'steer-1' }), false, 'a steer\'s opening track');
+  assert.equal(requestIntroSeesRow({}), false, 'a row nobody queued by name');
+  assert.equal(requestIntroSeesRow(null), false);
+  // A row recovered from a queue.json written before `operator` reads as it
+  // did then: a request.
+  assert.equal(requestIntroSeesRow({ requestedBy: 'studio' }), true);
 });
 
 test('a Carol link held across a Carol → Dante show change is dropped', () => {

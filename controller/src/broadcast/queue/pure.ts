@@ -9,7 +9,7 @@ import { knownTrackLengthSeconds } from '../../music/track-duration.js';
 import * as settings from '../../settings.js';
 import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
 import { letterScript, writtenWithoutSpaces } from '../../util/script-leak-policy.js';
-import type { QueueItem, Track } from './types.js';
+import type { LinkRow, QueueItem, Track } from './types.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 
@@ -440,25 +440,32 @@ function sameTrack(
   return !!norm(a.title) && norm(a.title) === norm(b.title);
 }
 
-// Does this spoken line actually name `track` (by title or artist)? A
-// case-insensitive whole-word test — enough to tell a forward-looking link
+// Does this spoken line actually name `track` (by title or artist)? A coarse
+// case-insensitive substring test — enough to tell a forward-looking link
 // ("here's something new") from one that back-announces a specific track ("that
 // was Blue Monday by New Order"). The ≥4-char floor keeps a tiny/common title
-// ("OK", "Go", "Up") from matching incidental words in unrelated patter, and
-// the word edges keep a longer one from matching inside a word: a queued
-// "Home" is not named by "homeward", nor "Rain" by "train" (#2610). Until
-// #2610 this was a bare substring test. A title that is itself a common word
-// still matches that word ("welcome home" names "Home"): no word test can tell
-// them apart.
+// ("OK", "Go", "Up") from matching incidental words in unrelated patter.
+//
+// `whole` asks for whole words instead, for the rows a request intro's prompt
+// saw behind it (`linkSeen`, #2610): the line is judged against several of
+// them at once, so a name inside a longer word would trip it far more often
+// ("Home" in "homeward", "Rain" in "train"). The substring test stays for
+// linkPrev, links and request intros alike, because it also catches a name
+// said with an inflected ending ("Po Radioheadu", "После Сплина"), which a
+// word test cannot tell from a longer word. A linkSeen row named that way airs.
+// Neither test can tell a title that is itself a common word from that word
+// ("welcome home" names "Home").
 function mentionsTrack(
   text: string | null | undefined,
   track: { title?: string | null; artist?: string | null } | null,
+  { whole = false }: { whole?: boolean } = {},
 ): boolean {
   const hay = (text || '').toLowerCase();
   if (!hay || !track) return false;
   const t = (track.title || '').toLowerCase().trim();
   const a = (track.artist || '').toLowerCase().trim();
-  return (t.length >= 4 && namesWhole(hay, t)) || (a.length >= 4 && namesWhole(hay, a));
+  const names = (name: string) => (whole ? namesWhole(hay, name) : hay.includes(name));
+  return (t.length >= 4 && names(t)) || (a.length >= 4 && names(a));
 }
 
 // Does `name` occur in `line` with a word edge on both sides? Both are lower
@@ -501,15 +508,32 @@ function joinsWord(a: string, b: string): boolean {
   return sa === sb || sa === null || sb === null;
 }
 
-// The rows the stale-link guard judges, and what it is handed about the track
-// that really played first. Callers pass a full Track; only these are read.
-type StaleLinkRow = { id?: string | null; title?: string | null; artist?: string | null };
+// What the stale-link guard is handed about a line. Its rows, and the track
+// that really played first, may be full Tracks; only a LinkRow's fields are
+// read.
 type StaleLinkItem = {
-  linkPrev?: StaleLinkRow | null;
-  linkSeen?: readonly (StaleLinkRow | null | undefined)[] | null;
+  linkPrev?: Partial<LinkRow> | null;
+  linkSeen?: readonly (Partial<LinkRow> | null | undefined)[] | null;
   introScript?: string | null;
   track?: { title?: string | null; artist?: string | null } | null;
 };
+
+// Is this upcoming row one a listener request intro's prompt shows the model,
+// so the line is judged against it (`linkSeen`, #2610)? The AI's own picks,
+// whose notes the request agent's session window carries, and listener
+// requests, whose words it carries. An operator's row is never described
+// there: a track or a block queued by hand (a block alone can queue 30 rows),
+// or a steer's opening track. Judging the line against titles it was never
+// shown drops good intros on common words: "Hello Jas…" with Adele's "Hello"
+// in a block, "tonight" with Kings of Leon's "Tonight", "request train" with
+// Train. The track on air is always shown (the agent's tail names it), so
+// queue.requestIntroAhead() takes it without asking this.
+export function requestIntroSeesRow(
+  item: Pick<QueueItem, 'aiPicked' | 'requestedBy' | 'operator' | 'block' | 'steer'> | null | undefined,
+): boolean {
+  if (!item || item.operator === true || item.block || item.steer) return false;
+  return item.aiPicked === true || !!item.requestedBy;
+}
 
 // Should airIntro DROP this item's intro/link as a stale back-announce? Links
 // are written forward-looking (introduce the pick, never name the just-played
@@ -524,12 +548,13 @@ type StaleLinkItem = {
 // A listener request's intro is covered the same way (#2595): push() stamps
 // its linkPrev with the row it queued behind, because the model can name that
 // row although it is told not to, and a queue move or remove can then take it
-// away before the request airs. It is judged against every row its prompt saw
-// behind it as well (`linkSeen`, #2610): the request agent is shown the track
-// on air and the note of every queued pick, so "that was X, and now…" can be
-// written with Y and Z still to play first. Each row is judged the same way;
-// the one that really plays first never trips it. An item without linkSeen (a
-// link, or a request saved before #2610) is judged on linkPrev alone.
+// away before the request airs. It is judged against the other rows its
+// prompt showed it behind it as well (`linkSeen`, #2610): the track on air,
+// and each queued AI pick and listener request (requestIntroSeesRow), so
+// "that was X, and now…" written with Y and Z still to play first is caught.
+// Each row is judged the same way, on whole words (mentionsTrack); the one
+// that really plays first never trips it. An item without linkSeen (a link,
+// or a request saved before #2610) is judged on linkPrev alone, as before.
 //
 // Naming a row's artist says nothing stale when that artist is this item's
 // own ("here's more Elvis Costello"; a request for the same artist as the
@@ -539,29 +564,36 @@ type StaleLinkItem = {
 // song (the same title: a cover queued ahead of the request) is never named,
 // by title or artist: "Leonard Cohen's Hallelujah" over Jeff Buckley's is the
 // song's credit, not a back-announce (util/request-claim.ts reads a cover the
-// same way).
+// same way). The title is all it compares, so an unrelated song of the same
+// name is skipped too, its artist included (Wilson Phillips' "Hold On" ahead
+// of a request for Alabama Shakes'), which is the trade for not reading a
+// cover's credit as stale.
 //
 // Returns the row the line names, for the booth log, else null. Pure +
 // exported so the guard is unit-pinned (scripts/stale-link.test.ts) without
 // touching disk or TTS.
 export function staleLinkNamed(
   item: StaleLinkItem | null,
-  predecessor: StaleLinkRow | null,
-): StaleLinkRow | null {
+  predecessor: Partial<LinkRow> | null,
+): Partial<LinkRow> | null {
   if (!item?.linkPrev) return null;
-  const rows = [item.linkPrev, ...(Array.isArray(item.linkSeen) ? item.linkSeen : [])];
-  for (const row of rows) {
+  const seen = Array.isArray(item.linkSeen) ? item.linkSeen : [];
+  const rows = [
+    { row: item.linkPrev, whole: false },
+    ...seen.map(row => ({ row, whole: true })),
+  ];
+  for (const { row, whole } of rows) {
     if (!row) continue;
     if (sameTrack(row, predecessor)) continue;   // the track that really plays first
     if (sameTitle(row.title, item.track?.title)) continue;
     const titleOnly = sharesArtist(row.artist, item.track?.artist)
       || sharesArtist(row.artist, predecessor?.artist);
-    if (mentionsTrack(item.introScript, titleOnly ? { title: row.title } : row)) return row;
+    if (mentionsTrack(item.introScript, titleOnly ? { title: row.title } : row, { whole })) return row;
   }
   return null;
 }
 
-export function shouldDropStaleLink(item: StaleLinkItem | null, predecessor: StaleLinkRow | null): boolean {
+export function shouldDropStaleLink(item: StaleLinkItem | null, predecessor: Partial<LinkRow> | null): boolean {
   return staleLinkNamed(item, predecessor) !== null;
 }
 
@@ -658,12 +690,12 @@ export function boundaryCarriesTrackVoice(
     // matter — links and request intros are both track-tied and unmovable.
     introKind?: string | null;
     introAired?: boolean;
-    linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
-    linkSeen?: readonly ({ id?: string | null; title?: string | null; artist?: string | null } | null | undefined)[] | null;
+    linkPrev?: Partial<LinkRow> | null;
+    linkSeen?: readonly (Partial<LinkRow> | null | undefined)[] | null;
     track?: { title?: string | null; artist?: string | null } | null;
     linkClockAt?: number | null;
   } | null | undefined,
-  predecessor: { id?: string | null; title?: string | null; artist?: string | null } | null,
+  predecessor: Partial<LinkRow> | null,
   opts: { voiceAllowed?: boolean; wavExists?: (path: string) => boolean; nowMs?: number } = {},
 ): boolean {
   if (!item) return false;

@@ -16,11 +16,14 @@
 // seams (the stateless routes' generateQueuedRequestIntro and the agent's
 // runRequest) read queue.requestIntroAhead() up front and hand it on.
 //
-// #2610: the same read gives linkSeen, every row the prompt could name as
-// behind the request (the track on air and each upcoming row). The request
-// agent is shown the track on air and every queued pick's note, so with two
-// picks queued an intro back-announcing the track on air ("that was X, and
-// now…") aired after the second pick: only linkPrev was judged.
+// #2610: the same read gives linkSeen, the other rows the prompt shows behind
+// the request: the track on air and each upcoming AI pick and listener
+// request. The request agent is shown the track on air and every queued pick's
+// note, so with two picks queued an intro back-announcing the track on air
+// ("that was X, and now…") aired after the second pick: only linkPrev was
+// judged. An operator's rows (a track, a block, a steer's opening tracks) are
+// never shown, so they stay out, or a line saying a common word one of their
+// titles is ("hello", "tonight") would be dropped.
 //
 // Driven over HTTP against the real dj router, as scripts/queue-edit.test.ts
 // is, with a fake Liquidsoap answering the mixer's telnet commands.
@@ -86,6 +89,10 @@ const GLASS = { id: 'glass', title: 'The Glass Bead Game', artist: 'Thievery Cor
 const GOON = { id: 'goon', title: 'Goon Squad', artist: 'Elvis Costello & The Attractions', duration: 200 };
 const FLOWERS = { id: 'flowers', title: 'Flowers Bloom', artist: 'Mandalay', duration: 260 };
 const PUMP = { id: 'pump', title: 'Pump It Up', artist: 'Nick Lowe', duration: 200 };
+// An operator block's rows, whose names are common words.
+const HELLO = { id: 'hello', title: 'Hello', artist: 'Adele', duration: 295 };
+const TONIGHT = { id: 'tonight', title: 'Tonight', artist: 'Kings of Leon', duration: 240 };
+const JUPITER = { id: 'jupiter', title: 'Drops of Jupiter', artist: 'Train', duration: 260 };
 const FORWARD_LINE = 'Here comes Mandalay with "Flowers Bloom", just for you, Jas.';
 const ISSUE_LINE = 'And now, as we gently wash out from Elvis Costello\'s spirited "Goon Squad", here comes Mandalay with "Flowers Bloom".';
 
@@ -157,7 +164,7 @@ test('no script, an operator row, or a caller\'s own linkPrev: no request stamp'
   assert.equal(queue.upcoming.at(-1)!.linkSeen, null, 'and is judged alone, as a caller from before #2610 was');
 });
 
-test('#2610: a request queued with no linkPrev of its own takes every row ahead as linkSeen', async () => {
+test('#2610: a request queued with no linkPrev of its own takes the rows its prompt is shown as linkSeen', async () => {
   await queue.push({ track: GOON as any, intent: 'ai pick', aiPicked: true });
   await queue.push({ track: PUMP as any, intent: 'ai pick', aiPicked: true });
   await queue.push({ track: FLOWERS as any, requestedBy: 'Jas', intent: 'listener request', introScript: 'Here is Mandalay.' });
@@ -222,11 +229,20 @@ test('#2607: requestIntroAhead\'s linkPrev is the last upcoming row, else the tr
   assert.equal(queue.requestIntroAhead().linkPrev, null);
 });
 
-test('#2610: requestIntroAhead\'s linkSeen is the track on air, then every upcoming row', async () => {
+test('#2610: requestIntroAhead\'s linkSeen is the track on air, then each upcoming AI pick and listener request', async () => {
   assert.deepEqual(queue.requestIntroAhead().linkSeen.map(row => row.id), [GLASS.id]);
   await queueThePickTheModelSees();
+  await queue.push({ track: HELLO as any, requestedBy: 'studio', operator: true, allowDuplicate: true });
+  await queue.push({ track: FLOWERS as any, requestedBy: 'Sam', intent: 'listener request' });
+  await queue.push({ track: TONIGHT as any, intent: 'ai pick', aiPicked: true, steer: 'steer-1' });
   await queueAPickWhileWriting();
-  assert.deepEqual(queue.requestIntroAhead().linkSeen.map(row => row.id), [GLASS.id, GOON.id, PUMP.id]);
+  assert.deepEqual(queue.requestIntroAhead().linkSeen.map(row => row.id), [GLASS.id, GOON.id, FLOWERS.id, PUMP.id],
+    'an operator\'s track and a steer\'s opening track are not shown to the prompt');
+  queue.upcoming = queue.upcoming.filter(i => i.track.id !== PUMP.id);
+  assert.equal(queue.requestIntroAhead().linkPrev!.id, TONIGHT.id, 'linkPrev is the row ahead, whatever queued it');
+  queue.upcoming = [];
+  await queueThePickTheModelSees();
+  await queueAPickWhileWriting();
   queue.history = [{ track: FLOWERS } as any];
   assert.ok(!queue.requestIntroAhead().linkSeen.some(row => row.id === FLOWERS.id), 'recently played tracks stay out');
   queue.upcoming = [];
@@ -361,9 +377,25 @@ describe('#2610: a request intro naming a row its prompt saw behind it', () => {
     assert.ok(await queue.push({ track: PUMP as any, intent: 'ai pick', aiPicked: true }) > 0);
   }
 
+  /** An operator block of three tracks, then the station's picks behind it. */
+  async function queueABlockThen(...picks: (typeof PUMP)[]) {
+    const block = [HELLO, TONIGHT, JUPITER];
+    for (const [index, track] of block.entries()) {
+      assert.ok(await queue.push({
+        track: track as any, requestedBy: 'studio', operator: true, allowDuplicate: true,
+        block: { id: 'block-1', label: 'Operator block', index: index + 1, size: block.length },
+      }) > 0);
+    }
+    for (const pick of picks) assert.ok(await queue.push({ track: pick as any, intent: 'ai pick', aiPicked: true }) > 0);
+  }
+
   /** The agent path with both picks queued before the run. */
   async function agentRequestBehindTwoPicks(line: string) {
-    await queueTwoPicks();
+    return agentRequestBehind(line, queueTwoPicks);
+  }
+
+  async function agentRequestBehind(line: string, queueAhead: () => Promise<void>) {
+    await queueAhead();
     let messages: any[] = [];
     requestAgent.run = async (args: any) => {
       messages = args.messages;
@@ -429,6 +461,41 @@ describe('#2610: a request intro naming a row its prompt saw behind it', () => {
       linkPrev: intro.linkPrev, linkSeen: intro.linkSeen,
     }) > 0);
     await queue.airIntro(requestRow(), PUMP as any);
+    assert.deepEqual(spoken, []);
+  });
+
+  // An operator block is never shown to the request prompt, so a common word
+  // that is one of its titles or credits does not drop the line.
+  for (const [line, word] of [
+    ['Hello Jas, here comes Mandalay with "Flowers Bloom".', 'Adele\'s "Hello"'],
+    ['Something special tonight, Jas: Mandalay with "Flowers Bloom".', 'Kings of Leon\'s "Tonight"'],
+    ['The request train keeps rolling, Jas: here is Mandalay with "Flowers Bloom".', 'Train'],
+  ] as const) {
+    test(`agent: an operator block holding ${word} queued ahead → "${line.slice(0, 24)}…" airs`, async () => {
+      const { request } = await agentRequestBehind(line, () => queueABlockThen(PUMP));
+      assert.equal(request.linkPrev!.id, PUMP.id);
+      assert.deepEqual(request.linkSeen!.map(row => row.id), [GLASS.id, PUMP.id], 'the block\'s rows stay out');
+      await queue.airIntro(request, PUMP as any);
+      assert.equal(spoken.length, 1, 'the line went on to TTS');
+    });
+  }
+
+  test('agent: a queued AI pick behind an operator block still counts → dropped', async () => {
+    const { request } = await agentRequestBehind(NAMES_FIRST_PICK, () => queueABlockThen(GOON, PUMP));
+    assert.deepEqual(request.linkSeen!.map(row => row.id), [GLASS.id, GOON.id, PUMP.id]);
+    await queue.airIntro(request, PUMP as any);
+    assert.deepEqual(spoken, []);
+    assert.ok(queue.djLog.some(e => e.kind === 'link-skip' && /it named "Goon Squad"/.test(e.message)));
+  });
+
+  test('agent: another listener\'s queued request still counts → dropped', async () => {
+    const BEAUTIFUL = { id: 'beautiful', title: 'Beautiful Day', artist: 'U2', duration: 246 };
+    const { request } = await agentRequestBehind('After U2\'s "Beautiful Day", here comes Mandalay with "Flowers Bloom" for Jas.', async () => {
+      assert.ok(await queue.push({ track: BEAUTIFUL as any, requestedBy: 'Sam', intent: 'listener request' }) > 0);
+      assert.ok(await queue.push({ track: PUMP as any, intent: 'ai pick', aiPicked: true }) > 0);
+    });
+    assert.deepEqual(request.linkSeen!.map(row => row.id), [GLASS.id, BEAUTIFUL.id, PUMP.id]);
+    await queue.airIntro(request, PUMP as any);
     assert.deepEqual(spoken, []);
   });
 

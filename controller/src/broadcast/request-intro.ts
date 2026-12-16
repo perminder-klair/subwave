@@ -2,11 +2,11 @@
 // cascade and "more like this" spend model time before queueing; capture the
 // writer before that work and validate the result after echo-guard regeneration.
 // The row the request will queue behind is captured at the same moment and
-// returned as `linkPrev`, with every row the prompt could name as behind it as
-// `linkSeen`, for the caller to hand to queue.push(): a pick queued while the
-// model writes must not become the track the line is judged against (#2607),
-// and a line naming the track on air must not air after the picks queued
-// behind it (#2610).
+// returned as `linkPrev`, with the rows behind it the request paths show a
+// prompt (queue.requestIntroAhead) as `linkSeen`, for the caller to hand to
+// queue.push(): a pick queued while the model writes must not become the
+// track the line is judged against (#2607), and a line naming the track on
+// air must not air after the picks queued behind it (#2610).
 
 import * as dj from '../llm/dj.js';
 import { withDeadline } from '../llm/sdk.js';
@@ -26,8 +26,9 @@ export interface QueuedRequestIntro {
   introHostSpeech: HostSpeechStamp | null;
   guard: string | null;
   failure?: string | null;
-  // The row ahead of the request when the prompt was built, and every row
-  // behind it then (queue.requestIntroAhead()). Pass both to queue.push().
+  // The row ahead of the request when the prompt was built, and the rows
+  // behind it then that a request prompt is shown (queue.requestIntroAhead()).
+  // Pass both to queue.push().
   linkPrev: LinkRow | null;
   linkSeen: LinkRow[];
 }

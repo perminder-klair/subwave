@@ -1975,11 +1975,12 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // windowMessages() returns fresh copies, so appending in place is safe.
     const cur = queue.current?.track || null;
     // What is ahead of this request, as this prompt sees it: the row it will
-    // queue behind, and every row behind that (the track on air, named in the
-    // tail below, and each queued pick, whose note the window carries). Read
-    // now, not at push(): a pick queued during the run would otherwise be
-    // what the stale-link guard checks the line against (#2607), and a line
-    // naming the track on air must be judged against it too (#2610).
+    // queue behind, and the rows behind that it is shown (the track on air,
+    // named in the tail below, and each queued AI pick and listener request,
+    // whose note or words the window carries). Read now, not at push(): a pick
+    // queued during the run would otherwise be what the stale-link guard
+    // checks the line against (#2607), and a line naming the track on air must
+    // be judged against it too (#2610).
     const introAhead = queue.requestIntroAhead();
     // Name the listener in the tail ONLY when there is a real name. The
     // system prompt now tells the agent to greet whoever the tail names

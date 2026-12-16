@@ -216,11 +216,13 @@ export interface QueueItem {
   // the answer for a moment in the past.
   showKey?: string | null;
   linkPrev?: LinkRow | null;
-  // Every row a listener request intro's prompt could name as behind it: the
-  // track on air and each upcoming row, read with linkPrev when the prompt was
-  // built (queue.requestIntroAhead). shouldDropStaleLink judges the line
-  // against each of them, not only linkPrev, because the request agent is
-  // shown the track on air and the notes of every queued pick (#2610). Never a
+  // The other rows a listener request intro's prompt showed behind it: the
+  // track on air and each upcoming AI pick and listener request, never an
+  // operator's row (queue/pure.ts requestIntroSeesRow), read with linkPrev when
+  // the prompt was built (queue.requestIntroAhead). shouldDropStaleLink judges
+  // the line against each of them, not only linkPrev, because the request
+  // agent is shown the track on air and the notes of every queued pick
+  // (#2610), on whole words where linkPrev is a substring test. Never a
   // source of names the line may say (introNames, introCredits, trackNames
   // read linkPrev only). Absent on legacy snapshots and on links, which are
   // judged on linkPrev alone.

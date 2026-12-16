@@ -171,6 +171,7 @@ import {
   pickLinkInterval,
   playAlreadyRecorded,
   pickShowDate,
+  requestIntroSeesRow,
   shouldDropCrossSessionLink,
   shouldDropObsoleteHostSpeech,
   shouldDropStaleLink,
@@ -565,7 +566,7 @@ function introNames(script: unknown, track: any, requestedBy: unknown, linkPrev:
 }
 
 // A track slimmed to what the stale-link guard reads (queue/types.ts LinkRow).
-function linkRowOf(track: { id?: string | null; title?: string | null; artist?: string | null }): LinkRow {
+function linkRowOf(track: Partial<LinkRow>): LinkRow {
   return { id: track.id ?? null, title: track.title ?? null, artist: track.artist ?? null };
 }
 
@@ -1195,12 +1196,12 @@ class Queue {
   // when it builds the intro's prompt, and passes it here: a station pick
   // queued while the model writes lands between the two, and stamping the row
   // ahead at push time would vouch for a track the line never saw (#2607).
-  // The same read gives `linkSeen`, every row that prompt could name as behind
-  // the request (the track on air and each upcoming row), because the request
-  // agent is shown the track on air and every queued pick's note, not only the
-  // row it queues behind (#2610). A request intro that arrives with no linkPrev
-  // is stamped here with the same read, as the fallback. shouldDropStaleLink
-  // then covers it like a link, row by row.
+  // The same read gives `linkSeen`, the other rows that prompt shows behind
+  // the request (the track on air, and each queued AI pick and listener
+  // request), because the request agent is shown the track on air and every
+  // queued pick's note, not only the row it queues behind (#2610). A request
+  // intro that arrives with no linkPrev is stamped here with the same read, as
+  // the fallback. shouldDropStaleLink then covers it like a link, row by row.
   //
   // `linkClockAt` is the air moment the script was written against, set only
   // when the generator gave the model a clock to speak (#1314). airIntro drops
@@ -1230,8 +1231,8 @@ class Queue {
     introHostSpeech?: HostSpeechStamp | null;
     aiPicked?: boolean;
     allowDuplicate?: boolean;
-    linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
-    linkSeen?: readonly ({ id?: string | null; title?: string | null; artist?: string | null } | null | undefined)[] | null;
+    linkPrev?: Partial<LinkRow> | null;
+    linkSeen?: readonly (Partial<LinkRow> | null | undefined)[] | null;
     linkClockAt?: Date | number | null;
     selectionShowAt?: Date | number | null;
     onIntroDropped?: (reason: SpeechDrop) => void;
@@ -6818,16 +6819,18 @@ class Queue {
 
   // What is ahead of a listener request, as its intro's prompt sees it:
   // `linkPrev`, the track it queues behind (the last upcoming row, else the
-  // track on air: requests append to the end), and `linkSeen`, every row the
-  // prompt could name as behind it (the track on air, then each upcoming row;
-  // recently played tracks stay out). Every request path reads both when it
-  // builds the prompt and passes them to push(), so the stale-link guard
-  // judges the line against rows the model could have named, not ones queued
-  // while it wrote (#2607), and against every one of them, not only the last
-  // (#2610).
+  // track on air: requests append to the end), and `linkSeen`, the other rows
+  // the prompt shows it behind it: the track on air, then each upcoming AI
+  // pick and listener request (queue/pure.ts requestIntroSeesRow; an
+  // operator's track, block or steer row is never shown, and recently played
+  // tracks stay out). Every request path reads both when it builds the prompt
+  // and passes them to push(), so the stale-link guard judges the line against
+  // rows the model could have named, not ones queued while it wrote (#2607),
+  // and against each of them, not only the last (#2610). linkPrev is the row
+  // ahead whatever queued it, as before.
   requestIntroAhead(): { linkPrev: LinkRow | null; linkSeen: LinkRow[] } {
     const ahead = this.upcoming.at(-1)?.track ?? this.current?.track ?? null;
-    const seen = [this.current?.track, ...this.upcoming.map(item => item.track)];
+    const seen = [this.current?.track, ...this.upcoming.filter(requestIntroSeesRow).map(item => item.track)];
     return {
       linkPrev: ahead ? linkRowOf(ahead) : null,
       linkSeen: seen.filter((track): track is Track => !!track).map(linkRowOf),
