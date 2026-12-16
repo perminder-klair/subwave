@@ -21,7 +21,7 @@ Usage:
   subwave stop [--yes]     docker compose down (also kills web dev in dev mode)
   subwave restart [svc]    rebuild / restart a service (dev adds \`web-dev\`)
   subwave logs [svc|all]   tail docker compose logs (dev adds \`web-dev\`)
-  subwave update           pull new images + recreate changed services
+  subwave update [--prune] pull new images + recreate changed services
   subwave sync             refresh compose files that are behind this CLI (--check to dry-run)
   subwave source list      music-source plugins: installed, built-in, load errors
   subwave source add <src> install a plugin from a folder, git URL or archive URL
@@ -47,9 +47,14 @@ init flags:
 stop flags:
   --yes, -y                skip the confirmation prompt (for scripts)
 
+update flags:
+  --prune                  also remove older SubWave release images no container
+                           uses, keeping the running release and the one before
+                           it (or set SUBWAVE_PRUNE_ON_UPDATE=1 in .env)
+
 uninstall flags:
   --purge                  also remove the whole install dir (incl. state/) + volumes
-  --images                 also remove the pulled ghcr images
+  --images                 also remove SubWave's images, older releases included
   --binary                 also remove the subwave binary
   --yes, -y                skip the confirmation prompt
 
@@ -205,7 +210,7 @@ async function main(): Promise<void> {
     }
     case 'update': {
       const { runUpdateCommand } = await import('./commands/update.ts');
-      await runUpdateCommand();
+      await runUpdateCommand({ prune: rest.includes('--prune') });
       return;
     }
     case 'sync': {

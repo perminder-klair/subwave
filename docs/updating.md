@@ -151,6 +151,37 @@ instead of "update complete". Re-run once the registry is reachable.
 If `update` warns that your compose files are behind the CLI, `sync` was
 skipped: run it, then run `subwave update` again.
 
+### Old images
+
+A pull never deletes the image it replaces. Each release's images stay on disk,
+tagged with their version on a pinned install and untagged on one following
+`latest`, and with eight or so images a release they add up to tens of GB in a
+few months. That space is in Docker's image store, not `state/`, so it's easy to
+mistake for the stem cache or the archive growing.
+
+```bash
+subwave update --prune             # this update, then the cleanup
+SUBWAVE_PRUNE_ON_UPDATE=1          # in .env: the same after every update
+```
+
+`--prune` runs only after an update that landed: a failed pull, build or `up`
+removes nothing. It removes SubWave's own images (those labelled
+`org.opencontainers.image.source=https://github.com/perminder-klair/subwave`, or
+named `ghcr.io/perminder-klair/subwave-*`) that are older than the release before
+the running one, and lists each one with the space it freed. It keeps:
+
+- the running release, and the release before it, so a rollback one release back
+  needs no download;
+- any image a container uses, running or stopped, from any compose project;
+- any release newer than the running one (left by a rollback);
+- an image you also tagged under another name.
+
+A SubWave stack with no containers protects nothing, so a second install on the
+same host loses its older images too. `subwave doctor` reports how much
+`--prune` would free, as an upper bound, since releases share layers.
+
+Build cache (clone installs) is separate: `docker builder prune` clears it.
+
 ### Images, no CLI
 
 ```bash
@@ -161,6 +192,10 @@ docker compose up -d
 Pin `SUBWAVE_VERSION` in `.env` first if you want a repeatable version rather
 than whatever `latest` resolves to today. Same flow with
 `-f docker-compose.byo.yml`.
+
+Old images stay behind here too ([Old images](#old-images)). Without the CLI,
+`docker image prune -a --filter label=org.opencontainers.image.source=https://github.com/perminder-klair/subwave`
+removes every SubWave image no container uses, the previous release included.
 
 `pull` only refreshes images for the services your compose file already lists.
 When a release adds a service (the music `router`, for one), download the
@@ -174,7 +209,10 @@ release's `docker-compose.yml` (or `.byo.yml`) over yours first, keeping your
 ```
 
 Which is `git pull --ff-only` → `docker compose pull --ignore-buildable` →
-`docker compose build --pull` → `up -d --remove-orphans` → image prune.
+`docker compose build --pull` → `up -d --remove-orphans` → a prune of this
+stack's own dangling images (the builds the rebuild replaced, found by their
+`com.docker.compose.project` label; never another stack's). `subwave update` on
+a clone does the same, and `--prune` adds the older releases.
 
 Remember that **prod images `COPY` source at build time**. `docker compose
 restart controller` reruns the same baked-in code; a source change needs

@@ -335,6 +335,14 @@ Back up `state/` to back up everything. Don't `git clean -dffx` without
 checking — `state/` lives inside the repo by default (`STATE_DIR=./state`)
 and contains all of the above.
 
+Docker's images are outside `state/`, and they grow too: an update never deletes
+the release it replaced, so old SubWave images can outweigh everything above (one
+station had 167 GB of them). `subwave doctor` reports how much there is, and
+`subwave update --prune` (or `SUBWAVE_PRUNE_ON_UPDATE=1` in `.env`) removes the
+releases older than the one before the running release
+([Old images](updating.md#old-images)). On a clone, `docker builder prune` clears
+the build cache, which nothing here touches.
+
 ### Putting the stem cache or the archive on another disk
 
 `stems/` and `archive/` are the two dirs that grow without bound — the stem
