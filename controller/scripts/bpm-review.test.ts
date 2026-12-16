@@ -6,7 +6,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { beatThisModelSha256 } from '../src/schemas/beat-grid.js';
 import { categoryFor, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
