@@ -14,6 +14,7 @@ import {
   agentDoneRetryCount,
   generationHealthSnapshot,
   failoverRoutingSnapshot,
+  holdsSnapshot,
   llmCallExportFormat,
   llmCallExportFilename,
   serializeLlmCalls,
@@ -368,6 +369,9 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
     // While calls go to the backup instead of the primary (any failover,
     // sticky or one-off): which backup, why, since when. Null = normal routing.
     routedToBackup: (() => { try { return failoverRoutingSnapshot(); } catch { return null; } })(),
+    // Targets paused after a refusal (cap, key) or repeated failures, and
+    // when each is tried again. [] = every target is being called.
+    llmHolds: holdsSnapshot(),
     ollamaUrl: llmProvider.activeOllamaUrl(),
     // Today's usage vs the cap; enabled:false when no cap is set.
     budget: (() => { try { return budgetStatus(); } catch (err: any) { return { error: err.message }; } })(),

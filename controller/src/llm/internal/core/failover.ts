@@ -15,6 +15,7 @@ import type { Leg } from '../provider/legs.js';
 import { primaryLeg, fallbackLeg, probeLegReachable } from '../provider/legs.js';
 import { capabilitiesFor } from '../provider/capabilities.js';
 import { withRefusalFailover } from './retry-policy.js';
+import { checkHold, holdKey, isHeld, noteFailure, noteSuccess, resetHoldsForTest } from './hold.js';
 import { record } from '../telemetry/log.js';
 import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isProviderRequestTimeout } from './pure.js';
 
@@ -167,6 +168,12 @@ const STICKY_PROBE_EVERY_MS = 30_000;
 
 function stickyKey(leg: Leg): string {
   return `${leg.label}|${legEndpoint(leg)}`;
+}
+
+// The cross-call hold's key for a leg (hold.ts): its endpoint and model, plus
+// a hash of its key, so a new key or model in Settings starts clean.
+function legHoldKey(leg: Leg): string {
+  return holdKey(leg.label, legEndpoint(leg), leg.cfg?.apiKey);
 }
 
 function isCurrentPrimary(leg: Leg): boolean {
@@ -322,6 +329,7 @@ export function failoverRoutingSnapshot(now: number = Date.now()): FailoverRouti
 // restores the production defaults.
 export function resetFailoverStickyForTest(windowMs?: number, probeEveryMs?: number): void {
   clearSticky();
+  resetHoldsForTest();
   backupRouting = null;
   stickyWindowOverrideMs = windowMs ?? null;
   stickyProbeEveryMs = probeEveryMs ?? STICKY_PROBE_EVERY_MS;
@@ -370,14 +378,27 @@ export async function withFailover<T>(
   pin?: 'primary' | 'fallback',
   signal?: AbortSignal,
 ): Promise<T> {
-  const runAttempt = (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => withRefusalFailover(
-    () => !pin && role === 'primary' && fallbackLeg() != null,
-    () => attempt(guardedLeg(leg, kind, role, onAnswer)),
-  );
+  // Every real attempt reports to its leg's hold (hold.ts): a success clears
+  // it, a refusal or repeated failure pauses further calls to that leg.
+  const runAttempt = async (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => {
+    const key = legHoldKey(leg);
+    try {
+      const r = await withRefusalFailover(
+        () => !pin && role === 'primary' && fallbackLeg() != null,
+        () => attempt(guardedLeg(leg, kind, role, onAnswer)),
+      );
+      noteSuccess(key);
+      return r;
+    } catch (err) {
+      if (!signal?.aborted) noteFailure(key, leg.label, err);
+      throw err;
+    }
+  };
   throwIfCancelled(signal);
   if (pin) {
     const leg = pin === 'fallback' ? fallbackLeg() : primaryLeg();
     if (!leg) throw new Error(`withFailover: pinned leg "${pin}" is not configured`);
+    checkHold(legHoldKey(leg));
     const started = Date.now();
     try {
       const r = await runAttempt(leg, pin);
@@ -390,17 +411,24 @@ export async function withFailover<T>(
     }
   }
   const primary = primaryLeg();
+  // A held primary (hold.ts) is not called: the backup takes the call if it
+  // is not held itself, otherwise the call fails at once with HoldError.
+  const primaryHeld = isHeld(legHoldKey(primary));
   // Sticky: a primary marked down by the last real failure is not re-tried
   // while the window holds — the backup takes the call without paying
   // detection again. With no configured backup there is nowhere to route, so
   // the primary still gets its normal try.
-  if (stickyHolds(primary)) {
-    const backup = fallbackLeg();
+  const sticking = stickyHolds(primary);
+  if (sticking || primaryHeld) {
+    const candidate = fallbackLeg();
+    const backup = candidate && !isHeld(legHoldKey(candidate)) ? candidate : null;
+    if (!backup && primaryHeld) checkHold(legHoldKey(primary)); // throws, or claims the probe
     if (backup) {
-      const down = sticky;
+      checkHold(legHoldKey(backup));
+      const down = sticking ? sticky : null;
       const started = Date.now();
-      console.log(`[${kind}] primary LLM (${primary.label}) marked down — using ${backup.label} without retrying it`);
-      const routing = noteRoutedToBackup(primary, backup, `primary marked down: ${STICKY_VERDICT[sticky!.kind]}`);
+      console.log(`[${kind}] primary LLM (${primary.label}) ${primaryHeld ? 'paused' : 'marked down'} — using ${backup.label} without retrying it`);
+      const routing = noteRoutedToBackup(primary, backup, primaryHeld ? 'primary paused (refused or failing)' : `primary marked down: ${STICKY_VERDICT[sticky!.kind]}`);
       try {
         const r = await runAttempt(backup, 'fallback');
         noteBackupResult(routing, true);
@@ -415,7 +443,7 @@ export async function withFailover<T>(
         // every call fails. Clear the window so the next call tries the
         // primary — at most one call is lost this way. A cancelled call says
         // nothing about the backup, so it leaves the window alone.
-        if (isBackupFailure(err2, signal) && sticky === down) {
+        if (isBackupFailure(err2, signal) && down && sticky === down) {
           clearSticky();
           console.log(`[failover] backup LLM (${backup.label}) failed too — the primary is tried again on the next call`);
         }
@@ -423,6 +451,7 @@ export async function withFailover<T>(
       }
     }
   }
+  checkHold(legHoldKey(primary)); // not held here; claims the probe if a hold just expired
   const primaryStarted = Date.now();
   let primaryAnswered = false;
   try {
@@ -443,7 +472,7 @@ export async function withFailover<T>(
       && (isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
       ? fallbackLeg()
       : null;
-    if (!backup) {
+    if (!backup || isHeld(legHoldKey(backup))) {
       logFailurePreview(kind, err);
       recordFailure({ kind, started: primaryStarted, via: primaryVia, model: primary.label, error: err?.message, extra: failExtra(err) });
       throwIfCancelled(signal);
@@ -473,6 +502,7 @@ export async function withFailover<T>(
       : null;
     const down = stickyKind ? startSticky(stickyKind, primary) : null;
     throwIfCancelled(signal);
+    checkHold(legHoldKey(backup)); // not held (checked above); claims an expired hold's probe
     const routing = noteRoutedToBackup(primary, backup, `primary ${reason}`);
     const backupStarted = Date.now();
     try {
