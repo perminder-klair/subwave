@@ -1,0 +1,177 @@
+// The cross-call hold (llm/internal/core/hold.ts, subwave-brain issue #30): a
+// target that refused (a spent DJ Brain cap, a rejected key) or keeps failing
+// is not called again until its hold expires, then gets exactly one probe.
+// Real settings, legs and failover; only the provider boundary is a callback.
+// No network traffic.
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { createTempDir } from './test-utils/temp-dir.js';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { after, beforeEach } from 'node:test';
+
+const stateRoot = createTempDir(path.join(tmpdir(), 'subwave-llm-hold-'));
+process.env.STATE_DIR = stateRoot;
+
+const store = await import('../src/settings/store.js');
+const settings = await import('../src/settings.js');
+const { withFailover, resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
+const hold = await import('../src/llm/internal/core/hold.js');
+const { withPermanentNotRetryable } = await import('../src/llm/internal/core/generation.js');
+const { holdsSnapshot } = await import('../src/llm/log.js');
+const { recentCalls } = await import('../src/llm/internal/telemetry/log.js');
+
+const brain = { provider: 'openai-compatible', model: 'dj-brain', baseUrl: 'https://brain.example.com/v1' };
+const backup = { enabled: true, provider: 'ollama', model: 'llama3.1:8b', baseUrl: 'http://127.0.0.1:11434' };
+const failExtra = (err: Error) => ({ diagnostic: err.message });
+
+// What the AI SDK throws for the brain's refusals and outages.
+const capped = () => Object.assign(new Error('Monthly token budget reached (150,000,000/150,000,000).'), {
+  statusCode: 429, isRetryable: true, responseHeaders: { 'retry-after': '1296000' },
+  responseBody: JSON.stringify({ error: { message: 'Monthly token budget reached', type: 'rate_limit', code: 'monthly_cap' } }),
+});
+const unavailable = () => Object.assign(new Error('DJ Brain is temporarily unavailable. Try again in a moment.'), {
+  statusCode: 503, isRetryable: true, responseHeaders: { 'retry-after': '30' },
+});
+
+async function configure(llm: Record<string, unknown>) {
+  writeFileSync(path.join(stateRoot, 'settings.json'), JSON.stringify({ llm }));
+  store.setCache(null);
+  await settings.load();
+  recentCalls.length = 0;
+}
+
+async function quietly<T>(fn: () => Promise<T>): Promise<T> {
+  const log = console.log;
+  console.log = () => {};
+  try { return await fn(); } finally { console.log = log; }
+}
+
+// Counts the attempts that would have reached each provider.
+let attempts: Record<string, number> = {};
+const call = (primary: (() => Error) | null) => quietly(() =>
+  withFailover('hold-test', failExtra, async (leg) => {
+    attempts[leg.label] = (attempts[leg.label] || 0) + 1;
+    if (leg.label.startsWith('openai-compatible')) {
+      if (primary) throw primary();
+      return { value: 'brain', via: 'test' };
+    }
+    return { value: 'backup', via: 'test' };
+  }));
+
+// Runs `fn` with Date.now() moved forward by `ms`.
+async function later<T>(ms: number, fn: () => Promise<T>): Promise<T> {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  try { return await fn(); } finally { Date.now = real; }
+}
+
+beforeEach(() => {
+  resetFailoverStickyForTest();
+  attempts = {};
+});
+after(() => {
+  resetFailoverStickyForTest();
+  recentCalls.length = 0;
+});
+
+test('a capped key is called once, then held without a request', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped), /Monthly token budget/);
+  for (let i = 0; i < 5; i++) await assert.rejects(call(capped), (e: any) => hold.isHoldError(e));
+  assert.equal(attempts['openai-compatible:dj-brain'], 1, 'held calls never reach the provider');
+
+  const [h] = holdsSnapshot();
+  assert.equal(h.kind, 'refused');
+  assert.equal(h.heldCalls, 5);
+  // The brain says the 1st of next month; the hold probes hourly instead.
+  const waitMs = h.retryAt - Date.now();
+  assert.ok(waitMs > 59 * 60_000 && waitMs <= 60 * 60_000, `hourly probe, got ${waitMs}ms`);
+});
+
+test('an expired hold lets exactly one probe through; its success clears the hold', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  // An hour later: the first call is the probe, and while it runs others wait.
+  await later(hold.PROBE_EVERY_MS + 1000, async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const probe = quietly(() => withFailover('hold-test', failExtra, async (leg) => {
+      attempts[leg.label] = (attempts[leg.label] || 0) + 1;
+      await gate;
+      return { value: 'brain', via: 'test' };
+    }));
+    await assert.rejects(call(null), (e: any) => hold.isHoldError(e), 'a second caller waits for the probe');
+    release();
+    assert.equal(await probe, 'brain');
+    assert.equal(await call(null), 'brain', 'the cap lifted (an upgrade): calls resume');
+  });
+  assert.deepEqual(holdsSnapshot(), []);
+});
+
+test('outages back off from the second failed call, honouring a longer Retry-After', async () => {
+  await configure(brain);
+  await assert.rejects(call(unavailable), /temporarily unavailable/);
+  assert.deepEqual(holdsSnapshot(), [], 'one failed call is a blip');
+  await assert.rejects(call(unavailable), /temporarily unavailable/);
+  const [h] = holdsSnapshot();
+  assert.equal(h.kind, 'failing');
+  const waitMs = h.retryAt - Date.now();
+  assert.ok(waitMs >= 29_000 && waitMs <= 36_000, `30 s (Retry-After) to 36 s (jittered base), got ${waitMs}ms`);
+  await assert.rejects(call(unavailable), (e: any) => hold.isHoldError(e));
+  assert.equal(attempts['openai-compatible:dj-brain'], 2);
+});
+
+test('a held primary hands calls to a configured backup without calling the primary', async () => {
+  await configure({ ...brain, fallback: backup });
+  assert.equal(await call(capped), 'backup', 'the refusal fails over as before');
+  assert.equal(await call(capped), 'backup');
+  assert.equal(await call(capped), 'backup');
+  assert.equal(attempts['openai-compatible:dj-brain'], 1, 'the capped primary is not asked again');
+  assert.equal(attempts['ollama:llama3.1:8b'], 3);
+});
+
+test('a different model in Settings starts clean', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  await assert.rejects(call(capped), (e: any) => hold.isHoldError(e));
+  await configure({ ...brain, model: 'dj-brain-2' });
+  assert.equal(await call(null), 'brain');
+});
+
+test('pinned calls are held too', async () => {
+  await configure(brain);
+  await assert.rejects(call(capped));
+  await assert.rejects(quietly(() => withFailover('hold-test', failExtra, async () => ({ value: 'x', via: 'test' }), 'primary')),
+    (e: any) => hold.isHoldError(e));
+});
+
+test('classifyFailure and holdMs', () => {
+  assert.equal(hold.classifyFailure(capped()), 'refused');
+  assert.equal(hold.classifyFailure(Object.assign(new Error('Invalid or inactive key'), { statusCode: 401 })), 'refused');
+  assert.equal(hold.classifyFailure(unavailable()), 'failing');
+  assert.equal(hold.classifyFailure(Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' })), 'failing');
+  assert.equal(hold.classifyFailure(Object.assign(new Error('x'), { name: 'AgentDeadlineError' })), null, 'our own deadline says nothing about the provider');
+  assert.equal(hold.classifyFailure(new SyntaxError('Unexpected token')), null);
+  assert.equal(hold.classifyFailure(new hold.HoldError('t', 'refused', 0, 'r')), null);
+
+  const mid = () => 0.5;
+  assert.equal(hold.holdMs('refused', 1, null), hold.PROBE_EVERY_MS);
+  assert.equal(hold.holdMs('refused', 1, 5_000), 5_000, 'a sooner reset is honoured');
+  assert.equal(hold.holdMs('refused', 1, 30 * 86_400_000), hold.PROBE_EVERY_MS);
+  assert.equal(hold.holdMs('failing', 2, null, mid), 30_000);
+  assert.equal(hold.holdMs('failing', 3, null, mid), 60_000);
+  assert.equal(hold.holdMs('failing', 20, null, mid), hold.FAILING_MAX_MS);
+  assert.equal(hold.holdMs('failing', 2, 120_000, mid), 120_000);
+  assert.equal(hold.holdMs('failing', 2, 86_400_000, mid), 3_600_000, 'Retry-After is capped at an hour');
+
+  assert.notEqual(hold.holdKey('a', 'u', 'key-1'), hold.holdKey('a', 'u', 'key-2'));
+  assert.ok(!hold.holdKey('a', 'u', 'secret-key').includes('secret'), 'the key itself is never kept');
+});
+
+test('the SDK does not sleep on a Retry-After past the same-leg budget', () => {
+  const long = withPermanentNotRetryable(unavailable()) as any;
+  assert.equal(long.isRetryable, false, '30 s: give up on the leg now');
+  const short = withPermanentNotRetryable(Object.assign(new Error('busy'), { statusCode: 503, isRetryable: true, responseHeaders: { 'retry-after': '2' } })) as any;
+  assert.equal(short.isRetryable, true, 'a short wait keeps the SDK retry');
+});

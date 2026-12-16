@@ -29,7 +29,7 @@ import {
   type CompatDetection,
   type Leg,
 } from '../llm/provider.js';
-import { recentCalls, generationHealthSnapshot, failoverRoutingSnapshot } from '../llm/log.js';
+import { recentCalls, generationHealthSnapshot, failoverRoutingSnapshot, holdsSnapshot } from '../llm/log.js';
 import type { Finding, StationSettings } from './types.js';
 import { isSchemaFailure } from './util.js';
 import { settingsAgentRoutes } from '../schemas/settings.js';
@@ -127,6 +127,21 @@ export async function checkLlm(
       status: 'warn',
       detail: `${routing.reason} — ${routing.calls} call${routing.calls === 1 ? '' : 's'} sent to ${routing.model}${routing.lastOk === false ? ', which failed too' : ''}; ${next}`,
       hint: 'Calls return to the primary as soon as it answers. A refused connection is probed every 30 s; a 5xx or a hung model is retried after 90 s, or at once if the backup also fails.',
+    });
+  }
+
+  // Paused targets (llm/internal/core/hold.ts): a refusal — a spent monthly
+  // cap, a rejected key — or repeated failures. Calls to them fail at once
+  // without a request until the hold expires.
+  for (const h of holdsSnapshot()) {
+    const mins = Math.max(1, Math.ceil((h.retryAt - Date.now()) / 60_000));
+    out.push({
+      label: 'paused calls',
+      status: h.kind === 'refused' ? 'fail' : 'warn',
+      detail: `${h.target} ${h.kind === 'refused' ? 'refused' : 'keeps failing'} (${h.reason}) — paused, tried again in ${mins} min; ${h.heldCalls} call${h.heldCalls === 1 ? '' : 's'} held back`,
+      hint: h.kind === 'refused'
+        ? 'The provider will keep refusing until something changes: a monthly cap resets on the 1st, or upgrade the plan or fix the key. One call an hour checks; changing the key or model in Settings retries at once.'
+        : 'The provider is down or overloaded. Calls back off (30 s up to 15 min) and resume as soon as one succeeds.',
     });
   }
 

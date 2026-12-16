@@ -5,42 +5,11 @@
 
 import { throwIfCancelled } from './generation.js';
 import { shouldFailoverRefusal } from './retry-policy.js';
-import { isTransient, errReason, unwrapSdkError } from './pure.js';
+import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
 
-// Retry-After (seconds, or an HTTP-date) — RFC 9110 §10.2.3. Providers rate-
-// limiting a 429 commonly tell the caller exactly how long to wait (OpenAI,
-// Anthropic, Groq all send it); honouring it instead of a blind fixed delay
-// (issue #738) means a same-leg retry actually lands after the window clears
-// rather than guessing and burning the retry budget on another 429. Returns
-// the RAW duration, uncapped — the caller compares it against
-// MAX_RETRY_AFTER_MS and gives up on the leg (→ withFailover tries the backup)
-// rather than clamping a per-day reset window down to something waitable.
-// Unwraps AI_RetryError first: after the SDK's own retries the header lives on
-// the wrapped APICallError, not the wrapper (PR #751 review). OpenAI also
-// sends the ms-precision `retry-after-ms`; prefer it when present.
-export function retryAfterMs(err: any): number | null {
-  err = unwrapSdkError(err);
-  const headers = err?.responseHeaders || err?.cause?.responseHeaders;
-  if (!headers) return null;
-  const rawMs = Number(headers['retry-after-ms']);
-  if (Number.isFinite(rawMs) && rawMs > 0) return rawMs;
-  const raw = headers['retry-after'];
-  if (!raw) return null;
-  const seconds = Number(raw);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return null;
-  return ms;
-}
-
-// The longest Retry-After worth sleeping on the SAME leg. Same-leg retry
-// exists to smooth a blip, not to hold the DJ loop hostage for a provider's
-// per-minute (or per-day) reset window — past this, the wait is the provider
-// saying "come back much later", and the right move is to throw immediately so
-// withFailover can try the configured backup leg NOW (issue #738). Kept well
-// under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
-// honoured wait can't blow the deadline and surface as AgentDeadlineError,
-// which matches no failover classifier (PR #751 review).
-export const MAX_RETRY_AFTER_MS = 15_000;
+// retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
+// needs them too); re-exported here for existing callers.
+export { retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
 
 // Retry transient upstream failures (gateway timeouts, dropped sockets). Local
 // Ollama — and anything proxying it — produces occasional 502/503/504 and TCP
