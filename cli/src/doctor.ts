@@ -12,6 +12,8 @@ import { whoHolds7700, readWebDevPid, getWebDevLog, isWebDevCommand } from './we
 import { isCloneMode } from './home.ts';
 import { resolveInstallMode, detectDrift, hasDrift } from './compose-sync.ts';
 import { readTunnelStatus, tunnelLinkAdvice } from './tunnel.ts';
+import { planCleanup, stationProject } from './image-cleanup.ts';
+import { formatBytes, reclaimSummary, requestFor } from './image-prune.ts';
 
 export type Status = 'ok' | 'warn' | 'fail' | 'skip';
 
@@ -37,7 +39,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   const sections: DoctorSection[] = [];
   const compose = detectCompose();
 
-  sections.push({ name: 'Host', findings: checkHost() });
+  sections.push({ name: 'Host', findings: checkHost(compose) });
   sections.push({ name: 'Compose', findings: checkCompose(compose) });
   sections.push({ name: 'Controller', findings: await checkController(compose) });
   sections.push({ name: 'Icecast', findings: await checkIcecast(compose) });
@@ -61,7 +63,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   return { sections, compose, counts };
 }
 
-function checkHost(): Finding[] {
+function checkHost(compose: ComposeStatus): Finding[] {
   const out: Finding[] = [];
 
   const major = Number(process.versions.node.split('.')[0] ?? '0');
@@ -79,8 +81,27 @@ function checkHost(): Finding[] {
     detail: dockerOk ? 'reachable' : 'no response',
     hint: dockerOk ? undefined : 'Start Docker Desktop / dockerd, then re-run.',
   });
+  if (dockerOk) out.push(oldImagesFinding(compose));
 
   return out;
+}
+
+// What `subwave update --prune` would remove (#2608), plus, on a clone, the
+// dangling builds a plain `subwave update` already removes. Pulled releases pile
+// up quietly and are easy to mistake for state/ growing.
+function oldImagesFinding(compose: ComposeStatus): Finding {
+  const project = compose.file ? stationProject(compose.file) : null;
+  const clone = isCloneMode(getSubwaveHome());
+  const cands = planCleanup({ project, ...requestFor({ clone, prune: true }) });
+  if (!cands) return { label: 'old images', status: 'skip', detail: 'could not read images and containers' };
+  const { count, bytes, warn } = reclaimSummary(cands);
+  if (count === 0) return { label: 'old images', status: 'ok', detail: 'none to reclaim' };
+  return {
+    label: 'old images',
+    status: warn ? 'warn' : 'ok',
+    detail: `${count} old SubWave image${count === 1 ? '' : 's'}, up to ${formatBytes(bytes)} reclaimable`,
+    hint: '`subwave update --prune` removes them, keeping the running release and the one before it.',
+  };
 }
 
 // Only when a tunnel container exists. tunnelLinkAdvice() says what is wrong
