@@ -21,9 +21,12 @@ import { readInventory, removeCandidates, stationProject } from '../image-cleanu
 import {
   formatBytes,
   pruneOnUpdateEnabled,
+  removesAnything,
+  requestFor,
   selectImages,
   upperBoundBytes,
   type PruneCandidate,
+  type UpdateCleanup,
 } from '../image-prune.ts';
 import { isCloneMode } from '../home.ts';
 import { cliImageTag, movePinInEnv } from '../version.ts';
@@ -49,8 +52,9 @@ export async function runUpdateCommand(opts: UpdateOptions = {}): Promise<void> 
   const home = getSubwaveHome();
   const cloneMode = isCloneMode(home);
   const prune = opts.prune === true || pruneOnUpdateEnabled(pruneSetting(home));
+  const cleanup = requestFor({ clone: cloneMode, prune });
   // Whether this run removes anything at all once it lands.
-  const cleansUp = cloneMode || prune;
+  const cleansUp = removesAnything(cleanup);
   info(`env: ${compose.env}   compose: ${compose.file.file}   home: ${home}`);
   console.log();
 
@@ -124,7 +128,7 @@ export async function runUpdateCommand(opts: UpdateOptions = {}): Promise<void> 
     if (cleansUp) muted('  image cleanup skipped: the pull failed.');
     process.exitCode = 1;
   } else {
-    leftover = cleanUpImages(compose.file, cloneMode, prune);
+    leftover = cleanUpImages(compose.file, cleanup);
     ok('update complete');
   }
   muted('  `subwave status` to confirm services are healthy.');
@@ -161,27 +165,29 @@ function pruneSetting(home: string): string | undefined {
 }
 
 // Removes what this run cleans up, and returns the older releases it was not
-// asked to remove, for the closing hint. Reads docker once for both.
-function cleanUpImages(file: ComposeFile, cloneMode: boolean, prune: boolean): PruneCandidate[] {
+// asked to remove, for the closing hint. Reads docker once for both; the
+// removal took builds at most, so the releases read before it still stand.
+function cleanUpImages(file: ComposeFile, cleanup: UpdateCleanup): PruneCandidate[] {
   const project = stationProject(file);
   const inv = readInventory(project);
-  if (!cloneMode && !prune) {
-    if (!inv) return [];
-    return selectImages({ ...inv, project, builds: false, releases: 'older' });
+  const prune = cleanup.releases !== 'none';
+
+  if (removesAnything(cleanup)) {
+    header('image cleanup');
+    if (!inv) {
+      warn('could not read docker\'s images and containers — removed nothing.');
+    } else {
+      const cands = selectImages({ ...inv, project, ...cleanup });
+      if (cands.length === 0) {
+        muted(prune ? 'no old SubWave images to remove.' : 'no old builds to remove.');
+      } else {
+        removeCandidates(cands);
+      }
+    }
   }
 
-  header('image cleanup');
-  if (!inv) {
-    warn('could not list docker images and containers — removed nothing.');
-    return [];
-  }
-  const cands = selectImages({ ...inv, project, builds: cloneMode, releases: prune ? 'older' : 'none' });
-  if (cands.length === 0) {
-    muted(prune ? 'no old SubWave images to remove.' : 'no old builds to remove.');
-  } else {
-    removeCandidates(cands);
-  }
-  return prune ? [] : selectImages({ ...inv, project, builds: false, releases: 'older' });
+  if (!inv || prune) return [];
+  return selectImages({ ...inv, project, ...requestFor({ clone: false, prune: true }) });
 }
 
 // No-op on a dev build (no published tag), with no .env, or with no concrete

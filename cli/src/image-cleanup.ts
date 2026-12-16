@@ -1,7 +1,10 @@
 // The docker half of SubWave's image cleanup (#2608): read what images and
 // containers exist, remove what image-prune.ts selects, and say what it freed.
-// Every read fails closed: if the containers can't be listed, nothing is
-// removed, since an unlisted container is an image in use.
+// The reads that decide what may go fail closed: if the images can't be listed,
+// a container can't be read (an unread container is an image in use), or an
+// image a station container uses can't be inspected (it sets the kept-previous
+// line), nothing is removed. An image gone since the listing is only left out,
+// and an unread disk total only turns "freed" into "up to".
 
 import { spawnSync } from 'node:child_process';
 import type { ComposeFile } from './compose.ts';
@@ -9,13 +12,14 @@ import {
   PROJECT_LABEL,
   SOURCE_LABEL,
   SUBWAVE_REF_PREFIX,
-  describe,
+  describeCandidate,
   formatBytes,
   imagesSizeFromDf,
   parseContainerUses,
   parseImageInspect,
   removeArgs,
   selectImages,
+  unreadStationImages,
   upperBoundBytes,
   type ContainerUse,
   type ImageFacts,
@@ -76,13 +80,15 @@ export function readInventory(project: string | null): Inventory | null {
   const all = [...ids];
   for (let i = 0; i < all.length; i += CHUNK) {
     // An image removed since the listing makes inspect exit non-zero, but it
-    // still prints the rest, and a gone image needs no decision.
+    // still prints the rest, and a gone image needs no decision. One the
+    // station runs does: unreadStationImages() below.
     const r = docker(['image', 'inspect', ...all.slice(i, i + CHUNK)]);
     images.push(...parseImageInspect(r.stdout));
   }
 
   const containers = readContainers();
   if (!containers) return null;
+  if (unreadStationImages(all, images, containers, project).length > 0) return null;
   return { images, containers };
 }
 
@@ -109,7 +115,7 @@ function readContainers(): ContainerUse[] | null {
   return null;
 }
 
-export function plan(req: Omit<PruneRequest, 'images' | 'containers'>): PruneCandidate[] | null {
+export function planCleanup(req: Omit<PruneRequest, 'images' | 'containers'>): PruneCandidate[] | null {
   const inv = readInventory(req.project);
   if (!inv) return null;
   return selectImages({ ...req, ...inv });
@@ -134,11 +140,11 @@ export function removeCandidates(cands: PruneCandidate[]): number {
     const r = docker(removeArgs(c.image));
     if (r.ok && !stillThere(c.image.id)) {
       gone.push(c);
-      ok(`removed ${describe(c)}`);
+      ok(`removed ${describeCandidate(c)}`);
       continue;
     }
     const why = lines(r.stderr)[0] ?? 'still referenced';
-    warn(`kept ${describe(c)}: ${why}`);
+    warn(`kept ${describeCandidate(c)}: ${why}`);
   }
   if (gone.length === 0) return 0;
   const n = `${gone.length} image${gone.length === 1 ? '' : 's'}`;

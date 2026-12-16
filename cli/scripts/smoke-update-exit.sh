@@ -15,6 +15,8 @@
 #   FAKE_BUILD_EXIT=n   exit code of `docker compose build`
 #   FAKE_UP_EXIT=n      exit code of `docker compose up`
 #   FAKE_GIT_EXIT=n     exit code of `git`
+#   FAKE_INSPECT_PARTIAL=1  `docker image inspect` leaves out the running image
+#                       and exits 1
 # The fake also answers the image cleanup's reads (#2608) from fixtures: a station
 # running release 1.37.0, with 1.36.0, 1.35.0 and an untagged 1.34.0 beside it,
 # one dangling build of its own, and another project's image under the same GHCR
@@ -47,16 +49,18 @@ release() { # release <id> <version> <tag|"">
   printf '{"Id":"%s","RepoTags":%s,"RepoDigests":["%s/subwave-controller@sha256:%s"],"Config":{"Labels":{"org.opencontainers.image.source":"%s","org.opencontainers.image.version":"%s"}},"Size":1000000000}' \
     "$1" "$tags" "$GHCR" "${1#sha256:}" "$SRC" "$2"
 }
-{
+images() { # images [--without-running]
   echo '['
-  release "$ID137" 1.37.0 1.37.0; echo ','
+  [ "${1:-}" = --without-running ] || { release "$ID137" 1.37.0 1.37.0; echo ','; }
   release "$ID136" 1.36.0 1.36.0; echo ','
   release "$ID135" 1.35.0 1.35.0; echo ','
   release "$ID134" 1.34.0 ''; echo ','
   printf '{"Id":"%s","RepoTags":[],"RepoDigests":[],"Config":{"Labels":{"com.docker.compose.project":"smoke"}},"Size":500000000},' "$IDBUILD"
   printf '{"Id":"%s","RepoTags":["%s/substudio-web:latest"],"RepoDigests":[],"Config":{"Labels":{"org.opencontainers.image.source":"https://github.com/perminder-klair/substudio"}},"Size":200000000}' "$IDOTHER" "$GHCR"
   echo ']'
-} >"$scratch/fixtures/images.json"
+}
+images >"$scratch/fixtures/images.json"
+images --without-running >"$scratch/fixtures/images-partial.json"
 echo "$ID137|smoke" >"$scratch/fixtures/containers"
 
 cat >"$scratch/bin/docker" <<'FAKE'
@@ -66,7 +70,9 @@ case " $* " in
   *" rmi "*) echo "$*" >>"$SMOKE_LOG" ;;
   *" image ls "*) cat "$fx/ids" ;;
   *" image inspect --format "*) exit 1 ;;
-  *" image inspect "*) cat "$fx/images.json" ;;
+  *" image inspect "*)
+    if [ "${FAKE_INSPECT_PARTIAL:-0}" = 1 ]; then cat "$fx/images-partial.json"; exit 1; fi
+    cat "$fx/images.json" ;;
   *" ps -a -q --no-trunc "*) echo fake-container ;;
   *" container inspect "*) cat "$fx/containers" ;;
   *" system df "*) echo '{"Type":"Images","Size":"10GB"}' ;;
@@ -244,6 +250,16 @@ UPDATE_ARGS=(--prune)
 run_update cl-prune clone
 check "clone --prune: build and older releases" \
   "$(printf '%s\n' $OLDER "$IDBUILD" | sort | tr '\n' ' ' | sed 's/ $//')" "$(removed cl-prune)"
+
+# 13. Docker's answer leaves out the running image: the release line the cleanup
+# keeps is drawn from it, so nothing is removed, and the update still landed.
+UPDATE_ARGS=(--prune)
+run_update sa-prune-unread standalone FAKE_INSPECT_PARTIAL=1
+check "--prune, running image unread: exits 0" 0 "$(exit_of sa-prune-unread)"
+check "--prune, running image unread: removes nothing" "" "$(removed sa-prune-unread)"
+check "--prune, running image unread: says so" yes "$(says sa-prune-unread 'removed nothing')"
+run_update cl-unread clone FAKE_INSPECT_PARTIAL=1
+check "clone, running image unread: leaves its build" "" "$(removed cl-unread)"
 
 if [ "$failures" -ne 0 ]; then
   echo

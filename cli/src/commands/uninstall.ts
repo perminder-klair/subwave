@@ -9,7 +9,7 @@ import { resolveSubwaveHome, isCloneMode, HOME_CONFIG_PATH } from '../home.ts';
 import { configPath } from '../config.ts';
 import { detectCompose, getComposeFiles, isProdEnv, type ComposeFile } from '../compose.ts';
 import { composeDownFull } from '../docker.ts';
-import { plan, removeCandidates, stationProject } from '../image-cleanup.ts';
+import { planCleanup, removeCandidates, stationProject } from '../image-cleanup.ts';
 import { removeTunnelContainer } from '../tunnel.ts';
 import { banner, header, ok, warn, err, info, muted, p, pc, exitIfCancelled } from '../ui.ts';
 
@@ -147,9 +147,9 @@ export async function runUninstallCommand(opts: UninstallOptions = {}): Promise<
 }
 
 function removeOldImages(project: string | null): void {
-  const cands = plan({ project, builds: project !== null, releases: 'all' });
+  const cands = planCleanup({ project, builds: project !== null, releases: 'all' });
   if (!cands) {
-    warn('could not list docker images and containers — left older SubWave images alone.');
+    warn('could not read docker\'s images and containers — left older SubWave images alone.');
     return;
   }
   if (cands.length === 0) {

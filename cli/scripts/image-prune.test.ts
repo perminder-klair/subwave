@@ -11,7 +11,7 @@ import {
   SOURCE_LABEL,
   SUBWAVE_SOURCE,
   VERSION_LABEL,
-  describe,
+  describeCandidate,
   formatBytes,
   imagesSizeFromDf,
   parseContainerUses,
@@ -22,8 +22,11 @@ import {
   reclaimSummary,
   releaseOf,
   removeArgs,
+  removesAnything,
   repoOf,
+  requestFor,
   selectImages,
+  unreadStationImages,
   type ContainerUse,
   type ImageFacts,
   type PruneRequest,
@@ -130,16 +133,22 @@ test('never another project\'s images, even under the same GHCR owner', () => {
 });
 
 test('the source label decides first, the ghcr.io/perminder-klair/subwave-* reference second', () => {
-  // A mirror keeps the label and the repository name.
-  const mirrored = pulled('subwave-web', '1.20.0');
-  mirrored.repoTags = ['registry.example.com:5000/perminder-klair/subwave-web:1.20.0'];
-  mirrored.repoDigests = [];
+  // Pulled from a mirror, untagged since: the label alone says it's SubWave's.
+  const mirrored = pulled('subwave-web', '1.20.0', { tag: null });
+  mirrored.repoDigests = [`registry.example.com:5000/perminder-klair/subwave-web@sha256:${mirrored.id.slice(7)}`];
   // A clone build has no source label, only its tag.
   const clone = built([`${GHCR}/subwave-controller:latest`]);
   const all = select([mirrored, clone], [], { releases: 'all' });
   assert.deepEqual(ids(all), ids([mirrored, clone]));
   assert.equal(releaseOf(mirrored), '1.20.0');
   assert.equal(releaseOf(clone), null);
+  // Still tagged under the mirror, it's kept: no compose file names that
+  // reference, and on the containerd image store a `docker tag` carries a
+  // digest just as a pull does, so a mirror's tag can't be told from a backup.
+  const tagged = pulled('subwave-web', '1.19.0', { tag: null });
+  tagged.repoTags = ['registry.example.com:5000/perminder-klair/subwave-web:1.19.0'];
+  tagged.repoDigests = [`registry.example.com:5000/perminder-klair/subwave-web@sha256:${tagged.id.slice(7)}`];
+  assert.deepEqual(select([tagged], [], { releases: 'all' }), []);
 });
 
 test('a version label inherited from a base image is not a release', () => {
@@ -165,6 +174,31 @@ test('an image someone also tagged outside SubWave\'s repositories is kept', () 
   const images = [now, prev, backup, old];
   assert.deepEqual(ids(select(images, [runs(now)])), [old.id]);
   assert.deepEqual(ids(select(images, [runs(now)], { releases: 'all' })), ids([prev, old]));
+});
+
+test('a backup tag protects its image, subwave- in the name or not, on either image store', () => {
+  const now = pulled('subwave-controller', '1.37.0');
+  const prev = pulled('subwave-controller', '1.36.0');
+  const old = pulled('subwave-controller', '1.21.0');
+  // `docker tag` on the classic store adds no digest; on the containerd store
+  // every tag carries one of its own.
+  const backup = (tag: string, version: string, opts: { keepsGhcrTag: boolean; containerd: boolean }) => {
+    const img = pulled('subwave-controller', version, opts.keepsGhcrTag ? {} : { tag: null });
+    img.repoTags.push(tag);
+    if (opts.containerd) img.repoDigests.push(`${repoOf(tag)}@sha256:${img.id.slice(7)}`);
+    return img;
+  };
+  for (const tag of ['subwave-controller:keep', 'backup/subwave-controller:pre-upgrade']) {
+    for (const keepsGhcrTag of [true, false]) {
+      for (const containerd of [false, true]) {
+        const kept = backup(tag, '1.20.0', { keepsGhcrTag, containerd });
+        const images = [now, prev, kept, old];
+        const what = `${tag} ghcr=${keepsGhcrTag} containerd=${containerd}`;
+        assert.deepEqual(ids(select(images, [runs(now)])), [old.id], what);
+        assert.deepEqual(ids(select(images, [runs(now)], { releases: 'all' })), ids([prev, old]), what);
+      }
+    }
+  }
 });
 
 test('a clone\'s dangling builds go only when asked, and only the station\'s own', () => {
@@ -220,6 +254,42 @@ test('with nothing running that has a release, only the newest release is kept',
   assert.deepEqual(select([], []), []);
 });
 
+test('a station image docker didn\'t describe stops the cleanup', () => {
+  // Running 1.36 after a rollback, with 1.37 still on disk.
+  const v137 = pulled('subwave-controller', '1.37.0');
+  const v136 = pulled('subwave-controller', '1.36.0');
+  const v135 = pulled('subwave-controller', '1.35.0');
+  const listed = [v137.id, v136.id, v135.id];
+  const containers = [runs(v136)];
+  assert.deepEqual(select([v137, v136, v135], containers), []);
+  assert.deepEqual(unreadStationImages(listed, [v137, v136, v135], containers, STATION), []);
+  // Without the running image the line moves up a release and takes 1.35,
+  // which is why readInventory() gives up instead.
+  assert.deepEqual(ids(select([v137, v135], containers)), [v135.id]);
+  assert.deepEqual(unreadStationImages(listed, [v137, v135], containers, STATION), [v136.id]);
+  // A short or capitalised container image id is the same image.
+  const shortUse = [{ image: v136.id.slice(7).toUpperCase(), project: STATION }];
+  assert.deepEqual(unreadStationImages(listed, [v137, v135], shortUse, STATION), [v136.id]);
+  // Another project's image doesn't set the station's line (the container
+  // still protects it), and an image never listed isn't SubWave's.
+  const staging = [runs(v137), runs(v136, 'staging')];
+  assert.deepEqual(unreadStationImages(listed, [v137, v135], staging, STATION), []);
+  const proxy = { image: 'sha256:' + 'd'.repeat(64), project: STATION };
+  assert.deepEqual(unreadStationImages(listed, [v137, v136, v135], [runs(v136), proxy], STATION), []);
+  // With no project known, every container is the station's.
+  assert.deepEqual(unreadStationImages(listed, [v137, v135], staging, null), [v136.id]);
+});
+
+test('what update removes, and what doctor reports', () => {
+  assert.deepEqual(requestFor({ clone: false, prune: false }), { builds: false, releases: 'none' });
+  assert.deepEqual(requestFor({ clone: true, prune: false }), { builds: true, releases: 'none' });
+  assert.deepEqual(requestFor({ clone: false, prune: true }), { builds: false, releases: 'older' });
+  assert.deepEqual(requestFor({ clone: true, prune: true }), { builds: true, releases: 'older' });
+  assert.equal(removesAnything(requestFor({ clone: false, prune: false })), false);
+  assert.equal(removesAnything(requestFor({ clone: true, prune: false })), true);
+  assert.equal(removesAnything(requestFor({ clone: false, prune: true })), true);
+});
+
 test('a release that can\'t be told is never "older"', () => {
   const now = pulled('subwave-controller', '1.37.0');
   const sha = built([`${GHCR}/subwave-controller:sha-abc1234`], {});
@@ -248,7 +318,7 @@ test('each removed image is named in the output', () => {
     project: STATION,
     builds: true,
     releases: 'all',
-  }).map(describe);
+  }).map(describeCandidate);
   assert.deepEqual(lines, [
     `${GHCR}/subwave-web (untagged, ${loose.id.slice(7, 19)})  [1.34.0]`,
     `${GHCR}/subwave-web:1.35.0`,

@@ -168,13 +168,18 @@ SUBWAVE_PRUNE_ON_UPDATE=1          # in .env: the same after every update
 removes nothing. It removes SubWave's own images (those labelled
 `org.opencontainers.image.source=https://github.com/perminder-klair/subwave`, or
 named `ghcr.io/perminder-klair/subwave-*`) that are older than the release before
-the running one, and lists each one with the space it freed. It keeps:
+the running one, names each image it removes, then says how much space that
+freed in all. It keeps:
 
 - the running release, and the release before it, so a rollback one release back
   needs no download;
 - any image a container uses, running or stopped, from any compose project;
 - any release newer than the running one (left by a rollback);
-- an image you also tagged under another name.
+- an image carrying any tag outside `ghcr.io/perminder-klair/subwave-*`, such as
+  a backup you made with `docker tag … subwave-controller:keep`.
+
+If Docker can't describe an image the station runs, the cleanup removes nothing,
+since the release it keeps is counted from the one running.
 
 A SubWave stack with no containers protects nothing, so a second install on the
 same host loses its older images too. `subwave doctor` reports how much
@@ -195,7 +200,8 @@ than whatever `latest` resolves to today. Same flow with
 
 Old images stay behind here too ([Old images](#old-images)). Without the CLI,
 `docker image prune -a --filter label=org.opencontainers.image.source=https://github.com/perminder-klair/subwave`
-removes every SubWave image no container uses, the previous release included.
+removes every SubWave image no container uses, the previous release and your own
+backup tags included.
 
 `pull` only refreshes images for the services your compose file already lists.
 When a release adds a service (the music `router`, for one), download the

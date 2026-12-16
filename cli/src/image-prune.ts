@@ -15,9 +15,10 @@
 // which holds other projects' images.
 //
 // What is never removed: an image any container uses, running or stopped, from
-// any compose project; and an image that also carries a tag outside SubWave's
-// repositories, which someone named on purpose. A stack with no containers
-// has nothing protecting its images.
+// any compose project; and an image that also carries a tag outside
+// ghcr.io/perminder-klair/subwave-*, which someone named on purpose
+// (`subwave-controller:keep`, `backup/subwave-controller:pre-upgrade`). A
+// stack with no containers has nothing protecting its images.
 
 export const SUBWAVE_SOURCE = 'https://github.com/perminder-klair/subwave';
 export const SUBWAVE_REF_PREFIX = 'ghcr.io/perminder-klair/subwave-';
@@ -64,6 +65,19 @@ export interface PruneCandidate {
   release: string | null;
 }
 
+export type UpdateCleanup = Pick<PruneRequest, 'builds' | 'releases'>;
+
+// What `subwave update` removes once it lands: a clone's own replaced builds
+// every time, older releases only on --prune. `subwave doctor` reports what
+// `update --prune` would remove.
+export function requestFor(mode: { clone: boolean; prune: boolean }): UpdateCleanup {
+  return { builds: mode.clone, releases: mode.prune ? 'older' : 'none' };
+}
+
+export function removesAnything(c: UpdateCleanup): boolean {
+  return c.builds || c.releases !== 'none';
+}
+
 type Core = [number, number, number];
 
 export function selectImages(req: PruneRequest): PruneCandidate[] {
@@ -86,7 +100,7 @@ export function selectImages(req: PruneRequest): PruneCandidate[] {
     for (const img of ours) {
       const id = normId(img.id);
       if (out.has(id) || used.has(id)) continue;
-      if (!img.repoTags.every(isSubwaveTag)) continue;
+      if (!img.repoTags.every(isSubwaveRef)) continue;
       const repo = repoOfImage(img);
       const release = releaseOf(img);
       if (floor) {
@@ -113,12 +127,8 @@ function releaseFloors(
   req: PruneRequest,
   byId: Map<string, ImageFacts>,
 ): (repo: string) => Core | null {
-  const station = req.project
-    ? req.containers.filter((c) => c.project === req.project)
-    : req.containers;
-
   const runningByRepo = new Map<string, Core[]>();
-  for (const c of station) {
+  for (const c of stationContainers(req.containers, req.project)) {
     const img = byId.get(normId(c.image));
     if (!img || !isSubwaveImage(img)) continue;
     const repo = repoOfImage(img);
@@ -150,9 +160,37 @@ function releaseFloors(
   };
 }
 
+// The containers whose images set the kept-previous line: the station's own,
+// or every container when its project isn't known.
+function stationContainers(containers: ContainerUse[], project: string | null): ContainerUse[] {
+  return project ? containers.filter((c) => c.project === project) : containers;
+}
+
+// The images a station container uses that were listed but that `docker image
+// inspect` didn't describe. The kept-previous line is drawn from what the
+// station runs, so a cleanup missing one of them could take the release it
+// would have kept (running 1.36 with 1.37 on disk would remove 1.35): the
+// caller removes nothing. An image that was never listed isn't SubWave's
+// (the socket proxy, cloudflared), so it doesn't count.
+export function unreadStationImages(
+  listed: string[],
+  images: ImageFacts[],
+  containers: ContainerUse[],
+  project: string | null,
+): string[] {
+  const wanted = new Set(listed.map(normId));
+  const read = new Set(images.map((img) => normId(img.id)));
+  const missing = new Set<string>();
+  for (const c of stationContainers(containers, project)) {
+    const id = normId(c.image);
+    if (wanted.has(id) && !read.has(id)) missing.add(id);
+  }
+  return [...missing];
+}
+
 export function isSubwaveImage(img: ImageFacts): boolean {
   if (hasSubwaveSource(img)) return true;
-  return [...img.repoTags, ...img.repoDigests].some((ref) => repoOf(ref).startsWith(SUBWAVE_REF_PREFIX));
+  return [...img.repoTags, ...img.repoDigests].some(isSubwaveRef);
 }
 
 function hasSubwaveSource(img: ImageFacts): boolean {
@@ -161,11 +199,13 @@ function hasSubwaveSource(img: ImageFacts): boolean {
   return src.trim().replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase() === SUBWAVE_SOURCE;
 }
 
-// A SubWave repository, wherever it was pulled from (a mirror keeps the name).
-function isSubwaveTag(ref: string): boolean {
-  const repo = repoOf(ref);
-  if (repo.startsWith(SUBWAVE_REF_PREFIX)) return true;
-  return (repo.split('/').pop() ?? '').startsWith('subwave-');
+// A reference SubWave's compose files name, and so the only tag a pull or a
+// clone build gives a SubWave image. Any other tag was given by hand, so it
+// protects the image, `subwave-controller:keep` included. RepoDigests can't
+// tell the two apart: on Docker's containerd image store every tag carries a
+// digest of its own, `docker tag` ones too.
+function isSubwaveRef(ref: string): boolean {
+  return repoOf(ref).startsWith(SUBWAVE_REF_PREFIX);
 }
 
 // The version label is trusted only on an image that names SubWave as its
@@ -177,7 +217,7 @@ export function releaseOf(img: ImageFacts): string | null {
     if (core) return core.join('.');
   }
   for (const tag of img.repoTags) {
-    if (!isSubwaveTag(tag)) continue;
+    if (!isSubwaveRef(tag)) continue;
     const core = parseCore(tagOf(tag));
     if (core) return core.join('.');
   }
@@ -225,8 +265,12 @@ function tagOf(ref: string): string | null {
   return colon > ref.lastIndexOf('/') ? ref.slice(colon + 1) : null;
 }
 
+// The SubWave repository it belongs to, ahead of any name it was given by hand.
 function repoOfImage(img: ImageFacts): string | null {
-  const ref = img.repoTags[0] ?? img.repoDigests[0];
+  const ref = img.repoTags.find(isSubwaveRef)
+    ?? img.repoDigests.find(isSubwaveRef)
+    ?? img.repoTags[0]
+    ?? img.repoDigests[0];
   return ref ? repoOf(ref) : null;
 }
 
@@ -246,7 +290,7 @@ function byDisplay(a: PruneCandidate, b: PruneCandidate): number {
 }
 
 // One line per image in the command's output.
-export function describe(c: PruneCandidate): string {
+export function describeCandidate(c: PruneCandidate): string {
   const short = normId(c.image.id).slice(7, 19);
   const name = c.image.repoTags.length > 0
     ? c.image.repoTags.join(', ')

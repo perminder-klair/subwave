@@ -12,8 +12,8 @@ import { whoHolds7700, readWebDevPid, getWebDevLog, isWebDevCommand } from './we
 import { isCloneMode } from './home.ts';
 import { resolveInstallMode, detectDrift, hasDrift } from './compose-sync.ts';
 import { readTunnelStatus, tunnelLinkAdvice } from './tunnel.ts';
-import { plan, stationProject } from './image-cleanup.ts';
-import { formatBytes, reclaimSummary } from './image-prune.ts';
+import { planCleanup, stationProject } from './image-cleanup.ts';
+import { formatBytes, reclaimSummary, requestFor } from './image-prune.ts';
 
 export type Status = 'ok' | 'warn' | 'fail' | 'skip';
 
@@ -92,8 +92,8 @@ function checkHost(compose: ComposeStatus): Finding[] {
 function oldImagesFinding(compose: ComposeStatus): Finding {
   const project = compose.file ? stationProject(compose.file) : null;
   const clone = isCloneMode(getSubwaveHome());
-  const cands = plan({ project, builds: clone && project !== null, releases: 'older' });
-  if (!cands) return { label: 'old images', status: 'skip', detail: 'could not list images and containers' };
+  const cands = planCleanup({ project, ...requestFor({ clone, prune: true }) });
+  if (!cands) return { label: 'old images', status: 'skip', detail: 'could not read images and containers' };
   const { count, bytes, warn } = reclaimSummary(cands);
   if (count === 0) return { label: 'old images', status: 'ok', detail: 'none to reclaim' };
   return {
