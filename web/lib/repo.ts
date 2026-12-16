@@ -5,6 +5,9 @@
 // COMMUNITY_CATALOG_URL overrides the FETCH url; this is only the human link.
 export const COMMUNITY_REPO_URL = 'https://github.com/getsubwave/community';
 
+// The starter crates' folder: each crate's track list, licences and credits.
+export const CRATES_CREDITS_URL = `${COMMUNITY_REPO_URL}/tree/main/crates`;
+
 // Opens a GitHub Issue Form; a workflow in the community repo turns the issue
 // into a one-file PR and the catalog rebuilds on merge. `params` keys must match
 // the form field ids for GitHub to prefill them.

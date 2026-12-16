@@ -390,6 +390,12 @@ async function main() {
             album: track.album_name,
             license_ccurl: track.license_ccurl,
             file,
+            // For crate.mjs, which builds a starter crate from this folder.
+            year: /^\d{4}/.test(track.releasedate || '') ? Number(track.releasedate.slice(0, 4)) : undefined,
+            position: Number(track.position) > 0 ? Number(track.position) : undefined,
+            duration: Number(track.duration) > 0 ? Number(track.duration) : undefined,
+            genres: track.musicinfo?.tags?.genres || [],
+            shareurl: track.shareurl || undefined,
           });
         } catch (err) {
           failed++;

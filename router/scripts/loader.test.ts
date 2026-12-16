@@ -16,7 +16,7 @@ const FIXTURES = resolve(here, 'fixtures/plugins');
 
 test('built-ins load without errors', async () => {
   const plugins = await scanPlugins(BUILTIN, '/nonexistent');
-  assert.deepEqual(plugins.map((p) => p.name).sort(), ['jellyfin', 'mock', 'navidrome', 'plex']);
+  assert.deepEqual(plugins.map((p) => p.name).sort(), ['crates', 'jellyfin', 'mock', 'navidrome', 'plex']);
   for (const p of plugins) {
     assert.equal(p.error, undefined, `${p.name}: ${p.error}`);
     assert.equal(p.builtin, true);

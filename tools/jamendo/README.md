@@ -88,6 +88,44 @@ TXXX frame carries genres/instruments/vibes.
   `Retry-After`). The Jamendo free tier has a monthly request cap — a few
   thousand tracks is well within it.
 
+## Building a starter crate
+
+`crate.mjs` turns a pulled folder into a **starter crate**: the Creative Commons
+library a new station plays from with no server of its own (the router's
+`crates` source; `docs/internals/music-sources.md` has the design).
+
+```bash
+node crate.mjs --in ./jamendo-music --id starter --name "Starter crate" \
+  --repo getsubwave/crates --tag starter-v1
+```
+
+It writes, under `./crate-out` (`--out`):
+
+```
+crate-out/
+  starter.json          # the crate file: tracks, licences, sizes, SHA-256, asset URLs
+  starter.CREDITS.md    # attribution, one row a track
+  starter-v1/           # jam-<id>.mp3 and cover-<hash>.<jpg|png|gif|webp>, ready to be one release's assets
+```
+
+A cover is named for the image it is (its bytes, or the tag's MIME type when
+the bytes are not a known image); one of an unknown type is left out. Before
+writing the crate file the tool reads it back with the router's own reader
+(`router/src/sources/crates/crate.ts`) and stops if a station would drop any
+track, so that import needs `npm --prefix router install` and Node 22.18 or
+newer. `npm test` here runs the tool on a generated fixture folder.
+
+It uploads nothing and prints the two steps left: create the release with
+`gh release create`, then open a PR adding the crate file and its credits to the
+community repo's `crates/` folder. The URLs in the crate file are built from
+`--repo` and `--tag`, so the assets must be uploaded under exactly those.
+
+A crate keeps to **CC BY, CC BY-SA and CC0** unless `--licenses` says otherwise,
+which is narrower than `pull.mjs`: a crate is played by stations that may earn
+money (so no NC) and its tracks are crossfaded and talked over (so no ND). Pull
+with `--licenses ccby,ccbysa,cc0` to avoid downloading what the crate will skip.
+One release holds at most 1,000 assets; the tool says when a crate is over.
+
 ## Getting it into Navidrome
 
 This tool stops at a tagged local folder. Navidrome here is remote

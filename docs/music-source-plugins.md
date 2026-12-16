@@ -1,6 +1,6 @@
 # Writing a music-source plugin
 
-SUB/WAVE plays from Navidrome directly, or from anything the **music router** can reach: Jellyfin, Plex, Navidrome, a demo library, and any plugin you install. A plugin is one folder with a manifest and a JavaScript module. This page is the whole contract.
+SUB/WAVE plays from Navidrome directly, or from anything the **music router** can reach: Jellyfin, Plex, Navidrome, a starter crate of Creative Commons music, a demo library, and any plugin you install. A plugin is one folder with a manifest and a JavaScript module. This page is the whole contract.
 
 A complete, working example lives in [`docs/examples/sources/folder`](./examples/sources/folder) — a music folder on disk, in about 200 lines with no dependencies. Read it alongside this page.
 
@@ -48,7 +48,7 @@ A plugin that reads files from the host (like the folder example) also needs the
 
 | Field | Rule |
 | --- | --- |
-| `name` | `^[a-z][a-z0-9-]{1,31}$`. Unique; a plugin cannot take a built-in's name (`mock`, `navidrome`, `jellyfin`, `plex`). |
+| `name` | `^[a-z][a-z0-9-]{1,31}$`. Unique; a plugin cannot take a built-in's name (`crates`, `mock`, `navidrome`, `jellyfin`, `plex`). |
 | `apiVersion` | `1`. The router refuses a plugin written for an API version it does not implement, and says so in the admin UI. |
 | `idPrefix` | `^[a-z][a-z0-9]{1,5}$`. Unique. Your ids are published as `<idPrefix>-<native id>`. |
 | `entry` | Relative path inside the folder. Defaults to `index.mjs`. |

@@ -176,6 +176,8 @@ export type SourceChoice = string;
 export const DIRECT_NAVIDROME = 'navidrome';
 export const ADVANCED = 'advanced';
 const DEMO = 'mock';
+/** The starter crate: Creative Commons music, the no-setup way to hear the station. */
+export const CRATES = 'crates';
 
 export interface SourceOption {
   id: SourceChoice;
@@ -191,10 +193,12 @@ const BLURBS: Record<string, string> = {
   navidrome: 'Your Navidrome or any Subsonic server, connected directly.',
   jellyfin: 'A Jellyfin music library, with its favourites and playlists.',
   plex: 'A Plex Media Server music library.',
-  mock: 'Generated tones, ready at once. Try SUB/WAVE now, connect your library later.',
+  crates: 'Creative Commons music picked for SUB/WAVE. Real tracks at once, your own library later.',
+  mock: 'Generated tones, no internet needed. For testing the mixer, not for listening.',
 };
 // Built-ins in a fixed order; installed plugins follow, alphabetically; the demo last.
-const ORDER = ['jellyfin', 'plex'];
+const ORDER = ['jellyfin', 'plex', CRATES];
+const FALLBACK_LABELS: Record<string, string> = { [CRATES]: 'Starter crate', [DEMO]: 'Demo library' };
 
 /**
  * The cards, in order. Router sources are listed while the router is down too,
@@ -204,7 +208,7 @@ export function sourceOptions(plugins: readonly MusicPluginInfo[] | null, router
   const down = plugins ? undefined : `the music router is not answering${routerError ? ` (${routerError})` : ''}`;
   const known: MusicPluginInfo[] = plugins
     ? selectablePlugins(plugins).filter((p) => p.name !== DIRECT_NAVIDROME)
-    : (['jellyfin', 'plex', DEMO].map((name) => ({ name, label: name === DEMO ? 'Demo library' : name[0]!.toUpperCase() + name.slice(1), builtin: true }) as MusicPluginInfo));
+    : ([...ORDER, DEMO].map((name) => ({ name, label: FALLBACK_LABELS[name] ?? name[0]!.toUpperCase() + name.slice(1), builtin: true }) as MusicPluginInfo));
   const rank = (p: MusicPluginInfo) => (p.name === DEMO ? 3 : ORDER.includes(p.name) ? 0 : p.builtin ? 1 : 2);
   const sorted = [...known].sort((a, b) => rank(a) - rank(b) || ORDER.indexOf(a.name) - ORDER.indexOf(b.name) || a.label.localeCompare(b.label));
   return [
@@ -213,7 +217,7 @@ export function sourceOptions(plugins: readonly MusicPluginInfo[] | null, router
       id: p.name,
       label: p.name === DEMO ? 'Demo library' : p.label,
       blurb: BLURBS[p.name] ?? (p.description || 'An installed source plugin.'),
-      ...(p.name === DEMO ? { tag: 'no setup' as const } : !p.builtin ? { tag: 'installed' as const } : {}),
+      ...(p.name === CRATES ? { tag: 'no setup' as const } : !p.builtin ? { tag: 'installed' as const } : {}),
       ...(down ? { disabled: down } : {}),
     })),
   ];
