@@ -9,6 +9,13 @@
 // request intro's linkPrev with the row it queues behind, so airIntro's
 // shouldDropStaleLink covers it as it covers a pick's link.
 //
+// #2607: the row is the one ahead when the intro's PROMPT is built, not when
+// the request lands. Model calls are slow, and a station pick queued while the
+// intro is written would otherwise become the stamp, so a line naming the
+// row before it aired straight after a track it never mentioned. Both request
+// seams (the stateless routes' generateQueuedRequestIntro and the agent's
+// runRequest) read queue.requestIntroPredecessor() up front and hand it on.
+//
 // Driven over HTTP against the real dj router, as scripts/queue-edit.test.ts
 // is, with a fake Liquidsoap answering the mixer's telnet commands.
 //
@@ -16,12 +23,13 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, beforeEach, test } from 'node:test';
+import { after, beforeEach, describe, test } from 'node:test';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { listen } from './test-utils/http.js';
+import { deferred } from './test-utils/async.js';
 
 // A fake Liquidsoap with an empty dj_queue: every row here is unsent.
 const mixer = createServer(socket => socket.once('data', () => socket.end('OK\r\nEND\r\n')));
@@ -40,6 +48,11 @@ const { queue } = await import('../src/broadcast/queue.js');
 const mode = await import('../src/broadcast/station-mode.js');
 const { default: express } = await import('express');
 const { router: djRouter } = await import('../src/routes/dj.js');
+const settings = await import('../src/settings.js');
+const session = await import('../src/broadcast/session.js');
+const { generateQueuedRequestIntro } = await import('../src/broadcast/request-intro.js');
+const { requestAgent } = await import('../src/broadcast/dj-agent/agents.js');
+const { runRequest } = await import('../src/broadcast/dj-agent.js');
 
 const q = queue as any;
 q.persist = () => {};
@@ -47,6 +60,7 @@ q.drainToLiquidsoap = async () => {};
 q.runPickCycle = () => {};
 q.handOverToCoast = () => {};
 const realSpeak = q._speak;
+const realRequestRun = requestAgent.run;
 let spoken: string[] = [];
 
 const app = express();
@@ -56,6 +70,7 @@ const http = await listen(app);
 
 after(async () => {
   q._speak = realSpeak;
+  requestAgent.run = realRequestRun;
   await http.close();
   await new Promise<void>((resolve, reject) => mixer.close(err => err ? reject(err) : resolve()));
   await removeTempDir(root);
@@ -64,6 +79,8 @@ after(async () => {
 const GLASS = { id: 'glass', title: 'The Glass Bead Game', artist: 'Thievery Corporation', duration: 240 };
 const GOON = { id: 'goon', title: 'Goon Squad', artist: 'Elvis Costello & The Attractions', duration: 200 };
 const FLOWERS = { id: 'flowers', title: 'Flowers Bloom', artist: 'Mandalay', duration: 260 };
+const PUMP = { id: 'pump', title: 'Pump It Up', artist: 'Nick Lowe', duration: 200 };
+const FORWARD_LINE = 'Here comes Mandalay with "Flowers Bloom", just for you, Jas.';
 const ISSUE_LINE = 'And now, as we gently wash out from Elvis Costello\'s spirited "Goon Squad", here comes Mandalay with "Flowers Bloom".';
 
 async function call(method: string, path: string, body?: unknown) {
@@ -76,6 +93,7 @@ async function call(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(() => {
+  requestAgent.run = realRequestRun;
   rmSync(mode.STATION_MODE_FILE, { force: true });
   mode._reloadStationModeForTests();
   queue.senderBusy = false;
@@ -151,4 +169,137 @@ test('no edits: the request airs after the pick it named → the intro airs', as
   const request = await stageIssue(ISSUE_LINE);
   await queue.airIntro(request, GOON as any);
   assert.equal(spoken.length, 1, 'the back-announce is true, so it airs');
+});
+
+// --- #2607: the row ahead is read when the prompt is built ---
+
+/** The station's GOON queued ahead; the intro's prompt is built against it. */
+async function queueThePickTheModelSees() {
+  assert.ok(await queue.push({ track: GOON as any, intent: 'ai pick', aiPicked: true }) > 0);
+}
+
+/** The pick cycle lands PUMP while the model is still writing. */
+async function queueAPickWhileWriting() {
+  assert.ok(await queue.push({ track: PUMP as any, intent: 'ai pick', aiPicked: true }) > 0);
+}
+
+function requestRow() {
+  return queue.upcoming.find(i => i.track.id === FLOWERS.id)!;
+}
+
+function contextForPrompts() {
+  return {
+    at: new Date().toISOString(), time: { period: 'day', vibe: 'day', mood: 'calm' },
+    weather: null, festival: null, dominantMood: 'calm', activeShow: null,
+  } as any;
+}
+
+test('#2607: requestIntroPredecessor is the last upcoming row, else the track on air', async () => {
+  assert.deepEqual(queue.requestIntroPredecessor(), { id: GLASS.id, title: GLASS.title, artist: GLASS.artist });
+  await queueThePickTheModelSees();
+  assert.deepEqual(queue.requestIntroPredecessor(), { id: GOON.id, title: GOON.title, artist: GOON.artist });
+  queue.upcoming = [];
+  queue.current = null;
+  assert.equal(queue.requestIntroPredecessor(), null);
+});
+
+test('#2607: a pick queued after the prompt, with the push-time stamp → the stale line airs (the bug)', async () => {
+  await queueThePickTheModelSees();
+  await queueAPickWhileWriting();
+  await queue.push({ track: FLOWERS as any, requestedBy: 'Jas', intent: 'listener request', introScript: ISSUE_LINE });
+  assert.equal(requestRow().linkPrev!.id, PUMP.id, 'push() alone vouches for the row it lands behind');
+  await queue.airIntro(requestRow(), PUMP as any);
+  assert.equal(spoken.length, 1, 'which is why every request path passes the row its prompt saw');
+});
+
+test('#2607: the same race with the prompt-time row passed → the stale line is dropped', async () => {
+  await queueThePickTheModelSees();
+  const linkPrev = queue.requestIntroPredecessor();
+  await queueAPickWhileWriting();
+  await queue.push({ track: FLOWERS as any, requestedBy: 'Jas', intent: 'listener request', introScript: ISSUE_LINE, linkPrev });
+  assert.equal(requestRow().linkPrev!.id, GOON.id);
+  await queue.airIntro(requestRow(), PUMP as any);
+  assert.deepEqual(spoken, []);
+  assert.ok(queue.djLog.some(e => e.kind === 'link-skip' && /it named "Goon Squad" but "Pump It Up" actually played first/.test(e.message)));
+});
+
+describe('#2607: the request seams read the row ahead before the model writes', () => {
+  beforeEach(async () => {
+    await settings.load();
+    await settings.update({ tts: { enabled: true }, llm: { pickerAgent: true } } as never);
+    session.start(contextForPrompts());
+  });
+
+  /** The stateless routes' seam, then the push exactly as routes/request.ts makes it. */
+  async function statelessRequest(line: string) {
+    await queueThePickTheModelSees();
+    const writing = deferred<string>();
+    let prompted = false;
+    const pending = generateQueuedRequestIntro(
+      { track: FLOWERS, context: contextForPrompts(), requestedBy: 'Jas' },
+      'play Mandalay',
+      async () => { prompted = true; return writing.promise; },
+    );
+    while (!prompted) await new Promise(resolve => setImmediate(resolve));
+    await queueAPickWhileWriting();
+    writing.resolve(line);
+    const intro = await pending;
+    assert.equal(intro.introScript, line);
+    assert.ok(await queue.push({
+      track: FLOWERS as any, requestedBy: 'Jas', intent: 'listener request', introScript: intro.introScript,
+      introKind: 'dj-speak', introPersona: intro.introPersona, introHostSpeech: intro.introHostSpeech,
+      linkPrev: intro.linkPrev,
+    }) > 0);
+    return requestRow();
+  }
+
+  test('stateless: a pick queued while the intro is written → the stale intro is dropped', async () => {
+    const request = await statelessRequest(ISSUE_LINE);
+    assert.equal(request.linkPrev!.id, GOON.id, 'the row the prompt was built against');
+    await queue.airIntro(request, PUMP as any);
+    assert.deepEqual(spoken, [], 'the back-announce of Goon Squad never follows Pump It Up');
+  });
+
+  test('stateless: the same race with a forward-only intro → the intro airs', async () => {
+    const request = await statelessRequest(FORWARD_LINE);
+    await queue.airIntro(request, PUMP as any);
+    assert.equal(spoken.length, 1);
+  });
+
+  test('both route pushes hand on the row the intro seam captured', () => {
+    const route = readFileSync(join(process.cwd(), 'src/routes/request.ts'), 'utf8');
+    assert.equal(route.match(/linkPrev: generatedIntro\.linkPrev/g)?.length, 2);
+  });
+
+  /** The agent path, with the model call held open while a pick lands. */
+  async function agentRequest(line: string) {
+    await queueThePickTheModelSees();
+    const model = deferred<any>();
+    let running = false;
+    requestAgent.run = async () => { running = true; return model.promise; };
+    const pending = runRequest(queue, { requester: 'Jas', text: 'play Mandalay' });
+    while (!running) await new Promise(resolve => setImmediate(resolve));
+    await queueAPickWhileWriting();
+    model.resolve({
+      object: { kind: 'track', id: FLOWERS.id, ack: 'Found it.', intro: line },
+      steps: 1, toolCalls: [], extras: { seen: new Map([[FLOWERS.id, FLOWERS]]) },
+    });
+    await pending;
+    const request = requestRow();
+    assert.ok(request, 'the request was queued');
+    return request;
+  }
+
+  test('agent: a pick queued during the run → the stale intro is dropped', async () => {
+    const request = await agentRequest(ISSUE_LINE);
+    assert.equal(request.linkPrev!.id, GOON.id, 'the row the run\'s prompt was built against');
+    await queue.airIntro(request, PUMP as any);
+    assert.deepEqual(spoken, []);
+  });
+
+  test('agent: the same race with a forward-only intro → the intro airs', async () => {
+    const request = await agentRequest(FORWARD_LINE);
+    await queue.airIntro(request, PUMP as any);
+    assert.equal(spoken.length, 1);
+  });
 });

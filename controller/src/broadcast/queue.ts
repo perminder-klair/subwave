@@ -1184,9 +1184,13 @@ class Queue {
   // the back-announce. A listener request's intro is told never to
   // back-announce, but the model can still name the row it queues behind, and
   // a queue move or remove can take that row away before the request airs
-  // (#2595). So a request intro with no linkPrev of its own is stamped here
-  // with that row: the last upcoming row, else the track on air (requests
-  // append to the end). shouldDropStaleLink then covers it like a link.
+  // (#2595). So every request path reads that row with
+  // requestIntroPredecessor() when it builds the intro's prompt, and passes it
+  // here: a station pick queued while the model writes lands between the two,
+  // and stamping the row ahead at push time would vouch for a track the line
+  // never saw (#2607). A request intro that arrives with no linkPrev is
+  // stamped here with the same read, as the fallback. shouldDropStaleLink then
+  // covers it like a link.
   //
   // `linkClockAt` is the air moment the script was written against, set only
   // when the generator gave the model a clock to speak (#1314). airIntro drops
@@ -1237,12 +1241,13 @@ class Queue {
       this.log('blocked', `${track?.title} — ${track?.artist} (${why})`);
       return -2;
     }
-    // A listener request intro's back-announce target (see the header above):
-    // the row it is about to queue behind. push() has no await before
-    // upcoming.push() below, so this is the row it appends after. An operator's
-    // row is left alone: a manual line is exempt from the automatic gates.
+    // A listener request intro's back-announce target (see the header above).
+    // The caller's own, read when it built the prompt, wins; without one this
+    // falls back to the row it is about to queue behind (push() has no await
+    // before upcoming.push() below). An operator's row is left alone: a manual
+    // line is exempt from the automatic gates.
     if (requestedBy && !operator && introScript && !linkPrev) {
-      linkPrev = this.upcoming.at(-1)?.track ?? this.current?.track ?? null;
+      linkPrev = this.requestIntroPredecessor();
     }
     const selectionAt = selectionShowAt instanceof Date ? selectionShowAt.getTime() : selectionShowAt;
     if (!requestedBy && aboveKnownTrackCeiling(track, this.selectionMaxSecFor({ selectionShowAt: selectionAt }))) {
@@ -6793,6 +6798,16 @@ class Queue {
       if (item.track && item.source !== 'auto') aired.push(item.track);
     }
     return aired;
+  }
+
+  // The track a listener request queues behind, as its intro's prompt sees
+  // it: the last upcoming row, else the track on air (requests append to the
+  // end). Every request path reads it when it builds the prompt and passes it
+  // to push() as `linkPrev`, so the stale-link guard judges the line against a
+  // row the model could have named, not one queued while it wrote (#2607).
+  requestIntroPredecessor(): NonNullable<QueueItem['linkPrev']> | null {
+    const ahead = this.upcoming.at(-1)?.track ?? this.current?.track ?? null;
+    return ahead ? { id: ahead.id ?? null, title: ahead.title ?? null, artist: ahead.artist ?? null } : null;
   }
 
   queuedIds(): Set<string> {
