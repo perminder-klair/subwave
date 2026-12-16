@@ -1,0 +1,208 @@
+'use client';
+
+import { useState } from 'react';
+import { adminJson } from '../../../../lib/admin-query';
+import { Btn, Card } from '../../ui';
+import { useLibrary } from '../LibraryContext';
+import { VisualMetronome } from '../VisualMetronome';
+import { BpmPreviewTimeline, bpmRegionAt, type BpmTimeline } from '../BpmPreviewTimeline';
+import { BpmDecisionControls, defaultBpmChoices, type BpmChoices } from '../BpmDecisionControls';
+import { PreviewBar, PreviewButton, usePreviewControls } from '../PreviewControls';
+import { useAdminQuery } from '../useAdminQuery';
+import type { Track } from '../types';
+
+type Suggestion = Track & {
+  bpm: number; proposed: number; raw: number | null; origin: 'opening' | 'grid' | 'librosa';
+  stale: number; token: string | null; reason: string | null;
+  head: number | null; tail: number | null; oldHead: number | null; oldTail: number | null;
+  timeline: string | null;
+  decision: 'accept' | 'keep' | null; original: number;
+};
+type Job = {
+  status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
+  mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
+  protectedGrid: number; reviewed: number; unchanged: number; rejected: number; manual: number;
+  applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
+};
+type Trust = { categories: Record<string, { total: number; errors: number; upper: number; trusted: boolean }>;
+  minConfirmations: number; maxErrorBound: number };
+type Response = { total: number; rows: Suggestion[]; job: Job | null; trust: Trust };
+const PAGE = 50;
+
+export default function SuspectBpmTab() {
+  const { adminFetch } = useLibrary();
+  const { snap, player, linkFor } = usePreviewControls();
+  const [page, setPage] = useState(0);
+  const [view, setView] = useState<'review' | 'eligible' | 'reviewed'>('review');
+  const reviewed = view === 'reviewed';
+  const [scope, setScope] = useState('100');
+  const [idsText, setIdsText] = useState('');
+  const [pending, setPending] = useState(false);
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [error, setError] = useState('');
+  const [adjustments, setAdjustments] = useState<Record<string, BpmChoices>>({});
+  const query = useAdminQuery<Response>({
+    key: ['library', 'suspect-bpm', view, page],
+    path: `/library/suspect-bpm?offset=${page * PAGE}&limit=${PAGE}&view=${view}&reviewed=${reviewed ? 1 : 0}`,
+    refetchInterval: q => ['running', 'cancelling'].includes(q.state.data?.job?.status ?? '') ? 1500 : 15000,
+    toastOnError: false,
+  });
+  const job = query.data?.job;
+  const running = job?.status === 'running' || job?.status === 'cancelling';
+  const ids = scope === 'ids' ? [...new Set(idsText.split(/[\s,]+/).filter(Boolean))] : undefined;
+  const limit = scope === 'all' || scope === 'ids' ? 0 : Number(scope);
+  const validScope = ids == null || (ids.length > 0 && ids.length <= 10000);
+  const availability = useAdminQuery<{ canApply: boolean }>({
+    key: ['library', 'suspect-bpm-availability', limit, ids ?? null],
+    path: '/library/suspect-bpm/availability',
+    init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit, ids }) },
+    enabled: validScope && !running,
+    refetchInterval: 15000,
+  });
+  const canApply = validScope && !availability.isError && availability.data?.canApply === true;
+
+  async function post(path: string, body: object = {}) {
+    setPending(true);
+    setError('');
+    try {
+      await adminJson(adminFetch, '/library/suspect-bpm' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      await query.refetch();
+      if (validScope) await availability.refetch();
+      if (path === '/scan') setPage(0);
+      else if (page > 0 && query.data?.rows.length === 1) setPage(page - 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'BPM request failed.');
+    } finally { setPending(false); }
+  }
+
+  function scan(mode: 'preview' | 'apply') {
+    if (!validScope) { setError('Enter between 1 and 10,000 track IDs.'); return; }
+    if (mode === 'apply' && !canApply) return;
+    void post('/scan', { mode, limit, ids });
+  }
+
+  function decide(row: Suggestion, accept: boolean, choices?: BpmChoices) {
+    player?.stop();
+    void post('/decision', {
+      id: row.id, token: row.token, accept, bpm: row.bpm, proposed: row.proposed, choices,
+    });
+  }
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      <Card title="BPM-only rescan" sub="Preview tempo suggestions, then choose which values to save.">
+        <div className="grid gap-3 text-sm">
+          <p className="text-muted">Preview reads each complete recording to measure Track BPM for the catalogue, Head for entry and Tail for exit. It saves suggestions only. Keys, intros and beat grids stay unchanged.</p>
+          <label className="flex flex-wrap items-center gap-2">
+            <span>Tracks to scan</span>
+            <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(false); }} disabled={running || pending}
+              className="border border-[var(--separator-strong)] bg-bg px-2 py-1">
+              <option value="100">First 100</option>
+              <option value="1000">First 1,000</option>
+              <option value="all">All tracks</option>
+              <option value="ids">Track IDs</option>
+            </select>
+          </label>
+          {scope === 'ids' && <textarea aria-label="Track IDs" value={idsText} onChange={e => { setIdsText(e.target.value); setConfirmApply(false); }}
+            placeholder="Track IDs separated by commas or spaces" className="border border-[var(--separator-strong)] bg-bg p-2" />}
+          <div className="flex flex-wrap gap-2">
+            <Btn sm disabled={pending || running} onClick={() => { setConfirmApply(false); setView('review'); scan('preview'); }}>Preview BPM rescan</Btn>
+            <Btn sm disabled={pending || running || !canApply} onClick={() => setConfirmApply(true)}>Apply eligible changes</Btn>
+            {running && <Btn sm disabled={pending || job?.status === 'cancelling'} onClick={() => void post('/cancel')}>Cancel job</Btn>}
+          </div>
+          {confirmApply && canApply && <div role="alert" className="flex flex-wrap items-center gap-2 border border-[var(--separator-strong)] p-2">
+            <span>Save eligible Track, Head and Tail changes from pending previews in this scope?</span>
+            <Btn sm disabled={pending || running || !canApply} onClick={() => { setConfirmApply(false); scan('apply'); }}>Confirm apply</Btn>
+            <Btn sm onClick={() => setConfirmApply(false)}>Cancel</Btn>
+          </div>}
+          <p className="text-xs text-muted">Apply uses pending previews in the selected scope. Large or half/double changes need review until that reading and correction type have enough individual decisions. Missing readings keep their previous values.</p>
+          {query.data?.trust && <details className="text-xs text-muted">
+            <summary className="cursor-pointer">Individual decisions and automatic review</summary>
+            <p className="py-2">Accept Changes confirms the proposal. Keeping or adjusting a reading counts as a disagreement with that proposal. Bulk applies never count.</p>
+            <p>Similar large and half/double changes become eligible automatically after at least {query.data.trust.minConfirmations} individual decisions and an estimated 95% upper error bound of {query.data.trust.maxErrorBound * 100}% or less. Each reading and correction type is tracked separately.</p>
+            <ul className="grid gap-1 py-2">
+              {Object.entries(query.data.trust.categories).map(([category, stat]) => <li key={category}>
+                {category.replace(':', ' · ')} · {stat.total} checked · {stat.errors} errors · {(stat.upper * 100).toFixed(1)}% upper bound · {stat.trusted ? 'Eligible for automatic apply' : 'Review required for large changes'}
+              </li>)}
+            </ul>
+          </details>}
+          {job && <div role="status" className="text-xs text-muted">
+            {job.mode === 'preview' ? 'Preview' : 'Apply'} · {job.status} · {job.processed} / {job.total}
+            {' '}· {job.suggested} suggested · {job.applied} applied · {job.skipped} skipped · {job.failed} failed
+            {job.mode === 'preview' && <div>
+              {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
+              {' '}· {job.manual} need review · {job.suggested - job.manual} eligible
+            </div>}
+            {job.waiting && ' · Waiting for quiet time or library maintenance'}
+            {job.error && ` · ${job.error}`}
+          </div>}
+          {(error || query.isError) && <p role="alert" className="text-destructive">{error || 'Could not load BPM suggestions.'}</p>}
+        </div>
+      </Card>
+      <Card title="Suspect BPM" sub="Stored → proposed BPM · Lists include all preview scopes" bodyClass="!p-0"
+        right={<div className="flex flex-wrap gap-2">
+          {(['review', 'eligible', 'reviewed'] as const).map(tab =>
+            <Btn key={tab} sm disabled={view === tab} onClick={() => { setView(tab); setPage(0); }}>
+              {{ review: 'Needs review', eligible: 'Eligible', reviewed: 'Reviewed' }[tab]}
+            </Btn>)}
+          <Btn sm onClick={() => void query.refetch()}>Refresh</Btn>
+        </div>}>
+        {query.isLoading && <p className="p-3 text-sm text-muted">Loading suggestions…</p>}
+        {query.data?.total === 0 && <p className="p-3 text-sm text-muted">
+          {reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need individual review. Check Eligible for pending changes.' : 'No eligible changes. Run a preview to find changes.'}
+        </p>}
+        <ul className="divide-y divide-dashed divide-[var(--separator-strong)]">
+          {query.data?.rows.map(row => {
+            const choices = adjustments[row.token ?? ''] ?? defaultBpmChoices(row);
+            const duration = snap.id === row.id ? snap.duration || row.duration || 0 : 0;
+            const timeline: BpmTimeline = row.timeline ? JSON.parse(row.timeline) as BpmTimeline : {
+              duration, headEnd: Math.min(40, duration), tailStart: Math.max(0, duration - 20), tailEnd: duration,
+            };
+            const region = bpmRegionAt(snap.time, timeline);
+            const stored = region === 'head' ? row.oldHead ?? row.original : region === 'tail' ? row.oldTail ?? row.original : row.original;
+            const proposed = region === 'head' ? row.head : region === 'tail' ? row.tail : row.proposed;
+            const choice = choices[region];
+            const pulse = choice === 'stored' ? stored : proposed == null ? stored : proposed * (choice === 'half' ? .5 : choice === 'double' ? 2 : 1);
+            return <li key={row.id} className="px-3 py-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <PreviewButton track={row} snap={snap} onPress={() => player?.toggle(row.id, linkFor(row.id))} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-ink">{row.title} <span className="text-muted">· {row.artist}</span></div>
+                <div className="mono-num text-xs text-muted">
+                  {reviewed && <div>{row.decision === 'accept' ? 'Accepted' : 'Kept current'}</div>}
+                  {reviewed && !!row.stale && <div>Measurements have changed. Clearing the decision keeps the latest values.</div>}
+                  <div>Track {row.original} → {row.proposed}
+                    {row.token && <> · Head {row.oldHead ?? '—'} → {row.head ?? '—'} · Tail {row.oldTail ?? '—'} → {row.tail ?? '—'}</>}
+                  </div>
+                  {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
+                </div>
+              </div>
+              {reviewed ? <Btn sm disabled={pending || running} onClick={() => void post('/undo', { id: row.id, token: row.token, bpm: row.bpm, releaseOnly: !!row.stale })}>
+                {row.stale ? 'Clear decision' : 'Undo decision'}
+              </Btn> : <>
+              <BpmDecisionControls key={row.token ?? row.id} row={row} disabled={pending || running} choices={choices}
+                onChoices={next => { if (row.token) setAdjustments(a => ({ ...a, [row.token!]: next })); }}
+                onDecide={(accept, selected) => decide(row, accept, selected)} />
+              </>}
+            </div>
+            {snap.id === row.id && player && <>
+              <PreviewBar track={row} snap={snap} player={player}
+                timeline={<BpmPreviewTimeline snap={snap} player={player} timeline={timeline} />} />
+              {!row.timeline && <div className="text-xs text-muted">Approximate regions for this earlier preview.</div>}
+              <VisualMetronome key={region} snap={snap} stored={stored} proposed={pulse}
+                label={`${region.charAt(0).toUpperCase() + region.slice(1)} BPM`} />
+            </>}
+          </li>;
+          })}
+        </ul>
+        {!!query.data && query.data.total > PAGE && <div className="flex items-center gap-2 p-3 text-xs text-muted">
+          <Btn sm disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Btn>
+          <span>Page {page + 1} · {query.data.total} suggestions</span>
+          <Btn sm disabled={(page + 1) * PAGE >= query.data.total} onClick={() => setPage(p => p + 1)}>Next</Btn>
+        </div>}
+      </Card>
+    </div>
+  );
+}

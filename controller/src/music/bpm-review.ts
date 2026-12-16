@@ -1,0 +1,438 @@
+// Preview and apply BPM-only changes. Catalogue writes require an explicit
+// decision and recheck the track and grid revision inside the transaction.
+import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
+import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos } from './analyzer.js';
+import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
+import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
+import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
+import { isHeld, servedFilter } from './held-rows.js';
+import { get as settings } from '../settings/store.js';
+import { clearPoolCache } from './picker.js';
+import { clearPlaylistCache } from './show-playlist.js';
+import { probeListenerCount } from '../broadcast/listeners.js';
+import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
+import { BPM_READINGS, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
+  type BpmReading, type TrustCategory } from './bpm-trust.js';
+
+// Recheck on every read and inside each write transaction, including previews
+// saved before a grid was applied. Legacy manual choices also take precedence.
+// Opted-in, ready whole-track grids remain under the grid workflow's control.
+const protectedGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.status, '') = 'ready')" : '0';
+
+// Keep the original override separate from the outro's own BPM. Undo can
+// then remove an override without rewriting any of the other outro fields.
+const outroTempo = "CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.bpm') END";
+const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.edge_tail_ms, t.decoded_duration_ms)`;
+const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
+const eligiblePreview = `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
+  AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
+  AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
+  AND (r.origin != 'grid' OR r.grid_revision = g.revision)`;
+interface Values { track: number | null; head: number | null; tail: number | null }
+interface Preview {
+  token: string; before: Values; after: Values; previousTail: number | null;
+  reason: string | null; state: string; sha: string;
+  timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
+}
+type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
+type TempoChoices = Record<'track' | 'head' | 'tail', TempoChoice>;
+interface Snapshot {
+  head: number | null; tail: number | null; outro: number | null; state: string;
+  edgeTailMs: number | null; decodedDurationMs: number | null;
+  protectedGrid: number;
+  trackBpm: number | null;
+  id: string; title: string | null; artist: string | null; bpm: number; stamp: string;
+  bytes: number | null; headProvenance: string | null; gridJson: string | null; gridBlob: Buffer | null;
+  encodingVersion: number | null; sourceBytes: number | null; revision: string | null;
+}
+interface Review {
+  id: string; stamp: string; original_bpm: number; proposed_bpm: number; raw_bpm: number | null;
+  preview_json: string | null; origin: 'opening' | 'grid' | 'librosa'; grid_sha: string | null; grid_revision: string | null;
+  decision: string | null; chosen_bpm: number | null; bpm: number; revision: string | null;
+}
+
+type TrustStats = Partial<Record<TrustCategory, ReturnType<typeof trustLevel>>>;
+
+export function bpmTrustStats(): TrustStats {
+  const rows = requireDb().prepare(`SELECT e.category, count(*) AS total, sum(e.incorrect) AS errors
+    FROM bpm_listening_evidence e JOIN tracks t ON t.id = e.track_id
+    WHERE e.stamp = ${BPM_STAMP_SQL} GROUP BY e.category`).all() as { category: TrustCategory; total: number; errors: number }[];
+  return Object.fromEntries(rows.map(r => [r.category, trustLevel(r.total, r.errors)]));
+}
+
+function readingsFor(original: number, proposed: number, preview: Preview) {
+  return {
+    track: [original, proposed],
+    head: [preview.before.head ?? original, preview.after.head ?? preview.before.head ?? original],
+    tail: [preview.previousTail ?? original, preview.after.tail ?? preview.previousTail ?? original],
+  } satisfies Record<BpmReading, [number, number]>;
+}
+
+function reviewReason(original: number, proposed: number, preview: Preview, origin: string, stats: TrustStats) {
+  if (origin === 'grid' && proposed !== original) return 'Whole-track grid';
+  const readings = readingsFor(original, proposed, preview);
+  const reasons: string[] = [];
+  for (const reading of BPM_READINGS) {
+    const [before, after] = readings[reading];
+    const category = categoryFor(reading, before, after);
+    if (!category || category.endsWith(':small') || stats[category]?.trusted) continue;
+    reasons.push(reading === 'track' ? 'Possible competing pulse' : `${reading === 'head' ? 'Head' : 'Tail'} tempo needs review`);
+  }
+  return reasons.length ? reasons.join(' · ') : null;
+}
+
+// Reclassify saved, unreviewed previews when evidence changes. Decisions and
+// their tokens remain intact, so a fresh scan is unnecessary.
+let classifiedNonce: ReturnType<typeof getDbNonce> | null = null;
+let classifiedSignature = '';
+function refreshPendingTrust() {
+  const nonce = getDbNonce();
+  const db = requireDb();
+  const stats = bpmTrustStats();
+  const signature = Object.entries(stats).filter(([, value]) => value.trusted).map(([key]) => key).sort().join(',');
+  if (classifiedNonce === nonce && classifiedSignature === signature) return;
+  db.transaction(() => {
+    const rows = db.prepare(`SELECT track_id, original_bpm, proposed_bpm, origin, preview_json
+      FROM bpm_review WHERE decision IS NULL AND preview_json IS NOT NULL`)
+      .all() as { track_id: string; original_bpm: number; proposed_bpm: number; origin: string; preview_json: string }[];
+    const update = db.prepare('UPDATE bpm_review SET preview_json = ? WHERE track_id = ?');
+    for (const row of rows) {
+      const preview: Preview = JSON.parse(row.preview_json);
+      const reason = reviewReason(row.original_bpm, row.proposed_bpm, preview, row.origin, stats);
+      if (preview.reason !== reason) {
+        preview.reason = reason;
+        update.run(JSON.stringify(preview), row.track_id);
+      }
+    }
+  }).immediate();
+  classifiedNonce = nonce;
+  classifiedSignature = signature;
+}
+const SNAPSHOT = `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
+  t.head_bpm AS head, t.tail_bpm AS tail, ${outroTempo} AS outro, ${state} AS state,
+  t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
+  t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
+  g.grid_json AS gridJson, g.grid_blob AS gridBlob, g.encoding_version AS encodingVersion,
+  g.source_bytes AS sourceBytes, g.revision, ${protectedGrid()} AS protectedGrid
+  FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id`;
+
+function snapshot(id: string) {
+  return requireDb().prepare(SNAPSHOT + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
+}
+
+function review(id: string) {
+  return requireDb().prepare(`SELECT r.*, t.bpm, g.revision FROM bpm_review r
+    JOIN tracks t ON t.id = r.track_id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+    WHERE t.id = ? AND r.stamp = ${BPM_STAMP_SQL}`).get(id) as Review | undefined;
+}
+
+// Keep a decision across rescans of the same recording, including when a
+// normal analysis temporarily cleared BPM. Replacement audio clears the row.
+function hasDecision(r: Review | undefined) {
+  return !!r && (r.decision === 'accept' || r.decision === 'keep') && r.chosen_bpm != null;
+}
+
+function valid(value?: number | null) {
+  return value != null && Number.isFinite(value) && value >= 30 && value <= 300 ? value : null;
+}
+
+interface Change { bpm: number; preview: Preview }
+
+function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
+  const track = valid(result.track?.bpm);
+  const head = valid(result.head?.candidate);
+  const tail = valid(result.tail?.candidate);
+
+  if (!track && !head && !tail) return null;
+  const bpm = track ?? s.trackBpm ?? head ?? s.bpm;
+  const before = { track: s.trackBpm, head: s.head, tail: s.tail };
+  const previousTail = s.tail ?? s.outro;
+  const after = { track: track ?? s.trackBpm, head: head ?? s.head,
+    tail: tail && tail !== previousTail ? tail : s.tail };
+  if (bpm === s.bpm && JSON.stringify(before) === JSON.stringify(after)) return 'unchanged';
+  const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
+    state: s.state, sha: result.source_sha256!,
+    ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
+  preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
+  return { bpm, preview };
+}
+
+function saveSuggestion(s: Snapshot, result: LibrosaTempos, change: Change) {
+  const db = requireDb();
+  return db.transaction(() => {
+    const current = snapshot(s.id);
+    if (!current || current.protectedGrid || current.stamp !== s.stamp || current.state !== s.state
+      || current.bpm !== s.bpm || current.revision !== s.revision || isHeld(s.id) || hasDecision(review(s.id))) return false;
+    db.prepare(`INSERT OR REPLACE INTO bpm_review
+      (track_id, stamp, original_bpm, proposed_bpm, raw_bpm, origin, grid_sha, grid_revision, preview_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.id, s.stamp, s.bpm, change.bpm, result.head?.raw ?? null,
+      'librosa', null, s.revision, JSON.stringify(change.preview));
+    return true;
+  }).immediate();
+}
+
+function writeTempos(id: string, bpm: number, values?: Values) {
+  const db = requireDb();
+  if (values) {
+    db.prepare('UPDATE tracks SET bpm = ?, track_bpm = ?, head_bpm = ?, tail_bpm = ? WHERE id = ?')
+      .run(bpm, values.track, values.head, values.tail, id);
+  } else db.prepare('UPDATE tracks SET bpm = ? WHERE id = ?').run(bpm, id);
+}
+
+function checkedPreview(r: Review, s: Snapshot, token?: string): Preview | null | false {
+  if (!r.preview_json) return token ? false : null;
+  const preview: Preview = JSON.parse(r.preview_json);
+  return preview.token === token && preview.state === s.state && r.grid_revision === s.revision ? preview : false;
+}
+
+export function listBpmReviews(offset: number, limit: number, decided = false, view: 'all' | 'review' | 'eligible' = 'all') {
+  refreshPendingTrust();
+  const db = requireDb();
+  const fresh = freshPreview;
+  const where = `FROM bpm_review r JOIN tracks t ON t.id = r.track_id
+    LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+    WHERE r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()}
+      AND ${decided ? '1' : fresh}
+      AND ${decided
+      ? "r.decision IN ('accept', 'keep') AND t.bpm = r.chosen_bpm"
+      : `r.decision IS NULL
+        ${view === 'eligible' ? "AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL"
+          : view === 'review' ? "AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL)" : ''} AND t.bpm = r.original_bpm
+        AND (r.origin != 'opening' OR t.track_bpm IS NULL)
+        AND (r.origin != 'grid' OR r.grid_revision = g.revision)`}`;
+  const total = (db.prepare('SELECT count(*) AS n ' + where).get() as { n: number }).n;
+  const rows = db.prepare(`SELECT t.id, t.title, t.artist, t.bpm, r.proposed_bpm AS proposed,
+    NOT ${fresh} AS stale, r.raw_bpm AS raw, r.origin, r.decision, r.original_bpm AS original,
+    json_extract(r.preview_json, '$.token') AS token, json_extract(r.preview_json, '$.reason') AS reason,
+    json_extract(r.preview_json, '$.before.head') AS oldHead, json_extract(r.preview_json, '$.previousTail') AS oldTail,
+    json_extract(r.preview_json, '$.after.head') AS head,
+    json_extract(r.preview_json, '$.timeline') AS timeline,
+    coalesce(json_extract(r.preview_json, '$.after.tail'), json_extract(r.preview_json, '$.previousTail')) AS tail ` + where + ' ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?').all(limit, offset);
+  return { total, rows, trust: { categories: bpmTrustStats(), minConfirmations: MIN_CONFIRMATIONS, maxErrorBound: MAX_ERROR_BOUND } };
+}
+
+export function undoBpmDecision(id: string, expected: number, token?: string, releaseOnly = false) {
+  const db = requireDb();
+  let changed = false;
+  const saved = db.transaction(() => {
+    const s = snapshot(id);
+    const r = review(id);
+    if (!s || !hasDecision(r) || !r || s.bpm !== expected || r.chosen_bpm !== expected || isHeld(id)) return false;
+    const preview = checkedPreview(r, s, token);
+    if (s.protectedGrid) return false;
+    if (releaseOnly) {
+      // A later analysis owns the measurements. Only remove the decision
+      // after the operator explicitly chooses to leave those values intact.
+      if (preview !== false || !r.preview_json || JSON.parse(r.preview_json).token !== token) return false;
+    } else if (preview === false) return false;
+    else if (r.decision === 'accept') {
+      writeTempos(id, r.original_bpm, preview?.before);
+      if (r.original_bpm !== s.bpm) markTextVectorDirtyIfSoundChanged(id, ['measured']);
+      changed = true;
+    }
+    if (token) db.prepare('DELETE FROM bpm_listening_evidence WHERE track_id = ? AND token = ?').run(id, token);
+    db.prepare('DELETE FROM bpm_review WHERE track_id = ?').run(id);
+    return true;
+  }).immediate();
+  if (saved && changed) clearBpmCaches();
+  if (saved) refreshPendingTrust();
+  return saved;
+}
+
+function clearBpmCaches() {
+  clearPoolCache();
+  clearPlaylistCache();
+}
+
+// Resolve choices from the saved preview, so clients cannot submit arbitrary BPMs.
+function chosenTempos(s: Snapshot, r: Review, preview: Preview, choices: TempoChoices) {
+  const keys = ['track', 'head', 'tail'] as const;
+  const allowed = ['stored', 'proposed', 'half', 'double'];
+  if (!choices || !keys.every(k => allowed.includes(choices[k]))) return null;
+  const scale = (value: number | null, choice: TempoChoice) =>
+    value == null ? null : choice === 'proposed' ? valid(value)
+      : valid(Math.round(value * (choice === 'half' ? .5 : 2) * 10) / 10);
+  const track = choices.track === 'stored' ? s.bpm : scale(r.proposed_bpm, choices.track);
+  const head = choices.head === 'stored'
+    ? preview.before.head ?? (track !== s.bpm ? s.bpm : null)
+    : scale(preview.after.head, choices.head);
+  const tail = choices.tail === 'stored' || choices.tail === 'proposed' ? preview.after.tail
+    : scale(preview.after.tail ?? preview.previousTail, choices.tail);
+  const finalTail = choices.tail === 'stored'
+    ? preview.before.tail ?? (preview.previousTail == null && track !== s.bpm ? s.bpm : null)
+    : tail;
+  if (track == null || (choices.head !== 'stored' && head == null)
+    || (choices.tail !== 'stored' && (choices.tail === 'proposed' ? preview.after.tail ?? preview.previousTail : tail) == null)) return null;
+  return { bpm: track, values: {
+    track: choices.track === 'stored' ? preview.before.track
+      : choices.track === 'proposed' ? preview.after.track : track,
+    head, tail: finalTail,
+  } };
+}
+
+export function decideBpm(id: string, accept: boolean, expected: number, proposed: number, invalidate = true,
+  token?: string, choices?: TempoChoices, individual = false) {
+  const db = requireDb();
+  const saved = db.transaction(() => {
+    const s = snapshot(id);
+    const r = review(id);
+    if (!s || s.protectedGrid || !r || r.decision || s.bpm !== expected || r.original_bpm !== expected
+      || (r.origin === 'opening' && s.trackBpm != null)
+      || r.proposed_bpm !== proposed || (r.origin === 'grid' && r.grid_revision !== s.revision)
+      || isHeld(id)) return false;
+    const preview = checkedPreview(r, s, token);
+    if (preview === false) return false;
+    if (choices && (!accept || !preview)) return false;
+    const selected = choices && preview ? chosenTempos(s, r, preview, choices) : null;
+    if (choices && !selected) return false;
+    if (individual && preview && token) {
+      const readings = readingsFor(r.original_bpm, r.proposed_bpm, preview);
+      const insert = db.prepare(`INSERT OR REPLACE INTO bpm_listening_evidence
+        (track_id, stamp, token, reading, category, incorrect) VALUES (?, ?, ?, ?, ?, ?)`);
+      for (const reading of BPM_READINGS) {
+        const [before, after] = readings[reading];
+        const category = categoryFor(reading, before, after);
+        if (category) insert.run(id, s.stamp, token, reading, category,
+          accept && (!choices || choices[reading] === 'proposed') ? 0 : 1);
+      }
+    }
+    const chosen = accept ? selected?.bpm ?? r.proposed_bpm : s.bpm;
+    if (accept) {
+      writeTempos(id, chosen, selected?.values ?? preview?.after);
+      if (chosen !== s.bpm) markTextVectorDirtyIfSoundChanged(id, ['measured']);
+      if (preview) {
+        if (selected) preview.after = selected.values;
+        preview.state = snapshot(id)!.state;
+        db.prepare('UPDATE bpm_review SET preview_json = ? WHERE track_id = ?').run(JSON.stringify(preview), id);
+      }
+    }
+    db.prepare('UPDATE bpm_review SET decision = ?, chosen_bpm = ?, updated_at = CURRENT_TIMESTAMP WHERE track_id = ?')
+      .run(accept ? 'accept' : 'keep', chosen, id);
+    return true;
+  }).immediate();
+  if (saved && accept && invalidate) clearBpmCaches();
+  if (saved && individual && token) refreshPendingTrust();
+  return saved;
+}
+
+type Job = {
+  status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
+  mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
+  protectedGrid: number;
+  reviewed: number; unchanged: number; rejected: number; manual: number;
+  applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
+};
+let job: Job | null = null;
+
+function selectedScope(limit: number, ids: string[] | null) {
+  return {
+    sql: `WITH selected AS (SELECT t.id FROM tracks t WHERE t.bpm > 0
+      ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY t.rowid LIMIT ?)`,
+    args: [...(ids ? [JSON.stringify(ids)] : []), limit || -1],
+  };
+}
+
+function eligibleInScope(limit: number, ids: string[] | null) {
+  const scope = selectedScope(limit, ids);
+  return { sql: `${scope.sql} SELECT s.id FROM selected s JOIN tracks t ON t.id = s.id
+    JOIN bpm_review r ON r.track_id = t.id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+    WHERE ${eligiblePreview}`, args: scope.args };
+}
+
+export function hasEligibleBpmPreview(limit: number, ids: string[] | null) {
+  refreshPendingTrust();
+  const query = eligibleInScope(limit, ids);
+  return !!requireDb().prepare(query.sql + ' LIMIT 1').get(...query.args);
+}
+export function bpmReviewJob() { return job; }
+export function bpmReviewBusy() { return job?.status === 'running' || job?.status === 'cancelling'; }
+export function cancelBpmReview() {
+  if (job?.status !== 'running') return false;
+  job.status = 'cancelling';
+  return true;
+}
+
+export function startBpmReview(
+  mode: 'preview' | 'apply', limit: number, ids: string[] | null, maintenanceBusy: () => boolean,
+) {
+  const db = getDb();
+  if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
+  refreshPendingTrust();
+  const stats = bpmTrustStats();
+  const nonce = getDbNonce();
+  const run: Job = { status: 'running', mode, total: 0, processed: 0, suggested: 0,
+    protectedGrid: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
+    applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
+  job = run;
+  void (async () => {
+    let quiet: QuietState = { quietSince: null };
+    try {
+      const selected = selectedScope(limit, ids);
+      const rows = mode === 'preview'
+        ? db.prepare(`${selected.sql} SELECT id FROM selected`).all(...selected.args) as { id: string }[]
+        : db.prepare(`${selected.sql} SELECT s.id FROM selected s JOIN bpm_review r ON r.track_id = s.id
+          WHERE r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL`)
+          .all(...selected.args) as { id: string }[];
+      const served = servedFilter();
+      run.total = rows.length;
+      for (const { id } of rows) {
+        await yieldTurn();
+        while (run.status === 'running') {
+          const audio = settings().audio;
+          const enabled = mode === 'preview' && quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
+          const count = enabled ? await probeListenerCount() : null;
+          const gate = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
+          quiet = gate.state;
+          run.waiting = maintenanceBusy() || !gate.proceed;
+          if (!run.waiting) break;
+          await delay(1500);
+        }
+        run.waiting = false;
+        if (run.status !== 'running') break;
+        if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+        try {
+          if ((served && !served(id)) || isHeld(id)) { run.skipped++; continue; }
+          const s = snapshot(id);
+          if (!s || !s.bpm) { run.skipped++; continue; }
+          if (s.protectedGrid) { run.protectedGrid++; run.skipped++; continue; }
+          const r = review(id);
+          if (hasDecision(r)) { run.reviewed++; run.skipped++; continue; }
+          if (mode === 'apply') {
+            if (!r?.preview_json || r.decision) { run.skipped++; continue; }
+            const preview: Preview = JSON.parse(r.preview_json);
+            if (!preview.reason && decideBpm(id, true, r.original_bpm, r.proposed_bpm, false, preview.token)) run.applied++;
+            else run.skipped++;
+            continue;
+          }
+          // A failed or cancelled refresh must never leave an older pending change eligible.
+          db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
+          const result = await compareLibrosaTempos(id, tailWindowFor(s));
+          if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+          if (run.status !== 'running') { run.skipped++; continue; }
+          const change = result.reason || !result.source_sha256 ? null : proposal(s, result, stats);
+          if (!change) run.rejected++;
+          else if (change === 'unchanged') run.unchanged++;
+          else if (saveSuggestion(s, result, change)) {
+            run.suggested++;
+            if (change.preview.reason) run.manual++;
+            continue;
+          }
+          run.skipped++;
+        } catch {
+          run.failed++;
+        } finally {
+          run.processed++;
+        }
+      }
+      run.status = run.status === 'cancelling' ? 'cancelled' : 'complete';
+    } catch (err) {
+      run.status = 'failed';
+      run.error = err instanceof Error && err.message === 'The library changed.' ? err.message : 'BPM job failed.';
+    } finally {
+      run.waiting = false;
+      if (run.applied) clearBpmCaches();
+    }
+  })();
+  return true;
+}

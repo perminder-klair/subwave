@@ -4,7 +4,7 @@
 //
 // A window can hold half the library, so the read must not visit the rows: a
 // `tracks` row carries kilobytes of analysis JSON (#1937). The WHERE and the
-// three columns are exactly idx_tracks_mix (stats.ts), which SQLite walks as a
+// three columns are exactly idx_tracks_mix_entry (stats.ts), which SQLite walks as a
 // covering index, one range per window. Without that index the answer is the
 // same and slower.
 
@@ -14,8 +14,8 @@ import { requireDb } from './handle.js';
 export type MixPoolRow = readonly [id: string, bpm: number, key: string];
 
 export const MIX_POOL_SQL =
-  `SELECT id, bpm, musical_key FROM tracks
-    WHERE bpm >= ? AND bpm <= ? AND musical_key IS NOT NULL`;
+  `SELECT id, COALESCE(head_bpm, bpm), musical_key FROM tracks
+    WHERE COALESCE(head_bpm, bpm) >= ? AND COALESCE(head_bpm, bpm) <= ? AND musical_key IS NOT NULL`;
 
 /**
  * Every measured track with a tempo inside one of `windows` (inclusive), which

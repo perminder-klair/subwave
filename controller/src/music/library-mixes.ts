@@ -73,8 +73,8 @@ export interface MixesAnswer {
 export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT): MixesAnswer | null {
   const record = db.getTrack(afterId);
   if (!record) return null;
-  const target: AdminRow = { ...library.adminRow(record), blockedBy: blocklist.hitOf(record) };
-  const cur = library.bpmKeyFor({ id: afterId });
+  const target: AdminRow = { ...library.adminRow(record), bpm: record.tailBpm ?? record.outro?.bpm ?? record.bpm, blockedBy: blocklist.hitOf(record) };
+  const cur = library.bpmKeyFor({ id: afterId }, 'tail');
   const score = mixScorer(cur);
   if (!score) return { target, analysed: false, missing: mixMissing(cur), against: null, rows: [] };
   const against = { bpm: cur.bpm as number, key: outgoingKey(cur) as string };
@@ -109,6 +109,7 @@ export function mixesAfter(afterId: string, limit: number = MIXES_DEFAULT_LIMIT)
         scoreOf.set(rec.id, s);
         kept.offer({
           ...library.adminRow(rec),
+          bpm: rec.headBpm ?? rec.bpm,
           blockedBy: null,
           fit: s.fit,
           closeEnough: isCloseEnough(s.fit),

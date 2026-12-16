@@ -562,7 +562,7 @@ export function selectionContextForPick(queue: any, ctx: any, { scope, wantLink 
   // The show's genres, soft or strict — the same list buildShortlist plans from.
   showGenres?: readonly string[] | null;
 }): ShortlistSelectionContext {
-  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor) : null));
+  const anchorAnalysis = timePhase('pick.anchorAnalysis', () => (pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null));
   const anchorRecord = timePhase('pick.anchorRecord', () => (pickAnchor?.id ? library.get(pickAnchor.id) : null));
   const recentTransitions = settings.effectsActive()
     ? (typeof queue.recentTransitionChoices === 'function' ? queue.recentTransitionChoices() : [])
@@ -639,7 +639,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // persona's, read once so the prompt and the Booth line cannot disagree
   // (pick-reason-language.ts; null is English, as before).
   const noteLanguage = onAirPickNoteLanguage();
-  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor) : null;
+  const anchorAnalysis = pickAnchor ? library.bpmKeyFor(pickAnchor, 'tail') : null;
   const selectionContext = selectionContextForPick(queue, ctx, {
     scope, wantLink, audioWaypoint, pickAnchor, predecessor, rankTarget, explore, useShortlist,
     showGenres: activeShow?.genres ?? scope.genreLock,
@@ -689,7 +689,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       rotationSeed: Math.floor(Math.random() * 0x100000000),
       // Same target the pool's soft re-rank uses: the run's, else the
       // predecessor's own measured tempo and ending key.
-      transitionTarget: rankTarget ?? anchorAnalysis,
+      transitionTarget: rankTarget ?? anchorAnalysis, programmeTarget: !!rankTarget,
     });
     steps = shortlist.sourceRuns.length;
     toolCalls = shortlist.sourceRuns;

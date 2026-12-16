@@ -59,6 +59,7 @@ in the `package.json` files, lockfiles, and `docker/Dockerfile.*`, not here.
 
 | Project | Used for | Licence |
 | --- | --- | --- |
+| [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI) | Source for the adapted beat fitting and section comparison in the BPM analyzer | AGPL-3.0-only. Permission and compatibility with SUB/WAVE distribution require maintainer review |
 | [librosa](https://librosa.org) | BPM, key, onsets, endings, and silence measurement | ISC |
 | [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm) | LUFS loudness measurement | MIT |
 | [NumPy](https://numpy.org) and [SciPy](https://scipy.org) | Numerical work in the analyzer and TTS workers | BSD-3-Clause |

@@ -35,6 +35,7 @@ import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
+import { bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, hasEligibleBpmPreview, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -55,6 +56,72 @@ interface LibrarySong {
 
 export const router = express.Router();
 
+function libraryMaintenanceBusy() {
+  const phase = beatGridStatus().job?.status;
+  return tagger.running || phase === 'running' || phase === 'cancelling';
+}
+
+router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
+  const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
+  const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
+  return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
+    req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob() });
+});
+
+function validBpmScope(limit: unknown, ids: unknown): ids is string[] | null | undefined {
+  return Number.isSafeInteger(limit) && (limit as number) >= 0
+    && (ids == null || (Array.isArray(ids) && ids.length > 0 && ids.length <= 10000
+      && ids.every((id: unknown) => typeof id === 'string' && id.length > 0)));
+}
+
+router.post('/library/suspect-bpm/availability', requireAdmin, (req, res) => {
+  const { limit, ids } = req.body ?? {};
+  if (!validBpmScope(limit, ids)) return res.status(400).json({ error: 'Invalid BPM scan scope.' });
+  return res.json({ canApply: hasEligibleBpmPreview(limit, ids ?? null) });
+});
+
+router.post('/library/suspect-bpm/scan', requireAdmin, (req, res) => {
+  const { mode, limit, ids } = req.body ?? {};
+  if (!['preview', 'apply'].includes(mode) || !validBpmScope(limit, ids)) {
+    return res.status(400).json({ error: 'Invalid BPM scan scope or mode.' });
+  }
+  if (mode === 'apply' && !hasEligibleBpmPreview(limit, ids ?? null)) {
+    return res.status(409).json({ error: 'No eligible pending previews in this scope. Run a BPM preview first.' });
+  }
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy)) {
+    return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
+  }
+  return res.status(202).json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
+  if (!cancelBpmReview()) return res.status(409).json({ error: 'No BPM scan is running.' });
+  return res.json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/decision', requireAdmin, (req, res) => {
+  const { id, accept, bpm, proposed } = req.body ?? {};
+  if (typeof id !== 'string' || !id || typeof accept !== 'boolean'
+    || !Number.isFinite(bpm) || !Number.isFinite(proposed) || bpm <= 0 || proposed <= 0) {
+    return res.status(400).json({ error: 'Invalid BPM decision.' });
+  }
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideBpm(id, accept, bpm, proposed, true, req.body.token, req.body.choices, true)) {
+    return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  }
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/undo', requireAdmin, (req, res) => {
+  const { id, bpm } = req.body ?? {};
+  if (typeof id !== 'string' || !id || !Number.isFinite(bpm) || bpm <= 0) {
+    return res.status(400).json({ error: 'Invalid BPM decision.' });
+  }
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!undoBpmDecision(id, bpm, req.body.token, req.body.releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  return res.json({ ok: true });
+});
+
 router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
@@ -70,7 +137,7 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
   const { limit, refresh } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running || bpmReviewBusy())) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }
   return res.status(202).json(beatGridStatus());

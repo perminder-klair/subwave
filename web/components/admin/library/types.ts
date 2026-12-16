@@ -222,7 +222,7 @@ export interface SettingsResponse {
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'era' | 'genres' | 'history' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'suspect-bpm' | 'era' | 'genres' | 'history' | 'blocked';
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';
@@ -238,7 +238,7 @@ export type SearchMode = 'library' | 'sound';
 export const PAGE_SIZE = 50;
 export const SEARCH_PAGE = 30;
 
-export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'era', 'genres', 'history', 'blocked'];
+export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'suspect-bpm', 'era', 'genres', 'history', 'blocked'];
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 

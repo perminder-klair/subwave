@@ -92,6 +92,8 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     title: t.title ?? null,
     artist: t.artist ?? null,
     ...bpmAndKey(item),
+    headBpm: item.libraryMix?.headBpm,
+    tailBpm: num(item.libraryMix?.tailBpm ?? item.track.outro?.bpm),
     gainDb: num(t.gainDb),
     durationSec: tenth(durationSec),
     sent,

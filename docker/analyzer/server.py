@@ -782,6 +782,10 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
+    # Compare both opening tempo estimates from a single beat-tracking pass.
+    compare_opening_bpm: bool = False
+    compare_three_tempos: bool = False
+    compare_librosa_tempos: bool = False
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -855,6 +859,12 @@ async def analyze(req: AnalyzeRequest):
         payload = {"id": "1", "url": req.url}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
+    if req.compare_librosa_tempos:
+        payload["compare_librosa_tempos"] = True
+    if req.compare_three_tempos:
+        payload["compare_three_tempos"] = True
+    if req.compare_opening_bpm:
+        payload["compare_opening_bpm"] = True
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
@@ -912,7 +922,7 @@ async def analyze(req: AnalyzeRequest):
         "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
         "tail_stems_landed",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos",
     ):
         if k in msg:
             out[k] = msg[k]

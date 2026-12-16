@@ -170,7 +170,7 @@ const STATS_INDEXES: Array<[name: string, sql: string]> = [
   // track within reach of a target's tempo, up to half the library, and this
   // holds all three columns it reads, so no wide row is visited. Slim: about
   // 40 bytes a measured track.
-  ['idx_tracks_mix', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix ON tracks(bpm, musical_key, id) WHERE bpm IS NOT NULL AND musical_key IS NOT NULL'],
+  ['idx_tracks_mix_entry', 'CREATE INDEX IF NOT EXISTS idx_tracks_mix_entry ON tracks(COALESCE(head_bpm, bpm), musical_key, id, head_bpm, bpm) WHERE musical_key IS NOT NULL'],
   ['idx_tracks_vocal_measured', 'CREATE INDEX IF NOT EXISTS idx_tracks_vocal_measured ON tracks((vocal_ranges_json IS NOT NULL))'],
   ['idx_tracks_fail_count', 'CREATE INDEX IF NOT EXISTS idx_tracks_fail_count ON tracks(analyze_fail_count) WHERE analyze_fail_count IS NOT NULL'],
   // damagedDecodeCount() and the Needs you CSV (few rows; partial, keyed on
