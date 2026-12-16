@@ -64,7 +64,7 @@ export default definePickerTool({
     };
 
     return tool({
-      description: 'Search the library for something NAMED — an artist, a song title, or a real genre word (e.g. "jazz", "punjabi"). Pass a title or an artist alone, never "X by Y": every word must match, so "by" alone finds nothing. Falls back to vibe search when nothing matches literally, so "punjabi r&b romantic" also works. Not for browsing by feel: a mood, an energy or "something like what\'s on now" belongs to tracksByMood, tracksByEnergy and the similarity tools, which read the station\'s own tagging instead of guessing from text.',
+      description: 'Search the library for something NAMED: an artist, a song title, or a real genre word ("jazz", "punjabi"). Pass a title or an artist alone, never "X by Y" (every word must match). Falls back to vibe search when nothing matches literally. For a mood, an energy or "something like what\'s on now", use tracksByMood, tracksByEnergy or the similarity tools instead.',
       inputSchema: z.object({
         query: z.string().max(QUERY_MAX_CHARS).describe('an artist name, song title, genre, or vibe'),
       }),
