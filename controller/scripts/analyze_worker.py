@@ -3259,6 +3259,22 @@ def representative_bpm(librosa, path, complete, duration_s):
         return None
 
 
+def pulse_track(librosa, samples, sr):
+    """Measure alternating accents on the same onset envelope used by librosa."""
+    import numpy as np
+    envelope = librosa.onset.onset_strength(y=samples, sr=sr, aggregate=np.median)
+    tempo, frames = librosa.beat.beat_track(onset_envelope=envelope, sr=sr)
+    # Compare adjacent beats in pairs. Require consistent emphasis, not one loud hit.
+    peaks = np.maximum.reduce([envelope[np.clip(frames + i, 0, len(envelope) - 1)]
+                               for i in (-1, 0, 1)])
+    pairs = peaks[:len(peaks) // 2 * 2].reshape(-1, 2)
+    accent = 0.0
+    if len(pairs) >= 12:
+        contrast = (pairs[:, 0] - pairs[:, 1]) / np.maximum(pairs.sum(axis=1), 1e-8)
+        accent = round(abs(float(np.median(contrast))), 3)
+    return tempo, frames, accent
+
+
 def compare_librosa_tempos(librosa, req):
     """Read-only comparison. Decode once, use production window sizes, never load Beat This."""
     import numpy as np
@@ -3285,8 +3301,10 @@ def compare_librosa_tempos(librosa, req):
         def local(samples):
             if len(samples) < sr:
                 return {"raw": None, "previous": None, "candidate": None}
-            raw, previous, frames = opening_tempo(samples, sr, librosa)
-            return {"raw": raw if 30 <= raw <= 300 else None,
+            tempo, frames, accent = pulse_track(librosa, samples, sr)
+            raw = round(float(np.atleast_1d(tempo)[0]), 1)
+            previous = opening_candidate(raw, frames, sr)
+            return {"accent": accent, "raw": raw if 30 <= raw <= 300 else None,
                     "previous": previous if previous is not None else raw,
                     "candidate": librosa_local_candidate(raw, frames, sr)}
         head = local(y[:int(ANALYZE_SECONDS * sr)])
@@ -3297,8 +3315,9 @@ def compare_librosa_tempos(librosa, req):
                 return {"librosa_tempos": {"reason": "stale-tail-window"}}
             end = min(end, placement["end_ms"] / 1000)
         tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
-        tempo, frames = librosa.beat.beat_track(y=y, sr=sr)
+        tempo, frames, accent = pulse_track(librosa, y, sr)
         track = librosa_track_candidate(librosa.frames_to_time(frames, sr=sr), duration)
+        track["accent"] = accent
         if duration < 30:
             track["bpm"] = None
         return {"librosa_tempos": {

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { categoryFor, trustLevel } from '../src/music/bpm-trust.js';
+import { categoryFor, competingPulse, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
 process.env.STATE_DIR = dir;
@@ -67,7 +67,9 @@ test('individual tempo choices are validated and undo restores all readings', as
   const row = review.listBpmReviews(0, 50).rows.find(r => r.id === 'adjust') as { token: string };
   assert.ok(row);
   assert.equal(review.decideBpm('adjust', true, 117.5, 120, true, row.token,
-    { track: 'proposed', head: 'double', tail: 'half' }), true);
+    { track: 'proposed', head: 'double', tail: 'half' }, true), true);
+  assert.equal(review.bpmTrustStats()['head:unchanged']?.doubles, 1);
+  assert.equal(review.bpmTrustStats()['tail:double']?.halves, 1);
   assert.equal(review.hasEligibleBpmPreview(0, ['adjust']), false);
   assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get('adjust'),
     { bpm: 120, track_bpm: 120, head_bpm: 236, tail_bpm: 62 });
@@ -163,10 +165,11 @@ test('listening trust requires sufficient evidence for each correction type', ()
 });
 
 test('individual decisions promote matching pending previews and undo removes evidence', async () => {
-  measured = 60;
+  // Keep this trust test free of cross-window octave conflicts.
+  measured = 75;
   for (const id of ['trust-a', 'trust-b']) {
     db.upsertTrackMeta(id, { title: id, duration: 200 });
-    sql.prepare('UPDATE tracks SET bpm=120, track_bpm=120 WHERE id=?').run(id);
+    sql.prepare('UPDATE tracks SET bpm=150, track_bpm=150, head_bpm=118, tail_bpm=124 WHERE id=?').run(id);
   }
   for (let i = 0; i < 59; i++) {
     const id = 'evidence-' + i;
@@ -180,13 +183,46 @@ test('individual decisions promote matching pending previews and undo removes ev
   const rows = review.listBpmReviews(0, 500, false, 'review').rows as { id: string; token: string }[];
   const token = rows.find(r => r.id === 'trust-a')!.token;
   assert.ok(rows.find(r => r.id === 'trust-b'));
-  assert.equal(review.decideBpm('trust-a', true, 120, 60, true, token, undefined, true), true);
+  assert.equal(review.decideBpm('trust-a', true, 150, 75, true, token, undefined, true), true);
   assert.equal(review.bpmTrustStats()['track:half']?.trusted, true);
   assert.ok((review.listBpmReviews(0, 500, false, 'eligible').rows as { id: string }[]).find(r => r.id === 'trust-b'));
-  assert.equal(review.undoBpmDecision('trust-a', 60, token), true);
+  assert.equal(review.undoBpmDecision('trust-a', 75, token), true);
   assert.equal(review.bpmTrustStats()['track:half']?.trusted, false);
   assert.ok((review.listBpmReviews(0, 500, false, 'review').rows as { id: string }[]).find(r => r.id === 'trust-b'));
   const other = rows.find(r => r.id === 'trust-b')!;
-  assert.equal(review.decideBpm('trust-b', false, 120, 60, true, other.token, undefined, true), true);
+  assert.equal(review.decideBpm('trust-b', false, 150, 75, true, other.token, undefined, true), true);
   assert.equal(review.bpmTrustStats()['track:half']?.errors, 1);
+});
+
+test('cross-window evidence proposes half time without folding steady fast tracks', () => {
+  const previous = { track: 86, head: 86, tail: 172 };
+  const fast = { head: 171, track: 172, tail: 173 };
+  assert.deepEqual(reviewPulses(fast, previous, { track: .8 }, {}), { values: fast, reason: null });
+  const pulse = reviewPulses({ ...fast, head: 85.5 }, previous, {}, {});
+  assert.deepEqual(pulse.values, { head: 85.5, track: 86, tail: 86.5 });
+  assert.match(pulse.reason!, /Tail halved/);
+  const split = { head: null, track: 172, tail: 86 };
+  assert.deepEqual(reviewPulses(split, fast, {}, {}).values, split);
+  assert.equal(competingPulse(split), true);
+  assert.equal(reviewPulses(split, fast, { track: .5 }, {}).values.track, 86);
+  assert.equal(reviewPulses(split, fast, {}, {
+    'tail:half': { total: 60, halves: 0, doubles: 60 },
+  }).values.tail, 172);
+});
+
+test('octave suggestions only change previews that already require review', async () => {
+  measured = 60;
+  for (const id of ['minor', 'major']) {
+    db.upsertTrackMeta(id, { title: id, duration: 200 });
+    sql.prepare('UPDATE tracks SET bpm=?, head_bpm=?, tail_bpm=? WHERE id=?').run(id === 'minor' ? 61 : 95, id === 'minor' ? 118 : 60, id === 'minor' ? 124 : 60, id);
+  }
+  review.startBpmReview('preview', 0, ['minor', 'major'], () => false);
+  await waitForJob();
+  assert.equal(review.hasEligibleBpmPreview(0, ['minor']), true);
+  assert.equal(review.hasEligibleBpmPreview(0, ['major']), false);
+  const rows = review.listBpmReviews(0, 500).rows as { id: string; head: number; tail: number }[];
+  assert.equal(rows.find(r => r.id === 'minor')?.head, 118);
+  assert.equal(rows.find(r => r.id === 'minor')?.tail, 124);
+  assert.equal(rows.find(r => r.id === 'major')?.head, 59);
+  assert.equal(rows.find(r => r.id === 'major')?.tail, 62);
 });

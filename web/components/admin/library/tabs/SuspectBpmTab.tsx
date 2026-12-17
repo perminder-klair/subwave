@@ -24,7 +24,7 @@ type Job = {
   protectedGrid: number; reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
-type Trust = { categories: Record<string, { total: number; errors: number; upper: number; trusted: boolean }>;
+type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
   minConfirmations: number; maxErrorBound: number };
 type Response = { total: number; rows: Suggestion[]; job: Job | null; trust: Trust };
 const PAGE = 50;
@@ -124,7 +124,7 @@ export default function SuspectBpmTab() {
             <p>Similar large and half/double changes become eligible automatically after at least {query.data.trust.minConfirmations} individual decisions and an estimated 95% upper error bound of {query.data.trust.maxErrorBound * 100}% or less. Each reading and correction type is tracked separately.</p>
             <ul className="grid gap-1 py-2">
               {Object.entries(query.data.trust.categories).map(([category, stat]) => <li key={category}>
-                {category.replace(':', ' · ')} · {stat.total} checked · {stat.errors} errors · {(stat.upper * 100).toFixed(1)}% upper bound · {stat.trusted ? 'Eligible for automatic apply' : 'Review required for large changes'}
+                {category.replace(':', ' · ')} · {stat.total} checked · {stat.errors} disagreements · {stat.halves} halved · {stat.doubles} doubled · {(stat.upper * 100).toFixed(1)}% upper bound · {stat.trusted ? 'Eligible for automatic apply' : 'Review required for large changes'}
               </li>)}
             </ul>
           </details>}

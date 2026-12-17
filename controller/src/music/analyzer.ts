@@ -1499,10 +1499,10 @@ export async function compareThreeTempos(songId: string): Promise<ThreeTempos> {
 
 export interface LibrosaTempos {
   reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
-  head?: { raw: number | null; previous: number | null; candidate: number | null };
-  tail?: { raw: number | null; previous: number | null; candidate: number | null };
+  head?: { raw: number | null; previous: number | null; candidate: number | null; accent?: number };
+  tail?: { raw: number | null; previous: number | null; candidate: number | null; accent?: number };
   vanilla_full?: number; production_head_refinement_enabled?: boolean;
-  track?: { bpm: number | null; median: number | null; support: number; sections: [number, number, number][] };
+  track?: { bpm: number | null; median: number | null; support: number; accent?: number; sections: [number, number, number][] };
   windows?: { headEnd: number; tailStart: number; tailEnd: number };
 }
 

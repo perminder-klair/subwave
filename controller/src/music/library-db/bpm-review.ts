@@ -20,6 +20,9 @@ export function ensureBpmReviewTable(db: Database.Database) {
       incorrect INTEGER NOT NULL CHECK (incorrect IN (0, 1)),
       PRIMARY KEY (track_id, stamp, reading, category)
     )`);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('bpm_listening_evidence') WHERE name='choice'").get()) {
+      db.exec('ALTER TABLE bpm_listening_evidence ADD COLUMN choice TEXT');
+    }
     db.exec('CREATE INDEX IF NOT EXISTS bpm_listening_token ON bpm_listening_evidence(track_id, token)');
   }).immediate();
 }

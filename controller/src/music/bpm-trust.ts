@@ -1,7 +1,7 @@
 export const BPM_READINGS = ['track', 'head', 'tail'] as const;
 export type BpmReading = typeof BPM_READINGS[number];
 export type TrustKind = 'small' | 'large' | 'half' | 'double';
-export type TrustCategory = `${BpmReading}:${TrustKind}`;
+export type TrustCategory = `${BpmReading}:${TrustKind | 'unchanged'}`;
 export const MIN_CONFIRMATIONS = 60;
 export const MAX_ERROR_BOUND = 0.05;
 
@@ -32,4 +32,47 @@ export function trustLevel(total: number, errors: number) {
 export function categoryFor(reading: BpmReading, before: number | null, after: number | null): TrustCategory | null {
   const kind = correctionKind(before, after);
   return kind ? `${reading}:${kind}` : null;
+}
+
+type Pulses = Record<BpmReading, number | null>;
+export type PulseHistory = Partial<Record<TrustCategory, { total: number; halves: number; doubles: number }>>;
+
+const near = (a: number | null, b: number) => a != null && Math.abs(a / b - 1) <= .05;
+
+export function competingPulse(values: Pulses) {
+  return BPM_READINGS.some(k => {
+    const fast = values[k];
+    return fast != null && BPM_READINGS.some(other => near(values[other], fast / 2));
+  });
+}
+
+// Only a measured pulse can anchor a suggestion. A previous value or an
+// alternating accent can corroborate it, but neither alone identifies metre.
+// Every changed octave still requires a listening decision.
+export function reviewPulses(measured: Pulses, previous: Pulses,
+  accents: Partial<Record<BpmReading, number>>, history: PulseHistory) {
+  const values = { ...measured };
+  const changes: string[] = [];
+  for (const k of BPM_READINGS) {
+    const rate = measured[k];
+    if (rate == null) continue;
+    const category = categoryFor(k, previous[k], rate) ?? `${k}:unchanged`;
+    const counts = history[category];
+    const prefers = (key: 'halves' | 'doubles') => counts && counts.total >= MIN_CONFIRMATIONS
+      && errorUpperBound(counts.total, counts.total - counts[key]) <= MAX_ERROR_BOUND;
+    const lower = BPM_READINGS.filter(other => near(measured[other], rate / 2));
+    const higher = BPM_READINGS.filter(other => near(measured[other], rate * 2));
+    const label = k === 'track' ? 'Track' : k === 'head' ? 'Head' : 'Tail';
+    if (lower.length && rate >= 60 && (lower.length === 2 || near(previous[k], rate / 2)
+      || near(previous.track, rate / 2) || (accents[k] ?? 0) >= .35 || prefers('halves'))) {
+      values[k] = Math.round(rate * 5) / 10;
+      changes.push(`${label} halved from ${rate}`);
+    } else if (higher.length && rate <= 150 && prefers('doubles')) {
+      values[k] = Math.round(rate * 20) / 10;
+      changes.push(`${label} doubled from ${rate}`);
+    }
+  }
+  // Conflicting votes must never swap the fast and slow readings.
+  if (changes.length && !competingPulse(values)) return { values, reason: changes.join(' · ') };
+  return { values: measured, reason: null };
 }

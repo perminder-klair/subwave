@@ -12,7 +12,7 @@ import { clearPoolCache } from './picker.js';
 import { clearPlaylistCache } from './show-playlist.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
-import { BPM_READINGS, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
+import { BPM_READINGS, competingPulse, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
   type BpmReading, type TrustCategory } from './bpm-trust.js';
 
 // Recheck on every read and inside each write transaction, including previews
@@ -25,7 +25,7 @@ const protectedGrid = () => settings().audio.wholeTrackBeatGrids ? "(COALESCE(g.
 const outroTempo = "CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro_json, '$.bpm') END";
 const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.edge_tail_ms, t.decoded_duration_ms)`;
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
-const eligiblePreview = `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
+const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
   AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
   AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
   AND (r.origin != 'grid' OR r.grid_revision = g.revision)`;
@@ -33,6 +33,8 @@ interface Values { track: number | null; head: number | null; tail: number | nul
 interface Preview {
   token: string; before: Values; after: Values; previousTail: number | null;
   reason: string | null; state: string; sha: string;
+  measured?: Values;
+  pulseReason?: string | null;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
 }
 type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
@@ -52,13 +54,16 @@ interface Review {
   decision: string | null; chosen_bpm: number | null; bpm: number; revision: string | null;
 }
 
-type TrustStats = Partial<Record<TrustCategory, ReturnType<typeof trustLevel>>>;
+type Counts = { total: number; errors: number; halves: number; doubles: number };
+type TrustStats = Partial<Record<TrustCategory, ReturnType<typeof trustLevel> & Counts>>;
 
 export function bpmTrustStats(): TrustStats {
-  const rows = requireDb().prepare(`SELECT e.category, count(*) AS total, sum(e.incorrect) AS errors
+  const rows = requireDb().prepare(`SELECT e.category, count(*) AS total, sum(e.incorrect) AS errors,
+    count(*) FILTER (WHERE e.choice = 'half') AS halves,
+    count(*) FILTER (WHERE e.choice = 'double') AS doubles
     FROM bpm_listening_evidence e JOIN tracks t ON t.id = e.track_id
-    WHERE e.stamp = ${BPM_STAMP_SQL} GROUP BY e.category`).all() as { category: TrustCategory; total: number; errors: number }[];
-  return Object.fromEntries(rows.map(r => [r.category, trustLevel(r.total, r.errors)]));
+    WHERE e.stamp = ${BPM_STAMP_SQL} GROUP BY e.category`).all() as (Counts & { category: TrustCategory })[];
+  return Object.fromEntries(rows.map(r => [r.category, { ...trustLevel(r.total, r.errors), halves: r.halves, doubles: r.doubles }]));
 }
 
 function readingsFor(original: number, proposed: number, preview: Preview) {
@@ -71,6 +76,7 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
 
 function reviewReason(original: number, proposed: number, preview: Preview, origin: string, stats: TrustStats) {
   if (origin === 'grid' && proposed !== original) return 'Whole-track grid';
+  if (preview.pulseReason) return preview.pulseReason;
   const readings = readingsFor(original, proposed, preview);
   const reasons: string[] = [];
   for (const reading of BPM_READINGS) {
@@ -78,6 +84,9 @@ function reviewReason(original: number, proposed: number, preview: Preview, orig
     const category = categoryFor(reading, before, after);
     if (!category || category.endsWith(':small') || stats[category]?.trusted) continue;
     reasons.push(reading === 'track' ? 'Possible competing pulse' : `${reading === 'head' ? 'Head' : 'Tail'} tempo needs review`);
+  }
+  if (reasons.length && preview.measured && competingPulse(preview.measured)) {
+    return 'Check half/double timing across readings';
   }
   return reasons.length ? reasons.join(' · ') : null;
 }
@@ -109,7 +118,7 @@ function refreshPendingTrust() {
   classifiedNonce = nonce;
   classifiedSignature = signature;
 }
-const SNAPSHOT = `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
+const snapshotSql = () => `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
   t.head_bpm AS head, t.tail_bpm AS tail, ${outroTempo} AS outro, ${state} AS state,
   t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
   t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
@@ -118,7 +127,7 @@ const SNAPSHOT = `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm
   FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id`;
 
 function snapshot(id: string) {
-  return requireDb().prepare(SNAPSHOT + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
+  return requireDb().prepare(snapshotSql() + ' WHERE t.id = ?').get(id) as Snapshot | undefined;
 }
 
 function review(id: string) {
@@ -140,21 +149,36 @@ function valid(value?: number | null) {
 interface Change { bpm: number; preview: Preview }
 
 function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
-  const track = valid(result.track?.bpm);
-  const head = valid(result.head?.candidate);
-  const tail = valid(result.tail?.candidate);
-
-  if (!track && !head && !tail) return null;
-  const bpm = track ?? s.trackBpm ?? head ?? s.bpm;
   const before = { track: s.trackBpm, head: s.head, tail: s.tail };
   const previousTail = s.tail ?? s.outro;
-  const after = { track: track ?? s.trackBpm, head: head ?? s.head,
-    tail: tail && tail !== previousTail ? tail : s.tail };
+  const measured = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
+  if (!measured.track && !measured.head && !measured.tail) return null;
+  const catalogue = (values: Values) => values.track ?? s.trackBpm ?? values.head ?? s.bpm;
+  const effective = (values: Values): Values => ({
+    track: values.track ?? s.trackBpm,
+    head: values.head ?? s.head,
+    tail: values.tail && values.tail !== previousTail ? values.tail : s.tail,
+  });
+  let bpm = catalogue(measured);
+  const after = effective(measured);
   if (bpm === s.bpm && JSON.stringify(before) === JSON.stringify(after)) return 'unchanged';
   const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
-    state: s.state, sha: result.source_sha256!,
+    measured, state: s.state, sha: result.source_sha256!,
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
   preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
+  // Improve an existing listening decision. Small changes keep their original
+  // proposal and eligibility, even if the song has two plausible pulses.
+  if (preview.reason) {
+    const pulse = reviewPulses(measured, { track: s.bpm, head: s.head ?? s.bpm, tail: previousTail ?? s.bpm },
+      { track: result.track?.accent, head: result.head?.accent, tail: result.tail?.accent }, stats);
+    if (pulse.reason) {
+      bpm = catalogue(pulse.values);
+      preview.after = effective(pulse.values);
+      preview.reason = pulse.reason;
+      // Never promote an octave substitution into bulk apply on a trust refresh.
+      preview.pulseReason = pulse.reason;
+    }
+  }
   return { bpm, preview };
 }
 
@@ -289,12 +313,17 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
     if (individual && preview && token) {
       const readings = readingsFor(r.original_bpm, r.proposed_bpm, preview);
       const insert = db.prepare(`INSERT OR REPLACE INTO bpm_listening_evidence
-        (track_id, stamp, token, reading, category, incorrect) VALUES (?, ?, ?, ?, ?, ?)`);
+        (track_id, stamp, token, reading, category, incorrect, choice) VALUES (?, ?, ?, ?, ?, ?, ?)`);
       for (const reading of BPM_READINGS) {
         const [before, after] = readings[reading];
+        const choice = accept ? choices?.[reading] ?? 'proposed' : 'stored';
         const category = categoryFor(reading, before, after);
-        if (category) insert.run(id, s.stamp, token, reading, category,
-          accept && (!choices || choices[reading] === 'proposed') ? 0 : 1);
+        // An explicit octave adjustment matters even if the estimator agreed
+        // with the catalogue. Never count an untouched fallback as confirmation.
+        if (!category && choice !== 'half' && choice !== 'double'
+          && (!preview.measured?.[reading] || choice !== 'proposed')) continue;
+        insert.run(id, s.stamp, token, reading, category ?? `${reading}:unchanged`,
+          choice === 'proposed' ? 0 : 1, choice);
       }
     }
     const chosen = accept ? selected?.bpm ?? r.proposed_bpm : s.bpm;
@@ -302,7 +331,7 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
       writeTempos(id, chosen, selected?.values ?? preview?.after);
       if (chosen !== s.bpm) markTextVectorDirtyIfSoundChanged(id, ['measured']);
       if (preview) {
-        if (selected) preview.after = selected.values;
+        // Retain the original proposals for comparison with the saved readings.
         preview.state = snapshot(id)!.state;
         db.prepare('UPDATE bpm_review SET preview_json = ? WHERE track_id = ?').run(JSON.stringify(preview), id);
       }
@@ -337,7 +366,7 @@ function eligibleInScope(limit: number, ids: string[] | null) {
   const scope = selectedScope(limit, ids);
   return { sql: `${scope.sql} SELECT s.id FROM selected s JOIN tracks t ON t.id = s.id
     JOIN bpm_review r ON r.track_id = t.id LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-    WHERE ${eligiblePreview}`, args: scope.args };
+    WHERE ${eligiblePreview()}`, args: scope.args };
 }
 
 export function hasEligibleBpmPreview(limit: number, ids: string[] | null) {
