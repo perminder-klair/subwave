@@ -1,6 +1,7 @@
 // Per-track reads and writes: metadata, tags, enrichment, analysis and vectors.
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
+import { edgeCorrection } from '../bpm-trust.js';
 import { reviewedBpm } from './bpm-review.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
 import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getEmbeddingDim, requireDb } from './handle.js';
@@ -1387,6 +1388,7 @@ export function upsertTrackAnalysis(id: string, a: TrackAnalysisWrite): void {
       ANALYSIS_VERSION,
       id,
     );
+  if (outro) alignMeasuredEdges(id, a, outro, placed === 1);
   // Mirror into track_facet_status in the same transaction. Only what this
   // pass actually measured is "fresh"; a tail/vocal kept by COALESCE keeps the
   // version it was measured at. Every analysis pass decodes for the tail, so a
@@ -1563,6 +1565,7 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
           isPlacedTailStamp(tailVersion) ? Math.round(tailVersion) : null,
           id,
         );
+        if (w.head && outro) alignMeasuredEdges(id, w.head, outro, isPlacedTailStamp(tailVersion));
         fresh.push('tail');
         if (w.tail.outro?.vocalRanges != null) {
           // Tail vocals complete a head-only row, which then counts as measured
@@ -1897,6 +1900,20 @@ export function upsertTrackAudioVector(id: string, vector: number[] | Float32Arr
     d.prepare(`INSERT INTO track_audio_vectors (id, embedding) VALUES (?, ?)`).run(id, buf);
     syncTrackFacets(id, { fresh: ['clap'], source: 'analyzer' });
   })();
+}
+
+// Only combine measurements returned together. An unplaced answer cannot
+// contribute when the flat write preserved a previously placed tail. Keep
+// the raw outro (including its beat positions) intact for future comparisons.
+function alignMeasuredEdges(id: string, head: { bpm?: number | null; trackBpm?: number | null },
+  outro: TrackOutro, placed: boolean) {
+  const correction = edgeCorrection({ track: head.trackBpm ?? null, head: head.bpm ?? null, tail: outro.bpm });
+  if (!correction || reviewedBpm(id) != null) return;
+  const column = correction.edge === 'head' ? 'head_bpm' : 'tail_bpm';
+  requireDb().prepare(`UPDATE tracks SET ${column} = ? WHERE id = ?
+    AND (? = 1 OR NOT ${SQL_PLACED_TAIL_STAMP})
+    AND NOT EXISTS (SELECT 1 FROM whole_track_beat_grids WHERE track_id = tracks.id AND status = 'ready')`)
+    .run(correction.bpm, id, placed ? 1 : 0);
 }
 
 // Keep the most recent qualified whole-file reading across opening-only passes.

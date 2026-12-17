@@ -12,7 +12,7 @@ import { clearPoolCache } from './picker.js';
 import { clearPlaylistCache } from './show-playlist.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
-import { BPM_READINGS, competingPulse, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
+import { BPM_READINGS, competingPulse, edgeCorrection, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
   type BpmReading, type TrustCategory } from './bpm-trust.js';
 
 // Recheck on every read and inside each write transaction, including previews
@@ -34,6 +34,7 @@ interface Preview {
   token: string; before: Values; after: Values; previousTail: number | null;
   reason: string | null; state: string; sha: string;
   measured?: Values;
+  correction?: NonNullable<ReturnType<typeof edgeCorrection>>;
   pulseReason?: string | null;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
 }
@@ -80,12 +81,13 @@ function reviewReason(original: number, proposed: number, preview: Preview, orig
   const readings = readingsFor(original, proposed, preview);
   const reasons: string[] = [];
   for (const reading of BPM_READINGS) {
+    if (preview.correction?.edge === reading) continue;
     const [before, after] = readings[reading];
     const category = categoryFor(reading, before, after);
     if (!category || category.endsWith(':small') || stats[category]?.trusted) continue;
     reasons.push(reading === 'track' ? 'Possible competing pulse' : `${reading === 'head' ? 'Head' : 'Tail'} tempo needs review`);
   }
-  if (reasons.length && preview.measured && competingPulse(preview.measured)) {
+  if (reasons.length && !preview.correction && preview.measured && competingPulse(preview.measured)) {
     return 'Check half/double timing across readings';
   }
   return reasons.length ? reasons.join(' · ') : null;
@@ -159,19 +161,22 @@ function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change
     head: values.head ?? s.head,
     tail: values.tail && values.tail !== previousTail ? values.tail : s.tail,
   });
-  let bpm = catalogue(measured);
-  const after = effective(measured);
+  const correction = edgeCorrection(measured);
+  const aligned = correction ? { ...measured, [correction.edge]: correction.bpm } : measured;
+  let bpm = catalogue(aligned);
+  const after = effective(aligned);
   if (bpm === s.bpm && JSON.stringify(before) === JSON.stringify(after)) return 'unchanged';
   const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
-    measured, state: s.state, sha: result.source_sha256!,
+    measured, correction: correction ?? undefined, state: s.state, sha: result.source_sha256!,
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
   preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
-  // Improve an existing listening decision. Small changes keep their original
-  // proposal and eligibility, even if the song has two plausible pulses.
+  // A proposed Track can itself be double-time. When the track still needs
+  // review, keep the corroborated alternative instead of doubling its slow edge.
   if (preview.reason) {
     const pulse = reviewPulses(measured, { track: s.bpm, head: s.head ?? s.bpm, tail: previousTail ?? s.bpm },
       { track: result.track?.accent, head: result.head?.accent, tail: result.tail?.accent }, stats);
-    if (pulse.reason) {
+    if (pulse.reason && (!correction || pulse.values.track !== measured.track)) {
+      delete preview.correction;
       bpm = catalogue(pulse.values);
       preview.after = effective(pulse.values);
       preview.reason = pulse.reason;
@@ -231,6 +236,8 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
     json_extract(r.preview_json, '$.token') AS token, json_extract(r.preview_json, '$.reason') AS reason,
     json_extract(r.preview_json, '$.before.head') AS oldHead, json_extract(r.preview_json, '$.previousTail') AS oldTail,
     json_extract(r.preview_json, '$.after.head') AS head,
+    json_extract(r.preview_json, '$.correction.edge') AS correctedEdge,
+    json_extract(r.preview_json, '$.correction.original') AS originalEdge,
     json_extract(r.preview_json, '$.timeline') AS timeline,
     coalesce(json_extract(r.preview_json, '$.after.tail'), json_extract(r.preview_json, '$.previousTail')) AS tail ` + where + ' ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?').all(limit, offset);
   return { total, rows, trust: { categories: bpmTrustStats(), minConfirmations: MIN_CONFIRMATIONS, maxErrorBound: MAX_ERROR_BOUND } };

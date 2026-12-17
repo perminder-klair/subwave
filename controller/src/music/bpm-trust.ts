@@ -39,6 +39,24 @@ export type PulseHistory = Partial<Record<TrustCategory, { total: number; halves
 
 const near = (a: number | null, b: number) => a != null && Math.abs(a / b - 1) <= .05;
 
+// Require three fresh readings. Keep the edge's local drift, changing only
+// the pulse subdivision. A catalogue fallback must never cast a second vote.
+export function edgeCorrection({ track, head, tail }: Pulses) {
+  if (track == null || head == null || tail == null
+    || ![track, head, tail].every(v => Number.isFinite(v) && v >= 30 && v <= 300)) return null;
+  for (const edge of ['head', 'tail'] as const) {
+    const rate = edge === 'head' ? head : tail;
+    const other = edge === 'head' ? tail : head;
+    if (!near(other, track)) continue;
+    const factor = near(rate, track * 2) ? .5 : near(rate, track / 2) ? 2 : null;
+    if (!factor) continue;
+    const adjusted = rate * factor;
+    if (adjusted < 30 || adjusted > 300 || !near(adjusted, other)) continue;
+    return { edge, original: rate, bpm: Math.round(adjusted * 10) / 10 };
+  }
+  return null;
+}
+
 export function competingPulse(values: Pulses) {
   return BPM_READINGS.some(k => {
     const fast = values[k];
@@ -48,7 +66,7 @@ export function competingPulse(values: Pulses) {
 
 // Only a measured pulse can anchor a suggestion. A previous value or an
 // alternating accent can corroborate it, but neither alone identifies metre.
-// Every changed octave still requires a listening decision.
+// These less certain suggestions always require a listening decision.
 export function reviewPulses(measured: Pulses, previous: Pulses,
   accents: Partial<Record<BpmReading, number>>, history: PulseHistory) {
   const values = { ...measured };

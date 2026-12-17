@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { categoryFor, competingPulse, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
+import { categoryFor, competingPulse, edgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
 process.env.STATE_DIR = dir;
@@ -14,6 +14,8 @@ process.env.NAVIDROME_URL = 'http://music.test';
 process.env.NAVIDROME_USER = 'test';
 process.env.NAVIDROME_PASS = 'test';
 let measured = 120;
+let measuredHead = 118;
+let measuredTail = 124;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -23,7 +25,7 @@ const server = createServer(async (req, res) => {
   assert.equal(payload.compare_librosa_tempos, true);
   res.end(JSON.stringify({ ok: true, librosa_tempos: {
     source_sha256: 'a'.repeat(64), track: { bpm: measured, support: .95 },
-    head: { raw: 117.5, candidate: 118 }, tail: { raw: 123, candidate: 124 },
+    head: { raw: 117.5, candidate: measuredHead }, tail: { raw: 123, candidate: measuredTail },
   } }));
 });
 server.listen(0, '127.0.0.1');
@@ -225,4 +227,83 @@ test('octave suggestions only change previews that already require review', asyn
   assert.equal(rows.find(r => r.id === 'minor')?.tail, 124);
   assert.equal(rows.find(r => r.id === 'major')?.head, 59);
   assert.equal(rows.find(r => r.id === 'major')?.tail, 62);
+});
+
+test('only a measured Track and matching opposite edge can correct an octave', () => {
+  for (const edge of ['head', 'tail'] as const) {
+    for (const [original, bpm] of [[172.5, 86.3], [43.1, 86.2]]) {
+      assert.deepEqual(edgeCorrection({ head: 86.3, track: 86.4, tail: 86.3, [edge]: original }),
+        { edge, original, bpm });
+    }
+  }
+  for (const [head, track, tail] of [
+    [null, 86, 172], [86, null, 172], [86, 172, null], [172, 86, 172],
+    [86, 86, 125], [86, 86, 86], [180, 180, 180], [104, 100, 192],
+    [0, 86, 172], [86, 86, NaN],
+  ]) assert.equal(edgeCorrection({ head, track, tail }), null);
+});
+
+test('eligible edge corrections survive refresh, apply and undo without changing unrelated review flags', async () => {
+  measured = 86.4;
+  measuredHead = 86.3;
+  measuredTail = 172.5;
+  const ids = ['auto-tail', 'review-track'];
+  for (const id of ids) {
+    db.upsertTrackMeta(id, { title: id, duration: 200 });
+    sql.prepare('UPDATE tracks SET bpm=?, head_bpm=86.3, tail_bpm=172.5 WHERE id=?')
+      .run(id === 'auto-tail' ? 86.4 : 125, id);
+  }
+  review.startBpmReview('preview', 0, ids, () => false);
+  await waitForJob();
+  assert.equal(review.hasEligibleBpmPreview(0, ['auto-tail']), true);
+  assert.equal(review.hasEligibleBpmPreview(0, ['review-track']), false);
+  const row = review.listBpmReviews(0, 500, false, 'eligible').rows.find(r => r.id === 'auto-tail') as
+    { token: string; tail: number; originalEdge: number; correctedEdge: string };
+  assert.equal(row.correctedEdge, 'tail');
+  assert.equal(row.originalEdge, 172.5);
+  assert.equal(row.tail, 86.3);
+  assert.equal(db.getTrack('auto-tail')?.tailBpm, 172.5);
+  review.startBpmReview('apply', 0, ids, () => false);
+  await waitForJob();
+  assert.equal(review.bpmReviewJob()?.applied, 1);
+  assert.equal(db.getTrack('auto-tail')?.tailBpm, 86.3);
+  assert.equal(db.getTrack('review-track')?.tailBpm, 172.5);
+  assert.equal(review.undoBpmDecision('auto-tail', 86.4, row.token), true);
+  assert.equal(db.getTrack('auto-tail')?.tailBpm, 172.5);
+});
+
+test('normal analysis aligns both edges only with fresh three-point measurements', () => {
+  const id = 'normal-edges';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  const outro = { bpm: 172.5, startMs: 180000, ending: 'fade' as const, lufs: null, beats: null, bars: null };
+  db.upsertTrackAnalysis(id, { bpm: 86.3, trackBpm: 86.4, outro, tailVersion: 2 });
+  assert.equal(db.getTrack(id)?.outro?.bpm, 86.3);
+  assert.equal(db.getTrack(id)?.bpm, 86.4);
+  assert.equal(sql.prepare("SELECT json_extract(outro_json, '$.bpm') FROM tracks WHERE id=?").pluck().get(id), 172.5);
+  db.upsertTrackAnalysis(id, { bpm: 43.1, trackBpm: 86.4, outro: { ...outro, bpm: 86.3 } });
+  assert.equal(db.getTrack(id)?.headBpm, 43.1, 'unplaced tail lost to the stored placed answer');
+  const head = { bpm: 43.1, trackBpm: 86.4, musicalKey: null, introMs: null, confidence: null,
+    sections: null, pace: null, beats: null, bars: null, keyRanges: null, leadSilenceMs: null };
+  db.writeFacetResults(id, { head, source: 'full', tail: {
+    outro: { ...outro, bpm: 86.3 }, tailSilenceMs: null, tailStartMs: null, version: 2,
+  } });
+  assert.equal(db.getTrack(id)?.headBpm, 86.2);
+  db.writeFacetResults(id, { head, source: 'full' });
+  assert.equal(db.getTrack(id)?.headBpm, 43.1, 'a stored tail cannot corroborate a fresh head');
+});
+
+test('a competing whole-track pulse stays in review instead of doubling the corroborated head', async () => {
+  measured = 171.3;
+  measuredHead = 85.7;
+  measuredTail = 171.3;
+  const id = 'slow-head';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=86.1 WHERE id=?').run(id);
+  review.startBpmReview('preview', 0, [id], () => false);
+  await waitForJob();
+  const row = review.listBpmReviews(0, 500, false, 'review').rows.find(r => r.id === id) as
+    { head: number; proposed: number; tail: number; correctedEdge: string | null };
+  assert.deepEqual([row.head, row.proposed, row.tail], [85.7, 85.7, 85.7]);
+  assert.equal(row.correctedEdge, null);
+  assert.equal(review.hasEligibleBpmPreview(0, [id]), false);
 });

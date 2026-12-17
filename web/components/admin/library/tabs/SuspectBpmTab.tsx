@@ -16,6 +16,7 @@ type Suggestion = Track & {
   stale: number; token: string | null; reason: string | null;
   head: number | null; tail: number | null; oldHead: number | null; oldTail: number | null;
   timeline: string | null;
+  correctedEdge?: 'head' | 'tail' | null; originalEdge?: number | null;
   decision: 'accept' | 'keep' | null; original: number;
 };
 type Job = {
@@ -117,7 +118,7 @@ export default function SuspectBpmTab() {
             <Btn sm disabled={pending || running || !canApply} onClick={() => { setConfirmApply(false); scan('apply'); }}>Confirm apply</Btn>
             <Btn sm onClick={() => setConfirmApply(false)}>Cancel</Btn>
           </div>}
-          <p className="text-xs text-muted">Apply uses pending previews in the selected scope. Large or half/double changes need review until that reading and correction type have enough individual decisions. Missing readings keep their previous values.</p>
+          <p className="text-xs text-muted">Apply uses pending previews in the selected scope. When Track and one edge agree, the preview can halve or double the other edge to match. Other large changes need review until enough individual decisions support them. Missing readings keep their previous values.</p>
           {query.data?.trust && <details className="text-xs text-muted">
             <summary className="cursor-pointer">Individual decisions and automatic review</summary>
             <p className="py-2">Accept Changes confirms the proposal. Keeping or adjusting a reading counts as a disagreement with that proposal. Bulk applies never count.</p>
@@ -176,6 +177,7 @@ export default function SuspectBpmTab() {
                   <div>Track {row.original} → {row.proposed}
                     {row.token && <> · Head {row.oldHead ?? '—'} → {row.head ?? '—'} · Tail {row.oldTail ?? '—'} → {row.tail ?? '—'}</>}
                   </div>
+                  {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM to match the other two readings.</div>}
                   {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
                 </div>
               </div>
