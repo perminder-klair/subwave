@@ -197,6 +197,24 @@ const segmentState: SegmentState = {
   lastAnySegment: 0,
 };
 
+// What the segment tools have written so far, restorable: a backup leg reruns
+// the director after a primary that ran out of time, and must not find the
+// primary's lookups stamped (lastSearchedArtist and the like read as "already
+// covered") or its burn-on-read feed items gone unaired (agent-factory
+// snapshotToolState). Sets and Maps are copied one level deep, the shapes the
+// tools keep; keys a tool added during the primary run are dropped.
+export function snapshotSegmentState(state: Record<string, unknown>): () => void {
+  const clone = (v: unknown): unknown => v instanceof Set ? new Set(v)
+    : v instanceof Map ? new Map([...v].map(([k, x]) => [k, clone(x)]))
+      : v;
+  const copy = () => Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, clone(v)]));
+  const saved = Object.fromEntries(Object.entries(state).map(([k, v]) => [k, clone(v)]));
+  return () => {
+    for (const key of Object.keys(state)) if (!(key in saved)) delete state[key];
+    Object.assign(state, copy());
+  };
+}
+
 // Whether the weather is news this tick: the sky or its outlook changed since
 // the last aired weather segment. Both gates below ask this, and the weather
 // tool asks the same helper through services.weatherNews (weather-policy.ts).
@@ -408,6 +426,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
+  snapshotToolState: ({ segmentState }) => snapshotSegmentState(segmentState),
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -817,6 +836,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     schema: () => forcedSchema({ mayAbstain }),
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
+    snapshotToolState: ({ segmentState }) => snapshotSegmentState(segmentState),
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({

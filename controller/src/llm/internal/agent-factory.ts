@@ -16,7 +16,15 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // persona isn't in DJ mode) instead of being frozen at module load.
   schema?: any | (() => any);
   buildSystem: (args: TArgs) => string;
+  // Called once per failover leg, so a backup rerun starts from fresh tools
+  // and its own extras (the leg that answers is the one whose extras return).
   buildTools?: (args: TArgs) => { tools: any; extras?: TExtras };
+  // Caller-owned state the tools WRITE (not their own closure): returns a
+  // restore function, run before a backup leg rebuilds the tools, so the rerun
+  // starts where the primary did. The segment director needs it: the web
+  // search and track-dig skills stamp the subject they looked up, and a
+  // stamped subject reads to the backup as "already covered".
+  snapshotToolState?: (args: TArgs) => () => void;
   maxSteps?: number;
   // A function form is resolved at each run, so the deadline can follow a
   // live setting (settings.llm.agentTimeoutMs) instead of being frozen at
@@ -90,14 +98,18 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
       // TExtras on the result rather than TExtras | undefined, because the only
       // agents that read it are the ones that build tools — widening it would
       // push a null check into every call site to describe a case they can't hit.
-      const built = def.buildTools
-        ? timePhase(`${def.kind}.buildTools`, () => def.buildTools!(toolArgs))
-        : { tools: undefined, extras: undefined };
-      const extras = built.extras as TExtras;
+      const restoreToolState = def.buildTools && def.snapshotToolState ? def.snapshotToolState(toolArgs) : null;
+      let legs = 0;
+      const buildTools = def.buildTools
+        ? () => {
+          if (legs++ > 0) restoreToolState?.();
+          return timePhase(`${def.kind}.buildTools`, () => def.buildTools!(toolArgs));
+        }
+        : undefined;
       const result = await djAgent({
         system,
         messages,
-        tools: built.tools,
+        ...(buildTools ? { buildTools } : {}),
         schema: resolveSchema(def.schema),
         maxSteps: def.maxSteps,
         timeoutMs: resolveTimeout(def.timeoutMs),
@@ -109,14 +121,14 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         providerDiscoveryBudget: def.providerDiscoveryBudget === true,
         ...(def.settledWithoutTools ? { settledWithoutTools: def.settledWithoutTools } : {}),
         ...(def.validateObject
-          ? { validate: (object: any) => def.validateObject!(object, extras) }
+          ? { validate: (object: any, extras: unknown) => def.validateObject!(object, extras as TExtras) }
           : {}),
       });
       return {
         object: result.object,
         steps: result.steps,
         toolCalls: result.toolCalls,
-        extras,
+        extras: result.extras as TExtras,
       };
     },
   };

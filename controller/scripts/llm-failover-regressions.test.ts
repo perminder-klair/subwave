@@ -18,6 +18,8 @@ const { generateText } = await import('ai');
 const primaryLabel = 'ollama:primary';
 const backupLabel = 'ollama:backup';
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1'), { code: 'ECONNREFUSED' });
+// undici's connect timeout, as fetch surfaces it: a host that drops packets.
+const connectTimeout = () => Object.assign(new Error('Connect Timeout Error (attempted address: primary.invalid:443, timeout: 10000ms)'), { code: 'UND_ERR_CONNECT_TIMEOUT', name: 'ConnectTimeoutError' });
 const exhausted = () => Object.assign(new Error('Internal Server Error'), { statusCode: 500 });
 const failExtra = () => ({});
 const answer = (value: string) => ({ value, via: 'test' });
@@ -33,7 +35,10 @@ function configure(t: TestContext) {
   return settings.get().llm;
 }
 
-test('a slow healthy Ollama stays primary after an unanswered agent deadline', async (t) => {
+// An unanswered primary used to keep the whole agent deadline and fail the
+// call with the backup idle. It now gets half the budget for its first answer
+// when a backup is waiting; a single-leg station keeps the whole budget.
+test('a slow Ollama primary hands the agent call to the backup only when one is waiting', async (t) => {
   const llm = configure(t);
   const models: string[] = [];
   const fixture = await listen(async (req, res) => {
@@ -46,16 +51,21 @@ test('a slow healthy Ollama stays primary after an unanswered agent deadline', a
       res.end(JSON.stringify({ model, created_at: new Date().toISOString(),
         message: { role: 'assistant', content: model }, done: true,
         done_reason: 'stop', prompt_eval_count: 1, eval_count: 1 }));
-    }, model === 'primary' ? 150 : 0);
+    }, model === 'primary' ? 300 : 0);
   });
   t.after(async () => { fixture.server.closeAllConnections(); await fixture.close(); });
   llm.ollamaUrl = fixture.url;
   llm.fallback.ollamaUrl = fixture.url;
   llm.requestTimeoutMs = 1000;
-  assert.equal(await djText({ prompt: 'warm the primary' }), 'primary');
-  await assert.rejects(djAgent({ system: 'test', messages: [{ role: 'user', content: 'test' }], timeoutMs: 50 }), { name: 'AgentDeadlineError' });
-  assert.equal(await djText({ prompt: 'short request after the deadline' }), 'primary');
-  assert.ok(!models.includes('backup'));
+  const agentCall = () => djAgent({ system: 'test', messages: [{ role: 'user', content: 'test' }], timeoutMs: 400 });
+  assert.equal((await agentCall()).object, 'backup', 'no answer by 200 ms: the backup takes the call');
+  assert.deepEqual(models, ['primary', 'backup']);
+  assert.equal(await djText({ prompt: 'inside the window' }), 'backup', 'a primary that never answered is marked down');
+  resetFailoverStickyForTest();
+  llm.fallback.enabled = false;
+  models.length = 0;
+  assert.equal((await agentCall()).object, 'primary', 'with no backup the primary keeps its whole budget');
+  assert.deepEqual(models, ['primary']);
 });
 
 for (const stickyBackup of [false, true]) {
@@ -85,8 +95,8 @@ for (const stickyBackup of [false, true]) {
   });
 }
 
-for (const mode of ['disabled', 'unusable', 'pinned-primary', 'pinned-fallback', 'backup', 'sticky-backup'] as const) {
-  test(`refusal retries are preserved for ${mode} attempts`, async (t) => {
+for (const [failure, fail] of [['refusal', refused], ['connect-timeout', connectTimeout]] as const) for (const mode of ['disabled', 'unusable', 'pinned-primary', 'pinned-fallback', 'backup', 'sticky-backup'] as const) {
+  test(`${failure} retries are preserved for ${mode} attempts`, async (t) => {
     const llm = configure(t);
     if (mode === 'disabled') llm.fallback.enabled = false;
     if (mode === 'unusable') Object.assign(llm.fallback, { provider: 'openai-compatible', baseUrl: '' });
@@ -103,7 +113,7 @@ for (const mode of ['disabled', 'unusable', 'pinned-primary', 'pinned-fallback',
       if (mode === 'backup' && leg.label === primaryLabel) return Promise.reject(exhausted());
       assert.equal(leg.label, retryLabel);
       return withTransientRetry('retry-scope', async () => {
-        if (++retries === 1) throw refused();
+        if (++retries === 1) throw fail();
         return answer('recovered');
       });
     }, pin);
@@ -125,6 +135,31 @@ test('an eligible primary skips SDK refusal retries before switching to backup',
     attempts.push(leg.label);
     if (leg.label === backupLabel) return Promise.resolve(answer('backup'));
     return withTransientRetry('sdk-refusal', async () => {
+      await generateText({ model: leg.model, prompt: 'test' });
+      return answer('unexpected primary');
+    });
+  }), 'backup');
+  assert.deepEqual(attempts, ['openai-compatible:primary', backupLabel]);
+  assert.equal(requests, 1);
+});
+
+// A primary whose host drops packets fails each request with undici's 10 s
+// connect timeout. The SDK's retries under withTransientRetry's once cost
+// ~114 s per leg in a live outage before the backup was tried: one attempt,
+// then the backup.
+test('an eligible primary skips connect-timeout retries before switching to backup', async (t) => {
+  const llm = configure(t);
+  Object.assign(llm, { provider: 'openai-compatible', baseUrl: 'http://primary.invalid/v1' });
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests++;
+    throw new TypeError('fetch failed', { cause: connectTimeout() });
+  });
+  const attempts: string[] = [];
+  assert.equal(await withFailover('sdk-connect-timeout', failExtra, (leg) => {
+    attempts.push(leg.label);
+    if (leg.label === backupLabel) return Promise.resolve(answer('backup'));
+    return withTransientRetry('sdk-connect-timeout', async () => {
       await generateText({ model: leg.model, prompt: 'test' });
       return answer('unexpected primary');
     });

@@ -304,6 +304,13 @@ const { ProviderRequestTimeoutError } = await import('../src/llm/internal/core/g
 const { generateText } = await import('ai');
 const http = await import('node:http');
 
+// The sticky window is observed through the failover routing record: retryPrimaryAt is
+// set exactly while the window holds.
+const windowLeftMs = (): number | null => {
+  const at = failoverRoutingSnapshot()?.retryPrimaryAt;
+  return typeof at === 'number' ? at - Date.now() : null;
+};
+
 function agentDeadline() {
   const err = new Error('djAgentPick main run — deadline 45000ms exceeded');
   err.name = 'AgentDeadlineError';
@@ -369,25 +376,75 @@ test('a provider request timeout fails over and marks the primary down (a model 
   resetFailoverStickyForTest();
 });
 
-test('an unanswered agent deadline leaves a slow healthy primary in use', async () => {
+// An agent deadline is a call timeout like the provider request timeout. It
+// used to fail the call outright, leaving picks and segments to die on a dead
+// primary with the backup idle.
+test('an unanswered agent deadline fails over once and marks the primary down', async () => {
   resetFailoverStickyForTest();
   await configure();
   const attempts: string[] = [];
-  const deadline = agentDeadline();
-  await assert.rejects(withFailover('deadline-test', failExtra, async (leg) => {
+  const result = await withFailover('deadline-test', failExtra, async (leg) => {
     attempts.push(leg.label);
-    throw deadline;
-  }), (err) => err === deadline);
-  assert.deepEqual(attempts, [primaryLabel], 'the spent call itself is not failed over (its budget is gone)');
+    if (leg.label === primaryLabel) throw agentDeadline();
+    return { value: 'backup', via: 'test-backup' };
+  });
+  assert.equal(result, 'backup');
   await withFailover('deadline-test', failExtra, async (leg) => {
     attempts.push(leg.label);
-    return { value: 'primary', via: 'test-primary' };
+    return { value: 'backup again', via: 'test-backup' };
   });
-  assert.deepEqual(attempts, [primaryLabel, primaryLabel], 'a caller budget does not mark the host down');
+  assert.deepEqual(attempts, [primaryLabel, backupLabel, backupLabel], 'a primary that never answered is not waited on again');
   resetFailoverStickyForTest();
 });
 
-test('an agent deadline after the model DID answer is an overthinking model: primary stays in use', async () => {
+test('an agent deadline on both legs is exactly two sends, then the caller degrades', async () => {
+  resetFailoverStickyForTest();
+  await configure();
+  const attempts: string[] = [];
+  const backupDeadline = agentDeadline();
+  await assert.rejects(withFailover('both-deadline-test', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    throw leg.label === primaryLabel ? agentDeadline() : backupDeadline;
+  }), (err) => err === backupDeadline);
+  assert.deepEqual(attempts, [primaryLabel, backupLabel], 'one primary, one backup, never back to the primary');
+  assert.equal(windowLeftMs(), null, 'both legs failing clears the window, so the next call tries the primary');
+  assert.equal(failoverRoutingSnapshot()?.lastOk, false, 'the routing line says the backup failed too');
+  resetFailoverStickyForTest();
+});
+
+test('a cancelled call that ends on an agent deadline never reaches the backup', async () => {
+  resetFailoverStickyForTest();
+  await configure();
+  const attempts: string[] = [];
+  const ctl = new AbortController();
+  const deadline = agentDeadline();
+  await assert.rejects(withFailover('cancel-deadline-test', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    ctl.abort(deadline);
+    throw deadline;
+  }, undefined, ctl.signal), (err) => err === deadline);
+  assert.deepEqual(attempts, [primaryLabel]);
+  assert.equal(windowLeftMs(), null);
+  resetFailoverStickyForTest();
+});
+
+for (const pin of ['primary', 'fallback'] as const) {
+  test(`a pinned ${pin} call that times out never switches legs`, async () => {
+    resetFailoverStickyForTest();
+    await configure();
+    const attempts: string[] = [];
+    const deadline = agentDeadline();
+    await assert.rejects(withFailover('pinned-deadline-test', failExtra, async (leg) => {
+      attempts.push(leg.label);
+      throw deadline;
+    }, pin), (err) => err === deadline);
+    assert.deepEqual(attempts, [pin === 'primary' ? primaryLabel : backupLabel]);
+    assert.equal(windowLeftMs(), null, 'a pinned call never marks the primary down');
+    resetFailoverStickyForTest();
+  });
+}
+
+test('an agent deadline after the model DID answer is an overthinking model: the call fails over, the primary stays in use', async () => {
   resetFailoverStickyForTest();
   // An OpenAI-compatible stand-in that answers every chat call at once.
   const server = http.createServer((req, res) => {
@@ -411,17 +468,18 @@ test('an agent deadline after the model DID answer is an overthinking model: pri
     await settings.load();
     const stubLabel = 'openai-compatible:stub';
     const attempts: string[] = [];
-    const deadline = agentDeadline();
-    await assert.rejects(withFailover('overthink-test', failExtra, async (leg) => {
+    assert.equal(await withFailover('overthink-test', failExtra, async (leg) => {
       attempts.push(leg.label);
+      if (leg.label !== stubLabel) return { value: 'backup', via: 'test-backup' };
       await generateText({ model: leg.model, prompt: 'hello' }); // one real answer
-      throw deadline; // …then the agent ran out of budget
-    }), (err) => err === deadline);
+      throw agentDeadline(); // …then the agent ran out of budget
+    }), 'backup', 'a slow reply must not cost the call');
+    assert.equal(windowLeftMs(), null);
     await withFailover('overthink-test', failExtra, async (leg) => {
       attempts.push(leg.label);
       return { value: 'primary', via: 'test-primary' };
     });
-    assert.deepEqual(attempts, [stubLabel, stubLabel], 'an answering primary is not marked down');
+    assert.deepEqual(attempts, [stubLabel, backupLabel, stubLabel], 'an answering primary is not marked down');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     resetFailoverStickyForTest();
@@ -433,12 +491,6 @@ test('an agent deadline after the model DID answer is an overthinking model: pri
 const { withPermanentNotRetryable } = await import('../src/llm/internal/core/generation.js');
 const { withRefusalFailover } = await import('../src/llm/internal/core/retry-policy.js');
 
-// The sticky window is observed through N2's routing record: retryPrimaryAt is
-// set exactly while the window holds.
-const windowLeftMs = (): number | null => {
-  const at = failoverRoutingSnapshot()?.retryPrimaryAt;
-  return typeof at === 'number' ? at - Date.now() : null;
-};
 
 const quotaError = () => Object.assign(new Error('You exceeded your current quota, please check your plan and billing details'), { statusCode: 429, __via: 'test-primary' });
 
