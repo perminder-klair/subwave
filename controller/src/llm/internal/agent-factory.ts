@@ -60,7 +60,9 @@ export interface DjAgentInstance<TArgs = Record<string, any>, TExtras = any> {
   readonly temperature: number | undefined;
   readonly maxOutputTokens: number | undefined;
   readonly providerDiscoveryBudget: boolean;
-  run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal }): Promise<AgentRunResult<TExtras>>;
+  // `timeLeftMs`: the caller's own ceiling for the call (djAgent's option of
+  // that name); the listener request route passes it.
+  run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal; timeLeftMs?: () => number }): Promise<AgentRunResult<TExtras>>;
 }
 
 function resolveTimeout(t: number | (() => number) | undefined): number | undefined {
@@ -91,7 +93,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
     temperature: def.temperature,
     maxOutputTokens: def.maxOutputTokens,
     providerDiscoveryBudget: def.providerDiscoveryBudget === true,
-    async run({ messages, telemetry, abortSignal, ...rest }) {
+    async run({ messages, telemetry, abortSignal, timeLeftMs, ...rest }) {
       const toolArgs = rest as TArgs;
       const system = timePhase(`${def.kind}.buildSystem`, () => def.buildSystem(toolArgs));
       // An agent with no buildTools has no extras. `extras` stays typed as
@@ -118,6 +120,7 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         kind: def.kind,
         ...(telemetry ? { telemetry } : {}),
         ...(abortSignal ? { abortSignal } : {}),
+        ...(timeLeftMs ? { timeLeftMs } : {}),
         providerDiscoveryBudget: def.providerDiscoveryBudget === true,
         ...(def.settledWithoutTools ? { settledWithoutTools: def.settledWithoutTools } : {}),
         ...(def.validateObject

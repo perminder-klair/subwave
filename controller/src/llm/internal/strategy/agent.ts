@@ -113,6 +113,13 @@ interface DjAgentOptions {
   // be load-bearing, so only pick/request ask for it.
   providerDiscoveryBudget?: boolean;
   abortSignal?: AbortSignal;
+  // The caller's own time left for this call, from a ceiling it owns (a
+  // listener request keeps its catalogue reserve). Read as each leg starts:
+  // the leg's budget is the smaller of `timeoutMs` and it, so a backup never
+  // gets a fresh budget past the caller's ceiling, and withFailover sends no
+  // backup it would leave under MIN_BACKUP_BUDGET_MS (failover-policy.ts).
+  // Absent, every leg gets `timeoutMs`, as before.
+  timeLeftMs?: () => number;
 }
 
 // Operator-overridable via settings.llm.maxOutputTokens (#712); 0 keeps this
@@ -301,6 +308,7 @@ export async function djAgent({
   timeoutMs,
   providerDiscoveryBudget = false,
   abortSignal = undefined,
+  timeLeftMs,
   telemetry = {},
   // Caller acceptance check on the NATIVE path's object only — that branch
   // validates schema shape, not content, so a fabricated-but-well-formed answer
@@ -326,14 +334,16 @@ export async function djAgent({
       // Branches override before their await, so a failure record always
       // attributes to the path actually attempted.
       let lastVia = 'ai-sdk:agent';
+      // This leg's budget: `timeoutMs`, capped by the caller's time left.
+      const budgetMs = legBudgetMs(timeoutMs, timeLeftMs);
       // One shared wall-clock ceiling for every attempt below.
-      const deadlineAt = timeoutMs ? Date.now() + timeoutMs : undefined;
-      const nativeDeadlineAt = timeoutMs ? Date.now() + Math.floor(timeoutMs * NATIVE_DEADLINE_SHARE) : undefined;
+      const deadlineAt = budgetMs !== undefined ? Date.now() + budgetMs : undefined;
+      const nativeDeadlineAt = budgetMs !== undefined ? Date.now() + Math.floor(budgetMs * NATIVE_DEADLINE_SHARE) : undefined;
       // Only an unpinned primary with a usable backup has a watch: everywhere
       // else an unanswered leg keeps its whole budget, as before.
       const answered = firstAnswerWatch();
-      const firstAnswer = timeoutMs && answered
-        ? { at: Date.now() + Math.floor(timeoutMs * FIRST_ANSWER_SHARE), answered }
+      const firstAnswer = budgetMs !== undefined && answered
+        ? { at: Date.now() + Math.floor(budgetMs * FIRST_ANSWER_SHARE), answered }
         : undefined;
       // Tokens billed across EVERY leg below, counted as each provider call
       // ends — including legs that throw, decline or hit their step cap, which
@@ -716,5 +726,17 @@ export async function djAgent({
         throw err;
       }
     },
+    undefined,
+    undefined,
+    timeLeftMs,
   );
+}
+
+// A leg's budget: `timeoutMs` (falsy: no deadline), capped by the caller's
+// time left when it passes one. Exported for tests.
+export function legBudgetMs(timeoutMs: number | undefined, timeLeftMs?: () => number): number | undefined {
+  const own = timeoutMs || undefined;
+  if (!timeLeftMs) return own;
+  const left = Math.max(0, timeLeftMs());
+  return own === undefined ? left : Math.min(own, left);
 }

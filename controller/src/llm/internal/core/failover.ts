@@ -8,8 +8,9 @@
 // Record each call once against the leg that actually ran.
 //
 // Timeouts. The provider request timeout and the agent's own deadline are one
-// case: the call goes to the backup ONCE, with the backup's own fresh budget,
-// and a backup failure (a timeout included) surfaces to the caller's degrade
+// case: the call goes to the backup ONCE, with the backup's own fresh budget
+// (or, for a caller with a ceiling of its own, only the time it has left:
+// `timeLeftMs`, failover-policy.ts), and a backup failure (a timeout included) surfaces to the caller's degrade
 // path, never back to the primary. A timed-out attempt is never re-sent on its
 // own leg (the timeouts are generation-control errors, which no same-leg retry
 // matches), so a call that times out sends at most twice: one primary, one
@@ -28,6 +29,7 @@ import type { Leg } from '../provider/legs.js';
 import { primaryLeg, fallbackLeg, probeLegReachable } from '../provider/legs.js';
 import { capabilitiesFor } from '../provider/capabilities.js';
 import { withRefusalFailover } from './retry-policy.js';
+import { backupWorthSending } from './failover-policy.js';
 import { checkHold, holdKey, isHeld, noteFailure, noteSuccess, resetHoldsForTest } from './hold.js';
 import { record } from '../telemetry/log.js';
 import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isCallTimeout } from './pure.js';
@@ -389,12 +391,18 @@ export interface AttemptResult<T> {
 // pins one consumer per leg, discussion #320). Records carry a `…:pinned` via
 // suffix so /stats' exact-match buckets stay untouched. Unpinned calls are the
 // untouched primary→fallback path.
+//
+// `timeLeftMs`, from a caller with a ceiling of its own (a listener request),
+// is read when the primary fails: a failover is sent only if it leaves the
+// backup MIN_BACKUP_BUDGET_MS (failover-policy.ts). The attempt caps each
+// leg's deadline by it too (strategy/agent.ts). Absent, nothing changes.
 export async function withFailover<T>(
   kind: string,
   failExtra: (err: any) => any,
   attempt: (leg: any) => Promise<AttemptResult<T>>,
   pin?: 'primary' | 'fallback',
   signal?: AbortSignal,
+  timeLeftMs?: () => number,
 ): Promise<T> {
   // Every real attempt reports to its leg's hold (hold.ts): a success clears
   // it, a refusal or repeated failure pauses further calls to that leg.
@@ -500,7 +508,13 @@ export async function withFailover<T>(
       && (timedOut || isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
       ? fallbackLeg()
       : null;
-    if (!backup || isHeld(legHoldKey(backup))) {
+    // A caller's ceiling (`timeLeftMs`) can leave too little for a useful
+    // backup run: the call then fails to the caller's own fallback now,
+    // instead of starting a run its ceiling would cancel (failover-policy.ts).
+    const timeLeft = backup && timeLeftMs ? Math.max(0, timeLeftMs()) : undefined;
+    const tooLate = !backupWorthSending(timeLeft);
+    if (tooLate) console.log(`[${kind}] primary LLM (${primary.label}) failed (${err?.name || 'error'}) — ${Math.round(timeLeft! / 1000)} s left for this call, too little to send it to ${backup!.label}`);
+    if (!backup || isHeld(legHoldKey(backup)) || tooLate) {
       logFailurePreview(kind, err);
       recordFailure({ kind, started: primaryStarted, via: primaryVia, model: primary.label, error: err?.message, extra: failExtra(err) });
       throwIfCancelled(signal);

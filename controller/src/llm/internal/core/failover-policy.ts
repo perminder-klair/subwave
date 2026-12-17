@@ -16,3 +16,27 @@
 // call goes to the backup with a fresh budget too (2 budgets, 90 s), which can
 // cost the deadline pick its pair seam but still lands before the track ends.
 export const FIRST_ANSWER_SHARE = 0.5;
+
+// A caller with a ceiling of its own can cap the call (djAgent `timeLeftMs`).
+// A listener request keeps a catalogue reserve after the agent, and its
+// ceiling cancels whatever still runs at it (a cancelled call never reaches
+// the fallback), so its backup gets only the time left before that reserve,
+// never a fresh budget. Below MIN_BACKUP_BUDGET_MS the backup is not sent and
+// the call fails to the caller's fallback at once. 8 s is the least an agent
+// leg can finish in: two model round trips (a discovery step and the answer,
+// 2-3 s each on a hosted backup) and one library search (2 s, the figure the
+// request route's catalogue reserve is measured on).
+export const MIN_BACKUP_BUDGET_MS = 8_000;
+let minBackupBudgetMs = MIN_BACKUP_BUDGET_MS;
+
+// Whether a failover is worth sending, given the time the caller has left for
+// it (undefined: no cap, the backup gets its own fresh budget).
+export function backupWorthSending(timeLeftMs: number | undefined): boolean {
+  return timeLeftMs === undefined || timeLeftMs >= minBackupBudgetMs;
+}
+
+// Test seam: a shorter floor, so a capped backup runs on a sub-second clock.
+// A call without an argument restores MIN_BACKUP_BUDGET_MS.
+export function setMinBackupBudgetForTest(ms?: number): void {
+  minBackupBudgetMs = ms ?? MIN_BACKUP_BUDGET_MS;
+}

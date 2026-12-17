@@ -324,3 +324,105 @@ test('the attempt scope: watch on an unpinned primary with a usable backup, bar 
     'pinned fallback': { watch: false, barred: false },
   });
 });
+
+// --- A caller with a ceiling of its own (a listener request) ---------------
+// djAgent's `timeLeftMs` caps every leg's budget, and the failover is sent
+// only when it leaves the backup the floor (failover-policy.ts). The floor is
+// lowered to a sub-second clock here; the default is pinned below.
+const { setMinBackupBudgetForTest, backupWorthSending, MIN_BACKUP_BUDGET_MS } = await import('../src/llm/internal/core/failover-policy.js');
+const { legBudgetMs } = await import('../src/llm/internal/strategy/agent.js');
+const FLOOR_MS = 200;
+const ceiling = (ms: number) => { const at = Date.now() + ms; return () => at - Date.now(); };
+function lowFloor(t: TestContext) {
+  setMinBackupBudgetForTest(FLOOR_MS);
+  t.after(() => setMinBackupBudgetForTest());
+}
+
+test('capped: a primary that answered, then ran out, gives the backup only the time left, never a fresh budget', async (t) => {
+  await configure(t);
+  lowFloor(t);
+  let primarySends = 0;
+  const p = mockProviders(t, {
+    primary: (b, init) => (++primarySends === 1 ? reply(b, search(1)) : hang(init)),
+    backup: (_b, init) => hang(init),
+  });
+  const started = Date.now();
+  // The primary's whole budget, then 500 ms left: the hung backup's native
+  // run is cut at half of those 500 (1250 ms), not of a fresh budget (1500).
+  await assert.rejects(pick({ timeLeftMs: ceiling(BUDGET_MS + 500) }), { name: 'AgentDeadlineError' });
+  const elapsed = Date.now() - started;
+  assert.equal(p.count('backup'), 1, 'the backup was sent the call');
+  assert.ok(elapsed >= BUDGET_MS + 250 - 50 && elapsed < BUDGET_MS + 450, `the backup ran on the time left (${elapsed}ms)`);
+});
+
+test('capped: a slow backup answers inside the time left', async (t) => {
+  await configure(t);
+  lowFloor(t);
+  let primarySends = 0;
+  mockProviders(t, {
+    primary: (b, init) => (++primarySends === 1 ? reply(b, search(1)) : hang(init)),
+    backup: async (b) => { await new Promise((resolve) => setTimeout(resolve, 150)); return answers(b, 'track-7'); },
+  });
+  const out = await pick({ timeLeftMs: ceiling(BUDGET_MS + 700) });
+  assert.equal(out.object.id, 'track-7');
+});
+
+test('capped: a silent primary is still cut at its share, and the backup gets at most the time left', async (t) => {
+  await configure(t);
+  lowFloor(t);
+  const p = mockProviders(t, { primary: (_b, init) => hang(init), backup: (_b, init) => hang(init) });
+  const started = Date.now();
+  // Cut at 500 ms; 600 ms left for the backup, not its own 1000, so its hung
+  // native run ends at 800 ms, not 1000.
+  await assert.rejects(pick({ timeLeftMs: ceiling(BUDGET_MS + 100) }), { name: 'AgentDeadlineError' });
+  const elapsed = Date.now() - started;
+  assert.deepEqual(p.sent, ['primary', 'backup']);
+  assert.ok(elapsed >= 800 - 50 && elapsed < 950, `the backup ran on the time left (${elapsed}ms)`);
+});
+
+test('capped: too little time left sends no backup, and the call fails to the caller at once', async (t) => {
+  await configure(t);
+  lowFloor(t);
+  let primarySends = 0;
+  const p = mockProviders(t, {
+    primary: (b, init) => (++primarySends === 1 ? reply(b, search(1)) : hang(init)),
+    backup: (b) => answers(b, 'never'),
+  });
+  const started = Date.now();
+  await assert.rejects(pick({ timeLeftMs: ceiling(BUDGET_MS + FLOOR_MS - 100) }), { name: 'AgentDeadlineError' });
+  assert.ok(Date.now() - started < BUDGET_MS + FLOOR_MS - 50, 'no wait for the rest of the ceiling');
+  assert.equal(p.count('backup'), 0, 'the backup got no request');
+  assert.equal(failoverRoutingSnapshot(), null, 'nothing routed to the backup');
+  const failure = recentCalls.find((r: any) => !r.ok);
+  assert.doesNotMatch(String(failure?.via), /failover/, 'recorded as a plain primary failure');
+});
+
+// The request agent is a defineAgent instance: its run() hands the cap on.
+test('capped: defineAgent passes the caller\'s time left to djAgent', async (t) => {
+  await configure(t);
+  lowFloor(t);
+  const p = mockProviders(t, { primary: (_b, init) => hang(init), backup: (b) => answers(b, 'never') });
+  const agent = defineAgent<Record<string, unknown>>({
+    kind: 'djAgentRequest', schema, maxSteps: 2, timeoutMs: BUDGET_MS,
+    buildSystem: () => 'Pick.',
+    buildTools: () => ({ tools: { searchLibrary: searchTool() } }),
+  });
+  const started = Date.now();
+  // 300 ms left: the primary is capped to it, and nothing is left for a backup.
+  await assert.rejects(agent.run({ messages: [{ role: 'user', content: 'Pick.' }], timeLeftMs: ceiling(300) }), { name: 'AgentDeadlineError' });
+  assert.ok(Date.now() - started < 400, 'the leg ran on the caller\'s time left');
+  assert.equal(p.count('backup'), 0);
+});
+
+test('uncapped calls keep the fresh backup budget; the floor is 8 s', () => {
+  assert.equal(legBudgetMs(45_000), 45_000);
+  assert.equal(legBudgetMs(0), undefined, 'no deadline stays no deadline');
+  assert.equal(legBudgetMs(45_000, () => 20_000), 20_000);
+  assert.equal(legBudgetMs(45_000, () => 60_000), 45_000);
+  assert.equal(legBudgetMs(undefined, () => 20_000), 20_000);
+  assert.equal(legBudgetMs(45_000, () => -5), 0);
+  assert.equal(MIN_BACKUP_BUDGET_MS, 8_000);
+  assert.equal(backupWorthSending(undefined), true);
+  assert.equal(backupWorthSending(MIN_BACKUP_BUDGET_MS), true);
+  assert.equal(backupWorthSending(MIN_BACKUP_BUDGET_MS - 1), false);
+});
