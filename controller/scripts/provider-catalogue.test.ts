@@ -123,6 +123,12 @@ const GATEWAY_REASONING: Record<string, Record<string, string | undefined>> = {
     'gemini-3.8-flash|on': undefined, 'gemini-3.8-flash|on:low': 'low',
     'gemma-4-31b-it|off': undefined, 'gemma-4-31b-it|on': undefined, 'gemma-4-31b-it|on:high': undefined,
   },
+  // Pinned `vendor/model` ids. GLM-5.3 answers 400 to 'none' and 'minimal'
+  // (probed 2026-12-17), so a non-OpenAI id gets no field, on or off.
+  hopscotch: {
+    'z-ai/glm-5.3|off': undefined, 'z-ai/glm-5.3|on': undefined, 'z-ai/glm-5.3|forced': undefined,
+    'anthropic/claude-sonnet-5-5|off': undefined, 'google-aistudio/gemini-4-neon|off': undefined,
+  },
 };
 
 // A row's key is `model|mode`, or `model|mode:level` for a level the

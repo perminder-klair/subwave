@@ -39,6 +39,7 @@ const SEAMS = [
       'OpenRouter',
       'Requesty',
       'Cheaper Inference',
+      'Hopscotch',
       'Vercel Gateway',
       'OpenAI-compatible',
     ],
