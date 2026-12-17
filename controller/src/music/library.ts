@@ -17,7 +17,7 @@ import { DEEP_CUT_DAYS, EMPTY_AIRED_INDEX, type AiredIndex } from './airing.js';
 import { artistRootKey, setKnownActsProvider, trackKey, type CandidateLike } from './recency.js';
 import { isInstrumental } from './lyric-vocal.js';
 import { curveOutro, tailFromCurveOn } from './tail-levels.js';
-import type { TrackOutro } from './library-db/types.js';
+import type { TrackOutro, TrackRecord } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 
@@ -93,6 +93,7 @@ export function get(songId: string): any {
     title: t.title,
     artist: t.artist,
     album: t.album,
+    musicBrainzId: t.musicBrainzId,
     year: t.year,
     // Era-year surface (#842, #1418): resolveEraYear reads the composed
     // `yearUntrusted`; `isCompilation` rides along as the raw Navidrome fact.
@@ -109,6 +110,7 @@ export function get(songId: string): any {
     // this projection for Subsonic-sourced rows.
     lastfmTags: t.lastfmTags,
     discogsTags: t.discogsTags,
+    language: t.language,
     energy: t.energy,
     // music/explicit-policy's fallback for a candidate that carries no tag field.
     explicitStatus: t.explicitStatus,
@@ -266,11 +268,6 @@ export async function* candidateFilterTrackBatches() {
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
 }
 
-export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {
-  if (!language || !loaded) return [];
-  return blocklist.rejectBlocked(db.songsByLanguage(language));
-}
-
 export function languagesByIds(ids: readonly string[]): Map<string, db.LanguageTagProjection> {
   return loaded ? db.languagesByIds(ids) : new Map();
 }
@@ -278,7 +275,7 @@ export function languagesByIds(ids: readonly string[]): Map<string, db.LanguageT
 // One library row in the same slim shape every pool source hands back, so
 // blocklist.matchOf reaches its exact id tiers (get()'s projection carries no
 // ids and parses the heavy acoustic blobs). null when there is no row.
-export function slimById(songId: string): any {
+export function slimById(songId: string): LibraryTrack | null {
   if (!loaded || !songId) return null;
   const t = db.getTrack(songId);
   return t ? slimTrack(t) : null;
@@ -391,6 +388,25 @@ export function sectionCount(t: { structure?: any[] | null } | null | undefined)
 // spread, serialised and handed on, and a copy is not vouched for, so it falls
 // back to the lookup.
 const mirrorRows = new WeakSet<object>();
+type SlimTrackInput = Pick<TrackRecord,
+  'id' | 'title' | 'artist' | 'album' | 'albumId' | 'artistId' | 'year' |
+  'originalYear' | 'isCompilation' | 'yearUntrusted' | 'genres' | 'genre' |
+  'moods' | 'energy' | 'durationSec'> & {
+  language: TrackRecord['language'] | string | null;
+  languages?: string[];
+  audioMoods?: string[];
+  bpm?: number | null;
+  musicalKey?: string | null;
+  introMs?: number | null;
+  loudnessLufs?: number | null;
+  structure?: TrackRecord['structure'];
+  vocalRanges?: TrackRecord['vocalRanges'];
+  vocalRangesInvalid?: boolean;
+  tailVocalRanges?: TrackRecord['tailVocalRanges'];
+  tailVocalRangesInvalid?: boolean;
+  explicitStatus?: TrackRecord['explicitStatus'];
+  pace?: TrackRecord['pace'];
+};
 
 function fromMirror<T extends object>(row: T): T {
   mirrorRows.add(row);
@@ -402,7 +418,8 @@ export function isMirrorRow(row: unknown): boolean {
   return typeof row === 'object' && row !== null && mirrorRows.has(row);
 }
 
-function slimTrack(r: db.EnergyPoolRecord) {
+function slimTrack(r: SlimTrackInput) {
+  const languageTag = typeof r.language === 'object' && r.language ? r.language : null;
   return fromMirror({
     id: r.id,
     title: r.title,
@@ -422,6 +439,8 @@ function slimTrack(r: db.EnergyPoolRecord) {
     yearUntrusted: r.yearUntrusted,
     genres: r.genres,
     genre: r.genre,
+    language: typeof r.language === 'string' ? r.language : r.language?.primaryLanguage ?? null,
+    languages: Array.isArray(r.languages) ? r.languages : languageTag?.languages ?? [],
     moods: r.moods,
     // Sound-derived moods (music/audio-moods.ts), [] until scored. Kept
     // separate from the editorial `moods`.
@@ -446,6 +465,8 @@ function slimTrack(r: db.EnergyPoolRecord) {
   });
 }
 
+export type LibraryTrack = ReturnType<typeof slimTrack>;
+
 // Ids only, for callers that sample a bucket rather than read it: no row
 // mapping, no JSON parsing. Not blocklist-filtered — check what you keep.
 export function idsByEnergy(energy: string | null | undefined): string[] {
@@ -459,16 +480,21 @@ export function isBlockedId(id: string): boolean {
   return !!t && blocklist.isBlocked(slimTrack(t));
 }
 
-export function songsByEnergy(energy: string | null | undefined): any[] {
+export function songsByEnergy(energy: string | null | undefined): LibraryTrack[] {
   if (!energy || !loaded) return [];
   if (energy !== 'low' && energy !== 'medium' && energy !== 'high') return [];
   return servable(db.songsByEnergy(energy).map(slimTrack));
 }
 
+export function songsByLanguage(language: string | null | undefined): LibraryTrack[] {
+  if (!language || !loaded) return [];
+  return blocklist.rejectBlocked(db.songsByLanguage(language).map(slimTrack));
+}
+
 // KNN over the text embedding space. `seed` is normally a track id, but the
 // picker agent often passes a title — an id miss retries the string as a
 // title. No embedding and no title match gives [], and callers fall back.
-export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): any[] {
+export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): Array<LibraryTrack & { _similarity: number }> {
   if (!loaded || !seed) return [];
   let hits = db.knnById(seed, k, opts);
   if (hits.length === 0) {
@@ -478,7 +504,7 @@ export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): 
       if (hits.length) break;
     }
   }
-  const out: any[] = [];
+  const out: Array<LibraryTrack & { _similarity: number }> = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
     if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));
@@ -689,7 +715,7 @@ export function pickStats(): db.PickStats {
 
 export function stats(opts: { fresh?: boolean } = {}) {
   if (!loaded) {
-    return { total: 0, mirrorTotal: 0, distinctArtists: 0, byMood: {}, byEnergy: {}, byGenre: {}, updatedAt: null, embeddingMeta: null };
+    return { total: 0, mirrorTotal: 0, distinctArtists: 0, byMood: {}, byEnergy: {}, byGenre: {}, byLanguage: {}, languageUnknown: 0, languageMixed: 0, languageInstrumental: 0, updatedAt: null, embeddingMeta: null };
   }
   const s = db.stats(opts);
   return {
@@ -701,6 +727,10 @@ export function stats(opts: { fresh?: boolean } = {}) {
     byMood: s.byMood,
     byEnergy: s.byEnergy,
     byGenre: s.byGenre,
+    byLanguage: s.byLanguage,
+    languageUnknown: s.languageUnknown,
+    languageMixed: s.languageMixed,
+    languageInstrumental: s.languageInstrumental,
     bySource: s.bySource,
     withEmbedding: s.withEmbedding,
     withAudioEmbedding: s.withAudioEmbedding,
@@ -768,6 +798,7 @@ export interface FilterOpts {
   moods?: string[];
   energy?: string | null;
   genre?: string | null;
+  language?: string | null;
   vocal?: 'instrumental' | 'vocal' | null;
   yearFrom?: number | null;
   yearTo?: number | null;
@@ -793,6 +824,7 @@ export interface FilteredRow {
   eraUntrusted?: boolean | null;
   genres?: string[];
   genre?: string | null;
+  language?: db.TrackLanguageTag | null;
   duration?: number | null;
   moods: string[];
   energy: string | null;
@@ -817,7 +849,7 @@ export interface FilteredRow {
 // not walked yet (an album page's music-server song) builds the same row.
 export type AdminRowSource = Pick<db.TrackRecord,
   'id' | 'title' | 'artist' | 'album' | 'year' | 'originalYear' | 'originalYearSource'
-  | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'durationSec' | 'moods'
+  | 'isCompilation' | 'eraUntrusted' | 'genres' | 'genre' | 'language' | 'durationSec' | 'moods'
   | 'energy' | 'source' | 'taggedAt' | 'bpm' | 'musicalKey' | 'loudnessLufs' | 'pace'
   | 'vocalRanges' | 'vocalRangesInvalid' | 'tailVocalRanges' | 'tailVocalRangesInvalid'
   | 'explicitStatus'>;
@@ -835,6 +867,7 @@ export function adminRow(r: AdminRowSource): FilteredRow {
     eraUntrusted: r.eraUntrusted,
     genres: r.genres,
     genre: r.genre,
+    language: r.language,
     duration: r.durationSec,
     moods: r.moods,
     energy: r.energy,

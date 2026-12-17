@@ -420,6 +420,7 @@ test('a console that stops answering pings is closed as disconnected', async () 
   await arm(quiet);
   const holdId = _micSessionForTests()!.holdId;
   await until(() => _micSessionForTests() === null, 2_000);
+  await until(() => commands.includes(`mic_hold_cancel ${holdId}`));
   assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
   assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
 

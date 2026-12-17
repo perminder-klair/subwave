@@ -215,6 +215,7 @@ export interface EmbeddingEnrichmentForm {
   /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
   discogsTags: boolean;
   lyrics: boolean;
+  lrclibLanguage: boolean;
 }
 
 /** Energy from the measured audio (music/propagated-energy.ts); fillEmpty is on by default, overruleLlm opt-in. */

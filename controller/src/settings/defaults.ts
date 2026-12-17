@@ -726,6 +726,7 @@ export const DEFAULTS = {
       // text leaves Discogs tags out (embeddings.formatTrackText).
       discogsTags: false,
       lyrics: true,       // fetch + include lyric excerpt in embed text
+      lrclibLanguage: false, // look up missing lyrics during language tagging
       // Resolve original release years for compilation tracks via MusicBrainz
       // (#842) — a compilation's `year` tag is the compilation's release date, so
       // era-bounded shows both mis-include and miss its tracks until each song's
