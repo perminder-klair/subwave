@@ -381,7 +381,7 @@ type Job = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
   protectedGrid: number;
-  staleTail: number; rejectionReasons: Record<string, number>;
+  staleTail: number; durationReconciled: number; rejectionReasons: Record<string, number>;
   reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
@@ -424,7 +424,7 @@ export function startBpmReview(
   const stats = bpmTrustStats();
   const nonce = getDbNonce();
   const run: Job = { status: 'running', mode, total: 0, processed: 0, suggested: 0,
-    protectedGrid: 0, staleTail: 0, rejectionReasons: {}, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
+    protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {}, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
   job = run;
   void (async () => {
@@ -472,6 +472,7 @@ export function startBpmReview(
           const result = await compareLibrosaTempos(id, tailWindowFor(s));
           if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
           if (run.status !== 'running') { run.skipped++; continue; }
+          if (result.duration_reconciled) run.durationReconciled++;
           if (result.stale_tail_window || result.reason === 'stale-tail-window') run.staleTail++;
           const change = result.reason || !result.source_sha256 ? null : proposal(s, result, stats);
           if (!change) {

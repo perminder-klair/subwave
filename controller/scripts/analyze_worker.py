@@ -3312,8 +3312,12 @@ def compare_librosa_tempos(librosa, req):
                 digest.update(chunk)
         y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=901)
         duration = len(y) / sr
-        if duration > 900 or abs(duration - source.duration_s) > 1:
-            return {"librosa_tempos": {"reason": "duration-mismatch"}}
+        if duration <= 0 or duration > 900:
+            return {"librosa_tempos": {"reason": "recording-too-long" if duration > 900 else "empty-decode"}}
+        # A complete response may have an inaccurate MP3 header duration.
+        # Use the actual decoded samples for BPM. Tail placement is checked
+        # separately against this duration below.
+        duration_reconciled = abs(duration - source.duration_s) > 1
         def local(samples):
             if len(samples) < sr:
                 return {"raw": None, "previous": None, "candidate": None}
@@ -3343,7 +3347,7 @@ def compare_librosa_tempos(librosa, req):
             track["bpm"] = None
         return {"librosa_tempos": {
             "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),
-            "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail,
+            "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail, "duration_reconciled": duration_reconciled,
             "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
                         "tailStart": max(0.0, end - OUTRO_SECONDS), "tailEnd": end},
             "vanilla_full": float(np.atleast_1d(tempo)[0]), "track": track,

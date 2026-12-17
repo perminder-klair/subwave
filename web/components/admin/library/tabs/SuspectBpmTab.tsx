@@ -24,7 +24,7 @@ type Job = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
   protectedGrid: number;
-  staleTail?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number;
+  staleTail?: number; durationReconciled?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
 type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
@@ -140,6 +140,7 @@ export default function SuspectBpmTab() {
             </div>}
             {job.mode === 'preview' && job.staleTail != null && <div>
               {job.staleTail} stale Tail windows · Head and Track retained when available
+              {job.durationReconciled != null && ` · ${job.durationReconciled} decoded durations used`}
             </div>}
             {job.mode === 'preview' && job.rejectionReasons && Object.keys(job.rejectionReasons).length > 0 &&
               <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>

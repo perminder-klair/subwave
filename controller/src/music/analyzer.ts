@@ -1499,6 +1499,7 @@ export async function compareThreeTempos(songId: string): Promise<ThreeTempos> {
 
 export interface LibrosaTempos {
   stale_tail_window?: boolean;
+  duration_reconciled?: boolean;
   reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
   head?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };
   tail?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };

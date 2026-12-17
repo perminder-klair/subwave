@@ -235,6 +235,14 @@ def t_stale_tail_keeps_head_and_track():
         assert result["tail"] is None
         assert result["windows"]["tailEnd"] == 0
         source.close.assert_called_once()
+        # A complete response with a misleading header still yields BPM.
+        source.duration_s = 90
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True})["librosa_tempos"]
+        assert result["duration_reconciled"]
+        assert result["track"]["bpm"] == 120
+        source.complete = False
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": False})["librosa_tempos"]
+        assert result["reason"] == "source-not-complete"
 
 
 test("stale tail placement preserves head and track", t_stale_tail_keeps_head_and_track)
