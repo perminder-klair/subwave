@@ -1,4 +1,4 @@
-"""Exploratory pulse features from the spectrogram used by the Track pass."""
+"""Pulse features from the spectrogram used by the Track pass."""
 import numpy as np
 import librosa
 from scipy.signal import fftconvolve
@@ -43,7 +43,7 @@ def pulse_features(bands, sr, candidates):
             feats[str(fac)] = feats.get(str(fac), []) + vals
     return feats
 
-# Evidence is transient and only returned when the controller requests shadow mode.
+# Evidence is transient and only returned when the controller requests pulse evidence.
 # Three float32 onset bands at 22050/512 Hz, bounded to the worker's 900s limit.
 import base64
 import json
@@ -53,7 +53,7 @@ from functools import lru_cache
 from pathlib import Path
 
 MAX_FRAMES = 40000
-VERSION = "librosa-pulse-shadow-v1"
+VERSION = "librosa-pulse-v1"
 FACTORS = (1, .5, 2, 2/3, 1.5, .75, 4/3)
 
 
@@ -100,7 +100,7 @@ def positive(value):
 
 
 def score_pulse(encoded, context):
-    """Score a live controller proposal without changing the proposal or reading audio."""
+    """Score a controller proposal without reading audio again."""
     bands = unpack_bands(encoded)
     p = positive(context.get("base"))
     if not p or not 30 <= p <= 300:

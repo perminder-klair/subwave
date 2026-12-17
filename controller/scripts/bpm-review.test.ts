@@ -16,8 +16,9 @@ process.env.NAVIDROME_PASS = 'test';
 let measured = 120;
 let measuredHead = 118;
 let measuredTail = 124;
-let shadowFailure = false;
-let shadowRequests = 0;
+let pulseFailure = false;
+let pulseSwitch = false;
+let pulseRequests = 0;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -25,11 +26,11 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const payload = JSON.parse(body);
   if (payload.score_librosa_pulse) {
-    shadowRequests++;
-    assert.equal(payload.pulse_context.base, measured);
-    if (shadowFailure) { res.statusCode = 500; res.end('{}'); return; }
-    res.end(JSON.stringify({ ok: true, pulse_shadow: {
-      version: 'librosa-pulse-shadow-v1', bpm: 180, margin: .8, switched: true,
+    pulseRequests++;
+    if (pulseFailure) { res.statusCode = 500; res.end('{}'); return; }
+    res.end(JSON.stringify({ ok: true, pulse_score: {
+      version: 'librosa-pulse-v1', bpm: pulseSwitch ? 180 : payload.pulse_context.base,
+      margin: pulseSwitch ? .8 : 0, switched: pulseSwitch,
     } }));
     return;
   }
@@ -366,59 +367,54 @@ test('automatic tempo agreement requires coverage of both mixing windows and a f
 });
 
 
-test('acoustic shadow records diagnostics without changing apply or review decisions', async () => {
-  const previous = process.env.BPM_ACOUSTIC_SHADOW;
+test('acoustic refinement changes eligible proposals and apply uses the refined tempo', async () => {
   const tempos = [measured, measuredHead, measuredTail];
   [measured, measuredHead, measuredTail] = [120, 118, 124];
-  process.env.BPM_ACOUSTIC_SHADOW = 'true';
-  db.upsertTrackMeta('shadow-test', { title: 'Shadow', duration: 200 });
-  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('shadow-test');
+  pulseSwitch = true;
+  db.upsertTrackMeta('pulse-test', { title: 'Pulse', duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('pulse-test');
   try {
-    const count = shadowRequests;
-    review.startBpmReview('preview', 0, ['shadow-test'], () => false);
+    const count = pulseRequests;
+    review.startBpmReview('preview', 0, ['pulse-test'], () => false);
     await waitForJob();
-    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'shadow-test') as {
-      proposed: number; shadowTrack: number; shadowStatus: string;
+    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'pulse-test') as {
+      proposed: number; previousTrack: number; refinementVersion: string; reason: string | null;
     };
-    assert.equal(shadowRequests, count + 1);
-    assert.equal(row.proposed, measured);
-    assert.equal(row.shadowTrack, 180);
-    assert.equal(row.shadowStatus, 'scored');
-    assert.equal(review.bpmReviewJob()?.shadowSwitched, 1);
-    review.startBpmReview('apply', 0, ['shadow-test'], () => false);
+    assert.equal(pulseRequests, count + 1);
+    assert.equal(row.proposed, 180);
+    assert.equal(row.previousTrack, 120);
+    assert.equal(row.refinementVersion, 'librosa-pulse-v1');
+    assert.equal(row.reason, null);
+    assert.equal(review.bpmReviewJob()?.pulseRefined, 1);
+    review.startBpmReview('apply', 0, ['pulse-test'], () => false);
     await waitForJob();
-    assert.equal((sql.prepare('SELECT bpm FROM tracks WHERE id=?').get('shadow-test') as { bpm: number }).bpm, measured);
-    assert.equal(shadowRequests, count + 1);
+    assert.equal((sql.prepare('SELECT bpm FROM tracks WHERE id=?').get('pulse-test') as { bpm: number }).bpm, 180);
+    assert.equal(pulseRequests, count + 1);
   } finally {
     [measured, measuredHead, measuredTail] = tempos;
-    if (previous === undefined) delete process.env.BPM_ACOUSTIC_SHADOW;
-    else process.env.BPM_ACOUSTIC_SHADOW = previous;
-    sql.prepare('DELETE FROM tracks WHERE id=?').run('shadow-test');
+    pulseSwitch = false;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run('pulse-test');
   }
 });
 
-test('shadow scoring failure preserves the normal preview', async () => {
-  const previous = process.env.BPM_ACOUSTIC_SHADOW;
+test('pulse scoring failure preserves the normal preview', async () => {
   const tempos = [measured, measuredHead, measuredTail];
   [measured, measuredHead, measuredTail] = [120, 118, 124];
-  process.env.BPM_ACOUSTIC_SHADOW = 'true';
-  shadowFailure = true;
-  db.upsertTrackMeta('shadow-failure', { title: 'Shadow failure', duration: 200 });
-  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('shadow-failure');
+  pulseFailure = true;
+  db.upsertTrackMeta('pulse-failure', { title: 'Pulse failure', duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('pulse-failure');
   try {
-    review.startBpmReview('preview', 0, ['shadow-failure'], () => false);
+    review.startBpmReview('preview', 0, ['pulse-failure'], () => false);
     await waitForJob();
-    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'shadow-failure') as {
-      proposed: number; shadowStatus: string;
+    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'pulse-failure') as {
+      proposed: number; refinementVersion: string | null;
     };
     assert.equal(row.proposed, measured);
-    assert.equal(row.shadowStatus, 'unavailable');
-    assert.equal(review.bpmReviewJob()?.shadowFailed, 1);
+    assert.equal(row.refinementVersion, null);
+    assert.equal(review.bpmReviewJob()?.pulseFailed, 1);
   } finally {
     [measured, measuredHead, measuredTail] = tempos;
-    shadowFailure = false;
-    if (previous === undefined) delete process.env.BPM_ACOUSTIC_SHADOW;
-    else process.env.BPM_ACOUSTIC_SHADOW = previous;
-    sql.prepare('DELETE FROM tracks WHERE id=?').run('shadow-failure');
+    pulseFailure = false;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run('pulse-failure');
   }
 });

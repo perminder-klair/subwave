@@ -1,23 +1,13 @@
-// Experimental diagnostics. These values never participate in apply or review decisions.
-import type { LibrosaTempos, PulseShadowScore } from './analyzer.js';
+import type { LibrosaTempos, PulseScore } from './analyzer.js';
 
 type Values = { track: number | null; head: number | null; tail: number | null };
-export type PulseShadow = {
-  status: 'scored' | 'unavailable';
-  version?: string;
-  margin?: number;
-  switched?: boolean;
-  after?: Values;
-};
-
 const ratios = [1, .5, 2, 2 / 3, 1.5, .75, 4 / 3];
 const near = (a: number, b: number) => Math.abs(a / b - 1) <= .03;
 
 // Preserve local drift when a fresh edge supports a subdivision of the new Track.
-// This is an exploratory diagnostic and may also hide genuine tempo changes.
-export function shadowReadings(
-  base: number, after: Values, result: LibrosaTempos, score: PulseShadowScore,
-): PulseShadow {
+export function refinedPulseReadings(
+  base: number, after: Values, result: LibrosaTempos, score: PulseScore,
+): Values {
   const track = score.bpm;
   const edges = { head: after.head, tail: after.tail };
   if (score.switched) {
@@ -30,6 +20,5 @@ export function shadowReadings(
       if (near(value / factor, track)) edges[edge] = Math.round(value / factor * 10) / 10;
     }
   }
-  return { status: 'scored', version: score.version, margin: score.margin, switched: score.switched,
-    after: { track, ...edges } };
+  return { track, ...edges };
 }

@@ -3,17 +3,17 @@ import unittest
 import zlib
 
 import numpy as np
-from bpm_pulse_shadow import MAX_FRAMES, model_score, pack_bands, score_pulse, unpack_bands
+from bpm_pulse import MAX_FRAMES, model_score, pack_bands, score_pulse, unpack_bands
 
 
-class PulseShadowTests(unittest.TestCase):
+class PulseRefinementTests(unittest.TestCase):
     def test_round_trip_and_score(self):
         bands = np.abs(np.random.default_rng(3).normal(size=(3, 1500))).astype("float32")
         encoded = pack_bands(bands, 22050)
         np.testing.assert_array_equal(unpack_bands(encoded), bands)
         result = score_pulse(encoded, dict(base=120, stored=118, head=120, tail=120, vanilla=120,
                                           support=.9, headAccent=.2, tailAccent=.2))
-        self.assertEqual(result["version"], "librosa-pulse-shadow-v1")
+        self.assertEqual(result["version"], "librosa-pulse-v1")
         self.assertTrue(30 <= result["bpm"] <= 300)
 
     def test_reject_invalid_evidence(self):

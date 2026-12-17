@@ -17,6 +17,7 @@ type Suggestion = Track & {
   head: number | null; tail: number | null; oldHead: number | null; oldTail: number | null;
   timeline: string | null;
   fastPulse?: number;
+  previousTrack?: number | null; refinementVersion?: string | null;
   correctedEdge?: 'head' | 'tail' | null; originalEdge?: number | null;
   decision: 'accept' | 'keep' | null; original: number;
 };
@@ -24,6 +25,7 @@ type Job = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
   protectedGrid: number;
+  pulseScored?: number; pulseRefined?: number; pulseFailed?: number;
   staleTail?: number; durationReconciled?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
@@ -138,6 +140,9 @@ export default function SuspectBpmTab() {
               {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
               {' '}· {job.manual} need review · {job.suggested - job.manual} eligible
             </div>}
+            {job.mode === 'preview' && job.pulseScored != null && <div>
+              {job.pulseScored} pulse scores · {job.pulseRefined ?? 0} refined · {job.pulseFailed ?? 0} unavailable
+            </div>}
             {job.mode === 'preview' && job.staleTail != null && <div>
               {job.staleTail} stale Tail windows · Head and Track retained when available
               {job.durationReconciled != null && ` · ${job.durationReconciled} decoded durations used`}
@@ -189,6 +194,7 @@ export default function SuspectBpmTab() {
                   <div>Track {row.original} → {row.proposed}
                     {row.token && <> · Head {row.oldHead ?? '—'} → {row.head ?? '—'} · Tail {row.oldTail ?? '—'} → {row.tail ?? '—'}</>}
                   </div>
+                  {row.previousTrack != null && <div>Acoustic pulse refined from {row.previousTrack} BPM</div>}
                   {!!row.fastPulse && !reviewed && <div>Unusually fast tempo · check for double time</div>}
                   {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM using timing from all three sections.</div>}
                   {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}

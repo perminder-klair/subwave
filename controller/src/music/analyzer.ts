@@ -1522,11 +1522,11 @@ export async function compareLibrosaTempos(
   return result;
 }
 
-export interface PulseShadowScore {
-  version: 'librosa-pulse-shadow-v1'; bpm: number; margin: number; switched: boolean;
+export interface PulseScore {
+  version: 'librosa-pulse-v1'; bpm: number; margin: number; switched: boolean;
 }
 
-export interface PulseShadowContext {
+export interface PulseScoreContext {
   base: number; stored: number; head: number | null; tail: number | null; vanilla: number | null;
   support: number; headAccent: number; tailAccent: number;
 }
@@ -1534,16 +1534,16 @@ export interface PulseShadowContext {
 // The second request scores the transient onset bands. The worker never fetches
 // or decodes the recording again for this operation.
 export async function scoreLibrosaPulse(
-  songId: string, evidence: string, context: PulseShadowContext,
-): Promise<PulseShadowScore> {
+  songId: string, evidence: string, context: PulseScoreContext,
+): Promise<PulseScore> {
   const msg = await rawFacetRequest({
     url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
     pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
-  }, { timeoutMs: 600_000 });
-  const score = (msg as unknown as { pulse_shadow?: PulseShadowScore }).pulse_shadow;
-  if (!score || score.version !== 'librosa-pulse-shadow-v1' || !Number.isFinite(score.bpm)
+  }, 600_000);
+  const score = (msg as unknown as { pulse_score?: PulseScore }).pulse_score;
+  if (!score || score.version !== 'librosa-pulse-v1' || !Number.isFinite(score.bpm)
     || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)
-    || typeof score.switched !== 'boolean') throw new Error('Pulse shadow unavailable');
+    || typeof score.switched !== 'boolean') throw new Error('Pulse score unavailable');
   return score;
 }
 

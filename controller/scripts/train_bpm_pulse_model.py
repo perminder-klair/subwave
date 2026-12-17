@@ -17,7 +17,7 @@ def export(model):
             tree.append([float(n["value"]), int(n["feature_idx"]), float(n["num_threshold"]),
                          int(n["left"]), int(n["right"]), bool(n["is_leaf"]), bool(n["missing_go_to_left"])])
         trees.append(tree)
-    return {"version": "librosa-pulse-shadow-v1", "features": int(model.n_features_in_),
+    return {"version": "librosa-pulse-v1", "features": int(model.n_features_in_),
             "baseline": float(model._baseline_prediction[0, 0]), "trees": trees}
 
 

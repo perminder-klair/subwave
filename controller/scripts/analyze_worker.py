@@ -3339,7 +3339,7 @@ def compare_librosa_tempos(librosa, req):
         tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
         pulse_evidence = None
         if req.get("include_pulse_evidence") is True and sr == 22050:
-            from bpm_pulse_shadow import pulse_track_with_bands, pack_bands
+            from bpm_pulse import pulse_track_with_bands, pack_bands
             tempo, frames, accent, bands = pulse_track_with_bands(librosa, y, sr)
             pulse_evidence = pack_bands(bands, sr)
         else:
@@ -5169,8 +5169,8 @@ def main():
             import librosa
 
             if req.get("score_librosa_pulse") is True:
-                from bpm_pulse_shadow import score_pulse
-                emit({"id": rid, "ok": True, "pulse_shadow": score_pulse(
+                from bpm_pulse import score_pulse
+                emit({"id": rid, "ok": True, "pulse_score": score_pulse(
                     req.get("pulse_evidence"), req.get("pulse_context") or {})})
                 continue
 

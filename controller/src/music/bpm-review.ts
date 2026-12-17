@@ -3,8 +3,7 @@
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos } from './analyzer.js';
-import { shadowReadings, type PulseShadow } from './bpm-pulse-shadow.js';
-import { envBool } from '../util/env.js';
+import { refinedPulseReadings } from './bpm-pulse-refinement.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
@@ -41,7 +40,7 @@ interface Preview {
   pulseReason?: string | null;
   consistentTempo?: boolean;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
-  acousticShadow?: PulseShadow;
+  acousticRefinement?: { version: string; previousTrack: number; margin: number };
 }
 type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
 type TempoChoices = Record<'track' | 'head' | 'tail', TempoChoice>;
@@ -83,6 +82,8 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
 function reviewReason(original: number, proposed: number, preview: Preview, origin: string, stats: TrustStats) {
   if (origin === 'grid' && proposed !== original) return 'Whole-track grid';
   if (preview.pulseReason) return preview.pulseReason;
+  // Only already-eligible proposals can receive this refinement.
+  if (preview.acousticRefinement) return null;
   if (preview.consistentTempo) return null;
   const readings = readingsFor(original, proposed, preview);
   const reasons: string[] = [];
@@ -267,12 +268,9 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
     json_extract(r.preview_json, '$.correction.edge') AS correctedEdge,
     json_extract(r.preview_json, '$.correction.original') AS originalEdge,
     json_extract(r.preview_json, '$.timeline') AS timeline,
-    json_extract(r.preview_json, '$.acousticShadow.status') AS shadowStatus,
-    json_extract(r.preview_json, '$.acousticShadow.version') AS shadowVersion,
-    json_extract(r.preview_json, '$.acousticShadow.margin') AS shadowMargin,
-    json_extract(r.preview_json, '$.acousticShadow.after.track') AS shadowTrack,
-    json_extract(r.preview_json, '$.acousticShadow.after.head') AS shadowHead,
-    json_extract(r.preview_json, '$.acousticShadow.after.tail') AS shadowTail,
+    json_extract(r.preview_json, '$.acousticRefinement.version') AS refinementVersion,
+    json_extract(r.preview_json, '$.acousticRefinement.previousTrack') AS previousTrack,
+    json_extract(r.preview_json, '$.acousticRefinement.margin') AS refinementMargin,
     coalesce(json_extract(r.preview_json, '$.after.tail'), json_extract(r.preview_json, '$.previousTail')) AS tail ` + where + ' ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?').all(limit, offset);
   return { total, rows, trust: { categories: bpmTrustStats(), minConfirmations: MIN_CONFIRMATIONS, maxErrorBound: MAX_ERROR_BOUND } };
 }
@@ -391,7 +389,7 @@ type Job = {
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
   protectedGrid: number;
   staleTail: number; durationReconciled: number; rejectionReasons: Record<string, number>;
-  shadowScored: number; shadowSwitched: number; shadowFailed: number;
+  pulseScored: number; pulseRefined: number; pulseFailed: number;
   reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
@@ -432,11 +430,10 @@ export function startBpmReview(
   if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
   refreshPendingTrust();
   const stats = bpmTrustStats();
-  const shadow = mode === 'preview' && envBool('BPM_ACOUSTIC_SHADOW', false);
   const nonce = getDbNonce();
   const run: Job = { status: 'running', mode, total: 0, processed: 0, suggested: 0,
     protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {},
-    shadowScored: 0, shadowSwitched: 0, shadowFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
+    pulseScored: 0, pulseRefined: 0, pulseFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
   job = run;
   void (async () => {
@@ -483,10 +480,9 @@ export function startBpmReview(
           db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
           let result: LibrosaTempos;
           try {
-            result = await compareLibrosaTempos(id, tailWindowFor(s), shadow);
-          } catch (error) {
-            // An experimental worker failure must not prevent the normal preview.
-            if (!shadow) throw error;
+            result = await compareLibrosaTempos(id, tailWindowFor(s), true);
+          } catch {
+            // An analyzer without pulse support can still provide the normal preview.
             result = await compareLibrosaTempos(id, tailWindowFor(s));
           }
           if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
@@ -504,7 +500,7 @@ export function startBpmReview(
           }
           else if (change === 'unchanged') run.unchanged++;
           else {
-            if (shadow && !change.preview.reason) {
+            if (!change.preview.reason) {
               try {
                 if (!result.pulse_evidence) throw new Error('Pulse evidence unavailable');
                 const score = await scoreLibrosaPulse(id, result.pulse_evidence, {
@@ -513,15 +509,24 @@ export function startBpmReview(
                   support: result.track?.support ?? 0, headAccent: result.head?.accent ?? 0,
                   tailAccent: result.tail?.accent ?? 0,
                 });
-                change.preview.acousticShadow = shadowReadings(change.bpm, {
-                  track: change.bpm, head: change.preview.after.head,
-                  tail: change.preview.after.tail ?? change.preview.previousTail,
-                }, result, score);
-                run.shadowScored++;
-                if (score.switched) run.shadowSwitched++;
+                if (score.switched) {
+                  const previousTrack = change.bpm;
+                  const after = change.preview.after;
+                  const tail = after.tail ?? change.preview.previousTail;
+                  const refined = refinedPulseReadings(previousTrack, {
+                    track: previousTrack, head: after.head, tail,
+                  }, result, score);
+                  change.bpm = score.bpm;
+                  change.preview.after = { track: score.bpm, head: refined.head,
+                    tail: refined.tail === tail ? after.tail : refined.tail };
+                  if (refined.head !== after.head || refined.tail !== tail) delete change.preview.correction;
+                  change.preview.acousticRefinement = { version: score.version, previousTrack, margin: score.margin };
+                  run.pulseRefined++;
+                }
+                run.pulseScored++;
               } catch {
-                change.preview.acousticShadow = { status: 'unavailable' };
-                run.shadowFailed++;
+                // Retain the ordinary proposal when scoring is unavailable.
+                run.pulseFailed++;
               }
             }
             if (run.status !== 'running') { run.skipped++; continue; }
