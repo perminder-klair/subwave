@@ -16,6 +16,7 @@ type Suggestion = Track & {
   stale: number; token: string | null; reason: string | null;
   head: number | null; tail: number | null; oldHead: number | null; oldTail: number | null;
   timeline: string | null;
+  fastPulse?: number;
   correctedEdge?: 'head' | 'tail' | null; originalEdge?: number | null;
   decision: 'accept' | 'keep' | null; original: number;
 };
@@ -177,7 +178,8 @@ export default function SuspectBpmTab() {
                   <div>Track {row.original} → {row.proposed}
                     {row.token && <> · Head {row.oldHead ?? '—'} → {row.head ?? '—'} · Tail {row.oldTail ?? '—'} → {row.tail ?? '—'}</>}
                   </div>
-                  {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM to match the other two readings.</div>}
+                  {!!row.fastPulse && !reviewed && <div>Unusually fast tempo · check for double time</div>}
+                  {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM using timing from all three sections.</div>}
                   {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
                 </div>
               </div>

@@ -12,7 +12,7 @@ import { clearPoolCache } from './picker.js';
 import { clearPlaylistCache } from './show-playlist.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
-import { BPM_READINGS, competingPulse, edgeCorrection, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
+import { BPM_READINGS, competingPulse, edgeCorrection, supportedEdgeCorrection, SUSPICIOUS_BPM, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
   type BpmReading, type TrustCategory } from './bpm-trust.js';
 
 // Recheck on every read and inside each write transaction, including previews
@@ -34,6 +34,7 @@ interface Preview {
   token: string; before: Values; after: Values; previousTail: number | null;
   reason: string | null; state: string; sha: string;
   measured?: Values;
+  supporting?: Values;
   correction?: NonNullable<ReturnType<typeof edgeCorrection>>;
   pulseReason?: string | null;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
@@ -161,18 +162,25 @@ function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change
     head: values.head ?? s.head,
     tail: values.tail && values.tail !== previousTail ? values.tail : s.tail,
   });
-  const correction = edgeCorrection(measured);
+  const supporting = {
+    head: valid(result.head?.supporting), track: valid(result.track?.supporting), tail: valid(result.tail?.supporting),
+  };
+  const strongCorrection = edgeCorrection(measured);
+  const correction = strongCorrection ?? supportedEdgeCorrection(measured, supporting,
+    { head: measured.head ?? s.head, track: catalogue(measured), tail: measured.tail ?? previousTail });
   const aligned = correction ? { ...measured, [correction.edge]: correction.bpm } : measured;
   let bpm = catalogue(aligned);
   const after = effective(aligned);
   if (bpm === s.bpm && JSON.stringify(before) === JSON.stringify(after)) return 'unchanged';
   const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
-    measured, correction: correction ?? undefined, state: s.state, sha: result.source_sha256!,
+    measured, supporting, correction: correction ?? undefined, state: s.state, sha: result.source_sha256!,
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
   preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
   // A proposed Track can itself be double-time. When the track still needs
   // review, keep the corroborated alternative instead of doubling its slow edge.
-  if (preview.reason) {
+  // If a fresh supporting window backs the original Track, keep that
+  // proposal in review instead of overriding it with the stored pulse.
+  if (preview.reason && (!correction || strongCorrection)) {
     const pulse = reviewPulses(measured, { track: s.bpm, head: s.head ?? s.bpm, tail: previousTail ?? s.bpm },
       { track: result.track?.accent, head: result.head?.accent, tail: result.tail?.accent }, stats);
     if (pulse.reason && (!correction || pulse.values.track !== measured.track)) {
@@ -236,6 +244,8 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
     json_extract(r.preview_json, '$.token') AS token, json_extract(r.preview_json, '$.reason') AS reason,
     json_extract(r.preview_json, '$.before.head') AS oldHead, json_extract(r.preview_json, '$.previousTail') AS oldTail,
     json_extract(r.preview_json, '$.after.head') AS head,
+    max(r.proposed_bpm, coalesce(json_extract(r.preview_json, '$.after.head'), 0),
+      coalesce(json_extract(r.preview_json, '$.after.tail'), json_extract(r.preview_json, '$.previousTail'), 0)) > ${SUSPICIOUS_BPM} AS fastPulse,
     json_extract(r.preview_json, '$.correction.edge') AS correctedEdge,
     json_extract(r.preview_json, '$.correction.original') AS originalEdge,
     json_extract(r.preview_json, '$.timeline') AS timeline,

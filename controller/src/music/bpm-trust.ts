@@ -37,6 +37,9 @@ export function categoryFor(reading: BpmReading, before: number | null, after: n
 type Pulses = Record<BpmReading, number | null>;
 export type PulseHistory = Partial<Record<TrustCategory, { total: number; halves: number; doubles: number }>>;
 
+// A station heuristic, not a maximum tempo. A fast reading alone does
+// not tell us that the music is at half speed.
+export const SUSPICIOUS_BPM = 185;
 const near = (a: number | null, b: number) => a != null && Math.abs(a / b - 1) <= .05;
 
 // Require three fresh readings. Keep the edge's local drift, changing only
@@ -51,10 +54,34 @@ export function edgeCorrection({ track, head, tail }: Pulses) {
     const factor = near(rate, track * 2) ? .5 : near(rate, track / 2) ? 2 : null;
     if (!factor) continue;
     const adjusted = rate * factor;
+    if (factor === 2 && adjusted > SUSPICIOUS_BPM) continue;
     if (adjusted < 30 || adjusted > 300 || !near(adjusted, other)) continue;
     return { edge, original: rate, bpm: Math.round(adjusted * 10) / 10 };
   }
   return null;
+}
+
+// One supporting measurement can settle an octave disagreement between
+// two independent readings. It cannot supply a missing catalogue tempo or
+// introduce a previously missing edge. Never use a fallback as evidence.
+export function supportedEdgeCorrection(measured: Pulses, supporting: Pulses, displayed: Pulses) {
+  if (BPM_READINGS.filter(k => measured[k] == null).length !== 1) return null;
+  const evidence = {
+    track: measured.track ?? supporting.track,
+    head: measured.head ?? supporting.head,
+    tail: measured.tail ?? supporting.tail,
+  };
+  const correction = edgeCorrection(evidence);
+  if (!correction || displayed.track == null || !near(evidence.track, displayed.track)) return null;
+  // A weak opposite edge may be following the same half-time pulse as
+  // Track. Preserve a qualified faster reading in the usual tempo range.
+  if (correction.original <= SUSPICIOUS_BPM && correction.bpm < correction.original
+    && measured[correction.edge] != null) return null;
+  // Resolve a visible discrepancy only. A weak edge must confirm the
+  // existing reading's octave before we can adjust that edge.
+  const rate = displayed[correction.edge];
+  if (rate == null || !near(rate, correction.original) || !near(correction.bpm, displayed.track)) return null;
+  return correction;
 }
 
 export function competingPulse(values: Pulses) {
@@ -81,11 +108,12 @@ export function reviewPulses(measured: Pulses, previous: Pulses,
     const lower = BPM_READINGS.filter(other => near(measured[other], rate / 2));
     const higher = BPM_READINGS.filter(other => near(measured[other], rate * 2));
     const label = k === 'track' ? 'Track' : k === 'head' ? 'Head' : 'Tail';
-    if (lower.length && rate >= 60 && (lower.length === 2 || near(previous[k], rate / 2)
+    const fastEdge = k !== 'track' && rate > SUSPICIOUS_BPM && lower.includes('track');
+    if (lower.length && rate >= 60 && (fastEdge || lower.length === 2 || near(previous[k], rate / 2)
       || near(previous.track, rate / 2) || (accents[k] ?? 0) >= .35 || prefers('halves'))) {
       values[k] = Math.round(rate * 5) / 10;
       changes.push(`${label} halved from ${rate}`);
-    } else if (higher.length && rate <= 150 && prefers('doubles')) {
+    } else if (higher.length && rate * 2 <= SUSPICIOUS_BPM && prefers('doubles')) {
       values[k] = Math.round(rate * 20) / 10;
       changes.push(`${label} doubled from ${rate}`);
     }

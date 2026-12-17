@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { categoryFor, competingPulse, edgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
+import { categoryFor, competingPulse, edgeCorrection, supportedEdgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
 process.env.STATE_DIR = dir;
@@ -306,4 +306,34 @@ test('a competing whole-track pulse stays in review instead of doubling the corr
   assert.deepEqual([row.head, row.proposed, row.tail], [85.7, 85.7, 85.7]);
   assert.equal(row.correctedEdge, null);
   assert.equal(review.hasEligibleBpmPreview(0, [id]), false);
+});
+
+test('one supporting reading resolves an existing octave conflict only', () => {
+  const missing = { head: 119.9, track: 120, tail: null };
+  const weak = { head: null, track: null, tail: 240.2 };
+  const displayed = { ...missing, tail: 234.9 };
+  assert.deepEqual(supportedEdgeCorrection(missing, weak, displayed),
+    { edge: 'tail', original: 240.2, bpm: 120.1 });
+  assert.equal(supportedEdgeCorrection(missing, weak, missing), null);
+  assert.equal(supportedEdgeCorrection(missing, weak, { ...displayed, tail: 124 }), null);
+  assert.equal(supportedEdgeCorrection({ ...missing, head: null }, { ...weak, head: 120 }, displayed), null);
+  assert.equal(supportedEdgeCorrection({ ...displayed, track: null }, { ...weak, track: 84 }, displayed), null);
+  assert.equal(supportedEdgeCorrection({ ...displayed, head: null }, { ...weak, head: 120 }, displayed)?.bpm, 117.5);
+});
+
+test('fast pulses require corroboration and a slower edge is never doubled above 185', () => {
+  const fast = { head: 194.3, track: 97.9, tail: 200.1 };
+  assert.deepEqual(reviewPulses(fast, fast, {}, {}).values, { head: 97.2, track: 97.9, tail: 100.1 });
+  const steady = { head: 195, track: 195, tail: 195 };
+  assert.deepEqual(reviewPulses(steady, steady, {}, {}).values, steady);
+  assert.equal(edgeCorrection({ ...steady, head: 97.5 }), null);
+  assert.equal(edgeCorrection({ head: 92.5, track: 185, tail: 185 })?.bpm, 185);
+});
+
+test('a weak window cannot halve an independently measured plausible fast edge', () => {
+  const measured = { head: null, track: 66.8, tail: 134.1 };
+  const supporting = { head: 66.8, track: null, tail: null };
+  assert.equal(supportedEdgeCorrection(measured, supporting, measured), null);
+  const fast = { head: null, track: 167.5, tail: 84.2 };
+  assert.equal(supportedEdgeCorrection(fast, { ...supporting, head: 165.1 }, fast)?.bpm, 168.4);
 });

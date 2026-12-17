@@ -182,6 +182,21 @@ def t_baseline_failure_removes_recovered_wav_but_not_caller_input():
     os.remove(source)
 
 
+def t_supporting_tempo():
+    # Ten beats cannot establish a standalone BPM.
+    short = np.arange(10) * 25
+    assert aw.librosa_local_candidate(120, short, 25600) is None
+    assert aw.supporting_edge_tempo(120, short, 25600) == 120
+    assert aw.supporting_edge_tempo(120, short[:9], 25600) is None
+    assert aw.supporting_edge_tempo(60, short, 25600) is None
+    assert aw.supporting_edge_tempo(120, np.cumsum([10, 40] * 10), 25600) is None
+    partial = aw.librosa_track_candidate(np.arange(0, 60, .5), 120)
+    assert partial["bpm"] is None and partial["supporting"] == 120
+    single = aw.librosa_track_candidate(np.arange(0, 30, .5), 60)
+    assert single["bpm"] is None and single["supporting"] is None
+
+
+test("supporting evidence stays separate from qualified tempos", t_supporting_tempo)
 print("main beat tracking")
 test("a beat tracker exception keeps the rest of analysis", t_main_beat_failure_keeps_independent_analysis)
 test("a successful beat tracker keeps numeric BPM and grids", t_main_beat_success_keeps_numeric_bpm_and_grid)

@@ -3220,6 +3220,24 @@ def librosa_local_candidate(raw, frames, sr, hop_length=512):
     return round(fitted, 1)
 
 
+def supporting_edge_tempo(raw, frames, sr, hop_length=512):
+    """Weaker interval evidence for octave checks only. Never a standalone BPM."""
+    import numpy as np
+
+    if raw is None or not 30 <= raw <= 300 or sr <= 0 or len(frames) < 10:
+        return None
+    times = np.asarray(frames, dtype=np.float64) * hop_length / sr
+    intervals = np.diff(times)
+    if not np.all(np.isfinite(times)) or np.any(intervals <= 0):
+        return None
+    kept = intervals[np.abs(intervals / np.median(intervals) - 1) <= .08]
+    if len(kept) < .70 * len(intervals):
+        return None
+    fit = _section_beat_tempo(times)
+    bpm = fit if fit is not None else 60 / float(np.mean(kept))
+    return round(bpm, 1) if 30 <= bpm <= 300 and abs(bpm / raw - 1) <= .05 else None
+
+
 def librosa_track_candidate(beats, duration_s):
     """Summarise supported 30-second sections, weighted by their actual duration."""
     import numpy as np
@@ -3238,7 +3256,8 @@ def librosa_track_candidate(beats, duration_s):
         return sum(end - start for start, end, value in sections if abs(value / bpm - 1) <= .04)
     best = max(sections, key=lambda x: (support(x[2]), -abs(x[2] - median)))[2]
     fraction = support(best) / duration_s
-    return {"bpm": round(best, 1) if fraction >= .60 else None,
+    supporting = round(best, 1) if .40 <= fraction < .60 and support(best) > 30 else None
+    return {"bpm": round(best, 1) if fraction >= .60 else None, "supporting": supporting,
             "median": round(median, 1), "support": round(fraction, 4), "sections": sections}
 
 
@@ -3304,9 +3323,11 @@ def compare_librosa_tempos(librosa, req):
             tempo, frames, accent = pulse_track(librosa, samples, sr)
             raw = round(float(np.atleast_1d(tempo)[0]), 1)
             previous = opening_candidate(raw, frames, sr)
+            candidate = librosa_local_candidate(raw, frames, sr)
             return {"accent": accent, "raw": raw if 30 <= raw <= 300 else None,
                     "previous": previous if previous is not None else raw,
-                    "candidate": librosa_local_candidate(raw, frames, sr)}
+                    "candidate": candidate,
+                    "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
         head = local(y[:int(ANALYZE_SECONDS * sr)])
         placement = parse_tail_window(req.get("tail_window"))
         end = duration
