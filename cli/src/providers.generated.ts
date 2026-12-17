@@ -150,6 +150,22 @@ export const LLM_PROVIDER_CATALOG = [
     }
   },
   {
+    "id": "hopscotch",
+    "label": "Hopscotch",
+    "longLabel": "Hopscotch (multi-vendor router)",
+    "blurb": "Multi-vendor router",
+    "group": "gateway",
+    "kind": "cloud",
+    "envVar": "HOPSCOTCH_API_KEY",
+    "keyPlaceholder": "ub_live_...",
+    "exampleModel": "z-ai/glm-5.3",
+    "cliLabel": "Hopscotch - multi-vendor",
+    "openaiCompatible": {
+      "baseUrl": "https://api.hopscotchlabs.ai/v1",
+      "reasoning": "openaiModels"
+    }
+  },
+  {
     "id": "anthropic",
     "label": "Anthropic",
     "longLabel": "Anthropic (Claude)",

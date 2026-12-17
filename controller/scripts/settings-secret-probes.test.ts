@@ -136,6 +136,30 @@ test('Cheaper Inference: the model list is read with the saved key, and a refuse
   }
 });
 
+// Hopscotch's GET /v1/models, as it answered a made-up bearer on 2026-12-17:
+// 401 with this body.
+const HOPSCOTCH_BAD_KEY = {
+  error: { message: 'Incorrect API key format.', type: 'authentication_error', param: null, code: 'invalid_api_key' },
+};
+
+test('Hopscotch: a listed model set means the key is valid', async (t) => {
+  const outbound = stubProvider(t, 200, { data: [{ id: 'z-ai/glm-5.3' }] });
+  const r = await testKey({ key: 'HOPSCOTCH_API_KEY', value: 'hs-good' });
+  assert.equal(r.ok, true);
+  assert.equal(r.message, '\u2713 Hopscotch key valid');
+  assert.equal(outbound.length, 1);
+  assert.equal(outbound[0].url, 'https://api.hopscotchlabs.ai/v1/models');
+  assert.equal(outbound[0].method, 'GET');
+  assert.equal(outbound[0].headers.get('authorization'), 'Bearer hs-good');
+});
+
+test('Hopscotch: its 401 invalid_api_key reads as a rejected key', async (t) => {
+  stubProvider(t, 401, HOPSCOTCH_BAD_KEY);
+  const r = await testKey({ key: 'HOPSCOTCH_API_KEY', value: 'hs-bad' });
+  assert.equal(r.ok, false);
+  assert.equal(r.message, 'Key rejected \u2014 check it\'s correct and active');
+});
+
 // keenableSearch sends only a keen_ value, so a Tavily or Brave key left in the
 // shared SEARCH_API_KEY slot is unused, not wrong: it must never reach Keenable
 // or come back as "Key rejected".

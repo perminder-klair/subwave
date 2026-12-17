@@ -68,6 +68,7 @@ test('a fixed-endpoint gateway is tested at its own base URL, not the Ollama def
   for (const [provider, model, prefix] of [
     ['requesty', 'openai/gpt-4o-mini', 'https://router.requesty.ai/v1/'],
     ['cheaperinference', 'gpt-5.4-mini', 'https://api.cheaperinference.com/v1/'],
+    ['hopscotch', 'z-ai/glm-5.3', 'https://api.hopscotchlabs.ai/v1/'],
   ] as const) {
     const outbound: { url: string; auth: string | null }[] = [];
     t.mock.method(globalThis, 'fetch', (async (url: string | URL | Request, init?: RequestInit) => {

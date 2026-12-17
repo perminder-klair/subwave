@@ -22,7 +22,7 @@ test('the LLM list splits into network, vendors and gateways, each in server ord
   assert.deepEqual(shape(LLM_PROVIDER_IDS), [
     ['network', ['ollama', 'openai-compatible', 'locca']],
     ['vendor', ['anthropic', 'openai', 'google', 'deepseek']],
-    ['gateway', ['openrouter', 'requesty', 'cheaperinference', 'gateway']],
+    ['gateway', ['openrouter', 'requesty', 'cheaperinference', 'hopscotch', 'gateway']],
   ]);
 });
 
