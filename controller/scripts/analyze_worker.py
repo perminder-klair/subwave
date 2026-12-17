@@ -3327,11 +3327,11 @@ def compare_librosa_tempos(librosa, req):
                     "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
         head = local(y[:int(ANALYZE_SECONDS * sr)])
         placement = parse_tail_window(req.get("tail_window"))
-        end = duration
-        if placement:
-            if abs(placement["duration_ms"] / 1000 - duration) > 1:
-                return {"librosa_tempos": {"reason": "stale-tail-window"}}
-            end = min(end, placement["end_ms"] / 1000)
+        stale_tail = bool(placement and abs(placement["duration_ms"] / 1000 - duration) > 1)
+        # A stale placement invalidates the Tail window alone. Keep the
+        # independently decoded Head and Track, and never substitute an
+        # unplaced ending for the previously measured musical end.
+        end = 0 if stale_tail else min(duration, placement["end_ms"] / 1000) if placement else duration
         tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
         tempo, frames, accent = pulse_track(librosa, y, sr)
         beats = librosa.frames_to_time(frames, sr=sr)
@@ -3343,7 +3343,7 @@ def compare_librosa_tempos(librosa, req):
             track["bpm"] = None
         return {"librosa_tempos": {
             "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),
-            "duration_s": round(duration, 2), "head": head, "tail": tail,
+            "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail,
             "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
                         "tailStart": max(0.0, end - OUTRO_SECONDS), "tailEnd": end},
             "vanilla_full": float(np.atleast_1d(tempo)[0]), "track": track,

@@ -212,6 +212,32 @@ def t_span_tempo():
     assert aw._diagnostic_tempos(changed, 120)["tail"] == 80
 
 
+def t_stale_tail_keeps_head_and_track():
+    from unittest.mock import patch, MagicMock
+    import tempfile
+    from contextlib import ExitStack
+
+    with tempfile.NamedTemporaryFile() as audio, ExitStack() as stack:
+        source = MagicMock(complete=True, duration_s=100, src_path=audio.name)
+        source.load.return_value = (np.zeros(10000), 100)
+        stack.enter_context(patch.object(aw.FileSource, "from_request", return_value=source))
+        stack.enter_context(patch.object(aw, "pulse_track", return_value=(120, np.arange(200), 0)))
+        stack.enter_context(patch.object(aw, "librosa_local_candidate", return_value=120))
+        stack.enter_context(patch.object(aw, "librosa_track_candidate", return_value={
+            "bpm": 120, "support": 1, "sections": []}))
+        librosa = MagicMock()
+        librosa.frames_to_time.return_value = np.arange(200) * .5
+        result = aw.compare_librosa_tempos(librosa, {"path": audio.name, "complete": True,
+            "tail_window": {"duration_ms": 90000, "end_ms": 89000}})["librosa_tempos"]
+        assert result["stale_tail_window"]
+        assert result["head"]["candidate"] == 120
+        assert result["track"]["bpm"] == 120
+        assert result["tail"] is None
+        assert result["windows"]["tailEnd"] == 0
+        source.close.assert_called_once()
+
+
+test("stale tail placement preserves head and track", t_stale_tail_keeps_head_and_track)
 test("elapsed beat spans and contextual edges preserve real changes", t_span_tempo)
 test("supporting evidence stays separate from qualified tempos", t_supporting_tempo)
 print("main beat tracking")

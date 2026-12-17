@@ -23,7 +23,8 @@ type Suggestion = Track & {
 type Job = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
-  protectedGrid: number; reviewed: number; unchanged: number; rejected: number; manual: number;
+  protectedGrid: number;
+  staleTail?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
 type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
@@ -137,6 +138,15 @@ export default function SuspectBpmTab() {
               {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
               {' '}· {job.manual} need review · {job.suggested - job.manual} eligible
             </div>}
+            {job.mode === 'preview' && job.staleTail != null && <div>
+              {job.staleTail} stale Tail windows · Head and Track retained when available
+            </div>}
+            {job.mode === 'preview' && job.rejectionReasons && Object.keys(job.rejectionReasons).length > 0 &&
+              <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>
+                ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',
+                  'duration-mismatch': 'duration mismatch', 'stale-tail-window': 'stale Tail',
+                  'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
+              ).join(' · ')}</div>}
             {job.waiting && ' · Waiting for quiet time or library maintenance'}
             {job.error && ` · ${job.error}`}
           </div>}
