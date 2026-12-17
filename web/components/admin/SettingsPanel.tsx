@@ -1678,7 +1678,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     <div className="field-hint">
                       Off by default. Only Chrome and Edge listeners use Opus (Safari, iOS and Firefox stay on
                       MP3): equal or better quality at about half the bandwidth, for a second encoder and a
-                      44.1→48 kHz resample. <code>/stream.mp3</code> serves everyone either way.
+                      44.1→48 kHz resample. Track metadata travels as chained Ogg tags.{' '}
+                      <code>/stream.mp3</code> serves everyone either way.
                     </div>
                   </div>
                   <div className="field">
@@ -1762,38 +1763,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
                     (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
                     mobile players never pick it. Track metadata travels as chained Ogg tags.
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            {form && (
-              <Card title="Ogg metadata" sub="Opus ICY compatibility; FLAC tags are automatic">
-                <div className="field">
-                  <div className="flex items-center gap-2">
-                    <Label>Push ICY track titles on the Opus mount</Label>
-                    <Pill tone="ink">restart required</Pill>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Seg
-                      options={[
-                        { id: 'on', label: 'On' },
-                        { id: 'off', label: 'Off' },
-                      ]}
-                      value={form.stream.oggIcyMetadata ? 'on' : 'off'}
-                      onChange={id =>
-                        setForm(f =>
-                          f ? { ...f, stream: { ...f.stream, oggIcyMetadata: id === 'on' } } : f,
-                        )
-                      }
-                    />
-                  </div>
-                  <SettingsFieldError path="stream.oggIcyMetadata" errors={fieldErrors} />
-                  <div className="field-hint">
-                    On by default. Out-of-band ICY updates on <code>/stream.opus</code> only.{' '}
-                    <code>/stream.flac</code> always carries metadata as chained Ogg tags, so a missing{' '}
-                    <code>Icy-MetaInt</code> header there is expected. Receiver support varies, and this does not
-                    carry artwork. MP3 and AAC are unaffected.
                   </div>
                 </div>
               </Card>

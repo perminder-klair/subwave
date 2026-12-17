@@ -67,7 +67,6 @@ export function dangerSavePayload(form: FormState) {
       opusEnabled: form.stream.opusEnabled,
       opusBitrate: n.int('stream.opusBitrate', form.stream.opusBitrate),
       flacEnabled: form.stream.flacEnabled,
-      oggIcyMetadata: form.stream.oggIcyMetadata,
       aacEnabled: form.stream.aacEnabled,
       aacBitrate: n.int('stream.aacBitrate', form.stream.aacBitrate),
       bitrate: n.int('stream.bitrate', form.stream.bitrate),

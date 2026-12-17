@@ -316,7 +316,6 @@ export interface StreamForm {
   aacBitrate: string;
   bitrate: string;
   bufferSeconds: string;
-  oggIcyMetadata: boolean;
   idleWhenEmpty: boolean;
   idleAfterMinutes: string;
   maxListeners: string;
@@ -530,7 +529,6 @@ export interface SettingsData {
       aacBitrate?: number;
       bitrate?: number;
       bufferSeconds?: number;
-      oggIcyMetadata?: boolean;
       idleWhenEmpty?: boolean;
       idleAfterMinutes?: number;
       maxListeners?: number;

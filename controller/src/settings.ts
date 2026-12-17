@@ -586,12 +586,6 @@ export async function load() {
         typeof stored.stream?.bitrate === 'number' && MP3_BITRATE_SET.has(stored.stream.bitrate)
           ? stored.stream.bitrate
           : DEFAULTS.stream.bitrate,
-      // Legacy wire/storage key: it now controls only Opus. Preserve every
-      // stored boolean; FLAC's native metadata policy lives in radio.liq.
-      oggIcyMetadata:
-        typeof stored.stream?.oggIcyMetadata === 'boolean'
-          ? stored.stream.oggIcyMetadata
-          : DEFAULTS.stream.oggIcyMetadata,
       // Bounded against the SAME constant the save path checks
       // (schemas/settings.ts streamSchema), so a value update() accepted always
       // survives a restart. Omitting this line is what made the setting revert
@@ -1695,7 +1689,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
-      'oggIcyMetadata',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
