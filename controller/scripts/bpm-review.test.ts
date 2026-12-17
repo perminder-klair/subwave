@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { categoryFor, competingPulse, edgeCorrection, supportedEdgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
+import { consistentTempo, categoryFor, competingPulse, edgeCorrection, supportedEdgeCorrection, reviewPulses, trustLevel } from '../src/music/bpm-trust.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-bpm-review-'));
 process.env.STATE_DIR = dir;
@@ -336,4 +336,19 @@ test('a weak window cannot halve an independently measured plausible fast edge',
   assert.equal(supportedEdgeCorrection(measured, supporting, measured), null);
   const fast = { head: null, track: 167.5, tail: 84.2 };
   assert.equal(supportedEdgeCorrection(fast, { ...supporting, head: 165.1 }, fast)?.bpm, 168.4);
+});
+
+
+test('automatic tempo agreement requires coverage of both mixing windows and a fresh edge', () => {
+  const track = { support: .95, sections: [[0, 30, 120], [30, 60, 120], [60, 90, 119]] as [number, number, number][] };
+  const windows = { headEnd: 40, tailStart: 70, tailEnd: 90 };
+  const readings = { track: 120, head: 121, tail: 119 };
+  assert.equal(consistentTempo(track, windows, readings, readings), true);
+  assert.equal(consistentTempo({ ...track, support: .7 }, windows, readings, readings), false);
+  assert.equal(consistentTempo(track, undefined, readings, readings), false);
+  assert.equal(consistentTempo(track, { ...windows, tailStart: 90, tailEnd: 110 }, readings, readings), false);
+  assert.equal(consistentTempo(track, windows, { ...readings, head: null, tail: null }, readings), false);
+  assert.equal(consistentTempo(track, windows, readings, { ...readings, tail: 90 }), false);
+  track.sections[2][2] = 90;
+  assert.equal(consistentTempo(track, windows, readings, readings), false);
 });

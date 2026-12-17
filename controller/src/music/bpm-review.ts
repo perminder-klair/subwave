@@ -12,7 +12,7 @@ import { clearPoolCache } from './picker.js';
 import { clearPlaylistCache } from './show-playlist.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
-import { BPM_READINGS, competingPulse, edgeCorrection, supportedEdgeCorrection, SUSPICIOUS_BPM, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
+import { consistentTempo, BPM_READINGS, competingPulse, edgeCorrection, supportedEdgeCorrection, SUSPICIOUS_BPM, reviewPulses, categoryFor, trustLevel, MIN_CONFIRMATIONS, MAX_ERROR_BOUND,
   type BpmReading, type TrustCategory } from './bpm-trust.js';
 
 // Recheck on every read and inside each write transaction, including previews
@@ -37,6 +37,7 @@ interface Preview {
   supporting?: Values;
   correction?: NonNullable<ReturnType<typeof edgeCorrection>>;
   pulseReason?: string | null;
+  consistentTempo?: boolean;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
 }
 type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
@@ -79,6 +80,7 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
 function reviewReason(original: number, proposed: number, preview: Preview, origin: string, stats: TrustStats) {
   if (origin === 'grid' && proposed !== original) return 'Whole-track grid';
   if (preview.pulseReason) return preview.pulseReason;
+  if (preview.consistentTempo) return null;
   const readings = readingsFor(original, proposed, preview);
   const reasons: string[] = [];
   for (const reading of BPM_READINGS) {
@@ -152,6 +154,17 @@ function valid(value?: number | null) {
 interface Change { bpm: number; preview: Preview }
 
 function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
+  const initial = proposeReadings(s, result, stats);
+  const track = result.track;
+  // A partially supported Track may improve a fallback. Keep the original
+  // proposal when using that evidence would create another listening decision.
+  if (!initial || initial === 'unchanged' || initial.preview.reason || initial.preview.after.track
+    || !track?.supporting || !(track.support >= .5) || !(track.sections?.length >= 3)) return initial;
+  const alternative = proposeReadings(s, { ...result, track: { ...track, bpm: track.supporting } }, stats);
+  return alternative && alternative !== 'unchanged' && !alternative.preview.reason ? alternative : initial;
+}
+
+function proposeReadings(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
   const before = { track: s.trackBpm, head: s.head, tail: s.tail };
   const previousTail = s.tail ?? s.outro;
   const measured = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
@@ -175,6 +188,8 @@ function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change
   const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
     measured, supporting, correction: correction ?? undefined, state: s.state, sha: result.source_sha256!,
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
+  if (consistentTempo(result.track, result.windows, measured, aligned)) preview.consistentTempo = true;
+  if (!correction && corroborated(result, measured, previousTail, s.bpm)) preview.consistentTempo = true;
   preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
   // A proposed Track can itself be double-time. When the track still needs
   // review, keep the corroborated alternative instead of doubling its slow edge.
@@ -481,4 +496,28 @@ export function startBpmReview(
     }
   })();
   return true;
+}
+
+// Used only without an edge correction. Never substitute the supporting
+// tempo for a missing measurement. It can corroborate an existing reading.
+function corroborated(result: LibrosaTempos, m: Values, previousTail: number | null, stored: number) {
+  const t = result.track, w = result.windows;
+  if (!t || !w || w.tailStart < w.headEnd || !(w.tailEnd > w.tailStart)) return false;
+  const near = (a: number | null | undefined, b: number) => !!a && Math.abs(a/b-1) <= .04;
+  const bpm = m.track ?? t.supporting;
+  if (!bpm || bpm > SUSPICIOUS_BPM || (t.sections?.filter(([, , value]) => near(value, bpm)).length ?? 0) < 3) return false;
+  const tail = m.tail ?? result.tail?.supporting;
+  if (!tail || !near(tail, bpm) || !near(result.tail?.raw, tail)) return false;
+  if (m.head && !near(m.head, bpm)) return false;
+  if (!m.track) {
+    // Tail alone must also match the closing section of the continuous pass.
+    return !m.head && !!m.tail && near(stored, bpm) && t.sections.some(([from, to, rate]) =>
+      from <= w.tailStart && to >= w.tailEnd && Math.abs(rate/tail-1) <= .02);
+  }
+  if (!(t.support >= .6)) return false;
+  // A plausible double-time alternative needs evidence at both ends.
+  if (bpm * 2 <= SUSPICIOUS_BPM && (!(t.support >= .9) || !near(m.head, bpm))) return false;
+  // Track can double as Head. With neither edge qualified require stronger
+  // coverage and agreement with the existing outro.
+  return !!m.head || !!m.tail || (t.support >= .75 && near(previousTail, bpm));
 }

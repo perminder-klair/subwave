@@ -122,3 +122,30 @@ export function reviewPulses(measured: Pulses, previous: Pulses,
   if (changes.length && !competingPulse(values)) return { values, reason: changes.join(' · ') };
   return { values: measured, reason: null };
 }
+
+// Local estimates may use the continuous pass to resolve subdivisions. Check the
+// actual transition windows too, so a steady middle cannot mask a tempo change.
+export function consistentTempo(
+  track: { support: number; sections: [number, number, number][] } | undefined,
+  windows: { headEnd: number; tailStart: number; tailEnd: number } | undefined,
+  measured: Pulses, aligned: Pulses,
+) {
+  const bpm = measured.track;
+  const sections = track?.sections;
+  if (!bpm || bpm > SUSPICIOUS_BPM || !track || !(track.support >= .9) || !windows
+    || windows.tailStart < windows.headEnd || !sections || sections.length < 3) return false;
+  const agrees = (rate: number | null) => rate != null && Math.abs(rate / bpm - 1) <= .03;
+  if (!agrees(measured.head) && !agrees(measured.tail)) return false;
+  if ([aligned.head, aligned.tail].some(rate => rate != null && !agrees(rate))) return false;
+  const covered = (start: number, end: number) => {
+    let seconds = 0;
+    for (const [from, to, rate] of sections) {
+      const overlap = Math.min(end, to) - Math.max(start, from);
+      if (overlap <= 0) continue;
+      if (!agrees(rate)) return false;
+      seconds += overlap;
+    }
+    return end > start && seconds >= (end - start) / 2;
+  };
+  return covered(0, windows.headEnd) && covered(windows.tailStart, windows.tailEnd);
+}

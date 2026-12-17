@@ -196,6 +196,23 @@ def t_supporting_tempo():
     assert single["bpm"] is None and single["supporting"] is None
 
 
+def t_span_tempo():
+    beats = np.arange(0, 120, .5)
+    assert aw._span_tempo(beats[:11]) is None
+    assert aw._span_tempo([0] * 20) is None
+    assert aw._span_tempo(np.delete(beats, 20)) == 120
+    assert aw._span_tempo(np.r_[beats, np.arange(120, 240, .75)]) is None
+    track = aw.librosa_track_candidate(beats, 120)
+    edge = {"candidate": 80, "supporting": None}
+    assert aw.contextual_edge(edge, beats, 100, 120, track)["candidate"] == 120
+    assert aw.contextual_edge(edge, beats, 100, 120, dict(track, support=.6)) == edge
+    assert aw.contextual_edge(edge, beats[:210], 100, 120, track) == edge
+    changed = np.r_[beats[:200], np.arange(100, 120, .75)]
+    assert aw.contextual_edge(edge, changed, 100, 120, track) == edge
+    assert aw._diagnostic_tempos(changed, 120)["tail"] == 80
+
+
+test("elapsed beat spans and contextual edges preserve real changes", t_span_tempo)
 test("supporting evidence stays separate from qualified tempos", t_supporting_tempo)
 print("main beat tracking")
 test("a beat tracker exception keeps the rest of analysis", t_main_beat_failure_keeps_independent_analysis)

@@ -3139,64 +3139,37 @@ def compare_opening_tempo(librosa, req):
         source.close()
 
 
-# Adapted from AudioMuse-AI tasks/smart_fade_beats.py (Copyright (C) 2025 NeptuneHub, AGPL-3.0-only).
-# https://github.com/NeptuneHub/AudioMuse-AI/blob/adcf1fcd13bcf49b788d827e8b4921b1817aa846/tasks/smart_fade_beats.py
-def _section_beat_tempo(beats):
-    """Return a tempo only when a numbered beat fit is stable and well covered."""
+def _span_tempo(times):
+    """Estimate pulse from overlapping eight-beat spans, in seconds.
+
+    Longer spans average out frame rounding. A dropped beat stretches the
+    spans that cross it, so exclude those spans instead of filling in beats.
+    """
     import numpy as np
 
-    beats = np.sort(np.asarray(beats, dtype=np.float64))
-    if beats.size < 12:
+    times = np.asarray(times, dtype=float)
+    if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
         return None
-    period = float(np.median(np.diff(beats)))
-    if not np.isfinite(period) or period <= 0:
+    spans = times[8:] - times[:-8]
+    centre = np.median(spans)
+    consistent = spans[np.abs(spans - centre) <= centre * .025]
+    if consistent.size < .8 * spans.size:
         return None
-    kept = [beats[0]]
-    index = [0.0]
-    for point in beats[1:]:
-        steps = int(round((point - kept[-1]) / period))
-        if steps >= 1:
-            kept.append(point)
-            index.append(index[-1] + steps)
-    times = np.asarray(kept)
-    index = np.asarray(index)
-    if times.size < 12:
-        return None
-    slope, intercept = np.polyfit(index, times, 1)
-    for _ in range(3):
-        residual = times - (intercept + slope * index)
-        scale = 1.4826 * np.median(np.abs(residual - np.median(residual))) + 1e-4
-        bound = 1.345 * scale
-        weights = np.where(np.abs(residual) <= bound, 1.0,
-                           bound / np.maximum(np.abs(residual), 1e-12))
-        slope, intercept = np.polyfit(index, times, 1, w=np.sqrt(weights))
-    residual = times - (intercept + slope * index)
-    spread = 1.4826 * np.median(np.abs(residual))
-    coverage = np.unique(index).size / (index[-1] - index[0] + 1)
-    if slope <= 0 or spread > 0.04 or coverage < 0.8:
-        return None
-    return 60.0 / float(slope)
+    return 480.0 / float(consistent.mean())
 
 
-# Section selection adapted from AudioMuse-AI tasks/smart_fade_analysis.py (AGPL-3.0-only).
-# https://github.com/NeptuneHub/AudioMuse-AI/blob/adcf1fcd13bcf49b788d827e8b4921b1817aa846/tasks/smart_fade_analysis.py
-def _audiomuse_section_tempos(beats, duration_s, edge_s=30.0):
+def _diagnostic_tempos(beats, duration_s):
+    """Compare the optional grid on the same opening and outro lengths as librosa."""
     import numpy as np
 
-    beats = np.asarray(beats, dtype=np.float64)
-    sections = []
-    for start in np.arange(0.0, duration_s, 30.0):
-        bpm = _section_beat_tempo(beats[(beats >= start) & (beats < start + 30.0)])
-        if bpm is not None:
-            sections.append((float(start), round(bpm, 2)))
-    stable = [bpm for _, bpm in sections]
-    whole = float(np.quantile(stable, 0.5, method="nearest")) if stable else None
-    head = _section_beat_tempo(beats[beats < min(edge_s, duration_s / 2)])
-    tail = _section_beat_tempo(beats[beats >= max(0.0, duration_s - min(edge_s, duration_s / 2))])
-    return {"whole": None if whole is None else round(whole, 2),
-            "head": None if head is None else round(head, 2),
-            "tail": None if tail is None else round(tail, 2),
-            "stable_sections": sections}
+    times = np.asarray(beats, dtype=float)
+    summary = librosa_track_candidate(times, duration_s)
+    return {
+        "whole": summary["bpm"],
+        "head": _span_tempo(times[times < ANALYZE_SECONDS]),
+        "tail": _span_tempo(times[times >= duration_s - OUTRO_SECONDS]),
+        "stable_sections": [(start, bpm) for start, _, bpm in summary["sections"]],
+    }
 
 
 def librosa_local_candidate(raw, frames, sr, hop_length=512):
@@ -3208,13 +3181,13 @@ def librosa_local_candidate(raw, frames, sr, hop_length=512):
     times = np.asarray(frames, dtype=np.float64) * hop_length / sr
     if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
         return None
-    # Require most observed intervals to support the same pulse. The robust fit
-    # alone can bridge missing beats and would otherwise accept sparse evidence.
+    # Check individual intervals too. Alternating short and long gaps can
+    # produce a perfectly regular eight-beat span.
     intervals = np.diff(times)
     period = float(np.median(intervals))
     if period <= 0 or np.mean(np.abs(intervals / period - 1) <= .08) < .85:
         return None
-    fitted = _section_beat_tempo(times)
+    fitted = _span_tempo(times)
     if fitted is None or abs(fitted / raw - 1) > .05:
         return None
     return round(fitted, 1)
@@ -3233,7 +3206,7 @@ def supporting_edge_tempo(raw, frames, sr, hop_length=512):
     kept = intervals[np.abs(intervals / np.median(intervals) - 1) <= .08]
     if len(kept) < .70 * len(intervals):
         return None
-    fit = _section_beat_tempo(times)
+    fit = _span_tempo(times)
     bpm = fit if fit is not None else 60 / float(np.mean(kept))
     return round(bpm, 1) if 30 <= bpm <= 300 and abs(bpm / raw - 1) <= .05 else None
 
@@ -3246,12 +3219,12 @@ def librosa_track_candidate(beats, duration_s):
     sections = []
     for start in np.arange(0.0, duration_s, 30.0):
         end = min(start + 30.0, duration_s)
-        bpm = _section_beat_tempo(beats[(beats >= start) & (beats < end)])
+        bpm = _span_tempo(beats[(beats >= start) & (beats < end)])
         if bpm is not None and 30 <= bpm <= 300:
             sections.append((float(start), float(end), round(bpm, 2)))
     if not sections or duration_s <= 0:
         return {"bpm": None, "median": None, "support": 0.0, "sections": sections}
-    median = float(np.quantile([x[2] for x in sections], .5, method="nearest"))
+    median = float(np.median([x[2] for x in sections]))
     def support(bpm):
         return sum(end - start for start, end, value in sections if abs(value / bpm - 1) <= .04)
     best = max(sections, key=lambda x: (support(x[2]), -abs(x[2] - median)))[2]
@@ -3292,6 +3265,30 @@ def pulse_track(librosa, samples, sr):
         contrast = (pairs[:, 0] - pairs[:, 1]) / np.maximum(pairs.sum(axis=1), 1e-8)
         accent = round(abs(float(np.median(contrast))), 3)
     return tempo, frames, accent
+
+
+def contextual_edge(local, beats, start, end, track):
+    """Check the same window in the continuous pass before changing pulse."""
+    bpm = track["bpm"]
+    if not local or not bpm or bpm > 185 or track["support"] < .9 or len(track["sections"]) < 3:
+        return local
+    window = beats[(beats >= start) & (beats < end)]
+    if window.size < 12 or window[-1] - window[0] < .65 * (end - start):
+        return local
+    rate = _span_tempo(window)
+    if not rate or abs(rate / bpm - 1) > .04:
+        return local
+    observed = local["candidate"] or local["supporting"]
+    if not observed:
+        return local
+    # Short clips can lock onto a different subdivision. Preserve unrelated
+    # tempos and local drift, including a deliberate change at either end.
+    ratios = (2, .5, 3 / 2, 2 / 3, 4 / 3, 3 / 4)
+    if local["candidate"] is None:
+        ratios += (1,)
+    if any(abs(observed / rate / ratio - 1) <= .03 for ratio in ratios):
+        return {**local, "candidate": round(rate, 1), "supporting": None}
+    return local
 
 
 def compare_librosa_tempos(librosa, req):
@@ -3337,7 +3334,10 @@ def compare_librosa_tempos(librosa, req):
             end = min(end, placement["end_ms"] / 1000)
         tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
         tempo, frames, accent = pulse_track(librosa, y, sr)
-        track = librosa_track_candidate(librosa.frames_to_time(frames, sr=sr), duration)
+        beats = librosa.frames_to_time(frames, sr=sr)
+        track = librosa_track_candidate(beats, duration)
+        head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
+        tail = contextual_edge(tail, beats, end - OUTRO_SECONDS, end, track)
         track["accent"] = accent
         if duration < 30:
             track["bpm"] = None
@@ -3392,9 +3392,9 @@ def compare_three_tempos(librosa, req):
             try:
                 y_bt = y if sr == BT_SR else librosa.resample(y, orig_sr=sr, target_sr=BT_SR)
                 bt_beats, _ = beat_this.track(y_bt, BT_SR, librosa)
-                beat_this_result = _audiomuse_section_tempos(bt_beats, source.duration_s)
+                beat_this_result = _diagnostic_tempos(bt_beats, source.duration_s)
             except Exception as exc:  # diagnostic only; retain librosa readings
-                log(f"AudioMuse-style section comparison unavailable ({type(exc).__name__})")
+                log(f"Beat This diagnostic unavailable ({type(exc).__name__})")
         return {"three_tempos": {
             "source_sha256": digest.hexdigest(), "duration_s": source.duration_s,
             "head_raw": head_raw, "head": head, "tail_raw": tail_raw, "tail": tail,
