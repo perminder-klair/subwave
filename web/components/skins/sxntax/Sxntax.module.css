@@ -6,13 +6,85 @@
   font-display: block;
 }
 
+/* Additional cuts from the owner-provided Di Grotesk archive.
+ * Keep this CSS source-only: font binaries are imported locally from that archive. */
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-Italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-BoldItalic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-ExtraBold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-ExtraBoldItalic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-Black.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SX Die Grotesk';
+  src: url('/fonts/DiGrotesk-BlackItalic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 900;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'SX 3270';
   src:
-    url('/fonts/3270SXNTAX-Regular.woff2?sx=v51') format('woff2');
+    url('/fonts/3270SXNTAX-Regular.woff2?sx=v50') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: block;
+}
+
+/* Make the UI's derived foreground/opposing pigments interpolate together.
+ * Without typed custom properties, direct var(--sx-fg) consumers snap even
+ * while inherited `color` fades, producing mixed polarity for several seconds. */
+@property --sx-fg {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #feffff;
+}
+@property --sx-opposing {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #040404;
 }
 
 .root {
@@ -20,6 +92,8 @@
   --sx-frame-stroke: 1.3px;
   --sx-frame-clock: 18px;
   --sx-safe-y: 24px;
+  --sx-player-stage-height: calc(100dvh - var(--sx-safe-y) - var(--sx-safe-y));
+  --sx-lyrics-layout-duration: 580ms;
   --sx-content-width: 100%;
   --sx-content-max: 790px;
   --sx-space-u: clamp(6px, .52vw, 10px);
@@ -51,10 +125,20 @@
   font-family: 'SX Die Grotesk', 'Helvetica Neue', Arial, sans-serif;
   font-variant-ligatures: none;
   isolation: isolate;
-  transition: color 3200ms cubic-bezier(.22,.61,.36,1);
+  transition:
+    color 3200ms cubic-bezier(.22,.61,.36,1),
+    --sx-fg 3200ms cubic-bezier(.22,.61,.36,1),
+    --sx-opposing 3200ms cubic-bezier(.22,.61,.36,1);
 }
 
-.liteVisuals { transition: none; }
+/* ECO does not animate a fluid field, but foreground pigment can still
+ * crossfade cheaply alongside its existing CSS artwork/base transition. */
+.liteVisuals {
+  transition:
+    color 3200ms cubic-bezier(.22,.61,.36,1),
+    --sx-fg 3200ms cubic-bezier(.22,.61,.36,1),
+    --sx-opposing 3200ms cubic-bezier(.22,.61,.36,1);
+}
 
 
 .cssReadyProbe {
@@ -217,23 +301,84 @@
 }
 
 .hero {
-  height: calc(100dvh - (var(--sx-safe-y) * 2));
-  min-height: 0;
+  position: relative;
+  /* Preserve the one-screen stage when content fits, but never position
+   * hero controls underneath the following REQUEST section. Desktop titles
+   * can exceed the viewport just as mobile titles can. */
+  height: auto;
+  min-height: var(--sx-player-stage-height);
 }
 
 .heroStage {
   display: grid;
-  grid-template-rows:
-    minmax(0, 1.618fr)
-    auto
-    minmax(0, 1fr)
-    auto
-    minmax(0, 1fr)
-    auto
-    minmax(0, 1.618fr);
+  grid-template-rows: minmax(var(--sx-lyric-edge-inset), .25fr) auto var(--sx-lyric-section-gap) auto var(--sx-lyric-section-gap) auto minmax(var(--sx-lyric-edge-inset), .25fr);
   width: 100%;
-  height: 100%;
+  box-sizing: border-box;
+  min-height: var(--sx-player-stage-height);
+  transition: grid-template-rows var(--sx-lyrics-layout-duration) cubic-bezier(.22,.61,.36,1);
+  --sx-lyric-edge-inset: clamp(15px, 1.9dvh, 24px);
+  --sx-lyric-unit-gap: clamp(11px, 1.45dvh, 16px);
+  --sx-lyric-section-gap: clamp(17.8px, 2.35dvh, 26px);
+  --sx-identity-heading-height: clamp(56px, 8dvh, 80px);
+  padding-block: var(--sx-lyric-edge-inset);
+}
+
+/* Track identity geometry remains content-responsive in the normal scene. */
+.heroStage .trackCorridor {
   min-height: 0;
+  transition: height var(--sx-track-corridor-glide-ms, 1800ms) cubic-bezier(.22,.72,.18,1);
+}
+
+.heroStage .heroMain { min-width: 0; }
+.heroStage .trackCorridor,
+.heroStage .nowCluster { min-height: 0; }
+
+/* One stage budget: Lyrics receives every remaining pixel between station and
+ * playback modules. The two outer tracks are zero; frame breathing is the
+ * modest stage padding above/below, not another share of available height. */
+.heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) {
+  height: var(--sx-player-stage-height);
+  min-height: var(--sx-player-stage-height);
+  grid-template-rows: 0 auto var(--sx-lyric-section-gap) minmax(0, 1fr) var(--sx-lyric-section-gap) auto 0;
+}
+.heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) .heroMain {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  min-height: 0;
+}
+.heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) .trackCorridor {
+  height: 100%;
+  overflow: hidden;
+  transition: none;
+}
+.heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) .nowCluster {
+  height: 100%;
+  overflow: hidden;
+}
+.heroStage .nowHeading {
+  align-items: flex-start;
+  flex-shrink: 0;
+  margin-bottom: var(--sx-lyric-unit-gap);
+  height: var(--sx-identity-heading-height);
+}
+@media (orientation: landscape) {
+  /* Keep a small optical gutter below the label while the title and artwork
+   * share a top edge; interpolate its position with the Lyrics layout. */
+  .heroStage[data-lyrics-ui-revision] .nowHeading > .liveLabel {
+    transform: translateY(calc((1 - var(--sx-view-layout, 0)) * (var(--sx-identity-heading-height) + var(--sx-lyric-unit-gap) - 100% - 8px)));
+  }
+  .heroStage[data-lyrics-view='artwork'] [data-artwork-surface] .nowCopy {
+    padding-top: calc(var(--sx-system-size) + var(--sx-space-u));
+  }
+}
+.heroStage .progressBlock { margin-top: var(--sx-lyric-unit-gap); }
+.heroStage .trackFacts { margin-top: calc(var(--sx-lyric-unit-gap) / 1.618); }
+.heroStage .progressBlock,
+.heroStage .trackFacts { flex-shrink: 0; }
+/* Embedded showcases allocate the same central rectangle without a viewport
+ * grid; absolute surfaces must not collapse the content-height shell. */
+.contained .heroStage .nowCluster {
+  min-height: calc(var(--sx-identity-heading-height) + var(--sx-lyric-unit-gap) + clamp(250px, 42dvh, 530px));
 }
 
 .heroSpring,
@@ -358,28 +503,128 @@
 
 .nowCluster {
   position: relative;
-  width: min(var(--sx-cluster-width), 100%);
+  width: 100%;
   margin-inline: 0;
   opacity: 1;
-  transition: opacity 150ms ease;
 }
 
+/* Both perspectives inhabit the same song corridor. Keep the default
+ * identity subtree mounted for handoff/geometry probes while Lyrics is active. */
+.nowClusterLyrics { width: 100%; }
+.nowHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sx-space-phi2);
+  min-width: 0;
+  margin-bottom: var(--sx-space-phi);
+}
+.nowHeading > .liveLabel { margin-bottom: 0; flex-shrink: 0; }
+.lyricsTrackIdentity {
+  --sx-lyrics-art-size: clamp(56px, 8dvh, 80px);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sx-lyric-unit-gap, var(--sx-space-phi));
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 78%;
+  height: var(--sx-lyrics-art-size);
+  text-align: right;
+}
+.lyricsIdentityCopy { position: relative; min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; align-self: flex-start; }
+.lyricsIdentityResting { display: flex; flex-direction: column; gap: 3px; }
+.lyricsIdentityInHandoff .lyricsIdentityResting { visibility: hidden; }
+.lyricsIdentityBridge { position: absolute; inset: 0; pointer-events: none; }
+.lyricsCompactOutgoing, .lyricsCompactIncoming, .lyricsCompactOutgoingMass, .lyricsCompactIncomingMass {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 3px; overflow: visible;
+}
+.lyricsCompactOutgoing { opacity: var(--sx-bridge-out-core, 1); }
+.lyricsCompactIncoming { opacity: var(--sx-bridge-in-core, 0); }
+.lyricsCompactOutgoingMass, .lyricsCompactIncomingMass {
+  filter: blur(var(--sx-bridge-mass-blur, 4px));
+  transform: translateZ(0);
+}
+.lyricsCompactOutgoingMass { opacity: var(--sx-bridge-out-mass, 0); }
+.lyricsCompactIncomingMass { opacity: var(--sx-bridge-in-mass, 0); }
+/* Never let an album name determine the seam between the title unit and cover. */
+.lyricsIdentityBridge .lyricsIdentityTitle, .lyricsIdentityBridge .lyricsIdentityArtist, .lyricsIdentityBridge .lyricsIdentityAlbum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lyricsIdentityResting > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lyricsIdentityTitle {
+  font-family: 'SX Die Grotesk', sans-serif;
+  font-size: calc(var(--sx-lyrics-art-size) * .30);
+  font-weight: 700;
+  line-height: 1.08;
+}
+.lyricsIdentityArtist {
+  font-family: 'SX Die Grotesk', sans-serif;
+  font-size: clamp(13px, 1.8dvh, 17px);
+  line-height: 1.15;
+  color: color-mix(in srgb, currentColor 78%, transparent);
+}
+.lyricsIdentityAlbum {
+  font-family: 'SX 3270', ui-monospace, monospace;
+  font-size: clamp(11px, 1.3dvh, 12px);
+  line-height: 1.15;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+}
+.coverPlate.lyricsCoverPlate {
+  width: var(--sx-lyrics-art-size);
+  height: var(--sx-lyrics-art-size);
+  flex: 0 0 var(--sx-lyrics-art-size);
+  align-self: flex-start;
+  position: relative;
+  overflow: visible;
+  border-radius: 6px;
+}
+.lyricsCoverPlate > img, .lyricsCoverPlate > span { overflow: hidden; border-radius: inherit; }
+.lyricsCoverFallback { display: grid; place-items: center; height: 100%; font-family: 'SX 3270', monospace; }
+
+/* One presentation rectangle, regardless of listener preference. Only paint
+ * ownership changes; none of the optical anchors participates in a mode grid. */
+.heroStage .nowCluster {
+  display: grid;
+  grid-template-rows: var(--sx-identity-heading-height) minmax(0, 1fr);
+  gap: var(--sx-lyric-unit-gap);
+  min-height: 0;
+}
+.heroStage .nowHeading { grid-row: 1; }
+.heroStage [data-artwork-surface], .lyricsDocument, .lyricsPending { grid-area: 2 / 1; min-width: 0; min-height: 0; }
+.heroStage [data-artwork-surface] { align-content: start; opacity: 1; }
+.heroStage[data-lyrics-ui-revision] [data-artwork-surface] {
+  position: absolute;
+  top: calc(var(--sx-identity-heading-height) + var(--sx-lyric-unit-gap));
+  left: 0;
+  right: 0;
+  height: auto;
+  grid-area: auto;
+}
+.heroStage .lyricsTrackIdentity { opacity: 0; }
+.lyricsDocument { display: flex; flex-direction: column; height: 100%; overflow: hidden; opacity: 0; }
+.lyricsDocument > [data-lyrics-perspective] { flex: 1 1 0%; width: 100%; height: 100%; max-height: 100%; min-height: 0; }
+.lyricsPending {
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  color: color-mix(in srgb, currentColor 54%, transparent);
+}
+.lyricsPendingDots { display: inline-flex; gap: 5px; align-items: center; opacity: 0; animation: sx-lyrics-pending-in 180ms ease 300ms forwards; }
+.lyricsPendingDots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.lyricsPendingDots i:nth-child(2) { opacity: .66; }.lyricsPendingDots i:nth-child(3) { opacity: .34; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@keyframes sx-lyrics-pending-in { to { opacity: .86; } }
+.heroStage[data-lyrics-view='artwork'] .lyricsTrackIdentity { visibility: hidden; }
+.heroStage:not([data-lyrics-view='lyrics']) .lyricsDocument { pointer-events: none; }
+.heroStage [data-artwork-surface][inert] { pointer-events: none; }
 .trackCorridor {
   position: relative;
   width: 100%;
   overflow: visible;
-  transition: min-height var(--sx-track-corridor-glide-ms, 1800ms) cubic-bezier(.22,.72,.18,1);
+  min-height: 0;
+  transition: height var(--sx-track-corridor-glide-ms, 1800ms) cubic-bezier(.22,.72,.18,1);
 }
-
-/* The corridor itself is the layout animation. Never disable it during a handoff.
- * It expands early to max(old,new), then contracts after the new track settles. */
 .trackHandoff .trackCorridor {
   transition-duration: var(--sx-track-corridor-preposition-ms, 3400ms);
 }
-
-/* Once the incoming semantic layout is mounted, the corridor is allowed to
- * glide toward its final height while paint-only afterimages can continue to
- * hang outside it. Ghost paint must never hold the surrounding sections open. */
 .trackHandoff .trackCorridorRewrite {
   transition-duration: var(--sx-track-corridor-glide-ms, 1800ms);
 }
@@ -446,6 +691,33 @@
   text-shadow:
     0 0 .05em color-mix(in srgb, currentColor 14%, transparent),
     0 0 .16em color-mix(in srgb, currentColor 6%, transparent);
+}
+
+/* P20: one optical contract for hero title, compact identity, and the active lyric.
+ * CurrentColor naturally yields white emission or black absorption; music controls
+ * the halo, never the background brightness. */
+:is(.fullVisuals, .liteVisuals) {
+  --sx-title-glow:
+    0 0 .05em color-mix(in srgb, currentColor calc(var(--sx-halo-near) + var(--sx-audio-halo, 0%)), transparent),
+    0 0 .20em color-mix(in srgb, currentColor calc(var(--sx-halo-mid) + var(--sx-audio-halo, 0%)), transparent),
+    0 0 .52em color-mix(in srgb, currentColor var(--sx-halo-far), transparent);
+}
+/* P19: polarity parity. Existing resting white emission is the baseline.
+ * Dark-type polarity receives a centered dark imprint with comparable edge
+ * presence, not a one-sided drop shadow. Audio drives HALO opacity only:
+ * never luminance of the scene, which would disturb legibility polarity. */
+:is(.fullVisuals, .liteVisuals)[data-light-ambient='false'] { --sx-halo-near: 42%; --sx-halo-mid: 24%; --sx-halo-far: 11%; }
+:is(.fullVisuals, .liteVisuals)[data-light-ambient='true']  { --sx-halo-near: 34%; --sx-halo-mid: 18%; --sx-halo-far: 8%; }
+:is(.fullVisuals, .liteVisuals) .nowCluster:not(.trackDecay):not(.trackRewrite) :is(.titleNormal, .lyricsIdentityTitle) {
+  text-shadow: var(--sx-title-glow);
+}
+:is(.fullVisuals, .liteVisuals) .nowCluster:not(.trackDecay):not(.trackRewrite) .artist,
+:is(.fullVisuals, .liteVisuals) .nowCluster:not(.trackDecay):not(.trackRewrite) .albumLine,
+:is(.fullVisuals, .liteVisuals) .nowCluster:not(.trackDecay):not(.trackRewrite) .lyricsIdentityArtist,
+:is(.fullVisuals, .liteVisuals) .nowCluster:not(.trackDecay):not(.trackRewrite) .lyricsIdentityAlbum {
+  text-shadow:
+    0 0 .065em color-mix(in srgb, currentColor calc(18% + var(--sx-audio-halo, 0%)), transparent),
+    0 0 .20em color-mix(in srgb, currentColor 8%, transparent);
 }
 
 /* QUALITY handoffs are driven by one runtime envelope rather than a stack of
@@ -852,12 +1124,31 @@
 
 .controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--sx-space-u) var(--sx-space-phi2);
+  gap: clamp(2px, .55vw, 9px);
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
   font-size: var(--sx-control-size);
 }
+.controls::-webkit-scrollbar { display: none; }
+.controls > * { flex-shrink: 0; }
+.lyricsIcon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: .22em;
+  vertical-align: -.12em;
+  flex-shrink: 0;
+}
+
 
 .action,
 .textAction,
@@ -1155,14 +1446,7 @@
   letter-spacing: .045em;
   text-transform: uppercase;
 }
-
-/* The mode is not a fact about the song, so it never competes with the facts:
-   it is the quietest thing in the row and the only letter-spaced one. */
-.airSignalsMode {
-  opacity: .42;
-  letter-spacing: .18em;
-}
-
+.airSignalsMode { opacity: .42; letter-spacing: .18em; }
 .airSignal {
   display: inline-flex;
   align-items: baseline;
@@ -1171,19 +1455,11 @@
   border-left: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   white-space: nowrap;
 }
-
-/* Ink IS the reading, and `opacity` is how it is spent: a match is old news and
-   recedes, a clash is the one thing in the row worth the reader's eye so it
-   takes the full ink. Colour stays out of it — the skin holds no palette, and
-   `currentColor` inside a tinted parent would resolve to the tint, not the ink. */
 .airSignal[data-tone='match'] { opacity: .44; }
 .airSignal[data-tone='close'] { opacity: .68; }
 .airSignal[data-tone='loose'] { opacity: .84; }
 .airSignal[data-tone='clash'] { opacity: 1; }
 .airSignal[data-tone='plain'] { opacity: .74; }
-
-/* The direction and the size are the comparison, so they sit one step behind
-   the value they describe. */
 .airSignalDelta { opacity: .72; }
 
 .airSpeaker {
@@ -1503,13 +1779,12 @@
 
 .fullVisuals .crt { opacity: 1; }
 
-/* The CRT modulation used to be multiply-only: white type inherited the
- * phosphor/noise texture, but black type mathematically stayed solid black.
- * In light scenes invert the same neutral modulation and screen it instead.
- * Dark-scene/white-type rendering remains the existing multiply path. */
+/* Newpixie P19: both foreground polarities use absorptive modulation.
+ * The shader reverses the mask phase on a bright scene; SCREEN + invert
+ * previously made the CRT almost invisible against white backgrounds. */
 .fullVisuals[data-light-ambient='true'] .crt {
-  mix-blend-mode: screen;
-  filter: invert(1) contrast(1.42) brightness(0.92);
+  mix-blend-mode: multiply;
+  filter: none;
   opacity: 1;
 }
 
@@ -1573,22 +1848,12 @@
   }
 
   .page { width: calc(100% - var(--sx-space-phi3) - var(--sx-space-phi3)); }
-  .heroStage {
-    grid-template-rows:
-      minmax(0, 1.618fr)
-      auto
-      minmax(0, 1fr)
-      auto
-      minmax(0, 1fr)
-      auto
-      minmax(0, 1.618fr);
-  }
 
   .nowGrid {
     gap: var(--sx-space-phi);
   }
 
-  .controls { gap: var(--sx-space-u) var(--sx-space-phi); }
+  .controls { gap: clamp(2px, .7vw, 7px); }
 
   .requestSection { padding: 60px 0 56px; }
   .feedSection { padding: 64px 0 56px; }
@@ -1622,6 +1887,16 @@
 
 @media (max-width: 480px) {
   .page { width: calc(100% - var(--sx-space-phi2) - var(--sx-space-phi2)); }
+  /* A tall portrait title may push the only Lyrics entry point below the
+   * first viewport. Keep the existing controls row reachable while scrolling
+   * its own hero, without duplicating controls or covering REQUEST afterward.
+   * In a fitting hero, sticky has no positional effect. */
+  .heroStage > .controls {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: color-mix(in srgb, var(--sx-opposing) 94%, transparent);
+  }
   .nowGrid { gap: var(--sx-space-u); }
   .stationLine { white-space: normal; }
   .airRow { grid-template-columns: 50px minmax(0, 1fr); }
@@ -1629,12 +1904,26 @@
   .airArtwork { width: 64px; }
 }
 
+/* A very short screen must scroll the player surface rather than collapse the
+ * lyrics corridor to zero or clip its lower controls. */
+@media (max-height: 600px) {
+  .heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) {
+    height: auto;
+    min-height: var(--sx-player-stage-height);
+  }
+  .heroStage:is([data-lyrics-view='opening'], [data-lyrics-view='lyrics'], [data-lyrics-view='closing']) .heroMain {
+    min-height: 14rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .root,
   .ambientBase,
   .kawarp,
   .action,
   .nowCluster,
-  .tuneOverlay { transition: none; }
+  .tuneOverlay, .trackCorridor, .lyricsPendingDots { transition: none; animation: none; }
+  .heroStage { transition: none; }
 
   .trackRewrite .nowCopy,
   .trackRewrite .coverPlate { animation: none; }
@@ -1660,3 +1949,10 @@
 
 /* v25: startup gauge is an inline critical veil, so it remains coherent even before CSS modules/fonts arrive. */
 .bootGauge { display: none !important; }
+
+/* P12: keep one controls rail in compact embedded and zoomed windows too. */
+.contained .controls { width: 100%; }
+@media (max-width: 480px) {
+  .heroStage .lyricsTrackIdentity { max-width: 68%; }
+  .controls { scroll-padding-inline: var(--sx-space-u); }
+}

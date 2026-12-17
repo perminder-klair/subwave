@@ -11,6 +11,8 @@
 // this module is plumbing, not policy.
 
 import { useMemo } from 'react';
+import { getStationAuthToken } from '@/lib/stationAuth';
+import type { LyricDocument } from '@/components/skins/sxntax/lyrics/lyricsModel';
 import {
   DEFAULT_STATION_ORIGIN,
   useStationOrigin,
@@ -70,6 +72,7 @@ export interface StationClient {
   resolve(path: string | null | undefined): string;
   coverUrl(subsonicId: string): string;
   nowPlaying(): Promise<NowPlayingResponse>;
+  currentLyrics(songId: string, signal?: AbortSignal): Promise<{ songId: string; document: LyricDocument | null }>;
   state(): Promise<StationState>;
   session(): Promise<SessionPayload>;
   /** The caller owns timeout/abort. */
@@ -106,6 +109,20 @@ export function createStationClient(origin: StationOrigin): StationClient {
       const result = await feedJson<NowPlayingResponse>('/now-playing');
       if (!result || !Object.hasOwn(result, 'nowPlaying') || (result.nowPlaying != null && typeof result.nowPlaying.title !== 'string')) {
         throw new Error('Invalid now-playing response');
+      }
+      return result;
+    },
+    currentLyrics: async (songId, signal) => {
+      const token = getStationAuthToken();
+      const response = await fetch(`${api}/lyrics/current?songId=${encodeURIComponent(songId)}`, {
+        cache: 'no-store',
+        signal: signal ?? AbortSignal.timeout(15_000),
+        ...(token ? { headers: { 'x-station-auth': token } } : {}),
+      });
+      if (!response.ok) throw new Error(`lyrics fetch ${response.status}`);
+      const result = await json<{ songId: string; document: LyricDocument | null }>(response);
+      if (result?.songId !== songId || !Object.hasOwn(result, 'document')) {
+        throw new Error('Invalid lyrics response');
       }
       return result;
     },

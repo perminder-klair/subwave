@@ -16,6 +16,14 @@ import {
 } from 'react';
 import styles from './Sxntax.module.css';
 import RadioFrame from './RadioFrame';
+import LyricsPerspective from './lyrics/LyricsPerspective';
+import { useCurrentLyrics } from './lyrics/useCurrentLyrics';
+import { canShowLyrics, shouldKeepLyricsScene, shouldShowRequestedLyrics } from './lyrics/lyricsMode';
+import { presentedLyricPosition } from './lyrics/presentedLyricsClock';
+import { lyricsOpeningScrollTop } from './lyrics/lyricsFrame';
+import { useLyricsPresentation } from './lyrics/useLyricsPresentation';
+import { safeLyricsPositionMs } from './lyrics/lyricsPosition';
+import type { LyricsPreviewMode } from './lyrics/lyricsPreview';
 import {
   usePlayerActions,
   usePlayerAudio,
@@ -25,6 +33,7 @@ import { useTuneInGate } from '@/components/player/useTuneInGate';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useLiteMode } from '@/hooks/useLiteMode';
 import { useCoverColors } from '@/hooks/useCoverColors';
+import { artworkFadeColor, nextArtworkPolarity, parseArtworkRgb, type ArtworkPolarityFade, type ArtworkRgb } from './phosphoriaArtworkPolarity';
 import { useElapsed } from '@/hooks/useElapsed';
 import { useClock } from '@/lib/hooks';
 import { REQUEST_NAME_MAX, REQUEST_TEXT_MAX } from '@/lib/schemas.generated';
@@ -93,6 +102,20 @@ type TrackHandoffPresentation = {
   incomingTypography: TrackTypographySnapshot | null;
 };
 
+type TrackGeometrySource = {
+  subsonic_id?: string | null;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  year?: number | string | null;
+};
+
+type TrackGeometry = {
+  key: string;
+  height: number;
+  fit: PreparedTrackFit | null;
+};
+
 const FullEffects = lazy(() => import('./SxntaxFullEffects'));
 const loadScheduleModal = () => import('./ScheduleModal');
 const ScheduleModal = lazy(loadScheduleModal);
@@ -101,10 +124,8 @@ const AMBIENT_TRANSITION_MS = 10_000;
 // typographic identity settle one golden-ratio step sooner.
 const TRACK_HANDOFF_MS = 6_180;
 const TRACK_SWAP_PROGRESS = 0.5;
-// Growing identities keep the outgoing semantic DOM hidden under the paint-only
-// bridge until the corridor reaches the incoming geometry. Shrinking identities
-// can swap at crossover and contract under the bridge. Both paths therefore
-// occupy essentially the same 6.18 s visual window as the phosphor handoff.
+// Preserve the measured normal-scene corridor choreography. Lyrics mode opts
+// out of this observer and uses the fixed viewport budget instead.
 const TRACK_CORRIDOR_PREPOSITION_MS = TRACK_HANDOFF_MS;
 const TRACK_CORRIDOR_GLIDE_MS = Math.round(TRACK_HANDOFF_MS * (1 - TRACK_SWAP_PROGRESS));
 const GATE_RELEASE_MS_LITE = 0;
@@ -154,23 +175,6 @@ function LiteAmbient() {
   return <div className={styles.liteAmbient} aria-hidden="true" />;
 }
 
-
-function parseRgb(value: string | null): [number, number, number] | null {
-  if (!value) return null;
-  const match = value.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function relativeLuminance(value: string | null): number {
-  const rgb = parseRgb(value);
-  if (!rgb) return 0;
-  const linear = rgb.map(channel => {
-    const s = channel / 255;
-    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0);
-}
 
 function stationClockSeconds(now: Date | null, timezone: string | null, locale: string): string {
   if (!now) return '';
@@ -225,6 +229,37 @@ function readTrackTypography(stage: HTMLElement | null): TrackTypographySnapshot
     titleOpticalInset: style.getPropertyValue('--sx-title-optical-inset').trim(),
     artistOpticalInset: style.getPropertyValue('--sx-artist-optical-inset').trim(),
     albumOpticalInset: style.getPropertyValue('--sx-album-optical-inset').trim(),
+  };
+}
+
+/** The hidden, independent probe is the sole source of normal-scene height.
+ * Never measure the live corridor after writing a height back to it. */
+function measureTrackGeometry(
+  key: string,
+  track: TrackGeometrySource | null,
+  stage: HTMLElement | null,
+  node: HTMLElement | null,
+): TrackGeometry | null {
+  if (!node) return null;
+  const height = node.getBoundingClientRect().height;
+  if (height <= 0) return null;
+  const typography = readTrackTypography(stage);
+  const title = track?.title ?? 'Somewhere on the dial';
+  const artist = track?.artist ?? 'Unknown artist';
+  const album = [track?.album, track?.year].filter(Boolean).join(' · ') || 'live broadcast';
+  return {
+    key,
+    height,
+    fit: stage && typography ? {
+      key,
+      title,
+      artist,
+      album,
+      hasCover: Boolean(track?.subsonic_id),
+      stageWidth: stage.clientWidth,
+      stageHeight: stage.clientHeight,
+      typography,
+    } : null,
   };
 }
 
@@ -291,16 +326,11 @@ function NerdIcon({ children }: { children: string }) {
   return <span className={styles.nerdIcon} aria-hidden="true">{children}</span>;
 }
 
-// The AIR log's machine line: the picker's own numbers, printed where an LLM
-// sentence would go. A pick that carries `why` has no prose behind it, so this
-// IS the reason. Monochrome by contract — the skin holds no palette — so a
-// chip's ink carries its compatibility: a match recedes, a clash is the
-// loudest mark in the row. Absent facts are already dropped upstream.
 const PICK_WHY_ICON: Record<PickWhySignal['key'], string> = {
-  bpm: '\u{F07DD}',   // metronome
-  key: '\u{F084}',    // key
-  clap: '\u{F0555}',  // vector link — audio-space proximity
-  fresh: '\u{F017}',  // clock
+  bpm: '\u{F07DD}',
+  key: '\u{F084}',
+  clap: '\u{F0555}',
+  fresh: '\u{F017}',
 };
 const PICK_WHY_LABEL: Record<PickWhySignal['key'], string> = {
   bpm: 'tempo',
@@ -326,6 +356,17 @@ function AirSignals({ why }: { why: PickWhy }) {
         </span>
       ))}
     </div>
+  );
+}
+
+// Inline icon, intentionally independent of the aggressively subsetted 3270 Nerd Font.
+function LyricsIcon() {
+  return (
+    <svg className={styles.lyricsIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.6" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" focusable="false">
+      <path d="M6 3.5h9l3 3V20.5H6z" />
+      <path d="M15 3.5v3h3M9 10h6M9 13.5h6M9 17h4" />
+    </svg>
   );
 }
 
@@ -527,7 +568,13 @@ function AdaptiveTrackTitle({
         applyCandidate(text, size);
 
         const header = rectHeight('[data-hero-header]');
-        const now = rectHeight('[data-hero-now]');
+        // The shared corridor fills its grid cell in BOTH views. Fit the
+        // natural identity, never that allocated cell or the hidden transcript.
+        const naturalCopy = rectHeight('[data-hero-copy]');
+        const naturalCover = rectHeight('[data-artwork-surface] > figure');
+        const portrait = stage.clientHeight > stage.clientWidth;
+        const now = rectHeight('[data-hero-heading]') + 16 + (portrait
+          ? naturalCopy + naturalCover + 16 : Math.max(naturalCopy, naturalCover));
         const controls = rectHeight('[data-hero-controls]');
         const outerHeight = (selector: string) => {
           const node = stage.querySelector<HTMLElement>(selector);
@@ -722,7 +769,7 @@ function AdaptiveTrackTitle({
   );
 }
 
-const SXNTAX_SKIN_REVISION = 'v49-eco-recovery';
+const SXNTAX_SKIN_REVISION = 'p21-3-elastic-reconcile';
 
 export default function SxntaxSkin({ contained }: SkinProps) {
   const client = useStationClient();
@@ -731,7 +778,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     trackStartedAt, trackPausedAt, timezone, locale,
   } = usePlayerFeed();
   const {
-    audioRef, tunedIn, volume, muted, offline, signal,
+    audioRef, audioElement, tunedIn, volume, muted, offline, signal,
   } = usePlayerAudio();
   const { toggleMute } = usePlayerActions();
   const { showOverlay, tuneInFromOverlay, handleTune } = useTuneInGate();
@@ -756,10 +803,79 @@ export default function SxntaxSkin({ contained }: SkinProps) {
   const [feedReadyFallback, setFeedReadyFallback] = useState(false);
   const [bootReady, setBootReady] = useState(false);
   const [showBootGauge, setShowBootGauge] = useState(false);
+  // User intent survives unavailable songs; actual visibility follows this song’s verified document.
+  const [lyricsWanted, setLyricsWanted] = useState(false);
+  const [lyricsPreview, setLyricsPreview] = useState<LyricsPreviewMode | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const transitionProgressRef = useRef(0);
+  const handoffActiveRef = useRef(false);
+  const handoffLeaseRef = useRef<ReturnType<typeof createHandoffLease> | null>(null);
+  const lyricsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const lyricsFrameRequestedRef = useRef(false);
+  const nowClusterRef = useRef<HTMLDivElement | null>(null);
   const [transitionTuning] = useState<TransitionTuning>(() => readTransitionTuning());
 
-  const elapsed = useElapsed(trackStartedAt, trackPausedAt);
+  // Visual QA fixtures are strictly development-only and never substitute
+  // for actual Navidrome lyrics in production.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'development') return;
+    const mode = new URLSearchParams(window.location.search).get('lyricsDemo');
+    if (mode === 'plain' || mode === 'line' || mode === 'word') setLyricsPreview(mode);
+  }, []);
+
+  const closeLyrics = useCallback(() => {
+    setLyricsWanted(false);
+    requestAnimationFrame(() => lyricsTriggerRef.current?.focus());
+  }, []);
+
   const clock = useClock();
+  const elapsed = useElapsed(trackStartedAt, trackPausedAt);
+  // Prefetch the AIRING recording, not the delayed outgoing identity. The
+  // track handoff remains the sole authority for when incoming text may paint.
+  const lyricsSongId = nowPlaying?.subsonic_id ?? null;
+  // Availability is resolved before the listener opens Lyrics, so an empty
+  // Navidrome record disables the control instead of opening an empty view.
+  // Fetch on an explicit lyrics request, not once per listener for every song.
+  const liveLyrics = useCurrentLyrics(client, lyricsSongId, Boolean(lyricsSongId) && !offline && !lyricsPreview, tunedIn);
+  const lyricsAvailable = canShowLyrics(liveLyrics.status, liveLyrics.document, Boolean(lyricsPreview));
+  const lyricsOpen = shouldShowRequestedLyrics(lyricsWanted, liveLyrics.status, liveLyrics.document, Boolean(lyricsPreview), offline);
+  // Loading/error is a neutral lyric scene, never a claim of confirmed absence.
+  const lyricsSceneRequested = shouldKeepLyricsScene(lyricsWanted, liveLyrics.status, Boolean(lyricsPreview), offline);
+  const presentedMatchesAiring = trackIdentity(presentedTrack) === trackIdentity(nowPlaying);
+  const lyricDocumentKey = presentedMatchesAiring ? liveLyrics.document?.id ?? null : null;
+  const { phase: lyricsViewPhase, mounted: lyricsSurfaceActive } = useLyricsPresentation(
+    rootRef, lyricsSceneRequested, lyricDocumentKey, lite, transitionProgressRef, handoffActiveRef, bootReady,
+  );
+
+
+  useEffect(() => {
+    // A fallback is not a user action. Restore Lyrics automatically when the
+    // next eligible song arrives, but never display a stale document while loading.
+    if (lyricsWanted && !lyricsOpen && typeof document !== 'undefined') {
+      const focused = document.activeElement;
+      if (focused instanceof Element && focused.closest('[data-lyrics-perspective]')) {
+        requestAnimationFrame(() => nowClusterRef.current?.focus({ preventScroll: true }));
+      }
+    }
+  }, [lyricsWanted, lyricsOpen]);
+  // On a stale startedAt the displayed elapsed clock can exceed the track's
+  // actual duration by hours. Never use that to jump into the final lyric.
+  const currentAiringLyricMs = tunedIn && !offline && streamOnline !== false && trackStartedAt !== null
+    ? safeLyricsPositionMs(elapsed, presentedTrack?.duration ?? null) : null;
+  // The station's clock switches to incoming audio BEFORE the outgoing title
+  // finishes its handoff. Never drive the outgoing lyric renderer with the new
+  // song's near-zero position: that was a separate source of the top-of-song jump.
+  const [lastPresentedLyricPosition, setLastPresentedLyricPosition] = useState<{key: string; ms: number | null}>({key: '', ms: null});
+  useEffect(() => {
+    if (presentedMatchesAiring && currentAiringLyricMs !== null) {
+      const key = trackIdentity(presentedTrack);
+      setLastPresentedLyricPosition(previous => previous.key === key && previous.ms === currentAiringLyricMs
+        ? previous : {key, ms: currentAiringLyricMs});
+    }
+  }, [presentedMatchesAiring, currentAiringLyricMs, presentedTrack]);
+  const lyricsEstimatedMs = presentedLyricPosition(
+    trackIdentity(presentedTrack), trackIdentity(nowPlaying), currentAiringLyricMs, lastPresentedLyricPosition,
+  );
   const stationLocale = normalizeStationLocale(locale);
   const { stationName, djName, showName } = stationIdentity(dj, activeShow, context);
   const listenerCount = listenerCountOf(listeners);
@@ -771,25 +887,48 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     nowPlaying,
     messages: session.messages,
     leadMs: Math.min(60, Math.max(0, stream?.bufferSeconds ?? 0)) * 1000,
-    nowMs: clock?.getTime() ?? Date.now(),
+    nowMs: clock?.getTime() ?? 0,
   }), [state, nowPlaying, session.messages, stream?.bufferSeconds, clock]);
   const upNext = air.next;
 
   const like = useTrackLike();
   const adjustVolume = useVolumeNudge();
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const scheduleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const scheduleId = useId();
   const transitionIntensityRef = useRef(0);
-  const transitionProgressRef = useRef(0);
-  const handoffActiveRef = useRef(false);
   const requestRef = useRef<HTMLTextAreaElement | null>(null);
   const requestSectionRef = useRef<HTMLElement | null>(null);
   const airSectionRef = useRef<HTMLElement | null>(null);
   const scrollportRef = useRef<HTMLDivElement | null>(null);
   const heroStageRef = useRef<HTMLDivElement | null>(null);
-  const nowClusterRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    // Only an explicit Lyrics open may move the outer page. Never reframe on
+    // clock ticks, song handoffs, missing documents or background updates.
+    if (!lyricsOpen || !lyricsSurfaceActive || !lyricsFrameRequestedRef.current) return;
+    // Wait one animation frame for the nested transcript to establish its
+    // initial (instant) follow position. Measuring synchronously here used an
+    // outdated line rectangle, then scrolled the entire hero too far.
+    const raf = requestAnimationFrame(() => {
+      lyricsFrameRequestedRef.current = false;
+      const outer = scrollportRef.current;
+      const stage = heroStageRef.current;
+      const region = stage?.querySelector<HTMLElement>('[data-lyrics-scroll]');
+      if (!outer || !stage || !region) return;
+      const outerRect = outer.getBoundingClientRect();
+      const heroRect = stage.getBoundingClientRect();
+      const top = lyricsOpeningScrollTop({
+        outerTop: outerRect.top,
+        outerHeight: outer.clientHeight,
+        outerScrollTop: outer.scrollTop,
+        heroTop: heroRect.top,
+        heroHeight: heroRect.height,
+      });
+      outer.scrollTo({ top, behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [lyricsOpen, lyricsSurfaceActive]);
+
   const geometryProbeStageRef = useRef<HTMLDivElement | null>(null);
   const geometryProbeNowRef = useRef<HTMLDivElement | null>(null);
   const incomingGeometryRef = useRef<{
@@ -841,6 +980,9 @@ export default function SxntaxSkin({ contained }: SkinProps) {
             document.fonts.load('18px "SX 3270"'),
           ]);
         }
+      } catch {
+        // Local font loss uses the declared fallback stack and its measured
+        // geometry; it must not leak an unhandled font-load rejection.
       } finally {
         if (!cancelled) setFontsReady(true);
         window.clearTimeout(timeout);
@@ -924,61 +1066,47 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     if (uiReady) setShowBootGauge(false);
   }, [uiReady]);
 
-  // Geometry changes are kept in normal document flow. Before a track handoff,
-  // reserve the larger of the outgoing/incoming track boxes and let that single
-  // corridor animate early. This moves the broadcast header and lower telemetry
-  // out of the way without FLIP transforms or a second competing hero layout.
-  // Stable playback follows the live track height. During a handoff, the corridor
-  // expands to max(outgoing, incoming) before the bloom ramp, so broadcast status
-  // and lower telemetry travel to safe positions in ordinary layout flow. The
-  // corridor only contracts to the incoming height after the handoff finishes.
+  // Observe the independent incoming-track probe, never the live corridor.
+  // The probe owns content-fit geometry; its output is applied one-way to the
+  // normal scene. Lyrics uses the CSS grid's remaining-height track directly.
   useLayoutEffect(() => {
-    const node = nowClusterRef.current;
+    const node = geometryProbeNowRef.current;
     if (!node) return;
-    const sync = () => {
-      if (presentationPhase !== 'stable') return;
-      const height = node.getBoundingClientRect().height;
-      if (height > 0) setTrackCorridorHeight(height);
-    };
-    sync();
-    const observer = new ResizeObserver(sync);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [presentationPhase, presentedTrack]);
-
-  useLayoutEffect(() => {
+    const key = incomingTrackKey;
     let rafA = 0;
     let rafB = 0;
-    rafA = requestAnimationFrame(() => {
-      rafB = requestAnimationFrame(() => {
-        const node = geometryProbeNowRef.current;
-        if (!node) return;
-        const height = node.getBoundingClientRect().height;
-        if (height > 0) {
-          const stage = geometryProbeStageRef.current;
-          const typography = readTrackTypography(stage);
-          incomingGeometryRef.current = {
-            key: incomingTrackKey,
-            height,
-            fit: stage && typography ? {
-              key: incomingTrackKey,
-              title: nowPlaying?.title ?? 'Somewhere on the dial',
-              artist: nowPlaying?.artist ?? 'Unknown artist',
-              album: [nowPlaying?.album, nowPlaying?.year].filter(Boolean).join(' · ') || 'live broadcast',
-              hasCover: Boolean(nowPlaying?.subsonic_id),
-              stageWidth: stage.clientWidth,
-              stageHeight: stage.clientHeight,
-              typography,
-            } : null,
-          };
-        }
+    let revision = 0;
+    let disposed = false;
+
+    const measure = () => {
+      revision += 1;
+      const currentRevision = revision;
+      if (rafA) cancelAnimationFrame(rafA);
+      if (rafB) cancelAnimationFrame(rafB);
+      rafA = requestAnimationFrame(() => {
+        rafB = requestAnimationFrame(() => {
+          if (disposed || currentRevision !== revision || trackIdentity(nowPlaying) !== key) return;
+          const geometry = measureTrackGeometry(key, nowPlaying, geometryProbeStageRef.current, node);
+          if (!geometry) return;
+          incomingGeometryRef.current = geometry;
+          if (lyricsViewPhase === 'artwork' && presentationPhase === 'stable') {
+            setTrackCorridorHeight(previous => previous === geometry.height ? previous : geometry.height);
+          }
+        });
       });
-    });
-    return () => {
-      cancelAnimationFrame(rafA);
-      cancelAnimationFrame(rafB);
     };
-  }, [incomingTrackKey, nowPlaying?.album, nowPlaying?.artist, nowPlaying?.title, nowPlaying?.year]);
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => {
+      disposed = true;
+      revision += 1;
+      observer.disconnect();
+      if (rafA) cancelAnimationFrame(rafA);
+      if (rafB) cancelAnimationFrame(rafB);
+    };
+  }, [incomingTrackKey, lyricsViewPhase, nowPlaying, presentationPhase]);
 
   const awaitIncomingGeometry = useCallback(async (key: string, timeoutMs = 700) => {
     const started = performance.now();
@@ -1094,6 +1222,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     if (incomingTrackKey === presentedTrackKeyRef.current) return;
 
     const lease = createHandoffLease();
+    handoffLeaseRef.current = lease;
     let frame = 0;
     let swapped = false;
     let liveFitRequested = false;
@@ -1136,17 +1265,14 @@ export default function SxntaxSkin({ contained }: SkinProps) {
       if (!lease.isCurrent()) return;
       const incomingHeight = incomingGeometry?.height ?? null;
       setPreparedTrackFit(incomingGeometry?.fit ?? null);
-      const outgoingHeight = nowClusterRef.current?.getBoundingClientRect().height ?? trackCorridorHeight ?? 0;
+      const outgoingHeight = trackCorridorHeight ?? nowClusterRef.current?.getBoundingClientRect().height ?? 0;
       const growing = incomingHeight != null && incomingHeight > outgoingHeight + 1;
       const shrinking = incomingHeight != null && incomingHeight < outgoingHeight - 1;
       const safeHeight = Math.max(outgoingHeight, incomingHeight ?? 0);
 
-      // Start layout motion and phosphor paint in the same commit. For a larger
-      // incoming identity the outgoing semantic DOM remains mounted (but hidden)
-      // while min-height glides all the way to the measured incoming geometry.
-      // The paint-only incoming bridge can therefore resolve during expansion
-      // without exposing empty pre-roll or forcing an early layout snap.
       if (safeHeight > 0) setTrackCorridorHeight(safeHeight);
+      // Layout remains bounded by the stage for every track. Typography, art,
+      // and identity still use the full existing phosphor handoff choreography.
       const outgoingTypography = readTrackTypography(heroStageRef.current);
       const incomingTypography = incomingGeometry?.fit?.typography ?? outgoingTypography;
       const outgoingCoverSize = Number.parseFloat(outgoingTypography?.coverSize ?? '');
@@ -1187,9 +1313,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
           presentedTrackKeyRef.current = incomingTrackKey;
           setPresentedTrack(incomingTrack);
           setPresentationPhase('rewrite');
-          if (shrinking && incomingHeight) {
-            setTrackCorridorHeight(incomingHeight);
-          }
+          if (shrinking && incomingHeight) setTrackCorridorHeight(incomingHeight);
         }
 
         if (progress >= 1) {
@@ -1200,7 +1324,6 @@ export default function SxntaxSkin({ contained }: SkinProps) {
             setPresentationPhase('rewrite');
           }
           if (incomingHeight) setTrackCorridorHeight(incomingHeight);
-
           // Request one explicit final solve only after the synchronized layout
           // window has completed. Keep the incoming bridge painted until that
           // revision reports settled, so the fitted live title can never resize
@@ -1231,6 +1354,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
 
     return () => {
       lease.cancel();
+      if (handoffLeaseRef.current === lease) handoffLeaseRef.current = null;
       cancelAnimationFrame(frame);
       timers.forEach(id => window.clearTimeout(id));
       settleTrackHandoff();
@@ -1384,6 +1508,35 @@ export default function SxntaxSkin({ contained }: SkinProps) {
   const [coverFailed, setCoverFailed] = useState(false);
   useEffect(() => setCoverFailed(false), [coverSrc]);
   const visibleCoverSrc = coverSrc && !coverFailed ? coverSrc : null;
+  // Exit snapshots are keyed to BOTH semantic identities. They may survive a
+  // view close, but never a new airing recording or a delayed document lookup.
+  type VisibleLyricSnapshot = {key: string; document: NonNullable<typeof liveLyrics.document>;
+    title: string; artist: string; album: string; cover: string | null;
+    positionMs: number | null; duration: number | null};
+  const [lastLyricsSnapshot, setLastLyricsSnapshot] = useState<VisibleLyricSnapshot | null>(null);
+  const liveLyricSnapshot: VisibleLyricSnapshot | null = lyricsOpen && presentedMatchesAiring && liveLyrics.document ? {
+    key: trackIdentity(presentedTrack), document: liveLyrics.document,
+    title: presentedTrack?.title ?? '', artist: presentedTrack?.artist ?? '',
+    album: [presentedTrack?.album, presentedTrack?.year].filter(Boolean).join(' · '),
+    cover: visibleCoverSrc, positionMs: lyricsEstimatedMs,
+    duration: presentedTrack?.duration ?? null,
+  } : null;
+  // Capture last accepted document after commit; an unavailable next recording
+  // may animate this document out but can never display it as that new song.
+  useLayoutEffect(() => {
+    if (!liveLyricSnapshot) return;
+    setLastLyricsSnapshot(last => last?.key === liveLyricSnapshot.key &&
+      last.document === liveLyricSnapshot.document && last.positionMs === liveLyricSnapshot.positionMs &&
+      last.cover === liveLyricSnapshot.cover ? last : liveLyricSnapshot);
+  }, [liveLyricSnapshot]);
+  const renderedLyrics = liveLyricSnapshot ??
+    (!lyricsSceneRequested && lyricsSurfaceActive && lastLyricsSnapshot?.key === trackIdentity(nowPlaying) &&
+      lastLyricsSnapshot.key === trackIdentity(presentedTrack) ? lastLyricsSnapshot : null);
+  const lyricsSceneActive = lyricsSurfaceActive;
+  const compactLyricsTitle = presentedTrack?.title ?? 'Somewhere on the dial';
+  const compactLyricsArtist = presentedTrack?.artist ?? 'Unknown artist';
+  const compactLyricsAlbum = [presentedTrack?.album, presentedTrack?.year].filter(Boolean).join(' · ') || 'live broadcast';
+  const compactLyricsCover = visibleCoverSrc;
   const trackHandoffActive = isTrackHandoffActive(presentationPhase, handoffPresentation);
   const visibleHandoff = trackHandoffActive ? handoffPresentation : null;
   const handoffOutgoingCoverSrc = visibleHandoff?.outgoing?.subsonic_id
@@ -1395,22 +1548,88 @@ export default function SxntaxSkin({ contained }: SkinProps) {
   const handoffHasCover = Boolean(handoffOutgoingCoverSrc || handoffIncomingCoverSrc);
   const heroHasCover = Boolean(visibleCoverSrc || handoffHasCover);
   const coverColors = useCoverColors(visibleCoverSrc);
-  const hasAmbientSample = parseRgb(coverColors.average) !== null;
-  const ambientLuma = relativeLuminance(coverColors.average);
+  // Incoming artwork already reaches Kawarp while the semantic title can
+  // remain outgoing for the entire 6.18-second identity handoff. Never derive
+  // foreground polarity solely from presentedTrack's delayed cover colours.
+  const ambientCoverColors = useCoverColors(ambientCoverSrc);
   const [lightAmbient, setLightAmbient] = useState(false);
+  const lightAmbientRef = useRef(false);
+  const [artworkFadeVersion, setArtworkFadeVersion] = useState(0);
+  const artworkFadeRef = useRef<ArtworkPolarityFade | null>(null);
+  const lastArtworkRgbRef = useRef<ArtworkRgb | null>(null);
+  const activeArtworkSrcRef = useRef(ambientCoverSrc);
+  activeArtworkSrcRef.current = ambientCoverSrc;
+  const incomingArtworkRgb = ambientCoverColors.source === ambientCoverSrc
+    ? parseArtworkRgb(ambientCoverColors.average) : null;
+  const incomingArtworkRgbRef = useRef(incomingArtworkRgb);
+  incomingArtworkRgbRef.current = incomingArtworkRgb;
 
-  // Keep the foreground polarity stable around ambiguous mid-tones. Once the
-  // page has switched to dark type, it stays there until the sampled cover is
-  // clearly dark again; white type does the inverse. This prevents a cover
-  // transition from flickering between black and white.
+  const beginArtworkPolarityFade = useCallback((source: string) => {
+    // An obsolete load must never reset an active crossover. On the very first
+    // artwork, there is no outgoing image to interpolate from.
+    if (source !== activeArtworkSrcRef.current || artworkFadeRef.current?.source === source) return;
+    const now = performance.now();
+    const previous = artworkFadeRef.current;
+    const from = previous
+      ? artworkFadeColor(previous, lastArtworkRgbRef.current, now)
+      : lastArtworkRgbRef.current;
+    const initial = from ?? incomingArtworkRgbRef.current ?? [4, 4, 4] as ArtworkRgb;
+    artworkFadeRef.current = {
+      source, from: initial,
+      startedAt: from ? now : now - AMBIENT_TRANSITION_MS,
+      durationMs: AMBIENT_TRANSITION_MS,
+    };
+    setArtworkFadeVersion(value => value + 1);
+  }, []);
+
+  // ECO uses the ten-second CSS ambient transition but no Kawarp. FULL anchors
+  // its polarity fade to Kawarp's successful image load (not metadata arrival).
   useEffect(() => {
-    if (!visibleCoverSrc) {
+    if (!ambientCoverSrc) {
+      artworkFadeRef.current = null;
+      lastArtworkRgbRef.current = null;
+      lightAmbientRef.current = false;
       setLightAmbient(false);
-      return;
+    } else if (rendererMode === 'lite') {
+      beginArtworkPolarityFade(ambientCoverSrc);
     }
-    if (!hasAmbientSample) return;
-    setLightAmbient(previous => previous ? ambientLuma >= 0.40 : ambientLuma >= 0.53);
-  }, [ambientLuma, visibleCoverSrc, hasAmbientSample]);
+  }, [ambientCoverSrc, rendererMode, beginArtworkPolarityFade]);
+
+  useEffect(() => {
+    const fade = artworkFadeRef.current;
+    if (!fade || fade.source !== ambientCoverSrc) return;
+    let frame = 0;
+    let lastProbeAt = 0;
+    const evaluate = (now: number) => {
+      if (now - lastProbeAt > 500) {
+        lastProbeAt = now;
+        const root = rootRef.current;
+        if (root) {
+          root.dataset.polarityFadeProgress = Math.min(1, Math.max(0,
+            (now - fade.startedAt) / fade.durationMs)).toFixed(3);
+          root.dataset.polaritySample = incomingArtworkRgbRef.current ? 'ready' : 'pending';
+        }
+      }
+      // If extraction is pending, retain the old polarity. Once the matching
+      // sample arrives, evaluate against the *current* fade position.
+      const target = incomingArtworkRgbRef.current;
+      if (target) {
+        // Lead by half of the 3.2s typographic colour tween: the *middle* of
+        // the foreground change coincides with the background's legibility
+        // crossover, rather than beginning to change after that crossover.
+        const rgb = artworkFadeColor(fade, target, now + 1600);
+        lastArtworkRgbRef.current = target;
+        const next = nextArtworkPolarity(lightAmbientRef.current, rgb);
+        if (next !== lightAmbientRef.current) {
+          lightAmbientRef.current = next;
+          setLightAmbient(next);
+        }
+      }
+      if (now - fade.startedAt < fade.durationMs) frame = requestAnimationFrame(evaluate);
+    };
+    frame = requestAnimationFrame(evaluate);
+    return () => cancelAnimationFrame(frame);
+  }, [artworkFadeVersion, ambientCoverSrc, incomingArtworkRgb]);
 
   const fullVisuals = rendererMode === 'full';
   const liteVisuals = rendererMode === 'lite';
@@ -1421,9 +1640,12 @@ export default function SxntaxSkin({ contained }: SkinProps) {
   const opposing = phosphoriaMaterial && visibleCoverSrc
     ? (lightAmbient ? '#ffffff' : '#000000')
     : '#040404';
-  const ambientBase = fullVisuals ? (coverColors.average ?? '#040404') : '#040404';
-  const liteBase = coverColors.average ?? '#040404';
-  const liteAccent = coverColors.vibrant ?? coverColors.average ?? '#040404';
+  // The background base must start its colour change with the incoming
+  // artwork, not wait for the title/presentedTrack to swap later.
+  const incomingPalette = ambientCoverColors.source === ambientCoverSrc ? ambientCoverColors : null;
+  const ambientBase = fullVisuals ? (incomingPalette?.average ?? coverColors.average ?? '#040404') : '#040404';
+  const liteBase = incomingPalette?.average ?? coverColors.average ?? '#040404';
+  const liteAccent = incomingPalette?.vibrant ?? incomingPalette?.average ?? coverColors.vibrant ?? coverColors.average ?? '#040404';
   const crtTransitionProfile = useMemo(() => ({
     flickerGain: transitionTuning.flicker,
     noiseGain: transitionTuning.noise,
@@ -1443,9 +1665,10 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     '--sx-lite-accent': liteAccent,
     '--sx-kawarp-brightness': lightAmbient ? 1.16 : 0.74,
     '--sx-kawarp-contrast': lightAmbient ? 0.90 : 0.96,
+    '--sx-lyrics-layout-duration': `${lite ? 240 : 580}ms`,
     '--sx-track-corridor-preposition-ms': `${TRACK_CORRIDOR_PREPOSITION_MS}ms`,
     '--sx-track-corridor-glide-ms': `${TRACK_CORRIDOR_GLIDE_MS}ms`,
-  }), [ambientBase, foreground, liteAccent, liteBase, opposing, lightAmbient, uiReady]);
+  }), [ambientBase, foreground, lite, liteAccent, liteBase, opposing, lightAmbient, uiReady]);
 
   useEffect(() => {
     const section = requestSectionRef.current;
@@ -1547,6 +1770,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
       }
     };
     const onWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-lyrics-scroll]')) return;
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       if (Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
       event.preventDefault();
@@ -1592,7 +1816,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
     arrowdown: () => adjustVolume(-0.05),
     m: toggleMute,
     r: () => requestRef.current?.focus(),
-  }, { disabled: scheduleOpen });
+  }, { disabled: scheduleOpen || lyricsSurfaceActive });
 
   const statusContext = String(context?.time?.vibe || context?.time?.show || '').toUpperCase();
   const statusWeather = context?.weather && (context.weather.temp != null || context.weather.condition)
@@ -1641,6 +1865,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
         }}
         data-sx-boot-shell="true"
         data-sxntax-revision={SXNTAX_SKIN_REVISION}
+      data-station-clock="local-estimate"
       >
         <span ref={cssReadyProbeRef} className={styles.cssReadyProbe} aria-hidden="true" />
         <div
@@ -1691,8 +1916,10 @@ export default function SxntaxSkin({ contained }: SkinProps) {
         background: '#040404',
       }}
       data-light-ambient={phosphoriaMaterial && lightAmbient ? 'true' : 'false'}
+      data-polarity-engine="artwork-crossfade"
       data-renderer={rendererMode}
       data-sxntax-revision={SXNTAX_SKIN_REVISION}
+      data-station-clock="local-estimate"
     >
       <span ref={cssReadyProbeRef} className={styles.cssReadyProbe} aria-hidden="true" />
       <div className={styles.ambientBase} aria-hidden="true" />
@@ -1716,7 +1943,7 @@ export default function SxntaxSkin({ contained }: SkinProps) {
       <div className={`${styles.scrollport} ${scheduleOpen ? styles.scheduleScrollportHidden : ''}`} ref={scrollportRef}>
         <main className={styles.page}>
           <section className={styles.hero} aria-label="Now playing">
-            <div className={styles.heroStage} ref={heroStageRef}>
+            <div className={styles.heroStage} ref={heroStageRef} data-lyrics-ui-revision="p21-2-shared-presentation" data-presented-key={trackIdentity(presentedTrack)} data-airing-key={trackIdentity(nowPlaying)} data-lyrics-intent={lyricsWanted ? "lyrics" : "artwork"} data-lyrics-presentation={presentationPhase} data-lyrics-view={lyricsViewPhase}>
               <div className={styles.heroSpring} aria-hidden="true" />
 
               <div className={styles.heroHeader} data-hero-header>
@@ -1753,15 +1980,60 @@ export default function SxntaxSkin({ contained }: SkinProps) {
               <div className={styles.heroMain} data-hero-main>
                 <div
                   className={`${styles.trackCorridor} ${presentationPhase === 'rewrite' ? styles.trackCorridorRewrite : ''}`}
-                  style={trackCorridorHeight ? { minHeight: `${trackCorridorHeight}px` } : undefined}
+                  style={trackCorridorHeight && lyricsViewPhase === 'artwork' ? { height: `${trackCorridorHeight}px` } : undefined}
                 >
                   <div
                     ref={nowClusterRef}
-                    className={`${styles.nowCluster} ${presentationPhase === 'decay' ? styles.trackDecay : presentationPhase === 'rewrite' ? styles.trackRewrite : ''}`}
+                    className={`${styles.nowCluster} ${lyricsSceneActive ? styles.nowClusterLyrics : ''} ${presentationPhase === 'decay' ? styles.trackDecay : presentationPhase === 'rewrite' ? styles.trackRewrite : ''}`}
                     data-hero-now
+                    tabIndex={-1}
                   >
-                  <SectionTag hero>{offline ? 'OFF AIR' : 'NOW PLAYING'}</SectionTag>
-                  <div className={`${styles.nowGrid} ${heroHasCover ? '' : styles.nowGridNoCover}`}>
+                  <div className={styles.nowHeading} data-hero-heading>
+                    <SectionTag hero>{offline ? 'OFF AIR' : 'NOW PLAYING'}</SectionTag>
+                    {(
+                      <div className={styles.lyricsTrackIdentity} aria-label="Current song"
+                        title={`${compactLyricsTitle} — ${compactLyricsArtist}`}>
+                        <div className={`${styles.lyricsIdentityCopy} ${visibleHandoff ? styles.lyricsIdentityInHandoff : ''}`}>
+                          <div className={styles.lyricsIdentityResting}>
+                            <div className={styles.lyricsIdentityTitle}>{compactLyricsTitle}</div>
+                            <div className={styles.lyricsIdentityArtist}>{compactLyricsArtist}</div>
+                            <div className={styles.lyricsIdentityAlbum}>{compactLyricsAlbum}</div>
+                          </div>
+                          {visibleHandoff && (
+                            <div className={styles.lyricsIdentityBridge} aria-hidden="true">
+                              <div className={styles.lyricsCompactOutgoing}>
+                                <div className={styles.lyricsIdentityTitle}>{visibleHandoff.outgoing?.title ?? 'Somewhere on the dial'}</div>
+                                <div className={styles.lyricsIdentityArtist}>{visibleHandoff.outgoing?.artist ?? 'Unknown artist'}</div>
+                                <div className={styles.lyricsIdentityAlbum}>{bridgeAlbum(visibleHandoff.outgoing)}</div>
+                              </div>
+                              <div className={styles.lyricsCompactIncoming}>
+                                <div className={styles.lyricsIdentityTitle}>{visibleHandoff.incoming?.title ?? 'Somewhere on the dial'}</div>
+                                <div className={styles.lyricsIdentityArtist}>{visibleHandoff.incoming?.artist ?? 'Unknown artist'}</div>
+                                <div className={styles.lyricsIdentityAlbum}>{bridgeAlbum(visibleHandoff.incoming)}</div>
+                              </div>
+                              <div className={styles.lyricsCompactOutgoingMass}>
+                                <div className={styles.lyricsIdentityTitle}>{visibleHandoff.outgoing?.title ?? 'Somewhere on the dial'}</div>
+                                <div className={styles.lyricsIdentityArtist}>{visibleHandoff.outgoing?.artist ?? 'Unknown artist'}</div>
+                              </div>
+                              <div className={styles.lyricsCompactIncomingMass}>
+                                <div className={styles.lyricsIdentityTitle}>{visibleHandoff.incoming?.title ?? 'Somewhere on the dial'}</div>
+                                <div className={styles.lyricsIdentityArtist}>{visibleHandoff.incoming?.artist ?? 'Unknown artist'}</div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        <figure className={`${styles.coverPlate} ${styles.lyricsCoverPlate}`} aria-hidden="true">
+                          {visibleHandoff && handoffHasCover ? (
+                            <>
+                              {handoffOutgoingCoverSrc && <img src={handoffOutgoingCoverSrc} alt="" className={`${styles.cover} ${styles.coverLayer} ${styles.coverOutgoing}`} decoding="async" />}
+                              {handoffIncomingCoverSrc && <img src={handoffIncomingCoverSrc} alt="" className={`${styles.cover} ${styles.coverLayer} ${styles.coverIncoming}`} decoding="async" />}
+                            </>
+                          ) : compactLyricsCover ? <img src={compactLyricsCover} alt="" className={styles.cover} decoding="async" /> : <span className={styles.lyricsCoverFallback}>SW</span>}
+                        </figure>
+                      </div>
+                    )}
+                  </div>
+                  <div data-artwork-surface className={`${styles.nowGrid} ${heroHasCover ? '' : styles.nowGridNoCover}`} aria-hidden={lyricsSceneActive} inert={lyricsSceneActive}>
                    <div className={styles.nowCopy} data-hero-copy>
                        <AdaptiveTrackTitle
                         title={offline ? 'Radio silence.' : (presentedTrack?.title ?? 'Somewhere on the dial')}
@@ -1867,6 +2139,32 @@ export default function SxntaxSkin({ contained }: SkinProps) {
                       </figure>
                     ) : null}
                   </div>
+                  {lyricsSceneActive && renderedLyrics && (
+                    <div className={styles.lyricsDocument} data-lyric-key={renderedLyrics.key}>
+                    <LyricsPerspective
+                      key={renderedLyrics!.key}
+                      onClose={closeLyrics}
+                      document={renderedLyrics!.document}
+                      estimatedPositionMs={lyricsOpen ? lyricsEstimatedMs : renderedLyrics!.positionMs}
+                      audioElement={audioElement}
+                      listenerStartedAtMs={lyricsOpen && presentedMatchesAiring ? trackStartedAt : null}
+                      listenerPausedAtMs={lyricsOpen && presentedMatchesAiring ? trackPausedAt : null}
+                      durationSeconds={renderedLyrics!.duration}
+                      trackTitle={renderedLyrics!.title}
+                      trackArtist={renderedLyrics!.artist}
+                      trackAlbum={renderedLyrics!.album}
+                      artworkSrc={renderedLyrics!.cover}
+                      preview={lyricsPreview}
+                      lite={lite}
+                    />
+                    </div>
+                  )}
+                  {lyricsSceneActive && !renderedLyrics && (
+                    <div className={styles.lyricsPending} data-lyrics-pending role="status" aria-live="polite">
+                      <span className={styles.lyricsPendingDots} aria-hidden="true"><i /><i /><i /></span>
+                      <span className={styles.srOnly}>{liveLyrics.status === 'error' ? 'Lyrics temporarily unavailable' : 'Loading lyrics'}</span>
+                    </div>
+                  )}
                   </div>
                 </div>
 
@@ -1926,6 +2224,26 @@ export default function SxntaxSkin({ contained }: SkinProps) {
                 )}
 
                 <button
+                  ref={lyricsTriggerRef}
+                  type="button"
+                  className={styles.action}
+                  onClick={() => {
+                    if (lyricsWanted) closeLyrics();
+                    else if (lyricsAvailable) {
+                      lyricsFrameRequestedRef.current = true;
+                      setLyricsWanted(true);
+                    }
+                  }}
+                  disabled={!lyricsAvailable && !lyricsWanted}
+                  aria-label={lyricsWanted ? 'Turn off automatic lyrics view' : lyricsAvailable ? 'Show lyrics' : 'Lyrics unavailable'}
+                  aria-pressed={lyricsWanted}
+                  data-lyrics-availability={lyricsPreview ? 'preview' : liveLyrics.status}
+                  aria-controls="sxntax-lyrics-perspective"
+                >
+                  <LyricsIcon /> LYRICS
+                </button>
+
+                <button
                   type="button"
                   className={styles.action}
                   onClick={() => scrollToSection(requestSectionRef)}
@@ -1980,8 +2298,8 @@ export default function SxntaxSkin({ contained }: SkinProps) {
               <div className={styles.heroSpringInner} />
               <div className={styles.heroMain} data-hero-main>
                 <div ref={geometryProbeNowRef} className={styles.nowCluster} data-hero-now>
-                  <SectionTag>NOW PLAYING</SectionTag>
-                  <div className={`${styles.nowGrid} ${nowPlaying?.subsonic_id ? '' : styles.nowGridNoCover}`}>
+                  <div className={styles.nowHeading} data-hero-heading><SectionTag>NOW PLAYING</SectionTag></div>
+                  <div data-artwork-surface className={`${styles.nowGrid} ${nowPlaying?.subsonic_id ? '' : styles.nowGridNoCover}`}>
                     <div className={styles.nowCopy} data-hero-copy>
                       <AdaptiveTrackTitle
                         title={nowPlaying?.title ?? 'Somewhere on the dial'}
@@ -1990,27 +2308,13 @@ export default function SxntaxSkin({ contained }: SkinProps) {
                         stageRef={geometryProbeStageRef}
                         hasCover={Boolean(nowPlaying?.subsonic_id)}
                         onLayoutSettled={() => {
+                          if (trackIdentity(incomingTrackRef.current) !== incomingTrackKey) return;
                           const node = geometryProbeNowRef.current;
                           if (!node) return;
-                          const height = node.getBoundingClientRect().height;
-                          if (height > 0) {
-                            const stage = geometryProbeStageRef.current;
-                            const typography = readTrackTypography(stage);
-                            incomingGeometryRef.current = {
-                              key: incomingTrackKey,
-                              height,
-                              fit: stage && typography ? {
-                                key: incomingTrackKey,
-                                title: nowPlaying?.title ?? 'Somewhere on the dial',
-                                artist: nowPlaying?.artist ?? 'Unknown artist',
-                                album: [nowPlaying?.album, nowPlaying?.year].filter(Boolean).join(' · ') || 'live broadcast',
-                                hasCover: Boolean(nowPlaying?.subsonic_id),
-                                stageWidth: stage.clientWidth,
-                                stageHeight: stage.clientHeight,
-                                typography,
-                              } : null,
-                            };
-                          }
+                          const geometry = measureTrackGeometry(
+                            incomingTrackKey, nowPlaying, geometryProbeStageRef.current, node,
+                          );
+                          if (geometry) incomingGeometryRef.current = geometry;
                         }}
                       />
                       <div className={styles.artist}>{nowPlaying?.artist ?? 'Unknown artist'}</div>

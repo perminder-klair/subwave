@@ -6,6 +6,7 @@ import { stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as subsonic from '../music/subsonic.js';
+import { getDisplayLyricsCached } from '../music/display-lyrics-cache.js';
 import * as library from '../music/library.js';
 import * as blocklist from '../music/blocklist.js';
 import * as settings from '../settings.js';
@@ -156,6 +157,35 @@ router.get('/persona-avatar/:id', async (req, res) => {
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.send(TRANSPARENT_PNG);
+  }
+});
+
+// Current-airing lyrics only. Never expose a general Navidrome song lookup to
+// the public frontend: a stale ID must not retrieve a different library track.
+router.get('/lyrics/current', requireStationAuth, async (req, res) => {
+  const songId = typeof req.query.songId === 'string' ? req.query.songId : '';
+  if (!/^[\w-]{1,64}$/.test(songId)) return res.status(400).json({ error: 'invalid song' });
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const current = await queue.getNowPlaying();
+    if (!current?.subsonic_id || current.subsonic_id !== songId) {
+      return res.status(409).json({ error: 'song is not currently on air' });
+    }
+    const document = await getDisplayLyricsCached(
+      songId,
+      () => subsonic.getDisplayLyrics(songId),
+    );
+    // The upstream request can finish after a transition. Recheck before
+    // delivering text, rather than publishing an already-departed recording.
+    const stillCurrent = await queue.getNowPlaying();
+    if (stillCurrent?.subsonic_id !== songId) {
+      return res.status(409).json({ error: 'song is no longer on air' });
+    }
+    return res.json({ songId, document });
+  } catch (err) {
+    // Don't log the lyric document, credentials, or provider request URL.
+    queue.log('warn', `/lyrics/current unavailable: ${err instanceof Error ? err.name : 'Error'}`);
+    return res.status(503).json({ error: 'lyrics temporarily unavailable' });
   }
 });
 

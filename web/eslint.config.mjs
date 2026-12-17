@@ -26,6 +26,7 @@ export default defineConfig([
     'node_modules/**',
     'next-env.d.ts',
     'public/sw.js',
+    'components/skins/sxntax/lyrics/vendor/**',
   ]),
 
   // Strict styling rules — scoped to TypeScript files only so PR1 lands with
