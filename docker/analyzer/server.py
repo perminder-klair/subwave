@@ -786,6 +786,10 @@ class AnalyzeRequest(BaseModel):
     compare_opening_bpm: bool = False
     compare_three_tempos: bool = False
     compare_librosa_tempos: bool = False
+    include_pulse_evidence: bool = False
+    score_librosa_pulse: bool = False
+    pulse_evidence: str | None = Field(default=None, max_length=700000)
+    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -861,6 +865,12 @@ async def analyze(req: AnalyzeRequest):
         raise HTTPException(400, "missing 'url' or 'path'")
     if req.compare_librosa_tempos:
         payload["compare_librosa_tempos"] = True
+        if req.include_pulse_evidence:
+            payload["include_pulse_evidence"] = True
+    if req.score_librosa_pulse:
+        payload["score_librosa_pulse"] = True
+        payload["pulse_evidence"] = req.pulse_evidence
+        payload["pulse_context"] = req.pulse_context
     if req.compare_three_tempos:
         payload["compare_three_tempos"] = True
     if req.compare_opening_bpm:
@@ -922,7 +932,7 @@ async def analyze(req: AnalyzeRequest):
         "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
         "tail_stems_landed",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_shadow",
     ):
         if k in msg:
             out[k] = msg[k]

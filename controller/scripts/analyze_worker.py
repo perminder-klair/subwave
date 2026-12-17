@@ -3337,7 +3337,13 @@ def compare_librosa_tempos(librosa, req):
         # unplaced ending for the previously measured musical end.
         end = 0 if stale_tail else min(duration, placement["end_ms"] / 1000) if placement else duration
         tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
-        tempo, frames, accent = pulse_track(librosa, y, sr)
+        pulse_evidence = None
+        if req.get("include_pulse_evidence") is True and sr == 22050:
+            from bpm_pulse_shadow import pulse_track_with_bands, pack_bands
+            tempo, frames, accent, bands = pulse_track_with_bands(librosa, y, sr)
+            pulse_evidence = pack_bands(bands, sr)
+        else:
+            tempo, frames, accent = pulse_track(librosa, y, sr)
         beats = librosa.frames_to_time(frames, sr=sr)
         track = librosa_track_candidate(beats, duration)
         head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
@@ -3346,6 +3352,7 @@ def compare_librosa_tempos(librosa, req):
         if duration < 30:
             track["bpm"] = None
         return {"librosa_tempos": {
+            **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),
             "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),
             "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail, "duration_reconciled": duration_reconciled,
             "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
@@ -5160,6 +5167,12 @@ def main():
             continue
         try:
             import librosa
+
+            if req.get("score_librosa_pulse") is True:
+                from bpm_pulse_shadow import score_pulse
+                emit({"id": rid, "ok": True, "pulse_shadow": score_pulse(
+                    req.get("pulse_evidence"), req.get("pulse_context") or {})})
+                continue
 
             if req.get("compare_librosa_tempos") is True:
                 emit({"id": rid, "ok": True, **compare_librosa_tempos(librosa, req)})

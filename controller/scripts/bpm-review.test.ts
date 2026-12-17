@@ -16,14 +16,26 @@ process.env.NAVIDROME_PASS = 'test';
 let measured = 120;
 let measuredHead = 118;
 let measuredTail = 124;
+let shadowFailure = false;
+let shadowRequests = 0;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
   let body = '';
   for await (const chunk of req) body += chunk;
   const payload = JSON.parse(body);
+  if (payload.score_librosa_pulse) {
+    shadowRequests++;
+    assert.equal(payload.pulse_context.base, measured);
+    if (shadowFailure) { res.statusCode = 500; res.end('{}'); return; }
+    res.end(JSON.stringify({ ok: true, pulse_shadow: {
+      version: 'librosa-pulse-shadow-v1', bpm: 180, margin: .8, switched: true,
+    } }));
+    return;
+  }
   assert.equal(payload.compare_librosa_tempos, true);
   res.end(JSON.stringify({ ok: true, librosa_tempos: {
+    ...(payload.include_pulse_evidence && { pulse_evidence: 'test-evidence' }),
     source_sha256: 'a'.repeat(64), track: { bpm: measured, support: .95 },
     head: { raw: 117.5, candidate: measuredHead }, tail: { raw: 123, candidate: measuredTail },
   } }));
@@ -351,4 +363,62 @@ test('automatic tempo agreement requires coverage of both mixing windows and a f
   assert.equal(consistentTempo(track, windows, readings, { ...readings, tail: 90 }), false);
   track.sections[2][2] = 90;
   assert.equal(consistentTempo(track, windows, readings, readings), false);
+});
+
+
+test('acoustic shadow records diagnostics without changing apply or review decisions', async () => {
+  const previous = process.env.BPM_ACOUSTIC_SHADOW;
+  const tempos = [measured, measuredHead, measuredTail];
+  [measured, measuredHead, measuredTail] = [120, 118, 124];
+  process.env.BPM_ACOUSTIC_SHADOW = 'true';
+  db.upsertTrackMeta('shadow-test', { title: 'Shadow', duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('shadow-test');
+  try {
+    const count = shadowRequests;
+    review.startBpmReview('preview', 0, ['shadow-test'], () => false);
+    await waitForJob();
+    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'shadow-test') as {
+      proposed: number; shadowTrack: number; shadowStatus: string;
+    };
+    assert.equal(shadowRequests, count + 1);
+    assert.equal(row.proposed, measured);
+    assert.equal(row.shadowTrack, 180);
+    assert.equal(row.shadowStatus, 'scored');
+    assert.equal(review.bpmReviewJob()?.shadowSwitched, 1);
+    review.startBpmReview('apply', 0, ['shadow-test'], () => false);
+    await waitForJob();
+    assert.equal((sql.prepare('SELECT bpm FROM tracks WHERE id=?').get('shadow-test') as { bpm: number }).bpm, measured);
+    assert.equal(shadowRequests, count + 1);
+  } finally {
+    [measured, measuredHead, measuredTail] = tempos;
+    if (previous === undefined) delete process.env.BPM_ACOUSTIC_SHADOW;
+    else process.env.BPM_ACOUSTIC_SHADOW = previous;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run('shadow-test');
+  }
+});
+
+test('shadow scoring failure preserves the normal preview', async () => {
+  const previous = process.env.BPM_ACOUSTIC_SHADOW;
+  const tempos = [measured, measuredHead, measuredTail];
+  [measured, measuredHead, measuredTail] = [120, 118, 124];
+  process.env.BPM_ACOUSTIC_SHADOW = 'true';
+  shadowFailure = true;
+  db.upsertTrackMeta('shadow-failure', { title: 'Shadow failure', duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('shadow-failure');
+  try {
+    review.startBpmReview('preview', 0, ['shadow-failure'], () => false);
+    await waitForJob();
+    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'shadow-failure') as {
+      proposed: number; shadowStatus: string;
+    };
+    assert.equal(row.proposed, measured);
+    assert.equal(row.shadowStatus, 'unavailable');
+    assert.equal(review.bpmReviewJob()?.shadowFailed, 1);
+  } finally {
+    [measured, measuredHead, measuredTail] = tempos;
+    shadowFailure = false;
+    if (previous === undefined) delete process.env.BPM_ACOUSTIC_SHADOW;
+    else process.env.BPM_ACOUSTIC_SHADOW = previous;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run('shadow-failure');
+  }
 });

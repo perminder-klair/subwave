@@ -2,7 +2,9 @@
 // decision and recheck the track and grid revision inside the transaction.
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos } from './analyzer.js';
+import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos } from './analyzer.js';
+import { shadowReadings, type PulseShadow } from './bpm-pulse-shadow.js';
+import { envBool } from '../util/env.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
@@ -39,6 +41,7 @@ interface Preview {
   pulseReason?: string | null;
   consistentTempo?: boolean;
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
+  acousticShadow?: PulseShadow;
 }
 type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
 type TempoChoices = Record<'track' | 'head' | 'tail', TempoChoice>;
@@ -153,7 +156,7 @@ function valid(value?: number | null) {
 
 interface Change { bpm: number; preview: Preview }
 
-function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
+export function proposeBpmPreview(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
   const initial = proposeReadings(s, result, stats);
   const track = result.track;
   // A partially supported Track may improve a fallback. Keep the original
@@ -264,6 +267,12 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
     json_extract(r.preview_json, '$.correction.edge') AS correctedEdge,
     json_extract(r.preview_json, '$.correction.original') AS originalEdge,
     json_extract(r.preview_json, '$.timeline') AS timeline,
+    json_extract(r.preview_json, '$.acousticShadow.status') AS shadowStatus,
+    json_extract(r.preview_json, '$.acousticShadow.version') AS shadowVersion,
+    json_extract(r.preview_json, '$.acousticShadow.margin') AS shadowMargin,
+    json_extract(r.preview_json, '$.acousticShadow.after.track') AS shadowTrack,
+    json_extract(r.preview_json, '$.acousticShadow.after.head') AS shadowHead,
+    json_extract(r.preview_json, '$.acousticShadow.after.tail') AS shadowTail,
     coalesce(json_extract(r.preview_json, '$.after.tail'), json_extract(r.preview_json, '$.previousTail')) AS tail ` + where + ' ORDER BY t.artist, t.title, t.id LIMIT ? OFFSET ?').all(limit, offset);
   return { total, rows, trust: { categories: bpmTrustStats(), minConfirmations: MIN_CONFIRMATIONS, maxErrorBound: MAX_ERROR_BOUND } };
 }
@@ -382,6 +391,7 @@ type Job = {
   mode: 'preview' | 'apply'; total: number; processed: number; suggested: number;
   protectedGrid: number;
   staleTail: number; durationReconciled: number; rejectionReasons: Record<string, number>;
+  shadowScored: number; shadowSwitched: number; shadowFailed: number;
   reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
@@ -422,9 +432,11 @@ export function startBpmReview(
   if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
   refreshPendingTrust();
   const stats = bpmTrustStats();
+  const shadow = mode === 'preview' && envBool('BPM_ACOUSTIC_SHADOW', false);
   const nonce = getDbNonce();
   const run: Job = { status: 'running', mode, total: 0, processed: 0, suggested: 0,
-    protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {}, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
+    protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {},
+    shadowScored: 0, shadowSwitched: 0, shadowFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
   job = run;
   void (async () => {
@@ -469,12 +481,19 @@ export function startBpmReview(
           }
           // A failed or cancelled refresh must never leave an older pending change eligible.
           db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
-          const result = await compareLibrosaTempos(id, tailWindowFor(s));
+          let result: LibrosaTempos;
+          try {
+            result = await compareLibrosaTempos(id, tailWindowFor(s), shadow);
+          } catch (error) {
+            // An experimental worker failure must not prevent the normal preview.
+            if (!shadow) throw error;
+            result = await compareLibrosaTempos(id, tailWindowFor(s));
+          }
           if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
           if (run.status !== 'running') { run.skipped++; continue; }
           if (result.duration_reconciled) run.durationReconciled++;
           if (result.stale_tail_window || result.reason === 'stale-tail-window') run.staleTail++;
-          const change = result.reason || !result.source_sha256 ? null : proposal(s, result, stats);
+          const change = result.reason || !result.source_sha256 ? null : proposeBpmPreview(s, result, stats);
           if (!change) {
             run.rejected++;
             const reason = result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
@@ -484,7 +503,29 @@ export function startBpmReview(
             run.rejectionReasons[key] = (run.rejectionReasons[key] ?? 0) + 1;
           }
           else if (change === 'unchanged') run.unchanged++;
-          else if (saveSuggestion(s, result, change)) {
+          else {
+            if (shadow && !change.preview.reason) {
+              try {
+                if (!result.pulse_evidence) throw new Error('Pulse evidence unavailable');
+                const score = await scoreLibrosaPulse(id, result.pulse_evidence, {
+                  base: change.bpm, stored: s.bpm, head: result.head?.candidate ?? null,
+                  tail: result.tail?.candidate ?? null, vanilla: result.vanilla_full ?? null,
+                  support: result.track?.support ?? 0, headAccent: result.head?.accent ?? 0,
+                  tailAccent: result.tail?.accent ?? 0,
+                });
+                change.preview.acousticShadow = shadowReadings(change.bpm, {
+                  track: change.bpm, head: change.preview.after.head,
+                  tail: change.preview.after.tail ?? change.preview.previousTail,
+                }, result, score);
+                run.shadowScored++;
+                if (score.switched) run.shadowSwitched++;
+              } catch {
+                change.preview.acousticShadow = { status: 'unavailable' };
+                run.shadowFailed++;
+              }
+            }
+            if (run.status !== 'running') { run.skipped++; continue; }
+            if (!saveSuggestion(s, result, change)) { run.skipped++; continue; }
             run.suggested++;
             if (change.preview.reason) run.manual++;
             continue;

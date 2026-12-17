@@ -1500,6 +1500,7 @@ export async function compareThreeTempos(songId: string): Promise<ThreeTempos> {
 export interface LibrosaTempos {
   stale_tail_window?: boolean;
   duration_reconciled?: boolean;
+  pulse_evidence?: string;
   reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
   head?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };
   tail?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };
@@ -1508,14 +1509,42 @@ export interface LibrosaTempos {
   windows?: { headEnd: number; tailStart: number; tailEnd: number };
 }
 
-export async function compareLibrosaTempos(songId: string, window?: TailWindow | null): Promise<LibrosaTempos> {
+export async function compareLibrosaTempos(
+  songId: string, window?: TailWindow | null, includePulseEvidence = false,
+): Promise<LibrosaTempos> {
   const msg = await rawFacetRequest({
     url: subsonic.getRawStreamUrl(songId), compare_librosa_tempos: true, embed: false, vocal: false,
+    ...(includePulseEvidence && { include_pulse_evidence: true }),
     ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
   }, 600_000);
   const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;
   if (!result) throw new Error('Analyzer does not support librosa tempo comparison');
   return result;
+}
+
+export interface PulseShadowScore {
+  version: 'librosa-pulse-shadow-v1'; bpm: number; margin: number; switched: boolean;
+}
+
+export interface PulseShadowContext {
+  base: number; stored: number; head: number | null; tail: number | null; vanilla: number | null;
+  support: number; headAccent: number; tailAccent: number;
+}
+
+// The second request scores the transient onset bands. The worker never fetches
+// or decodes the recording again for this operation.
+export async function scoreLibrosaPulse(
+  songId: string, evidence: string, context: PulseShadowContext,
+): Promise<PulseShadowScore> {
+  const msg = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
+    pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
+  }, { timeoutMs: 600_000 });
+  const score = (msg as unknown as { pulse_shadow?: PulseShadowScore }).pulse_shadow;
+  if (!score || score.version !== 'librosa-pulse-shadow-v1' || !Number.isFinite(score.bpm)
+    || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)
+    || typeof score.switched !== 'boolean') throw new Error('Pulse shadow unavailable');
+  return score;
 }
 
 export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
