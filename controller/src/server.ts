@@ -2,7 +2,7 @@ import { showPreparation } from './broadcast/show-preparation.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
-import { config } from './config.js';
+import { config, STATE_DIR } from './config.js';
 import { envIssues } from './util/env.js';
 import * as settings from './settings.js';
 import { logCompatDetection } from './routes/settings/core.js';
@@ -77,6 +77,7 @@ import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
+import { runPendingDbMaintenance } from './music/db-maintenance-state.js';
 
 // Fail fast in production if the admin gate isn't configured.
 assertAdminConfigured();
@@ -114,6 +115,12 @@ function shutdown(signal: string): void {
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+// "Vacuum on next restart" (Settings → Backup → Database maintenance).
+// Runs before anything opens the library for service, synchronously, and is
+// never fatal: a refusal or a failure is recorded and logged, and the boot
+// goes on with the database as it is (music/db-maintenance-state.ts).
+const dbMaintenanceRun = runPendingDbMaintenance({ stateDir: STATE_DIR });
 
 const app = express();
 
@@ -186,6 +193,13 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.log(`[hosted] SUB/WAVE Cloud station${ceiling ? `; streams capped at ${ceiling} kbps` : ''}`);
   }
 
+  // The boot's database maintenance run, if one was flagged, in the booth log.
+  if (dbMaintenanceRun) {
+    const r = dbMaintenanceRun;
+    queue.log(r.ok ? 'scheduler' : 'warn', r.ok
+      ? `[db-maintenance] boot run done: ${((r.beforeBytes ?? 0) / 1048576).toFixed(1)} MB → ${((r.afterBytes ?? 0) / 1048576).toFixed(1)} MB${r.rollbackCopy ? `; rollback copy ${r.rollbackCopy}` : ''}`
+      : `[db-maintenance] boot run ${r.refused ? 'refused' : 'failed'}: ${r.error}; started on the database as it is`);
+  }
   // Malformed env vars already fell back and warned on stdout; repeat them into
   // the booth log, which is the surface an operator actually reads.
   for (const issue of envIssues()) {
