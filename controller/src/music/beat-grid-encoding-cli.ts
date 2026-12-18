@@ -1,27 +1,33 @@
 // `npm run beat-grid-encoding`: move stored whole-track beat grids between
 // storage formats (beat-grid-codec.ts). New grids are written in format 2
-// already; this converts the rows written before it, and back.
+// already; this converts the rows written before it, and back. In a Docker
+// install it runs inside the controller container:
+//   docker compose exec controller npm run beat-grid-encoding -- <flags>
 //
 //   --to 2         (default) format 1 rows to format 2, about 5x smaller;
-//   --to 1         format 2 rows back to format 1: run it BEFORE rolling the
-//                  code back to a version without format 2, which cannot read
-//                  it (it would see no grid and measure the track again);
+//   --to 1         format 2 rows back to format 1. Run it BEFORE rolling the
+//                  code back to a version without format 2: only this version
+//                  has the command. Older code cannot read a format 2 row and
+//                  treats it as no grid, but only in part: pick time measures
+//                  the track again, while the backfill and the coverage counts
+//                  see the row and count it as covered, so the backfill never
+//                  re-measures it and on-air grid timing is lost for every
+//                  track pick time does not reach;
 //   --limit <n>    at most n rows (the small test run before the whole table);
 //   --dry-run      encode and verify every row it would convert, write nothing.
 //
-// Each row is decoded, checked against the schema, encoded in the target
-// format and decoded back; it is written only when that reads back the very
-// value it read (every field, not just what the schema keeps), and only if the
-// row is still the one read (same track, revision and format), so a grid
-// measured meanwhile is never overwritten. A row format 2 cannot hold
-// identically stays in format 1 and is counted. Rows in format 0 (JSON) are
-// left to the coverage walk (beat-grid-coverage.ts), which converts them as it
-// counts.
+// Each row is decoded, checked against the schema and encoded in the target
+// format. The codec writes format 2 only when the blob decodes back to the
+// very value read (every field, not just what the schema keeps), and format 1
+// is that value's own JSON. A row is written only if it is still the one read
+// (same track, revision and format), so a grid measured meanwhile is never
+// overwritten. A row format 2 cannot hold identically stays in format 1 and is
+// counted. Rows in format 0 (JSON) are left to the coverage walk
+// (beat-grid-coverage.ts), which converts them as it counts.
 //
 // SQLite keeps the freed pages inside the file (its free list) for later
 // writes; the file itself shrinks only with VACUUM. The report prints the
 // page counts so the gain is visible either way.
-import { isDeepStrictEqual } from 'node:util';
 import * as db from './library-db.js';
 import * as embeddings from './embeddings.js';
 import { wholeTrackBeatGridSchema } from '../schemas/beat-grid.js';
@@ -86,22 +92,19 @@ export function runEncoding(opts: EncodingRunOptions): EncodingRunResult {
         out.unreadable++;
         continue;
       }
-      if (!wholeTrackBeatGridSchema.safeParse(raw).success) {
+      const parsed = wholeTrackBeatGridSchema.safeParse(raw);
+      if (!parsed.success) {
         out.unreadable++;
         continue;
       }
-      const { blob, encoding } = encodeWholeBeatGrid(raw as never, opts.to);
+      // The schema's copy drops fields it does not know, so the raw value is
+      // laid over it: every field read travels, typed by the schema's check.
+      const grid = { ...parsed.data, ...(raw as object) };
+      // The codec writes format 2 only when it decodes back identical to this
+      // value, and format 1 is its own JSON, so the read-back is the codec's.
+      // Only --to 2 can fall back (to format 1, the row's format already).
+      const { blob, encoding } = encodeWholeBeatGrid(grid, opts.to);
       if (encoding !== opts.to) {
-        out.keptFormat1++;
-        continue;
-      }
-      let back: unknown;
-      try {
-        back = decodeWholeBeatGrid(null, blob, encoding);
-      } catch {
-        back = undefined;
-      }
-      if (!isDeepStrictEqual(back, raw)) {
         out.keptFormat1++;
         continue;
       }

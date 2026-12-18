@@ -57,7 +57,10 @@ export function compactLegacyWholeBeatGridRows(afterRowId: number, throughRowId:
     for (const row of rows) {
       // encodeWholeBeatGrid keeps format 1 for anything format 2 would not
       // read back identical, a legacy row that is not a schema-valid grid
-      // included (it is stored exactly as before).
+      // included. Format 1 is the parsed value re-serialised, not the row's
+      // original bytes: the same value, possibly spelled differently.
+      // (The migration stamps format 0 only where json_valid(grid_json), so
+      // the parse does not throw.)
       const { blob, encoding } = encodeWholeBeatGrid(JSON.parse(row.gridJson));
       update.run(blob, encoding, row.trackId, row.revision);
     }

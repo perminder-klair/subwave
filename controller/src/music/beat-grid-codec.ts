@@ -24,8 +24,16 @@
 // encodeWholeBeatGrid writes format 2 only after decoding it back and finding
 // the same grid; anything else (a downbeat that is not a beat, a value that is
 // not a safe integer) is written as format 1, so no grid is ever stored in a
-// form that reads back different. Code from before format 2 cannot read it:
-// run `npm run beat-grid-encoding -- --to 1` before rolling the code back.
+// form that reads back different.
+//
+// Rollback: code from before format 2 reads a format 2 row as no grid. Pick
+// time then measures the track again, but the backfill and the coverage
+// counts (beat-grid-coverage.ts CURRENT_GRID_SQL) see the row and count it as
+// covered, so the backfill never re-measures it and on-air grid timing is lost
+// for every track pick time does not reach. Run
+// `npm run beat-grid-encoding -- --to 1` (in Docker: `docker compose exec
+// controller npm run beat-grid-encoding -- --to 1`) BEFORE rolling the code
+// back: only this version has the command.
 import { isDeepStrictEqual } from 'node:util';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
