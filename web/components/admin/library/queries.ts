@@ -193,13 +193,20 @@ export function applyTagEvent(qc: QueryClient, ev: TagEvent) {
 }
 
 /**
- * A song's like state settled server-side; `next` null means none remain. Touches
- * only Liked: inline like fields outrank the shared index in likeStateFor, so
- * stamping them on other lists would pin those rows to a snapshot.
+ * A song's like state settled server-side; `next` null means none remain.
+ * Inline like fields outrank the shared index in likeStateFor, and every admin
+ * listing stamps them in its route (Browse, search, an album or artist page,
+ * Mixes, Liked), so each cached row that carries them takes the new state, or
+ * its heart would hold the snapshot until a refetch. A row without them is left
+ * alone: it reads the index, and stamping it would pin it to this answer.
+ * Liked then drops a track nobody likes any more.
  */
 export function applyLikeChange(
   qc: QueryClient, songId: string, next: { count: number; operator: boolean } | null,
 ) {
+  patchAllRows(qc, t => (t.id === songId && (t.likeCount != null || t.likedByOperator != null)
+    ? { ...t, likeCount: next?.count ?? 0, likedByOperator: next?.operator ?? false }
+    : t));
   qc.setQueriesData<{ rows: Track[]; total: number }>({ queryKey: libraryKeys.likedAll }, prev => {
     if (!prev) return prev;
     if (next) {
