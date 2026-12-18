@@ -853,7 +853,8 @@ def cross_stamps(~grid=0., m) =
     own = if mix_lead >= 0. then mix_lead + clip_seam_slack + mix_out_late_room(m) else own end
     # A Hot Mix safe transition (HOT MIX SAFE OUT in dj_transition): the
     # outgoing bass ride (two bars) and the lead, aligned like a clip seam.
-    safe_bar = float_of_string(default=-1., m["liq_safe_out"])
+    # Only while the stretch is built, as the mix seam above.
+    safe_bar = if hot_mix_stretch() then float_of_string(default=-1., m["liq_safe_out"]) else -1. end
     safe_lead = float_of_string(default=-1., m["liq_safe_lead"])
     own = if lead < 0. and mix_lead < 0. and safe_bar > 0. and safe_lead > 0. then safe_lead + 2. * safe_bar + clip_seam_slack else own end
     stamps = [
@@ -1087,9 +1088,11 @@ def dj_transition(a, b) =
   partner_max_d = partner_lead + clip_seam_slack + mix_out_late_room(a.metadata) + frame.duration()
   partner_a_late = if late_partner then float_of_string(default=0., a.metadata["liq_mix_out_late"]) else 0. end
   partner_a_late = if partner_a_late > 0. - cue_early_max and partner_a_late < 0.15 then partner_a_late else 0. end
+  # The safe out is part of Hot Mix: without the stretch its stamps are
+  # ignored and the seam is the plain crossfade (hmoff renders it).
   safe_bar = float_of_string(default=-1., a.metadata["liq_safe_out"])
   safe_lead = float_of_string(default=-1., a.metadata["liq_safe_lead"])
-  safing = safe_bar > 0. and safe_lead > 0. and clip_lead < 0. and mix_lead < 0.
+  safing = hot_mix_stretch() and safe_bar > 0. and safe_lead > 0. and clip_lead < 0. and mix_lead < 0.
     and a.metadata["subwave_jingle"] != "true" and b.metadata["subwave_jingle"] != "true"
     and a.metadata["liq_show_fade"] != "true"
     and a.metadata["subwave_clip"] != "1" and b.metadata["subwave_clip"] != "1"
@@ -3676,15 +3679,15 @@ server.register(
   fun(_) -> if hot_mix_stretch() then "true" else "false" end
 )
 
-# The safe transition (HOT MIX SAFE OUT in dj_transition): the controller
-# stamps liq_safe_out/liq_safe_lead only for a mixer that answers true here;
-# an older one answers "unknown command" and the seam stays the plain
-# crossfade it was.
+# The safe transition (HOT MIX SAFE OUT in dj_transition, built with the
+# stretch): the controller stamps liq_safe_out/liq_safe_lead only for a mixer
+# that answers true here; an older one answers "unknown command" and the seam
+# stays the plain crossfade it was.
 server.register(
   "hotmix_safe",
   description="Whether this mixer runs the DJ Hot Mix safe transition",
   usage="hotmix_safe",
-  fun(_) -> "true"
+  fun(_) -> if hot_mix_stretch() then "true" else "false" end
 )
 
 # The bass move (HOT MIX BASS MOVE in dj_transition): a seam placed on the

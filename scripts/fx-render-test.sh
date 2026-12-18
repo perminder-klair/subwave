@@ -91,8 +91,9 @@
 #   scripts/fx-render-test.sh hmoff
 #       Regression check — with liquidsoap_hotmix.txt absent, every seam (each
 #       gesture, jingles, a clip seam, a show cut, a bed, a pair carrying Hot
-#       Mix stamps) renders bit-identical to the last radio.liq without Hot Mix
-#       (HMOFF_BASE overrides it); the file saying true must differ.
+#       Mix stamps, a track carrying safe-out stamps) renders bit-identical to
+#       the last radio.liq without Hot Mix (HMOFF_BASE overrides it); the file
+#       saying true must differ.
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams, Hot Mix safe-out seams and linear
 #       bass-move seams must not leave never-started clocks behind (a_source/
@@ -1990,14 +1991,15 @@ PY
 hmoff() {
   # With liquidsoap_hotmix.txt absent the mixer must render exactly what the
   # mixer before Hot Mix did, on every seam: each gesture, a jingle either
-  # side, a clip seam, a show-change cut, a bed, and a pair carrying Hot Mix
-  # stamps, alone and with a sweep flag (both ignored while the stretch is not
-  # built: the sweep must still arm). The mixer region of this
+  # side, a clip seam, a show-change cut, a bed, a pair carrying Hot Mix
+  # stamps, alone and with a sweep flag, and a track carrying safe-out stamps
+  # (all ignored while the stretch is not built: the sweep must still arm).
+  # The mixer region of this
   # radio.liq, with its own switch read from an empty state dir and its own
   # stretch line, against the same region of the last radio.liq without Hot Mix
   # (HMOFF_BASE, default: the parent of the commit that added
-  # `hot_mix_stretch`), md5 for md5. As a control, the same Hot Mix pair with
-  # the file saying "true" must differ.
+  # `hot_mix_stretch`), md5 for md5. As a control, the same Hot Mix pair and
+  # the same safe-out track with the file saying "true" must each differ.
   local rl="$HERE/../liquidsoap/radio.liq" base="${HMOFF_BASE:-}"
   umask 022
   mkdir -p "$WORK/hmoff-state-off" "$WORK/hmoff-state-on"
@@ -2045,6 +2047,7 @@ hmoff() {
   [ -f "$WORK/ho-b.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:seed=22:amplitude=0.25" -t 16 -ar 44100 -ac 2 "$WORK/ho-b.wav"
   local mix_a='liq_mix_out="ho1",liq_mix_lead="4.0000",liq_safe_out="",liq_mix_bass="build",liq_mix_build="1.0000",liq_cross_duration="6"'
   local mix_b='liq_mix_in="ho1",liq_mix_tempo="1.030000",liq_mix_hold="4.0000",liq_mix_glide="2.0000",liq_mix_punch="2.0000"'
+  local safe_a='liq_safe_out="0.5000",liq_safe_lead="0.7500",liq_cross_duration="6"'
   # name|eqp|A stamps|B stamps
   local cases="plain|false||
 eqpower|true||
@@ -2063,7 +2066,9 @@ showfade|true|liq_show_fade=\"true\"|
 bed|true||subwave_kind=\"bed\"
 hotmix|false|$mix_a|$mix_b
 hotmix_eqp|true|$mix_a|$mix_b
-hotmix_sweep|false|$mix_a|$mix_b,liq_sweep=\"true\""
+hotmix_sweep|false|$mix_a|$mix_b,liq_sweep=\"true\"
+safeout|false|$safe_a|
+safeout_eqp|true|$safe_a|"
   local name e am bm uri_a uri_b
   while IFS='|' read -r name e am bm; do
     uri_a="/work/ho-a.wav"; [ -n "$am" ] && uri_a="annotate:$am:/work/ho-a.wav"
@@ -2071,7 +2076,7 @@ hotmix_sweep|false|$mix_a|$mix_b,liq_sweep=\"true\""
     for tree in base new; do
       ( liq "ho-$tree-$e.liq" -e A_URI="$uri_a" -e B_URI="$uri_b" -e OUT="ho-$tree-$name.wav" > "$WORK/ho-$tree-$name.log" 2>&1 ) &
     done
-    if [ "$name" = hotmix ]; then
+    if [ "$name" = hotmix ] || [ "$name" = safeout ]; then
       ( liq "ho-on-$e.liq" -e A_URI="$uri_a" -e B_URI="$uri_b" -e OUT="ho-on-$name.wav" > "$WORK/ho-on-$name.log" 2>&1 ) &
     fi
     while [ "$(jobs -rp | wc -l)" -ge "${HMOFF_JOBS:-6}" ]; do sleep 0.2; done
@@ -2091,6 +2096,11 @@ hotmix_sweep|false|$mix_a|$mix_b,liq_sweep=\"true\""
   [ "$(md5sum < "$WORK/ho-on-hotmix.wav")" != "$(md5sum < "$WORK/ho-base-hotmix.wav")" ] \
     || { echo "HMOFF FAIL — the check cannot see Hot Mix: the file saying true renders the base too"; return 1; }
   echo "  control: the Hot Mix pair with the file saying true differs, as it must"
+  [ -s "$WORK/ho-on-safeout.wav" ] && grep -q 'safe out: buffered' "$WORK/ho-on-safeout.log" \
+    || { tail -5 "$WORK/ho-on-safeout.log"; echo "HMOFF FAIL — the safe-out control (file says true) did not arm the safe out"; return 1; }
+  [ "$(md5sum < "$WORK/ho-on-safeout.wav")" != "$(md5sum < "$WORK/ho-base-safeout.wav")" ] \
+    || { echo "HMOFF FAIL — the check cannot see the safe out: the file saying true renders the base too"; return 1; }
+  echo "  control: the safe-out track with the file saying true differs, as it must"
   [ "$fail" = 0 ] || { echo "HMOFF FAIL — with liquidsoap_hotmix.txt absent a seam renders differently from the mixer without Hot Mix ($base)"; return 1; }
   echo "HMOFF PASS — with liquidsoap_hotmix.txt absent all $n seams render bit-identical to the mixer without Hot Mix"
 }

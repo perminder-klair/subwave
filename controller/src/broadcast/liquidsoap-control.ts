@@ -312,8 +312,8 @@ export const hotMixBassBuilt = hotMixCapability('hotmix_bass');
 // The per-track bass pots, which let every beat-mixed seam tame the outgoing
 // bass (built with the stretch).
 export const hotMixPotsBuilt = hotMixCapability('hotmix_pots');
-// The safe transition for a seam that cannot be beat-matched (any mixer that
-// has the code: it needs no stretch).
+// The safe transition for a seam that cannot be beat-matched (built with the
+// stretch).
 export const hotMixSafeBuilt = hotMixCapability('hotmix_safe');
 
 // Guaranteed real telnet round-trip: invalidating first drops any in-flight
