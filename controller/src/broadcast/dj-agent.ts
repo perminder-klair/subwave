@@ -1871,6 +1871,10 @@ interface RequestAgentInput {
   // reserve, which the intro's budget doesn't, because a track is already safe
   // by the time an intro runs.
   repickBudgetMs?: () => number;
+  // What the request agent may still spend, read as each failover leg starts:
+  // the time left before the catalogue fallback's reserve. A backup rerun gets
+  // no more than this, and none at all when too little is left.
+  agentBudgetMs?: () => number;
   // Called when the run really used identifyRequestedTrack, whatever it answers.
   onEvidenceRun?: () => void;
   // Called in the tick that hands the track to queue.push(), after the last
@@ -1951,7 +1955,7 @@ async function exactRequestSpeechWithinDeadline(args: Omit<Parameters<typeof exa
   })).catch(() => null);
 }
 
-async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
+async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
   return withTrace({ kind: 'request', requester }, async () => {
     const throwIfAborted = () => {
       if (!signal?.aborted) return;
@@ -2012,6 +2016,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       scope,
       persona: requestSpeech.persona,
       ...(signal ? { abortSignal: signal } : {}),
+      ...(agentBudgetMs ? { timeLeftMs: agentBudgetMs } : {}),
     });
     throwIfAborted();
     const { toolCalls, extras } = run;

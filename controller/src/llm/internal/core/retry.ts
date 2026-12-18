@@ -5,7 +5,7 @@
 
 import { throwIfCancelled } from './generation.js';
 import { shouldFailoverRefusal } from './retry-policy.js';
-import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
+import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS, markFirstAnswerCut } from './pure.js';
 
 // retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
 // needs them too); re-exported here for existing callers.
@@ -96,10 +96,16 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // instead of leaving it burning an inference slot.
 //
 // The deadline error deliberately does NOT look host-unreachable (its name
-// matches neither isUnreachable's name checks nor its message regex): a model
-// that overthinks past the deadline is not a host that's down, so the call
-// must fall back to the caller's stateless path, not fail over to the backup
-// leg on a different model.
+// matches neither isUnreachable's name checks nor its message regex), so no
+// same-leg retry ever repeats it. withFailover reads it as a call timeout
+// instead (pure.ts isCallTimeout): the call goes to the backup once, and the
+// primary is marked down only when it stayed silent for its whole budget
+// (failover.ts).
+//
+// `firstAnswer` cuts the race early when the leg has not answered once by
+// `firstAnswer.ms` (an unpinned primary with a backup waiting, see
+// strategy/agent.ts); a leg that answered keeps the full `ms`. That cut's
+// error is marked (pure.ts markFirstAnswerCut), so it moves only this call.
 //
 // This is also why the AI SDK's structured timeout (totalMs/stepMs/chunkMs)
 // is NOT used for the wall clock: it aborts with a DOMException named
@@ -113,20 +119,32 @@ export function withDeadline<T>(
   ms: number | undefined,
   label: string,
   fn: (signal?: AbortSignal) => Promise<T>,
+  firstAnswer?: { ms: number; answered: () => boolean },
 ): Promise<T> {
   if (!ms) return fn();
   const controller = new AbortController();
   let timer: any;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const err: any = new Error(`${label} exceeded ${ms}ms deadline`);
+    const fire = (message: string, firstAnswerCut = false) => {
+      const err: any = new Error(message);
       err.name = 'AgentDeadlineError';
+      if (firstAnswerCut) markFirstAnswerCut(err);
       reject(err);
       controller.abort(err);
-    }, ms);
+    };
+    timer = setTimeout(() => fire(`${label} exceeded ${ms}ms deadline`), ms);
+    if (firstAnswer && firstAnswer.ms < ms) {
+      firstTimer = setTimeout(() => {
+        if (!firstAnswer.answered()) fire(`${label} got no answer within ${firstAnswer.ms}ms`, true);
+      }, Math.max(0, firstAnswer.ms));
+    }
   });
   // Promise.race attaches a reaction to every contender, so a late rejection
   // from `fn` after the deadline fires is observed (and ignored), never an
   // unhandledRejection.
-  return Promise.race([fn(controller.signal), deadline]).finally(() => clearTimeout(timer)) as Promise<T>;
+  return Promise.race([fn(controller.signal), deadline]).finally(() => {
+    clearTimeout(timer);
+    clearTimeout(firstTimer);
+  }) as Promise<T>;
 }

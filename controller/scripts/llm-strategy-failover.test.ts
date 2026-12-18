@@ -104,7 +104,13 @@ for (const entry of paths) {
 
 for (const entry of paths) {
   for (const control of ['cancelled', 'deadline'] as const) {
-    test(`${entry.name} does not fail over a ${control} error containing retirement wording`, async (t) => {
+    // A cancellation never fails over. A deadline does now, but as a
+    // call timeout: the retirement wording must not make it read as a gone
+    // model (which would skip the hung/slow distinction).
+    const title = control === 'cancelled'
+      ? `${entry.name} does not fail over a cancelled error containing retirement wording`
+      : `${entry.name} fails a deadline error containing retirement wording over as a timeout, not a gone model`;
+    test(title, async (t) => {
       const legs = configure(t, entry.provider);
       const retirement = new Error('model strategy-primary has been retired');
       const error = control === 'cancelled' ? new GenerationCancelledError(retirement)
@@ -113,9 +119,19 @@ for (const entry of paths) {
       const counts = { primary: 0, backup: 0 };
       mockGeneration(t, legs.primary, async () => { counts.primary++; throw error; });
       mockGeneration(t, legs.backup!, async () => { counts.backup++; return nativeAgentAnswer(); });
+      const logs: string[] = [];
+      t.mock.method(console, 'log', (...args: unknown[]) => { logs.push(args.join(' ')); });
       const run = entry.agent
         ? djAgent({ system: 'Choose a name', messages: [{ role: 'user', content: 'Choose' }], tools, schema })
         : djObject({ prompt: 'Choose a name', schema });
+      if (control === 'deadline') {
+        await run;
+        assert.deepEqual(counts, { primary: 1, backup: 1 });
+        assert.ok(logs.some((line) => line.includes('generation timed out (AgentDeadlineError) — failing over')));
+        assert.ok(!logs.some((line) => line.includes('model unavailable')));
+        assert.equal(recentCalls.find((r: any) => !r.ok)?.via, `${entry.via}:failover→openai:strategy-backup`);
+        return;
+      }
       await assert.rejects(run, (err) => err === error);
       assert.deepEqual(counts, { primary: 1, backup: 0 });
       assert.equal(recentCalls.length, 1);
