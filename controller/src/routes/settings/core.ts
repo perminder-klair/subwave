@@ -252,13 +252,13 @@ function compatDetectionView() {
   return { primary: view(llm), fallback: llm?.fallback?.enabled ? view(llm.fallback) : null };
 }
 
-// One booth line per `auto` openai-compatible leg naming the mode it resolved
-// to and why. Shared by boot (server.ts) and the save below, so both say it
+// One booth line per `auto` openai-compatible leg, and per per-call model it
+// routes to, naming the mode it resolved to and why. Shared by boot (server.ts) and the save below, so both say it
 // the same way. Never throws.
 export async function logCompatDetection(): Promise<void> {
   try {
-    for (const { leg, detection } of await llmProvider.warmCompatDetection()) {
-      queue.log('scheduler', `LLM connection mode (${leg}): auto → ${detection.mode ?? 'local'} · ${detection.server ?? 'undetected'} (${detection.evidence})`);
+    for (const { leg, model, detection } of await llmProvider.warmCompatDetection()) {
+      queue.log('scheduler', `LLM connection mode (${leg}${model ? `, per-call model ${model}` : ''}): auto → ${detection.mode ?? 'local'} · ${detection.server ?? 'undetected'} (${detection.evidence})`);
     }
   } catch { /* detection is advisory */ }
 }

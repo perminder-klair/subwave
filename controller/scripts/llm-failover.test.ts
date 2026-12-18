@@ -551,7 +551,10 @@ for (const [name, make] of [['a retired model', retired], ['a spent quota', quot
   // goes straight to the backup, and the primary is probed again an hour on.
   test(`${name} fails over but does not start the window; the refused primary is held, not re-asked`, async () => {
     resetFailoverStickyForTest();
-    await configure();
+    // A backup on another server: a spent quota is the key's (hold.ts
+    // failureScope), so a backup on the primary's own server and key would be
+    // held with it.
+    await configure({ ...fallback, baseUrl: 'http://127.0.0.2:11434', ollamaUrl: 'http://127.0.0.2:11434' });
     const attempts: string[] = [];
     const result = await withFailover('no-window-test', failExtra, async (leg) => {
       attempts.push(leg.label);

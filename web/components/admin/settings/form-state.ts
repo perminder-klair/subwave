@@ -1,5 +1,5 @@
 import { normalizeStationLocale } from '../../../lib/format';
-import { normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
+import { normalizeCallModels, normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
 import type { FormState, SettingsData, LlmHeaderRow } from './shared';
 import { bodyParamRows } from './llmBodyParams';
 
@@ -236,6 +236,8 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       compatibleMode: compatibleModeOf(v.llm?.compatibleMode),
       reasoning: !!v.llm?.reasoning,
       reasoningEffort: normalizeReasoningEffort(v.llm?.reasoningEffort),
+      callRouting: v.llm?.callRouting === true,
+      callModels: normalizeCallModels(v.llm?.callModels),
       toolChoice: v.llm?.toolChoice === 'auto' ? 'auto' : 'required',
       pickerAgent: !!v.llm?.pickerAgent,
       trackSelection: v.llm?.trackSelection === 'shortlist' ? 'shortlist' : 'agentic',
@@ -283,6 +285,8 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatibleMode: compatibleModeOf(v.llm?.fallback?.compatibleMode),
         reasoning: !!v.llm?.fallback?.reasoning,
         reasoningEffort: normalizeReasoningEffort(v.llm?.fallback?.reasoningEffort),
+        callRouting: v.llm?.fallback?.callRouting === true,
+        callModels: normalizeCallModels(v.llm?.fallback?.callModels),
         toolChoice: v.llm?.fallback?.toolChoice === 'auto' ? 'auto' : 'required',
       },
     },

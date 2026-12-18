@@ -43,7 +43,7 @@ export function pinnedApiKey(cfg: any): string {
   return (env && process.env[env]) || '';
 }
 
-export function llmCfg() {
+export function llmCfg(model?: string) {
   const llm = settings.get().llm
     || { provider: 'ollama', model: '', apiKey: '', ollamaUrl: '', baseUrl: '', reasoning: false };
   // The stored `apiKey` slot is legacy (always '' after settings.load()); the
@@ -51,7 +51,9 @@ export function llmCfg() {
   // the provider cases below fall through to their env var.
   // `auto` resolves to the detected mode here, so every downstream reader
   // (capabilities, the client builder, its cache signature) sees local|hosted.
-  return resolveCompatibleMode({ ...llm, apiKey: settings.llmKeyFor(llm.provider) });
+  // `model` (a per-call model, legs.ts) replaces the leg's own BEFORE that
+  // resolution, because the model id is itself detection evidence.
+  return resolveCompatibleMode({ ...llm, ...(model ? { model } : {}), apiKey: settings.llmKeyFor(llm.provider) });
 }
 
 // Single raw-request capture point, wired into every provider's `fetch` option

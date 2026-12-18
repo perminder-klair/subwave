@@ -25,6 +25,7 @@ import {
   probeLegReachable,
   providerName,
   activeModelLabel,
+  pickModelLabel,
   detectCompatibleMode,
   type CompatDetection,
   type Leg,
@@ -140,7 +141,7 @@ export async function checkLlm(
       status: h.kind === 'refused' ? 'fail' : 'warn',
       detail: `${h.target} ${h.kind === 'refused' ? 'refused' : 'keeps failing'} (${h.reason}) — paused, tried again in ${mins} min; ${h.heldCalls} call${h.heldCalls === 1 ? '' : 's'} held back`,
       hint: h.kind === 'refused'
-        ? 'The provider will keep refusing until something changes: a monthly cap resets on the 1st, or upgrade the plan or fix the key. One call an hour checks. A manual press (Say, a segment, a skill, a voice preview) or a new key or model in Settings tries again at once.'
+        ? 'The provider will keep refusing until something changes: a monthly cap resets on the 1st, or upgrade the plan or fix the key. One call an hour checks. A manual press (Say, a segment, a skill, a voice preview) or a new key in Settings tries again at once, and so does a new model when the refusal was the model’s own.'
         : 'The provider is down or overloaded. Calls back off (30 s up to 15 min) and resume as soon as one succeeds.',
     });
   }
@@ -186,20 +187,26 @@ export async function checkLlm(
   // Heuristic only (name-based), so it never fails, only warns: a code-specialised
   // model is tuned for programming rather than DJ links / structured picks, and a
   // small model driving Agentic Tools tends to time out into the pool.
+  // With per-call models the picks may run on another model than the leg's
+  // own (schemas/llm-call-models.ts): the size concern is the pick model's,
+  // and a code model is flagged wherever it serves.
   const routes = settingsAgentRoutes(s?.llm);
-  const concern = modelClassConcern(activeModelLabel(), routes.picks);
+  const pickModel = pickModelLabel();
+  const legModel = activeModelLabel();
+  const codeModel = [pickModel, legModel].find((label) => modelClassConcern(label, false)?.kind === 'code');
+  const concern = codeModel ? { kind: 'code' as const } : modelClassConcern(pickModel, routes.picks);
   if (concern?.kind === 'code') {
     out.push({
       label: 'model class',
       status: 'warn',
-      detail: `${activeModelLabel()} looks code-specialised`,
+      detail: `${codeModel} looks code-specialised`,
       hint: 'Code models are tuned for programming, not natural-language DJ links or schema-constrained JSON — they tend to write stiff intros and fail structured picks (the request matcher, Track Shortlist, the pool picker and this very report). Prefer a general instruction-tuned model in Settings → LLM provider.',
     });
   } else if (concern?.kind === 'small') {
     out.push({
       label: 'model class',
       status: 'warn',
-      detail: `~${concern.sizeB}B model with Agentic Tools selected`,
+      detail: `~${concern.sizeB}B model with Agentic Tools selected${pickModel !== legModel ? ` (${pickModel}, the picks' own model)` : ''}`,
       hint: 'Agentic Tools wants a ~12B-class (or good cloud) model; smaller models often time out into the pool fallback or fail structured picks. Either pick a larger model, or switch Settings → Music selection to Track Shortlist, where the controller builds the shortlist and the model makes one bounded choice.',
     });
   }
