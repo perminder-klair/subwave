@@ -168,6 +168,18 @@ end
 crossfade_curve_name = if equal_power_crossfade() then "equal-power" else "linear" end
 log(label="crossfade", "plain crossfade curve: #{crossfade_curve_name}")
 
+# DJ Hot Mix tempo stretch (HOT MIX SEAMS, below). Only a file saying "true"
+# builds it (the Hot Mix seam planner writes it while a show has Hot Mix on);
+# absent or anything else builds no stretch, so a station without it streams
+# exactly what it did before.
+hot_mix_stretch = ref(false)
+if file.exists("#{state_dir}/liquidsoap_hotmix.txt") then
+  raw = string.trim(file.contents("#{state_dir}/liquidsoap_hotmix.txt"))
+  hot_mix_stretch := (raw == "true")
+end
+hot_mix_stretch_name = if hot_mix_stretch() then "built" else "off" end
+log(label="hotmix", "tempo stretch: #{hot_mix_stretch_name}")
+
 # Duck depths. `p` is the fraction of the music LEFT UP under a voice channel:
 # range [0, 1], smaller is deeper, 1.0 no duck, 0.0 a full mute under the voice.
 # Out-of-range is refused, not clamped — the controller already bounds it on save
@@ -769,7 +781,8 @@ music = fallback(
 # gone), and a stem-blend clip seam, where both sides fade over the cue lead
 # inside a slightly longer buffer (CLIP SEAM ALIGNMENT). The delayed side is
 # silent until it enters, so both fades share one window and the +6 dB hazard
-# can't arise.
+# can't arise. A Hot Mix seam is aligned the same way (HOT MIX SEAM), and its
+# safe out enters at full on the outgoing bar line (HOT MIX SAFE OUT).
 #
 # Low-level `cross`, NOT the `crossfade` wrapper: crossfade(smart=false) routes
 # through its internal simple_transition and ignores a custom callback. `a`/`b`
@@ -796,6 +809,20 @@ cross_prev_end = ref(crossfade_duration())
 # the buffer always covers the lead, and dj_transition delays the incoming
 # side by the excess (CLIP SEAM ALIGNMENT). Five frames of margin.
 clip_seam_slack = 0.1
+
+# A Hot Mix seam's outgoing track whose own cue-in landed LATE ends that much
+# later in its file (cue_out counts from where the cue-in was asked), so the
+# incoming side must start that much earlier against the buffer, in output
+# seconds at its closing tempo. The slack alone (0.1 s) also has to cover the
+# incoming side landing early: a FLAC outgoing 80-95 ms late plus an MP3
+# incoming 14-25 ms early overran it, and those seams fell back to a plain
+# crossfade (measured on air). This much more is buffered on top.
+def mix_out_late_room(m) =
+  late = float_of_string(default=0., m["liq_mix_out_late"])
+  q = float_of_string(default=1., m["liq_mix_end_tempo"])
+  q = if q < 0.85 or q > 1.15 then 1. else q end
+  if late > 0. and late < 0.15 then late / q else 0. end
+end
 cross_last_file = ref("")
 cross_last_rid = ref("")
 cross_last_stamps = ref([])
@@ -819,6 +846,16 @@ def cross_stamps(~grid=0., m) =
     own = if grid > 0. and grid < own then grid else own end
     lead = float_of_string(default=-1., m["liq_clip_lead"])
     own = if lead >= 0. then lead + clip_seam_slack else own end
+    # A Hot Mix seam buffers past its lead exactly like a clip seam (HOT MIX
+    # SEAMS). Only while the stretch is built: without it the seam is the plain
+    # crossfade the controller's own liq_cross_duration already sizes.
+    mix_lead = if hot_mix_stretch() then float_of_string(default=-1., m["liq_mix_lead"]) else -1. end
+    own = if mix_lead >= 0. then mix_lead + clip_seam_slack + mix_out_late_room(m) else own end
+    # A Hot Mix safe transition (HOT MIX SAFE OUT in dj_transition): the
+    # outgoing bass ride (two bars) and the lead, aligned like a clip seam.
+    safe_bar = float_of_string(default=-1., m["liq_safe_out"])
+    safe_lead = float_of_string(default=-1., m["liq_safe_lead"])
+    own = if lead < 0. and mix_lead < 0. and safe_bar > 0. and safe_lead > 0. then safe_lead + 2. * safe_bar + clip_seam_slack else own end
     stamps = [
       ("liq_cross_start_duration", string(cross_prev_end())),
       ("liq_cross_end_duration", string(own)),
@@ -901,6 +938,35 @@ def equal_power_fade(~span, ~rising, s) =
   amplify(override=null, gain, s)
 end
 
+# DESK BASS POT (the Hot Mix bass move and the safe transition). A DJ manages
+# bass with each channel's low EQ pot, between its minimum and 0, while the
+# crossfader sets the tracks' RELATIVE level, and two tracks with significant
+# bass never play at once (two basslines at partial level beat against each
+# other: the pumping heard on radio, which a club room hides).
+# The pot mimics a Pioneer DJM low EQ (70 Hz, -26 dB at minimum): two cascaded
+# first-order low shelves, each s - (1 - g) * lowpass1(s), a true shelf with no
+# dip anywhere (monotonic). Its minimum, bass_pot_min, is the shelf at -26 dB;
+# what that takes away is s - bass_pot_min(s); the pot adds `level` (0..1) of it
+# back, so 1 is the track (to float rounding) and 0 the desk's minimum. Never
+# the dry track blended with its own high-pass: that digs a notch that sweeps
+# through the bass as the blend moves (-46 dB at 120 Hz a third of the way,
+# heard as a wobble on every kick). Blind filter tests chose this shelf (and
+# found a 180 Hz one cut too much). Every amplify passes override=null, as
+# everywhere in dj_transition.
+bass_pot_floor_db = -26.
+bass_pot_centre_hz = 70.
+bass_pot_stage_g = pow(10., bass_pot_floor_db / 40.)
+bass_pot_corner_hz = bass_pot_centre_hz / pow(bass_pot_stage_g, 0.5)
+def bass_pot_stage(s) =
+  add(normalize=false, [s, amplify(override=null, 0. - (1. - bass_pot_stage_g),
+    filter.iir.butterworth.low(frequency=bass_pot_corner_hz, order=1, s))])
+end
+def bass_pot_min(s) = bass_pot_stage(bass_pot_stage(s)) end
+def bass_pot_lows(s) = add(normalize=false, [s, amplify(override=null, -1., bass_pot_min(s))]) end
+def bass_pot(~level, s) =
+  add(normalize=false, [bass_pot_min(s), amplify(override=null, fun () -> level(), bass_pot_lows(s))])
+end
+
 def dj_transition(a, b) =
   stamp = float_of_string(default=crossfade_duration(), a.metadata["liq_cross_end_duration"])
   buffered = min(source.remaining(a.source), source.remaining(b.source))
@@ -957,9 +1023,101 @@ def dj_transition(a, b) =
   # from the clip's own lead: a landing moves the aligned lead by less than
   # the slack, so it never needs a bigger buffer.
   clip_max_d = clip_lead + clip_seam_slack + frame.duration()
+  # HOT MIX SEAM. The controller planned this pair beat for beat: A carries
+  # `liq_mix_out` and the overlap `liq_mix_lead` (output seconds), B the same id
+  # as `liq_mix_in` and its tempo stamps. B's first sample is a downbeat, and
+  # it must play exactly `lead` before A ends, which is the clip seam's
+  # alignment again: cross_stamps buffered lead + slack, so B waits d - lead.
+  # B's cue-in lands on a codec frame (CUE-IN LANDING above); the controller
+  # probes it for this seam too and stamps it as its own key, liq_mix_cue_late
+  # (never the clip seam's, so neither seam reads the other's), and B waits
+  # late / r more, r being the factor
+  # B starts at (the late part of B's audio plays stretched). A's own cue-in
+  # landed on a codec frame too, and its cue_out counts from where the cue-in
+  # was asked, not where it landed, so A ends that much early or late (13 ms
+  # early on air, B 13 ms ahead of the downbeat): the controller stamps
+  # that landing on A as liq_mix_out_late, and B's wait moves with A's end
+  # (in output seconds at A's closing tempo). The ids must
+  # match: a jingle or a coast track between A and B leaves a plain crossfade
+  # (the stretch block below keeps B's tempo at 1 then too). Bounded like the
+  # clip seam, logged and left plain otherwise.
+  mix_out = a.metadata["liq_mix_out"]
+  mixing = hot_mix_stretch() and mix_out != "" and mix_out == b.metadata["liq_mix_in"]
+    and a.metadata["subwave_jingle"] != "true" and b.metadata["subwave_jingle"] != "true"
+    and a.metadata["liq_show_fade"] != "true"
+    and a.metadata["subwave_clip"] != "1" and b.metadata["subwave_clip"] != "1"
+  mix_lead = if mixing then float_of_string(default=-1., a.metadata["liq_mix_lead"]) else -1. end
+  mix_r = float_of_string(default=1., b.metadata["liq_mix_tempo"])
+  mix_r = if mix_r < 0.85 or mix_r > 1.15 then 1. else mix_r end
+  mix_late = if mixing then float_of_string(default=0., b.metadata["liq_mix_cue_late"]) else 0. end
+  mix_late = if mix_late > 0. - cue_early_max and mix_late < 0.15 then mix_late else 0. end
+  mix_a_late = if mixing then float_of_string(default=0., a.metadata["liq_mix_out_late"]) else 0. end
+  mix_a_late = if mix_a_late > 0. - cue_early_max and mix_a_late < 0.15 then mix_a_late else 0. end
+  mix_a_q = float_of_string(default=1., a.metadata["liq_mix_end_tempo"])
+  mix_a_q = if mix_a_q < 0.85 or mix_a_q > 1.15 then 1. else mix_a_q end
+  mix_seam_lead = mix_lead - mix_late / mix_r + mix_a_late / mix_a_q
+  mix_max_d = mix_lead + clip_seam_slack + mix_out_late_room(a.metadata) + frame.duration()
+  # HOT MIX SAFE OUT: a Hot Mix seam the controller could not beat-match (a
+  # tempo gap past twice the step, no trusted grid, a coast track) must never
+  # overlap two unsynced kicks. The outgoing track
+  # carries its bar (`liq_safe_out`) and the lead from the incoming track's
+  # first sample to its own end (`liq_safe_lead`: one bar plus the incoming
+  # pre-roll before its first downbeat); cross_stamps buffered two bars more.
+  # Its bass pot goes to its minimum in 140 ms just before the incoming track
+  # enters at full with its downbeat on the outgoing bar line (aligned like a
+  # clip seam: it waits d - lead), and the outgoing highs fade over the last
+  # bar. Chosen in blind listening tests: acceptable on all three pairs,
+  # against two for an echo out, one for a quick cut and one for the plain
+  # crossfade; the pot's single cut then beat a two-bar bass ride.
+  # Not on a clip or Hot Mix seam, a jingle, a bed or break, or a show-change
+  # cut; a buffer that does not fit is logged and stays the plain crossfade.
+  # A PLANNED PARTNER THAT DOES NOT ARRIVE: A carries its mix plan and,
+  # beside it, a safe fallback measured to its planned cut. When the track after it is not the
+  # partner (a late pick let the coast in, a request landed between them), the
+  # ids do not meet, so mix_lead is -1 and the safe transition takes the
+  # fallback stamps. cross_stamps sized the buffer from A alone, i.e. from its
+  # mix lead (16-64 s, far past two bars), so only here the bound is A's own
+  # mix bound: B waits d - lead, A plays alone to its bar line. A's own cue-in
+  # landing moves its end as on the mix seam (liq_mix_out_late, at its closing
+  # tempo), so B's wait moves with it. Without this the seam aired as a plain
+  # crossfade over the whole mix lead, two unsynced kicks. A matched seam reads
+  # none of it.
+  late_partner = hot_mix_stretch() and mix_out != "" and not mixing
+  partner_lead = if late_partner then float_of_string(default=-1., a.metadata["liq_mix_lead"]) else -1. end
+  partner_max_d = partner_lead + clip_seam_slack + mix_out_late_room(a.metadata) + frame.duration()
+  partner_a_late = if late_partner then float_of_string(default=0., a.metadata["liq_mix_out_late"]) else 0. end
+  partner_a_late = if partner_a_late > 0. - cue_early_max and partner_a_late < 0.15 then partner_a_late else 0. end
+  safe_bar = float_of_string(default=-1., a.metadata["liq_safe_out"])
+  safe_lead = float_of_string(default=-1., a.metadata["liq_safe_lead"])
+  safing = safe_bar > 0. and safe_lead > 0. and clip_lead < 0. and mix_lead < 0.
+    and a.metadata["subwave_jingle"] != "true" and b.metadata["subwave_jingle"] != "true"
+    and a.metadata["liq_show_fade"] != "true"
+    and a.metadata["subwave_clip"] != "1" and b.metadata["subwave_clip"] != "1"
+    and a.metadata["subwave_kind"] == "" and b.metadata["subwave_kind"] == ""
+  safe_max_d = safe_lead + 2. * safe_bar + clip_seam_slack + frame.duration()
+  safe_max_d = if late_partner and partner_lead > 0. then max(safe_max_d, partner_max_d) else safe_max_d end
+  safe_seam_lead = if late_partner then safe_lead + partner_a_late / mix_a_q else safe_lead end
   b_delay =
     if clip_lead >= 0. and d > seam_lead and d <= clip_max_d then d - seam_lead
+    elsif mix_lead >= 0. and d > mix_seam_lead and d <= mix_max_d then d - mix_seam_lead
+    elsif safing and d > safe_seam_lead and d <= safe_max_d then d - safe_seam_lead
     else 0. end
+  safe_on = safing and b_delay > 0.
+  if safe_on and late_partner then
+    log(label="hotmix", level=3, "safe out (planned partner missing): buffered #{d}s for the mix lead #{partner_lead}s, bar #{safe_bar}s, lead #{safe_seam_lead}s: outgoing bass pot to its minimum by #{b_delay - 0.01}s, incoming at full from #{b_delay}s, outgoing highs out by #{d}s")
+  elsif safe_on then
+    log(label="hotmix", level=3, "safe out: buffered #{d}s, bar #{safe_bar}s, lead #{safe_lead}s: outgoing bass pot to its minimum by #{b_delay - 0.01}s, incoming at full from #{b_delay}s, outgoing highs out by #{d}s")
+  elsif safing and late_partner then
+    log(label="hotmix", level=2, "safe out (planned partner missing): buffer #{d}s does not fit the mix lead #{partner_lead}s: plain crossfade")
+  elsif safing then
+    log(label="hotmix", level=2, "safe out: buffer #{d}s does not fit the lead #{safe_lead}s + two bars of #{safe_bar}s: plain crossfade")
+  end
+  if mix_lead >= 0. then
+    log(label="hotmix", level=3, "buffered #{d}s, lead #{mix_lead}s, cue-in landing #{mix_late}s at x#{mix_r}, outgoing cue-in landing #{mix_a_late}s: incoming waits #{b_delay}s")
+    if b_delay == 0. then
+      log(label="hotmix", level=2, "buffer #{d}s does not fit the lead #{mix_lead}s + slack: not aligned, plain crossfade")
+    end
+  end
   if clip_lead >= 0. then
     log(label="clip.seam", level=3, "buffered #{d}s, cue lead #{clip_lead}s, cue-in landing #{cue_late}s: incoming waits #{b_delay}s")
     if d < seam_lead then
@@ -995,6 +1153,42 @@ def dj_transition(a, b) =
   # They cannot merely be left alone: forcing washing/looping false would ARM
   # the `b` gestures on seams where the outgoing one used to suppress them.
   boundary_fading = a.metadata["liq_show_fade"] == "true"
+  # A Hot Mix seam is the beat-matched blend itself: no gesture on either side.
+  # The controller strips them first; this keeps an old stamp from arming one.
+  mixed = mix_lead >= 0.
+  # HOT MIX BASS MOVE (every beat-mixed seam on a controller that saw
+  # hotmix_pots). Each track's bass rides its own DESK BASS POT. A carries liq_mix_bass: "build"
+  # tames its pot to the minimum over liq_mix_build output seconds before the
+  # swap; "hold" (or "ride", its earlier name) keeps it up until then.
+  # B carries liq_mix_punch, the output seconds after its planned start of the
+  # downbeat at A's end (or its first hard kick): B enters
+  # with its pot at the minimum, and the pots swap over 140 ms that END 10 ms
+  # BEFORE that beat, so it lands with full bass (a ramp across the kick
+  # blunted it in the blind renders) and the two basslines never overlap. In B's own time the kick comes
+  # late / r earlier than planned, B having started that far into its file.
+  # Only on an aligned seam (b_delay > 0) with both stamps; the ramp must also
+  # finish a frame before the incoming branch ends, where `cross` hands B back
+  # unprocessed. Anything else is logged and the seam keeps its plain bass.
+  mix_punch =
+    if mixed and b_delay > 0. and list.mem(a.metadata["liq_mix_bass"], ["hold", "build", "ride"]) then
+      float_of_string(default=-1., b.metadata["liq_mix_punch"])
+    else -1. end
+  mix_kick = mix_punch - mix_late / mix_r
+  mix_punch_end = min(mix_kick - 0.01, d - b_delay - frame.duration())
+  mix_punch_start = mix_punch_end - 0.14
+  bass_moving = mix_punch > 0. and mix_punch_start >= 0.
+  # The outgoing pot: held at 0 ("hold", or "ride"),
+  # or tamed down to its minimum over `liq_mix_build` output seconds before the
+  # swap ("build"), the build-up. Either way it reaches the minimum in the same
+  # 140 ms the incoming pot opens, so the two basslines never overlap.
+  mix_build = if a.metadata["liq_mix_bass"] == "build" then float_of_string(default=0., a.metadata["liq_mix_build"]) else 0. end
+  mix_build = if mix_build < 0. or mix_build > b_delay + mix_punch_start then 0. else mix_build end
+  build_note = if mix_build > 0. then "tamed to its minimum over #{mix_build}s" else "held" end
+  if bass_moving then
+    log(label="hotmix", level=3, "bass move: outgoing bass #{build_note} until #{b_delay + mix_punch_start}s, swapped by #{b_delay + mix_punch_end}s: incoming bass in, its first hard kick at #{b_delay + mix_kick}s")
+  elsif mix_punch != -1. then
+    log(label="hotmix", level=2, "bass move: the punch at #{mix_punch}s does not fit the incoming #{d - b_delay}s: plain bass")
+  end
   jingle_out = a.metadata["subwave_jingle"] == "true"
   jingle_in = b.metadata["subwave_jingle"] == "true"
   # NO UNUSED OPERATORS ON A JINGLE SEAM. The seam block at the end of this
@@ -1012,12 +1206,12 @@ def dj_transition(a, b) =
   # seam's delay (b_delay) is not built on one. The outgoing washout/loop never
   # arm then either: a jingle never carries their flags.
   # (scripts/fx-render-test.sh orphans)
-  washing = a.metadata["liq_washout"] == "true" and not boundary_fading
-  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading
-  sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
-  dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
-  chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
-  blending = b.metadata["liq_blend"] == "true" and not looping and not boundary_fading and not jingle_out
+  washing = a.metadata["liq_washout"] == "true" and not boundary_fading and not mixed and not safe_on
+  looping = a.metadata["liq_loop"] == "true" and not washing and not boundary_fading and not mixed and not safe_on
+  sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
+  dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
+  chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
+  blending = b.metadata["liq_blend"] == "true" and not looping and not boundary_fading and not jingle_out and not mixed and not safe_on
   grid = if washing or looping or chopping then verified_grid(a.metadata, a.metadata["filename"]) else no_grid end
   # A shortened buffer (for example after a skip) lacks the source tail the
   # grid described. Allow two mixer frames of buffer rounding.
@@ -1028,7 +1222,7 @@ def dj_transition(a, b) =
   # (subwave_kind is set only on those items, never on a song).
   def flagged(m, k) = m[k] == "true" end
   equal_power_seam =
-    equal_power_crossfade()
+    equal_power_crossfade() and not safe_on
     and not jingle_in and not jingle_out
     and a.metadata["subwave_clip"] != "1" and b.metadata["subwave_clip"] != "1"
     and a.metadata["subwave_kind"] == "" and b.metadata["subwave_kind"] == ""
@@ -1080,6 +1274,68 @@ def dj_transition(a, b) =
     else
       fade.out(duration=a_fade, initial_metadata=a.metadata, a.source)
     end
+  # HOT MIX BASS MOVE, outgoing side (timings above). The crossfader moves the
+  # outgoing track's level as on any seam, but its bass rides its own pot: the
+  # pot's minimum (everything but the bass) takes the same fader as a plain
+  # seam, and the bass it holds back is added from the unfaded track at the
+  # pot's level, so the bass keeps its energy through the blend ("hold"), or
+  # is tamed down to the minimum over the build ("build"), and in either case
+  # is at the minimum by the swap, as the incoming pot opens. At the start
+  # (pot at 0, fader at 1) this is the track itself. The gain is read once a
+  # frame, so the 140 ms swap moves in frame steps, like the incoming pot.
+  a_source =
+    if bass_moving then
+      pot_src = a.source
+      p0 = b_delay + mix_punch_start
+      p1 = b_delay + mix_punch_end
+      def out_open() =
+        e = source.elapsed(pot_src)
+        build =
+          if mix_build <= 0. or e <= p0 - mix_build then 1.
+          elsif e >= p0 then 0.
+          else 1. - (e - (p0 - mix_build)) / mix_build end
+        flick = if e <= p0 then 1. elsif e >= p1 then 0. else 1. - (e - p0) / (p1 - p0) end
+        build * flick
+      end
+      rest = bass_pot_min(pot_src)
+      rest =
+        if equal_power_seam then equal_power_fade(span=d, rising=false, rest)
+        else fade.out(duration=a_fade, initial_metadata=a.metadata, rest) end
+      add(normalize=false, [rest, amplify(override=null, out_open, bass_pot_lows(pot_src))])
+    else
+      a_source
+    end
+
+  # HOT MIX SAFE OUT, outgoing side (timings above): the track itself until
+  # the swap, its bass pot turned to the minimum in 140 ms that end 10 ms
+  # before the incoming track's first sample (its pre-roll before the
+  # downbeat), so the two basses never overlap, then its highs faded out
+  # linearly over the last bar. A long bass ride pumps,
+  # so the pot moves once, fast. Gains read once a frame, as every fade here.
+  # From the raw a.source: no gesture or other fader is armed on a safe seam.
+  a_source =
+    if safe_on then
+      safe_src = a.source
+      safe_cut_to = b_delay - 0.01
+      safe_cut_from = safe_cut_to - 0.14
+      safe_fade_from = d - safe_bar
+      def safe_open() =
+        e = source.elapsed(safe_src)
+        if e <= safe_cut_from then 1.
+        elsif e >= safe_cut_to then 0.
+        else 1. - (e - safe_cut_from) / (safe_cut_to - safe_cut_from) end
+      end
+      def safe_level() =
+        e = source.elapsed(safe_src)
+        if e <= safe_fade_from then 1.
+        elsif e >= d then 0.
+        else 1. - (e - safe_fade_from) / (d - safe_fade_from) end
+      end
+      amplify(override=null, safe_level, bass_pot(level=safe_open, safe_src))
+    else
+      a_source
+    end
+
   # SWEEP ENVELOPE — riding the filter out of a track. Cutoffs move in
   # LOG-frequency space (pow) throughout; linear Hz ramps read as
   # nothing-then-everything.
@@ -1675,10 +1931,14 @@ def dj_transition(a, b) =
   # d <= 10, chop_dd == d and the render is byte-identical.
   b_fade = if chopping then chop_dd else d end
   # A clip seam's incoming side waits b_delay (CLIP SEAM ALIGNMENT above) and
-  # fades over the lead, so both fades still end together. b_delay > 0 only on
-  # a clip seam, which equal_power_seam never takes, so the equal-power branch
-  # always spans the full d.
+  # fades over the lead, so both fades still end together. A Hot Mix seam
+  # waits too and may take the equal-power curve, whose outgoing side still
+  # spans the full d: one slack (0.1 s) longer than the incoming fade over an
+  # eight-bar overlap, inaudible, and every other seam stays as it was.
   b_fade = if b_delay > 0. then d - b_delay else b_fade end
+  # A safe-out seam's incoming track enters at full on its downbeat: 10 ms
+  # only, against a click at a cue-in mid-waveform.
+  b_fade = if safe_on then 0.01 else b_fade end
   b_source =
     if jingle_in or jingle_out then
       b.source
@@ -1763,6 +2023,31 @@ def dj_transition(a, b) =
       bs_in = source.tracks(bs)
       source(bs_in.{audio = track.audio.add(normalize=false,
         [bs_in.audio, track.audio.amplify(override=null, bass_amt, source.tracks(bs_low).audio)])})
+    else
+      b_source
+    end
+  # HOT MIX BASS MOVE, incoming side (timings above): bass off from B's first
+  # sample, back in the ramp just before its first hard kick. B's own time:
+  # the move runs before the wait below delays it. Like every fade here the
+  # gain is read once a frame, at the frame's END (source.elapsed counts the
+  # frame just pulled), so the ramp moves in frame steps and finishes up to a
+  # few frames EARLY, never late, which is the safe side of the kick: measured
+  # on 2.4.6 (a real pair), steps every 20 ms, done 52 ms ahead of its
+  # planned end, the steps' added highs 15 dB under the high-pass's own phase
+  # residual (no click). The stdlib fade.in is the same per-frame amplify
+  # (mkfade), so it buys no accuracy. The pot is the desk shelf above: at its
+  # minimum through the blend, open to 0 in the ramp, and then the track itself,
+  # which it must be before `cross` hands B back unprocessed.
+  b_source =
+    if bass_moving then
+      punch_src = b_source
+      def punch_gain() =
+        e = source.elapsed(punch_src)
+        if e <= mix_punch_start then 0.
+        elsif e >= mix_punch_end then 1.
+        else (e - mix_punch_start) / (mix_punch_end - mix_punch_start) end
+      end
+      bass_pot(level=punch_gain, punch_src)
     else
       b_source
     end
@@ -2092,6 +2377,67 @@ music.on_track(synchronous=true, fun (m) ->
 # ("<n> dB") on any track with a measured LUFS. BEFORE the cross so each track
 # carries its own gain into the crossfade, and AFTER the music_meta capture.
 music = amplify(override="liq_amplify", 1., music)
+
+# HOT MIX SEAMS — the tempo stretch (DJ Hot Mix). One
+# soundtouch on the music chain, BEFORE cross: inside the transition it is
+# refused ("may control its own latency"), and the incoming track has to stay
+# stretched after the transition anyway, while it glides back to its own tempo.
+# Built only while liquidsoap_hotmix.txt says "true": at 1.0 it is not
+# byte-identical (rounding of a few LSB, fx-render-test.sh hmbypass), and an
+# upgrade must be.
+#
+# The factor is per track, from the stamps the controller planned for the pair:
+#   start (B): liq_mix_tempo for liq_mix_hold s, then a linear glide to 1 over
+#              liq_mix_glide s. Applied only when the previous track's
+#              liq_mix_out names this track's liq_mix_in, so a jingle or a
+#              coast track between A and B leaves B at its own tempo.
+#   end (A, split seams): from liq_mix_end_from s, a linear ramp to
+#              liq_mix_end_tempo over liq_mix_end_ramp s, then held.
+# Every time is OUTPUT seconds since the track started: soundtouch reads its
+# input ahead in chunks, so input time ran early and a glide meant to last 16 s
+# finished in 6.5 (measured). The controller computes each track's output
+# timeline with the same rule, so B lands on A's beat (within ~5 ms, measured).
+def hot_mix_tempo(s) =
+  cur = ref([])
+  prev_out = ref("")
+  start_ok = ref(false)
+  t0 = ref(0.)
+  now = ref(0.)
+  def num(m, k, dflt) = float_of_string(default=dflt, m[k]) end
+  def tempo() =
+    m = cur()
+    e = now() - t0()
+    r = if start_ok() then num(m, "liq_mix_tempo", 1.) else 1. end
+    hold = num(m, "liq_mix_hold", 0.)
+    glide = num(m, "liq_mix_glide", 0.)
+    q = num(m, "liq_mix_end_tempo", 1.)
+    from = num(m, "liq_mix_end_from", -1.)
+    ramp = num(m, "liq_mix_end_ramp", 0.)
+    f =
+      if r != 1. and e < hold then r
+      elsif r != 1. and glide > 0. and e < hold + glide then r + (1. - r) * (e - hold) / glide
+      elsif q != 1. and from >= 0. and e >= from then
+        if ramp > 0. and e < from + ramp then 1. + (q - 1.) * (e - from) / ramp else q end
+      else 1. end
+    if f < 0.85 or f > 1.15 then 1. else f end
+  end
+  s.on_track(synchronous=true, fun (m) -> begin
+    start_ok := (m["liq_mix_in"] != "" and m["liq_mix_in"] == prev_out())
+    prev_out := m["liq_mix_out"]
+    cur := m
+    t0 := now()
+  end)
+  st = soundtouch(tempo=tempo, s)
+  # The clock is the audio the stretch has PRODUCED, counted a frame at a
+  # time: st.time() follows the stream clock, which cross re-syncs after it
+  # reads a transition's opening in one burst, so it jumped 15.8 s at the end
+  # of every Hot Mix overlap and the glide back to tempo never ran (measured
+  # on air). A frame's slack at a track mark costs a tempo error times
+  # a frame, well under a millisecond.
+  st.on_frame(before=false, synchronous=true, fun () -> now := now() + frame.duration())
+  st
+end
+music = if hot_mix_stretch() then hot_mix_tempo(music) else music end
 
 # persist_override=true (2.4): with the new default the liq_cross_duration
 # override is reset before it sizes the stamped track's own end-of-track buffer
@@ -3314,6 +3660,47 @@ server.register(
     remainingSeconds = source.remaining(music_meta),
     crossfadeSeconds = crossfade_duration()
   })
+)
+
+# The controller plans a Hot Mix seam only for a mixer that built the stretch
+# (liquidsoap_hotmix.txt is read once, at startup): without it the seam would
+# be cut on a bar line and overlap at two tempos.
+server.register(
+  "hotmix_status",
+  description="Whether this mixer built the DJ Hot Mix tempo stretch",
+  usage="hotmix_status",
+  fun(_) -> if hot_mix_stretch() then "true" else "false" end
+)
+
+# The safe transition (HOT MIX SAFE OUT in dj_transition): the controller
+# stamps liq_safe_out/liq_safe_lead only for a mixer that answers true here;
+# an older one answers "unknown command" and the seam stays the plain
+# crossfade it was.
+server.register(
+  "hotmix_safe",
+  description="Whether this mixer runs the DJ Hot Mix safe transition",
+  usage="hotmix_safe",
+  fun(_) -> "true"
+)
+
+# The bass move (HOT MIX BASS MOVE in dj_transition): a seam placed on the
+# kicks for it airs as the trim alone without it, so the controller asks this
+# before placing one; an older mixer answers "unknown command".
+server.register(
+  "hotmix_bass",
+  description="Whether this mixer runs the DJ Hot Mix bass move",
+  usage="hotmix_bass",
+  fun(_) -> if hot_mix_stretch() then "true" else "false" end
+)
+
+# The per-track bass pots (DESK BASS POT): the controller stamps every
+# beat-mixed seam with liq_mix_bass="build" only for a mixer that answers true;
+# an older one answers "unknown command" and the outgoing bass is held.
+server.register(
+  "hotmix_pots",
+  description="Whether this mixer runs the DJ Hot Mix bass pots",
+  usage="hotmix_pots",
+  fun(_) -> if hot_mix_stretch() then "true" else "false" end
 )
 
 # Off air / back on air on demand — the mounts go away entirely. Contrast the

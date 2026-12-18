@@ -283,6 +283,39 @@ export async function streamStatus() {
   return streamStatusCache.get();
 }
 
+// DJ Hot Mix capabilities of the running mixer (radio.liq HOT MIX SEAMS,
+// HOT MIX BASS MOVE, DESK BASS POT, HOT MIX SAFE OUT). Each one fails closed:
+// an older mixer answers "unknown command" and an unreachable one throws, and
+// both mean the seam keeps the plain crossfade it would have had. Cached for a
+// minute and dropped on every restart, the only time an answer changes (the
+// stretch is built or not from liquidsoap_hotmix.txt, read once at startup).
+function hotMixCapability(command: string) {
+  const cache = cachedAsync(
+    async () => (await sendCommand(command, 2000)).trim().split(/\s+/)[0] === 'true',
+    { ttlMs: 60_000 },
+  );
+  onMixerRestart(() => cache.invalidate());
+  return async (): Promise<boolean> => {
+    try {
+      return await cache.get();
+    } catch {
+      return false;
+    }
+  };
+}
+
+// The tempo stretch: true only while liquidsoap_hotmix.txt said "true" at
+// startup. Without it a planned seam would overlap at two tempos.
+export const hotMixStretchBuilt = hotMixCapability('hotmix_status');
+// The bass move at a beat-mixed seam (built with the stretch).
+export const hotMixBassBuilt = hotMixCapability('hotmix_bass');
+// The per-track bass pots, which let every beat-mixed seam tame the outgoing
+// bass (built with the stretch).
+export const hotMixPotsBuilt = hotMixCapability('hotmix_pots');
+// The safe transition for a seam that cannot be beat-matched (any mixer that
+// has the code: it needs no stretch).
+export const hotMixSafeBuilt = hotMixCapability('hotmix_safe');
+
 // Guaranteed real telnet round-trip: invalidating first drops any in-flight
 // take too. Operator-triggered surfaces only (Doctor) — putting this on a poll
 // reinstates the per-request connection the cache exists to remove.
