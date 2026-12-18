@@ -103,9 +103,9 @@ export default function SuspectBpmTab() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <Card title="BPM upgrades" sub="Save confident readings automatically and listen to the exceptions.">
+      <Card title="BPM upgrades" sub="Scan once to save confident changes automatically.">
         <div className="grid gap-3 text-sm">
-          <p className="text-muted">Scan outdated tracks for catalogue tempo (Track), entry (Head) and exit (Tail). Your decisions and protected grids are preserved. Keys, intros and fingerprints stay unchanged.</p>
+          <p className="text-muted">Scan &amp; upgrade checks tracks due for an update. It measures the whole track (Track), opening (Head) and ending (Tail). Uncertain changes go to Manual review. Your decisions and protected beat grids stay in place.</p>
           <label className="flex flex-wrap items-center gap-2">
             <span>Tracks to scan</span>
             <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(false); }} disabled={running || pending}
@@ -160,28 +160,40 @@ export default function SuspectBpmTab() {
               </li>)}
             </ul>
           </details>}
-          {job && <div role="status" className="text-xs text-muted">
-            {{ preview: 'Preview', apply: 'Apply', upgrade: 'Upgrade', remeasure: 'Re-measure' }[job.mode]} · {job.status} · {job.processed} / {job.total}
-            {' '}· {job.suggested} suggested · {job.applied} applied · {job.skipped} skipped · {job.failed} failed
-            {job.mode !== 'apply' && <div>
-              {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
-              {' '}· {job.manual} need review{job.mode === 'preview' && ` · ${job.suggested - job.manual} eligible`}
-            </div>}
-            {job.mode !== 'apply' && job.pulseScored != null && <div>
-              {job.pulseScored} pulse scores · {job.pulseRefined ?? 0} refined · {job.pulseFailed ?? 0} unavailable
-            </div>}
-            {job.mode !== 'apply' && job.staleTail != null && <div>
-              {job.staleTail} stale Tail windows · Head and Track retained when available
-              {job.durationReconciled != null && ` · ${job.durationReconciled} decoded durations used`}
-            </div>}
-            {job.mode !== 'apply' && job.rejectionReasons && Object.keys(job.rejectionReasons).length > 0 &&
-              <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>
-                ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',
-                  'duration-mismatch': 'duration mismatch', 'stale-tail-window': 'stale Tail',
-                  'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
-              ).join(' · ')}</div>}
-            {job.waiting && ' · Waiting for quiet time or library maintenance'}
-            {job.error && ` · ${job.error}`}
+          {job && <div className="grid gap-1 border-t border-[var(--separator-strong)] pt-3 text-sm">
+            <div role="status">
+              <strong>{{ preview: 'Preview', apply: 'Apply', upgrade: 'Scan & upgrade', remeasure: 'Re-measure' }[job.mode]} · {job.status}</strong>
+              {' · '}{job.processed} / {job.total} tracks
+              <div>
+                {job.mode === 'preview'
+                  ? <>{job.suggested - job.manual} eligible to apply · No BPMs saved</>
+                  : <>{job.applied} updated</>}
+                {job.mode !== 'apply' && <> · {job.manual} need manual review · {job.rejected} unavailable</>}
+                {job.failed > 0 && <> · {job.failed} failed</>}
+              </div>
+              {job.waiting && <div>Waiting for quiet time or library maintenance</div>}
+              {job.error && <div className="text-destructive">{job.error}</div>}
+            </div>
+            <details className="text-xs text-muted">
+              <summary className="cursor-pointer">Scan details</summary>
+              <div>{job.skipped} skipped · {job.failed} failed</div>
+              {job.mode !== 'apply' && <div>
+                {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
+                </div>}
+              {job.mode !== 'apply' && job.pulseScored != null && <div>
+                {job.pulseScored} pulse scores · {job.pulseRefined ?? 0} refined · {job.pulseFailed ?? 0} unavailable
+              </div>}
+              {job.mode !== 'apply' && job.staleTail != null && <div>
+                {job.staleTail} stale Tail windows · Head and Track retained when available
+                {job.durationReconciled != null && ` · ${job.durationReconciled} decoded durations used`}
+              </div>}
+              {job.mode !== 'apply' && job.rejectionReasons && Object.keys(job.rejectionReasons).length > 0 &&
+                <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>
+                  ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',
+                    'duration-mismatch': 'duration mismatch', 'stale-tail-window': 'stale Tail',
+                    'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
+                ).join(' · ')}</div>}
+            </details>
           </div>}
           {(error || query.isError) && <p role="alert" className="text-destructive">{error || 'Could not load BPM suggestions.'}</p>}
         </div>
@@ -190,13 +202,16 @@ export default function SuspectBpmTab() {
         right={<div className="flex flex-wrap gap-2">
           {(['review', 'eligible', 'reviewed'] as const).map(tab =>
             <Btn key={tab} sm disabled={view === tab} onClick={() => { setView(tab); setPage(0); }}>
-              {{ review: 'Needs review', eligible: 'Eligible', reviewed: 'Reviewed' }[tab]}
+              {{ review: 'Manual review', eligible: 'Eligible previews', reviewed: 'Reviewed' }[tab]}
             </Btn>)}
           <Btn sm onClick={() => void query.refetch()}>Refresh</Btn>
         </div>}>
         {query.isLoading && <p className="p-3 text-sm text-muted">Loading suggestions…</p>}
         {query.data?.total === 0 && <p className="p-3 text-sm text-muted">
-          {reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need individual review. Check Eligible for pending changes.' : 'No eligible changes. Run a preview to find changes.'}
+          {reviewed ? 'No saved decisions.' : view === 'review' ? 'No tracks need manual review.' : 'No pending previews are eligible to apply.'}
+        </p>}
+        {view === 'eligible' && !!query.data?.total && <p className="p-3 text-sm text-muted">
+          These previews span all scans. To save changes in bulk, select the tracks above and choose Apply eligible changes under Advanced scan options.
         </p>}
         <ul className="divide-y divide-dashed divide-[var(--separator-strong)]">
           {query.data?.rows.map(row => {
