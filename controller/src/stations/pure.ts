@@ -67,6 +67,20 @@ export function conversionAction(entry: string): 'move' | 'keep' | 'split' {
   return INSTALL_LEVEL.has(entry) ? 'keep' : 'move';
 }
 
+// The one whole entry that may stay behind when it cannot be renamed (#2624).
+// Every compose file bind-mounts the stem cache at <root>/stems, on top of the
+// state mount: rename(2) refuses a mount point with EBUSY, and its contents sit
+// on another mount (EXDEV), so they could only be copied, gigabytes on a small
+// host. The cache is rebuilt from the audio, so it stays at the root and the
+// conversion goes on. Only `stems`: any other entry is station data, and
+// leaving that behind would lose it silently, so its failure still aborts.
+const MAY_STAY_BEHIND = new Set(['stems']);
+const OTHER_MOUNT = new Set(['EBUSY', 'EXDEV']);
+
+export function conversionMayStayBehind(entry: string, code: string | undefined): boolean {
+  return MAY_STAY_BEHIND.has(entry) && code !== undefined && OTHER_MOUNT.has(code);
+}
+
 // Inside a split logs/: what stays at the root. radio.log and its boot rotation
 // (`radio.log.old`) are liquidsoap's, `.write-probe` is the AIO's log-dir probe,
 // and web-dev.log/.pid are the host CLI's dev web server, written to the root's

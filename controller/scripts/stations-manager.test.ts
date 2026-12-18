@@ -258,6 +258,45 @@ try {
   await removeTempDir(exdevRoot);
 }
 
+// The stem cache is its own mount under every compose file (#2624): renaming a
+// mount point is refused with EBUSY. It stays at the root and the conversion
+// succeeds, and the same goes for EXDEV. Any other entry failing that way is
+// station data, so it still aborts and rolls back.
+for (const code of ['EBUSY', 'EXDEV']) {
+  const stemsRoot = createTempDir(join(tmpdir(), 'subwave-mgr-stems-mount-'));
+  try {
+    writeFileSync(join(stemsRoot, 'settings.json'), '{}');
+    mkdirSync(join(stemsRoot, 'stems', 'track-1'), { recursive: true });
+    writeFileSync(join(stemsRoot, 'stems', 'track-1', 'vocals.wav'), 'v');
+    const mounted = (src: string, dest: string) => {
+      if (src === join(stemsRoot, 'stems')) throw Object.assign(new Error(`${code}: rename`), { code });
+      renameSync(src, dest);
+    };
+    assert.equal(manager.convertToMultiStation(stemsRoot, 'Legacy FM', mounted), 'main');
+    assert.equal(readFileSync(join(stemsRoot, 'stems', 'track-1', 'vocals.wav'), 'utf8'), 'v');
+    assert.ok(!existsSync(join(stemsRoot, 'stations', 'main', 'stems')));
+    assert.ok(existsSync(join(stemsRoot, 'stations', 'main', 'settings.json')));
+    assert.equal(manager.isMultiStation(stemsRoot), true);
+  } finally {
+    await removeTempDir(stemsRoot);
+  }
+}
+
+const busyRoot = createTempDir(join(tmpdir(), 'subwave-mgr-voices-mount-'));
+try {
+  writeFileSync(join(busyRoot, 'settings.json'), '{}');
+  mkdirSync(join(busyRoot, 'voices'));
+  const mounted = (src: string, dest: string) => {
+    if (src === join(busyRoot, 'voices')) throw Object.assign(new Error('EBUSY: rename'), { code: 'EBUSY' });
+    renameSync(src, dest);
+  };
+  assert.throws(() => manager.convertToMultiStation(busyRoot, 'Legacy FM', mounted), /conversion failed \(EBUSY.*restored/);
+  assert.ok(existsSync(join(busyRoot, 'settings.json')));
+  assert.equal(manager.isMultiStation(busyRoot), false);
+} finally {
+  await removeTempDir(busyRoot);
+}
+
 // A logs/ that is a symlink (an operator parking logs on another disk) is left
 // whole: the link and everything behind it stay where the operator put them.
 const linkRoot = createTempDir(join(tmpdir(), 'subwave-mgr-logs-link-'));

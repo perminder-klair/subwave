@@ -9,6 +9,7 @@ import {
   slugifyStationName,
   duplicateAction,
   conversionAction,
+  conversionMayStayBehind,
   conversionLogAction,
 } from '../src/stations/pure.js';
 
@@ -73,6 +74,12 @@ for (const f of ['settings.json', 'library.db', 'jingles', 'archive', 'session.j
 // `logs` is split (#2349): liquidsoap's radio.log, which the AIO links and
 // compose mounts at the root, stays; the station's own history moves with it.
 assert.equal(conversionAction('logs'), 'split');
+// Only the stem cache may stay behind, and only because it is another mount.
+assert.equal(conversionMayStayBehind('stems', 'EBUSY'), true);
+assert.equal(conversionMayStayBehind('stems', 'EXDEV'), true);
+assert.equal(conversionMayStayBehind('stems', 'EACCES'), false);
+assert.equal(conversionMayStayBehind('stems', undefined), false);
+assert.equal(conversionMayStayBehind('voices', 'EBUSY'), false);
 for (const f of ['radio.log', 'radio.log.old', '.write-probe', 'web-dev.log', 'web-dev.pid'])
   assert.equal(conversionLogAction(f), 'keep', f);
 for (const f of [

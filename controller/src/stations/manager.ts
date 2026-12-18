@@ -9,7 +9,7 @@ import {
 import { cp } from 'node:fs/promises';
 import { join, resolve as pathResolve, sep } from 'node:path';
 import {
-  STATION_ID_RE, conversionAction, conversionLogAction, duplicateAction, parseActivePointer,
+  STATION_ID_RE, conversionAction, conversionLogAction, conversionMayStayBehind, duplicateAction, parseActivePointer,
 } from './pure.js';
 import { stationCreateSchema, stationRenameSchema } from '../schemas/station.js';
 import { stationCapMessage, uniqueStationId } from '../schemas/station-server.js';
@@ -181,8 +181,9 @@ export function convertToMultiStation(
   const id = 'main';
   const dest = stationPath(root, id);
   mkdirSync(dest, { recursive: true });
-  // fs.rename per entry: same filesystem, so never a copy. The just-created
-  // stations/ dir classifies as 'keep' and skips itself.
+  // fs.rename per entry, never a copy. The just-created stations/ dir
+  // classifies as 'keep' and skips itself. The stem cache is the one entry that
+  // is its own mount under compose, and it stays behind (conversionMayStayBehind).
   // Entries as paths relative to root/dest, so a split logs/ child
   // (`logs/events-….jsonl`) rolls back through the same list as a whole entry.
   const moved: string[] = [];
@@ -194,7 +195,13 @@ export function convertToMultiStation(
         moveStationLogs(root, dest, entry, renameFn, moved);
         continue;
       }
-      renameFn(join(root, entry), join(dest, entry));
+      try {
+        renameFn(join(root, entry), join(dest, entry));
+      } catch (err) {
+        if (!conversionMayStayBehind(entry, (err as NodeJS.ErrnoException).code)) throw err;
+        console.warn(`[stations] conversion: ${entry} is its own mount and cannot be moved — left at the state root; the station's stem cache starts empty and is rebuilt as tracks are analysed`);
+        continue;
+      }
       moved.push(entry);
     }
     // Preserve the original station's effective connection before env overrides
