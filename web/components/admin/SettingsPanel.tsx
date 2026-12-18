@@ -750,7 +750,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         {activeSection === 'backup' && (
           <>
             <BackupPanel />
-                        <DbMaintenancePanel />
+            <DbMaintenancePanel />
           </>
         )}
         {activeSection === 'stems' && (
