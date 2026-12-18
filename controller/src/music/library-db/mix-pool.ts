@@ -4,8 +4,9 @@
 //
 // A window can hold half the library, so the read must not visit the rows: a
 // `tracks` row carries kilobytes of analysis JSON (#1937). The WHERE and the
-// three columns are exactly idx_tracks_mix_entry (stats.ts), which SQLite walks as a
-// covering index, one range per window. Without that index the answer is the
+// columns are exactly idx_tracks_mix_entry (stats.ts), which SQLite walks as a
+// covering index, one range per window. The tempo is the entry tempo: the Head
+// reading where the analyzer kept one, else bpm. Without that index the answer is the
 // same and slower.
 
 import { requireDb } from './handle.js';

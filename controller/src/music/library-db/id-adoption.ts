@@ -83,7 +83,6 @@ const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'te
 // Default carried values to new ?? old. This list documents an explicit choice for columnPlan;
 // unlisted carried columns use the same behavior.
 const COALESCE_COLS = [
-  'transition_refresh_due', // Keep the walk's existing refresh decision.
   'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'tail_bpm', 'stems_at',
   'tail_silence_ms', 'tail_start_ms', 'language_primary', 'languages',
 ];
