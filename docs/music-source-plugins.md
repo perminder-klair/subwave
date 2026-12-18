@@ -108,7 +108,7 @@ return { response };                                                         // 
 return { body, status: 206, headers: { 'content-type': 'audio/flac', 'content-length': '…', 'content-range': '…' } };
 ```
 
-`body` may be a web `ReadableStream`, any async iterable of bytes (a Node file stream works), or a `Uint8Array`. When a client hangs up — including before the first byte — the router cancels a `ReadableStream` and destroys a Node stream. A bare async generator that has not started never runs its `finally`, so open files and connections inside the generator body, or hand over a stream. Send the file's real content type: the router **refuses** JSON, XML, HTML and text bodies, because the station's downloaders write whatever arrives to disk. Honour `range` when you can; Liquidsoap downloads whole files, but other clients seek.
+`body` may be a web `ReadableStream`, any async iterable of bytes (a Node file stream works), or a `Uint8Array`. When a client hangs up — including before the first byte — the router cancels a `ReadableStream` and destroys a Node stream. A bare async generator that has not started never runs its `finally`, so open files and connections inside the generator body, or hand over a stream. Send the file's real content type: the router **refuses** JSON, XML, HTML and text bodies, because the station's downloaders write whatever arrives to disk. Honour `range` when you can; Liquidsoap downloads whole files, but other clients seek. Return the stored file, not a transcode: the router answers Subsonic `download` (the admin's Library download) from the same `stream()`.
 
 ### Optional ops
 
