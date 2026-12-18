@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
@@ -259,27 +259,105 @@ try {
 }
 
 // The stem cache is its own mount under every compose file (#2624): renaming a
-// mount point is refused with EBUSY. It stays at the root and the conversion
-// succeeds, and the same goes for EXDEV. Any other entry failing that way is
-// station data, so it still aborts and rolls back.
+// mount point is refused with EBUSY. It stays where it is and the station is
+// linked to it, so the cache, its marker and the catalogue's stamps still
+// agree: a station root with stamps and no cache reads as an unmounted share
+// and switches stems off. The same goes for EXDEV. Any other entry failing
+// that way is station data, so it still aborts and rolls back.
 for (const code of ['EBUSY', 'EXDEV']) {
   const stemsRoot = createTempDir(join(tmpdir(), 'subwave-mgr-stems-mount-'));
   try {
     writeFileSync(join(stemsRoot, 'settings.json'), '{}');
     mkdirSync(join(stemsRoot, 'stems', 'track-1'), { recursive: true });
+    writeFileSync(join(stemsRoot, 'stems', '.subwave-stems'), '');
     writeFileSync(join(stemsRoot, 'stems', 'track-1', 'vocals.wav'), 'v');
     const mounted = (src: string, dest: string) => {
       if (src === join(stemsRoot, 'stems')) throw Object.assign(new Error(`${code}: rename`), { code });
       renameSync(src, dest);
     };
     assert.equal(manager.convertToMultiStation(stemsRoot, 'Legacy FM', mounted), 'main');
-    assert.equal(readFileSync(join(stemsRoot, 'stems', 'track-1', 'vocals.wav'), 'utf8'), 'v');
-    assert.ok(!existsSync(join(stemsRoot, 'stations', 'main', 'stems')));
-    assert.ok(existsSync(join(stemsRoot, 'stations', 'main', 'settings.json')));
+    const stationStems = join(stemsRoot, 'stations', 'main', 'stems');
+    assert.ok(lstatSync(stationStems).isSymbolicLink());
+    // Relative, so it resolves wherever the state root is mounted.
+    assert.equal(readlinkSync(stationStems), join('..', '..', 'stems'));
+    // The station reads the same cache: marker and stems, through the link.
+    assert.ok(existsSync(join(stationStems, '.subwave-stems')));
+    assert.equal(readFileSync(join(stationStems, 'track-1', 'vocals.wav'), 'utf8'), 'v');
+    assert.ok(existsSync(join(stemsRoot, 'stems', 'track-1', 'vocals.wav')));
     assert.equal(manager.isMultiStation(stemsRoot), true);
   } finally {
     await removeTempDir(stemsRoot);
   }
+}
+
+// A later failure takes the link back out with everything else.
+const linkBackRoot = createTempDir(join(tmpdir(), 'subwave-mgr-stems-rollback-'));
+try {
+  writeFileSync(join(linkBackRoot, 'settings.json'), '{}');
+  mkdirSync(join(linkBackRoot, 'stems'));
+  mkdirSync(join(linkBackRoot, 'voices'));
+  const failing = (src: string, dest: string) => {
+    if (src === join(linkBackRoot, 'stems')) throw Object.assign(new Error('EBUSY: rename'), { code: 'EBUSY' });
+    if (src === join(linkBackRoot, 'voices')) throw new Error('disk full');
+    renameSync(src, dest);
+  };
+  assert.throws(() => manager.convertToMultiStation(linkBackRoot, 'Legacy FM', failing), /conversion failed \(disk full\).*restored/);
+  assert.ok(!existsSync(join(linkBackRoot, 'stations')));
+  assert.ok(lstatSync(join(linkBackRoot, 'stems')).isDirectory());
+  assert.ok(existsSync(join(linkBackRoot, 'settings.json')));
+} finally {
+  await removeTempDir(linkBackRoot);
+}
+
+// A RELOCATED cache (STEMS_DIR) is the install's: the station reads
+// <relocated>/stations/main, so the single station's cache moves into that
+// segment inside its own mount, marker and all, whether the cache sits at
+// <root>/stems (compose) or outside the state root.
+for (const where of ['at-root', 'outside'] as const) {
+  const relocRoot = createTempDir(join(tmpdir(), 'subwave-mgr-stems-relocated-'));
+  try {
+    const state = join(relocRoot, 'state');
+    const relocated = where === 'at-root' ? join(state, 'stems') : join(relocRoot, 'fast-disk');
+    mkdirSync(state);
+    writeFileSync(join(state, 'settings.json'), '{}');
+    mkdirSync(join(relocated, 'track-1'), { recursive: true });
+    writeFileSync(join(relocated, '.subwave-stems'), '');
+    writeFileSync(join(relocated, 'track-1', 'vocals.wav'), 'v');
+    // The relocated root is a mount point: it is never renamed itself.
+    const mounted = (src: string, dest: string) => {
+      if (src === relocated) throw Object.assign(new Error('EBUSY: rename'), { code: 'EBUSY' });
+      renameSync(src, dest);
+    };
+    assert.equal(manager.convertToMultiStation(state, 'Legacy FM', mounted, undefined, relocated), 'main');
+    assert.deepEqual(readdirSync(relocated), ['stations']);
+    assert.ok(existsSync(join(relocated, 'stations', 'main', '.subwave-stems')));
+    assert.equal(readFileSync(join(relocated, 'stations', 'main', 'track-1', 'vocals.wav'), 'utf8'), 'v');
+    assert.ok(!existsSync(join(state, 'stations', 'main', 'stems')));
+    assert.ok(existsSync(join(state, 'stations', 'main', 'settings.json')));
+  } finally {
+    await removeTempDir(relocRoot);
+  }
+}
+
+// A failure after the relocated cache moved puts it back where it was.
+const relocBackRoot = createTempDir(join(tmpdir(), 'subwave-mgr-stems-relocated-rollback-'));
+try {
+  const state = join(relocBackRoot, 'state');
+  const relocated = join(relocBackRoot, 'fast-disk');
+  mkdirSync(state);
+  writeFileSync(join(state, 'settings.json'), '{}');
+  mkdirSync(join(relocated, 'track-1'), { recursive: true });
+  mkdirSync(join(relocated, 'track-2'));
+  const failing = (src: string, dest: string) => {
+    if (src === join(relocated, 'track-2')) throw new Error('disk full');
+    renameSync(src, dest);
+  };
+  assert.throws(() => manager.convertToMultiStation(state, 'Legacy FM', failing, undefined, relocated), /conversion failed \(disk full\).*restored/);
+  assert.deepEqual(readdirSync(relocated).sort(), ['track-1', 'track-2']);
+  assert.ok(existsSync(join(state, 'settings.json')));
+  assert.equal(manager.isMultiStation(state), false);
+} finally {
+  await removeTempDir(relocBackRoot);
 }
 
 const busyRoot = createTempDir(join(tmpdir(), 'subwave-mgr-voices-mount-'));
