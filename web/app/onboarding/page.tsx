@@ -38,7 +38,10 @@ function SetupPageInner() {
     );
   }
   if (!status) return <div role="status" className="p-8 text-sm text-ink/60">Loading…</div>;
-  if (status.needsSetup || rerun) return <WizardShell hosted={status.hosted === true} />;
+  if (status.needsSetup || rerun) {
+    // Never finished before: the wizard may offer guesses over its defaults.
+    return <WizardShell hosted={status.hosted === true} fresh={!status.setupCompletedAt} />;
+  }
 
   // Setup already complete.
   return (

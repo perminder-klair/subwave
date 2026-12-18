@@ -42,8 +42,17 @@ export const navidromeProbeSchema = z
     'url, user, and pass are required',
   );
 
+// The station name the wizard's LLM test may carry, as it goes into the test
+// prompt: one line, no quotes, bounded.
+export const LLM_PROBE_STATION_MAX = 80;
+export function probeStationName(raw: unknown): string {
+  return String(raw ?? '').replace(/["\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LLM_PROBE_STATION_MAX);
+}
+
 // POST /onboarding/test-llm. The openai-compatible rule lives here rather than
-// in the probe so it also holds the wizard's button shut.
+// in the probe so it also holds the wizard's button shut. `station` is
+// optional: with it the test asks for the DJ's first line on that station
+// instead of the single word OK, so the wizard can show (and speak) it.
 export const llmProbeSchema = z
   .unknown()
   .transform((raw) => {
@@ -54,6 +63,7 @@ export const llmProbeSchema = z
       apiKey: String(r.apiKey ?? '').trim(),
       baseUrl: String(r.baseUrl ?? '').trim(),
       ollamaUrl: String(r.ollamaUrl ?? '').trim(),
+      station: probeStationName(r.station),
     };
   })
   .refine((c) => Boolean(c.provider && c.model), 'provider and model are required')

@@ -62,11 +62,13 @@ router.post('/onboarding/test-navidrome', requireAdmin, validateBody(navidromePr
 });
 
 // Constructs a one-off model and asks for a single token; never touches live
-// llm settings.
+// llm settings. With a `station` name (the web wizard sends it) the ask is the
+// DJ's first line on that station, which the wizard shows and has the voice
+// step speak; the pass/fail meaning is the same either way.
 router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), async (req, res) => {
   // The schema owns "provider and model required" and "openai-compatible needs a
   // baseUrl"; the wizard runs the same rule to hold the button shut.
-  const { provider, model, apiKey, baseUrl, ollamaUrl } = req.body as LlmProbeInput;
+  const { provider, model, apiKey, baseUrl, ollamaUrl, station } = req.body as LlmProbeInput;
   const keyIssue = apiKey ? secretValueIssue(apiKey) : null;
   if (keyIssue) return res.json({ ok: false, error: keyIssue });
 
@@ -131,15 +133,17 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
 
     const out = await generateText({
       model: m,
-      prompt: 'Reply with the single word OK.',
+      prompt: station
+        ? `You are the DJ on a radio station called "${station}". Welcome listeners in one short sentence of at most 20 words, naming the station. Reply with only that sentence, no quotes.`
+        : 'Reply with the single word OK.',
       // OpenAI's Responses API rejects max_output_tokens below 16.
-      maxOutputTokens: 32,
+      maxOutputTokens: station ? 120 : 32,
       // A test must always answer: an unbounded call hangs the wizard (#682).
       // maxRetries 0 so the first real error surfaces instead of silent backoff.
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(45_000),
     });
-    res.json({ ok: true, sample: (out.text || '').trim().slice(0, 60) });
+    res.json({ ok: true, sample: (out.text || '').trim().replace(/\s+/g, ' ').slice(0, station ? 240 : 60) });
   } catch (err: any) {
     const hint = target ? unreachableLlmHint(err, target, targetName) : null;
     res.json({ ok: false, error: hint || err.message || 'LLM call failed' });
@@ -218,6 +222,14 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
     if (b.weather && typeof b.weather === 'object') settingsPatch.weather = b.weather;
     if (typeof b.station === 'string') settingsPatch.station = b.station;
     if (typeof b.timezone === 'string') settingsPatch.timezone = b.timezone;
+    // Who is on the mic: one of the station's personas, by id. An empty id is
+    // "not chosen" (the wizard could not read the roster), never a clear, and
+    // an id the roster no longer holds is dropped here: settings.update()
+    // would refuse it after the music source was already written.
+    if (typeof b.activePersonaId === 'string' && b.activePersonaId) {
+      const roster = ((settings.get() as any)?.personas ?? []) as { id?: string }[];
+      if (roster.some(p => p?.id === b.activePersonaId)) settingsPatch.activePersonaId = b.activePersonaId;
+    }
     // A hosted station's LLM route and voice engine belong to its box agent.
     const { patch: allowedPatch, dropped } = stripManagedSettings(settingsPatch, {
       defaultEngine: (settings.get() as any)?.tts?.defaultEngine,
