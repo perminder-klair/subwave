@@ -118,6 +118,8 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - Keep fade duration equal to the cross buffer; vary the buffer, not the fade.
 - Ducking is `smooth_add_track` (the stdlib `smooth_add` with `normal` on tracks, copied from the stdlib of the Liquidsoap version the image pins), never an RMS follower and never the source-level stdlib `smooth_add`; `p` is the fraction of the music left up.
 - Every transition effect runs on Liquidsoap's single streaming thread, so its cost is its shape: the dissolve sums its combs and subtracts the dry once, never per tap.
+- The washout's tail is the un-faded track thrown into a doubling comb cascade, the send subtracted once: a copy of the faded track is gone with the dry. Any change to a fade or an effect is rendered through the mixer's own `dj_transition` (`scripts/fx-render-test.sh gestures`).
+- A blend length is bar-snapped inside its range, never clamped after the snap (`music/mix.ts` `snapWithin`), and an entry gesture needs six seconds of the previous track's exit (`seam-ask-policy.ts` `entryVeto`, `broadcast.md`).
 - Both sides of a rendered seam are gained by `music/loudness.ts` `resolveGainDb`, never from the analyzer's LUFS.
 - The Opus encoder is hard CBR (`vbr="none"`): `<burst-size>` is bytes, and VBR idle silence stretched a new listener's burst back past the pause (#2138).
 - Loudness and peak are one whole-file measurement (`loudness` v2, stamped `loudness_version`); nothing that measures less may overwrite it. The `edges` facet outranks the window figures in silence trim.

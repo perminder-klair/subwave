@@ -2029,18 +2029,20 @@ class Queue {
     // they all yield to it (radio.liq enforces the same precedence; stripping
     // here keeps the pick log honest). Loops are FIFO-armed on their own
     // applyMixTransition pass, so prevTrack.loop is already validated.
-    // The yield and pair-fit vetoes are seam-ask-policy.ts entryVeto, which the
+    // The yield, short-seam and pair-fit vetoes are seam-ask-policy.ts entryVeto, which the
     // operator's press reads too, so it refuses what this would strip.
     const vetoEntry = (kind: 'sweep' | 'blend' | 'dissolve' | 'chop', pairFitWhy: string) => {
       const fits = () => mix.effectAllowedFor(kind, cur, next);
-      if (djFlags?.[kind] && seamAsk.entryVeto(kind, prevTrack, fits)) stripDj(kind);
+      if (djFlags?.[kind] && seamAsk.entryVeto(kind, prevTrack, fits, maxSec)) stripDj(kind);
       if (!item.track[kind]) return;
-      const veto = seamAsk.entryVeto(kind, prevTrack, fits);
+      const veto = seamAsk.entryVeto(kind, prevTrack, fits, maxSec);
       if (!veto) return;
       this.noteDrop(item.track, kind, veto);
       delete item.track[kind];
       this.log('mix', veto === 'pair-fit'
         ? `${kind} dropped (${pairFitWhy})`
+        : veto === 'short-canvas'
+        ? `${kind} dropped (the previous track exits over ${prevTrack.crossSec}s — too short a seam to carry it)`
         : `${kind} dropped (previous track already exits through a ${(kind === 'dissolve' || kind === 'chop') && prevTrack.washout ? 'washout' : 'loop'})`);
     };
     vetoEntry('sweep', 'tracks too compatible — beat-blend beats a sweep');
@@ -7570,6 +7572,7 @@ class Queue {
       enabled: gesture ? settings.effectEnabled(gesture) : true,
       fits: () => !!gesture && !!item && mix.effectAllowedFor(gesture, this.mixAnalysisFor(prevTrack), this.mixAnalysisFor(item.track)),
       bpm: item ? this.mixAnalysisFor(item.track).bpm : null,
+      stationCrossSec: settings.get()?.crossfadeDuration ?? null,
     });
     if (reason) return { ok: false, reason };
     // A lapsed entry ask (the row moved since) goes with this press.

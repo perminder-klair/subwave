@@ -130,20 +130,23 @@ test('unknown BPM → fixed 10s fallback', () => {
 });
 
 test('clamped to [8, 14] regardless of tempo', () => {
-  // 30 BPM → bar = 8s → 2 bars = 16s → capped at CROSS_MAX_SECONDS.
-  assert.equal(washoutCrossSecondsFor({ bpm: 30, key: null }), CROSS_MAX_SECONDS);
+  // 30 BPM → bar = 8s → 2 bars = 16s, over CROSS_MAX_SECONDS → the nearest
+  // half bar under it, 12s, never a clamp to 14 that sits on no beat.
+  assert.equal(washoutCrossSecondsFor({ bpm: 30, key: null }), 12);
   // Absurdly fast tempo still lands in range.
   const fast = washoutCrossSecondsFor({ bpm: 300, key: null });
   assert.ok(fast >= 8 && fast <= CROSS_MAX_SECONDS, `got ${fast}`);
 });
 
 test('admin crossfade ceiling wins over the target', () => {
-  assert.equal(washoutCrossSecondsFor({ bpm: 120, key: null }, 9), 9);
+  // 120 folds to a 4s bar: under a 9s ceiling the 12s target lands on the
+  // half bar at 8s, not on the ceiling itself.
+  assert.equal(washoutCrossSecondsFor({ bpm: 120, key: null }, 9), 8);
   // A ceiling below the 8s floor wins too — an explicit short crossfade is
   // the operator's call (same rule as crossSecondsFor).
   assert.equal(washoutCrossSecondsFor({ bpm: 120, key: null }, 6), 6);
   // A ceiling above CROSS_MAX changes nothing.
-  assert.equal(washoutCrossSecondsFor({ bpm: 30, key: null }, 20), CROSS_MAX_SECONDS);
+  assert.equal(washoutCrossSecondsFor({ bpm: 30, key: null }, 20), 12);
 });
 
 test('target constant is what the maths aims at', () => {
@@ -311,4 +314,66 @@ test('feeds gainForLoudness like a measurement (end-to-end for #998)', () => {
   // instead of the −4.3 the mis-measured −13.7 produced.
   const rg = loudnessFromReplayGain({ trackGain: -9.8 })!;
   assert.equal(gainForLoudness(rg.lufs, { targetLufs: -18 }), -9.8);
+});
+
+// The snap runs INSIDE the range. It used to run first and the clamp after it,
+// so whenever the clamp moved the length it came off the bar: under the default
+// 10 s station crossfade every washout and loop canvas was exactly 10.0 s, and
+// every locked pair's blend exactly 6.0 s, whatever the tempo.
+const onGrid = (secs: number, unitSec: number) => {
+  const n = secs / unitSec;
+  return Math.abs(n - Math.round(n)) * unitSec <= 0.051; // the 0.1 s quantise
+};
+// Half a bar of the octave-safe pulse: tempos of 110 and up fold to half-time.
+const halfBar = (bpm: number) => (bpm >= 110 ? 240 / (bpm / 2) : 240 / bpm) / 2;
+
+test('a washout canvas under the default 10 s ceiling stays on the half-bar grid', () => {
+  for (const bpm of [84, 90, 100, 110, 120, 124, 128, 140, 174]) {
+    const secs = washoutCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(secs >= 8 && secs <= 10, `${bpm} BPM: ${secs}s is inside [8, 10]`);
+    assert.ok(onGrid(secs, halfBar(bpm)), `${bpm} BPM: ${secs}s is a whole number of half bars (${halfBar(bpm).toFixed(3)}s)`);
+  }
+  assert.equal(washoutCrossSecondsFor({ bpm: 128, key: null }, 10), 9.4, '128 BPM: 5 bars, not 5.3');
+});
+
+test('a loop canvas under the ceiling holds whole loops', () => {
+  for (const bpm of [84, 90, 100, 110, 120, 124, 128, 140, 174]) {
+    const bar = loopBarFor(bpm);
+    const secs = loopCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(secs >= 8 && secs <= 10, `${bpm} BPM: ${secs}s is inside [8, 10]`);
+    assert.ok(onGrid(secs, bar), `${bpm} BPM: ${secs}s is whole loops of ${bar}s`);
+    assert.ok(Math.round(secs / bar) >= 3, `${bpm} BPM: at least three loops`);
+  }
+  // No whole count fits [8, 10] at a 3.4 s bar (2 loops 6.8, 3 loops 10.2):
+  // the clamp stands, as before.
+  assert.equal(loopCrossSecondsFor({ bpm: 70.6, key: null }, 10), 10);
+  // In range already: untouched (120 BPM, 2 s bar, 6 loops).
+  assert.equal(loopCrossSecondsFor({ bpm: 120, key: null }), 12);
+});
+
+test('a locked pair blends over whole bars at the floor, not a flat 6.0 s', () => {
+  for (const bpm of [90, 100, 110, 120, 124, 128, 140, 174]) {
+    const t = { bpm, key: '8A' };
+    const secs = crossSecondsFor(t, t, { maxSec: 10 });
+    assert.ok(secs != null && secs >= 6 && secs <= 10, `${bpm} BPM: ${secs}s is inside [6, 10]`);
+    assert.ok(onGrid(secs!, halfBar(bpm)), `${bpm} BPM: ${secs}s is a whole number of half bars`);
+    // The shortest such length: a locked pair still takes the tightest blend.
+    assert.ok(secs! - halfBar(bpm) < 6, `${bpm} BPM: ${secs}s is the first one at or past the floor`);
+  }
+});
+
+test('a whole-bar snap already in range is kept, and the intro cap is part of the range', () => {
+  const a = { bpm: 120, key: '8A' };
+  const b = { bpm: 126, key: '9A' };
+  // 6.6 s → 2 bars of the folded 4 s pulse = 8 s, in range: as it always was.
+  assert.equal(crossSecondsFor(a, b, { maxSec: 10 }), 8);
+  // A 7 s intro caps the range at 7: the 8 s snap no longer fits, and the
+  // half bar at 6 s does (the cap used to leave 7.0, on no beat).
+  assert.equal(crossSecondsFor(a, b, { maxSec: 10, nextIntroMs: 7000 }), 6);
+  // An un-measured tempo has no bar: the tier's own length, clamped, as before.
+  const keyOnly = { bpm: null, key: '8A' };
+  assert.equal(crossSecondsFor(keyOnly, keyOnly, { maxSec: 10 }), 8);
+  assert.equal(crossSecondsFor(keyOnly, keyOnly, { maxSec: 10, nextIntroMs: 7000 }), 7);
+  // A ceiling under the floor still wins outright.
+  assert.equal(crossSecondsFor(a, a, { maxSec: 4 }), 4);
 });

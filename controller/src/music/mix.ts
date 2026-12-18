@@ -266,7 +266,9 @@ export function crossSecondsFor(
   const comp = mixCompat(cur, next);
   let secs: number;
   if (comp >= 0.8) {
-    secs = 4; // locked tempo + key → tight beat-blend
+    // locked tempo + key → the shortest blend the range allows. 4 s is the
+    // target, under the 6 s floor on purpose: it lands on the floor's first bar.
+    secs = 4;
   } else if (comp >= 0.4) {
     // interpolate 8s (at 0.4) → 6s (at 0.8)
     secs = 8 - 2 * ((comp - 0.4) / 0.4);
@@ -280,34 +282,60 @@ export function crossSecondsFor(
   const energyDelta = opts.energyDelta ?? 0;
   secs += -energyDelta * 4;
 
-  // Snap to whole bars of the OUTGOING track so fade.out spans a musical unit.
-  // The intro cap below still wins over it.
+  // The range the blend must land in. Upper bound is the operator's
+  // settings.crossfadeDuration (opts.maxSec), else CROSS_MAX_SECONDS, and it
+  // wins even below the audible floor.
+  // The incoming fade.in spans the whole buffer, so a buffer longer than its
+  // instrumental intro fades up over the first vocals: the intro length caps
+  // the range too (absent → no cap), floored at CROSS_MIN_SECONDS so short
+  // intros don't collapse most transitions to ~3s.
+  const maxSec = typeof opts.maxSec === 'number' && opts.maxSec > 0 ? opts.maxSec : CROSS_MAX_SECONDS;
+  const lo = Math.min(CROSS_MIN_SECONDS, maxSec);
+  const introSec = typeof opts.nextIntroMs === 'number' && opts.nextIntroMs > 0
+    ? opts.nextIntroMs / 1000
+    : null;
+  const hi = introSec != null ? Math.max(lo, Math.min(maxSec, Math.max(CROSS_MIN_SECONDS, introSec))) : maxSec;
+
+  // Snap to whole bars of the OUTGOING track so fade.out spans a musical unit,
+  // INSIDE the range. The snap used to run first and the clamp after it, which
+  // took the length off the bar whenever the clamp moved it: the locked tier's
+  // 4 s is under the 6 s floor, so every locked pair aired at exactly 6.0 s
+  // whatever its tempo (3.2 bars at 128 BPM). A whole-bar snap that already
+  // lands in the range is kept as it always was; otherwise the nearest half
+  // bar in the range (snapWithin), else the clamped length unsnapped.
+  let out = Math.max(lo, Math.min(hi, secs));
   const curTimingBpm = timingBpm(cur.bpm);
   if (curTimingBpm != null) {
     const barSec = (4 * 60) / curTimingBpm;
     if (barSec > 0) {
-      const bars = Math.max(1, Math.round(secs / barSec));
-      const snapped = bars * barSec;
-      if (snapped >= 3 && snapped <= 14) secs = snapped;
+      const whole = Math.max(1, Math.round(secs / barSec)) * barSec;
+      if (whole >= 3 && whole <= 14 && whole >= lo && whole <= hi) out = whole;
+      else out = snapWithin(out, barSec / 2, lo, hi) ?? out;
     }
   }
+  // Quantise to 0.1s.
+  return Math.round(out * 10) / 10;
+}
 
-  // The incoming fade.in spans the whole buffer, so a buffer longer than its
-  // instrumental intro fades up over the first vocals. Cap to the intro length
-  // (absent → no cap), floored at CROSS_MIN_SECONDS so short intros don't
-  // collapse most transitions to ~3s.
-  const introSec = typeof opts.nextIntroMs === 'number' && opts.nextIntroMs > 0
-    ? opts.nextIntroMs / 1000
-    : null;
-  if (introSec != null) secs = Math.min(secs, Math.max(CROSS_MIN_SECONDS, introSec));
-
-  // Clamp to the broadcast range, quantise to 0.1s. Upper bound is the
-  // operator's settings.crossfadeDuration (opts.maxSec), else
-  // CROSS_MAX_SECONDS, and it wins even below the audible floor.
-  const maxSec = typeof opts.maxSec === 'number' && opts.maxSec > 0 ? opts.maxSec : CROSS_MAX_SECONDS;
-  const minSec = Math.min(CROSS_MIN_SECONDS, maxSec);
-  secs = Math.max(minSec, Math.min(maxSec, secs));
-  return Math.round(secs * 10) / 10;
+// The multiple of `unitSec` inside [lo, hi] nearest `target`, the shorter on a
+// tie, or null when the range holds none. The unit a caller passes for a
+// fallback is HALF a bar of the octave-safe pulse: that pulse folds a tempo of
+// 110 BPM and up to half-time, so its half bar is one whole bar of such a
+// track and two beats of a slower one, never a fraction of a beat.
+function snapWithin(target: number, unitSec: number, lo: number, hi: number): number | null {
+  if (!(unitSec > 0) || !(hi >= lo)) return null;
+  // A hair of tolerance: a multiple that IS the bound must not be lost to
+  // floating point (5 x 1.875 against a 9.375 ceiling).
+  const eps = 1e-9;
+  const first = Math.ceil((lo - eps) / unitSec);
+  const last = Math.floor((hi + eps) / unitSec);
+  if (first < 1 && last < 1) return null;
+  let best: number | null = null;
+  for (let n = Math.max(1, first); n <= last; n++) {
+    const v = n * unitSec;
+    if (best == null || Math.abs(v - target) < Math.abs(best - target) - eps) best = v;
+  }
+  return best;
 }
 
 interface GridTimes {
@@ -522,8 +550,9 @@ export function endingCrossSecondsFor(
 
 export const WASHOUT_CROSS_TARGET_SECONDS = 12;
 
-// Snapped to whole bars of the flagged track's octave-safe pulse, clamped to
-// [8, min(14, admin ceiling)]. Unknown BPM → 10s. No incoming-intro cap: the
+// Snapped to whole bars of the flagged track's octave-safe pulse inside
+// [8, min(14, admin ceiling)], or to half bars when no whole bar fits.
+// Unknown BPM → 10s. No incoming-intro cap: the
 // next track isn't known when this one is annotated.
 export function washoutCrossSecondsFor(a: Analysis, maxSec: number | null = null): number {
   const ceil = typeof maxSec === 'number' && maxSec > 0 ? Math.min(maxSec, CROSS_MAX_SECONDS) : CROSS_MAX_SECONDS;
@@ -534,6 +563,14 @@ export function washoutCrossSecondsFor(a: Analysis, maxSec: number | null = null
     const barSec = (4 * 60) / washoutTimingBpm;
     const bars = Math.max(1, Math.round(WASHOUT_CROSS_TARGET_SECONDS / barSec));
     secs = bars * barSec;
+    // Snapped INSIDE the range: under the default 10 s station crossfade the
+    // 12 s target always overshot the ceiling, and the clamp put every washout
+    // on exactly 10.0 s, off the bar (5.3 bars at 128 BPM). The nearest half
+    // bar under the ceiling instead (crossSecondsFor's snapWithin).
+    if (secs < lo || secs > ceil) {
+      const clamped = Math.max(lo, Math.min(ceil, secs));
+      secs = snapWithin(clamped, barSec / 2, lo, ceil) ?? clamped;
+    }
   }
   secs = Math.max(lo, Math.min(ceil, secs));
   return Math.round(secs * 10) / 10;
@@ -571,7 +608,7 @@ export function loopBarFor(bpm: number | null): number {
 export const LOOP_CROSS_TARGET_SECONDS = 12;
 
 // Like the washout canvas, but snapped to whole LOOPS (not bars) so the
-// ride-out holds an integral repeat count; the [8, ceiling] clamp still wins.
+// ride-out holds an integral repeat count, inside [8, ceiling] where one fits.
 export function loopCrossSecondsFor(a: Analysis, maxSec: number | null = null): number {
   const ceil = typeof maxSec === 'number' && maxSec > 0 ? Math.min(maxSec, CROSS_MAX_SECONDS) : CROSS_MAX_SECONDS;
   const lo = Math.min(8, ceil);
@@ -580,6 +617,15 @@ export function loopCrossSecondsFor(a: Analysis, maxSec: number | null = null): 
     const bar = loopBarFor(a.bpm);
     const loops = Math.max(3, Math.round(LOOP_CROSS_TARGET_SECONDS / bar));
     secs = loops * bar;
+    // Whole loops INSIDE the range, as the washout: over the ceiling, the most
+    // whole loops that fit under it (never fewer than three, never under the
+    // floor), so the ride-out ends on a repeat instead of part-way through one
+    // (10.0 s was 5.3 loops of a 1.88 s bar). With no such count the clamp
+    // stands.
+    if (secs > ceil) {
+      const fit = Math.floor((ceil + 1e-9) / bar);
+      if (fit >= 3 && fit * bar >= lo) secs = fit * bar;
+    }
   }
   secs = Math.max(lo, Math.min(ceil, secs));
   return Math.round(secs * 10) / 10;

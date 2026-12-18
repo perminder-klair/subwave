@@ -876,8 +876,9 @@ end
 # faster than linear (equal at 25% of the cross, quieter before) and still
 # holds in^2 + out^2 within 0.9 dB of 1 (lowest at sin = 2/3), against the
 # 3 dB linear dip. `fx-render-test.sh eqpower` checks both.
-# The fader still spans the WHOLE buffer d (the INVARIANT above holds), and
-# only song-to-song seams take it (equal_power_seam): two time-ALIGNED copies
+# The fader still spans the WHOLE buffer d (the INVARIANT above holds). A plain
+# song-to-song seam takes it (equal_power_seam), and so do the blend and the
+# loop (EQUAL-POWER GESTURES in dj_transition); never a clip seam: two time-ALIGNED copies
 # of the same audio would sum +3 dB under it, and a stem-blend clip seam is
 # exactly that, the clip being rendered from the very tracks it joins.
 # No initial_metadata= here: on fade.in/fade.out it only feeds the per-track
@@ -1016,6 +1017,7 @@ def dj_transition(a, b) =
   sweeping = b.metadata["liq_sweep"] == "true" and not looping and not boundary_fading and not jingle_out
   dissolving = b.metadata["liq_dissolve"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
   chopping = b.metadata["liq_chop"] == "true" and not washing and not looping and not boundary_fading and not jingle_out
+  blending = b.metadata["liq_blend"] == "true" and not looping and not boundary_fading and not jingle_out
   grid = if washing or looping or chopping then verified_grid(a.metadata, a.metadata["filename"]) else no_grid end
   # A shortened buffer (for example after a skip) lacks the source tail the
   # grid described. Allow two mixer frames of buffer rounding.
@@ -1033,6 +1035,21 @@ def dj_transition(a, b) =
     and not flagged(a.metadata, "liq_washout") and not flagged(a.metadata, "liq_loop")
     and not flagged(b.metadata, "liq_sweep") and not flagged(b.metadata, "liq_dissolve")
     and not flagged(b.metadata, "liq_chop") and not flagged(b.metadata, "liq_blend")
+  # EQUAL-POWER GESTURES. Two gestures leave both tracks up through the middle
+  # of the blend with nothing else filling it, and on linear faders they sank
+  # there as a plain seam does (pink noise A/B, d=12, against the steady
+  # level): the blend to -6.0 dB, each side also giving up a band, and the loop
+  # to -5.1 dB. On the plain seam's curve (cos out, sin^1.5 in) they hold at
+  # -3.7 dB and -3.4 dB, and neither reads above the steady level anywhere.
+  # The same switch as the plain seam, so with it off every gesture renders as
+  # before. Never on a delayed clip seam, whose two sides fade over the cue
+  # lead, and a blend stacked with another gesture keeps that gesture's own
+  # fader. The sweep, the chop and the washout stay on theirs: each was tuned
+  # against the log or exp fade it rides (`fx-render-test.sh sweepstep`), and
+  # the dissolve's wash already fills the middle (+1.4 dB at its peak).
+  eq_gesture = equal_power_crossfade() and b_delay == 0.
+  eq_blend = eq_gesture and blending and not washing and not sweeping and not chopping and not dissolving
+  eq_loop = eq_gesture and looping
   # FADE SHAPE per effect. exp drops the dry EARLY so the washout's tail reads
   # as a dissolve (it dips below unity mid-cross, which is the effect; the +6 dB
   # hazard is only for fades that hold full level early). log does the opposite,
@@ -1055,6 +1072,8 @@ def dj_transition(a, b) =
       fade.out(duration=a_fade, type="log", initial_metadata=a.metadata, a.source)
     elsif looping then
       a.source
+    elsif eq_blend then
+      equal_power_fade(span=d, rising=false, a.source)
     elsif equal_power_seam then
       equal_power_fade(span=d, rising=false, a.source)
     else
@@ -1156,12 +1175,12 @@ def dj_transition(a, b) =
     else
       a_source
     end
-  # BLEND (spectral handover) — the OUTGOING track hands its lows then its mids
+  # BLEND (spectral handover) — armed with the other gestures above. The
+  # OUTGOING track hands its lows then its mids
   # (by ~65% of the blend) to the incoming, keeping only its highs, while the
   # incoming arrives lows-first (b-side block further down). Armed only between
   # COMPATIBLE tracks (mix.effectAllowedFor). At e=0 the HPF sits at 30 Hz, i.e.
   # transparent, so the engage is seamless.
-  blending = b.metadata["liq_blend"] == "true" and not looping and not boundary_fading and not jingle_out
   a_source =
     if blending then
       log("DJ blend: spectral handover into the next track (d=#{d}s)")
@@ -1178,68 +1197,108 @@ def dj_transition(a, b) =
       # collapses music to -115 dB on 2.2.5; a 40 Hz HPF on a 440 Hz tone
       # renders -inf on 2.4.4). Build the high-pass as dry - lowpass(dry).
       blend_low = filter.rc(frequency=blend_hp, mode="low", wetness=1., a_source)
-      add(normalize=false, [a_source, amplify(override=null, -1., blend_low)])
+      # Built on tracks (see the dissolve block): the subtraction as track
+      # operators under one muxer, where the source-level add and amplify
+      # walked the faded track three times a frame. Same operators and
+      # summation order, bit-identical render; the old add relayed the
+      # outgoing metadata twice, this relays it once.
+      blend_in = source.tracks(a_source)
+      source(blend_in.{audio = track.audio.add(normalize=false,
+        [blend_in.audio, track.audio.amplify(override=null, -1., source.tracks(blend_low).audio)])})
     else
       a_source
     end
-  # WASHOUT ENVELOPE — a tempo-synced slapback under the exp fade. This build's
-  # `comb` is a ONE-SHOT feed-forward echo (see the LOOP block): `feedback` is
-  # the level of a SINGLE delayed copy, so this is one echo of the fading track
-  # one tap behind it, not a recirculating dub tail. The echo is swelled in
-  # while the exp fade pulls the dry away, and must be dead before the
-  # transition source truncates at d, or it clicks off. Tap length
-  # (liq_washout_delay) is stamped by the controller, tempo-synced to a dotted
-  # eighth of the track's BPM. A real multi-repeat tail is tracked as follow-up
-  # work; it costs operators on the single streaming thread (#1565).
+  # WASHOUT ENVELOPE — the track echoes out: a tempo-synced delay tail beside
+  # the exp fade. The dry side is the exp-faded track, untouched. Beside it the
+  # UN-FADED track is sent into a delay (the THROW), the send closes at 35% of
+  # the blend, and the repeats ring out on their own.
+  #
+  # This build's `comb` is a ONE-SHOT feed-forward echo (see the LOOP block):
+  # `feedback` is the level, in dB, of a SINGLE delayed copy, so no one comb can
+  # ring. The tail is the loop's CASCADE OF DOUBLING DELAYS with the level
+  # doubled in dB at each stage: combs at tap, 2*tap, 4*tap, 8*tap with copies
+  # at g, 2g, 4g, 8g dB multiply out to fifteen repeats, one per tap, each g dB
+  # under the last (1 kHz burst through the harness: fifteen echoes stepping
+  # down 1.6 to 2.2 dB, the darkening included, and silence at the sixteenth).
+  # g is sized so the tail falls 24 dB over its ring, which is fifteen taps or
+  # half the blend, whichever is shorter, so a slow tap does not ring into the
+  # incoming track's arrival and a fast one still decays.
+  #
+  # WHY A THROW. The old tail was one copy of the FADED track, and the exp fade
+  # drops about 6 dB a second, so that copy was gone with the dry: on pink noise
+  # the outgoing side was 16 dB down two seconds into a 12 s blend and the mix
+  # sank to -11.8 dB under the linear incoming fade, which is all that was left
+  # (a 9 s fade-in from near-silence, not a washout). Fed from the un-faded
+  # track, the tail holds the mix at -5 to -6 dB from the first second to the
+  # middle of the blend, and no window reads above the track's own level.
+  #
+  # The cascade passes its input through, so the send is subtracted once and
+  # only the repeats reach the mix (the dissolve's PURE-COPY isolation): the
+  # un-faded track itself never does. The repeats must be dead before the
+  # transition source truncates at d or they click off, so every stage's level
+  # releases to -90 dB from 85% to 97%. Tap length (liq_washout_delay) is
+  # stamped by the controller, tempo-synced to a dotted eighth of the track's
+  # BPM. The send is the raw a.source: under a sweep on the same seam the
+  # repeats are of the unfiltered track, and the tail's own lowpass darkens
+  # them.
   a_source =
     if washing then
       measured = grid_covers_buffer and grid.kind == "washout" and grid.interval >= 0.18 and grid.interval <= 0.45
       wd = if measured then grid.interval else float_of_string(default=0.30, a.metadata["liq_washout_delay"]) end
-      log("DJ washout: dissolving the outgoing track, tap=#{wd}s (d=#{d}s, grid=#{measured})")
+      wd = if wd < 0.05 then 0.30 else wd end
+      log("DJ washout: echoing the outgoing track out, tap=#{wd}s (d=#{d}s, grid=#{measured})")
       wash_src = a_source
-      # The swell must beat the exp fade: swelling at 25% echoes an
-      # already-faded signal and the echo is inaudible. Level is bounded by the
-      # exp fade starving the input, plus the bus limiter.
-      def wash_fb() =
+      t_ring = if 15. * wd < 0.5 * d then 15. * wd else 0.5 * d end
+      tap_db = 0. - 24. * wd / t_ring
+      # Never steeper than 6 dB a tap. On a very short seam (a stinger's, or a
+      # station crossfade of a second) the ring is a fraction of one tap and
+      # the step would run to tens of dB; the send below is scaled UP by the
+      # same sum, so the un-faded track would enter the cascade thousands of
+      # times over and lean on the subtraction to cancel it exactly.
+      tap_db = if tap_db < -6. then -6. else tap_db end
+      # While the send is open the fifteen repeats overlap, and for a track
+      # that does not repeat itself their POWERS add. The send is scaled by
+      # that sum so the tail sits at one level whatever the tap: nominally
+      # -4 dB under the track, measured -6.8 dB on pink noise once the
+      # darkening lowpass has had its share.
+      tap_pow = pow(10., tap_db / 10.)
+      taps_pow = tap_pow * (1. - pow(tap_pow, 15.)) / (1. - tap_pow)
+      send_peak = pow(10., -4. / 20.) / sqrt(taps_pow)
+      # The send swells in while the exp fade pulls the dry away (by 7% of the
+      # blend: slower, and the mix dipped 7 dB in the second second before the
+      # tail arrived), holds, and closes over one tap.
+      def wash_send() =
         e = source.elapsed(wash_src)
         e = if e < 0. then 0. else e end
-        fb_max = -1.0            # peak echo level, dB (one-shot comb: not a decay rate)
-        fb_off = -90.0           # idle/silent
-        t_swell = 0.10 * d
-        t_hold  = 0.85 * d
-        t_rel   = 0.97 * d
+        t_swell = 0.07 * d
+        t_close = 0.35 * d
         if e < t_swell then
           x = e / t_swell
-          s = 3.0 * x * x - 2.0 * x * x * x       # smoothstep swell
-          fb_off + s * (fb_max - fb_off)
-        elsif e < t_hold then
-          fb_max
-        elsif e < t_rel then
-          fb_max + ((e - t_hold) / (t_rel - t_hold)) * (fb_off - fb_max)
-        else
-          fb_off
+          send_peak * (3.0 * x * x - 2.0 * x * x * x)
+        elsif e < t_close then send_peak
+        elsif e < t_close + wd then
+          x = (e - t_close) / wd
+          send_peak * (1.0 - (3.0 * x * x - 2.0 * x * x * x))
+        else 0.0 end
+      end
+      # One stage's copy level, in dB: `stage` times the per-tap step, then the
+      # release.
+      def wash_fb(stage) =
+        fun () -> begin
+          e = source.elapsed(wash_src)
+          e = if e < 0. then 0. else e end
+          fb_on = stage * tap_db
+          fb_off = -90.0
+          t_hold = 0.85 * d
+          t_rel  = 0.97 * d
+          if e < t_hold then fb_on
+          elsif e < t_rel then fb_on + ((e - t_hold) / (t_rel - t_hold)) * (fb_off - fb_on)
+          else fb_off end
         end
       end
-      # Late makeup so the echo sits PRESENT over the incoming fade-in. It comes
-      # up only after the exp fade has dropped the dry, so it lifts the echo
-      # and never bumps the still-audible song.
-      def wash_gain() =
-        e = source.elapsed(wash_src)
-        e = if e < 0. then 0. else e end
-        g_max = 1.95             # ≈ +5.8 dB — the tail must sit OVER a dense incoming mix
-        t_from = 0.30 * d
-        t_to   = 0.55 * d
-        if e <= t_from then 1.0
-        elsif e >= t_to then g_max
-        else
-          x = (e - t_from) / (t_to - t_from)
-          1.0 + (3.0 * x * x - 2.0 * x * x * x) * (g_max - 1.0)
-        end
-      end
-      # Darkening. A lowpass AFTER the comb closes across the window (9 kHz ->
-      # 3 kHz), so the track and its echo recede together. Wet must ramp in: an
-      # RC at 9 kHz is not transparent, and engaging it full-wet would dull the
-      # still-audible dry.
+      # Darkening. A lowpass on the repeats closes across the window (9 kHz ->
+      # 3 kHz), so the tail recedes as it rings. Wet ramps in: an RC at 9 kHz
+      # is not transparent. The dry side no longer passes through it.
       def tail_cut() =
         e = source.elapsed(wash_src)
         e = if e < 0. then 0. else e end
@@ -1256,24 +1315,28 @@ def dj_transition(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      # Built on tracks (see the dissolve block): one metadata-free source for
-      # filter.rc, one muxer at the end for a_source's metadata and track marks.
-      # The source-level comb and makeup walked the faded track 4 times a
-      # frame, now 2 (live 2.4.6 mixer, every seam a washout, the ducks on
-      # tracks too: 10.1% of a core, now 6.8%). Same operators,
-      # bit-identical render, same metadata (one copy of a_source's).
+      # Built on tracks (see the dissolve block): the send, the cascade and the
+      # subtraction as track operators, one metadata-free source for filter.rc
+      # and one muxer at the end for a_source's metadata and track marks.
       wash_in = source.tracks(a_source)
-      washed = source({audio = track.audio.comb(delay=wd, feedback=wash_fb, wash_in.audio)})
+      sent = track.audio.amplify(override=null, wash_send, source.tracks(a.source).audio)
+      tail = track.audio.comb(delay=wd, feedback=wash_fb(1.), sent)
+      tail = track.audio.comb(delay=2.0 * wd, feedback=wash_fb(2.), tail)
+      tail = track.audio.comb(delay=4.0 * wd, feedback=wash_fb(4.), tail)
+      tail = track.audio.comb(delay=8.0 * wd, feedback=wash_fb(8.), tail)
+      tail = track.audio.add(normalize=false, [tail, track.audio.amplify(override=null, -1., sent)])
+      washed = source({audio = tail})
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
+      source(wash_in.{audio = track.audio.add(normalize=false, [wash_in.audio, source.tracks(washed).audio])})
     else
       a_source
     end
-  # DISSOLVE ENVELOPE — a smear of early reflections. Same topology as the
-  # washout (comb -> cascaded damped lowpass -> late makeup) with two differences:
+  # DISSOLVE ENVELOPE — a smear of early reflections: comb -> cascaded damped
+  # lowpass -> late makeup, on the linear-faded track. Two things set it apart
+  # from the washout's echo:
   #   1. FOUR parallel combs at mutually prime, tempo-UNRELATED delays
-  #      (89/113/151/181 ms) instead of one tempo-synced tap, so the copies
+  #      (89/113/151/181 ms) instead of a tempo-synced cascade, so the copies
   #      smear into ambience instead of a rhythmic pulse. No allpass exists in
   #      the proven kit, so diffusion comes from the prime spread plus damping.
   #      Each comb is ONE-SHOT (see the LOOP block), so this is four delayed
@@ -1310,8 +1373,9 @@ def dj_transition(a, b) =
           fb_off
         end
       end
-      # Late makeup, same rationale as the washout. Lower than its figure
-      # because these taps start well below its single unity tap.
+      # Late makeup so the wash sits PRESENT over the incoming fade-in. It comes
+      # up only after the fade has dropped the dry, so it lifts the wash and
+      # never bumps the still-audible song.
       def diss_gain() =
         e = source.elapsed(diss_src)
         e = if e < 0. then 0. else e end
@@ -1482,7 +1546,10 @@ def dj_transition(a, b) =
           end
         g * master
       end
-      amplify(override=null, chop_gain, a_source)
+      # Built on tracks (see the dissolve block): the gate on the track under
+      # one muxer, bit-identical render.
+      chop_in = source.tracks(a_source)
+      source(chop_in.{audio = track.audio.amplify(override=null, chop_gain, chop_in.audio)})
     else
       a_source
     end
@@ -1557,12 +1624,14 @@ def dj_transition(a, b) =
       end
       # Complementary ride: the loop is built from the raw capture so every
       # repeated bar has a stable internal level, and this outer envelope gives
-      # back headroom as the incoming rises. A log-faded outgoing here stays hot
+      # back headroom as the incoming rises. It is the outgoing half of the
+      # plain seam's equal-power pair when that curve is on (EQUAL-POWER
+      # GESTURES above), else linear. A log-faded outgoing here stays hot
       # through the capture pass and produces an audible level jump.
       def loop_gain() =
         e = source.elapsed(loop_src)
         e = if e < 0. then 0. else e end
-        if e >= d then 0.0 else 1.0 - e / d end
+        if e >= d then 0.0 elsif eq_loop then cos(half_pi * e / d) else 1.0 - e / d end
       end
       # Built on tracks (see the dissolve block): the gate and the cascade as
       # track operators, one metadata-free source for filter.rc and one muxer
@@ -1608,7 +1677,7 @@ def dj_transition(a, b) =
   b_source =
     if jingle_in or jingle_out then
       b.source
-    elsif equal_power_seam then
+    elsif equal_power_seam or eq_blend or eq_loop then
       equal_power_fade(span=b_fade, rising=true, b.source)
     else
       fade.in(duration=b_fade, initial_metadata=b.metadata, b.source)
@@ -1684,7 +1753,11 @@ def dj_transition(a, b) =
       bs = filter.rc(frequency=surf_cut, mode="low", wetness=surf_wet,
              filter.rc(frequency=surf_cut, mode="low", wetness=surf_wet, in_src))
       bs_low = filter.rc(frequency=160., mode="low", wetness=1., bs)
-      add(normalize=false, [bs, amplify(override=null, bass_amt, bs_low)])
+      # Built on tracks, as the outgoing side: one muxer for the pick's
+      # metadata (relayed once, where the old add relayed it twice).
+      bs_in = source.tracks(bs)
+      source(bs_in.{audio = track.audio.add(normalize=false,
+        [bs_in.audio, track.audio.amplify(override=null, bass_amt, source.tracks(bs_low).audio)])})
     else
       b_source
     end
