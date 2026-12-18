@@ -3,7 +3,7 @@
 
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { config } from '../config.js';
-import { normalizeRecipeRow } from '../schemas/playlist.js';
+import { PLAYLIST_SYNC_HISTORY_MAX, normalizeRecipeRow } from '../schemas/playlist.js';
 import type { Knobs, Sources } from './playlist-gen.js';
 
 export interface StoredRecipe {
@@ -22,6 +22,9 @@ export interface PlaylistRecipeEntry {
   createdAt: string;            // ISO
   lastSyncedAt: string | null;  // ISO; null until the first sync
   lastResult: { added: number; at: string } | null;
+  // Past syncs, newest first, at most PLAYLIST_SYNC_HISTORY_MAX. Absent on a
+  // row built before the history existed.
+  history?: Array<{ added: number; at: string }>;
 }
 
 interface RecipeStore {
@@ -101,6 +104,7 @@ export function upsert(input: {
     createdAt: existing?.createdAt ?? now,
     lastSyncedAt: existing?.lastSyncedAt ?? null,
     lastResult: existing?.lastResult ?? null,
+    history: existing?.history ?? [],
   };
   store.recipes = [...store.recipes.filter((r) => r.playlistId !== input.playlistId), entry];
   persist(store);
@@ -115,6 +119,7 @@ export function recordSync(playlistId: string, added: number): void {
   const now = new Date().toISOString();
   entry.lastSyncedAt = now;
   entry.lastResult = { added, at: now };
+  entry.history = [{ added, at: now }, ...(entry.history ?? [])].slice(0, PLAYLIST_SYNC_HISTORY_MAX);
   persist(store);
 }
 
@@ -149,6 +154,16 @@ export function remapIds(
   // A failed persist leaves the cache changed; replay must still flush it.
   persist(store);
   return changed;
+}
+
+// A rename in Navidrome follows to the recipe, whose name is what the sync log
+// calls the playlist.
+export function rename(playlistId: string, name: string): void {
+  const store = read();
+  const entry = store.recipes.find((r) => r.playlistId === playlistId);
+  if (!entry || entry.name === name) return;
+  entry.name = name;
+  persist(store);
 }
 
 export function remove(playlistId: string): void {

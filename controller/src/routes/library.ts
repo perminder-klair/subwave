@@ -11,6 +11,7 @@ import { router as previewRoutes } from './library/preview.js';
 import { router as downloadRoutes } from './library/download.js';
 import { router as mixesRoutes } from './library/mixes.js';
 import { router as peaksRoutes } from './library/peaks.js';
+import { router as dbMaintenanceRoutes } from './library/db-maintenance.js';
 
 export const router = express.Router();
 router.use(browseRoutes);
@@ -24,3 +25,4 @@ router.use(previewRoutes);
 router.use(downloadRoutes);
 router.use(mixesRoutes);
 router.use(peaksRoutes);
+router.use(dbMaintenanceRoutes);

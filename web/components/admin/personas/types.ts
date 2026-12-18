@@ -133,6 +133,9 @@ export interface SettingsResponse {
       defaultEngine?: string;
       speed?: Record<string, number>;
       cloud?: { provider?: string; voice?: string } | null;
+      // The station Fallback voice, read only to name the last link of the
+      // persona editor's rescue chain. Absent from an older controller.
+      fallback?: { enabled?: boolean; engine?: string; voice?: string } | null;
     };
   };
   defaults?: { djPrompt?: string };

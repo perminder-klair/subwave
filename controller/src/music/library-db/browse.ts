@@ -239,7 +239,7 @@ export function bpmHistogram(opts: FilterOpts = {}): Record<string, number> {
 // Lean row shape for the Observatory bulk endpoint. rowToTrack would JSON-parse
 // every acoustic blob (~15s synchronous at 200k tracks) for a payload needing only
 // a pace mean and a vocal flag (#723).
-interface ObservatoryTrackRow {
+export interface ObservatoryTrackRow {
   id: string;
   title: string | null;
   artist: string | null;
@@ -260,14 +260,19 @@ interface ObservatoryTrackRow {
   vocal: 'vocal' | 'instrumental' | null;
   mapX: number | null;
   mapY: number | null;
+  // The era year every era reader agrees on (ERA_YEAR_SQL), never raw `year`.
+  eraYear: number | null;
+  // OpenSubsonic's tag: true explicit, false clean, null no tag.
+  explicit: boolean | null;
 }
 
 const OBSERVATORY_COLS = `id, title, artist, album, year, genres, genre, duration_sec,
   moods, energy, source, confidence, bpm, musical_key, analysis_confidence,
-  loudness_lufs, pace_json, vocal_ranges_json, map_x, map_y,
+  loudness_lufs, pace_json, vocal_ranges_json, map_x, map_y, explicit_status,
+  ${ERA_YEAR_SQL} AS era_year,
   ${SQL_TAIL_VOCAL_RANGES} AS tail_vocal_ranges_json`;
 
-type ObservatorySourceRow = TrackRow & { tail_vocal_ranges_json: string | null };
+type ObservatorySourceRow = TrackRow & { tail_vocal_ranges_json: string | null; era_year: number | null };
 
 function vocalModeFromJson(json: string | null, tailJson: string | null): ObservatoryTrackRow['vocal'] {
   const instrumental = instrumentalFromJson(json, tailJson);
@@ -302,6 +307,8 @@ export function rowToObservatory(row: ObservatorySourceRow): ObservatoryTrackRow
     vocal: vocalModeFromJson(row.vocal_ranges_json, row.tail_vocal_ranges_json),
     mapX: row.map_x ?? null,
     mapY: row.map_y ?? null,
+    eraYear: Number.isFinite(row.era_year) && (row.era_year as number) > 0 ? row.era_year : null,
+    explicit: row.explicit_status === 'explicit' ? true : row.explicit_status === 'clean' ? false : null,
   };
 }
 

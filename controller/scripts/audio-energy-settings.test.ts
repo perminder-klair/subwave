@@ -23,8 +23,8 @@ after(async () => {
   await removeTempDir(stateRoot);
 });
 
-test('both options are off by default', () => {
-  assert.deepEqual(DEFAULTS.embedding.audioEnergy, { fillEmpty: false, overruleLlm: false });
+test('fillEmpty is on by default and overruleLlm off (settings/defaults-upgrade.ts)', () => {
+  assert.deepEqual(DEFAULTS.embedding.audioEnergy, { fillEmpty: true, overruleLlm: false });
 });
 
 test('a saved choice survives a controller restart', async () => {
@@ -32,10 +32,15 @@ test('a saved choice survives a controller restart', async () => {
   assert.deepEqual(s.embedding.audioEnergy, { fillEmpty: true, overruleLlm: true });
 });
 
-test('absent or malformed values read as off', async () => {
-  assert.deepEqual((await coldLoadSettings({ embedding: {} })).embedding.audioEnergy, { fillEmpty: false, overruleLlm: false });
+test('absent or malformed values read as the defaults, and a stored off past the upgrade stays off', async () => {
+  // defaultsRevision 1: a station the upgrade already reached, so nothing is switched on.
+  assert.deepEqual((await coldLoadSettings({ defaultsRevision: 1, embedding: {} })).embedding.audioEnergy, { fillEmpty: true, overruleLlm: false });
   assert.deepEqual(
-    (await coldLoadSettings({ embedding: { audioEnergy: { fillEmpty: 'yes', overruleLlm: 1 } } })).embedding.audioEnergy,
+    (await coldLoadSettings({ defaultsRevision: 1, embedding: { audioEnergy: { fillEmpty: 'yes', overruleLlm: 1 } } })).embedding.audioEnergy,
+    { fillEmpty: true, overruleLlm: false },
+  );
+  assert.deepEqual(
+    (await coldLoadSettings({ defaultsRevision: 1, embedding: { audioEnergy: { fillEmpty: false } } })).embedding.audioEnergy,
     { fillEmpty: false, overruleLlm: false },
   );
 });

@@ -24,7 +24,11 @@ export default async function digCurrentTrack(ctx, state, services) {
   if (!artist || !title || /^unknown/i.test(artist) || /^unknown/i.test(title)) return { available: false };
   const trackKey = `${artist} — ${title}`;
   const alreadyDug = trackKey === state.lastDugTrack;
-  const data = await services.searchWeb(`${artist} "${title}" song producer sample b-side chart story`);
+  // The purpose, for providers that rank by one (Keenable, #2553), written
+  // from the library's own artist and title.
+  const data = await services.searchWeb(`${artist} "${title}" song producer sample b-side chart story`, {
+    objective: `Find a verifiable detail about the song "${title}" by ${artist}: its producer, a sample it uses, a B-side, its chart history or the story behind it.`,
+  });
   state.lastDugTrack = trackKey;
   const answer = (data.answer || '').trim();
   const sources = (data.results || [])

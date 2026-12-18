@@ -26,6 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
+import DbMaintenancePanel from './DbMaintenancePanel';
 import {
   SETTINGS_AAC_BITRATES,
   SETTINGS_MP3_BITRATES,
@@ -541,7 +542,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             <span className="min-w-0 flex-1">
               <strong className="tracking-[0.08em] uppercase">Saved — not yet on air.</strong>{' '}
               The live stream is still running the previous mixer settings (bitrate, format,
-              crossfade, jingle frequency). Restart the mixer to apply what you saved.
+              crossfade, jingle frequency, live mic). Restart the mixer to apply what you saved.
             </span>
             <Btn
               sm
@@ -627,7 +628,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               />
             )}
             {activeSection === 'music' && (
-              <MusicSourceSection />
+              <MusicSourceSection adminFetch={adminFetch} enabled={hydrated && !needsAuth} />
             )}
             {activeSection === 'theme' && (
               <ThemeSection
@@ -671,9 +672,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="archive.enabled" errors={fieldErrors} />
                     <div className="field-hint">
-                      The archive runs a second MP3 encoder 24/7 and is the biggest constant
-                      CPU cost in the broadcast container. Turn it off if you don't replay
-                      the hourly tapes (issue #137).
+                      The archive runs a second MP3 encoder all day, the largest constant CPU cost in the
+                      broadcast container. Turn it off if you don&apos;t replay the hourly tapes.
                     </div>
                   </div>
 
@@ -730,12 +730,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       <span className="text-[12px] text-muted">days</span>
                     </div>
                     <div className="field-hint">
-                      Defaults to 30 days; 0 = keep forever. With a window set, the hourly
-                      cleanup deletes whole days of recordings once they age past it. At
-                      128 kbps the archive grows ~1.4 GB per day, so an unbounded archive
-                      eventually fills the disk. Stations that were already archiving before
-                      the 30-day default keep their keep-forever setting. Applies live, no
-                      restart.
+                      Days of recordings to keep; 0 keeps them forever. The hourly cleanup deletes whole days
+                      past the window. At 128 kbps the archive grows about 1.4 GB a day. Applies live.
                     </div>
                   </div>
                 </div>
@@ -751,7 +747,12 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             />
           </>
         )}
-        {activeSection === 'backup' && <BackupPanel />}
+        {activeSection === 'backup' && (
+          <>
+            <BackupPanel />
+            <DbMaintenancePanel />
+          </>
+        )}
         {activeSection === 'stems' && (
           <>
             <SectionHeader
@@ -783,9 +784,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       />
                     </div>
                     <div className="field-hint">
-                      Holds each pick until its successor is known, so DJ-mode crossfades are
-                      sized for the actual pair instead of a blind default. Off reverts to the
-                      historical eager hand-off. Applies live; no restart.
+                      Holds each pick until the next one is known, so a DJ-mode crossfade is sized for the real
+                      pair. Off hands each pick over at once. Applies live.
                     </div>
                   </div>
 
@@ -806,11 +806,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       />
                     </div>
                     <div className="field-hint">
-                      Keeps the drum/bass/vocal/other stems the heavy analyzer already separates
-                      during analysis (typically 13&ndash;25&nbsp;MB per track, oldest evicted past
-                      the budget). Needs the heavy analyzer image (Demucs). Turning it on now also
-                      backfills: the analysis pass targets tracks with no cached stems, so an
-                      already-scanned library fills in over successive runs.
+                      Keeps the drum, bass, vocal and other stems the heavy analyzer separates (13&ndash;25&nbsp;MB
+                      a track, oldest evicted past the budget). Needs the heavy analyzer image (Demucs). Turning it
+                      on also backfills: later analysis runs separate tracks that have no stems yet.
                     </div>
                   </div>
 
@@ -885,11 +883,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       );
                     })()}
                     <div className="field-hint">
-                      How much disk the stem cache may use before the oldest entries are evicted
-                      (1&ndash;1,000&nbsp;GB). A blend only fires when BOTH tracks of a pair are
-                      cached, so a budget well under your library size means most seams stay
-                      plain crossfades. The backfill stops once the budget is full rather than
-                      separating tracks it would immediately evict.
+                      Disk the stem cache may use before the oldest entries go (1&ndash;1,000&nbsp;GB). A blend
+                      needs both tracks of a pair cached, so a budget far below your library leaves most seams as
+                      plain crossfades. The backfill stops when the budget is full.
                     </div>
                   </div>
 
@@ -910,11 +906,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       />
                     </div>
                     <div className="field-hint">
-                      When two tempo-compatible tracks meet and both have cached stems, the seam
-                      airs as a rendered blend — the outgoing track&rsquo;s drums carry under the
-                      incoming intro until its own beat drops. Falls back to a plain crossfade on
-                      any miss. Needs pair-aware transitions + the stem cache; the Doctor flags a
-                      config that can&rsquo;t deliver.
+                      When two tempo-compatible tracks both have stems, the seam airs as a rendered blend: the
+                      outgoing drums carry under the incoming intro until its own beat drops. Any miss falls back
+                      to a plain crossfade. Needs pair-aware transitions and the stem cache.
                     </div>
                   </div>
 
@@ -935,18 +929,12 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       />
                     </div>
                     <div className="field-hint">
-                      While a picked track waits behind the one about to air, separate whatever stems
-                      it is missing, so the cache turns over to what the station actually plays. A
-                      full cache may run a little over its budget for this (about an hour of picks, or
-                      5% of a small budget, plus the track being separated) until the hourly cleanup
-                      trims it back, lowest stem priority first, leaving tracks still waiting to air
-                      until last. Its tail is usually ready for the seam out of it; the seam into it
-                      renders before this starts, so its head pays off the next time it is picked.
-                      This runs Demucs on air, one track at a time, on the same analyzer the blends
-                      use, and keeps the model loaded, so on a GPU its memory stays in use. Not
-                      recommended below about 4 CPU cores: watch the stream for dropouts before
-                      leaving it on. Needs stem-blend seams and the stem cache, and only separates
-                      tracks the analysis pass has already measured.
+                      While a picked track waits to air, separates the stems it is missing, so the cache follows
+                      what the station plays. A full cache may run slightly over budget until the hourly cleanup.
+                      The tail is usually ready for the seam out of the track; the head pays off the next time it
+                      is picked. This runs Demucs on air, one track at a time, and keeps the model loaded, so a GPU
+                      keeps its memory in use. Not recommended below about 4 CPU cores: watch for dropouts. Needs
+                      stem-blend seams and the stem cache, and only works on tracks already analysed.
                     </div>
                     {form.transitions.pickTimeStems && data?.values?.audio?.analyzeQuietOnly === true && (
                       <div className="field-hint text-destructive" role="status">
@@ -974,7 +962,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             <SectionHeader
               eyebrow="broadcast & mixer"
               title="How the station sounds on every stream."
-              sub="Crossfade, ducking, transitions, levelling and the stream mounts. Most are read by the mixer at startup, so the save bar warns before a change that needs a restart. Stopping the stream and restarting the mixer affect every current listener and ask before they run."
+              sub="Crossfade, ducking, transitions, levelling and the stream mounts. The mixer reads most of these at startup, so the save bar warns when a change needs a restart."
               metrics={[
                 {
                   n: data?.streamOnAir == null ? '—' : data.streamOnAir ? 'on air' : 'off air',
@@ -1039,11 +1027,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     <span className="text-[12px] text-muted">min</span>
                   </div>
                   <div className="field-hint">
-                    After this long with zero listeners the programme pauses mid-track and the DJ
-                    goes quiet: no track pulls from Navidrome, no LLM or TTS work. The stream
-                    mounts stay up, so any player (VLC, Sonos, the web player) connects normally;
-                    playback resumes where it left off within a few seconds of the first listener
-                    tuning in. Applies live, no mixer restart.
+                    After this long with nobody listening, the programme pauses mid-track and the DJ goes
+                    quiet: no Navidrome pulls, no LLM or TTS work. The mounts stay up, and playback resumes
+                    within a few seconds of the first listener. Applies live.
                   </div>
                 </div>
               </Card>
@@ -1099,10 +1085,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="transitions.equalPowerCrossfade" errors={fieldErrors} />
                   <div className="field-hint">
-                    Linear fades dip about 3&nbsp;dB in the middle of a crossfade between two songs,
-                    because the two halves add up in amplitude, not in power. Equal-power keeps the
-                    level steady through the overlap. Applies to plain song-to-song crossfades only:
-                    effects, stem blends, jingles and beds keep their own curves.
+                    A linear crossfade dips about 3&nbsp;dB in the middle. Equal-power keeps the level steady.
+                    Plain song-to-song crossfades only: effects, stem blends, jingles and beds keep their own
+                    curves.
                   </div>
                 </div>
                 <div className="field">
@@ -1123,11 +1108,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="transitions.fadeAudibleEnd" errors={fieldErrors} />
                   <div className="field-hint">
-                    A song that fades out keeps playing well after you can hear it: the dead-air
-                    trim waits for true silence, so the next track starts over a near-silent tail.
-                    With this on, a fade is cut where it stops being audible and the crossfade
-                    spans the fade up to that point. Applies from the next queued track, no mixer
-                    restart. Tracks not yet re-analysed keep today&apos;s cut.
+                    A fading song keeps playing after you can hear it, so the next track starts over a
+                    near-silent tail. On, the fade is cut where it stops being audible and the crossfade spans
+                    it up to there. From the next queued track; tracks not yet re-analysed keep today&apos;s cut.
                   </div>
                 </div>
                 <div className="field">
@@ -1150,9 +1133,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="transitions.fadeAudibleEndDb" errors={fieldErrors} />
                   <div className="field-hint">
-                    How far under the song&apos;s own loudness its fade counts as gone, from 15 to 35
-                    (default 20). A smaller number cuts earlier. Applies from the next queued track,
-                    no mixer restart; tracks not yet re-analysed keep today&apos;s cut.
+                    How far below the song&apos;s own loudness its fade counts as gone, 15 to 35 (default 20).
+                    Smaller cuts earlier. From the next queued track.
                   </div>
                 </div>
                 <div className="field">
@@ -1173,11 +1155,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="transitions.tailFromCurve" errors={fieldErrors} />
                   <div className="field-hint">
-                    Whether a song fades or stops cold, where it starts winding down and how loud
-                    its last seconds are, read from the whole-track loudness measurement instead of
-                    the older tail analysis. With the audible-end cut on, a fade followed by a drone
-                    or room noise is also cut where the music stops. Applies from the next queued
-                    track, no mixer restart; tracks without the measurement keep today&apos;s readings.
+                    Reads how a song ends (fade or cold stop, where it winds down, how loud the last seconds
+                    are) from the whole-track loudness measurement. With the audible-end cut on, a fade followed
+                    by a drone or room noise is also cut where the music stops. From the next queued track;
+                    tracks without the measurement keep today&apos;s readings.
                   </div>
                 </div>
                 </div>
@@ -1209,11 +1190,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="ducking.voice" errors={fieldErrors} />
                     <div className="field-hint">
-                      The heavy duck: station IDs, the hourly time, weather and request intros
-                      (current: {data?.values?.ducking?.voice}). It is the fraction of the music
-                      LEFT UP, so smaller is deeper — 0.22 is about −13 dB, 1 is no duck at all
-                      and 0 mutes the music while the DJ talks. Saving flags a pending restart;
-                      apply it with the Mixer card below.
+                      The heavy duck: station IDs, the hourly time, weather and request intros (now:
+                      {data?.values?.ducking?.voice}). It is the fraction of the music left up, so smaller is
+                      deeper: 0.22 is about −13 dB, 1 is no duck, 0 mutes the music. Needs a mixer restart.
                     </div>
                   </div>
 
@@ -1239,9 +1218,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="ducking.intro" errors={fieldErrors} />
                     <div className="field-hint">
-                      The light duck for between-track links, which talk over the song rather
-                      than replacing it (current: {data?.values?.ducking?.intro}). Keep it above
-                      the heavy duck — 0.30 is about −10 dB. Saving flags a pending restart.
+                      The light duck for between-track links, which talk over the song (now:
+                      {data?.values?.ducking?.intro}). Keep it above the heavy duck; 0.30 is about −10 dB.
+                      Needs a mixer restart.
                     </div>
                   </div>
                 </div>
@@ -1251,10 +1230,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             {form && (
               <Card title="DJ transition effects" sub="which gestures the DJ may reach for">
                 <div className="field-hint">
-                  Only ever heard when the on-air persona is in DJ mode — this switches off
-                  individual gestures without giving up the rest of the kit. The station still
-                  validates every choice against the audio analysis, so switching one on is
-                  permission, not a guarantee. Applies live; no restart.
+                  Heard only when the on-air persona is in DJ mode. Switch off the gestures you don&apos;t
+                  want. The station still checks every choice against the audio analysis, so on means
+                  allowed, not guaranteed. Applies live.
                 </div>
                 <div className="grid gap-3">
                   {TRANSITION_EFFECT_FIELDS.map(({ id, label, hint }) => {
@@ -1355,13 +1333,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="fadeAtShowEnd" errors={fieldErrors} />
                   <div className="field-hint">
-                    On a schedule built from long records — ambient, classical, prog — the last
-                    track of a show can still be playing well into the next one, so the incoming
-                    host talks over the outgoing show&rsquo;s music. With this on, a track that
-                    would run past the boundary is faded out there instead. A short overrun is
-                    left alone, a track is never cut down to a stub, and listener requests always
-                    play in full. Each show can override this. Applies on the next pick; no
-                    restart needed.
+                    With long records (ambient, classical, prog) a show&rsquo;s last track can run into the
+                    next show, and the incoming host talks over it. On, a track that would run past the boundary
+                    fades out there. A short overrun is left alone, a track is never cut to a stub, and listener
+                    requests play in full. Each show can override this. Applies on the next pick.
                   </div>
                   {(() => {
                     // The minimum play time plus overrun tolerance prevents boundary
@@ -1404,10 +1379,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="silenceTrim.enabled" errors={fieldErrors} />
                     <div className="field-hint">
-                      Some rips carry a chunk of silence before the music starts, or a long blank
-                      after it ends — on air that plays as dead air. With this on, the station
-                      skips past the silence and cuts away at the end instead of waiting it out.
-                      Needs the track analysed; unanalysed tracks play whole as before.
+                      Skips silence before the music starts and cuts away at the end instead of waiting it out.
+                      Needs the track analysed; unanalysed tracks play whole.
                     </div>
                   </div>
 
@@ -1432,10 +1405,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="silenceTrim.minGapMs" errors={fieldErrors} />
                     <div className="field-hint">
-                      Anything shorter than this is left alone. Tracks often open a beat after
-                      zero, and albums that segue leave space between songs on purpose — raise
-                      this if your library is full of them, lower it to catch smaller gaps.
-                      Applies on the next pick; no restart needed.
+                      Shorter gaps are left alone. Raise it if your library is full of albums that segue on
+                      purpose; lower it to catch smaller gaps. Applies on the next pick.
                     </div>
                   </div>
                 </div>
@@ -1472,11 +1443,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       </SelectContent>
                     </Select>
                     <div className="field-hint">
-                      Where each track&rsquo;s loudness figure comes from. ReplayGain tags (read
-                      via Navidrome) are a whole-file stereo measurement, the most accurate when
-                      your library carries them. Measured values come from this station&rsquo;s
-                      acoustic analysis, which scans only the opening of each track. The default
-                      prefers the tag and falls back to the measurement for untagged files.
+                      Where each track&rsquo;s loudness figure comes from. ReplayGain tags (via Navidrome) are a
+                      whole-file measurement, the most accurate when your library has them. Measured values come
+                      from this station&rsquo;s analysis of the track&rsquo;s opening. The default prefers the tag and falls
+                      back to the measurement.
                     </div>
                   </div>
                   <div className="field">
@@ -1499,10 +1469,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       <span className="text-[12px] text-muted">LUFS · −23 to −9</span>
                     </div>
                     <div className="field-hint">
-                      Every analysed track is pulled toward this level. −14 is the streaming
-                      standard (Spotify, YouTube). A quieter target like −16 narrows the gap in
-                      mixed libraries: loud modern masters come down more, and quiet dynamic ones
-                      (classical, jazz) need less lift to catch up.
+                      Every analysed track is pulled toward this level. −14 is the streaming standard. A quieter
+                      target such as −16 narrows the gap in a mixed library: loud masters come down more, and quiet
+                      dynamic ones need less lift.
                     </div>
                   </div>
                   <div className="field">
@@ -1525,13 +1494,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       <span className="text-[12px] text-muted">dB · 0 to 12</span>
                     </div>
                     <div className="field-hint">
-                      Cap on how far a quiet track is turned up (0 = level down only). Boost is
-                      also limited by each track&rsquo;s own measured peak headroom, so raising
-                      this won&rsquo;t distort dynamic material; very quiet, dynamic masters
-                      simply can&rsquo;t reach the target cleanly. A track whose peak is unknown
-                      is not turned up at all. Loud tracks are turned down as far as needed.
-                      Applies from the next queued track; no restart, tracks need acoustic
-                      analysis (Library → Analyze).
+                      The most a quiet track is turned up (0 = level down only). Each track&rsquo;s measured peak
+                      headroom also limits the boost, and a track with no known peak is not turned up. Loud tracks
+                      are turned down as far as needed. From the next queued track; needs acoustic analysis
+                      (Library → Analyze).
                     </div>
                   </div>
                 </div>
@@ -1562,12 +1528,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <SettingsFieldError path="stream.opusEnabled" errors={fieldErrors} />
                     <div className="field-hint">
-                      Off by default. Only Chrome/Edge listeners ever pick Opus (Safari, iOS and
-                      Firefox stay on the universal MP3 mount); for them it&apos;s equal-or-better
-                      quality at ~half the bandwidth, but it adds a continuous second encoder + a
-                      44.1→48 kHz resample. Turn it on if you have Chrome/Edge listeners and want
-                      the bandwidth saving. The mandatory <code>/stream.mp3</code> mount serves
-                      everyone either way.
+                      Off by default. Only Chrome and Edge listeners use Opus (Safari, iOS and Firefox stay on
+                      MP3): equal or better quality at about half the bandwidth, for a second encoder and a
+                      44.1→48 kHz resample. <code>/stream.mp3</code> serves everyone either way.
                     </div>
                   </div>
                   <div className="field">
@@ -1597,10 +1560,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     <SettingsFieldError path="stream.opusBitrate" errors={fieldErrors} />
                     {ceilingHint && <div className="field-hint">{ceilingHint}</div>}
                     <div className="field-hint">
-                      96 kbps is transparent for most music; 256/320 suits hifi listeners
-                      (current: {data?.values?.stream?.opusBitrate ?? '—'} kbps). Raising it
-                      increases bandwidth for <em>every</em> Chrome/Edge listener, since the web
-                      player auto-selects this mount.
+                      96 kbps is transparent for most music; 256/320 suits hi-fi listeners (now:
+                      {data?.values?.stream?.opusBitrate ?? '—'} kbps). Raising it costs bandwidth for every
+                      Chrome and Edge listener, since the web player picks this mount.
                     </div>
                   </div>
                 </div>
@@ -1648,15 +1610,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                   )}
                   <div className="field-hint">
-                    Off by default. A continuous third encoder that losslessly captures the
-                    broadcast bus at ~800–900 kbps (≈4× the MP3 mount). It&apos;s a true lossless
-                    tier <strong>only when your source files are themselves lossless</strong>{' '}
-                    (FLAC/ALAC/WAV); for a lossy-source library (e.g. AAC/MP3) it faithfully
-                    carries lossy audio and adds no fidelity over MP3/Opus. Meant for external
-                    players (VLC, foobar2000, a network streamer); the web and mobile players
-                    stay on MP3/Opus and won&apos;t auto-select it. Changing title, artist, and
-                    album metadata is carried automatically as native chained Ogg tags. The
-                    mandatory <code>/stream.mp3</code> mount always serves everyone.
+                    Off by default. A third encoder that carries the broadcast losslessly at about 800–900
+                    kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
+                    (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
+                    mobile players never pick it. Track metadata travels as chained Ogg tags.
                   </div>
                 </div>
               </Card>
@@ -1685,12 +1642,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="stream.oggIcyMetadata" errors={fieldErrors} />
                   <div className="field-hint">
-                    On by default for legacy Opus compatibility. This controls out-of-band ICY
-                    updates on <code>/stream.opus</code> only. <code>/stream.flac</code> always
-                    carries changing title, artist, and album metadata as native chained Ogg tags;
-                    a missing <code>Icy-MetaInt</code> response header there is expected. Receiver
-                    support varies, and this setting does not embed or guarantee artwork. MP3 and
-                    AAC behavior is unaffected.
+                    On by default. Out-of-band ICY updates on <code>/stream.opus</code> only.{' '}
+                    <code>/stream.flac</code> always carries metadata as chained Ogg tags, so a missing{' '}
+                    <code>Icy-MetaInt</code> header there is expected. Receiver support varies, and this does not
+                    carry artwork. MP3 and AAC are unaffected.
                   </div>
                 </div>
               </Card>
@@ -1729,10 +1684,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       </div>
                     )}
                     <div className="field-hint">
-                      Off by default. A continuous AAC-LC encoder for reach: players and
-                      hardware that decode AAC but not Opus. Aimed at external players; the
-                      web and mobile players stay on MP3/Opus and won&apos;t auto-select it.
-                      The mandatory <code>/stream.mp3</code> mount serves everyone either way.
+                      Off by default. An AAC-LC encoder for players and hardware that decode AAC but not Opus.
+                      For external players; the web and mobile players never pick it.
                     </div>
                   </div>
                   <div className="field">
@@ -1835,12 +1788,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="stream.bufferSeconds" errors={fieldErrors} />
                   <div className="field-hint">
-                    Icecast primes this much audio when a listener connects. Lower values start
-                    closer to live and shorten idle wake-up on radios and apps (the web player
-                    skips most of it on MP3 in Chrome and Firefox), but leave less immediate cushion
-                    for network stalls; 0 disables the connect burst. Applies on the next
-                    broadcast restart; until then listeners keep, and players are told, the
-                    buffer the stream started with. Saved: {data?.values?.stream?.bufferSeconds ?? '—'}
+                    Audio Icecast sends at once when a listener connects. Lower starts closer to live and
+                    shortens idle wake-up, with less cushion for network stalls; 0 turns the burst off. Applies
+                    on the next broadcast restart. Saved: {data?.values?.stream?.bufferSeconds ?? '—'}
                     {' '}seconds.
                   </div>
                 </div>
@@ -1882,20 +1832,15 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   </div>
                   <SettingsFieldError path="stream.maxListeners" errors={fieldErrors} />
                   <div className="field-hint">
-                    How many people can be tuned in at once, across all mounts. Icecast
-                    refuses connections past this; each one costs bandwidth at the mount&apos;s
-                    bitrate, so size it against your upstream. Some countries calculate
-                    licensing fees on simultaneous listener capacity, which is the usual
-                    reason to set it deliberately rather than leave it at 100. Applies on the
-                    next broadcast restart. Current:{' '}
+                    How many can listen at once, across all mounts; Icecast refuses connections past it. Each
+                    listener costs bandwidth at the mount&apos;s bitrate, and some countries base licence fees on
+                    this capacity. Applies on the next broadcast restart. Now:{' '}
                     {data?.values?.stream?.maxListeners ?? '—'}.
                   </div>
                   <div className="field-hint">
-                    <strong>ICECAST_MAX_CLIENTS</strong>{' '}in the environment overrides this —
-                    it predates the setting and stays authoritative where it&apos;s set. The
-                    broadcast log names the source it used on every boot
-                    (<code>max listeners N (from …)</code>), so check there if this field
-                    saves but nothing changes.
+                    <strong>ICECAST_MAX_CLIENTS</strong>{' '}in the environment overrides this. The broadcast
+                    log names the source it used on every boot (<code>max listeners N (from …)</code>), so
+                    check there if a save changes nothing.
                   </div>
                 </div>
               </Card>
@@ -1920,10 +1865,9 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   />
                   <SettingsFieldError path="stream.countryHeader" errors={fieldErrors} />
                   <div className="field-hint">
-                    Stats reads <code>CF-IPCountry</code> first, which only Cloudflare sets.
-                    If your own proxy adds a country header, name it here and it is read
-                    when Cloudflare&apos;s is absent. Leave blank if you have neither —
-                    an unknown country is simply left out of the rollup.
+                    Stats reads <code>CF-IPCountry</code> first, which only Cloudflare sets. If your own proxy
+                    adds a country header, name it here. Blank is fine: an unknown country is left out of the
+                    rollup.
                   </div>
                 </div>
                 <div className="field">
@@ -1943,12 +1887,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   />
                   <SettingsFieldError path="stream.geoipDbPath" errors={fieldErrors} />
                   <div className="field-hint">
-                    Last resort when no header carries the answer: the path, inside the
-                    controller container, of a MaxMind-format <code>.mmdb</code> country
-                    database you supply — GeoLite2, DB-IP Lite and IP2Location LITE all
-                    work. Nothing is bundled; each has its own licence and attribution
-                    terms. An unreadable file is logged once and then ignored, so a wrong
-                    path costs the lookup, never a listener.{' '}
+                    Used when no header names the country: the path, inside the controller container, of a
+                    MaxMind-format <code>.mmdb</code> country database you supply (GeoLite2, DB-IP Lite and
+                    IP2Location LITE all work; each has its own licence). An unreadable file is logged once and
+                    ignored.{' '}
                     <strong>GEOIP_DB_PATH</strong>{' '}in the environment overrides this.
                   </div>
                 </div>

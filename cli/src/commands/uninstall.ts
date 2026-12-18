@@ -9,6 +9,7 @@ import { resolveSubwaveHome, isCloneMode, HOME_CONFIG_PATH } from '../home.ts';
 import { configPath } from '../config.ts';
 import { detectCompose, getComposeFiles, isProdEnv, type ComposeFile } from '../compose.ts';
 import { composeDownFull } from '../docker.ts';
+import { planCleanup, removeCandidates, stationProject } from '../image-cleanup.ts';
 import { removeTunnelContainer } from '../tunnel.ts';
 import { banner, header, ok, warn, err, info, muted, p, pc, exitIfCancelled } from '../ui.ts';
 
@@ -68,6 +69,7 @@ export async function runUninstallCommand(opts: UninstallOptions = {}): Promise<
     muted(`• remove compose files + .env from ${home} ${pc.dim('(keeps state/)')}`);
   }
   muted('• remove CLI config (~/.config/subwave)');
+  if (opts.images) muted('• remove every SubWave image no container uses, older releases included');
   if (opts.binary) muted(`• remove the subwave binary (${binaryPath() ?? 'n/a'})`);
   console.log();
 
@@ -92,12 +94,19 @@ export async function runUninstallCommand(opts: UninstallOptions = {}): Promise<
   // uninstalled station would keep a public address pointing at nothing.
   if (removeTunnelContainer()) ok('tunnel stopped');
 
+  // Read before `down`, which takes the containers that carry it.
+  const project = opts.images && target ? stationProject(target) : null;
+
   if (target) {
     muted(`docker compose -f ${target.file} down${opts.purge ? ' -v' : ''}${opts.images ? ' --rmi all' : ''}`);
     const code = await composeDownFull(target, { volumes: opts.purge, rmi: opts.images });
     if (code !== 0) warn(`docker compose exited ${code} — continuing with file cleanup`);
     else ok('stack down');
   }
+
+  // `--rmi all` takes only the tags the compose file names now, so every
+  // release before them would stay behind (#2608).
+  if (opts.images) removeOldImages(project);
 
   if (home && !clone) {
     if (opts.purge) {
@@ -135,6 +144,19 @@ export async function runUninstallCommand(opts: UninstallOptions = {}): Promise<
   } else {
     muted('Done. To reinstall: curl -fsSL https://cli.getsubwave.com | sh');
   }
+}
+
+function removeOldImages(project: string | null): void {
+  const cands = planCleanup({ project, builds: project !== null, releases: 'all' });
+  if (!cands) {
+    warn('could not read docker\'s images and containers — left older SubWave images alone.');
+    return;
+  }
+  if (cands.length === 0) {
+    muted('no other SubWave images to remove.');
+    return;
+  }
+  removeCandidates(cands);
 }
 
 // null when running from source, where there's no binary to delete.

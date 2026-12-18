@@ -11,7 +11,7 @@ import { loadSecretsIntoEnv } from '../../setup/secrets.js';
 import { loadNavidromeConfig } from '../../setup/config.js';
 import { reportProgress, reportCatalogueReady } from '../tagger-progress.js';
 import { logEvent } from './log.js';
-import { changedAfterMeasure, decideReplacedClear } from '../replaced-file-policy.js';
+import { changedAfterMeasure, decideReplacedClear, replacedAnswerFromArgs, type ReplacedAnswer } from '../replaced-file-policy.js';
 import { backfillOriginalYears, pendingOriginalYearIds } from './enrich.js';
 
 function parseIntFlag(args: string[], name: string): number | null {
@@ -113,13 +113,11 @@ export function walkFileInfo(
 // collecting the live id set. Shared by the full tagger run and
 // --reconcile-only. No embeddings and no LLM, but more than metadata: a file
 // replaced at the same path has its analysis cleared and its stems dropped here
-// (replaced-file-policy.ts), unless that is held or the operator accepts it.
-// `replacedHeld` counts the candidates a hold left waiting, 0 without one.
+// (replaced-file-policy.ts), unless that is held or the operator accepts it,
+// signal by signal (#2549). `replacedHeld` counts the candidates a hold left
+// waiting, 0 without one.
 export async function walkNavidrome(
-  {
-    confirmReplaced = process.argv.includes('--confirm-replaced'),
-    acceptReplaced = process.argv.includes('--accept-replaced'),
-  }: { confirmReplaced?: boolean; acceptReplaced?: boolean } = {},
+  { replacedAnswer = replacedAnswerFromArgs(process.argv) }: { replacedAnswer?: ReplacedAnswer } = {},
 ): Promise<{ walked: number; liveIds: Set<string>; replacedHeld: number }> {
   reportProgress({ phase: 'walk', label: 'Scanning the music library', done: 0 });
   let walked = 0;
@@ -128,8 +126,10 @@ export async function walkNavidrome(
   // it in the log rather than as a show that stopped picking (#1418).
   const eraReasons = new Map<string, number>();
   // Files replaced at the same path (same id): candidates from both signals,
-  // cleared together after the walk behind a mass hold. id -> the walked size
-  // (the size signal) or null (the change-time signal).
+  // cleared or accepted after the walk, signal by signal, behind a mass hold on
+  // their total. id -> the walked size (the size signal) or null (the
+  // change-time signal). A file found by both is a size candidate: the size is
+  // checked first, and the change-time pass skips an id already here.
   const candidates = new Map<string, number | null>();
   // Operator era records, each album's read as the walk reaches it
   // (era-review.liveEraOverrides): a decision replaces the walk's stored
@@ -214,13 +214,21 @@ export async function walkNavidrome(
         + `${fileChanges.since ?? 'the start'}${fileChanges.complete ? '' : ' (partial: the read stopped before its floor, the mark stays)'}`
         + (fileChanges.futureDated ? `, ${fileChanges.futureDated} future-dated file(s) skipped (a wrong clock on the files)` : '')
         + `; ${sizeCandidates} by size, ${candidates.size - sizeCandidates} by change time`);
-  const decision = decideReplacedClear({
-    candidates: candidates.size, knownTracks: walked, confirmed: confirmReplaced, accepted: acceptReplaced,
-  });
-  const held = !decision.clear && decision.reason === 'held';
-  if (held) logEvent('warning', decision.message, { hold: true });
-  const replaced = decision.clear ? [...candidates.keys()] : [];
-  for (const [id, size] of decision.clear ? candidates : []) db.clearTrackAudio(id, size);
+  const split = { bySize: sizeCandidates, byChangeTime: candidates.size - sizeCandidates };
+  const decision = decideReplacedClear({ ...split, knownTracks: walked, answer: replacedAnswer });
+  const held = decision.held;
+  if (decision.held) logEvent('warning', decision.message, { hold: true, replaced: split });
+  // Each candidate follows its own signal's verdict: a walked size is the size
+  // signal, null the change time.
+  const toClear = new Map<string, number | null>();
+  const toAccept = new Map<string, number | null>();
+  if (!decision.held) {
+    for (const [id, size] of candidates) {
+      ((size != null ? decision.size : decision.time) === 'accept' ? toAccept : toClear).set(id, size);
+    }
+  }
+  const replaced = [...toClear.keys()];
+  for (const [id, size] of toClear) db.clearTrackAudio(id, size);
   if (replaced.length > 0) {
     const stems = await import('../stem-cache.js')
       .then(m => m.forgetStems(replaced))
@@ -234,9 +242,9 @@ export async function walkNavidrome(
         (stems.offline ? ` (stem cache offline: ${stems.offline})` : ''),
     );
   }
-  if (!decision.clear && decision.reason === 'accepted' && candidates.size > 0) {
-    const resent = db.acceptReplacedFiles(candidates, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
-    logEvent('info', `${candidates.size.toLocaleString('en-GB')} file(s) accepted as changed: their analysis is kept`
+  if (toAccept.size > 0) {
+    const resent = db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
+    logEvent('info', `${toAccept.size.toLocaleString('en-GB')} file(s) accepted as changed: their analysis is kept`
       + (resent ? `; ${resent.toLocaleString('en-GB')} with a new size have their stems separated again` : ''));
   }
   // Only once acted on: a walk that dies before here, or a held clear, asks

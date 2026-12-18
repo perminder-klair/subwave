@@ -28,11 +28,28 @@ RUN cd /tmp && \
     ln -s /opt/piper/piper /usr/local/bin/piper && \
     rm piper_linux_${piper_arch}.tar.gz
 
+# The voice is pinned to one piper-voices revision, never `main`: upstream
+# retrains voices in place, and the retrained en_GB-alan-medium (2026-12-01)
+# needs Piper 1.5, so the binary above aborts on its phoneme map before it
+# reads a word (#2623). The model and its config change together, so both are
+# pinned and checksummed, and one line is spoken here so a voice this binary
+# cannot load fails the build, not a station on air. Keep this block identical
+# in Dockerfile.controller and Dockerfile.aio (piper-voice-pin.test.ts).
+ARG PIPER_VOICES_REV=a2a2ad2739cb8a08e4fca97d6d08cd635d8333b7
+ARG PIPER_VOICE_SHA256=0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330
+ARG PIPER_VOICE_CONFIG_SHA256=c0f0d124e5895c00e7c03b35dcc8287f319a6998a365b182deb5c8e752ee8c1e
 RUN mkdir -p /opt/piper/voices && \
     wget -q ${WGET_RETRY} -O /opt/piper/voices/en_GB-alan-medium.onnx \
-      https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx && \
+      https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REV}/en/en_GB/alan/medium/en_GB-alan-medium.onnx && \
     wget -q ${WGET_RETRY} -O /opt/piper/voices/en_GB-alan-medium.onnx.json \
-      https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json
+      https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REV}/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json && \
+    echo "${PIPER_VOICE_SHA256}  /opt/piper/voices/en_GB-alan-medium.onnx" | sha256sum -c - && \
+    echo "${PIPER_VOICE_CONFIG_SHA256}  /opt/piper/voices/en_GB-alan-medium.onnx.json" | sha256sum -c - && \
+    echo "What time is it" | piper \
+      --model /opt/piper/voices/en_GB-alan-medium.onnx \
+      --config /opt/piper/voices/en_GB-alan-medium.onnx.json \
+      --output_file /tmp/piper-smoke.wav && \
+    test -s /tmp/piper-smoke.wav && rm /tmp/piper-smoke.wav
 
 # --- Kokoro (optional second TTS — slower, more natural) --------------------
 # Isolated venv; the worker loads the model once and stays resident

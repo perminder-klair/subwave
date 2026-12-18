@@ -447,6 +447,7 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -895,6 +896,7 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -1251,6 +1253,7 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
+      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -1447,6 +1450,12 @@ SITE_URL=
 # release) and moves it forward on \`subwave update\`. Published tags are bare
 # semver (e.g. 0.35.0 or 0.35), plus \`latest\`.
 # SUBWAVE_VERSION=latest
+
+# \`subwave update\` leaves the images of each release it replaces on disk, and
+# they add up to many GB. Set this to remove, after every update that lands,
+# SubWave's images no container uses that are older than the release before the
+# running one (\`subwave update --prune\` does it once). Never another stack's.
+# SUBWAVE_PRUNE_ON_UPDATE=1
 
 # The CUDA analyzer's tag, read only by docker-compose.analyzer-gpu.yml. Unset
 # follows SUBWAVE_VERSION: the cu128 build, for Turing (RTX 20-series, GTX
@@ -1730,14 +1739,19 @@ SITE_URL=
 #                        # both station and GPU hosts. Each worker can load its
 #                        # own models, increasing CPU/RAM/VRAM plus network and
 #                        # source-server demand; tune to the smaller host limit.
-# ANALYZE_WHOLE_FILE=1   # opt-in: every analysis run also measures the
-#                        # whole-file facets for tracks that need them —
+# ANALYZE_WHOLE_FILE=0   # on by default: every analysis run also measures
+#                        # the whole-file facets for tracks that need them —
 #                        # loudness v2 (integrated loudness + true peak over the
-#                        # WHOLE file at its own rate) and edges (silence at both
-#                        # ends + the decoded length, used by silence trim). One
-#                        # ffmpeg decode per track, streamed from the music
-#                        # server; the first library pass reads every file once.
-#                        # Unset = off. On demand instead:
+#                        # WHOLE file at its own rate, plus the loudness curve
+#                        # the waveform bars are drawn from) and edges (silence
+#                        # at both ends + the decoded length, used by silence
+#                        # trim). One ffmpeg decode per track, streamed from the
+#                        # music server; the first run after turning it on (or
+#                        # after upgrading) reads every file once. Unset, the
+#                        # Whole-file analysis toggle in the Library page's
+#                        # tagging panel decides; set either way, this wins and
+#                        # locks that toggle. Set 0 on a slow music server or a
+#                        # very large library. On demand instead:
 #                        #   npm run analyze -- --facets loudness,edges
 # ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
 #                        # re-measures once their edges can place the window
@@ -1839,6 +1853,15 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
+# ANALYZE_LIBROSA_TEMPO_V2=0 # on by default: the Track, Head and Tail BPM
+#                         # readings. Each analysis of a complete file of
+#                         # 30-900 s also decodes the WHOLE file once more
+#                         # and beat-tracks it (seconds of CPU per track on a
+#                         # NAS-class analyzer), and \`bpm\` becomes that
+#                         # whole-track reading instead of the opening's.
+#                         # Head and Tail keep their own readings for the
+#                         # seams. Set 0 on a slow analyzer to keep the old
+#                         # opening-only reading, exactly as before
 # ANALYZE_DOWNBEATS=      # beat-this = use Beat This! on CPU for the head and
 #                         # tail bar grids. Whole-track grids are their own
 #                         # switch in Admin -> Library -> Beat Grids, which
@@ -1946,4 +1969,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.35.0`; // x-release-please-version
+export const CLI_VERSION = `1.37.0`; // x-release-please-version

@@ -40,7 +40,7 @@ export interface SectionSpec {
 export const LLM_PROVIDER_FORM_KEYS = [
   'llm.provider', 'llm.model', 'llm.ollamaUrl', 'llm.numCtx', 'llm.repeatPenalty',
   'llm.providerBaseUrls', 'llm.headers', 'llm.bodyParams', 'llm.toolCallBodyParams', 'llm.compatibleMode', 'llm.reasoning',
-  'llm.reasoningEffort',
+  'llm.reasoningEffort', 'llm.callRouting', 'llm.callModels',
   'llm.toolChoice', 'llm.pauseWhenEmpty', 'llm.dailyTokenCap', 'llm.budgetSoftPct',
   'llm.exemptRequests', 'llm.maxOutputTokens', 'llm.geminiSafety', 'llm.fallback',
 ] as const;
@@ -252,7 +252,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Publish persona souls', section: 'station', card: 'Public API', keywords: 'system prompt schedule personas public json' },
 
   // ── music source ───────────────────────────────────────────────────────────
-  // These open Settings → Music source, which forwards to the Music source page.
+  // These open Settings → Music source, which shows the Music source page's Source tab.
   { label: 'Navidrome connection', section: 'music', card: 'Music source page', keywords: 'navidrome subsonic host url server username password login' },
   { label: 'Music source', section: 'music', card: 'Music source page', keywords: 'navidrome jellyfin plex router plugin library backend switch' },
   { label: 'Combine libraries', section: 'music', card: 'Music source page', keywords: 'merge combine two libraries jellyfin plex' },
@@ -376,6 +376,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Record the broadcast to disk', section: 'archives', card: 'Hourly archive', keywords: 'archive recording mp3 tapes restart' },
   { label: 'Archive bitrate', section: 'archives', card: 'Hourly archive', keywords: 'kbps encoder cpu restart' },
   { label: 'Keep recordings for', section: 'archives', card: 'Hourly archive', keywords: 'retention days disk cleanup' },
+
+  // ── backup ──────────────────────────────────────────────────────────────────
+  { label: 'Database maintenance', section: 'backup', card: 'Database maintenance', keywords: 'library db sqlite vacuum compact shrink free list unused pages rebuild without rowid rollback copy disk size report restart' },
 
   // ── broadcast & mixer ────────────────────────────────────────────────────────────
   { label: 'Stop stream', section: 'broadcast', card: 'Broadcast', keywords: 'off air disconnect icecast mount' },

@@ -8,7 +8,7 @@ import * as coverage from '../../music/library-coverage.js';
 import { exportAttentionCsv } from '../../music/library-overview.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
@@ -19,12 +19,13 @@ import * as embeddings from '../../music/embeddings.js';
 import { resolveEraYear } from '../../music/show-filter.js';
 import { tagBatch } from '../../music/tagger-core.js';
 import { tagInputFor, recordTagAnswer, tagPromptStamp } from '../../music/tag-library/tag-input.js';
-import { activeModelLabel } from '../../llm/provider.js';
+import { tagModelLabel } from '../../music/tag-library/tag-model-label.js';
 import { queue } from '../../broadcast/queue.js';
 import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
 import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import { parseReplacedAnswer } from '../../schemas/replaced-answer.js';
 import {
   beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
   type BeatGridBackfillBody, type BeatGridSettingsBody,
@@ -33,7 +34,13 @@ import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
+import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
+import { bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, hasEligibleBpmPreview, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import {
+  bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
+  type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
+} from '../../schemas/bpm-review.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -54,6 +61,65 @@ interface LibrarySong {
 
 export const router = express.Router();
 
+// tagger.running is the one single-flight slot for the tagger, the analysis
+// pass (startAnalyzer) and reconcile, so it covers every analysis pass.
+function libraryMaintenanceBusy() {
+  const phase = beatGridStatus().job?.status;
+  return tagger.running || phase === 'running' || phase === 'cancelling';
+}
+
+// What a BPM run waits for between tracks: library maintenance, and any
+// analyzer job (a background whole-track grid, pick-time stems), so its whole
+// file decodes never compete with them for the analyzer. Decisions only wait
+// on maintenance: a short stem job must not refuse an operator's click.
+function bpmReviewMustWait() {
+  return libraryMaintenanceBusy() || anyAnalyzerJobActive();
+}
+
+router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
+  const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
+  const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
+  return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
+    req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, ids } = req.body as BpmAvailabilityBody;
+  return res.json({ canApply: hasEligibleBpmPreview(limit, ids ?? null) });
+});
+
+router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { mode, limit, ids } = req.body as BpmScanBody;
+  if (mode === 'apply' && !hasEligibleBpmPreview(limit, ids ?? null)) {
+    return res.status(409).json({ error: 'No eligible pending previews in this scope. Run a BPM preview first.' });
+  }
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait)) {
+    return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
+  }
+  return res.status(202).json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
+  if (!cancelBpmReview()) return res.status(409).json({ error: 'No BPM scan is running.' });
+  return res.json({ job: bpmReviewJob() });
+});
+
+router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecisionBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, accept, bpm, proposed, token, choices } = req.body as BpmDecisionBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
+    return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  }
+  return res.json({ ok: true });
+});
+
+router.post('/library/suspect-bpm/undo', requireAdmin, validateBody(bpmUndoBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, bpm, token, releaseOnly } = req.body as BpmUndoBody;
+  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
+  if (!undoBpmDecision(id, bpm, token ?? undefined, releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  return res.json({ ok: true });
+});
+
 router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
@@ -69,7 +135,7 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
   const { limit, refresh } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running || bpmReviewBusy())) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }
   return res.status(202).json(beatGridStatus());
@@ -311,8 +377,8 @@ router.post('/library/analyze', requireAdmin, (req, res) => {
 router.post('/library/reconcile', requireAdmin, (req, res) => {
   if (tagger.running) return res.status(409).json({ error: 'a tagger/analyzer run is already active', tagger });
   startReconcile({
-    confirmReplaced: req.body?.confirmReplaced === true,
-    acceptReplaced: req.body?.acceptReplaced === true,
+    confirmReplaced: parseReplacedAnswer(req.body?.confirmReplaced),
+    acceptReplaced: parseReplacedAnswer(req.body?.acceptReplaced),
     // Remove the rows a walk held back (a mass removal, music/prune-policy.ts).
     confirmPrune: req.body?.confirmPrune === true,
   });
@@ -382,9 +448,11 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         // else Navidrome's getArtistInfo2 (#532). With track tags on, the same
         // merge and the same write as its track pass: the upsert below then sees
         // an unchanged list and leaves the stamp alone. A key Last.fm refuses is
-        // said once, in the bulk run's words, and the second lookup isn't sent.
-        const gate = lastfm.createLastfmKeyGate((refusal) =>
-          queue.log('warn', `/library/retag ${id}: ${lastfmKeyRefusedLine(refusal)}`));
+        // said once, in the bulk run's words, and the second lookup isn't sent. A
+        // key refused earlier in the process sends nothing, and the click still
+        // says why.
+        const gate = lastfm.createLastfmKeyGate((refusal, remembered) =>
+          queue.log('warn', `/library/retag ${id}: ${lastfmKeySkippedLine(refusal, remembered)}`));
         if (trackTagsOn) {
           lastfmTags = db.recordLastfmTrackTags(id, await lastfm.getMergedTags(song.artist, song.title, { count: 10, gate }));
         } else {
@@ -496,7 +564,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
     const outcome = recordTagAnswer(id, input, result, {
       source: 'llm',
       promptHash: tagPromptStamp(),
-      model: activeModelLabel(),
+      model: tagModelLabel(),
     });
     if (outcome === 'untaggable') {
       queue.log(

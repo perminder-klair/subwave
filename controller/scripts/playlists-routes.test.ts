@@ -1,0 +1,217 @@
+// The playlist builder's routes (routes/playlists.ts), driven against a faked
+// Navidrome. Pins the four things the builder's editor rests on:
+//
+//  * an opened playlist is the whole playlist: a never-play track stays, and is
+//    flagged, because the editor saves back the list it was shown;
+//  * a synced playlist answers its recipe, and a save cannot replace that
+//    recipe with one that has nothing to match on (which the pool would read as
+//    "the whole library");
+//  * a save says what it was told about the comment and the visibility, and
+//    nothing new when it was told nothing;
+//  * the flow read speaks in positions, so a deck holding a track twice works.
+//
+// Run: npm test -- playlists-routes
+
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after, beforeEach } from 'node:test';
+import { removeTempDir } from './test-utils/temp-dir.js';
+import { listen } from './test-utils/http.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'subwave-playlists-routes-'));
+process.env.STATE_DIR = dir;
+process.env.ADMIN_USER = 'pl-admin';
+process.env.ADMIN_PASS = 'pl-pass';
+process.env.NAVIDROME_URL = 'http://playlists-library.invalid';
+
+// Every Subsonic call the routes make, recorded, and answered from here.
+const calls: Array<{ method: string; params: URLSearchParams }> = [];
+let playlistEntries: Array<Record<string, unknown>> = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(String(input instanceof Request ? input.url : input));
+  if (url.hostname !== 'playlists-library.invalid') return realFetch(input, init);
+  const method = url.pathname.split('/').at(-1)!.replace(/\.view$/, '');
+  calls.push({ method, params: url.searchParams });
+  const ok = (body: Record<string, unknown> = {}) =>
+    Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...body } });
+  if (method === 'getPlaylist') {
+    return ok({ playlist: { id: 'pl-1', name: 'Late Drive', comment: 'night roads', public: false, entry: playlistEntries } });
+  }
+  if (method === 'createPlaylist') {
+    return ok({ playlist: { id: url.searchParams.get('playlistId') || 'pl-new', name: url.searchParams.get('name') } });
+  }
+  return ok();
+};
+
+const express = (await import('express')).default;
+const db = await import('../src/music/library-db.js');
+const library = await import('../src/music/library.js');
+await library.load();
+const blocklist = await import('../src/music/blocklist.js');
+await blocklist.load();
+const recipes = await import('../src/music/playlist-recipes.js');
+const { router } = await import('../src/routes/playlists.js');
+
+const d = db.requireDb();
+function track(id: string, o: Record<string, unknown> = {}) {
+  const r: Record<string, unknown> = { id, title: id, artist: 'Act', album: 'Record', moods: JSON.stringify(['warm']), ...o };
+  const keys = Object.keys(r);
+  d.prepare(`INSERT INTO tracks (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => r[k]));
+}
+track('t-120', { bpm: 120, musical_key: '8A', energy: 'low' });
+track('t-123', { bpm: 123, musical_key: '8A', energy: 'medium' });
+track('t-126', { bpm: 126, musical_key: '8A', energy: 'high' });
+track('t-blocked', { bpm: 122, musical_key: '8A', title: 'Blocked One' });
+track('t-bare');
+await blocklist.add({ type: 'track', id: 't-blocked', name: 'Blocked One' });
+
+const app = express();
+app.use(express.json());
+app.use(router);
+const { server, url: base } = await listen(app);
+server.unref();
+after(async () => {
+  globalThis.fetch = realFetch;
+  db.close();
+  await removeTempDir(dir);
+});
+beforeEach(() => {
+  calls.length = 0;
+  for (const r of recipes.list()) recipes.remove(r.playlistId);
+});
+
+const auth = { Authorization: `Basic ${Buffer.from('pl-admin:pl-pass').toString('base64')}` };
+async function call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const r = await realFetch(`${base}${path}`, {
+    method,
+    headers: { ...auth, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, body: await r.json() as T };
+}
+const sent = (method: string) => calls.filter(c => c.method === method);
+
+type Detail = {
+  name: string; comment: string; public: boolean; synced: boolean;
+  entries: Array<{ id: string; bpm: number | null; key: string | null; blockedBy: { name?: string | null } | null }>;
+  sync: null | { recipe: { prompt?: string; seedTrackIds: string[] }; seeds: Array<{ id: string; title: string }>; perSyncCap: number; history: unknown[] };
+};
+
+test('every playlist route is admin-only', async () => {
+  assert.equal((await realFetch(`${base}/playlists/pl-1`)).status, 401);
+  assert.equal((await realFetch(`${base}/playlists/flow`, { method: 'POST' })).status, 401);
+});
+
+test('an opened playlist keeps its never-play tracks, flagged, with what the station measured', async () => {
+  playlistEntries = [
+    { id: 't-120', title: 'One', artist: 'Act', duration: 200 },
+    { id: 't-blocked', title: 'Blocked One', artist: 'Act', duration: 180 },
+    { id: 't-bare', title: 'Bare', artist: 'Act', duration: 100 },
+  ];
+  const { status, body } = await call<Detail>('GET', '/playlists/pl-1');
+  assert.equal(status, 200);
+  assert.deepEqual(body.entries.map(e => e.id), ['t-120', 't-blocked', 't-bare'], 'nothing dropped: the editor saves this list back');
+  assert.equal(body.entries[0]!.blockedBy, null);
+  assert.equal(body.entries[1]!.blockedBy?.name, 'Blocked One');
+  assert.equal(body.entries[0]!.bpm, 120);
+  assert.equal(body.entries[0]!.key, '8A');
+  assert.equal(body.entries[2]!.bpm, null, 'an unmeasured tempo is absent, never 0');
+  assert.deepEqual([body.name, body.comment, body.public], ['Late Drive', 'night roads', false]);
+  assert.equal(body.synced, false);
+  assert.equal(body.sync, null);
+});
+
+test('a synced playlist answers its recipe, with its seed tracks by name', async () => {
+  recipes.upsert({ playlistId: 'pl-1', name: 'Late Drive', recipe: { prompt: 'night roads', seedTrackIds: ['t-120', 'gone'], knobs: { moods: ['warm'] }, sources: {} }, perSyncCap: 10 });
+  const { body } = await call<Detail>('GET', '/playlists/pl-1');
+  assert.equal(body.synced, true);
+  assert.equal(body.sync!.recipe.prompt, 'night roads');
+  assert.equal(body.sync!.perSyncCap, 10);
+  assert.deepEqual(body.sync!.seeds, [{ id: 't-120', title: 't-120', artist: 'Act' }, { id: 'gone', title: '', artist: '' }]);
+});
+
+test('a save cannot replace a stored recipe with one that matches the whole library', async () => {
+  const stored = { prompt: 'night roads', seedTrackIds: [], knobs: {}, sources: {} };
+  recipes.upsert({ playlistId: 'pl-1', name: 'Late Drive', recipe: stored });
+  // What an untouched rail sends: knobs that filter nothing.
+  const empty = { seedTrackIds: [], knobs: { targetCount: 25, energyArc: 'flat', moods: [], artistSpacing: 2 }, sources: { recentlyAdded: false } };
+  const kept = await call<{ synced: boolean }>('POST', '/playlists', { name: 'Late Drive II', songIds: ['t-120'], playlistId: 'pl-1', keepInSync: true, recipe: empty });
+  assert.equal(kept.body.synced, true);
+  assert.equal(recipes.get('pl-1')!.recipe.prompt, 'night roads', 'the stored recipe stands');
+  assert.equal(recipes.get('pl-1')!.name, 'Late Drive II');
+
+  // With nothing stored there is nothing to keep: the playlist saves, unsynced.
+  const fresh = await call<{ synced: boolean; playlist: { id: string } }>('POST', '/playlists', { name: 'Fresh', songIds: ['t-120'], keepInSync: true, recipe: empty });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.body.synced, false);
+  assert.equal(recipes.get(fresh.body.playlist.id), undefined);
+
+  // A recipe with intent replaces it, and carries the cap.
+  const real = await call<{ synced: boolean }>('POST', '/playlists', { name: 'Late Drive II', songIds: ['t-120'], playlistId: 'pl-1', keepInSync: true, perSyncCap: 7, recipe: { ...empty, prompt: 'dawn' } });
+  assert.equal(real.body.synced, true);
+  assert.equal(recipes.get('pl-1')!.recipe.prompt, 'dawn');
+  assert.equal(recipes.get('pl-1')!.perSyncCap, 7);
+
+  await call('POST', '/playlists', { name: 'Late Drive II', songIds: ['t-120'], playlistId: 'pl-1', keepInSync: false });
+  assert.equal(recipes.get('pl-1'), undefined, 'turning sync off drops the recipe');
+});
+
+test('a save carries the comment and the visibility it was given, and nothing new otherwise', async () => {
+  await call('POST', '/playlists', { name: 'Old Caller', songIds: ['t-120'], playlistId: 'pl-1' });
+  const legacy = sent('updatePlaylist').at(-1)!.params;
+  assert.equal(legacy.get('public'), 'true', 'a caller that says nothing overwrites as before');
+  assert.equal(legacy.has('comment'), false);
+
+  calls.length = 0;
+  await call('POST', '/playlists', { name: 'Private', songIds: ['t-120'], playlistId: 'pl-1', comment: '  for the late show  ', public: false });
+  const told = sent('updatePlaylist').at(-1)!.params;
+  assert.equal(told.get('public'), 'false');
+  assert.equal(told.get('comment'), 'for the late show');
+
+  calls.length = 0;
+  await call('POST', '/playlists', { name: 'New Plain', songIds: ['t-120'] });
+  assert.equal(sent('updatePlaylist').some(c => c.params.has('comment')), false, 'a plain create sends no comment');
+  calls.length = 0;
+  await call('POST', '/playlists', { name: 'New Private', songIds: ['t-120'], comment: 'mine', public: false });
+  const created = sent('updatePlaylist').at(-1)!.params;
+  assert.deepEqual([created.get('playlistId'), created.get('comment'), created.get('public')], ['pl-new', 'mine', 'false']);
+});
+
+test('a rename follows to the recipe', async () => {
+  recipes.upsert({ playlistId: 'pl-1', name: 'Late Drive', recipe: { prompt: 'x', seedTrackIds: [], knobs: {}, sources: {} } });
+  assert.equal((await call('PATCH', '/playlists/pl-1', { name: 'Dawn Drive' })).status, 200);
+  assert.equal(recipes.get('pl-1')!.name, 'Dawn Drive');
+});
+
+test('the flow read speaks in positions, so a track held twice works', async () => {
+  type Flow = { order: number[]; seams: Array<{ fit: number; why: string } | null>; facts: Array<{ bpm: number | null; key: string | null }> };
+  const ids = ['t-126', 't-120', 't-bare', 't-123', 't-120'];
+  const plain = await call<Flow>('POST', '/playlists/flow', { songIds: ids });
+  assert.equal(plain.status, 200);
+  assert.deepEqual(plain.body.order, [0, 1, 2, 3, 4], 'unarranged: the order sent');
+  assert.equal(plain.body.seams.length, 4);
+  assert.equal(plain.body.seams[1], null, 'into an unmeasured track');
+  assert.equal(plain.body.seams[3]!.why, '−3 BPM · same key');
+  assert.deepEqual(plain.body.facts.map(f => f.bpm), [126, 120, null, 123, 120]);
+
+  const arranged = await call<Flow>('POST', '/playlists/flow', { songIds: ids, arrange: true, arc: 'flat' });
+  assert.deepEqual([...arranged.body.order].sort((a, b) => a - b), [0, 1, 2, 3, 4], 'a permutation of the positions');
+  assert.equal(arranged.body.order[0], 0, 'a flat arc keeps the opener');
+  assert.equal(arranged.body.facts.length, 5);
+  assert.deepEqual(arranged.body.facts.map(f => f.bpm), arranged.body.order.map(i => plain.body.facts[i]!.bpm), 'facts follow the order answered');
+
+  assert.equal((await call('POST', '/playlists/flow', { songIds: [] })).status, 400);
+});
+
+test('the match count is the library\'s own filter, and an empty filter is the whole library', async () => {
+  const all = await call<{ total: number; library: number }>('POST', '/playlists/match', { knobs: {} });
+  assert.equal(all.body.total, 5);
+  const low = await call<{ total: number }>('POST', '/playlists/match', { knobs: { energies: ['low'] } });
+  assert.equal(low.body.total, 1);
+  // Two energies are not one filter library.db can apply: counted as none.
+  const two = await call<{ total: number }>('POST', '/playlists/match', { knobs: { energies: ['low', 'high'], moods: 'garbage' } });
+  assert.equal(two.body.total, 5);
+});

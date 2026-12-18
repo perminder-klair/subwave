@@ -454,6 +454,8 @@ function toDraft(t: PoolTrack): DraftTrack {
     energy: t.energy ?? null,
     moods: t.moods || [],
     instrumental: t.instrumental ?? null,
+    bpm: typeof t.bpm === 'number' && t.bpm > 0 ? t.bpm : null,
+    key: library.get(t.id)?.musicalKey ?? null,
   };
 }
 

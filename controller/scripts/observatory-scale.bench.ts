@@ -52,8 +52,10 @@ import {
   mulberry32,
   layoutTracks,
   buildSynapseLinks,
+  unpackObservatory,
   type RawTrack,
 } from '../../web/components/observatory/data.js';
+import { observatoryNodes, packNodes } from '../src/music/observatory-payload.js';
 
 const N = Math.max(1000, Number(process.env.OBS_SCALE_N) || 200_000);
 const AUDIO_N = Math.min(N, 50_000); // audio vectors are 2 KB each — cap the seed, extrapolate
@@ -182,33 +184,10 @@ function makeRow(i: number, rng: () => number): SeedRow {
   };
 }
 
-// Mirrors the GET /library/observatory row→payload projection in
-// routes/library/observatory.ts (kept inline: importing the router would drag express,
-// subsonic and settings into this test). If the route's shape changes, update
-// this copy — the point is the WORK (field picks + stringify), not the shape.
+// The GET /library/observatory node projection, from the module the route
+// uses (no play history or likes: the bench seeds neither).
 function projectRows(rows: any[]) {
-  return rows.map((t) => ({
-    id: t.id,
-    title: t.title,
-    artist: t.artist,
-    album: t.album,
-    year: t.year,
-    genres: t.genres,
-    genre: t.genre,
-    durationSec: t.durationSec,
-    moods: t.moods,
-    energy: t.energy,
-    source: t.source,
-    confidence: t.confidence,
-    bpm: t.bpm,
-    musicalKey: t.musicalKey,
-    analysisConfidence: t.analysisConfidence,
-    loudnessLufs: t.loudnessLufs,
-    paceMean: t.paceMean,
-    vocal: t.vocal,
-    mapX: t.mapX,
-    mapY: t.mapY,
-  }));
+  return observatoryNodes(rows, () => null, {});
 }
 
 async function main() {
@@ -326,10 +305,16 @@ async function main() {
     await test(`project + stringify ${cap.toLocaleString()} rows`, () => {
       const rows = cap === N ? fullRows : fullRows.slice(0, cap);
       const { out: projected, ms: projMs } = timed('row projection', () => projectRows(rows));
-      const { out: json, ms: strMs } = timed('JSON.stringify', () => JSON.stringify({ tracks: projected }));
+      const { out: json, ms: strMs } = timed('JSON.stringify (rows)', () => JSON.stringify({ tracks: projected }));
       const { out: gz, ms: gzMs } = timed('gzip (Caddy does this per request)', () => gzipSync(json));
-      console.log(`      payload: ${mb(json.length)} raw → ${mb(gz.length)} gzipped`);
+      console.log(`      rows payload: ${mb(json.length)} raw → ${mb(gz.length)} gzipped`);
+      const { out: packedJson, ms: packMs } = timed('pack + JSON.stringify (columns, what the map asks for)', () =>
+        JSON.stringify({ packed: packNodes(projected) }));
+      console.log(`      columns payload: ${mb(packedJson.length)} raw → ${mb(gzipSync(packedJson).length)} gzipped`);
+      const { out: back } = timed('client unpack', () => unpackObservatory(JSON.parse(packedJson).packed));
+      assert.equal(back.length, projected.length, 'every node survives the round trip');
       assert.ok(projMs + strMs < 30_000, `projection+stringify under 30 s (took ${(projMs + strMs).toFixed(0)} ms)`);
+      assert.ok(projMs + packMs < 30_000, `projection+pack under 30 s (took ${(projMs + packMs).toFixed(0)} ms)`);
       assert.ok(gzMs < 60_000, 'gzip sane');
     });
   }

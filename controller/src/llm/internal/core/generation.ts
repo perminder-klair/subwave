@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { shouldFailoverRefusal } from './retry-policy.js';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
-import { isModelUnavailable, isQuotaOrAuthError } from './pure.js';
+import { isModelUnavailable, isQuotaOrAuthError, retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
 
 export interface GenerationMetadata {
   kind: string;
@@ -165,9 +165,14 @@ export function createGenerationLifecycle(now = () => performance.now(), wallNow
 // A refusal skips SDK retries only in an unpinned primary attempt with a
 // usable backup, sharing withTransientRetry's scope. Other attempts retain
 // their existing retries.
+// A Retry-After longer than MAX_RETRY_AFTER_MS is cleared too: the SDK sleeps
+// on any header up to 60 s (the DJ Brain sends 30 s on a 503 and the month
+// reset on a cap), which withTransientRetry already refuses to wait for. The
+// error then reaches withFailover and the cross-call hold (hold.ts) at once.
 export function withPermanentNotRetryable(err: unknown): unknown {
   const e = err as { isRetryable?: unknown } | null;
-  if (e && typeof e === 'object' && e.isRetryable === true && (isModelUnavailable(e as any) || isQuotaOrAuthError(e as any) || shouldFailoverRefusal(e as any))) {
+  const longWait = (retryAfterMs(e as any) ?? 0) > MAX_RETRY_AFTER_MS;
+  if (e && typeof e === 'object' && e.isRetryable === true && (longWait || isModelUnavailable(e as any) || isQuotaOrAuthError(e as any) || shouldFailoverRefusal(e as any))) {
     try { e.isRetryable = false; } catch { /* a frozen error keeps its retries */ }
   }
   return err;

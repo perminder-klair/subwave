@@ -12,7 +12,10 @@ const settings = await import('../src/settings.js');
 const { setCache } = await import('../src/settings/store.js');
 const { validateSettingsPatch } = await import('../src/settings/patch-registry.js');
 const { levelTrimDb, levelledGainDb, measureClipLevel } = await import('../src/audio/clip-level.js');
-const { airVoice, airVoiceExchange, voiceUri } = await import('../src/broadcast/queue/voice-io.js');
+const { airVoice, airVoiceExchange, voiceUri, _setVoiceHoldForTests } = await import('../src/broadcast/queue/voice-io.js');
+// These tests read the URI each handoff writes, never the hold after it, so the
+// shared voice lock is released at once instead of after each clip's 4.5 s.
+_setVoiceHoldForTests(0);
 const tts = await import('../src/audio/tts.js');
 const remote = await import('../src/audio/remoteTts.js');
 const ffmpeg = spawnSync('/bin/sh', ['-c', 'command -v ffmpeg']);
@@ -53,6 +56,7 @@ test.before(async () => {
 });
 
 test.after(() => {
+  _setVoiceHoldForTests(null);
   process.env.PATH = originalPath;
   delete process.env.SUBWAVE_TEST_REAL_FFMPEG;
   delete process.env.SUBWAVE_TEST_FFMPEG_LOG;
@@ -61,6 +65,9 @@ test.after(() => {
 });
 
 test('absent, malformed and false settings cold-load OFF', async () => {
+  // Each load below is a saved station (it stores a tts block), so an absent or
+  // malformed value keeps the pre-existing OFF; only a station that never saved
+  // reads the default ON (settings/defaults-upgrade.ts voiceLevellingUnset).
   for (const value of [undefined, 'true', 1, null, {}, false]) {
     await coldLoad(value);
     assert.equal(settings.get().tts.voiceLevelling, false, `stored ${JSON.stringify(value)}`);
@@ -112,8 +119,10 @@ test('cold-loaded absent, malformed and false preserve the exact old URI despite
   assert.ok(levelTrimDb(fixture) > 6);
   for (const value of [undefined, 'true', false]) {
     await coldLoad(value);
-    const handoff = join(root, 'say-off.txt');
     const id = `off-${String(value)}`;
+    // One file each: nothing consumes it, and a second write to one path
+    // waits for the mixer to take the first.
+    const handoff = join(root, `say-${id}.txt`);
     await airVoice(handoff, fixture, 'A quiet spoken take.', 6, {
       voiceId: id, airMarkerPromise: Promise.resolve(null),
     });

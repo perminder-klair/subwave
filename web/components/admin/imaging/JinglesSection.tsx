@@ -297,6 +297,12 @@ function JingleImportModal({
   );
 }
 
+// One row of the automatic-jingles panel: label, control, hint. They stack on
+// a phone and sit three across from the small breakpoint up.
+const ROW = 'grid items-center gap-x-5 gap-y-2 px-[18px] py-3.5 sm:grid-cols-[92px_auto_minmax(0,1fr)]';
+const ROW_LABEL = 'text-[10px] font-bold tracking-[0.18em] text-ink uppercase';
+const ROW_HINT = 'm-0 text-[12px] leading-snug text-muted';
+
 export function JinglesSection({
   data, busy, jingleRatio, setJingleRatio,
   createJingle, uploadJingle, saveSettings, onDelete, adminFetch,
@@ -334,97 +340,6 @@ export function JinglesSection({
           </>
         }
       />
-
-      <PanelBox>
-        <PanelHead label="how often" right={<Badge variant="accent">restart required</Badge>} />
-        <div className="flex flex-wrap items-center gap-5 px-[18px] py-[18px]">
-          <div className="flex flex-wrap items-center gap-2.5 sm:flex-none">
-            <span className="font-mono text-[13px]">1 jingle every</span>
-            <Input
-              className="mono-num w-[84px]"
-              type="number"
-              min={JINGLE_RATIO_BOUNDS.min}
-              max={JINGLE_RATIO_BOUNDS.max}
-              value={jingleRatio}
-              aria-label="Jingle ratio"
-              onChange={(e: ChangeEvent<HTMLInputElement>) => setJingleRatio(e.target.value)}
-            />
-            <span className="font-mono text-[13px]">music tracks</span>
-          </div>
-          <p className="m-0 min-w-[220px] flex-1 text-[12px] leading-[1.55] text-muted">
-            Set it to 0 to stop automatic jingles; manual jingles still work. In Both, each placement
-            gets this frequency. Busy song openings are skipped. Restart the mixer after saving.
-          </p>
-          <Btn
-            sm
-            tone="accent"
-            className="min-h-9 sm:min-h-0"
-            onClick={() => {
-              // Pre-flight against the controller's own schema, so an
-              // out-of-range ratio reads the same message here and on the wire.
-              // Deliberately NOT react-hook-form: it posts its own one-key
-              // /settings patch and needs restart handling.
-              const parsed = jingleRatioSchema.safeParse(jingleRatio);
-              if (!parsed.success) {
-                notify.err(parsed.error.issues[0]?.message || 'invalid value');
-                return;
-              }
-              void saveSettings({ jingleRatio: parsed.data });
-            }}
-            disabled={busy || !ratioDirty}
-          >
-            Save · needs restart
-          </Btn>
-        </div>
-        <div className="flex flex-wrap items-center gap-5 border-t border-separator-soft px-[18px] py-[18px]">
-          <div className="flex flex-wrap items-center gap-2.5 sm:flex-none">
-            <span className="font-mono text-[13px]">placement</span>
-            <Seg
-              value={placement}
-              aria-label="Automatic jingle placement"
-              options={JINGLE_PLACEMENTS.map(id => ({
-                id,
-                label: id === 'between' ? 'Between songs' : id === 'over' ? 'Over music' : 'Both',
-              }))}
-              onChange={id => {
-                if (busy || id === placement) return;
-                void saveSettings({ jinglePlacement: id });
-              }}
-            />
-          </div>
-          <p className="m-0 min-w-[220px] flex-1 text-[12px] leading-[1.55] text-muted">
-            Over music plays an ID after the opening crossfade with the light talk-over duck.
-            Songs carrying DJ speech, busy openings, short tracks and IDs that do not fit are skipped.
-            Over music and Both let the controller count and draw the IDs.
-            {' '}<strong>Restart the mixer after switching</strong> in Settings → Broadcast &amp; mixer.
-          </p>
-        </div>
-        {placement === 'between' && <div className="flex flex-wrap items-center gap-5 border-t border-separator-soft px-[18px] py-[18px]">
-          <div className="flex flex-wrap items-center gap-2.5 sm:flex-none">
-            <span className="font-mono text-[13px]">counted by</span>
-            <Seg
-              value={rotateOwner}
-              aria-label="Who counts the tracks between jingles"
-              options={JINGLE_ROTATE_OWNERS.map(id => ({
-                id,
-                label: id === 'mixer' ? 'Mixer' : 'Controller',
-              }))}
-              onChange={(id) => {
-                if (busy || id === rotateOwner) return;
-                void saveSettings({ jingleRotate: id });
-              }}
-            />
-          </div>
-          <p className="m-0 min-w-[220px] flex-1 text-[12px] leading-[1.55] text-muted">
-            The mixer has always counted for itself, and the DJ only found out afterwards.
-            For Between songs, hand the count to the controller and a jingle becomes part of the same running
-            order as the station ID — nothing else speaks on the minute it takes, and it
-            waits its turn behind anything already queued for the next track.
-            {' '}<strong>Restart the mixer after switching</strong>, or both will count for a
-            while and you may hear jingles more often than configured. Over music and Both always use the controller.
-          </p>
-        </div>}
-      </PanelBox>
 
       <PanelBox>
         <PanelHead label={`jingle library · ${pad2(jingles.length)}`} />
@@ -480,6 +395,105 @@ export function JinglesSection({
             ))}
           </div>
         )}
+      </PanelBox>
+
+      <PanelBox>
+        <PanelHead label="automatic jingles" right={<Badge variant="accent">restart required</Badge>} />
+        {/* Three rows, one shape: what it sets, the control, and a line on
+            what the choice does. Every row needs a mixer restart, said once
+            under them. */}
+        <div className="grid divide-y divide-separator-soft">
+          <div className={ROW}>
+            <span className={ROW_LABEL}>How often</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12px] text-muted">1 every</span>
+              <Input
+                className="mono-num w-[72px]"
+                type="number"
+                min={JINGLE_RATIO_BOUNDS.min}
+                max={JINGLE_RATIO_BOUNDS.max}
+                value={jingleRatio}
+                aria-label="Jingle ratio"
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setJingleRatio(e.target.value)}
+              />
+              <span className="text-[12px] text-muted">tracks</span>
+              <Btn
+                sm
+                tone="accent"
+                className="min-h-9 sm:min-h-0"
+                onClick={() => {
+                  // Pre-flight against the controller's own schema, so an
+                  // out-of-range ratio reads the same message here and on the wire.
+                  // Deliberately NOT react-hook-form: it posts its own one-key
+                  // /settings patch and needs restart handling.
+                  const parsed = jingleRatioSchema.safeParse(jingleRatio);
+                  if (!parsed.success) {
+                    notify.err(parsed.error.issues[0]?.message || 'invalid value');
+                    return;
+                  }
+                  void saveSettings({ jingleRatio: parsed.data });
+                }}
+                disabled={busy || !ratioDirty}
+              >
+                Save
+              </Btn>
+            </div>
+            <p className={ROW_HINT}>
+              0 stops automatic jingles; manual ones still play.
+              {placement === 'both' ? ' Each placement runs at this rate.' : ''}
+            </p>
+          </div>
+
+          <div className={ROW}>
+            <span className={ROW_LABEL}>Placement</span>
+            <Seg
+              value={placement}
+              aria-label="Automatic jingle placement"
+              options={JINGLE_PLACEMENTS.map(id => ({
+                id,
+                label: id === 'between' ? 'Between songs' : id === 'over' ? 'Over music' : 'Both',
+              }))}
+              onChange={id => {
+                if (busy || id === placement) return;
+                void saveSettings({ jinglePlacement: id });
+              }}
+            />
+            <p className={ROW_HINT}>
+              {placement === 'between'
+                ? 'A jingle plays in the gap between two songs.'
+                : <>Over music, the ID plays after the opening crossfade, lightly ducked. It skips songs
+                    with DJ speech, busy openings, short tracks and IDs that don&apos;t fit. The
+                    controller counts and draws them.</>}
+            </p>
+          </div>
+
+          {placement === 'between' && (
+            <div className={ROW}>
+              <span className={ROW_LABEL}>Counted by</span>
+              <Seg
+                value={rotateOwner}
+                aria-label="Who counts the tracks between jingles"
+                options={JINGLE_ROTATE_OWNERS.map(id => ({
+                  id,
+                  label: id === 'mixer' ? 'Mixer' : 'Controller',
+                }))}
+                onChange={(id) => {
+                  if (busy || id === rotateOwner) return;
+                  void saveSettings({ jingleRotate: id });
+                }}
+              />
+              <p className={ROW_HINT}>
+                {rotateOwner === 'mixer'
+                  ? 'The mixer counts on its own, and the DJ hears of a jingle only afterwards.'
+                  : 'The jingle joins the running order beside the station ID: nothing else speaks in its minute, and it waits behind anything queued for the next track.'}
+                {' '}After switching, restart at once, or both count for a while and jingles air more often.
+              </p>
+            </div>
+          )}
+        </div>
+        <p className="m-0 border-t border-separator-soft px-[18px] py-2.5 text-[11px] text-muted">
+          A change here takes effect after a mixer restart, in Settings → Broadcast &amp; mixer.
+        </p>
       </PanelBox>
 
       {modal === 'create' && (

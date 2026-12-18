@@ -1,11 +1,39 @@
 'use client';
 
+// /admin/playlists: the crate (every playlist on the music server) and the set
+// editor (a recipe rail beside the deck it fills).
+//
+// This file owns the state the two halves of the editor share and everything
+// that crosses the network for one deck; the screens themselves are in
+// playlist-builder/ (Crate, RecipeRail, TrackRow, SwapPanel, EnergyGraph) and
+// the rules they follow are pure modules beside them (recipe, deck,
+// draft-store), each with its own test.
+//
+// Three things here are easy to get wrong:
+//
+//  * The deck is an edit history (deck.ts), so every change is undoable,
+//    generation included. Only a load or a new set starts a fresh history.
+//  * "Unsaved" is the deck's signature against the one it was saved or loaded
+//    with. An unsaved deck is written to this browser on every change
+//    (draft-store.ts) and read back on the next visit, which is why leaving the
+//    editor asks nothing: there is nothing to lose. Replacing it does ask.
+//  * Opening a synced playlist restores the rail from its stored recipe, because
+//    the next Update stores the rail back as that recipe. Saving a rail the
+//    operator never saw is how a recipe was silently replaced by an empty one.
+//
+// Two request bodies, two forms. The recipe rail (RecipeFormValues) feeds both
+// POST /playlists/generate and the `recipe` field of POST /playlists.
+// `formState.isValid` on the recipe form is inert: the only whole-object rule,
+// `playlistHasIntent`, reads the NESTED wire shape while this form is flat, so
+// `playlistHasIntent(buildRecipeBody())` is the real Generate gate.
+// The SAVE modal is a separate form bound to playlistSaveSchema; `saveMode`
+// isn't a schema key and is read off raw form state.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDebounceValue } from 'usehooks-ts';
+import { useCopyToClipboard, useDebounceValue } from 'usehooks-ts';
 import {
-  Plus, X, Search, ChevronRight, ChevronUp, ChevronDown,
-  RefreshCw, Trash2, FolderOpen, FilePlus2, Save,
+  ArrowLeft, ChevronDown, ChevronUp, ClipboardCopy, ListFilter, Redo2, RefreshCw, Save, Search, Plus,
+  Sparkles, Undo2, X,
 } from 'lucide-react';
 import {
   DndContext,
@@ -28,128 +56,79 @@ import type { z } from 'zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { AdminResponseError, adminJson, useAdminMutation } from '../../lib/admin-query';
+import { notify } from '../../lib/notify';
 import { useDynamicStyle } from '../../hooks/useDynamicStyle';
 import { Button } from '../ui/button';
-import { Switch } from '../ui/switch';
 import { V3Alert } from '../ui/alert';
+import { EmptyArt } from '../iso/EmptyArt';
+import { V3AlertDialog } from '../ui/alert-dialog';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '../ui/dropdown-menu';
 import { ScrollArea } from '../ui/scroll-area';
 import { cn } from '../../lib/cn';
 import { useZodForm, applyServerFieldErrors } from '../../lib/form';
-import { TextField, TextareaField, SwitchField, ToggleGroupField } from '../../lib/form-fields';
+import { TextField, TextareaField, SwitchField } from '../../lib/form-fields';
+import { PreviewBar, usePreviewControls } from './library/PreviewControls';
+import type { Track } from './library/types';
+import { Crate } from './playlist-builder/Crate';
 import { EnergyGraph } from './playlist-builder/EnergyGraph';
-import {
-  Chip,
-  DualRange,
-  Eyeb,
-  IconBtn,
-  Tog,
-} from './playlist-builder/bits';
+import { RecipeRail } from './playlist-builder/RecipeRail';
+import { SwapPanel } from './playlist-builder/SwapPanel';
+import { Chip, IconBtn } from './playlist-builder/bits';
 import { TrackRow } from './playlist-builder/TrackRow';
 import { runGenerationJob } from './playlist-builder/generate';
+import type { DeckSort, DeckState } from './playlist-builder/deck';
+import {
+  EMPTY_DECK, applyOrder, commit, dedupe, deckSignature, duplicateIds, flowStats, meanBpm, moveTrack,
+  redo, removeAt, sortDeck, startTimes, tracklistText, undo,
+} from './playlist-builder/deck';
+import { clearDraft, loadDraft, saveDraft } from './playlist-builder/draft-store';
+import type { RecipeFormValues, RecipePreset } from './playlist-builder/recipe';
+import { RECIPE_DEFAULTS, buildRecipeBody, recipeToForm } from './playlist-builder/recipe';
 import type {
-  ArcShape,
-  DraftTrack,
-  GenMode,
-  PlaylistSummary,
-  RawTrackRow,
-  SeedChip,
-  View,
+  DraftTrack, GenMode, PlaylistSummary, RawTrackRow, Screen, ShowRef, SyncRun, View,
 } from './playlist-builder/types';
+import { fmtRun, relTime, rowToDraft } from './playlist-builder/types';
 import {
-  ARCS,
-  BPM_MAX,
-  BPM_MIN,
-  BPM_STEP,
-  ENERGIES,
-  LEN_MAX,
-  LEN_STEP,
-  YEAR_MAX,
-  YEAR_MIN,
-  fmtDur,
-  fmtRun,
-  relTime,
-  rowToDraft,
-} from './playlist-builder/types';
-import {
+  PLAYLIST_COMMENT_MAX,
   PLAYLIST_NAME_MAX,
+  PLAYLIST_SYNC_CAP_MAX,
   playlistGenerateSchema,
   playlistHasIntent,
   playlistSaveSchema,
 } from '@/lib/schemas.generated';
 import { useSettingsQuery } from './settings/queries';
+import { refreshPlaylistCatalogues } from './playlist-cache';
 import {
-  refreshPlaylistCatalogues,
-  removePlaylistFromCatalogues,
-} from './playlist-cache';
-import {
+  fetchDeckFlow,
   fetchPlaylistDetail,
   playlistKeys,
-  usePlaylistGenresQuery,
-  usePlaylistIndexQuery,
+  useDeckFlowQuery,
   usePlaylistSearchQuery,
 } from './playlist-builder/queries';
 
-// Two request bodies, two forms. The recipe rail (RecipeFormValues) feeds both
-// POST /playlists/generate and the `recipe` field of POST /playlists.
-// `seedArtist` and `genreInput` stay plain state (uncommitted buffers, no rule).
-// `formState.isValid` on the recipe form is inert: the only whole-object rule,
-// `playlistHasIntent`, reads the NESTED wire shape while this form is flat, so
-// `playlistHasIntent(buildBody())` is the real Generate gate.
-// The SAVE modal is a separate form bound to playlistSaveSchema; `saveMode`
-// isn't a schema key and is read off raw form state.
-interface RecipeFormValues {
-  prompt: string;
-  seeds: SeedChip[];
-  moods: string[];
-  genres: string[];
-  energies: string[];
-  yearFrom: number;
-  yearTo: number;
-  bpmOn: boolean;
-  minBpm: number;
-  maxBpm: number;
-  artists: string[];
-  arc: ArcShape;
-  count: number;
-  artistSpacing: number;
-  capOn: boolean;
-  minSec: number;
-  maxSec: number;
-  excludeRecent: boolean;
-  instrumentalOnly: boolean;
-  recentlyAdded: boolean;
-}
-
-const RECIPE_DEFAULTS: RecipeFormValues = {
-  prompt: '',
-  seeds: [],
-  moods: [],
-  genres: [],
-  energies: [],
-  yearFrom: YEAR_MIN,
-  yearTo: YEAR_MAX,
-  bpmOn: false,
-  minBpm: BPM_MIN,
-  maxBpm: BPM_MAX,
-  artists: [],
-  arc: 'flat',
-  count: 25,
-  artistSpacing: 2,
-  capOn: false,
-  minSec: 0,
-  maxSec: LEN_MAX,
-  excludeRecent: false,
-  instrumentalOnly: false,
-  recentlyAdded: false,
-};
-
 interface SaveFormValues {
   name: string;
+  comment: string;
+  public: boolean;
   keepInSync: boolean;
+  perSyncCap: number;
   saveMode: 'overwrite' | 'create';
 }
 
-const SAVE_DEFAULTS: SaveFormValues = { name: '', keepInSync: false, saveMode: 'create' };
+const SAVE_DEFAULTS: SaveFormValues = {
+  name: '', comment: '', public: true, keepInSync: false, perSyncCap: 25, saveMode: 'create',
+};
+
+const SORTS: Array<{ id: DeckSort; label: string }> = [
+  { id: 'bpm', label: 'Tempo, slow to fast' },
+  { id: 'energy', label: 'Energy, low to high' },
+  { id: 'year', label: 'Year, oldest first' },
+  { id: 'artist', label: 'Artist, A to Z' },
+  { id: 'duration', label: 'Length, shortest first' },
+  { id: 'shuffle', label: 'Shuffle' },
+];
 
 function playlistWriteError(error: unknown, fallback: string): string {
   if (error instanceof AdminResponseError) {
@@ -159,6 +138,11 @@ function playlistWriteError(error: unknown, fallback: string): string {
   }
   return error instanceof Error ? error.message : fallback;
 }
+
+const isTyping = (el: EventTarget | null): boolean => {
+  const node = el as HTMLElement | null;
+  return !!node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.isContentEditable);
+};
 
 export default function PlaylistBuilderPanel() {
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
@@ -181,14 +165,19 @@ export default function PlaylistBuilderPanel() {
   );
   const saveControl = saveForm.control;
   const saveNameValue = useWatch({ control: saveControl, name: 'name' });
+  const saveSyncValue = useWatch({ control: saveControl, name: 'keepInSync' });
 
+  const [screen, setScreen] = useState<Screen>('crate');
   const [seedArtist, setSeedArtist] = useState('');
-  const [genreInput, setGenreInput] = useState('');
+  const [deck, setDeck] = useState<DeckState>(EMPTY_DECK);
+  const tracks = deck.tracks;
+  const edit = useCallback((change: (tracks: DraftTrack[]) => DraftTrack[]) => {
+    setDeck(state => commit(state, change(state.tracks)));
+  }, []);
 
   const [view, setView] = useState<View>('empty');
   const [name, setName] = useState('');
   const [description, setDescription] = useState<string | null>(null);
-  const [tracks, setTracks] = useState<DraftTrack[]>([]);
   const [reasons, setReasons] = useState<string[]>([]);
   const [usedFallback, setUsedFallback] = useState(false);
   const [poolSize, setPoolSize] = useState<number | null>(null);
@@ -197,67 +186,58 @@ export default function PlaylistBuilderPanel() {
   const [chosenCount, setChosenCount] = useState(0);
   const [poolVerb, setPoolVerb] = useState<'chose' | 'added'>('chose');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // What ties the deck to a playlist on the music server.
   const [existingId, setExistingId] = useState<string | undefined>();
+  const [isPublic, setIsPublic] = useState(true);
   const [keepInSync, setKeepInSync] = useState(false);
-  const [syncInfo, setSyncInfo] = useState<{ lastSyncedAt: string | null } | null>(null);
+  const [perSyncCap, setPerSyncCap] = useState(25);
+  const [syncInfo, setSyncInfo] = useState<{ lastSyncedAt: string | null; history: SyncRun[] } | null>(null);
+  const [usedBy, setUsedBy] = useState<ShowRef[]>([]);
+  // The synced playlist whose recipe the rail was restored from.
+  const [restoredFrom, setRestoredFrom] = useState<string | null>(null);
+  // deckSignature at the last save or load; null for a deck never saved.
+  const [savedSig, setSavedSig] = useState<string | null>(null);
 
-  const [modal, setModal] = useState<null | 'open' | 'save'>(null);
-  const [playlistQuery, setPlaylistQuery] = useState('');
-  // Two-click armed delete in the Open modal — the only delete surface.
-  const [armedDelete, setArmedDelete] = useState<string | null>(null);
-
+  const [saveOpen, setSaveOpen] = useState(false);
+  // An action waiting on "replace the unsaved draft?".
+  const [pendingReplace, setPendingReplace] = useState<null | { run: () => void }>(null);
   const [graphOpen, setGraphOpen] = useState(true);
   const [caveatsOpen, setCaveatsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [hotRow, setHotRow] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const lastSelected = useRef<number | null>(null);
+  const [swapFor, setSwapFor] = useState<string | null>(null);
+  const [arranging, setArranging] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const hotTimer = useRef<number | null>(null);
-  const [toast, setToast] = useState('');
 
-  const [seedQuery, setSeedQuery] = useState('');
   const [addQuery, setAddQuery] = useState('');
-  const [artistQuery, setArtistQuery] = useState('');
-  const [genreRequested, setGenreRequested] = useState(false);
-
-  // The three suggestion boxes search /dj/search on a 250ms debounce and ignore
-  // queries under two characters. Blanking the term clears the dropdown off the
-  // RAW query, so backspacing feels instant.
-  const [debouncedSeedQuery] = useDebounceValue(seedQuery, 250);
   const [debouncedAddQuery] = useDebounceValue(addQuery, 250);
-  const [debouncedArtistQuery] = useDebounceValue(artistQuery, 250);
-  const seedTerm = seedQuery.trim().length < 2 ? '' : debouncedSeedQuery.trim();
   const addTerm = addQuery.trim().length < 2 ? '' : debouncedAddQuery.trim();
-  const artistTerm = artistQuery.trim().length < 2 ? '' : debouncedArtistQuery.trim();
+  const addQueryResult = usePlaylistSearchQuery(adminFetch, 'add', addTerm);
+  const addResults = addTerm
+    ? (addQueryResult.data ?? (addQueryResult.isError ? [] : null))
+    : null;
+
   const settingsQuery = useSettingsQuery<{ tts?: { moods?: string[] } }>({
     adminFetch,
     enabled: queryEnabled,
   });
-  const seedQueryResult = usePlaylistSearchQuery(adminFetch, 'seed', seedTerm);
-  const addQueryResult = usePlaylistSearchQuery(adminFetch, 'add', addTerm);
-  const artistQueryResult = usePlaylistSearchQuery(adminFetch, 'artist', artistTerm);
-  const genresQuery = usePlaylistGenresQuery(adminFetch, queryEnabled && genreRequested);
-  const playlistIndexQuery = usePlaylistIndexQuery(
-    adminFetch,
-    queryEnabled && modal === 'open',
-  );
   const liveMoods = useMemo(() => settingsQuery.data?.tts?.moods ?? [], [settingsQuery.data]);
-  const seedResults = useMemo(() => seedTerm
-    ? (seedQueryResult.data ?? (seedQueryResult.isError ? [] : null))
-    : null, [seedTerm, seedQueryResult.data, seedQueryResult.isError]);
-  const addResults = addTerm
-    ? (addQueryResult.data ?? (addQueryResult.isError ? [] : null))
-    : null;
-  const genreList = useMemo(() => genreRequested
-    ? (genresQuery.data ?? (genresQuery.isError ? [] : null))
-    : null, [genreRequested, genresQuery.data, genresQuery.isError]);
-  const playlists: PlaylistSummary[] | null = useMemo(() => modal === 'open'
-    ? (playlistIndexQuery.data ?? (playlistIndexQuery.isError ? [] : null))
-    : (playlistIndexQuery.data ?? null), [
-      modal,
-      playlistIndexQuery.data,
-      playlistIndexQuery.isError,
-    ]);
+  // Already-selected moods union in, so retiring a mood at /admin/moods can't
+  // make a picked chip vanish.
+  const moodOptions = useMemo(() => {
+    const out = [...liveMoods];
+    for (const m of recipeValues.moods) if (!out.includes(m)) out.push(m);
+    return out;
+  }, [liveMoods, recipeValues.moods]);
 
-  const toastTimer = useRef<number | null>(null);
+  const { snap: preview, player, linkFor } = usePreviewControls();
+  const [, copyToClipboard] = useCopyToClipboard();
+
   const lastMode = useRef<GenMode>('fresh');
   const generatingRef = useRef(false);
 
@@ -267,6 +247,7 @@ export default function PlaylistBuilderPanel() {
   const frameRef = useRef<HTMLDivElement>(null);
   const [frameH, setFrameH] = useState<number | null>(null);
   useEffect(() => {
+    if (screen !== 'editor') return;
     const measure = () => {
       const el = frameRef.current;
       if (!el) return;
@@ -280,98 +261,180 @@ export default function PlaylistBuilderPanel() {
     const ro = new ResizeObserver(measure);
     ro.observe(document.body);
     return () => { window.removeEventListener('resize', measure); ro.disconnect(); };
-  }, []);
+  }, [screen]);
   useDynamicStyle(frameRef, { height: frameH ? `${frameH}px` : null });
 
-  const flash = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 4200);
-  }, []);
+  // ---- identity, selection ---------------------------------------------------
 
-  // Document-level, not on the dialog, so Escape fires wherever focus is.
-  useEffect(() => {
-    if (!modal) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModal(null); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [modal]);
+  // A track id can't be the sortable id: the same song can sit in the deck
+  // twice, and an index-derived id renames every row below a move. The deck's
+  // own objects are the stable identity (an undo restores the same objects), so
+  // the uid is minted per object into a WeakMap and doubles as the React key.
+  const uids = useRef(new WeakMap<DraftTrack, string>());
+  const nextUid = useRef(0);
+  const uidOf = (t: DraftTrack): string => {
+    let u = uids.current.get(t);
+    if (!u) { u = `row-${nextUid.current++}`; uids.current.set(t, u); }
+    return u;
+  };
+  const rowIds = tracks.map(uidOf);
+  const selectedIndexes = rowIds.flatMap((id, i) => (selected.has(id) ? [i] : []));
 
-  // Already-selected moods union in, so retiring a mood at /admin/moods can't
-  // make a picked chip vanish.
-  const moodOptions = useMemo(() => {
-    const out = [...liveMoods];
-    for (const m of recipeValues.moods) if (!out.includes(m)) out.push(m);
-    return out;
-  }, [liveMoods, recipeValues.moods]);
+  const select = (i: number, range: boolean) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      const anchor = lastSelected.current;
+      if (range && anchor != null && anchor !== i) {
+        for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) {
+          const id = rowIds[k];
+          if (id) next.add(id);
+        }
+      } else {
+        const id = rowIds[i];
+        if (id) { if (next.has(id)) next.delete(id); else next.add(id); }
+      }
+      return next;
+    });
+    lastSelected.current = i;
+  };
+  const clearSelection = () => { setSelected(new Set()); lastSelected.current = null; };
 
-  const modalPanelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!modal) return;
-    const restoreTo = document.activeElement as HTMLElement | null;
-    modalPanelRef.current?.focus();
-    return () => restoreTo?.focus?.();
-  }, [modal]);
-
-  // Centres the row inside the LIST's own scroll context; scrollIntoView would
-  // drag the page along.
-  const jumpToRow = useCallback((i: number) => {
-    // ScrollArea scrolls its internal radix viewport, not the Root listRef
-    // points at.
-    const root = listRef.current;
-    const list = root?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]') ?? root;
-    const row = list?.querySelector<HTMLElement>(`[data-row="${i}"]`);
-    if (!list || !row) return;
-    if (list.scrollHeight > list.clientHeight) {
-      const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
-      list.scrollTo({ top: list.scrollTop + delta - list.clientHeight / 2 + row.clientHeight / 2, behavior: 'smooth' });
-    } else {
-      row.scrollIntoView({ behavior: 'smooth', block: 'center' }); // mobile: list flows with the page
-    }
-    setHotRow(i);
-    if (hotTimer.current) window.clearTimeout(hotTimer.current);
-    hotTimer.current = window.setTimeout(() => setHotRow(null), 1600);
-  }, []);
+  // ---- what the deck says about itself ---------------------------------------
 
   const totalSec = useMemo(() => tracks.reduce((s, t) => s + (t.durationSec || 0), 0), [tracks]);
-  const dupeIds = useMemo(() => {
-    const seen = new Set<string>();
-    const dup = new Set<string>();
-    for (const t of tracks) { if (seen.has(t.id)) dup.add(t.id); seen.add(t.id); }
-    return dup;
-  }, [tracks]);
+  const starts = useMemo(() => startTimes(tracks), [tracks]);
+  const dupeIds = useMemo(() => duplicateIds(tracks), [tracks]);
+  const dirty = tracks.length > 0 && deckSignature(name, tracks) !== savedSig;
 
-  const buildBody = useCallback((excludeTrackIds: string[] = []) => ({
-    prompt: recipeValues.prompt.trim() || undefined,
-    seedTrackIds: recipeValues.seeds.map(s => s.id),
-    seedArtist: seedArtist || undefined,
-    knobs: {
-      targetCount: recipeValues.count,
-      energyArc: recipeValues.arc,
-      moods: recipeValues.moods,
-      genres: recipeValues.genres,
-      energies: recipeValues.energies,
-      artists: recipeValues.artists,
-      eras: recipeValues.yearFrom > YEAR_MIN || recipeValues.yearTo < YEAR_MAX
-        ? [{ fromYear: recipeValues.yearFrom > YEAR_MIN ? recipeValues.yearFrom : null, toYear: recipeValues.yearTo < YEAR_MAX ? recipeValues.yearTo : null }]
-        : [],
-      artistSpacing: recipeValues.artistSpacing,
-      excludeRecentlyPlayed: recipeValues.excludeRecent,
-      instrumentalOnly: recipeValues.instrumentalOnly,
-      minTrackSeconds: recipeValues.capOn && recipeValues.minSec > 0 ? recipeValues.minSec : undefined,
-      maxTrackSeconds: recipeValues.capOn && recipeValues.maxSec < LEN_MAX ? recipeValues.maxSec : undefined,
-      minBpm: recipeValues.bpmOn && recipeValues.minBpm > BPM_MIN ? recipeValues.minBpm : undefined,
-      maxBpm: recipeValues.bpmOn && recipeValues.maxBpm < BPM_MAX ? recipeValues.maxBpm : undefined,
-    },
-    sources: { recentlyAdded: recipeValues.recentlyAdded },
-    excludeTrackIds,
-  }), [recipeValues, seedArtist]);
+  // The seams are read for the deck's order once it has settled, and shown only
+  // for the exact order they were read for: a seam drawn between two rows that
+  // are no longer neighbours is worse than none.
+  const idsKey = useMemo(() => tracks.map(t => t.id).join(','), [tracks]);
+  const [settledIdsKey] = useDebounceValue(idsKey, 350);
+  const settledIds = useMemo(() => (settledIdsKey ? settledIdsKey.split(',') : []), [settledIdsKey]);
+  const flowQuery = useDeckFlowQuery(adminFetch, settledIds, queryEnabled && screen === 'editor');
+  const flow = flowQuery.data && settledIdsKey === idsKey ? flowQuery.data : null;
+  const seams = flow?.seams ?? [];
+  const bpmAt = (i: number): number | null => tracks[i]?.bpm ?? flow?.facts[i]?.bpm ?? null;
+  const keyAt = (i: number): string | null => tracks[i]?.key ?? flow?.facts[i]?.key ?? null;
+  const bpms = tracks.map((_, i) => bpmAt(i));
+  const stats = flowStats(seams);
+  const avgBpm = meanBpm(tracks.map((t, i) => ({ ...t, bpm: bpmAt(i) })));
 
+  const buildBody = useCallback(
+    (excludeTrackIds: string[] = []) => buildRecipeBody(recipeValues, seedArtist, excludeTrackIds),
+    [recipeValues, seedArtist],
+  );
   // Same intent rule the /generate route enforces; the Generate button needs
   // the answer before a request exists.
   const hasIntent = useMemo(() => playlistHasIntent(buildBody()), [buildBody]);
-
   const generating = view === 'generating';
+
+  // ---- the draft kept in this browser ----------------------------------------
+
+  const [draftRead, setDraftRead] = useState(false);
+  // When the draft was last written: read by the crate's banner, and a ref
+  // because writing it must not render (the write runs on every edit).
+  const draftAt = useRef<string | null>(null);
+  useEffect(() => {
+    const draft = loadDraft();
+    if (draft) {
+      setDeck({ tracks: draft.tracks, past: [], future: [] });
+      setName(draft.name);
+      setDescription(draft.description);
+      setExistingId(draft.existingId);
+      setIsPublic(draft.isPublic);
+      setKeepInSync(draft.keepInSync);
+      setPerSyncCap(draft.perSyncCap);
+      setSavedSig(draft.savedSig);
+      setSeedArtist(draft.seedArtist);
+      recipeForm.reset(draft.recipe);
+      draftAt.current = draft.at;
+      setView('result');
+    }
+    setDraftRead(true);
+    // Once, on mount: the draft is read before anything can overwrite it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!draftRead) return;
+    if (!dirty) { clearDraft(); return; }
+    const at = new Date().toISOString();
+    saveDraft({
+      name, description, tracks, existingId, isPublic, keepInSync, perSyncCap,
+      recipe: recipeValues, seedArtist, savedSig, at,
+    });
+    draftAt.current = at;
+  }, [draftRead, dirty, name, description, tracks, existingId, isPublic, keepInSync, perSyncCap, recipeValues, seedArtist, savedSig]);
+
+  // ---- starting, opening, leaving --------------------------------------------
+
+  const resetDeck = useCallback((next: DraftTrack[] = []) => {
+    setDeck({ tracks: next, past: [], future: [] });
+    setSelected(new Set());
+    lastSelected.current = null;
+    setSwapFor(null);
+    setReasons([]); setUsedFallback(false); setPoolSize(null); setChosenCount(0);
+    setErrorMsg(''); setCaveatsOpen(false); setHistoryOpen(false);
+  }, []);
+
+  const startNew = useCallback((preset?: RecipePreset) => {
+    resetDeck();
+    setName(''); setDescription(null); setExistingId(undefined); setIsPublic(true);
+    setKeepInSync(false); setPerSyncCap(25); setSyncInfo(null); setUsedBy([]);
+    setRestoredFrom(null); setSavedSig(null); setSeedArtist('');
+    recipeForm.reset({ ...RECIPE_DEFAULTS, ...preset?.values });
+    setView('empty');
+    setScreen('editor');
+  }, [recipeForm, resetDeck]);
+
+  const loadPlaylist = useCallback(async (p: PlaylistSummary) => {
+    setOpening(p.id);
+    try {
+      const detail = await queryClient.fetchQuery({
+        queryKey: playlistKeys.detail(p.id),
+        queryFn: ({ signal }) => fetchPlaylistDetail(adminFetch, p.id, signal),
+      });
+      const loaded = detail.entries.map(rowToDraft);
+      const loadedName = detail.name || p.name;
+      resetDeck(loaded);
+      setName(loadedName);
+      setDescription(detail.comment || null);
+      setExistingId(p.id);
+      setIsPublic(detail.public);
+      setKeepInSync(detail.synced);
+      setUsedBy(detail.usedBy);
+      setSavedSig(deckSignature(loadedName, loaded));
+      if (detail.sync) {
+        // The rail becomes the recipe this playlist syncs from, so an Update
+        // stores what the operator can see (the header comment has the story).
+        const restored = recipeToForm(detail.sync.recipe, detail.sync.seeds);
+        recipeForm.reset(restored.values);
+        setSeedArtist(restored.seedArtist);
+        setPerSyncCap(detail.sync.perSyncCap);
+        setSyncInfo({ lastSyncedAt: detail.sync.lastSyncedAt, history: detail.sync.history });
+        setRestoredFrom(loadedName);
+      } else {
+        setSyncInfo(detail.synced ? { lastSyncedAt: p.lastSyncedAt ?? null, history: [] } : null);
+        setRestoredFrom(null);
+      }
+      setView(loaded.length ? 'result' : 'empty');
+      setScreen('editor');
+    } catch (err) {
+      notify.err(playlistWriteError(err, 'could not load playlist'));
+    } finally {
+      setOpening(null);
+    }
+  }, [adminFetch, queryClient, recipeForm, resetDeck]);
+
+  // Replacing an unsaved deck asks first; anything else just happens.
+  const guard = (run: () => void) => {
+    if (dirty) setPendingReplace({ run });
+    else run();
+  };
+
+  // ---- generation ------------------------------------------------------------
 
   const generate = useCallback(async (mode: GenMode) => {
     if (generatingRef.current) return;
@@ -381,10 +444,10 @@ export default function PlaylistBuilderPanel() {
     setView('generating');
     try {
       const j = await runGenerationJob(adminFetch, buildBody(exclude));
-      const got: DraftTrack[] = j.tracks || [];
+      const got: DraftTrack[] = (j.tracks || []).map(rowToDraft);
       if (!got.length) {
         setView(mode === 'more' && tracks.length ? 'result' : 'nomatch');
-        if (mode === 'more' && tracks.length) flash('nothing new matched — loosen the filters');
+        if (mode === 'more' && tracks.length) notify.info('nothing new matched — loosen the filters');
         return;
       }
       setReasons(j.reasons || []);
@@ -393,93 +456,96 @@ export default function PlaylistBuilderPanel() {
       setPoolSize(typeof j.poolSize === 'number' ? j.poolSize : null);
       setChosenCount(got.length);
       setPoolVerb(mode === 'more' ? 'added' : 'chose');
+      setSwapFor(null);
       if (mode === 'more') {
-        setTracks(prev => [...prev, ...got]);
-        flash(`added ${got.length} more track${got.length === 1 ? '' : 's'}`);
+        edit(prev => [...prev, ...got]);
+        notify.ok(`added ${got.length} more track${got.length === 1 ? '' : 's'}`);
       } else {
-        setTracks(got);
+        // An edit, not a reset: a regenerate that came out worse is one undo away.
+        edit(() => got);
+        setSelected(new Set());
         if (j.name && (!name.trim() || mode === 'fresh')) setName(j.name);
         setDescription(j.description || null);
-        flash(`${got.length} tracks generated`);
+        notify.ok(`${got.length} tracks generated`);
       }
       setView('result');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'generation failed';
       setErrorMsg(msg);
       setView(mode === 'more' && tracks.length ? 'result' : 'error');
-      if (mode === 'more' && tracks.length) flash(msg);
+      if (mode === 'more' && tracks.length) notify.err(msg);
     } finally {
       generatingRef.current = false;
     }
-  }, [tracks, adminFetch, buildBody, flash, name]);
+  }, [tracks, adminFetch, buildBody, edit, name]);
 
-  // Genre vocabulary — fetched once on first focus; suggestions filter locally.
-  const loadGenres = useCallback(() => setGenreRequested(true), []);
+  // ---- deck edits ------------------------------------------------------------
 
-  const genreSuggestions = useMemo(() => {
-    if (!genreList) return null;
-    const q = genreInput.trim().toLowerCase();
-    if (!q) return null;
-    const chosen = new Set(recipeValues.genres.map(g => g.toLowerCase()));
-    const hits = genreList.filter(g => g.value.toLowerCase().includes(q) && !chosen.has(g.value.toLowerCase()));
-    return hits.slice(0, 8);
-  }, [genreList, genreInput, recipeValues.genres]);
+  const move = (from: number, to: number) => edit(prev => moveTrack(prev, from, to));
+  const removeRow = (i: number) => {
+    const id = rowIds[i];
+    if (id && swapFor === id) setSwapFor(null);
+    edit(prev => removeAt(prev, [i]));
+  };
+  const removeSelected = () => {
+    edit(prev => removeAt(prev, selectedIndexes));
+    clearSelection();
+  };
+  const addTrack = (t: RawTrackRow) => {
+    edit(prev => [...prev, rowToDraft(t)]);
+    setAddQuery('');
+    setView('result');
+  };
+  const doUndo = useCallback(() => { setDeck(undo); setSwapFor(null); }, []);
+  const doRedo = useCallback(() => { setDeck(redo); setSwapFor(null); }, []);
 
-  // Artist-filter search uses the raw cached rows; selected artists stay local
-  // and filter the observer result without becoming part of the server key.
-  const artistResults = useMemo(() => {
-    if (!artistTerm) return null;
-    if (!artistQueryResult.data) return artistQueryResult.isError ? [] : null;
-    const seen = new Set(recipeValues.artists.map(artist => artist.toLowerCase()));
-    const names: string[] = [];
-    for (const row of artistQueryResult.data) {
-      const artist = (row.artist || '').trim();
-      if (artist && !seen.has(artist.toLowerCase())) {
-        seen.add(artist.toLowerCase());
-        names.push(artist);
+  // Undo and redo on the keys every editor uses, but never while typing: there
+  // the browser's own undo belongs to the text.
+  useEffect(() => {
+    if (screen !== 'editor' || saveOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || isTyping(e.target)) return;
+      e.preventDefault();
+      if (e.shiftKey) doRedo(); else doUndo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, saveOpen, doUndo, doRedo]);
+
+  // Reorders the deck by the station's own mix score, toward the rail's arc
+  // (POST /playlists/flow). A read: the deck changes only here, as one edit.
+  const arrange = async () => {
+    if (arranging || tracks.length < 3) return;
+    setArranging(true);
+    const sent = tracks;
+    try {
+      const answer = await queryClient.fetchQuery({
+        queryKey: [...playlistKeys.flow(sent.map(t => t.id)), 'arranged', recipeValues.arc] as const,
+        queryFn: ({ signal }) => fetchDeckFlow(adminFetch, { songIds: sent.map(t => t.id), arrange: true, arc: recipeValues.arc }, signal),
+        staleTime: 0,
+      });
+      const next = applyOrder(sent, answer.order);
+      if (next === sent) {
+        notify.info(answer.order.length === sent.length ? 'This order already flows as well as these tracks can.' : 'This set is too long to arrange in one pass.');
+        return;
       }
-      if (names.length >= 6) break;
+      setDeck(state => (state.tracks === sent ? commit(state, next) : state));
+      setSwapFor(null);
+      notify.undo('Rearranged for flow', doUndo);
+    } catch (err) {
+      notify.err(playlistWriteError(err, 'could not arrange the set'));
+    } finally {
+      setArranging(false);
     }
-    return names;
-  }, [artistTerm, artistQueryResult.data, artistQueryResult.isError, recipeValues.artists]);
-
-  // Distinct artists in the seed results — the "seed the artist" rows.
-  const seedArtists = useMemo(() => {
-    if (!seedResults) return [];
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const r of seedResults) {
-      const a = (r.artist || '').trim();
-      if (a && !seen.has(a.toLowerCase())) { seen.add(a.toLowerCase()); out.push(a); }
-      if (out.length >= 2) break;
-    }
-    return out;
-  }, [seedResults]);
-
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= tracks.length) return;
-    setTracks(prev => {
-      const next = [...prev];
-      const [row] = next.splice(from, 1);
-      if (!row) return prev;
-      next.splice(to, 0, row);
-      return next;
-    });
   };
-  const removeAt = (i: number) => setTracks(prev => prev.filter((_, idx) => idx !== i));
 
-  // A track id can't be the sortable id: the same song can sit in the deck
-  // twice, and an index-derived id renames every row below a move. The deck's
-  // own objects are the stable identity, so the uid is minted per object into a
-  // WeakMap and doubles as the React key.
-  const uids = useRef(new WeakMap<DraftTrack, string>());
-  const nextUid = useRef(0);
-  const uidOf = (t: DraftTrack): string => {
-    let u = uids.current.get(t);
-    if (!u) { u = `row-${nextUid.current++}`; uids.current.set(t, u); }
-    return u;
+  const sortBy = (by: DeckSort) => { edit(prev => sortDeck(prev, by)); setSwapFor(null); };
+
+  const copyTracklist = async () => {
+    const ok = await copyToClipboard(tracklistText(name, tracks));
+    if (ok) notify.ok('Tracklist copied');
+    else notify.err('This browser would not copy the tracklist.');
   };
-  const rowIds = tracks.map(uidOf);
 
   // Mouse and touch are separate sensors: one PointerSensor would have to claim
   // the touch gesture on finger-down to drag, costing the list its scroll.
@@ -501,8 +567,8 @@ export default function PlaylistBuilderPanel() {
   // number column on screen.
   const announce = (id: string, at: number | null): string => {
     const i = rowIds.indexOf(id);
-    const name = tracks[i]?.title || 'Track';
-    return at == null ? name : `${name}, position ${at + 1} of ${tracks.length}`;
+    const title = tracks[i]?.title || 'Track';
+    return at == null ? title : `${title}, position ${at + 1} of ${tracks.length}`;
   };
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${announce(String(active.id), rowIds.indexOf(String(active.id)))}.`,
@@ -515,90 +581,83 @@ export default function PlaylistBuilderPanel() {
     onDragCancel: ({ active }) => `Reordering cancelled. ${announce(String(active.id), null)} returned to its place.`,
   };
 
-  const addTrack = (t: RawTrackRow) => {
-    setTracks(prev => [...prev, rowToDraft(t)]);
-    setAddQuery('');
-  };
-
-  const doNew = useCallback(() => {
-    setTracks([]); setName(''); setDescription(null); setExistingId(undefined);
-    setReasons([]); setUsedFallback(false); setPoolSize(null); setChosenCount(0);
-    setErrorMsg(''); setKeepInSync(false); setSyncInfo(null); setView('empty');
-  }, []);
-
-  const openBrowse = useCallback(() => {
-    setModal('open');
-    setPlaylistQuery('');
-    setArmedDelete(null);
-  }, []);
-
-  const deletePlaylistMutation = useAdminMutation<unknown, PlaylistSummary>({
-    adminFetch,
-    request: (playlist, fetcher) => adminJson(
-      fetcher,
-      `/playlists/${encodeURIComponent(playlist.id)}`,
-      { method: 'DELETE' },
-    ),
-    onDone: async (_result, playlist, client) => {
-      removePlaylistFromCatalogues(client, playlist.id);
-    },
-    toastOnError: false,
-  });
-
-  const deletePlaylist = useCallback(async (p: PlaylistSummary) => {
-    try {
-      await deletePlaylistMutation.mutateAsync(p);
-      // The deck keeps the tracks as an unsaved draft; only the server tie is gone.
-      if (existingId === p.id) { setExistingId(undefined); setKeepInSync(false); setSyncInfo(null); }
-      flash(`Deleted “${p.name}” from the music server`);
-    } catch (err) {
-      flash(playlistWriteError(err, 'delete failed'));
-    } finally {
-      setArmedDelete(null);
+  // Centres the row inside the LIST's own scroll context; scrollIntoView would
+  // drag the page along.
+  const jumpToRow = useCallback((i: number) => {
+    // ScrollArea scrolls its internal radix viewport, not the Root listRef
+    // points at.
+    const root = listRef.current;
+    const list = root?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]') ?? root;
+    const row = list?.querySelector<HTMLElement>(`[data-row="${i}"]`);
+    if (!list || !row) return;
+    if (list.scrollHeight > list.clientHeight) {
+      const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      list.scrollTo({ top: list.scrollTop + delta - list.clientHeight / 2 + row.clientHeight / 2, behavior: 'smooth' });
+    } else {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' }); // mobile: list flows with the page
     }
-  }, [deletePlaylistMutation, existingId, flash]);
+    setHotRow(i);
+    if (hotTimer.current) window.clearTimeout(hotTimer.current);
+    hotTimer.current = window.setTimeout(() => setHotRow(null), 1600);
+  }, []);
 
-  const loadPlaylist = useCallback(async (p: PlaylistSummary) => {
-    try {
-      const j = await queryClient.fetchQuery({
-        queryKey: playlistKeys.detail(p.id),
-        queryFn: ({ signal }) => fetchPlaylistDetail(adminFetch, p.id, signal),
-      });
-      setTracks((j.entries || []).map(rowToDraft));
-      setName(p.name);
-      setDescription(null);
-      setExistingId(p.id);
-      setKeepInSync(!!p.synced);
-      setSyncInfo(p.synced ? { lastSyncedAt: p.lastSyncedAt ?? null } : null);
-      setReasons([]); setUsedFallback(false); setPoolSize(null);
-      setModal(null);
-      setView('result');
-      flash(`Loaded “${p.name}” from the music server`);
-    } catch { flash('could not load playlist'); }
-  }, [adminFetch, flash, queryClient]);
+  // ---- preview ---------------------------------------------------------------
+
+  const previewTrack = (t: DraftTrack) => { void player?.toggle(t.id, linkFor(t.id)); };
+  const previewStatusOf = (id: string) => (preview.id === id ? preview.status : null);
+  // The bar belongs to whichever track is playing, in the deck or in a swap list.
+  const [previewMeta, setPreviewMeta] = useState<DraftTrack | null>(null);
+  const startPreview = (t: DraftTrack) => { setPreviewMeta(t); previewTrack(t); };
+  const previewing = preview.id && previewMeta?.id === preview.id ? previewMeta : null;
+
+  // ---- save and sync ---------------------------------------------------------
 
   const openSave = useCallback(() => {
-    if (!tracks.length) { flash('nothing to save'); return; }
+    if (!tracks.length) { notify.info('nothing to save'); return; }
     saveForm.reset({
       name: name.trim() || '',
+      comment: (description || '').slice(0, PLAYLIST_COMMENT_MAX),
+      public: isPublic,
       keepInSync,
+      perSyncCap,
       saveMode: existingId ? 'overwrite' : 'create',
     });
     // reset() doesn't validate, so an empty default would leave `isValid`
     // stale-true and the Save button wrongly enabled on first paint.
     void saveForm.trigger();
-    setModal('save');
-  }, [tracks.length, name, existingId, keepInSync, flash, saveForm]);
+    setSaveOpen(true);
+  }, [tracks.length, name, description, isPublic, existingId, keepInSync, perSyncCap, saveForm]);
+
+  // Document-level, not on the dialog, so Escape fires wherever focus is.
+  useEffect(() => {
+    if (!saveOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSaveOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [saveOpen]);
+
+  const modalPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!saveOpen) return;
+    const restoreTo = document.activeElement as HTMLElement | null;
+    modalPanelRef.current?.focus();
+    return () => restoreTo?.focus?.();
+  }, [saveOpen]);
 
   const savePlaylistMutation = useAdminMutation<{
     playlist?: { id?: string } | null;
     added?: number;
+    // Absent from an older controller, which stored whatever recipe it was sent.
+    synced?: boolean;
   }, {
     name: string;
     songIds: string[];
     playlistId?: string;
     keepInSync: boolean;
     recipe?: ReturnType<typeof buildBody>;
+    comment?: string;
+    public?: boolean;
+    perSyncCap?: number;
   }>({
     adminFetch,
     request: (body, fetcher) => adminJson(fetcher, '/playlists', {
@@ -620,25 +679,40 @@ export default function PlaylistBuilderPanel() {
       // playlistSaveSchema, so the resolver's parsed output drops it.
       const saveMode = saveForm.getValues('saveMode');
       const overwrite = saveMode === 'overwrite' && existingId;
+      const saved = tracks;
       const j = await savePlaylistMutation.mutateAsync({
         name: values.name,
-        songIds: tracks.map(t => t.id),
+        songIds: saved.map(t => t.id),
         playlistId: overwrite ? existingId : undefined,
         keepInSync: values.keepInSync,
         recipe: values.keepInSync ? buildBody() : undefined,
+        comment: values.comment ?? '',
+        public: values.public,
+        perSyncCap: values.keepInSync ? values.perSyncCap : undefined,
       });
       const id = j.playlist?.id || (overwrite ? existingId : undefined);
+      const synced = j.synced ?? values.keepInSync;
       setName(values.name);
+      setDescription(values.comment || null);
+      setIsPublic(values.public !== false);
       setExistingId(id);
-      setKeepInSync(values.keepInSync);
-      setSyncInfo(values.keepInSync ? (syncInfo ?? { lastSyncedAt: null }) : null);
-      setModal(null);
-      flash(`Saved “${values.name}” to Navidrome${values.keepInSync ? ' · sync on' : ''}`);
+      setKeepInSync(synced);
+      if (values.perSyncCap) setPerSyncCap(values.perSyncCap);
+      setSyncInfo(synced ? (overwrite && syncInfo ? syncInfo : { lastSyncedAt: null, history: [] }) : null);
+      setRestoredFrom(synced ? values.name : null);
+      if (!overwrite) setUsedBy([]);
+      setSavedSig(deckSignature(values.name, saved));
+      setSaveOpen(false);
+      if (values.keepInSync && !synced) {
+        notify.info(`Saved “${values.name}”, without sync: the recipe has nothing to match on. Add a vibe, a seed or a filter and save again.`);
+      } else {
+        notify.ok(`Saved “${values.name}” to Navidrome${synced ? ' · sync on' : ''}`);
+      }
     } catch (err) {
       if (err instanceof AdminResponseError && applyServerFieldErrors(saveForm, err.body.fieldErrors)) {
         return;
       }
-      flash(playlistWriteError(err, 'save failed'));
+      notify.err(playlistWriteError(err, 'save failed'));
     }
   });
 
@@ -660,490 +734,137 @@ export default function PlaylistBuilderPanel() {
     if (!existingId || syncing) return;
     try {
       const j = await syncPlaylistMutation.mutateAsync(existingId);
-      setSyncInfo({ lastSyncedAt: new Date().toISOString() });
-      flash(j.added ? `Sync complete · added ${j.added} new track${j.added === 1 ? '' : 's'}` : 'Sync complete · nothing new');
+      const at = new Date().toISOString();
+      setSyncInfo(prev => ({ lastSyncedAt: at, history: [{ added: j.added ?? 0, at }, ...(prev?.history ?? [])] }));
+      notify.ok(j.added ? `Sync complete · added ${j.added} new track${j.added === 1 ? '' : 's'}` : 'Sync complete · nothing new');
       if (j.added) {
         const detail = await queryClient.fetchQuery({
           queryKey: playlistKeys.detail(existingId),
           queryFn: ({ signal }) => fetchPlaylistDetail(adminFetch, existingId, signal),
         });
-        setTracks(detail.entries.map(rowToDraft));
+        const loaded = detail.entries.map(rowToDraft);
+        // The server appended to the saved playlist; an unsaved reshuffle of
+        // the deck would be lost under it, so it is kept and the new tracks
+        // are added to its end instead.
+        if (dirty) {
+          const have = new Set(tracks.map(t => t.id));
+          edit(prev => [...prev, ...loaded.filter(t => !have.has(t.id))]);
+        } else {
+          setDeck({ tracks: loaded, past: [], future: [] });
+          setSavedSig(deckSignature(name, loaded));
+        }
       }
     } catch (err) {
-      flash(playlistWriteError(err, 'sync failed'));
+      notify.err(playlistWriteError(err, 'sync failed'));
     }
-  }, [existingId, syncing, syncPlaylistMutation, queryClient, adminFetch, flash]);
+  }, [existingId, syncing, syncPlaylistMutation, queryClient, adminFetch, dirty, tracks, edit, name]);
+
+  // ---- render ----------------------------------------------------------------
 
   const showResult = view === 'result' && tracks.length > 0;
   const showEmpty = view === 'empty' || (view === 'result' && tracks.length === 0);
   const saveDisabled = !showResult || saving;
-  const filteredPlaylists = useMemo(() => {
-    if (!playlists) return null;
-    const q = playlistQuery.trim().toLowerCase();
-    return q ? playlists.filter(p => p.name.toLowerCase().includes(q)) : playlists;
-  }, [playlists, playlistQuery]);
+  const swapIndex = swapFor ? rowIds.indexOf(swapFor) : -1;
+  const deckIds = useMemo(() => tracks.map(t => t.id), [tracks]);
 
-  const searchInputClass =
-    'w-full border border-separator-strong bg-field px-[11px] py-[9px] text-sm text-ink outline-none placeholder:text-muted/60 focus:border-ink';
+  const replaceDialog = (
+    <V3AlertDialog
+      open={!!pendingReplace}
+      onOpenChange={open => { if (!open) setPendingReplace(null); }}
+      title="Replace the unsaved set?"
+      description={`“${name.trim() || 'Untitled set'}” has ${tracks.length} track${tracks.length === 1 ? '' : 's'} that ${existingId ? 'differ from the saved playlist' : 'were never saved'}. Opening something else discards them.`}
+      confirmLabel="discard and continue"
+      cancelLabel="keep editing"
+      danger
+      onConfirm={() => { pendingReplace?.run(); setPendingReplace(null); }}
+    />
+  );
+
+  if (screen === 'crate') {
+    return (
+      <div className="min-w-0">
+        <Crate
+          adminFetch={adminFetch}
+          enabled={queryEnabled}
+          draft={dirty ? { name, tracks: tracks.length, at: draftAt.current } : null}
+          onOpen={p => { if (opening) return; guard(() => { void loadPlaylist(p); }); }}
+          onNew={preset => guard(() => startNew(preset))}
+          onResumeDraft={() => setScreen('editor')}
+          onDiscardDraft={() => setPendingReplace({ run: () => { startNew(); setScreen('crate'); } })}
+          onDeleted={id => {
+            // The deck keeps the tracks as an unsaved draft; only the server tie is gone.
+            if (existingId === id) {
+              setExistingId(undefined); setKeepInSync(false); setSyncInfo(null);
+              setUsedBy([]); setRestoredFrom(null); setSavedSig(null);
+            }
+          }}
+        />
+        {replaceDialog}
+      </div>
+    );
+  }
 
   return (
     <div className="min-w-0">
-      <div ref={frameRef} className="flex min-w-0 flex-col lg:h-[calc(100dvh-146px)] lg:min-h-[480px] lg:flex-row">
+      <div ref={frameRef} className="flex min-w-0 flex-col border border-ink bg-[var(--card-bg)] lg:h-[calc(100dvh-146px)] lg:min-h-[480px] lg:flex-row">
 
-        <aside className="flex min-h-0 flex-none flex-col border-b border-ink bg-[var(--card-bg)] lg:w-[380px] lg:border-r lg:border-b-0">
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="px-5 pt-4 pb-[26px]">
-
-            <div className="mb-1.5 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">Recipe</div>
-            <h1 className="mb-[18px] font-display text-[22px] font-bold tracking-[-0.01em]">
-              Describe the set
-            </h1>
-
-            <TextareaField
-              control={recipeControl}
-              name="prompt"
-              label="Vibe"
-              rows={3}
-              placeholder={'“rainy sunday jazz that warms up halfway through”'}
-              className="mb-[22px]"
-            />
-
-            <Controller
-              control={recipeControl}
-              name="seeds"
-              render={({ field: seedsField }) => (
-                <div className="mb-[22px]">
-                  <div className="mb-[7px] flex items-center justify-between">
-                    <Eyeb>Seeds</Eyeb>
-                    <span className="font-mono text-[10px] text-muted">optional</span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      value={seedQuery}
-                      onChange={e => setSeedQuery(e.target.value)}
-                      placeholder="Search a track or artist to anchor on…"
-                      aria-label="Search seeds"
-                      className={searchInputClass}
-                    />
-                    {seedResults && (seedResults.length > 0 || seedArtists.length > 0) && (
-                      <div className="absolute z-20 max-h-64 w-full overflow-auto border border-t-0 border-ink bg-bg">
-                        {seedResults.map(s => (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => {
-                              if (!seedsField.value.some(x => x.id === s.id)) {
-                                seedsField.onChange([...seedsField.value, { id: s.id, title: s.title || '', artist: s.artist || '' }]);
-                              }
-                              setSeedQuery('');
-                            }}
-                            className="flex w-full items-center justify-between gap-2 border-b border-separator-soft px-[11px] py-2 text-left hover:bg-ink-soft"
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate text-[13px]">{s.title}</span>
-                              <span className="block truncate font-mono text-[10px] text-muted">{s.artist}</span>
-                            </span>
-                            <Plus className="size-3.5 flex-none text-muted" />
-                          </button>
-                        ))}
-                        {seedArtists.map(a => (
-                          <button
-                            key={a}
-                            type="button"
-                            onClick={() => { setSeedArtist(a); setSeedQuery(''); }}
-                            className="flex w-full items-center justify-between gap-2 border-b border-separator-soft px-[11px] py-2 text-left last:border-b-0 hover:bg-ink-soft"
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate text-[13px] text-vermilion">Artist · {a}</span>
-                              <span className="block font-mono text-[10px] text-muted">seed everything similar to this artist</span>
-                            </span>
-                            <Plus className="size-3.5 flex-none text-vermilion" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {(seedsField.value.length > 0 || seedArtist) && (
-                    <div className="mt-2.5 flex flex-wrap gap-[7px]">
-                      {seedsField.value.map(s => (
-                        <Chip key={s.id} onRemove={() => seedsField.onChange(seedsField.value.filter(x => x.id !== s.id))}>
-                          {s.title} · {s.artist}
-                        </Chip>
-                      ))}
-                      {seedArtist && (
-                        <Chip accent onRemove={() => setSeedArtist('')}>Artist · {seedArtist}</Chip>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            />
-
-            <div className="mb-5 h-px bg-separator-strong" />
-
-            <TextField
-              control={recipeControl}
-              name="count"
-              label="Target length"
-              numeric
-              description="5–60 tracks"
-              className="mb-5"
-            />
-
-            <TextField
-              control={recipeControl}
-              name="artistSpacing"
-              label="Artist spacing"
-              numeric
-              description="0–5 · minimum tracks between repeats of the same artist, 0 = off"
-              className="mb-5"
-            />
-
-            <div className="mb-5">
-              <div className="mb-[9px] flex items-center justify-between">
-                <Eyeb muted={!recipeValues.capOn}>Track length</Eyeb>
-                <div className="flex items-center gap-2.5">
-                  {recipeValues.capOn && (
-                    <span className="font-mono text-[11px] font-bold text-vermilion">
-                      {recipeValues.minSec > 0 && recipeValues.maxSec < LEN_MAX ? `${fmtDur(recipeValues.minSec)} – ${fmtDur(recipeValues.maxSec)}`
-                        : recipeValues.minSec > 0 ? `≥ ${fmtDur(recipeValues.minSec)}`
-                          : recipeValues.maxSec < LEN_MAX ? `≤ ${fmtDur(recipeValues.maxSec)}`
-                            : 'any'}
-                    </span>
-                  )}
-                  <Controller
-                    control={recipeControl}
-                    name="capOn"
-                    render={({ field }) => (
-                      <Switch checked={field.value} onCheckedChange={field.onChange} aria-label="Limit track length" />
-                    )}
-                  />
-                </div>
-              </div>
-              <Controller control={recipeControl} name="minSec" render={({ field: lo }) => (
-                <Controller control={recipeControl} name="maxSec" render={({ field: hi }) => (
-                  <DualRange
-                    min={0} max={LEN_MAX} step={LEN_STEP}
-                    lo={lo.value} hi={hi.value} disabled={!recipeValues.capOn}
-                    onLo={lo.onChange} onHi={hi.onChange}
-                    loLabel="minimum track length in seconds"
-                    hiLabel="maximum track length in seconds"
-                  />
-                )} />
-              )} />
-              <div className="mt-[5px] flex justify-between font-mono text-[9px] text-muted">
-                <span>{recipeValues.capOn && recipeValues.minSec > 0 ? `min ${fmtDur(recipeValues.minSec)}` : 'no min'}</span>
-                <span>{recipeValues.capOn && recipeValues.maxSec < LEN_MAX ? `max ${fmtDur(recipeValues.maxSec)}` : 'no max'}</span>
-              </div>
-            </div>
-
-            <div className="mb-5">
-              <div className="mb-[9px] flex items-center justify-between">
-                <Eyeb muted={!recipeValues.bpmOn}>Tempo</Eyeb>
-                <div className="flex items-center gap-2.5">
-                  {recipeValues.bpmOn && (
-                    <span className="font-mono text-[11px] font-bold text-vermilion">
-                      {recipeValues.minBpm > BPM_MIN && recipeValues.maxBpm < BPM_MAX ? `${recipeValues.minBpm} – ${recipeValues.maxBpm} bpm`
-                        : recipeValues.minBpm > BPM_MIN ? `≥ ${recipeValues.minBpm} bpm`
-                          : recipeValues.maxBpm < BPM_MAX ? `≤ ${recipeValues.maxBpm} bpm`
-                            : 'any bpm'}
-                    </span>
-                  )}
-                  <Controller
-                    control={recipeControl}
-                    name="bpmOn"
-                    render={({ field }) => (
-                      <Switch checked={field.value} onCheckedChange={field.onChange} aria-label="Limit tempo" />
-                    )}
-                  />
-                </div>
-              </div>
-              <Controller control={recipeControl} name="minBpm" render={({ field: lo }) => (
-                <Controller control={recipeControl} name="maxBpm" render={({ field: hi }) => (
-                  <DualRange
-                    min={BPM_MIN} max={BPM_MAX} step={BPM_STEP}
-                    lo={lo.value} hi={hi.value} disabled={!recipeValues.bpmOn}
-                    onLo={lo.onChange} onHi={hi.onChange}
-                    loLabel="minimum tempo in bpm"
-                    hiLabel="maximum tempo in bpm"
-                  />
-                )} />
-              )} />
-              <div className="mt-[5px] flex justify-between font-mono text-[9px] text-muted">
-                <span>{BPM_MIN}</span>
-                <span>{BPM_MAX} bpm</span>
-              </div>
-            </div>
-
-            <div className="mb-5 h-px bg-separator-strong" />
-
-            <ToggleGroupField
-              control={recipeControl}
-              name="arc"
-              label="Energy arc"
-              className="mb-5"
-              options={ARCS.map(a => ({ value: a.id, label: a.label }))}
-            />
-
-            <Controller
-              control={recipeControl}
-              name="moods"
-              render={({ field: moodsField }) => (
-                <div className="mb-5">
-                  <div className="mb-[9px]"><Eyeb>Moods</Eyeb></div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {moodOptions.map(m => (
-                      <Tog
-                        key={m}
-                        on={moodsField.value.includes(m)}
-                        onClick={() => moodsField.onChange(
-                          moodsField.value.includes(m) ? moodsField.value.filter(x => x !== m) : [...moodsField.value, m],
-                        )}
-                      >
-                        {m}
-                      </Tog>
-                    ))}
-                  </div>
-                </div>
-              )}
-            />
-
-            <Controller
-              control={recipeControl}
-              name="energies"
-              render={({ field: energiesField }) => (
-                <div className="mb-5">
-                  <div className="mb-[9px]"><Eyeb>Energy levels</Eyeb></div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ENERGIES.map(e => (
-                      <Tog
-                        key={e}
-                        on={energiesField.value.includes(e)}
-                        onClick={() => energiesField.onChange(
-                          energiesField.value.includes(e) ? energiesField.value.filter(x => x !== e) : [...energiesField.value, e],
-                        )}
-                      >
-                        {e.charAt(0).toUpperCase() + e.slice(1)}
-                      </Tog>
-                    ))}
-                  </div>
-                </div>
-              )}
-            />
-
-            <div className="mb-5">
-              <div className="mb-[9px] flex items-center justify-between">
-                <Eyeb>Release year</Eyeb>
-                <span className={cn(
-                  'font-mono text-[11px]',
-                  recipeValues.yearFrom > YEAR_MIN || recipeValues.yearTo < YEAR_MAX ? 'font-bold text-vermilion' : 'text-muted',
-                )}>
-                  {recipeValues.yearFrom > YEAR_MIN && recipeValues.yearTo < YEAR_MAX ? `${recipeValues.yearFrom} – ${recipeValues.yearTo}`
-                    : recipeValues.yearFrom > YEAR_MIN ? `since ${recipeValues.yearFrom}`
-                      : recipeValues.yearTo < YEAR_MAX ? `until ${recipeValues.yearTo}`
-                        : 'any year'}
-                </span>
-              </div>
-              <Controller control={recipeControl} name="yearFrom" render={({ field: lo }) => (
-                <Controller control={recipeControl} name="yearTo" render={({ field: hi }) => (
-                  <DualRange
-                    min={YEAR_MIN} max={YEAR_MAX} step={1}
-                    lo={lo.value} hi={hi.value}
-                    onLo={lo.onChange} onHi={hi.onChange}
-                    loLabel="earliest release year"
-                    hiLabel="latest release year"
-                  />
-                )} />
-              )} />
-              <div className="mt-[5px] flex justify-between font-mono text-[9px] text-muted">
-                <span>{YEAR_MIN}</span>
-                <span>{YEAR_MAX}</span>
-              </div>
-            </div>
-
-            <Controller
-              control={recipeControl}
-              name="genres"
-              render={({ field: genresField }) => {
-                const addGenre = () => {
-                  const g = genreInput.trim().replace(/,+$/, '');
-                  if (g && !genresField.value.some(x => x.toLowerCase() === g.toLowerCase())) genresField.onChange([...genresField.value, g]);
-                  setGenreInput('');
-                };
-                return (
-                  <div className="mb-5">
-                    <div className="mb-[9px]"><Eyeb>Genres</Eyeb></div>
-                    <div className="relative">
-                      <input
-                        value={genreInput}
-                        onChange={e => setGenreInput(e.target.value)}
-                        onFocus={loadGenres}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addGenre(); } }}
-                        onBlur={() => { if (genreInput.trim()) addGenre(); }}
-                        placeholder="Add a genre…"
-                        aria-label="Add a genre"
-                        className={searchInputClass}
-                      />
-                      {genreSuggestions && genreSuggestions.length > 0 && (
-                        <div className="absolute z-20 max-h-56 w-full overflow-auto border border-t-0 border-ink bg-bg">
-                          {genreSuggestions.map(g => (
-                            <button
-                              key={g.value}
-                              type="button"
-                              // preventDefault on mousedown so the input's onBlur
-                              // doesn't commit raw text before this click lands.
-                              onMouseDown={e => e.preventDefault()}
-                              onClick={() => {
-                                genresField.onChange(
-                                  genresField.value.some(x => x.toLowerCase() === g.value.toLowerCase()) ? genresField.value : [...genresField.value, g.value],
-                                );
-                                setGenreInput('');
-                              }}
-                              className="flex w-full items-center justify-between gap-2 border-b border-separator-soft px-[11px] py-2 text-left last:border-b-0 hover:bg-ink-soft"
-                            >
-                              <span className="truncate text-[13px]">{g.value}</span>
-                              <span className="flex flex-none items-center gap-2 font-mono text-[10px] text-muted">
-                                {g.songCount} tracks <Plus className="size-3.5" />
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    {genresField.value.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-[7px]">
-                        {genresField.value.map(g => (
-                          <Chip key={g} onRemove={() => genresField.onChange(genresField.value.filter(x => x !== g))}>{g}</Chip>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              }}
-            />
-
-            <Controller
-              control={recipeControl}
-              name="artists"
-              render={({ field: artistsField }) => (
-                <div className="mb-5">
-                  <div className="mb-[9px] flex items-center justify-between">
-                    <Eyeb>Artists</Eyeb>
-                    <span className="font-mono text-[10px] text-muted">only these artists</span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      value={artistQuery}
-                      onChange={e => setArtistQuery(e.target.value)}
-                      placeholder="Add an artist…"
-                      aria-label="Add an artist"
-                      className={searchInputClass}
-                    />
-                    {artistResults && artistResults.length > 0 && (
-                      <div className="absolute z-20 max-h-56 w-full overflow-auto border border-t-0 border-ink bg-bg">
-                        {artistResults.map(a => (
-                          <button
-                            key={a}
-                            type="button"
-                            onClick={() => {
-                              if (!artistsField.value.some(x => x.toLowerCase() === a.toLowerCase())) artistsField.onChange([...artistsField.value, a]);
-                              setArtistQuery('');
-                            }}
-                            className="flex w-full items-center justify-between gap-2 border-b border-separator-soft px-[11px] py-2 text-left last:border-b-0 hover:bg-ink-soft"
-                          >
-                            <span className="truncate text-[13px]">{a}</span>
-                            <Plus className="size-3.5 flex-none text-muted" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {artistsField.value.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-[7px]">
-                      {artistsField.value.map(a => (
-                        <Chip key={a} onRemove={() => artistsField.onChange(artistsField.value.filter(x => x !== a))}>{a}</Chip>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            />
-
-            <div className="mb-[18px] h-px bg-separator-strong" />
-
-            <div className="grid gap-[13px]">
-              <SwitchField control={recipeControl} name="instrumentalOnly" label="Instrumental only" description="skip vocal-forward tracks · best-effort" />
-              <SwitchField control={recipeControl} name="recentlyAdded" label="Recently added" description="source from new library arrivals" />
-              <SwitchField control={recipeControl} name="excludeRecent" label="Skip recent plays" description="avoid tracks that recently aired" />
-            </div>
-            </div>
-          </ScrollArea>
-
-          <div className="flex-none border-t border-ink px-5 py-3.5">
-            <div className="mb-[9px] flex gap-2">
-              <Button
-                variant="accent"
-                className="h-10 flex-1"
-                disabled={generating || !hasIntent}
-                onClick={() => generate('fresh')}
-              >
-                {generating ? 'Assembling…' : 'Generate'}
-              </Button>
-              <Button
-                variant="secondary"
-                className="h-10"
-                disabled={generating || !tracks.length}
-                onClick={() => generate('regenerate')}
-                title="new set, same recipe — excludes current tracks"
-              >
-                Regenerate
-              </Button>
-              <Button
-                variant="ghost"
-                className="h-10"
-                disabled={generating || !tracks.length}
-                onClick={() => generate('more')}
-                title="append new matches"
-              >
-                More
-              </Button>
-            </div>
-            <div className="font-mono text-[10px] leading-[1.5] text-muted">
-              Regenerate excludes current tracks · More appends new matches. Needs a vibe, seed, or any tuning.
-            </div>
-          </div>
-        </aside>
+        <RecipeRail
+          adminFetch={adminFetch}
+          queryEnabled={queryEnabled}
+          control={recipeControl}
+          values={recipeValues}
+          seedArtist={seedArtist}
+          onSeedArtist={setSeedArtist}
+          moodOptions={moodOptions}
+          generating={generating}
+          hasIntent={hasIntent}
+          hasTracks={tracks.length > 0}
+          restoredFrom={restoredFrom}
+          onPreset={preset => {
+            for (const [key, value] of Object.entries(preset.values)) {
+              recipeForm.setValue(key as keyof RecipeFormValues, value as never, { shouldDirty: true });
+            }
+          }}
+          onReset={() => { recipeForm.reset(RECIPE_DEFAULTS); setSeedArtist(''); }}
+          onGenerate={mode => { void generate(mode); }}
+        />
 
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink px-4 pt-1.5 pb-2.5 sm:px-6">
+            <Button variant="solid" size="sm" className="h-8" onClick={() => setScreen('crate')} title="back to every playlist · this set is kept">
+              <ArrowLeft data-icon="inline-start" />All playlists
+            </Button>
+            <input
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="Untitled set"
+              aria-label="Playlist name"
+              maxLength={PLAYLIST_NAME_MAX}
+              className="min-w-0 flex-1 basis-full border-b border-transparent bg-transparent py-0.5 text-[22px] font-extrabold tracking-[-0.02em] text-ink outline-none placeholder:text-muted/50 hover:border-separator-soft focus:border-[var(--accent)] sm:basis-0"
+            />
+            <div className="flex flex-none items-center gap-1.5">
+              {dirty && (
+                <span className="mr-1 flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-[0.1em] text-vermilion uppercase" title="kept in this browser until you save">
+                  <span className="inline-block size-1.5 rounded-full bg-[var(--accent)]" />unsaved
+                </span>
+              )}
+              <IconBtn onClick={doUndo} disabled={!deck.past.length} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></IconBtn>
+              <IconBtn onClick={doRedo} disabled={!deck.future.length} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></IconBtn>
+              <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save to Navidrome">
+                <Save data-icon="inline-start" />{existingId ? 'Update' : 'Save'}
+              </Button>
+            </div>
+          </div>
+
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 
             {showResult && (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex-none border-b border-ink px-4 pt-1.5 pb-2.5 sm:px-6">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <input
-                      value={name}
-                      onChange={e => setName(e.target.value)}
-                      placeholder="Untitled set"
-                      aria-label="Playlist name"
-                      className="min-w-0 flex-1 basis-full border-b border-transparent bg-transparent py-0.5 font-display text-2xl font-bold tracking-[-0.01em] text-ink outline-none placeholder:text-muted/50 hover:border-separator-soft focus:border-[var(--accent)] sm:basis-0"
-                    />
-                    <div className="flex flex-none items-center gap-1.5">
-                      <Button variant="ghost" size="sm" className="h-8" onClick={openBrowse} title="open a playlist from the music server">
-                        <FolderOpen data-icon="inline-start" />Open
-                      </Button>
-                      <Button variant="ghost" size="sm" className="h-8" onClick={doNew} title="start a blank draft">
-                        <FilePlus2 data-icon="inline-start" />New
-                      </Button>
-                      <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save to Navidrome">
-                        <Save data-icon="inline-start" />{existingId ? 'Update' : 'Save'}
-                      </Button>
-                    </div>
-                  </div>
+                <div className="flex-none border-b border-separator-soft px-4 pt-2 pb-2.5 sm:px-6">
                   {description && (
-                    <p className="mt-0.5 line-clamp-1 text-[13px] text-muted italic" title={description}>{description}</p>
+                    <p className="mb-1.5 line-clamp-1 text-[13px] text-muted italic" title={description}>{description}</p>
                   )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-ink">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-ink">
                     {poolSize !== null && (usedFallback ? (
                       <Chip>▲ Fallback</Chip>
                     ) : (
@@ -1152,6 +873,21 @@ export default function PlaylistBuilderPanel() {
                     <span><b>{tracks.length}</b> tracks</span>
                     <span className="text-separator-strong">/</span>
                     <span><b>{fmtRun(totalSec)}</b></span>
+                    {avgBpm != null && (
+                      <>
+                        <span className="text-separator-strong">/</span>
+                        <span title="mean tempo of the tracks the station has measured">~<b>{avgBpm}</b> bpm</span>
+                      </>
+                    )}
+                    {stats.mean != null && (
+                      <>
+                        <span className="text-separator-strong">/</span>
+                        <span title={`mean mix fit across ${stats.scored} scored seam${stats.scored === 1 ? '' : 's'}, out of 5`}>
+                          flow <b>{stats.mean.toFixed(1)}</b>
+                          {stats.rough > 0 && <span className="text-vermilion"> · {stats.rough} rough seam{stats.rough === 1 ? '' : 's'}</span>}
+                        </span>
+                      </>
+                    )}
                     {poolSize !== null && (
                       <>
                         <span className="text-separator-strong">/</span>
@@ -1174,10 +910,18 @@ export default function PlaylistBuilderPanel() {
                     {existingId && (keepInSync || syncInfo) && (
                       <span className="flex items-center gap-2 text-muted">
                         <span className="text-separator-strong">/</span>
-                        <span>synced {syncInfo?.lastSyncedAt ? relTime(syncInfo.lastSyncedAt) : '· not yet'}</span>
                         <button
                           type="button"
-                          onClick={syncNow}
+                          onClick={() => setHistoryOpen(v => !v)}
+                          disabled={!syncInfo?.history.length}
+                          className="underline-offset-2 enabled:hover:text-ink enabled:hover:underline"
+                          title={syncInfo?.history.length ? 'show past syncs' : undefined}
+                        >
+                          synced {syncInfo?.lastSyncedAt ? relTime(syncInfo.lastSyncedAt) : '· not yet'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { void syncNow(); }}
                           disabled={syncing}
                           title="check the library for new matches now"
                           className="flex items-center gap-1 border border-separator-strong px-1.5 py-px text-[10px] font-bold uppercase transition hover:border-ink hover:text-ink disabled:opacity-40"
@@ -1185,6 +929,12 @@ export default function PlaylistBuilderPanel() {
                           <RefreshCw className={cn('size-3', syncing && 'animate-spin')} />
                           {syncing ? 'syncing…' : 'sync now'}
                         </button>
+                      </span>
+                    )}
+                    {usedBy.length > 0 && (
+                      <span className="flex items-center gap-1.5 text-muted">
+                        <span className="text-separator-strong">/</span>
+                        on {usedBy.map(s => s.name).join(', ')}
                       </span>
                     )}
                   </div>
@@ -1201,25 +951,85 @@ export default function PlaylistBuilderPanel() {
                   </div>
                 )}
 
+                {historyOpen && syncInfo && syncInfo.history.length > 0 && (
+                  <div className="flex-none border-b border-separator-soft bg-ink-soft px-4 py-2 font-mono text-[11px] leading-[1.6] text-muted sm:px-6">
+                    <div className="font-bold text-ink">Past syncs · up to {perSyncCap} new tracks each</div>
+                    {syncInfo.history.map((h, i) => (
+                      <div key={`${h.at}-${i}`}>
+                        · {new Date(h.at).toLocaleString()} — {h.added ? `added ${h.added}` : 'nothing new'}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <EnergyGraph
                   tracks={tracks}
                   arc={recipeValues.arc}
                   open={graphOpen}
                   onToggle={() => setGraphOpen(v => !v)}
                   onBarClick={jumpToRow}
+                  bpms={bpms}
+                  seams={seams}
                 />
 
-                <div className="relative flex flex-none items-center gap-2.5 border-b border-separator-soft px-4 py-2 sm:px-6">
-                  <Search className="size-4 flex-none text-muted" />
-                  <input
-                    value={addQuery}
-                    onChange={e => setAddQuery(e.target.value)}
-                    placeholder="Add any track from your library…"
-                    aria-label="Add a track"
-                    className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted/60 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                  />
-                  {addResults && addResults.length > 0 && (
-                    <div className="absolute top-full right-4 left-4 z-20 max-h-64 overflow-auto border border-ink bg-bg shadow-drawer sm:right-6 sm:left-6">
+                <div className="relative flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-separator-soft px-4 py-2 sm:px-6">
+                  {selectedIndexes.length > 0 ? (
+                    <>
+                      <span className="font-mono text-[11px] font-bold text-ink">{selectedIndexes.length} selected</span>
+                      <Button variant="secondary" size="sm" className="h-7" onClick={removeSelected}>
+                        <X data-icon="inline-start" />Remove
+                      </Button>
+                      <Button variant="ghost" size="sm" className="h-7" onClick={() => setSelected(new Set(rowIds))}>Select all</Button>
+                      <Button variant="ghost" size="sm" className="h-7" onClick={clearSelection}>Clear</Button>
+                    </>
+                  ) : (
+                    <>
+                      <label className="flex min-w-[180px] flex-1 items-center gap-2.5">
+                        <Search className="size-4 flex-none text-muted" />
+                        <input
+                          value={addQuery}
+                          onChange={e => setAddQuery(e.target.value)}
+                          placeholder="Add any track from your library…"
+                          aria-label="Add a track"
+                          className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted/60 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                        />
+                      </label>
+                      <div className="flex flex-none items-center gap-1.5">
+                        {dupeIds.size > 0 && (
+                          <Button variant="secondary" size="sm" className="h-7" onClick={() => edit(dedupe)} title="keep the first of each repeated track">
+                            Remove duplicates
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="h-7"
+                          disabled={arranging || tracks.length < 3}
+                          onClick={() => { void arrange(); }}
+                          title="reorder so neighbours mix: tempo and key first, then the energy arc on the left"
+                        >
+                          <Sparkles data-icon="inline-start" />{arranging ? 'Arranging…' : 'Arrange for flow'}
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="sm" className="h-7" disabled={tracks.length < 2}>
+                              <ListFilter data-icon="inline-start" />Sort
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            {SORTS.map(s => (
+                              <DropdownMenuItem key={s.id} onSelect={() => sortBy(s.id)}>{s.label}</DropdownMenuItem>
+                            ))}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <IconBtn onClick={() => { void copyTracklist(); }} title="Copy the tracklist as text">
+                          <ClipboardCopy className="size-4" />
+                        </IconBtn>
+                      </div>
+                    </>
+                  )}
+                  {addResults && addResults.length > 0 && selectedIndexes.length === 0 && (
+                    <div className="absolute top-full right-4 left-4 z-30 max-h-64 overflow-auto border border-ink bg-bg shadow-drawer sm:right-6 sm:left-6">
                       {addResults.map(s => (
                         <button
                           key={s.id}
@@ -1248,53 +1058,126 @@ export default function PlaylistBuilderPanel() {
                       accessibility={{ announcements }}
                     >
                       <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-                        {tracks.map((t, i) => (
-                          <TrackRow
-                            key={uidOf(t)}
-                            id={uidOf(t)}
-                            track={t}
-                            index={i}
-                            total={tracks.length}
-                            duplicate={dupeIds.has(t.id)}
-                            hot={hotRow === i}
-                            onMove={move}
-                            onRemove={removeAt}
-                          />
-                        ))}
+                        {tracks.map((t, i) => {
+                          const uid = uidOf(t);
+                          return (
+                            <TrackRow
+                              key={uid}
+                              id={uid}
+                              track={t}
+                              index={i}
+                              total={tracks.length}
+                              duplicate={dupeIds.has(t.id)}
+                              hot={hotRow === i}
+                              selected={selected.has(uid)}
+                              startSec={starts[i] ?? 0}
+                              // With nothing measured there is no seam to show: forty "not
+                              // scored" marks say one thing forty times.
+                              seam={i < tracks.length - 1 && flow && stats.scored > 0 ? (seams[i] ?? null) : undefined}
+                              bpm={bpmAt(i)}
+                              musicalKey={keyAt(i)}
+                              previewStatus={previewStatusOf(t.id)}
+                              swapOpen={swapFor === uid}
+                              onSelect={select}
+                              onPreview={startPreview}
+                              onSwap={() => setSwapFor(cur => (cur === uid ? null : uid))}
+                              onMove={move}
+                              onRemove={removeRow}
+                            >
+                              {swapFor === uid && swapIndex === i && (
+                                <SwapPanel
+                                  adminFetch={adminFetch}
+                                  track={t}
+                                  afterId={tracks[i - 1]?.id ?? ''}
+                                  exclude={deckIds}
+                                  previewStatusOf={previewStatusOf}
+                                  onPreview={startPreview}
+                                  onUse={next => {
+                                    edit(prev => prev.map((row, at) => (at === i ? next : row)));
+                                    setSwapFor(null);
+                                  }}
+                                  onClose={() => setSwapFor(null)}
+                                />
+                              )}
+                            </TrackRow>
+                          );
+                        })}
                       </SortableContext>
                     </DndContext>
                   </div>
                 </ScrollArea>
+
+                {previewing && player && (
+                  <div className="flex-none border-t border-ink px-4 py-2 sm:px-6">
+                    <div className="mb-1 truncate font-mono text-[10px] text-muted">
+                      previewing <b className="text-ink">{previewing.title}</b>{previewing.artist ? ` · ${previewing.artist}` : ''}
+                    </div>
+                    <PreviewBar
+                      track={{ id: previewing.id, title: previewing.title, artist: previewing.artist, duration: previewing.durationSec } as Track}
+                      snap={preview}
+                      player={player}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
             {showEmpty && (
               <div className="flex flex-1 items-center justify-center p-8 lg:p-10">
                 <div className="w-full max-w-[520px]">
-                  <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">New draft</div>
-                  <h2 className="mb-2.5 font-display text-[32px] font-bold tracking-[-0.01em]">
+                  {/* The drawing every admin "nothing here yet" carries, in
+                      construction lines: not built yet. */}
+                  <EmptyArt kind="tapes" className="mb-4 w-[150px] max-w-full" />
+                  <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-vermilion uppercase">New set</div>
+                  <h2 className="mb-2.5 text-[26px] font-extrabold tracking-[-0.02em]">
                     Nothing in the set yet.
                   </h2>
                   <p className="mb-[26px] text-sm leading-[1.55] text-muted">
-                    Build a playlist two ways. The station reads its music library and returns an ordered set you can reshape by hand before saving to Navidrome.
+                    The station reads its music library and returns an ordered set you can hear, reshape by hand and save to Navidrome.
                   </p>
                   <div className="grid gap-3">
                     <div className="flex gap-3.5 border border-ink p-4">
                       <div className="grid size-[26px] flex-none place-items-center border border-ink bg-[var(--accent)] font-mono text-xs font-bold text-white">1</div>
                       <div>
                         <div className="mb-0.5 text-sm font-bold">Describe a vibe, then Generate</div>
-                        <div className="text-[13px] leading-[1.5] text-muted">Type a mood on the left, optionally add seed tracks and tuning, and let the curator assemble the set.</div>
+                        <div className="text-[13px] leading-[1.5] text-muted">Type a mood on the left or pick a starting point, add seeds and filters if you like, and let the curator assemble the set.</div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3.5 border border-separator-strong p-4">
-                      <div className="flex min-w-0 gap-3.5">
+                    <div className="border border-separator-strong p-4">
+                      <div className="flex gap-3.5">
                         <div className="grid size-[26px] flex-none place-items-center border border-ink font-mono text-xs font-bold">2</div>
-                        <div>
-                          <div className="mb-0.5 text-sm font-bold">Open an existing playlist</div>
-                          <div className="text-[13px] leading-[1.5] text-muted">Load one from the music server to edit or regenerate.</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-0.5 text-sm font-bold">Or build it by hand</div>
+                          <div className="mb-2.5 text-[13px] leading-[1.5] text-muted">Search the library and add tracks one at a time.</div>
+                          <div className="relative">
+                            <input
+                              value={addQuery}
+                              onChange={e => setAddQuery(e.target.value)}
+                              placeholder="Add any track from your library…"
+                              aria-label="Add a track"
+                              className="w-full border border-separator-strong bg-field px-[11px] py-[9px] text-sm text-ink outline-none placeholder:text-muted/60 focus:border-ink"
+                            />
+                            {addResults && addResults.length > 0 && (
+                              <div className="absolute z-20 max-h-64 w-full overflow-auto border border-t-0 border-ink bg-bg">
+                                {addResults.map(s => (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    onClick={() => addTrack(s)}
+                                    className="flex w-full items-center justify-between gap-2 border-b border-separator-soft px-[11px] py-2 text-left last:border-b-0 hover:bg-ink-soft"
+                                  >
+                                    <span className="min-w-0">
+                                      <span className="block truncate text-[13px]">{s.title}</span>
+                                      <span className="block truncate font-mono text-[10px] text-muted">{s.artist}{s.album ? ` · ${s.album}` : ''}</span>
+                                    </span>
+                                    <Plus className="size-3.5 flex-none text-muted" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
-                      <Button variant="secondary" size="sm" className="h-8" onClick={openBrowse}>Browse</Button>
                     </div>
                   </div>
                 </div>
@@ -1306,7 +1189,7 @@ export default function PlaylistBuilderPanel() {
                 <div className="flex flex-none items-center justify-center gap-4 px-6 pt-10 pb-[26px]">
                   <div className="size-[34px] flex-none animate-spin rounded-full border-2 border-separator-strong border-t-[var(--accent)]" />
                   <div>
-                    <div className="font-display text-[22px] font-bold">Assembling your set…</div>
+                    <div className="text-[20px] font-extrabold tracking-[-0.02em]">Assembling your set…</div>
                     <div className="mt-1 font-mono text-[11px] text-muted">Scanning candidate tracks · sequencing by energy arc</div>
                   </div>
                 </div>
@@ -1324,13 +1207,13 @@ export default function PlaylistBuilderPanel() {
               <div className="flex flex-1 items-center justify-center p-8 lg:p-10">
                 <div className="max-w-[460px] text-center">
                   <div className="mb-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-muted uppercase">0 results</div>
-                  <h2 className="mb-2.5 font-display text-[28px] font-bold">
+                  <h2 className="mb-2.5 text-[24px] font-extrabold tracking-[-0.02em]">
                     Nothing matched this recipe.
                   </h2>
                   <p className="mb-[22px] text-sm leading-[1.55] text-muted">
                     The filters were too tight for your library. Try widening the era, allowing more moods or energy levels, turning off <span className="text-ink">Instrumental only</span>, or dropping a genre.
                   </p>
-                  <Button variant="accent" className="h-10" onClick={() => generate(lastMode.current)}>Loosen &amp; try again</Button>
+                  <Button variant="accent" className="h-10" onClick={() => { void generate(lastMode.current); }}>Try again</Button>
                 </div>
               </div>
             )}
@@ -1342,8 +1225,8 @@ export default function PlaylistBuilderPanel() {
                     {errorMsg || 'The request to the curation service failed.'} Your recipe is untouched. Try again in a moment.
                   </V3Alert>
                   <div className="mt-4 flex gap-2.5">
-                    <Button variant="accent" className="h-10" onClick={() => generate(lastMode.current)}>Retry</Button>
-                    <Button variant="ghost" className="h-10" onClick={doNew}>Start over</Button>
+                    <Button variant="accent" className="h-10" onClick={() => { void generate(lastMode.current); }}>Retry</Button>
+                    <Button variant="ghost" className="h-10" onClick={() => setView(tracks.length ? 'result' : 'empty')}>Back to the set</Button>
                   </div>
                 </div>
               </div>
@@ -1353,108 +1236,16 @@ export default function PlaylistBuilderPanel() {
         </section>
       </div>
 
-      {toast && (
-        <div className="fixed top-[70px] right-4 left-4 z-[60] flex items-center gap-3 bg-ink px-3.5 py-3 text-bg shadow-drawer sm:right-6 sm:left-auto sm:max-w-[340px]">
-          <span className="text-[13px] leading-[1.4]">{toast}</span>
-          <button type="button" onClick={() => setToast('')} className="flex-none text-bg/70 hover:text-bg" title="dismiss">
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+      {replaceDialog}
 
-      {modal === 'open' && (
+      {saveOpen && (
         <div
           // No role/tabIndex on the backdrop: `role="button"` would put a
           // full-viewport control ahead of the dialog's real controls. Escape is
           // handled at the document level.
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-[rgba(20,18,14,0.42)] p-5 pt-16"
+          className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-[rgba(20,18,14,0.42)] p-5 pt-16"
           // Only a click on the backdrop itself closes.
-          onClick={e => { if (e.target === e.currentTarget) setModal(null); }}
-        >
-          <div
-            ref={modalPanelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="pb-open-title"
-            tabIndex={-1}
-            className="flex max-h-[78vh] w-full max-w-[560px] flex-col border border-ink bg-bg shadow-drawer outline-none"
-          >
-            <div className="flex items-center justify-between border-b border-ink px-5 py-4">
-              <div>
-                <div className="font-mono text-[10px] font-bold tracking-[0.18em] text-muted uppercase">Music server</div>
-                <h3 id="pb-open-title" className="mt-0.5 font-display text-xl font-bold">Open a playlist</h3>
-              </div>
-              <IconBtn onClick={() => setModal(null)} title="close"><X className="size-4" /></IconBtn>
-            </div>
-            <div className="px-5 pt-3.5 pb-2.5">
-              <input
-                value={playlistQuery}
-                onChange={e => setPlaylistQuery(e.target.value)}
-                placeholder="Search playlists…"
-                aria-label="Search playlists"
-                className={searchInputClass}
-              />
-            </div>
-            <div className="flex-1 overflow-y-auto px-5 pb-4">
-              {filteredPlaylists === null ? (
-                <div className="px-3 py-8 text-center text-sm text-muted">Loading…</div>
-              ) : filteredPlaylists.length === 0 ? (
-                <div className="px-3 py-8 text-center text-sm text-muted">
-                  {playlistQuery ? 'No playlists match.' : 'No playlists yet.'}
-                </div>
-              ) : filteredPlaylists.map(p => (
-                <div
-                  key={p.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => loadPlaylist(p)}
-                  onKeyDown={e => { if (e.key === 'Enter') loadPlaylist(p); }}
-                  className="mt-2 flex w-full cursor-pointer items-center justify-between gap-3 border border-separator-soft p-3 text-left transition-colors hover:bg-ink-soft"
-                >
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold">{p.name}</span>
-                      {p.synced && (
-                        <span className="flex-none border border-[var(--accent)] px-[5px] py-px font-mono text-[9px] font-bold tracking-[0.06em] text-vermilion">SYNCED</span>
-                      )}
-                    </span>
-                    <span className="mt-[3px] block font-mono text-[11px] text-muted">
-                      {p.songCount} tracks{p.synced && p.lastSyncedAt ? ` · synced ${relTime(p.lastSyncedAt)}` : ''}
-                    </span>
-                  </span>
-                  <span className="flex flex-none items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        if (armedDelete === p.id) { void deletePlaylist(p); }
-                        else { setArmedDelete(p.id); window.setTimeout(() => setArmedDelete(a => (a === p.id ? null : a)), 2600); }
-                      }}
-                      title={armedDelete === p.id ? 'click again to delete from Navidrome' : 'delete playlist'}
-                      className={cn(
-                        'flex items-center gap-1 border px-1.5 py-1 font-mono text-[9px] font-bold tracking-[0.06em] uppercase transition',
-                        armedDelete === p.id
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                          : 'border-transparent text-muted hover:border-separator-strong hover:text-ink',
-                      )}
-                    >
-                      <Trash2 className="size-3.5" />
-                      {armedDelete === p.id && 'sure?'}
-                    </button>
-                    <ChevronRight className="size-4 flex-none text-muted" />
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {modal === 'save' && (
-        <div
-          // Backdrop stays a plain div; Escape is owned by the document handler.
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-[rgba(20,18,14,0.42)] p-5 pt-16"
-          onClick={e => { if (e.target === e.currentTarget) setModal(null); }}
+          onClick={e => { if (e.target === e.currentTarget) setSaveOpen(false); }}
         >
           <div
             ref={modalPanelRef}
@@ -1469,9 +1260,9 @@ export default function PlaylistBuilderPanel() {
                 <div className="font-mono text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
                   {tracks.length} tracks · {fmtRun(totalSec)}
                 </div>
-                <h3 id="pb-save-title" className="mt-0.5 font-display text-xl font-bold">Save playlist</h3>
+                <h3 id="pb-save-title" className="mt-0.5 text-xl font-extrabold tracking-[-0.02em]">Save playlist</h3>
               </div>
-              <IconBtn onClick={() => setModal(null)} title="close"><X className="size-4" /></IconBtn>
+              <IconBtn onClick={() => setSaveOpen(false)} title="close"><X className="size-4" /></IconBtn>
             </div>
             <div className="grid gap-4 px-5 py-[18px]">
               <TextField
@@ -1480,6 +1271,15 @@ export default function PlaylistBuilderPanel() {
                 label="Name"
                 placeholder="Untitled set"
                 description={`1–${PLAYLIST_NAME_MAX} characters`}
+              />
+              <TextareaField
+                control={saveControl}
+                name="comment"
+                label="Description"
+                rows={2}
+                maxLength={PLAYLIST_COMMENT_MAX}
+                placeholder="What this set is for"
+                description="Saved as the playlist's comment on the music server."
               />
               {existingId && (
                 <Controller
@@ -1515,17 +1315,41 @@ export default function PlaylistBuilderPanel() {
               )}
               <SwitchField
                 control={saveControl}
+                name="public"
+                label="Visible to every Navidrome user"
+                description="Off keeps it to the station's own Navidrome account."
+              />
+              <SwitchField
+                control={saveControl}
                 name="keepInSync"
                 label="Keep in sync"
-                description="Remembers this recipe and appends new matching songs after library tagging."
+                description="Remembers the recipe on the left and appends new matching songs after library tagging."
               />
+              {saveSyncValue && (
+                <>
+                  {!hasIntent && (
+                    <p className="border border-[var(--accent)] px-2.5 py-2 font-mono text-[10px] leading-[1.5] text-vermilion">
+                      The recipe on the left is empty, so there is nothing for sync to follow. {restoredFrom ? 'The recipe already stored for this playlist is kept.' : 'Add a vibe, a seed or a filter first, or this saves without sync.'}
+                    </p>
+                  )}
+                  <TextField
+                    control={saveControl}
+                    name="perSyncCap"
+                    label="New tracks per sync"
+                    numeric
+                    min={1}
+                    max={PLAYLIST_SYNC_CAP_MAX}
+                    description={`1–${PLAYLIST_SYNC_CAP_MAX} · the most one sync may append`}
+                  />
+                </>
+              )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink px-5 py-3.5">
               <span className="font-mono text-[10px] text-muted">
                 Then pin it to a show in <a href="/admin/shows" className="text-vermilion hover:text-ink">Shows</a> →
               </span>
               <div className="flex flex-none gap-2.5">
-                <Button variant="ghost" className="h-10" onClick={() => setModal(null)}>Cancel</Button>
+                <Button variant="ghost" className="h-10" onClick={() => setSaveOpen(false)}>Cancel</Button>
                 <Button
                   variant="accent"
                   className="h-10"

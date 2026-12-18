@@ -326,7 +326,8 @@ function FishAudioSettingsField({
         </div>
       </div>
       <div className="field-hint mt-4 max-w-[620px]">
-        Fish S2.1 understands sparse performance cues such as <code>[laughing]</code> or <code>[whispers]</code> when they appear in spoken text. Keep them intentional; SUB/WAVE’s existing prompt and cue pipeline is unchanged.
+        Fish S2.1 reads cues such as <code>[laughing]</code> or <code>[whispers]</code> in spoken
+        text. Use them sparingly.
       </div>
     </>
   );
@@ -350,11 +351,9 @@ export function CompatLanguageField({ form, setForm }: { form: FormState; setFor
         }))}
       />
       <p {...aria.descriptionProps} className="field-hint max-w-[620px]">
-        Adds the DJ’s on-air language as an ISO code (<code>language: fr</code>)
-        to each request, for multilingual servers such as Chatterbox that
-        otherwise speak every language with their default accent. A line mixing
-        languages sends none. Your own <code>language</code> request parameter,
-        if set, wins.
+        Adds the DJ’s on-air language as an ISO code (<code>language: fr</code>) to each request,
+        for multilingual servers such as Chatterbox. A line mixing languages sends none. Your own{' '}
+        <code>language</code> request parameter wins.
       </p>
     </div>
   );
@@ -381,13 +380,11 @@ function CompatParamsField({ form, setForm }: { form: FormState; setForm: FormUp
     <div className="field mt-4">
       <Label>Extra generation parameters</Label>
       <div className="field-hint mb-2 max-w-[620px]">
-        Sent as extra fields in every <code>/audio/speech</code> request, for
-        knobs your server supports but the OpenAI API doesn’t define —
-        Chatterbox’s <code>temperature</code> and <code>seed</code>, for
-        instance. Values are read as JSON when they look like it
-        (<code>0.8</code>, <code>42</code>, <code>true</code>) and sent as text
-        otherwise. <code>model</code>, <code>voice</code>, <code>input</code>{' '}
-        and <code>speed</code> are set by SUB/WAVE and can’t be overridden here.
+        Extra fields for every <code>/audio/speech</code> request, for knobs your server supports
+        beyond the OpenAI API, such as Chatterbox’s <code>temperature</code> and <code>seed</code>.
+        Values that look like JSON (<code>0.8</code>, <code>42</code>, <code>true</code>) are sent as
+        JSON, the rest as text. <code>model</code>, <code>voice</code>, <code>input</code>{' '}
+        and <code>speed</code> can’t be overridden.
       </div>
       <div className="flex flex-col gap-2">
         {rows.map((row, idx) => (
@@ -1216,9 +1213,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <Label>Connection</Label>
                 <KeyStatus envVar="GOOGLE_GENERATIVE_AI_API_KEY" present={!!data.env?.['GOOGLE_GENERATIVE_AI_API_KEY']} />
                 <div className="field-hint">
-                  The same Google key as the LLM section above — one credential covers
-                  both. A gateway or compatibility-server bearer is not a substitute:
-                  Google rejects one with <code>API_KEY_INVALID</code>.
+                  The same Google key as the LLM section. A gateway or compatibility-server bearer won’t
+                  work: Google rejects it with <code>API_KEY_INVALID</code>.
                 </div>
                 {geminiAvail === false && (
                   <div className="mt-2 border border-[var(--danger)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--danger)]">
@@ -1238,9 +1234,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   </SelectContent>
                 </Select>
                 <div className="field-hint">
-                  Which Google TTS model renders speech. <strong>Automatic</strong> walks the
-                  engine&apos;s own chain and retries the next model on failure, so it keeps
-                  working if a model is rate-limited or withdrawn.
+                  <strong>Automatic</strong> tries the next model when one is rate-limited or withdrawn.
                 </div>
               </div>
               <div className="field">
@@ -1259,9 +1253,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   }}
                 />
                 <div className="field-hint">
-                  The station-wide Gemini voice. A persona that names its own voice still
-                  overrides this; one that leaves it blank — or that follows the station
-                  default — inherits it, which is why this is a floor and not a lock.
+                  The station’s Gemini voice. A persona that names its own voice overrides it; one that
+                  leaves it blank inherits it.
                 </div>
               </div>
               <div className="field">
@@ -1275,10 +1268,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   className="max-w-[360px] font-mono text-[13px]"
                 />
                 <div className="field-hint">
-                  Which page of Google&apos;s voice library the persona voice cards open on —
-                  a browsing default, <strong>not</strong> a limit. A persona can still pick any
-                  voice on any page. Gemini takes its accent from the voice itself, so this is
-                  never sent to the engine. Leave blank to browse every language.
+                  Which page of Google&apos;s voice library the persona voice cards open on. A browsing
+                  default, not a limit, and never sent to the engine. Blank browses every language.
                 </div>
               </div>
               <div className="field">
@@ -1292,11 +1283,9 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   className="max-w-[520px] font-mono text-[13px]"
                 />
                 <div className="field-hint">
-                  Free text, your station only — nothing here ships enabled for anyone else.
-                  Appended to the delivery prompt on every Gemini render, so use it for
-                  words the model gets wrong: place names, local spellings, names and
-                  product terms. It sits behind each persona&apos;s own voice style, so a
-                  persona&apos;s delivery is never crowded out by it. Up to{' '}
+                  Appended to the delivery prompt on every Gemini render. Use it for words the model gets
+                  wrong: place names, local spellings, product terms. Each persona&apos;s own voice style comes
+                  first. Up to{' '}
                   {GEMINI_PRONUNCIATION_MAX} characters.
                 </div>
               </div>
@@ -1351,11 +1340,9 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     className="max-w-[360px]"
                   />
                   <div className="field-hint">
-                    Any OpenAI-compatible TTS server (Chatterbox, Qwen3 TTS,
-                    VibeVoice, …) that exposes <code>/v1/audio/speech</code>,
-                    including the <code>/v1</code> suffix. Must be reachable from the
-                    controller container. Use the host’s LAN or Tailscale IP, not
-                    <code>127.0.0.1</code>.
+                    An OpenAI-compatible TTS server (Chatterbox, Qwen3 TTS, VibeVoice…) exposing{' '}
+                    <code>/v1/audio/speech</code>; include the <code>/v1</code> suffix. It must be reachable from
+                    the controller container, so use the host’s LAN or Tailscale IP, not <code>127.0.0.1</code>.
                   </div>
                 </div>
               )}
@@ -1407,11 +1394,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     className="max-w-[360px]"
                   />
                   <div className="field-hint">
-                    Optional, only if your server requires one; most self-hosted
-                    servers accept any non-empty key. The DJ Brain studio voice
-                    gets its key when you save it under LLM provider.
-                    Blank keeps the existing key. Saved with these settings, takes
-                    effect immediately.
+                    Only if your server requires one; most self-hosted servers accept any non-empty key. The
+                    DJ Brain studio voice gets its key under LLM provider. Blank keeps the key on file.
                   </div>
                 </div>
               )}
@@ -1614,13 +1598,10 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 className="max-w-[360px]"
               />
               <div className="field-hint">
-                Any self-hosted TTS server that renders audio over HTTP: POST{' '}
-                <code>/speak</code> returns the audio in the response body, gated
-                on a <code>/health</code> probe (Qwen3-TTS clone, F5-TTS,
-                CosyVoice, your own server…). The audio comes back over the wire,
-                so no shared volume is needed. Must be reachable from the
-                controller container. Use the host&apos;s LAN or Tailscale IP,
-                not <code>127.0.0.1</code>.
+                A self-hosted TTS server over HTTP: POST{' '}
+                <code>/speak</code> returns the audio, gated on a <code>/health</code> probe (Qwen3-TTS
+                clone, F5-TTS, CosyVoice, your own). It must be reachable from the controller container, so
+                use the host&apos;s LAN or Tailscale IP, not <code>127.0.0.1</code>.
               </div>
             </div>
             <TtsGainField engineId="remote" form={form} setForm={setForm} />
@@ -1702,14 +1683,10 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
             }))}
           />
           <div className="field-hint max-w-[70ch]">
-            When a persona’s engine can’t speak — a sidecar that’s down, a cloud
-            provider with no key, or a call that fails mid-render — the station
-            rescues the segment so the DJ never goes silent. Off, it rescues onto
-            the default engine above and whatever voice that engine happens to
-            carry. On, it uses the engine <em>and voice</em> you pick here first,
-            and only falls through to Piper if that can’t speak either. A
-            persona with its own <strong>Rescue voice</strong> (Personas → Voice)
-            tries that first, so co-hosts don’t all share this one voice.
+            When a persona’s engine can’t speak, the station rescues the segment so the DJ never goes
+            silent. Off, it uses the default engine above and that engine’s own voice. On, it tries the
+            engine <em>and voice</em> picked here first, then Piper. A persona with its own{' '}
+            <strong>Rescue voice</strong> (Personas → Voice) tries that before either.
           </div>
         </div>
 

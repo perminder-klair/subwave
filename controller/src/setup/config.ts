@@ -31,6 +31,10 @@ export interface SetupConfig {
   music?: unknown;
   // ISO timestamp written when the wizard saves successfully.
   setupCompletedAt?: string;
+  // ISO timestamp set when the first completed setup armed the station's first
+  // analysis run, cleared once it starts (setup/first-analysis.ts). Set only
+  // while a run is still owed.
+  firstAnalysisArmedAt?: string;
   navidromePolicy?: typeof NAVIDROME_PROFILE_POLICY;
 }
 

@@ -10,6 +10,7 @@ import { audioUpload } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { jingleImportSchema } from '../schemas/imaging.js';
 import { jingleCreateBodySchema } from '../schemas/imaging-server.js';
+import { parseReplacedAnswer } from '../schemas/replaced-answer.js';
 import type { TtsVoiceSlot } from '../schemas/persona.js';
 import { hostedVoiceSlot } from '../setup/hosted.js';
 import * as settings from '../settings.js';
@@ -133,8 +134,8 @@ router.post('/tag-library', requireAdmin, (req, res) => {
     vocal: stepBool(req.body?.vocal),
     // Discogs tags for the whole library, not only this run's new tracks.
     discogsBackfill: req.body?.discogsBackfill === true,
-    confirmReplaced: req.body?.confirmReplaced === true,
-    acceptReplaced: req.body?.acceptReplaced === true,
+    confirmReplaced: parseReplacedAnswer(req.body?.confirmReplaced),
+    acceptReplaced: parseReplacedAnswer(req.body?.acceptReplaced),
   });
   res.json({ ok: true, tagger });
 });

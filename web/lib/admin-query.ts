@@ -85,6 +85,8 @@ export interface AdminQueryOpts<T> {
   placeholderData?: UseQueryOptions<T>['placeholderData'];
   refetchOnMount?: UseQueryOptions<T>['refetchOnMount'];
   toastOnError?: boolean;
+  /** The read's deadline, for a read known to run long (ADMIN_READ_TIMEOUT_MS when absent). */
+  timeoutMs?: number;
 }
 
 /** Toasts one notification per distinct query error. */
@@ -108,6 +110,7 @@ export function useAdminQuery<T>(opts: AdminQueryOpts<T>): UseQueryResult<T> {
     queryFn: ({ signal }) => runAdminRead({
       signal,
       request: requestSignal => opts.request(opts.adminFetch, requestSignal),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     }),
     enabled: opts.enabled ?? true,
     ...(opts.staleTime !== undefined ? { staleTime: opts.staleTime } : {}),

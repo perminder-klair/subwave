@@ -19,6 +19,7 @@ export const MIX_DROP_REASONS = [
   'show-boundary',   // the seam is a show-change cut, which airs as a plain fade
   'variety',         // the anti-streak rule: a third identical ask in a row
   'yields-to-exit',  // the previous track already exits through a washout or loop
+  'short-canvas',    // the previous track's exit overlap is too short to carry it
   'pair-fit',        // the measured pair does not suit this effect
   'no-tempo',        // the exit loop needs the track's measured tempo
   'bed',             // an instrumental bed replaced the seam it was chosen for
@@ -36,6 +37,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'show-boundary': 'Show change cut',
   'variety': 'Repeat rule',
   'yields-to-exit': 'Previous exit effect',
+  'short-canvas': 'Seam too short',
   'pair-fit': 'Pair did not suit it',
   'no-tempo': 'No measured tempo',
   'bed': 'Bed took the seam',
@@ -151,7 +153,7 @@ export const SEAM_ASK_REFUSALS = [
   'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
-  'yields-to-exit', 'pair-fit', 'no-tempo',
+  'yields-to-exit', 'short-canvas', 'pair-fit', 'no-tempo',
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 
@@ -176,6 +178,8 @@ export const seamItemSchema = z.object({
   title: z.string().nullable(),
   artist: z.string().nullable(),
   bpm: z.number().optional(),
+  headBpm: z.number().optional(),
+  tailBpm: z.number().optional(),
   musicalKey: z.string().optional(),
   gainDb: z.number().optional(),
   /** The playable span, after both cues: the queue's own duration ladder. */
@@ -271,6 +275,24 @@ export const seamMarkersSchema = z.object({
      *  tail added); absent when its file can't be read. */
     durationSec: z.number().optional(),
   }).optional(),
+  /** The DJ speech that aired in the last two minutes, oldest first: the
+   *  mixer's marker names only its latest clip, so the lines of a
+   *  multi-voice exchange (banter) each replace the one before. From the
+   *  controller's own record of what aired, so it starts empty after a
+   *  restart and omits a clip whose air time was not measured. An over-music
+   *  jingle ID is not speech and is never listed, though `voice` can name
+   *  one. `kind` is the segment's ('link', 'banter', ...); `personaName` is
+   *  the persona the line was written for (an exchange names every speaker,
+   *  the host included), absent when the segment named none. Absent on an
+   *  older station. */
+  voices: z.array(z.object({
+    startedAt: z.number(),
+    voiceId: z.string(),
+    channel: z.enum(['say', 'intro']).optional(),
+    kind: z.string().optional(),
+    personaName: z.string().optional(),
+    durationSec: z.number().optional(),
+  })).optional(),
   /** pause-talk-playing.json: the silence a pause-and-talk break airs as. */
   pauseTalk: z.object({
     startedAt: z.number(),

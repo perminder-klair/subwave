@@ -4,12 +4,12 @@
 
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync,
-  rmSync, unlinkSync, writeFileSync,
+  rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { cp } from 'node:fs/promises';
-import { join, resolve as pathResolve, sep } from 'node:path';
+import { join, relative, resolve as pathResolve, sep } from 'node:path';
 import {
-  STATION_ID_RE, conversionAction, conversionLogAction, duplicateAction, parseActivePointer,
+  STATION_ID_RE, conversionAction, conversionLinksInPlace, conversionLogAction, duplicateAction, parseActivePointer, relocatedStemsAction,
 } from './pure.js';
 import { stationCreateSchema, stationRenameSchema } from '../schemas/station.js';
 import { stationCapMessage, uniqueStationId } from '../schemas/station-server.js';
@@ -176,27 +176,45 @@ export function convertToMultiStation(
   currentName: string,
   renameFn: (src: string, dest: string) => void = renameSync,
   currentNavidrome?: NavidromeCredentials,
+  // SUBWAVE_STEMS_DIR: the relocated stem cache's root, when there is one.
+  relocatedStems?: string,
 ): string {
   if (isMultiStation(root)) throw new Error('already multi-station');
   const id = 'main';
   const dest = stationPath(root, id);
   mkdirSync(dest, { recursive: true });
-  // fs.rename per entry: same filesystem, so never a copy. The just-created
-  // stations/ dir classifies as 'keep' and skips itself.
+  // fs.rename per entry, never a copy. The just-created stations/ dir
+  // classifies as 'keep' and skips itself. The stem cache is the one entry that
+  // is its own mount under compose: relocated, it is the install's and moves
+  // within its own mount; otherwise the station is linked to it
+  // (conversionLinksInPlace).
   // Entries as paths relative to root/dest, so a split logs/ child
   // (`logs/events-….jsonl`) rolls back through the same list as a whole entry.
   const moved: string[] = [];
+  // What the entry list cannot roll back: a link, and moves inside the
+  // relocated stem cache. Undone first, newest first.
+  const undo: Array<() => void> = [];
+  const relocated = relocatedStems?.trim() ? pathResolve(relocatedStems) : null;
   try {
     for (const entry of readdirSync(root)) {
       const action = conversionAction(entry);
       if (action === 'keep') continue;
+      // The relocated cache is not this station's folder, wherever it sits.
+      if (relocated && pathResolve(root, entry) === relocated) continue;
       if (action === 'split') {
         moveStationLogs(root, dest, entry, renameFn, moved);
         continue;
       }
-      renameFn(join(root, entry), join(dest, entry));
+      try {
+        renameFn(join(root, entry), join(dest, entry));
+      } catch (err) {
+        if (!conversionLinksInPlace(entry, (err as NodeJS.ErrnoException).code)) throw err;
+        linkInPlace(root, dest, entry, undo);
+        continue;
+      }
       moved.push(entry);
     }
+    if (relocated) moveRelocatedStems(relocated, id, renameFn, undo);
     // Preserve the original station's effective connection before env overrides
     // become inactive. This write is part of the rollback-protected conversion.
     if (hasNavidrome(currentNavidrome)) {
@@ -209,6 +227,13 @@ export function convertToMultiStation(
     // Best-effort move-back. If any move-back itself fails, leave dest in place
     // so the entries stay recoverable under stations/main.
     let moveBackFailed = false;
+    for (const step of undo.reverse()) {
+      try {
+        step();
+      } catch {
+        moveBackFailed = true;
+      }
+    }
     for (const entry of moved) {
       try {
         renameFn(join(dest, entry), join(root, entry));
@@ -235,6 +260,49 @@ export function convertToMultiStation(
   writeCard(dest, currentName);
   writeActivePointer(root, id);
   return id;
+}
+
+// An entry that is its own mount stays where it is and the station gets a
+// relative link to it (#2624): `stations/main/stems -> ../../stems` resolves to
+// the same mount in the controller, the mixer and the analyzer, and on the
+// host. A filesystem that cannot hold a link leaves the entry behind, said
+// loudly: the station still converts and plays, with stems off until the
+// operator puts a cache at the station's own path.
+function linkInPlace(root: string, dest: string, entry: string, undo: Array<() => void>): void {
+  const link = join(dest, entry);
+  try {
+    symlinkSync(relative(dest, join(root, entry)), link, 'dir');
+  } catch (err) {
+    console.warn(`[stations] conversion: ${entry} is its own mount and could not be linked into the station (${(err as Error).message}) — left at the state root, so the station's stem cache is off until one exists at ${link}`);
+    return;
+  }
+  undo.push(() => unlinkSync(link));
+  console.log(`[stations] conversion: ${entry} is its own mount — the station is linked to it in place`);
+}
+
+// The relocated cache's half (pure.ts relocatedStemsAction): each entry at its
+// root moves into the station's segment, inside the one mount. A root that
+// does not exist yet has nothing to move.
+function moveRelocatedStems(
+  relocated: string,
+  id: string,
+  renameFn: (src: string, dest: string) => void,
+  undo: Array<() => void>,
+): void {
+  if (!existsSync(relocated)) return;
+  const names = readdirSync(relocated).filter(name => relocatedStemsAction(name) === 'move');
+  if (names.length === 0) return;
+  const segment = join(relocated, 'stations', id);
+  const madeStations = !existsSync(join(relocated, 'stations'));
+  mkdirSync(segment, { recursive: true });
+  undo.push(() => {
+    rmSync(segment, { recursive: true, force: true });
+    if (madeStations) rmSync(join(relocated, 'stations'), { recursive: true, force: true });
+  });
+  for (const name of names) {
+    renameFn(join(relocated, name), join(segment, name));
+    undo.push(() => renameFn(join(segment, name), join(relocated, name)));
+  }
 }
 
 // The split half of conversion (#2349): logs/ itself and liquidsoap's files stay
@@ -274,6 +342,7 @@ export async function createStation(root: string, opts: {
   mode?: 'fresh' | 'duplicate';
   currentName: string;
   currentNavidrome?: NavidromeCredentials;
+  relocatedStems?: string;
 }): Promise<{ id: string; converted: boolean }> {
   // The chokepoint, not the route: this runs the same schema the route and the
   // admin form do. Rethrown as a plain Error because a raw ZodError's .message is
@@ -284,7 +353,7 @@ export async function createStation(root: string, opts: {
 
   let converted = false;
   if (!isMultiStation(root)) {
-    convertToMultiStation(root, opts.currentName, undefined, opts.currentNavidrome);
+    convertToMultiStation(root, opts.currentName, undefined, opts.currentNavidrome, opts.relocatedStems);
     converted = true;
   }
   // Counts real station dirs, post-conversion.

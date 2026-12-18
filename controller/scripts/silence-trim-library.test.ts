@@ -36,6 +36,10 @@ writeFileSync(
 
 const settings = await import('../src/settings.js');
 await settings.load();
+// The fade's audible end and the curve readings are on by default
+// (settings/defaults-upgrade.ts); each test that wants one turns it on, so
+// the baseline here is the trim alone.
+await settings.update({ transitions: { fadeAudibleEnd: false, tailFromCurve: false } } as never);
 
 const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');

@@ -4,7 +4,9 @@ name: CLI smoke
 # smoke-update-pin.sh (#2196, #2203: the binary reading the working directory's
 # .env) and smoke-tty-prompt.sh (#2262: Linux prompts that crash on the first
 # key; a Bun 1.4.4 build cancelled them on Enter). These bugs only exist in a
-# compiled binary, so a `tsx` run can't catch them.
+# compiled binary, so a `tsx` run can't catch them. smoke-darwin compiles the
+# macOS binary, signs it as the release does (sign-macos.sh) and checks that
+# codesign accepts it: macOS 27 kills a binary whose signature doesn't match.
 #
 # Like publish-cli.yml, it runs patch-clack after `bun install` and checks the
 # compiled binary still forwards the /dev/tty `input` to its prompts (#2202).
@@ -73,3 +75,40 @@ jobs:
         # util-linux `script`, which the hosted Ubuntu runner ships, gives the
         # binary a pty.
         run: cli/scripts/smoke-tty-prompt.sh cli/dist/subwave-linux-x64
+
+  # The macOS binary has to carry a signature that matches it: macOS 27 kills
+  # one that doesn't at launch, as it did v1.35.0's darwin-arm64. The release
+  # signs it again with sign-macos.sh; this checks that script, on the same
+  # toolchain, still leaves a binary codesign accepts and that runs.
+  smoke-darwin:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Moves together with the pin in publish-cli.yml.
+          bun-version: 1.3.3
+
+      - name: Compile binary
+        working-directory: cli
+        run: |
+          bun install --frozen-lockfile || bun install
+          node scripts/check-bun-version.mjs
+          bun run patch-clack
+          mkdir -p dist
+          bun build src/cli.ts \
+            --compile \
+            --no-compile-autoload-dotenv \
+            --no-compile-autoload-bunfig \
+            --target=bun-darwin-arm64 \
+            --outfile=dist/subwave-darwin-arm64
+
+      - name: Sign the binary and check the signature
+        run: cli/scripts/sign-macos.sh cli/dist/subwave-darwin-arm64
+
+      - name: Run it
+        run: |
+          cli/dist/subwave-darwin-arm64 --version
+          cli/dist/subwave-darwin-arm64 --help
