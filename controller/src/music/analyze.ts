@@ -812,7 +812,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       const r = a.result;
       if (f === 'head') {
         w.head = {
-          bpm: r.bpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
+          bpm: r.bpm, trackBpm: r.trackBpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
           sections: r.sections, pace: r.paceCurve, beats: r.beats, bars: r.bars, gridProvenance: r.gridProvenance, keyRanges: r.keyRanges,
           leadSilenceMs: r.leadSilenceMs,
         };
@@ -967,7 +967,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           priorTailMisses: db.trackStemTailMisses(id),
         });
         db.upsertTrackAnalysis(id, {
-          bpm: a.bpm,
+          bpm: a.bpm, trackBpm: a.trackBpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
           confidence: a.confidence,
