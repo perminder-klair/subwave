@@ -447,7 +447,6 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -896,7 +895,6 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -1253,7 +1251,6 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      - ANALYZE_LIBROSA_TEMPO_V2=\${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
@@ -1853,15 +1850,6 @@ SITE_URL=
 #                         # complete file for outro analysis (fade-vs-cold
 #                         # ending, tail loudness/tempo — drives the
 #                         # ending-aware crossfade). Pure librosa, cheap
-# ANALYZE_LIBROSA_TEMPO_V2=0 # on by default: the Track, Head and Tail BPM
-#                         # readings. Each analysis of a complete file of
-#                         # 30-900 s also decodes the WHOLE file once more
-#                         # and beat-tracks it (seconds of CPU per track on a
-#                         # NAS-class analyzer), and \`bpm\` becomes that
-#                         # whole-track reading instead of the opening's.
-#                         # Head and Tail keep their own readings for the
-#                         # seams. Set 0 on a slow analyzer to keep the old
-#                         # opening-only reading, exactly as before
 # ANALYZE_DOWNBEATS=      # beat-this = use Beat This! on CPU for the head and
 #                         # tail bar grids. Whole-track grids are their own
 #                         # switch in Admin -> Library -> Beat Grids, which

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { Search, Ban, Music, LayoutGrid, History, CalendarClock, Disc3, Users, Route, Tags, Gauge } from 'lucide-react';
+import { Search, Ban, Music, LayoutGrid, History, CalendarClock, Disc3, Users, Route, Tags } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 
 import type { Tab } from './types';
@@ -35,7 +35,6 @@ const GROUPS: { caption: string; items: Item[] }[] = [
   {
     caption: 'Tidy up',
     items: [
-      { id: 'suspect-bpm', name: 'Suspect BPM', sub: 'Review tempo corrections', icon: <Gauge size={16} /> },
       { id: 'era', name: 'Era', sub: 'Albums whose year looks wrong', icon: <CalendarClock size={16} /> },
       { id: 'genres', name: 'Genres', sub: 'Merge duplicate genre spellings', icon: <Tags size={16} /> },
       { id: 'blocked', name: 'Blocked', sub: 'The never-play list', icon: <Ban size={16} /> },

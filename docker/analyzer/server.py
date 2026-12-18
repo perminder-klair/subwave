@@ -782,12 +782,6 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
-    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
-    compare_librosa_tempos: bool = False
-    include_pulse_evidence: bool = False
-    score_librosa_pulse: bool = False
-    pulse_evidence: str | None = Field(default=None, max_length=700000)
-    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -861,14 +855,6 @@ async def analyze(req: AnalyzeRequest):
         payload = {"id": "1", "url": req.url}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
-    if req.compare_librosa_tempos:
-        payload["compare_librosa_tempos"] = True
-        if req.include_pulse_evidence:
-            payload["include_pulse_evidence"] = True
-    if req.score_librosa_pulse:
-        payload["score_librosa_pulse"] = True
-        payload["pulse_evidence"] = req.pulse_evidence
-        payload["pulse_context"] = req.pulse_context
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
@@ -926,7 +912,7 @@ async def analyze(req: AnalyzeRequest):
         "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
         "tail_stems_landed",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_score",
+        "tail_curve_unavailable",
     ):
         if k in msg:
             out[k] = msg[k]

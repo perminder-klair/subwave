@@ -61,8 +61,6 @@ export interface TrackRecord {
   taggedMeasured: boolean | null;
   // Acoustic analysis; null means no signal and consumers fall back to their
   // unanalysed behaviour.
-  tailBpm?: number | null;
-  headBpm?: number | null;
   bpm: number | null;
   musicalKey: string | null;   // Camelot code, e.g. '8A'
   introMs: number | null;
@@ -201,8 +199,6 @@ export interface TrackRow {
   tagged_at: string | null;
   tagged_measured: number | null;
   bpm: number | null;
-  tail_bpm?: number | null;
-  head_bpm?: number | null;
   musical_key: string | null;
   intro_ms: number | null;
   analysis_confidence: number | null;

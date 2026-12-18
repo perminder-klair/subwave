@@ -185,7 +185,7 @@ test('the captured predecessor fans out to candidates and the model payload', ()
   for (const field of ['title', 'artist', 'paceMean']) {
     assert.match(picker, new RegExp(`\\bcurrentTrack\\.${field}\\b`));
   }
-  assert.match(picker, /analysisFor\(currentTrack, 'tail'\)/, 'the predecessor is judged by its Tail reading');
+  assert.match(picker, /analysisFor\(currentTrack\)/);
   assert.match(picker, /library\.get\(currentTrack\.id\)/);
 });
 
@@ -195,7 +195,7 @@ test('candidate discovery and default ranking consume the captured predecessor',
   assert.match(picker, /getSonicSimilarTracks\(currentTrack\.id/);
   assert.match(picker, /tracksLikeThisAudio\(currentTrack\.id/);
   assert.match(picker, /searchArtists\(currentTrack\.artist/);
-  assert.match(picker, /rankTarget\s*\|\|\s*\(currentTrack\?\.id\s*\?\s*analysisFor\(currentTrack, 'tail'\)/);
+  assert.match(picker, /rankTarget\s*\|\|\s*\(currentTrack\?\.id\s*\?\s*analysisFor\(currentTrack\)/);
 });
 
 test('explicit audio and rank targets still override predecessor-derived defaults', () => {
