@@ -211,7 +211,9 @@ test('tool-choice refusal preserves executed discovery and usage through termina
   assert.equal(calls, 4, 'one discovery, one main refusal, one recovery refusal, one terminal call');
   assert.ok(terminalPrompt.includes(candidate.name), 'the terminal prompt must carry the actual discovery result');
   assert.deepEqual(result.toolCalls, [{ name: 'sample', args: {}, result: [candidate], round: 1 }]);
-  assert.deepEqual(recentCalls[0].usage, { input: 4, output: 4, total: 8 });
+  // The mock reports no cache or reasoning counts, so none are recorded; the
+  // meter still says how many calls the record spans.
+  assert.deepEqual(recentCalls[0].usage, { input: 4, output: 4, total: 8, calls: 4, callInputs: [1, 1, 1, 1] });
   assert.equal(recentCalls[0].via, 'ai-sdk:agent:terminal');
 });
 

@@ -13,6 +13,7 @@ import * as blocklist from '../music/blocklist.js';
 import { audioUpload, zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
 import * as dj from '../llm/dj.js';
+import { withHoldBypass } from '../llm/sdk.js';
 import * as subsonic from '../music/subsonic.js';
 import * as library from '../music/library.js';
 import { isInstrumental } from '../music/lyric-vocal.js';
@@ -747,7 +748,9 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   if (placement === undefined) return;
 
   try {
-    const outcome = await placedOrNow(placement, async () => {
+    // An operator press goes through a paused model or voice (llm/sdk
+    // withHoldBypass): manual triggers skip every automatic gate.
+    const outcome = await placedOrNow(placement, () => withHoldBypass(async () => {
       let spoken = text;
       if (mode === 'styled') {
         spoken = await dj.generateAdLib({
@@ -764,7 +767,7 @@ router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
       // (operator-lines.ts); a line that never airs writes none.
       return { spoken, ...(await withOperatorPress({ action: 'say' }, () =>
         queue.announce(spoken, kind, mode === 'raw' ? { meta: { ...VERBATIM_META } } : { credits: [text] }))) };
-    });
+    }));
     const { spoken } = outcome;
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
@@ -974,7 +977,7 @@ router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
     // a line that never aired: the dash toast prints `spoken` as "on air", and
     // the booth log already says why.
     // Its booth line is written when the line airs (operator-lines.ts).
-    const spoken = await placedOrNow(placement, () => withOperatorPress({ action: 'segment', type }, () => run()));
+    const spoken = await placedOrNow(placement, () => withHoldBypass(() => withOperatorPress({ action: 'segment', type }, () => run())));
     if (placement) {
       if (spoken !== null && answerPlacement(res, placement, { type, spoken })) return;
       if (answerPlacementRefusal(res, placement)) return;
@@ -1006,7 +1009,7 @@ router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
     // with nothing to say writes none. Never the skill's name: skills stay off
     // the public reads.
     const run = await placedOrNow(placement, () =>
-      withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext())));
+      withHoldBypass(() => withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext()))));
     if (placement && answerPlacementRefusal(res, placement)) return;
     // With `before`, a line that was written is placed: `placed` says where.
     // `aired: false` still means the skill had nothing worth saying.

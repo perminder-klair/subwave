@@ -99,6 +99,14 @@ export interface MixDrop {
   auto?: true;
 }
 
+// A track a spoken line may back-announce, slimmed to what the stale-link
+// guard (queue/pure.ts shouldDropStaleLink) compares.
+export interface LinkRow {
+  id: string | null;
+  title: string | null;
+  artist: string | null;
+}
+
 // One entry in the queue. `upcoming` holds these before play; `current` and
 // `history` are the same shape with the runtime-stamped startedAt/endedAt/
 // source added.
@@ -207,7 +215,18 @@ export interface QueueItem {
   // takeover that has since expired or a grid edited meanwhile would change
   // the answer for a moment in the past.
   showKey?: string | null;
-  linkPrev?: { id: string | null; title: string | null; artist: string | null } | null;
+  linkPrev?: LinkRow | null;
+  // The other rows a listener request intro's prompt showed behind it: the
+  // track on air and each upcoming AI pick and listener request, never an
+  // operator's row (queue/pure.ts requestIntroSeesRow), read with linkPrev when
+  // the prompt was built (queue.requestIntroAhead). shouldDropStaleLink judges
+  // the line against each of them, not only linkPrev, because the request
+  // agent is shown the track on air and the notes of every queued pick
+  // (#2610), on whole words where linkPrev is a substring test. Never a
+  // source of names the line may say (introNames, introCredits, trackNames
+  // read linkPrev only). Absent on legacy snapshots and on links, which are
+  // judged on linkPrev alone.
+  linkSeen?: LinkRow[] | null;
   // Epoch ms of the air moment this item's link was WRITTEN against — stamped
   // only when the generator actually handed the model a clock to speak
   // (queue/pure.ts linkClockAt), so an item with no stamp made no claim about

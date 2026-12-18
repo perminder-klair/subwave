@@ -12,7 +12,7 @@ export default definePickerTool({
       return rows;
     });
     return tool({
-      description: 'Songs carrying one of the station\'s mood tags: energetic, calm, reflective, celebratory, romantic, spiritual, focus, workout, driving, cooking, rainy, sunny, night, morning, evening, festival, cultural. That list is the WHOLE vocabulary — a word outside it matches nothing rather than being interpreted, so choose the closest listed mood. Optionally prefer an energy band; other tracks in the same mood fill remaining slots, under all show restrictions. An empty result names which filter emptied it: "no tracks tagged X" is a coverage gap, not an empty library.',
+      description: 'Songs with one of the station\'s mood tags: energetic, calm, reflective, celebratory, romantic, spiritual, focus, workout, driving, cooking, rainy, sunny, night, morning, evening, festival, cultural. That is the whole vocabulary: any other word matches nothing, so choose the closest. Optionally prefer an energy band. An empty result names the filter that emptied it; "no tracks tagged X" is a coverage gap, not an empty library.',
       inputSchema: z.object({
         mood: z.string(),
         // nullable (not optional): under AI SDK v7's `tool()` an optional field

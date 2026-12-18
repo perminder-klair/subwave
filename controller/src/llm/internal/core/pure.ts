@@ -37,7 +37,39 @@ export interface TokenUsage {
   totalTokens?: number;
   promptTokens?: number;
   completionTokens?: number;
+  // The provider's own usage block, as the AI SDK passes it through (v7
+  // `usage.raw`). Present on one model call's usage; the SDK drops it when it
+  // sums several steps.
+  raw?: unknown;
+  // Flat detail counts. Pre-v7 SDK result shapes, and what
+  // UsageMeter.attachTo puts on an error; never zero-filled.
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  reasoningTokens?: number;
 }
+
+// One record's token counts. input/output/total are always present (0 when the
+// provider reported none, as before). The rest are present only when the
+// provider REPORTED them, so an unmeasured count reads as absent, never as 0:
+// - cachedInput: input tokens served from the provider's prompt cache (part
+//   of `input`);
+// - cacheWriteInput: input tokens written to it (Anthropic; part of `input`);
+// - reasoning: thinking tokens (part of `output`);
+// - calls / callInputs: how many billed model calls a metered record spans
+//   (object and agent calls), and, when more than one, the input of each in
+//   order (a multi-step agent re-sends its whole prompt on every step).
+export interface UsageCounts {
+  input: number;
+  output: number;
+  total: number;
+  cachedInput?: number;
+  cacheWriteInput?: number;
+  reasoning?: number;
+  calls?: number;
+  callInputs?: number[];
+}
+
+type UsageDetails = Pick<UsageCounts, 'cachedInput' | 'cacheWriteInput' | 'reasoning'>;
 
 // One step's tool call / result off an AI SDK agent result. The
 // provider-varying `input`/`args` and `output`/`result` aliases stay `unknown`.
@@ -144,16 +176,79 @@ export function extractJson(s: string): string {
   return t.slice(start, end + 1);
 }
 
+const count = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+const field = (o: unknown, k: string): unknown =>
+  o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined;
+
+// The cache and reasoning counts ONE model call's provider reported. Read off
+// the provider's raw usage block, because the SDK's normalised
+// `inputTokenDetails` / `outputTokenDetails` zero-fill what a provider never
+// sent (the OpenAI-compatible and DeepSeek converters write `?? 0`), which
+// would log "0 cached" for a server with no prompt cache at all. Shapes:
+// - DeepSeek: `prompt_cache_hit_tokens` (+ `prompt_cache_miss_tokens`, the
+//   rest of the prompt), `completion_tokens_details.reasoning_tokens`;
+// - OpenAI chat and compatible servers (vLLM, llama.cpp, OpenRouter):
+//   `prompt_tokens_details.cached_tokens`,
+//   `completion_tokens_details.reasoning_tokens`;
+// - OpenAI responses: `input_tokens_details.cached_tokens`,
+//   `output_tokens_details.reasoning_tokens`;
+// - Anthropic: `cache_read_input_tokens`, `cache_creation_input_tokens`,
+//   `output_tokens_details.thinking_tokens`;
+// - Google: `cachedContentTokenCount`, `thoughtsTokenCount`;
+// - Ollama: none of them, so nothing is recorded.
+// With no raw block, only the flat fields (pre-v7 shapes, an error's attached
+// sum) count.
+export function usageDetailsOf(u: TokenUsage | null | undefined): UsageDetails {
+  const raw = u?.raw && typeof u.raw === 'object' ? u.raw : null;
+  const out: UsageDetails = {};
+  const cachedInput = raw
+    ? count(field(raw, 'prompt_cache_hit_tokens'))
+      ?? count(field(field(raw, 'prompt_tokens_details'), 'cached_tokens'))
+      ?? count(field(field(raw, 'input_tokens_details'), 'cached_tokens'))
+      ?? count(field(raw, 'cache_read_input_tokens'))
+      ?? count(field(raw, 'cachedContentTokenCount'))
+    : count(u?.cachedInputTokens);
+  const cacheWriteInput = raw ? count(field(raw, 'cache_creation_input_tokens')) : count(u?.cacheWriteInputTokens);
+  const reasoning = raw
+    ? count(field(field(raw, 'completion_tokens_details'), 'reasoning_tokens'))
+      ?? count(field(field(raw, 'output_tokens_details'), 'reasoning_tokens'))
+      ?? count(field(field(raw, 'output_tokens_details'), 'thinking_tokens'))
+      ?? count(field(raw, 'thoughtsTokenCount'))
+    : count(u?.reasoningTokens);
+  if (cachedInput !== undefined) out.cachedInput = cachedInput;
+  if (cacheWriteInput !== undefined) out.cacheWriteInput = cacheWriteInput;
+  if (reasoning !== undefined) out.reasoning = reasoning;
+  return out;
+}
+
+// Sum detail counts across calls. A count no call reported stays absent; one
+// that some calls reported sums over those.
+function addDetails(into: UsageDetails, d: UsageDetails): void {
+  for (const k of ['cachedInput', 'cacheWriteInput', 'reasoning'] as const) {
+    if (d[k] !== undefined) into[k] = (into[k] ?? 0) + (d[k] as number);
+  }
+}
+
 // Normalise the AI SDK usage block. In v7 `usage` already sums across steps;
-// `totalUsage` is the deprecated alias, kept for pre-v7-shaped fixtures.
+// `totalUsage` is the deprecated alias, kept for pre-v7-shaped fixtures. The
+// SDK's sum drops each call's raw block, so the detail counts are summed from
+// the steps when the result has them.
 export function usageOf(
-  result: { totalUsage?: TokenUsage; usage?: TokenUsage } | null | undefined,
-): { input: number; output: number; total: number } {
+  result: { totalUsage?: TokenUsage; usage?: TokenUsage; steps?: unknown } | null | undefined,
+): UsageCounts {
   const u: TokenUsage = result?.usage || result?.totalUsage || {};
   const input = u.inputTokens ?? u.promptTokens ?? 0;
   const output = u.outputTokens ?? u.completionTokens ?? 0;
   const total = u.totalTokens ?? (input + output);
-  return { input, output, total };
+  const details: UsageDetails = {};
+  const steps = Array.isArray(result?.steps) ? (result.steps as StepLike[]) : [];
+  if (steps.length) {
+    for (const step of steps) addDetails(details, usageDetailsOf(step?.usage));
+  } else {
+    addDetails(details, usageDetailsOf(u));
+  }
+  return { input, output, total, ...details };
 }
 
 // Every billed provider call inside one per-leg attempt, summed as it ENDS
@@ -168,26 +263,41 @@ export function usageOf(
 // failover's backup leg records its own spend and nothing is counted twice.
 export interface UsageMeter {
   readonly onLanguageModelCallEnd: (event: { usage?: TokenUsage }) => void;
-  usage(): { input: number; output: number; total: number };
+  usage(): UsageCounts;
   attachTo(err: unknown): void;
 }
 
 export function createUsageMeter(): UsageMeter {
   const sum = { input: 0, output: 0, total: 0 };
+  const details: UsageDetails = {};
+  const callInputs: number[] = [];
   return {
     onLanguageModelCallEnd: (event) => {
       const u = usageOf({ usage: event?.usage });
       sum.input += u.input;
       sum.output += u.output;
       sum.total += u.total;
+      // One event is one model call, so its raw block is still there.
+      addDetails(details, usageDetailsOf(event?.usage));
+      callInputs.push(u.input);
     },
-    usage: () => ({ ...sum }),
+    usage: () => ({
+      ...sum,
+      ...details,
+      ...(callInputs.length ? { calls: callInputs.length } : {}),
+      ...(callInputs.length > 1 ? { callInputs: [...callInputs] } : {}),
+    }),
     attachTo(err) {
       // A metered zero says nothing, so it never overwrites usage an error
       // already carried; otherwise the meter saw every call the error did.
       if (!err || typeof err !== 'object' || sum.total <= 0) return;
       try {
-        (err as ErrorLike).usage = { inputTokens: sum.input, outputTokens: sum.output, totalTokens: sum.total };
+        (err as ErrorLike).usage = {
+          inputTokens: sum.input, outputTokens: sum.output, totalTokens: sum.total,
+          ...(details.cachedInput !== undefined ? { cachedInputTokens: details.cachedInput } : {}),
+          ...(details.cacheWriteInput !== undefined ? { cacheWriteInputTokens: details.cacheWriteInput } : {}),
+          ...(details.reasoning !== undefined ? { reasoningTokens: details.reasoning } : {}),
+        } satisfies TokenUsage;
       } catch { /* A frozen error keeps whatever it carried. */ }
     },
   };
@@ -937,3 +1047,37 @@ export function endOnUserTurn<M extends { role?: string }>(messages: M[], text: 
   return [...messages, { role: 'user', content: text } as unknown as M];
 }
 
+// Retry-After (seconds, or an HTTP-date) — RFC 9110 §10.2.3. Providers rate-
+// limiting a 429 commonly tell the caller exactly how long to wait (OpenAI,
+// Anthropic, Groq all send it); honouring it instead of a blind fixed delay
+// (issue #738) means a same-leg retry actually lands after the window clears
+// rather than guessing and burning the retry budget on another 429. Returns
+// the RAW duration, uncapped — the caller compares it against
+// MAX_RETRY_AFTER_MS and gives up on the leg (→ withFailover tries the backup)
+// rather than clamping a per-day reset window down to something waitable.
+// Unwraps AI_RetryError first: after the SDK's own retries the header lives on
+// the wrapped APICallError, not the wrapper (PR #751 review). OpenAI also
+// sends the ms-precision `retry-after-ms`; prefer it when present.
+export function retryAfterMs(err: any): number | null {
+  err = unwrapSdkError(err);
+  const headers = err?.responseHeaders || err?.cause?.responseHeaders;
+  if (!headers) return null;
+  const rawMs = Number(headers['retry-after-ms']);
+  if (Number.isFinite(rawMs) && rawMs > 0) return rawMs;
+  const raw = headers['retry-after'];
+  if (!raw) return null;
+  const seconds = Number(raw);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  return ms;
+}
+
+// The longest Retry-After worth sleeping on the SAME leg. Same-leg retry
+// exists to smooth a blip, not to hold the DJ loop hostage for a provider's
+// per-minute (or per-day) reset window — past this, the wait is the provider
+// saying "come back much later", and the right move is to throw immediately so
+// withFailover can try the configured backup leg NOW (issue #738). Kept well
+// under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
+// honoured wait can't blow the deadline and surface as AgentDeadlineError,
+// which matches no failover classifier (PR #751 review).
+export const MAX_RETRY_AFTER_MS = 15_000;

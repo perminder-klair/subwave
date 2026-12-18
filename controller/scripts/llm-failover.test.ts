@@ -13,6 +13,9 @@ process.env.STATE_DIR = stateRoot;
 const store = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
 const { withFailover, resetFailoverStickyForTest, failoverRoutingSnapshot } = await import('../src/llm/internal/core/failover.js');
+// Each test starts with no cross-call holds (core/hold.ts): a leg an earlier
+// test left refused (a retired model) would otherwise be paused here.
+const { resetHoldsForTest } = await import('../src/llm/internal/core/hold.js');
 const { withTransientRetry } = await import('../src/llm/internal/core/retry.js');
 const { recentCalls } = await import('../src/llm/internal/telemetry/log.js');
 const primaryLabel = 'ollama:qwen3.5:397b';
@@ -26,6 +29,7 @@ async function configure(backup: Record<string, unknown> = fallback) {
   store.setCache(null);
   await settings.load();
   recentCalls.length = 0;
+  resetHoldsForTest();
 }
 
 function retired() {
@@ -439,7 +443,10 @@ const windowLeftMs = (): number | null => {
 const quotaError = () => Object.assign(new Error('You exceeded your current quota, please check your plan and billing details'), { statusCode: 429, __via: 'test-primary' });
 
 for (const [name, make] of [['a retired model', retired], ['a spent quota', quotaError]] as const) {
-  test(`${name} fails over but does not start the window: the next call tries the primary`, async () => {
+  // No sticky window (the host is healthy), but a refusal does start the
+  // primary's cross-call hold (core/hold.ts, subwave-brain #30): the next call
+  // goes straight to the backup, and the primary is probed again an hour on.
+  test(`${name} fails over but does not start the window; the refused primary is held, not re-asked`, async () => {
     resetFailoverStickyForTest();
     await configure();
     const attempts: string[] = [];
@@ -454,7 +461,7 @@ for (const [name, make] of [['a retired model', retired], ['a spent quota', quot
       attempts.push(leg.label);
       return { value: 'primary', via: 'test-primary' };
     });
-    assert.deepEqual(attempts, [primaryLabel, backupLabel, primaryLabel]);
+    assert.deepEqual(attempts, [primaryLabel, backupLabel, backupLabel]);
     resetFailoverStickyForTest();
   });
 }
