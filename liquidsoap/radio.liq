@@ -1260,8 +1260,12 @@ def dj_transition(a, b) =
   # full d it was already down to (d - b_delay)/d when the clip came in (0.75,
   # -2.5 dB, at the 0.4s/0.3s clip seam; arithmetic for linear fades).
   a_fade = d - b_delay
+  # The safe out and the bass move rebuild the outgoing side from the raw
+  # a.source below, so a fader built here for them would never be wired in
+  # and would leak a clock, as on a jingle seam (#2372; 5 to 6 per minute of
+  # repeated safe-out or linear bass-move seams, `fx-render-test.sh orphans`).
   a_source =
-    if jingle_out then
+    if jingle_out or safe_on or bass_moving then
       a.source
     elsif washing then
       fade.out(duration=a_fade, type="exp", initial_metadata=a.metadata, a.source)

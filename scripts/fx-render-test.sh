@@ -94,9 +94,10 @@
 #       Mix stamps) renders bit-identical to the last radio.liq without Hot Mix
 #       (HMOFF_BASE overrides it); the file saying true must differ.
 #   scripts/fx-render-test.sh orphans
-#       Regression check — jingle seams must not leave never-started clocks
-#       behind (a_source/b_source built but unused on a jingle seam leaked ~3
-#       clocks per jingle on air). Lifts the a_source / b_source / seam blocks
+#       Regression check — jingle seams, Hot Mix safe-out seams and linear
+#       bass-move seams must not leave never-started clocks behind (a_source/
+#       b_source built but unused on a jingle seam leaked ~3 clocks per jingle
+#       on air). Lifts the a_source / b_source / seam blocks
 #       from radio.liq, plays tracks and jingles for ORPHANS_SECS (default 60 s,
 #       capped at 0.5 CPU) and counts `ticks: 0` clocks over the telnet.
 #
@@ -2124,13 +2125,17 @@ orphans() {
     && grep -q "fade.in" "$WORK/orph-b.liq" && grep -q "jingle_in" "$WORK/orph-seam.liq" \
     || { echo "ORPHANS FAIL — could not lift the arming lines / a_source / b_source / seam blocks from radio.liq"; return 1; }
   # The arming lines and the equal-power rule also stand down on a Hot Mix
-  # seam (`not mixed`) and a safe transition (`not safe_on`), read from stamps
-  # these tones do not carry; defined only when radio.liq has them.
+  # seam (`not mixed`) and a safe transition (`not safe_on`), and the first
+  # a_source block reads `bass_moving`, all from stamps these tones do not
+  # carry; defined only when radio.liq has them.
   if grep -qE '^  mixed = ' "$rl"; then
     { echo "  mixed = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
   fi
   if grep -qE '^  safe_on = ' "$rl"; then
     { echo "  safe_on = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
+  fi
+  if grep -qE '^  bass_moving = ' "$rl"; then
+    { echo "  bass_moving = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
   fi
   {
     cat <<'LIQ'
@@ -2170,14 +2175,14 @@ LIQ
   } > "$WORK/orph.liq"
   cat > "$WORK/orph-probe.sh" <<'PROBE'
 #!/usr/bin/env bash
-# runs INSIDE the liquidsoap container: orph-probe.sh <seconds>
-liquidsoap /work/orph.liq > /work/orph.log 2>&1 &
+# runs INSIDE the liquidsoap container: orph-probe.sh <seconds> [mixer.liq]
+liquidsoap "/work/${2:-orph.liq}" > "/work/${2:-orph.liq}.log" 2>&1 &
 P=$!
 q() { exec 3<>/dev/tcp/127.0.0.1/1234; printf '%s\nquit\n' "$1" >&3; timeout 20 cat <&3; exec 3>&-; }
 sleep "$1"
 q runtime.gc.full_major >/dev/null; sleep 2
 D=$(q clock.dump)
-echo "ORPHANS_RESULT jingle_seams=$(q jseams | head -1) clocks=$(grep -c 'ticks: ' <<<"$D") orphans=$(grep -c 'source.dynamic.*ticks: 0,' <<<"$D")"
+echo "ORPHANS_RESULT seams=$(q jseams | head -1) clocks=$(grep -c 'ticks: ' <<<"$D") orphans=$(grep -c 'source.dynamic.*ticks: 0,' <<<"$D")"
 kill $P
 PROBE
   # The leak is probabilistic (an unused operator is only left behind some of the
@@ -2188,13 +2193,70 @@ PROBE
     out=$(docker run --rm --cpus 0.5 --user "$(id -u):$(id -g)" -v "$WORK":/work --entrypoint bash "$IMAGE" /work/orph-probe.sh "$secs" 2>&1) || { echo "$out"; return 1; }
     echo "round $r: $(grep ORPHANS_RESULT <<<"$out")"
     n=$(sed -n 's/.*orphans=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
-    js=$(sed -n 's/.*jingle_seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+    js=$(sed -n 's/.*seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
     [ "${js:-0}" -ge 20 ] || { echo "ORPHANS FAIL — only ${js:-0} jingle seams played in ${secs}s, the check did not exercise the leak"; return 1; }
     total=$((total + js))
     [ "${n:-1}" = 0 ] || leaked=$((leaked + n))
   done
   [ "$leaked" = 0 ] || { echo "ORPHANS FAIL — ${leaked} never-started clock(s) left behind after ${total} jingle seams in ${rounds} rounds (a jingle seam builds an operator it never uses)"; return 1; }
   echo "ORPHANS PASS — ${total} jingle seams over ${rounds} rounds left no orphaned clocks"
+  # The Hot Mix seams that replace the outgoing fader: the safe out and the
+  # bass move each rebuild a_source from the raw a.source, so the first
+  # a_source block must not build a fader for them (#2372 again: before the
+  # fix a safe-out round left 5 to 152 clocks, a linear bass-move round 3 to
+  # 5). These run the whole lifted dj_transition (hm_lift, the stretch switch
+  # on, no stretch built: the stamps sit at x1.0), only when radio.liq has them.
+  grep -qE '^  safe_on = ' "$rl" || return 0
+  hm_lift "$rl" "$WORK/orph-hm" || { echo "ORPHANS FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  printf 'annotate:liq_safe_out="0.5",liq_safe_lead="0.75":/work/ot.wav\n' > "$WORK/orph-safe.m3u"
+  printf 'annotate:liq_mix_out="x",liq_mix_in="x",liq_mix_lead="1.0",liq_mix_bass="hold",liq_mix_punch="0.5":/work/ot.wav\n' > "$WORK/orph-bass.m3u"
+  local kind eqp armed hm_fail=0
+  for kind in safe bass; do
+    eqp=true; [ "$kind" = bass ] && eqp=false  # equal-power builds no fader to leak on the bass move
+    cat > "$WORK/orph-$kind.liq" <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+settings.server.telnet := true
+settings.server.telnet.bind_addr := "127.0.0.1"
+settings.server.telnet.port := 1234
+crossfade_duration = ref(2.)
+equal_power_crossfade = ref($eqp)
+hot_mix_stretch = ref(true)
+%include "/work/orph-hm-cross.liq"
+jseams = ref(0)
+def t(a, b) =
+  jseams := jseams() + 1
+  dj_transition(a, b)
+end
+music = playlist(mode="normal", reload_mode="never", "/work/orph-$kind.m3u")
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, t, music)
+output.dummy(fallible=true, music)
+clock.assign_new(sync="none", [music])
+server.register("jseams", fun (_) -> string(jseams()))
+LIQ
+    total=0 leaked=0
+    for r in $(seq 1 "$rounds"); do
+      out=$(docker run --rm --cpus 0.5 --user "$(id -u):$(id -g)" -v "$WORK":/work --entrypoint bash "$IMAGE" /work/orph-probe.sh "$secs" "orph-$kind.liq" 2>&1) || { echo "$out"; return 1; }
+      echo "$kind round $r: $(grep ORPHANS_RESULT <<<"$out")"
+      n=$(sed -n 's/.*orphans=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+      js=$(sed -n 's/.*seams=\([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+      [ "${js:-0}" -ge 20 ] || { echo "ORPHANS FAIL — only ${js:-0} $kind seams played in ${secs}s, the check did not exercise the leak"; return 1; }
+      total=$((total + js))
+      [ "${n:-1}" = 0 ] || leaked=$((leaked + n))
+    done
+    # The last round's log must show the seam armed, or the round proved nothing.
+    armed='safe out: buffered'; [ "$kind" = bass ] && armed='bass move: outgoing bass'
+    grep -q "$armed" "$WORK/orph-$kind.liq.log" || { echo "ORPHANS FAIL — the $kind seam never armed (no '$armed' in orph-$kind.liq.log)"; return 1; }
+    if [ "$leaked" = 0 ]; then
+      echo "ORPHANS PASS — ${total} $kind seams over ${rounds} rounds left no orphaned clocks"
+    else
+      echo "ORPHANS FAIL — ${leaked} never-started clock(s) left behind after ${total} $kind seams in ${rounds} rounds (the first a_source block built a fader the $kind seam replaces)"
+      hm_fail=1
+    fi
+  done
+  return "$hm_fail"
 }
 
 case "${1:-}" in
