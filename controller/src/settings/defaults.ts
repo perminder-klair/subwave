@@ -593,7 +593,9 @@ export const DEFAULTS = {
     // Hard wall-clock ceiling on a single DJ-agent generation, enforced by
     // withDeadline. Main, recovery and terminal runs share one budget per
     // provider leg; tool work is included. Reasoning-heavy cloud models
-    // routinely need 20-40s.
+    // routinely need 20-40s. With a backup leg, a primary silent for half of
+    // it, or one that runs out of it, hands the call to the backup, which gets
+    // a fresh budget (core/failover-policy.ts).
     agentTimeoutMs: 45000,
     // Per provider generation, independent of the whole agent/tool cascade.
     requestTimeoutMs: 300000,

@@ -1,10 +1,28 @@
 // Try the fallback on unreachable hosts, quota/auth errors (#438), persistent
 // upstream overload (#671), rate limits that survived same-leg retries (#738),
 // missing/retired models, or a 5xx that survived same-leg retries (a leg that
-// answered but cannot serve the call — e.g. a server with no model loaded).
+// answered but cannot serve the call — e.g. a server with no model loaded),
+// and on a call that ran out of time (see "Timeouts" below).
 // A down primary is remembered for a sticky window so the next call does not
 // re-pay detection; see startSticky below. Permanent model errors skip retries.
 // Record each call once against the leg that actually ran.
+//
+// Timeouts. The provider request timeout and the agent's own deadline are one
+// case: the call goes to the backup ONCE, with the backup's own fresh budget
+// (or, for a caller with a ceiling of its own, only the time it has left:
+// `timeLeftMs`, failover-policy.ts), and a backup failure (a timeout
+// included) surfaces to the caller's degrade path, never back to the primary.
+// A timed-out attempt is never re-sent on its own leg (the timeouts are
+// generation-control errors, which no same-leg retry matches), so a call that
+// times out sends at most twice: one primary, one backup. A primary that stayed
+// silent for its whole budget is marked down ('hung'). One the agent strategy
+// stopped waiting for at its first-answer share (failover-policy.ts
+// FIRST_ANSWER_SHARE, pure.ts isFirstAnswerCut), and one that answered and
+// then ran out of time, move only this call: the next call tries the primary
+// again. A backup that takes the call alone (the primary marked down or held)
+// is that call's only leg, so it keeps a single leg's whole budget and rescue.
+// Not failed over: caller cancellation (the caller walked away; `signal`),
+// pinned calls.
 
 import { createHash } from 'node:crypto';
 import { wrapLanguageModel } from 'ai';
@@ -14,10 +32,11 @@ import { guardGenerationModel, throwIfCancelled } from './generation.js';
 import type { Leg } from '../provider/legs.js';
 import { primaryLeg, fallbackLeg, probeLegReachable, currentPrimaryLegs } from '../provider/legs.js';
 import { capabilitiesFor } from '../provider/capabilities.js';
-import { withRefusalFailover } from './retry-policy.js';
+import { withAttemptScope } from './retry-policy.js';
+import { backupWorthSending } from './failover-policy.js';
 import { checkHold, holdTarget, isHeld, noteSuccess, noteTargetFailure, resetHoldsForTest, type HoldTarget } from './hold.js';
 import { record } from '../telemetry/log.js';
-import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isProviderRequestTimeout } from './pure.js';
+import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isCallTimeout, isFirstAnswerCut } from './pure.js';
 
 // The server a leg talks to, credentials and query stripped. Shared by the
 // generation guard's target id and the sticky window's key.
@@ -132,17 +151,22 @@ function logFailurePreview(kind: string, err: any) {
 //                 fails, so only the window expiry retries the primary. The
 //                 re-detection that follows is cheap (the server answers at
 //                 once), which is exactly why this class needs no probe.
-//   hung        — the host accepts the call but never answers: a generation
-//                 hit the provider request timeout before any model response.
-//                 Detection here is the expensive case (up to the full timeout
-//                 per call), so the first verdict marks the primary down at once.
-//                 Expiry only, like exhausted: the server answers a probe.
+//   hung        — the host accepts the call but never answers: the call ran
+//                 out of its whole time (provider request timeout or agent
+//                 deadline) before any model response. Detection here is the
+//                 expensive case (up to the full timeout per call), so the
+//                 first verdict marks the primary down at once. A first-answer
+//                 cut is not this verdict: half a budget of silence can be a
+//                 cold model loading or a long first thought, so it moves only
+//                 its own call. Expiry only, like exhausted: the server
+//                 answers a probe.
 // The window length depends on the class. An unreachable host has a probe to
 // clear it early, so it can hold the long window. An exhausted or hung verdict
 // has only the expiry, and both are common on a self-hosted primary that will
 // serve again within a minute or two: a llama.cpp server answering 503 "Loading
 // model" while it starts, or a cold model running into the provider request
-// timeout. An agent's own deadline says nothing about provider health. These
+// timeout. An agent deadline on a primary that DID answer says nothing about
+// provider health (the model overthinks), so it starts no window. These
 // provider failures hold a short window, so a recovered primary is not
 // left idle while a paid backup takes every call.
 // One verdict is enough for every class: waiting for a second failure would
@@ -341,8 +365,9 @@ function noteBackupResult(routing: BackupRoutingState | null, ok: boolean): void
   if (routing && backupRouting === routing) routing.lastOk = ok;
 }
 
+// A backup that timed out failed too; a cancelled call says nothing about it.
 function isBackupFailure(err: Parameters<typeof isGenerationControlError>[0], signal?: AbortSignal): boolean {
-  return !signal?.aborted && (!isGenerationControlError(err) || isProviderRequestTimeout(err));
+  return !signal?.aborted && (!isGenerationControlError(err) || isCallTimeout(err));
 }
 
 export function failoverRoutingSnapshot(now: number = Date.now()): FailoverRouting | null {
@@ -390,12 +415,14 @@ export interface AttemptResult<T> {
 // gateway relaying a saturated upstream (#671) OR a rate limit that survived
 // same-leg retries (#738 — a free-tier request cap) OR a permanently missing
 // model OR a 5xx that survived same-leg retries (a leg that answered but cannot
-// serve the call, e.g. a server with no model loaded) — and only when a
-// fallback is configured, is `attempt` retried once against the backup leg.
+// serve the call, e.g. a server with no model loaded) OR a call that ran out of
+// time (provider request timeout or agent deadline, never a caller's own
+// cancellation) — and only when a fallback is configured, is `attempt` retried
+// once against the backup leg.
 // On a failover the primary's failure is also recorded (via `…:failover→<backup>`)
-// so /debug shows the switch happened. A host-down failure (unreachable or
-// exhausted) also starts the sticky window above, so the NEXT call goes
-// straight to the backup without re-paying detection.
+// so /debug shows the switch happened. A host-down failure (unreachable,
+// exhausted, or hung) also starts the sticky window above, so the NEXT call
+// goes straight to the backup without re-paying detection.
 //
 // `pin` overrides leg selection: instead of trying the primary and failing over,
 // the call runs exactly once against the named leg with NO cross-leg failover —
@@ -403,22 +430,43 @@ export interface AttemptResult<T> {
 // pins one consumer per leg, discussion #320). Records carry a `…:pinned` via
 // suffix so /stats' exact-match buckets stay untouched. Unpinned calls are the
 // untouched primary→fallback path.
+//
+// `timeLeftMs`, from a caller with a ceiling of its own (a listener request),
+// is read when the primary fails: a failover is sent only if it leaves the
+// backup MIN_BACKUP_BUDGET_MS (failover-policy.ts). The attempt caps each
+// leg's deadline by it too, on a two-leg call only (strategy/agent.ts). Absent,
+// nothing changes.
 export async function withFailover<T>(
   kind: string,
   failExtra: (err: any) => any,
   attempt: (leg: any) => Promise<AttemptResult<T>>,
   pin?: 'primary' | 'fallback',
   signal?: AbortSignal,
+  timeLeftMs?: () => number,
 ): Promise<T> {
   // Every real attempt reports to its leg's hold (hold.ts): a success clears
   // it, a refusal or repeated failure pauses further calls to that leg.
-  const runAttempt = async (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => {
+  // `afterPrimary`: the backup is sent the call after the primary failed in
+  // this same call. Only then is it the second leg of a pair; a backup that
+  // takes the call alone (the primary marked down or held) is the call's only
+  // leg and keeps a single leg's rescue and whole budget.
+  const runAttempt = async (leg: Leg, role: 'primary' | 'fallback', { onAnswer, afterPrimary = false }: { onAnswer?: () => void; afterPrimary?: boolean } = {}) => {
     const key = legHoldKey(leg);
     try {
-      const r = await withRefusalFailover(
-        () => !pin && role === 'primary' && fallbackLeg(kind) != null,
-        () => attempt(guardedLeg(leg, kind, role, onAnswer)),
-      );
+      // `answered` is per attempt: the agent strategy reads it (through the
+      // attempt scope) to cut a leg that has not answered once, but only on a
+      // call whose backup can take it (unpinned, configured, not held).
+      let answered = false;
+      const r = await withAttemptScope({
+        refusalSkipsRetries: () => !pin && role === 'primary' && fallbackLeg(kind) != null,
+        answered: () => answered,
+        inFailoverPair: () => {
+          if (pin) return false;
+          if (role === 'fallback') return afterPrimary;
+          const backup = fallbackLeg(kind);
+          return backup != null && !isHeld(legHoldKey(backup));
+        },
+      }, () => attempt(guardedLeg(leg, kind, role, () => { answered = true; onAnswer?.(); })));
       noteSuccess(key);
       return r;
     } catch (err) {
@@ -487,7 +535,7 @@ export async function withFailover<T>(
   const primaryStarted = Date.now();
   let primaryAnswered = false;
   try {
-    const r = await runAttempt(primary, 'primary', () => { primaryAnswered = true; });
+    const r = await runAttempt(primary, 'primary', { onAnswer: () => { primaryAnswered = true; } });
     if (sticky && stickyCovers(sticky.key, primary)) clearSticky();
     if (backupRouting?.primaryKey === stickyKey(primary)) backupRouting = null;
     recordSuccess({ kind, started: primaryStarted, via: r.via, model: primary.label, sampling: r.sampling, usage: r.usage, contextPeakInput: r.contextPeakInput, perf: r.perf, warnings: r.warnings, extra: r.extra });
@@ -499,18 +547,25 @@ export async function withFailover<T>(
     const rateLimited = isRateLimited(err);
     const modelGone = isModelUnavailable(err);
     const serverExhausted = isServerExhausted(err);
-    const backup = ((!isGenerationControlError(err) || isProviderRequestTimeout(err))
+    const timedOut = isCallTimeout(err);
+    const backup = ((!isGenerationControlError(err) || timedOut)
       && !signal?.aborted
-      && (isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
+      && (timedOut || isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
       ? fallbackLeg(kind)
       : null;
-    if (!backup || isHeld(legHoldKey(backup))) {
+    // A caller's ceiling (`timeLeftMs`) can leave too little for a useful
+    // backup run: the call then fails to the caller's own fallback now,
+    // instead of starting a run its ceiling would cancel (failover-policy.ts).
+    const timeLeft = backup && timeLeftMs ? Math.max(0, timeLeftMs()) : undefined;
+    const tooLate = !backupWorthSending(timeLeft);
+    if (tooLate) console.log(`[${kind}] primary LLM (${primary.label}) failed (${err?.name || 'error'}) — ${Math.round(timeLeft! / 1000)} s left for this call, too little to send it to ${backup!.label}`);
+    if (!backup || isHeld(legHoldKey(backup)) || tooLate) {
       logFailurePreview(kind, err);
       recordFailure({ kind, started: primaryStarted, via: primaryVia, model: primary.label, error: err?.message, extra: failExtra(err) });
       throwIfCancelled(signal);
       throw err;
     }
-    const reason = isProviderRequestTimeout(err)
+    const reason = timedOut
       ? 'generation timed out'
       : modelGone ? 'model unavailable'
       : quotaOrAuth ? 'refused (quota/auth)'
@@ -524,13 +579,15 @@ export async function withFailover<T>(
     // Only a host-down verdict starts the sticky window. A retired model or a
     // spent quota keeps the host healthy and its errors are immediate — there
     // is no detection cost worth remembering, and marking a healthy box down
-    // would steer calls away from it for nothing. A request timeout reads the
-    // same way as an agent deadline: after an earlier step of this call got an
-    // answer, the model is slow (overthinking), not hung, so this call fails
-    // over but the next one still tries the primary.
+    // would steer calls away from it for nothing. A call timeout (provider
+    // request timeout or agent deadline) after an earlier step of this call got
+    // an answer means the model is slow (overthinking), not hung, so this call
+    // fails over but the next one still tries the primary. So does a
+    // first-answer cut: the primary was given half its budget, not proven
+    // silent for all of it.
     const stickyKind = reason === 'unreachable' ? 'unreachable'
       : reason === 'cannot serve (5xx after retries)' ? 'exhausted'
-      : reason === 'generation timed out' && !primaryAnswered ? 'hung'
+      : reason === 'generation timed out' && !primaryAnswered && !isFirstAnswerCut(err) ? 'hung'
       : null;
     const down = stickyKind ? startSticky(stickyKind, primary) : null;
     throwIfCancelled(signal);
@@ -538,7 +595,7 @@ export async function withFailover<T>(
     const routing = noteRoutedToBackup(primary, backup, `primary ${reason}`);
     const backupStarted = Date.now();
     try {
-      const r = await runAttempt(backup, 'fallback');
+      const r = await runAttempt(backup, 'fallback', { afterPrimary: true });
       noteBackupResult(routing, true);
       recordSuccess({ kind, started: backupStarted, via: r.via, model: backup.label, sampling: r.sampling, usage: r.usage, contextPeakInput: r.contextPeakInput, perf: r.perf, warnings: r.warnings, extra: r.extra });
       return r.value;

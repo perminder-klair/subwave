@@ -393,7 +393,9 @@ export function unwrapSdkError(err: ErrorLike | null | undefined): ErrorLike | n
 }
 
 // Stable control codes are checked before message/status heuristics, including
-// SDK retry wrappers. Caller cancellation and the agent budget never fail over.
+// SDK retry wrappers. Control errors are never a same-leg retry or a provider
+// verdict; caller cancellation never fails over, the two call timeouts fail
+// over once (isCallTimeout below, failover.ts).
 export function isProviderRequestTimeout(err: ErrorLike | null | undefined): boolean {
   err = unwrapSdkError(err);
   return err?.code === 'PROVIDER_REQUEST_TIMEOUT';
@@ -445,7 +447,9 @@ export function isTransient(err: ErrorLike | null | undefined): boolean {
 }
 
 // Host down, not merely busy. withDeadline's AgentDeadlineError deliberately
-// does NOT match — a model that overthinks is not a host that is down.
+// does NOT match — a model that overthinks is not a host that is down. The
+// failover path reads the deadline on its own (isCallTimeout below), and only
+// a primary silent for its whole budget is marked down for it (failover.ts).
 const UNREACHABLE_CODE = new Set([
   'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT',
 ]);
@@ -496,7 +500,14 @@ export function isServerExhausted(err: ErrorLike | null | undefined): boolean {
 // latency before failover gets to decide, and a service mid-restart is better
 // served by the backup than by waiting out the port. EAI_AGAIN (temporary DNS
 // failure) stays retryable — it can clear in a second.
-const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+//
+// A connect timeout (undici's UND_ERR_CONNECT_TIMEOUT, "Connect Timeout
+// Error") counts too: no TCP handshake within undici's 10 s means the host or
+// its route is gone, and every retry re-pays the 10 s. The SDK's three
+// attempts under withTransientRetry's three cost ~114 s per leg in a live
+// outage before the backup was tried. A bare ETIMEDOUT (a socket that stalled
+// after connecting) stays retryable.
+const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export function isConnectionRefused(err: ErrorLike | null | undefined): boolean {
   const seen = new Set<ErrorLike>();
@@ -506,7 +517,7 @@ export function isConnectionRefused(err: ErrorLike | null | undefined): boolean 
     const inner = unwrapSdkError(err);
     if (inner !== err) { err = inner; continue; }
     if (typeof err.code === 'string' && CONNECTION_REFUSED_CODE.has(err.code)) return true;
-    if (/connect ECONNREFUSED|ENOTFOUND/i.test(providerMessage(err))) return true;
+    if (/connect ECONNREFUSED|ENOTFOUND|Connect Timeout Error|UND_ERR_CONNECT_TIMEOUT/i.test(providerMessage(err))) return true;
     err = err.cause;
   }
   return false;
@@ -638,6 +649,33 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
   const headers = err.responseHeaders ?? err.cause?.responseHeaders;
   const hasRetryAfter = !!(headers?.['retry-after'] ?? headers?.['retry-after-ms']);
   return hasRetryAfter || RATE_LIMIT_RE.test(msg);
+}
+
+// The agent's own wall-clock budget ran out (withDeadline in retry.ts).
+export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
+  return unwrapSdkError(err)?.name === 'AgentDeadlineError';
+}
+
+// An agent deadline that ended a leg early because it had not answered once by
+// its first-answer share (failover-policy.ts FIRST_ANSWER_SHARE): the leg
+// stopped being waited for, which is not proof that it was silent for its whole
+// budget, so it moves only this call (no 'hung' window, failover.ts). Set by
+// withDeadline's first-answer timer and by the agent strategy's native cut on
+// an unanswered leg of a two-leg call (strategy/agent.ts), the same moment.
+export function markFirstAnswerCut<E>(err: E): E {
+  if (err && typeof err === 'object') (err as { firstAnswerCut?: boolean }).firstAnswerCut = true;
+  return err;
+}
+
+export function isFirstAnswerCut(err: ErrorLike | null | undefined): boolean {
+  const inner = unwrapSdkError(err) as { firstAnswerCut?: unknown } | null | undefined;
+  return isAgentDeadline(err) && inner?.firstAnswerCut === true;
+}
+
+// The call ran out of time: the provider request timeout or the agent deadline.
+// Both fail over, at most once per call (see the timeout section in failover.ts).
+export function isCallTimeout(err: ErrorLike | null | undefined): boolean {
+  return isProviderRequestTimeout(err) || isAgentDeadline(err);
 }
 
 // Short reason string for logs. A transport failure surfaces as undici's opaque
@@ -1093,6 +1131,6 @@ export function retryAfterMs(err: any): number | null {
 // saying "come back much later", and the right move is to throw immediately so
 // withFailover can try the configured backup leg NOW (issue #738). Kept well
 // under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
-// honoured wait can't blow the deadline and surface as AgentDeadlineError,
-// which matches no failover classifier (PR #751 review).
+// honoured wait can't blow the deadline: the backup should get the call while
+// its budget is fresh, not after the primary slept through it (PR #751 review).
 export const MAX_RETRY_AFTER_MS = 15_000;

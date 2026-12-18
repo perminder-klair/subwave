@@ -118,6 +118,8 @@ const REQUEST_TTL_MS = 10 * 60 * 1000;
 // raised it is not cut off here, and the fallback that deadline promises runs
 // after it: the interpreter, then the library lookup, which needs no model. The
 // ceiling is therefore the agent's deadline plus a reserve for that fallback.
+// A backup rerun of the agent (a primary that timed out) never eats into the
+// catalogue's part of it (requestAgentTimeLeftMs).
 // `llm.requestTimeoutMs` bounds one generation, never the whole request.
 const REQUEST_FALLBACK_RESERVE_MS = 45_000;
 // Held back from the interpreter, so a slow one still leaves the literal parse
@@ -144,10 +146,18 @@ function requestIntroTimeoutMs(entry: ListenerRequestEntry): number {
   return Math.max(0, Math.min(requestTimeLeftMs(entry) - REQUEST_QUEUE_RESERVE_MS, requestGenerationTimeoutMs()));
 }
 
+// The time left before the catalogue's reserve. The request agent gets it as
+// its cap, read as each failover leg starts: the primary keeps its own
+// deadline (well inside it), and a backup rerun gets only what is left, so the
+// ceiling never cancels a backup run in place of the fallback.
+function requestAgentTimeLeftMs(entry: ListenerRequestEntry): number {
+  return Math.max(0, requestTimeLeftMs(entry) - REQUEST_CATALOGUE_RESERVE_MS);
+}
+
 // What a model may spend with no track in hand and still leave the catalogue its
 // reserve: the interpreter, and a re-pick, which needs the library if it fails.
 function requestReadingTimeoutMs(entry: ListenerRequestEntry): number {
-  return Math.max(0, Math.min(requestTimeLeftMs(entry) - REQUEST_CATALOGUE_RESERVE_MS, requestGenerationTimeoutMs()));
+  return Math.min(requestAgentTimeLeftMs(entry), requestGenerationTimeoutMs());
 }
 
 function throwIfRequestResolutionAborted(signal?: AbortSignal): void {
@@ -738,6 +748,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         signal,
         introBudgetMs: () => requestIntroTimeoutMs(entry),
         repickBudgetMs: () => requestReadingTimeoutMs(entry),
+        agentBudgetMs: () => requestAgentTimeLeftMs(entry),
         onEvidenceRun: noteEvidenceRun,
         onQueueCommit: () => { entry.committed = true; },
       });
