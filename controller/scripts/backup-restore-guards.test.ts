@@ -175,6 +175,18 @@ test('a restored library.db forgets the walk: hearts wait for the next clean one
   assert.equal(lastWalk(), null);
 });
 
+test('a restored library.db drops the maintenance card\'s stored report, which described the old file', async () => {
+  const { REPORT_FILE } = await import('../src/music/db-maintenance-state.js');
+  const report = path.join(stateRoot, REPORT_FILE);
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal((await restore(backupOf([['library.db', Buffer.alloc(0)]]))).status, 200);
+  assert.equal(existsSync(report), false);
+  // A restore without a library.db leaves it.
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal((await restore(backupOf([['sfx/other.mp3', 'x']]))).status, 200);
+  assert.equal(existsSync(report), true);
+});
+
 test('a backup carries the never-play list', async () => {
   const zip = new AdmZip(await backupZipBuffer());
   const member = zip.getEntry('blocklist.json');

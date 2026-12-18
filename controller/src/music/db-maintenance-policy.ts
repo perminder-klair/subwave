@@ -24,6 +24,9 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_DB = 'library.db';
 
+// The admin card's stored report (db-maintenance-state.ts), in the state dir.
+export const REPORT_FILE = 'db-maintenance-report.json';
+
 // ── Paths ──────────────────────────────────────────────────────────────────
 
 // The file a `--db` name points at, which must sit inside the state dir: the

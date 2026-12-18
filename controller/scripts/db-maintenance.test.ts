@@ -359,6 +359,29 @@ test('vacuum: shrinks a database after deletes, integrity ok, rollback copy kept
   assert.equal(copies('vac.db').length, 2);
 });
 
+test('a rebuild or a vacuum drops the admin card\'s stored report of that database, and only of that one', () => {
+  const report = join(stateDir, policy.REPORT_FILE);
+  makeLibraryLike('stale.db');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false, 'gone after a vacuum');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['rebuild', 'big', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false, 'gone after a rebuild');
+  // Another database's report stays; a dry run and a refusal leave it too.
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), true, 'another database\'s report kept');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--dry-run'], envFor().env), 0);
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db'], envFor({ freeBytes: () => 0 }).env), 1);
+  assert.equal(existsSync(report), true, 'kept when nothing was written');
+  // Unreadable: it says nothing either way, so it goes with the write.
+  writeFileSync(report, '{ not json');
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false);
+});
+
 test('vacuum: SQLite\'s temp dir short of the scratch copy refuses after the rollback copy, writing nothing else', () => {
   const path = makeLibraryLike('scratch.db');
   const before = statSync(path).size;

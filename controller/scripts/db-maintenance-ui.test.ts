@@ -350,6 +350,27 @@ test('POST report: a background refresh, one at a time, then GET serves it', asy
   }
 });
 
+test('a restore drops the stored report, and a scan still running over the old file stores nothing', async () => {
+  const dir = freshDir();
+  writeFileSync(join(dir, state.REPORT_FILE), JSON.stringify({ db: 'library.db' }));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const report = {
+    db: 'library.db', takenAt: '2026-12-17T10:00:00.000Z', durationMs: 1, fileBytes: 10, pageSize: 4096, pageCount: 3,
+    freelistBytes: 0, journalMode: 'wal', unusedBytes: 0, vacuumEstimateBytes: 0, btreeCount: 0, top: [], flagged: [], withoutRowidFine: [],
+  };
+  assert.equal(state.requestReportRefresh({ stateDir: dir, runner: async () => { await gate; return report; } }).started, true);
+  state.forgetLibraryReport(dir);
+  assert.equal(existsSync(join(dir, state.REPORT_FILE)), false, 'the old report goes at once');
+  release();
+  await state.reportRefreshSettled();
+  assert.equal(existsSync(join(dir, state.REPORT_FILE)), false, 'the scan of the replaced file is not stored');
+  // The next scan stores as usual.
+  state.requestReportRefresh({ stateDir: dir, runner: async () => report });
+  await state.reportRefreshSettled();
+  assert.equal(state.readStoredReport(dir)?.durationMs, 1);
+});
+
 test('a failed refresh says why and keeps the last report', async () => {
   const dir = freshDir();
   const s = await serve(dir, { runner: async () => { throw new Error('no dbstat'); } });

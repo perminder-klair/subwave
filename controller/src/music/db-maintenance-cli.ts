@@ -33,10 +33,10 @@
 // maintenance run must not migrate the schema it is measuring.
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
-import { accessSync, constants, existsSync, realpathSync, statSync, statfsSync, unlinkSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, statfsSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
-  type BtreeStat, type MaintenanceArgs, type ScratchDisk, USAGE, judgeWithoutRowid, mb, measureCopyName, parseArgs,
+  type BtreeStat, type MaintenanceArgs, type ScratchDisk, REPORT_FILE, USAGE, judgeWithoutRowid, mb, measureCopyName, parseArgs,
   quoteIdent, rebuildTempName, resolveDbPath, rollbackCopyName, rowidCreateSql, spaceRefusal,
   sqliteTempDirCandidates, vacuumBytesNeeded, vacuumEstimateBytes, vacuumSpaceRefusal,
 } from './db-maintenance-policy.js';
@@ -96,6 +96,28 @@ export function scratchDisk(dbDir: string, freeBytes: (dir: string) => number = 
 
 function scratchFor(dbDir: string, env: RunEnv): ScratchDisk | null {
   return env.scratch !== undefined ? env.scratch : scratchDisk(dbDir, env.freeBytes ?? diskFree);
+}
+
+// The admin card's stored report describes the file as it was: a write that
+// changed the file (a rebuild, a vacuum, a backup restore through
+// db-maintenance-state.ts forgetLibraryReport) drops it, so the card never
+// offers a vacuum's figure for pages already given back. Kept when it names
+// another database; dropped when it cannot be read, since it then says
+// nothing either way.
+export function forgetStoredReport(stateDir: string, path: string): void {
+  const file = join(stateDir, REPORT_FILE);
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return; // none stored
+  }
+  let db: unknown;
+  try {
+    db = (JSON.parse(text) as { db?: unknown } | null)?.db;
+  } catch { /* unreadable */ }
+  if (typeof db === 'string' && db !== relative(resolve(stateDir), resolve(path))) return;
+  try { unlinkSync(file); } catch { /* gone meanwhile */ }
 }
 
 // The database plus its WAL sidecar: what it takes on disk now.
@@ -448,6 +470,7 @@ export function runRebuild(path: string, args: Pick<MaintenanceArgs, 'tables' | 
       done.push(p.table);
       log(`[db-maintenance] rebuilt ${p.table} as a rowid table: ${p.rows} rows, ${p.indexSql.length} indexes, ${p.triggerSql.length} triggers`);
     }
+    forgetStoredReport(env.stateDir, path);
     const afterBytes = fileBytes(path);
     log(`[db-maintenance] ${basename(path)}: ${mb(beforeBytes)} → ${mb(afterBytes)}; the old pages are on the free list now: run vacuum to give them back to the disk`);
     if (rollbackCopy) log(`[db-maintenance] keep ${rollbackCopy} until the station runs fine, then delete it by hand`);
@@ -492,6 +515,7 @@ export function runVacuum(path: string, args: Pick<MaintenanceArgs, 'dryRun' | '
     if (check.length !== 1 || check[0] !== 'ok') {
       throw new Error(`integrity_check after VACUUM: ${integrity}.${rollbackCopy ? ` Restore the rollback copy ${rollbackCopy} over ${path} before starting the controller.` : ''}`);
     }
+    forgetStoredReport(env.stateDir, path);
     const afterBytes = fileBytes(path);
     log(`[db-maintenance] VACUUM done, integrity_check ok: ${mb(beforeBytes)} → ${mb(afterBytes)} (${mb(beforeBytes - afterBytes)} back)`);
     if (rollbackCopy) log(`[db-maintenance] keep ${rollbackCopy} until the station runs fine, then delete it by hand`);

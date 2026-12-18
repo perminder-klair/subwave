@@ -6,7 +6,9 @@
 // - db-maintenance-report.json: the last report. The dbstat scan behind it
 //   reads every page (seconds on a 2 GB library), so it never runs on the read
 //   path: GET serves this file (null until taken), and only
-//   requestReportRefresh() scans, in a worker thread, one at a time.
+//   requestReportRefresh() scans, in a worker thread, one at a time. A write
+//   that changes the file drops it (cli forgetStoredReport: a rebuild, a
+//   vacuum, from the CLI or the boot run; forgetLibraryReport: a restore).
 // - db-maintenance-pending.json: "vacuum on next restart". The boot hook,
 //   runPendingDbMaintenance(), runs it before the library is opened for
 //   service: rollback copy, `rebuild --auto` when asked, VACUUM, then
@@ -35,13 +37,13 @@ import {
 } from '../schemas/db-maintenance.js';
 import { writeFileAtomicSync } from '../util/atomic-file.js';
 import {
-  type Log, type Report, Refusal, diskFree, fileBytes, runRebuild, runVacuum, scratchDisk,
+  type Log, type Report, Refusal, diskFree, fileBytes, forgetStoredReport, runRebuild, runVacuum, scratchDisk,
 } from './db-maintenance-cli.js';
 import {
-  type ScratchDisk, DEFAULT_DB, isRollbackCopyName, resolveDbPath, vacuumBytesNeeded, vacuumSpaceRefusal,
+  type ScratchDisk, DEFAULT_DB, REPORT_FILE, isRollbackCopyName, resolveDbPath, vacuumBytesNeeded, vacuumSpaceRefusal,
 } from './db-maintenance-policy.js';
 
-export const REPORT_FILE = 'db-maintenance-report.json';
+export { REPORT_FILE };
 export const PENDING_FILE = 'db-maintenance-pending.json';
 export const LAST_RUN_FILE = 'db-maintenance-last-run.json';
 
@@ -137,15 +139,23 @@ export const reportInWorker: ReportRunner = (stateDir, db) => new Promise((resol
 
 let refreshing: Promise<void> | null = null;
 let refreshError: string | null = null;
+// Bumped by forgetLibraryReport(): a scan that began before a restore read the
+// replaced file, so it stores nothing.
+let reportGeneration = 0;
 
 // One refresh at a time: a second press while one runs joins it.
 export function requestReportRefresh(opts: { stateDir: string; db?: string; runner?: ReportRunner }): { started: boolean } {
   if (refreshing) return { started: false };
   const db = opts.db ?? DEFAULT_DB;
   const runner = opts.runner ?? reportInWorker;
+  const generation = reportGeneration;
   refreshing = (async () => {
     try {
       const report = await runner(opts.stateDir, db);
+      if (generation !== reportGeneration) {
+        console.log('[db-maintenance] report dropped: library.db was replaced while it was taken');
+        return;
+      }
       writeJson(join(opts.stateDir, REPORT_FILE), report);
       refreshError = null;
     } catch (err) {
@@ -156,6 +166,13 @@ export function requestReportRefresh(opts: { stateDir: string; db?: string; runn
     }
   })();
   return { started: true };
+}
+
+// A backup restore replaced library.db (routes/backup.ts): its stored report,
+// and any scan still running over the old file, describe a file that is gone.
+export function forgetLibraryReport(stateDir: string): void {
+  reportGeneration++;
+  forgetStoredReport(stateDir, join(stateDir, DEFAULT_DB));
 }
 
 export function reportRefreshState(): { refreshing: boolean; refreshError: string | null } {
@@ -364,8 +381,6 @@ function runPending(env: BootEnv, log: Log): DbMaintenanceRunResult | null {
       result.integrity = v.integrity ?? null;
     }
     result.ok = true;
-    // The stored report describes the file before the run.
-    removeIfThere(join(stateDir, REPORT_FILE));
   } catch (err) {
     result.ok = false;
     result.refused = err instanceof Refusal;
