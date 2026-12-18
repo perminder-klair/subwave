@@ -608,16 +608,37 @@ export function isQuotaOrAuthError(err: ErrorLike | null | undefined): boolean {
 // A quota refusal that names the model it counts (Gemini's per-model free
 // tier: "Quota exceeded for metric: …, limit: 50, model: gemini-2.5-pro"). It
 // is that model's, not the key's: another model on the same key still
-// answers, so hold.ts holds only the model (failureScope).
+// answers, so hold.ts holds only the model (failureScope). Money is never a
+// model's: an account out of credit or balance, or a 402, is refused on every
+// model whichever one the message happens to name ("Insufficient credits for
+// model: …").
 const MODEL_QUOTA_RE = /\bmodel\s*[:=]|\bper[ _-]?model\b/i;
+const ACCOUNT_FUNDS_RE = /\bcredits?\b|\bbalance\b|\bfunds\b|\bpayment\b|\bafford\b/i;
 
 export function isModelQuota(err: ErrorLike | null | undefined): boolean {
   if (!err) return false;
   err = unwrapSdkError(err);
   const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
-  if (status === 401 || status === 403) return false;
+  if (status === 401 || status === 402 || status === 403) return false;
   const msg = providerMessage(err);
-  return QUOTA_RE.test(msg) && MODEL_QUOTA_RE.test(msg);
+  return QUOTA_RE.test(msg) && MODEL_QUOTA_RE.test(msg) && !ACCOUNT_FUNDS_RE.test(msg);
+}
+
+// A refusal of the key itself, which every model it reaches meets alike: a
+// rejected key (401, or auth wording), an account that must pay (402), a
+// quota that does not name its model, or the DJ Brain's monthly cap. A 403
+// with none of that wording is not one: it is the model's or the request's
+// (a moderation flag, a region-locked or gated model), so hold.ts holds only
+// that model (failureScope) and a backup on the same key still takes the call.
+export function isKeyRefusal(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 402) return true;
+  const msg = providerMessage(err);
+  if (AUTH_RE.test(msg)) return true;
+  if (upstreamErrorCode(err) === BRAIN_CAP_CODE || BRAIN_CAP_RE.test(msg)) return true;
+  return QUOTA_RE.test(msg) && !isModelQuota(err);
 }
 
 // A reachable gateway relayed a SATURATED upstream (#671). Kept tight so it

@@ -17,6 +17,8 @@ const store = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
 const { withFailover, resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
 const hold = await import('../src/llm/internal/core/hold.js');
+const { isModelQuota } = await import('../src/llm/internal/core/pure.js');
+type QuotaErr = Parameters<typeof isModelQuota>[0];
 const { withPermanentNotRetryable } = await import('../src/llm/internal/core/generation.js');
 const { holdsSnapshot } = await import('../src/llm/log.js');
 const { recentCalls } = await import('../src/llm/internal/telemetry/log.js');
@@ -244,6 +246,23 @@ test('classifyFailure and holdMs', () => {
   assert.equal(hold.failureScope(Object.assign(new Error('You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50, model: gemini-2.5-pro'), { statusCode: 429 })), 'model', 'a quota naming its model is that model\'s');
   assert.equal(hold.failureScope(Object.assign(new Error('model "x" not found, try pulling it first'), { statusCode: 404 })), 'model');
   assert.equal(hold.failureScope(unavailable()), 'model');
+  // A 403 is the key's only with auth wording; otherwise it is the model's or
+  // the request's (moderation, a region-locked or gated model).
+  assert.equal(hold.failureScope(Object.assign(new Error('Your chosen model requires moderation and your input was flagged'), { statusCode: 403 })), 'model', 'a moderation flag');
+  assert.equal(hold.failureScope(Object.assign(new Error('This model is not available in your region.'), { statusCode: 403 })), 'model', 'a region-locked model');
+  assert.equal(hold.failureScope(Object.assign(new Error('Your organization must be verified to use the model `o3`.'), { statusCode: 403 })), 'model', 'a gated model');
+  assert.equal(hold.failureScope(Object.assign(new Error('API key not valid. Please pass a valid API key.'), { statusCode: 403 })), 'host', 'a 403 that names the key');
+  assert.equal(hold.failureScope(Object.assign(new Error('Payment Required'), { statusCode: 402 })), 'host');
+  // Money is the account's even when the message names a model.
+  const credits = Object.assign(new Error('Insufficient credits for model: openai/gpt-5. Add more credits to continue.'), { statusCode: 402 });
+  assert.equal(isModelQuota(credits as QuotaErr), false);
+  assert.equal(hold.failureScope(credits), 'host', 'a 402 naming a model is the account\'s');
+  const balance = Object.assign(new Error('Quota exceeded: insufficient balance (model: deepseek-chat)'), { statusCode: 429 });
+  assert.equal(isModelQuota(balance as QuotaErr), false);
+  assert.equal(hold.failureScope(balance), 'host', 'a balance refusal naming a model is the account\'s');
+  const gemini = Object.assign(new Error('You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50, model: gemini-2.5-pro'), { statusCode: 429 });
+  assert.equal(isModelQuota(gemini as QuotaErr), true, 'Gemini\'s per-model free tier, billing wording and all');
+  assert.equal(hold.failureScope(gemini), 'model');
   const t = hold.holdTarget('ollama', 'ollama:a', 'http://h:11434', '');
   assert.equal(t.host, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').host, 'two models on one host share its key');
   assert.notEqual(t.model, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').model);

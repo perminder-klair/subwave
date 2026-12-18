@@ -70,6 +70,18 @@ test('the catalogue, the normaliser and the validator', () => {
   assert.throws(() => validateCallModels({ notAKind: 'a' }, 'llm.callModels'), /unknown call kind "notAKind"/);
   assert.throws(() => validateCallModels({ djAgentPick: 1 }, 'llm.callModels'), /must be a model id/);
   assert.throws(() => validateCallModels('x', 'llm.callModels'), /must be an object/);
+  // One rule, two readers: a row the validator refuses is exactly a row the
+  // normaliser drops, and one it accepts reads the same through both.
+  const rows: Array<[string, unknown]> = [
+    ['djAgentPick', ' a '], ['djAgentPick', ''], ['djAgentPick', '   '], ['djAgentPick', 3], ['djAgentPick', null],
+    ['djAgentPick', 'x'.repeat(200)], ['djAgentPick', 'x'.repeat(201)], ['nope', 'a'], ['tag-library-batch', 'a'],
+  ];
+  for (const [k, m] of rows) {
+    let strict: Record<string, string> | null = null;
+    try { strict = validateCallModels({ [k]: m }, 'llm.callModels'); } catch { /* refused */ }
+    assert.deepEqual(normalizeCallModels({ [k]: m }), strict ?? {}, `${k}: ${JSON.stringify(m)}`);
+  }
+  assert.throws(() => validateCallModels({ djAgentPick: 'x'.repeat(201) }, 'llm.callModels'), /llm\.callModels\.djAgentPick is longer than 200 characters/);
   assert.equal(callModelFor({ djAgentPick: 'tools' }, 'djAgentPick'), 'tools');
   assert.equal(callModelFor({ djAgentPick: 'tools' }, 'generateLink'), undefined, 'no row: the leg keeps its own model');
   assert.equal(callModelFor(undefined, 'djAgentPick'), undefined);
@@ -333,27 +345,89 @@ test('a down server holds every model on it, a retired model only itself (#2616 
   resetFailoverStickyForTest();
 });
 
+test('a model-specific 403 holds only its model: a backup on the same provider and key still takes the call', async () => {
+  // A moderation flag or a region-locked model says nothing about the key, so
+  // a backup on the primary's own provider, server and key is still sent the
+  // call, and stays usable after it. Routing off is the plain station.
+  const sameHostBackup = { enabled: true, provider: 'locca', model: 'backup-model', baseUrl: base.baseUrl };
+  const region = () => Object.assign(new Error('This model is not available in your region.'), { statusCode: 403 });
+  const { holdsSnapshot } = await import('../src/llm/log.js');
+  for (const routing of [false, true]) {
+    await configure({ ...base, callRouting: routing, callModels: { djAgentPick: 'tool-model' }, fallback: sameHostBackup });
+    resetFailoverStickyForTest();
+    const refusedModel = routing ? 'locca:tool-model' : 'locca:main-model';
+    const legs: string[] = [];
+    const run = (kind: string) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
+      legs.push(leg.label);
+      if (leg.label === refusedModel) throw region();
+      return { value: leg.label, via: 'test' };
+    }));
+    const tag = `routing ${routing ? 'on' : 'off'}`;
+    assert.equal(await run('djAgentPick'), 'locca:backup-model', `${tag}: the backup on the same key takes the call`);
+    assert.deepEqual(legs, [refusedModel, 'locca:backup-model']);
+    assert.deepEqual(holdsSnapshot().map(h => h.target), [refusedModel], `${tag}: only the refused model is held`);
+    // The refused model is paused, not re-asked: the next pick goes straight to the backup.
+    legs.length = 0;
+    assert.equal(await run('djAgentPick'), 'locca:backup-model');
+    assert.deepEqual(legs, ['locca:backup-model'], `${tag}: the held model is not called`);
+    if (routing) {
+      // The leg's own model on the same key is untouched.
+      legs.length = 0;
+      assert.equal(await run('generateLink'), 'locca:main-model');
+      assert.deepEqual(legs, ['locca:main-model']);
+    }
+  }
+
+  // A refusal of the key itself is the contrast: the backup on that key is held with it.
+  await configure({ ...base, fallback: sameHostBackup });
+  resetFailoverStickyForTest();
+  const backupCalls: string[] = [];
+  const rejected = await quietly(() => withFailover('generateLink', () => ({}), async (leg: any) => {
+    if (leg.label === 'locca:backup-model') backupCalls.push(leg.label);
+    throw Object.assign(new Error('Unauthorized'), { statusCode: 401 });
+  })).then(() => null, (e: any) => e);
+  assert.equal(rejected?.statusCode, 401);
+  assert.deepEqual(backupCalls, [], 'a rejected key is not re-sent to another model on it');
+  resetFailoverStickyForTest();
+});
+
 test('a routed model on an Auto-detect compatible leg is detected as itself, on both legs', async () => {
   // The model id is detection evidence (compat-detect.ts): a `claude-…` row
   // behind a LAN proxy is hosted while the leg's own local model is not, so the
-  // row's model must reach the leg before its mode is resolved.
-  const { detectCompatibleMode, clearCompatDetectionCache } = await import('../src/llm/internal/provider/compat-detect.js');
-  clearCompatDetectionCache();
+  // row's model must reach the leg before its mode is resolved, and boot and
+  // save (warmCompatDetection) must probe each row's model, not only the leg's.
+  const { clearCompatDetectionCache, cachedCompatDetection } = await import('../src/llm/internal/provider/compat-detect.js');
+  const { warmCompatDetection } = await import('../src/llm/internal/provider/legs.js');
   const baseUrl = 'http://127.0.0.1:1/v1';
   const leg = { provider: 'openai-compatible', compatibleMode: 'auto', model: 'qwen3:8b', baseUrl, providerBaseUrls: { 'openai-compatible': baseUrl } };
   await configure({
-    ...leg, callRouting: true, callModels: { djAgentPick: 'claude-sonnet-4-5' },
+    ...leg, callRouting: true, callModels: { djAgentPick: 'claude-sonnet-4-5', djAgentRepick: 'claude-sonnet-4-5', generateLink: 'qwen3:8b' },
     fallback: { ...leg, enabled: true, model: 'llama3.1:8b', callRouting: true, callModels: { djAgentPick: 'gpt-5-mini' } },
   });
-  const opts = { timeoutMs: 300 } as any;
-  assert.equal((await detectCompatibleMode({ baseUrl, model: 'qwen3:8b' }, opts)).mode, null);
-  assert.equal((await detectCompatibleMode({ baseUrl, model: 'claude-sonnet-4-5' }, opts)).mode, 'hosted');
-  assert.equal((await detectCompatibleMode({ baseUrl, model: 'llama3.1:8b' }, opts)).mode, null);
-  assert.equal((await detectCompatibleMode({ baseUrl, model: 'gpt-5-mini' }, opts)).mode, 'hosted');
+  // Nothing seeded: the warm-up alone is what the legs read.
+  clearCompatDetectionCache();
+  assert.equal(cachedCompatDetection({ baseUrl, model: 'claude-sonnet-4-5' }), null);
+  const warmed = await warmCompatDetection();
+  assert.deepEqual(
+    warmed.map(w => [w.leg, w.model ?? '(own)', w.detection.mode]).sort(),
+    [
+      ['fallback', '(own)', null],
+      ['fallback', 'gpt-5-mini', 'hosted'],
+      ['primary', '(own)', null],
+      ['primary', 'claude-sonnet-4-5', 'hosted'],
+    ],
+    'each leg\'s own model and each distinct routed model, once; a row on the leg\'s own model is not probed twice',
+  );
   assert.equal(primaryLeg('djAgentPick').cfg.compatibleMode, 'hosted');
+  assert.equal(primaryLeg('djAgentRepick').cfg.compatibleMode, 'hosted');
   assert.equal(primaryLeg('generateLink').cfg.compatibleMode, 'local', 'the leg\'s own model keeps its own mode');
   assert.equal(fallbackLeg('djAgentPick')!.cfg.compatibleMode, 'hosted');
   assert.equal(fallbackLeg('generateLink')!.cfg.compatibleMode, 'local');
+
+  // Routing off: the table is kept but nothing in it is probed.
+  await configure({ ...leg, callRouting: false, callModels: { djAgentPick: 'claude-sonnet-4-5' } });
+  clearCompatDetectionCache();
+  assert.deepEqual((await warmCompatDetection()).map(w => w.model ?? '(own)'), ['(own)']);
   clearCompatDetectionCache();
 });
 

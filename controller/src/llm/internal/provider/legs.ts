@@ -163,19 +163,33 @@ export async function probeLegReachable(leg: Leg, timeoutMs = 3000): Promise<boo
 // Probe every leg set to `auto` now and wait for the answers, so the first
 // model call after boot or a settings save already runs in the detected mode
 // instead of spending one call as `local` while a background probe finishes.
-// Never throws; a leg that cannot be read is skipped.
-export async function warmCompatDetection(): Promise<Array<{ leg: 'primary' | 'fallback'; detection: CompatDetection }>> {
+// The mode is detected per model id (compat-detect.ts keys on base URL +
+// model), so each per-call model a leg routes to (schemas/llm-call-models.ts)
+// is probed too, as itself: a routed `claude-…` behind a LAN proxy would
+// otherwise spend its first call driven as the leg's local model. Such an
+// entry names its `model`; the leg's own does not. Never throws; a leg that
+// cannot be read is skipped.
+export interface CompatWarmResult { leg: 'primary' | 'fallback'; model?: string; detection: CompatDetection }
+
+export async function warmCompatDetection(): Promise<CompatWarmResult[]> {
   const llm = settings.get().llm;
   const legs: Array<['primary' | 'fallback', any]> = [['primary', llm]];
   if (llm?.fallback?.enabled) legs.push(['fallback', llm.fallback]);
-  const out: Array<{ leg: 'primary' | 'fallback'; detection: CompatDetection }> = [];
+  const probes: Array<Promise<CompatWarmResult | null>> = [];
   for (const [leg, cfg] of legs) {
     if (cfg?.provider !== 'openai-compatible' || cfg.compatibleMode !== 'auto') continue;
-    try {
-      const detection = await detectCompatibleMode({ ...cfg, apiKey: settings.llmKeyFor(cfg.provider) });
-      out.push({ leg, detection });
-    } catch { /* detectCompatibleMode never rejects; belt and braces */ }
+    const apiKey = settings.llmKeyFor(cfg.provider);
+    const own = String(cfg.model || '').trim();
+    const routed = [...new Set(Object.values(routedModels(cfg) ?? {}).map((m) => String(m).trim()))]
+      .filter((m) => m && m !== own);
+    for (const model of [undefined, ...routed]) {
+      probes.push(
+        detectCompatibleMode({ ...cfg, ...(model ? { model } : {}), apiKey })
+          .then((detection) => ({ leg, ...(model ? { model } : {}), detection }))
+          .catch(() => null), // detectCompatibleMode never rejects; belt and braces
+      );
+    }
   }
-  return out;
+  return (await Promise.all(probes)).filter((r): r is CompatWarmResult => r != null);
 }
 

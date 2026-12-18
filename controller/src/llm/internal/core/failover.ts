@@ -177,7 +177,11 @@ function logFailurePreview(kind: string, err: any) {
 // models of a dead host both go straight to the backup; an exhausted or hung
 // window to the one model (model label + server), since a server with one
 // model unloaded or cold still serves the others. An operator who switches
-// the primary's server or model in Settings gets the new one tried at once.
+// the primary's server in Settings gets the new one tried at once, and so
+// does a new model under an exhausted or hung window; a new model on a server
+// whose unreachable window still runs stays behind it, since the server is
+// what is down (the window ends at its expiry, or sooner when the provider's
+// reachability probe finds the server answering).
 // Sticky never applies to pinned calls (an explicit leg choice) and only ever
 // routes TO a configured backup — with none, the primary still gets its try.
 

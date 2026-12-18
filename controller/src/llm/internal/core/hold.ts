@@ -29,18 +29,22 @@
 // request; callers take the path they already take when the model fails.
 // When it expires, ONE call is let through as the probe (the others still
 // wait); its success clears the hold, its failure lengthens it. A hold is
-// keyed by target, model and a hash of the key, so changing any of them in
-// Settings starts clean. Process-local: a restart forgets it, which costs one
-// probe.
+// keyed by target and a hash of the key, so a new key in Settings starts
+// clean, and so does a new target. Process-local: a restart forgets it, which
+// costs one probe.
 //
 // An LLM leg is two targets (HoldTarget): its host (provider, endpoint and
 // key) and the model on it. A leg with per-call models (schemas/
 // llm-call-models.ts) sends several models to one host, and what a failure
-// says decides which it holds (failureScope): an unreachable host, a rejected
-// key or a spent quota is the host's, so every model on it waits after two
-// failed calls in all, not two per model; a retired model, a 5xx or a rate
-// limit stays the model's, so a healthy model on the same host keeps working.
-// A call is turned away while either of its two is held.
+// says decides which it holds (failureScope): an unreachable host or a
+// refusal of the key itself (401, 402, auth wording, a quota that names no
+// model: pure.ts isKeyRefusal) is the host's, so every model on it waits
+// after two failed calls in all, not two per model, and a new model in
+// Settings stays held with it; any other 403 (a moderation flag, a
+// region-locked or gated model), a retired model, a quota naming its model,
+// a 5xx or a rate limit stays the model's, so a healthy model on the same
+// host and key, a backup there included, keeps working and a new model starts
+// clean. A call is turned away while either of its two is held.
 //
 // A failure no rule above reads still settles the probe: one with an HTTP
 // status (a 400, say) means the target answered, which clears the hold, and
@@ -55,7 +59,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import {
-  errReason, retryAfterMs, isGenerationControlError, isModelQuota, isModelUnavailable, isQuotaOrAuthError,
+  errReason, retryAfterMs, isGenerationControlError, isKeyRefusal, isModelQuota, isModelUnavailable, isQuotaOrAuthError,
   isRateLimited, isServerExhausted, isTransient, isUnreachable, isUpstreamOverloaded, unwrapSdkError,
 } from './pure.js';
 
@@ -141,13 +145,13 @@ export function holdTarget(provider: string, label: string, endpoint: string, ap
   };
 }
 
-/** Whose failure this is: the host's (unreachable, a rejected key or a spent
- *  quota: every model it serves fails the same) or one model's (retired, a
- *  quota that names the model, a 5xx, a rate limit). Pure. */
+/** Whose failure this is: the host's (unreachable, or the key itself refused:
+ *  every model it serves fails the same) or one model's (retired, any other
+ *  403, a quota that names the model, a 5xx, a rate limit). Pure. */
 export function failureScope(err: unknown): 'host' | 'model' {
   const e = err as Parameters<typeof isModelUnavailable>[0];
   if (!e || isModelUnavailable(e) || isModelQuota(e)) return 'model';
-  return isUnreachable(e) || isQuotaOrAuthError(e) ? 'host' : 'model';
+  return isUnreachable(e) || isKeyRefusal(e) ? 'host' : 'model';
 }
 
 function keysOf(target: string | HoldTarget): string[] {

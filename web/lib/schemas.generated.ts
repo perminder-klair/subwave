@@ -1085,15 +1085,31 @@ export function isLlmCallKind(v: unknown): v is string {
   return typeof v === 'string' && KIND_IDS.has(v);
 }
 
+// One row of a map: its model id, trimmed ('' clears the row), or the
+// problem with it. The one rule both readers below apply: the normaliser drops
+// a row with a problem, the validator refuses it with the problem's message.
+type CallModelRow = { model: string; problem?: undefined } | { model?: undefined; problem: (label: string) => string };
+
+function callModelRow(kind: string, model: unknown): CallModelRow {
+  if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
+  if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
+  const id = model.trim();
+  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  return { model: id };
+}
+
+function isCallModelMap(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 /** Stored value → the map: known kinds with a non-empty model id, trimmed.
  *  Anything else is dropped, so a malformed file reads as "no overrides". */
 export function normalizeCallModels(v: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
-  for (const [k, m] of Object.entries(v as Record<string, unknown>)) {
-    if (!isLlmCallKind(k) || typeof m !== 'string') continue;
-    const id = m.trim();
-    if (id && id.length <= LLM_CALL_MODEL_MAX) out[k] = id;
+  if (!isCallModelMap(v)) return out;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.model) out[k] = row.model;
   }
   return out;
 }
@@ -1101,14 +1117,12 @@ export function normalizeCallModels(v: unknown): Record<string, string> {
 /** A PATCH value → the map, or the first problem as a message. An empty
  *  string clears that kind; the editor always sends the whole map. */
 export function validateCallModels(v: unknown, label: string): Record<string, string> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label} must be an object of call kind → model id`);
+  if (!isCallModelMap(v)) throw new Error(`${label} must be an object of call kind → model id`);
   const out: Record<string, string> = {};
-  for (const [k, m] of Object.entries(v as Record<string, unknown>)) {
-    if (!isLlmCallKind(k)) throw new Error(`${label}: unknown call kind "${k}"`);
-    if (typeof m !== 'string') throw new Error(`${label}.${k} must be a model id`);
-    const id = m.trim();
-    if (id.length > LLM_CALL_MODEL_MAX) throw new Error(`${label}.${k} is longer than ${LLM_CALL_MODEL_MAX} characters`);
-    if (id) out[k] = id;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.problem) throw new Error(row.problem(label));
+    if (row.model) out[k] = row.model;
   }
   return out;
 }
