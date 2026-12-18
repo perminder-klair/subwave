@@ -667,6 +667,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   let analyzed = 0;
   let failed = 0;
   let orderedDone = 0;
+  let lastProgressAt = 0;
   // Failures since the last success in THIS pass: bad file vs bad pass.
   let consecutiveFailures = 0;
   // Failure stamps held back until the pass proves it may hand them out: a
@@ -1075,7 +1076,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     }
     const done = index + 1;
     orderedDone = done;
-    if (done % 25 === 0 || done === ids.length) {
+    // Slow batches can take minutes to reach 25 tracks. Report on completion only.
+    const now = Date.now();
+    if (done === 1 || done % 25 === 0 || done === ids.length || now - lastProgressAt >= 10_000) {
+      lastProgressAt = now;
       console.log(`[analyze] ${done}/${ids.length} (ok=${analyzed} fail=${failed})`);
       reportProgress({
         phase: 'analyze',
