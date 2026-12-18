@@ -35,9 +35,11 @@ import {
 } from '../schemas/db-maintenance.js';
 import { writeFileAtomicSync } from '../util/atomic-file.js';
 import {
-  type Log, type Report, Refusal, diskFree, fileBytes, runRebuild, runVacuum,
+  type Log, type Report, Refusal, diskFree, fileBytes, runRebuild, runVacuum, scratchDisk,
 } from './db-maintenance-cli.js';
-import { DEFAULT_DB, bootBytesNeeded, bootSpaceRefusal, isRollbackCopyName, resolveDbPath } from './db-maintenance-policy.js';
+import {
+  type ScratchDisk, DEFAULT_DB, isRollbackCopyName, resolveDbPath, vacuumBytesNeeded, vacuumSpaceRefusal,
+} from './db-maintenance-policy.js';
 
 export const REPORT_FILE = 'db-maintenance-report.json';
 export const PENDING_FILE = 'db-maintenance-pending.json';
@@ -255,7 +257,9 @@ export function dbMaintenanceState(stateDir: string, db = DEFAULT_DB, freeBytes:
     rollbackCopies: listRollbackCopies(stateDir, db),
     diskFreeBytes,
     dbBytes,
-    runNeedsBytes: dbBytes == null ? null : bootBytesNeeded(dbBytes, true),
+    // The state dir's share of a boot run; a scratch dir on another disk is
+    // checked by the run itself, which names it when it refuses.
+    runNeedsBytes: dbBytes == null ? null : vacuumBytesNeeded(dbBytes, { backup: true, scratch: scratchDisk(stateDir, freeBytes) }),
   };
 }
 
@@ -267,6 +271,8 @@ export interface BootEnv {
   now?: () => Date;
   freeBytes?: (dir: string) => number;
   busyTimeoutMs?: number;
+  // Tests: SQLite's temp dir as the disk check sees it (cli.scratchDisk()).
+  scratch?: ScratchDisk | null;
   // Tests: the CLI steps, to make one throw.
   steps?: { rebuild?: typeof runRebuild; vacuum?: typeof runVacuum };
 }
@@ -338,10 +344,11 @@ function runPending(env: BootEnv, log: Log): DbMaintenanceRunResult | null {
     if (!existsSync(path)) throw new Refusal(`no database at ${path}`);
     const beforeBytes = fileBytes(path);
     result.beforeBytes = beforeBytes;
-    const free = (env.freeBytes ?? diskFree)(dirname(path));
-    const refusal = bootSpaceRefusal(free, beforeBytes, pending.backup);
+    const freeBytes = env.freeBytes ?? diskFree;
+    const scratch = env.scratch !== undefined ? env.scratch : scratchDisk(dirname(path), freeBytes);
+    const refusal = vacuumSpaceRefusal(freeBytes(dirname(path)), beforeBytes, { backup: pending.backup, scratch });
     if (refusal) throw new Refusal(refusal);
-    const runEnv = { stateDir, log: say, now, freeBytes: env.freeBytes, busyTimeoutMs: env.busyTimeoutMs };
+    const runEnv = { stateDir, log: say, now, freeBytes: env.freeBytes, busyTimeoutMs: env.busyTimeoutMs, scratch };
     let copied = false;
     if (pending.rebuild) {
       const r = (env.steps?.rebuild ?? runRebuild)(path, { tables: [], auto: true, dryRun: false, backup: pending.backup }, runEnv);

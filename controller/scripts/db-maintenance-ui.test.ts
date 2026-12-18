@@ -21,6 +21,7 @@ process.env.STATE_DIR = root;
 const express = (await import('express')).default;
 const state = await import('../src/music/db-maintenance-state.js');
 const policy = await import('../src/music/db-maintenance-policy.js');
+const cli = await import('../src/music/db-maintenance-cli.js');
 const { createDbMaintenanceRouter } = await import('../src/routes/library/db-maintenance.js');
 const { dbMaintenanceStateSchema } = await import('../src/schemas/db-maintenance.js');
 
@@ -111,12 +112,55 @@ test('rollback copy names: the CLI grammar, anchored, and nothing else', () => {
   assert.throws(() => policy.rollbackCopyPattern('sub/x.db'));
 });
 
-test('the boot run needs room for the rollback copy and the VACUUM at once', () => {
+test('the boot run needs room for the rollback copy and the VACUUM at once, its scratch copy included', () => {
   const db = 1000 * 1048576;
-  assert.equal(policy.bootSpaceRefusal(2200 * 1048576, db, true), null);
-  assert.match(policy.bootSpaceRefusal(2199 * 1048576, db, true) ?? '', /not enough free disk for the rollback copy and the VACUUM/);
-  assert.equal(policy.bootSpaceRefusal(1100 * 1048576, db, false), null);
-  assert.match(policy.bootSpaceRefusal(1099 * 1048576, db, false) ?? '', /not enough free disk for VACUUM/);
+  const MB = 1048576;
+  const elsewhere = (freeBytes: number) => ({ dir: '/scratch', freeBytes, sameDisk: false });
+  const sameDisk = { dir: '/var/tmp', freeBytes: 0, sameDisk: true };
+  const refuse = (free: number, backup: boolean, scratch: Parameters<typeof policy.vacuumSpaceRefusal>[2]['scratch']) =>
+    policy.vacuumSpaceRefusal(free, db, { backup, scratch });
+  // Scratch on another disk with room: the copy and the journal here.
+  assert.equal(refuse(2200 * MB, true, elsewhere(1100 * MB)), null);
+  assert.match(refuse(2199 * MB, true, elsewhere(1100 * MB)) ?? '', /not enough free disk for the rollback copy and the VACUUM \(its journal\).*2 × the database size/);
+  assert.equal(refuse(1100 * MB, false, elsewhere(1100 * MB)), null);
+  assert.match(refuse(1099 * MB, false, elsewhere(1100 * MB)) ?? '', /not enough free disk for VACUUM/);
+  // That other disk short of the scratch copy: refused, naming it.
+  assert.match(refuse(2200 * MB, true, elsewhere(1099 * MB)) ?? '', /not enough free disk for VACUUM's scratch copy in \/scratch.*SQLITE_TMPDIR/);
+  // Scratch on the database's own disk: it holds all three (two without the copy).
+  assert.equal(refuse(3300 * MB, true, sameDisk), null);
+  assert.match(refuse(3299 * MB, true, sameDisk) ?? '', /the rollback copy and the VACUUM \(its journal, and its scratch copy in \/var\/tmp on the same disk\).*3 × the database size/);
+  assert.equal(refuse(2200 * MB, false, sameDisk), null);
+  assert.ok(refuse(2199 * MB, false, sameDisk));
+  // Unknown scratch: only the database's disk is judged (the docs name the rest).
+  assert.equal(refuse(2200 * MB, true, null), null);
+  assert.equal(policy.vacuumBytesNeeded(db, { backup: true, scratch: sameDisk }), 3300 * MB);
+  assert.equal(policy.vacuumBytesNeeded(db, { backup: true, scratch: elsewhere(0) }), 2200 * MB);
+});
+
+test('SQLite\'s temp dir: its own search order, the first usable directory', () => {
+  assert.deepEqual(policy.sqliteTempDirCandidates({ SQLITE_TMPDIR: '/a', TMPDIR: '/b' }, '/cwd'), ['/a', '/b', '/var/tmp', '/usr/tmp', '/tmp', '/cwd']);
+  assert.deepEqual(policy.sqliteTempDirCandidates({}, '/cwd'), ['/var/tmp', '/usr/tmp', '/tmp', '/cwd']);
+  const dir = freshDir();
+  const file = join(dir, 'not-a-dir');
+  writeFileSync(file, '');
+  const usable = join(dir, 'tmp');
+  mkdirSync(usable);
+  assert.equal(cli.findSqliteTempDir([join(dir, 'missing'), file, usable]), usable);
+  assert.equal(cli.findSqliteTempDir([join(dir, 'missing')]), null);
+});
+
+test('a scratch disk short of the VACUUM\'s copy refuses the boot run before anything is written', () => {
+  const dir = freshDir();
+  const path = makeDb(dir);
+  flag(dir, { rebuild: false });
+  const r = state.runPendingDbMaintenance({
+    stateDir: dir, ...quiet, now, busyTimeoutMs: 50,
+    scratch: { dir: '/full-scratch', freeBytes: 0, sameDisk: false },
+  });
+  assert.equal(r?.refused, true);
+  assert.match(r?.error ?? '', /VACUUM's scratch copy in \/full-scratch/);
+  assert.deepEqual(copiesIn(dir), [], 'no rollback copy left behind');
+  assert.equal(withoutRowid(path), true);
 });
 
 // ── Boot hook ─────────────────────────────────────────────────────────────
@@ -268,7 +312,7 @@ test('GET serves the stored figures and never scans', async () => {
     assert.equal(body.lastRun, null);
     assert.deepEqual(body.rollbackCopies, []);
     assert.ok(body.dbBytes && body.dbBytes > 0, 'a stat, not a scan');
-    assert.equal(body.runNeedsBytes, policy.bootBytesNeeded(body.dbBytes, true));
+    assert.equal(body.runNeedsBytes, policy.vacuumBytesNeeded(body.dbBytes, { backup: true, scratch: cli.scratchDisk(dir) }));
     assert.equal(scans, 0);
     assert.equal(existsSync(join(dir, state.REPORT_FILE)), false);
   } finally {

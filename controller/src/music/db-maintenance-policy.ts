@@ -88,30 +88,58 @@ export function measureCopyName(dbFile: string, at: Date): string {
 // the current file size; 10 % on top keeps the disk from filling to the byte.
 export const SPACE_MARGIN = 0.10;
 
-export function bytesNeededForCopy(dbBytes: number): number {
-  return Math.ceil(dbBytes * (1 + SPACE_MARGIN));
+// In whole percent, so three copies of 1000 MB need 3300 MB, not a float's
+// byte more.
+export function bytesNeededForCopy(dbBytes: number, copies = 1): number {
+  return Math.ceil((dbBytes * copies * (100 + Math.round(SPACE_MARGIN * 100))) / 100);
 }
 
-export function spaceRefusal(freeBytes: number, dbBytes: number, what: string): string | null {
-  const need = bytesNeededForCopy(dbBytes);
+export function spaceRefusal(freeBytes: number, dbBytes: number, what: string, copies = 1): string | null {
+  const need = bytesNeededForCopy(dbBytes, copies);
   if (freeBytes >= need) return null;
-  return `not enough free disk for ${what}: ${mb(freeBytes)} free, needs ${mb(need)} (the database size + ${Math.round(SPACE_MARGIN * 100)} %)`;
+  const size = copies > 1 ? `${copies} × the database size` : 'the database size';
+  return `not enough free disk for ${what}: ${mb(freeBytes)} free, needs ${mb(need)} (${size} + ${Math.round(SPACE_MARGIN * 100)} %)`;
 }
 
-// The boot run's check before it writes anything: the rollback copy and the
-// VACUUM each need the database's size + 10 % (the CLI checks each step in
-// turn, spaceRefusal), and both land before the old pages go back, so the
-// disk needs room for the two at once. Without a copy, the VACUUM's alone.
-export function bootSpaceRefusal(freeBytes: number, dbBytes: number, backup: boolean): string | null {
-  return backup
-    ? spaceRefusal(freeBytes, dbBytes * 2, 'the rollback copy and the VACUUM')
-    : spaceRefusal(freeBytes, dbBytes, 'VACUUM');
+// Where SQLite writes VACUUM's scratch copy on unix (os_unix.c
+// unixTempFileDir): the first of these that is a directory it can write and
+// enter. Not os.tmpdir(): SQLite tries /var/tmp before /tmp. A VACUUM is only
+// done there when the rebuilt copy is copied back over the database.
+export function sqliteTempDirCandidates(env: Readonly<Record<string, string | undefined>>, cwd: string): string[] {
+  return [env.SQLITE_TMPDIR, env.TMPDIR, '/var/tmp', '/usr/tmp', '/tmp', cwd].filter((d): d is string => !!d);
 }
 
-// What bootSpaceRefusal() asks for, for the admin card to show beside the
-// free disk before the operator flags a run.
-export function bootBytesNeeded(dbBytes: number, backup: boolean): number {
-  return bytesNeededForCopy(backup ? dbBytes * 2 : dbBytes);
+// SQLite's temp dir as the disk check sees it: its free bytes, and whether it
+// is the database's own filesystem (then the database disk holds both). null
+// when it cannot be judged (no candidate found, a stat failed, Windows): the
+// check then counts only the database's disk, and the docs name the rest.
+export interface ScratchDisk {
+  dir: string;
+  freeBytes: number;
+  sameDisk: boolean;
+}
+
+// What a VACUUM writes before it gives the old pages back: its rebuilt copy,
+// in SQLite's temp dir, and a rollback journal of the database's original
+// pages beside it, up to its size (the file is in DELETE journal mode for the
+// run). With `backup`, the rollback copy too, beside the database: the boot
+// run checks before it writes either, the CLI once the copy is on disk.
+function copiesOnDbDisk(backup: boolean, scratch: ScratchDisk | null): number {
+  return (backup ? 1 : 0) + 1 + (scratch?.sameDisk ? 1 : 0);
+}
+
+export function vacuumSpaceRefusal(freeBytes: number, dbBytes: number, opts: { backup: boolean; scratch: ScratchDisk | null }): string | null {
+  const { backup, scratch } = opts;
+  const what = `${backup ? 'the rollback copy and the VACUUM' : 'VACUUM'} (its journal${scratch?.sameDisk ? `, and its scratch copy in ${scratch.dir} on the same disk` : ''})`;
+  const here = spaceRefusal(freeBytes, dbBytes, what, copiesOnDbDisk(backup, scratch));
+  if (here || !scratch || scratch.sameDisk) return here;
+  return spaceRefusal(scratch.freeBytes, dbBytes, `VACUUM's scratch copy in ${scratch.dir} (SQLite's temp dir; SQLITE_TMPDIR moves it)`);
+}
+
+// What vacuumSpaceRefusal() asks of the database's disk, for the admin card
+// to show beside its free space before the operator flags a run.
+export function vacuumBytesNeeded(dbBytes: number, opts: { backup: boolean; scratch: ScratchDisk | null }): number {
+  return bytesNeededForCopy(dbBytes, copiesOnDbDisk(opts.backup, opts.scratch));
 }
 
 export const mb = (bytes: number): string => `${(bytes / 1048576).toFixed(1)} MB`;

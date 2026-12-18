@@ -359,6 +359,23 @@ test('vacuum: shrinks a database after deletes, integrity ok, rollback copy kept
   assert.equal(copies('vac.db').length, 2);
 });
 
+test('vacuum: SQLite\'s temp dir short of the scratch copy refuses after the rollback copy, writing nothing else', () => {
+  const path = makeLibraryLike('scratch.db');
+  const before = statSync(path).size;
+  const { logs, env } = envFor({ scratch: { dir: '/full-scratch', freeBytes: 0, sameDisk: false } });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--no-backup'], env), 1);
+  assert.match(logs.join('\n'), /refused: not enough free disk for VACUUM's scratch copy in \/full-scratch/);
+  assert.equal(statSync(path).size, before, 'not vacuumed');
+  // The dry run names what the VACUUM needs and where.
+  const dry = envFor({ scratch: { dir: '/other-disk', freeBytes: 0, sameDisk: false } });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--dry-run'], dry.env), 0);
+  assert.match(dry.logs.join('\n'), /for its scratch copy/);
+  assert.match(dry.logs.join('\n'), /\/other-disk/);
+  const unknown = envFor({ scratch: null });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--dry-run'], unknown.env), 0);
+  assert.match(unknown.logs.join('\n'), /could not be checked/);
+});
+
 test('vacuum: an integrity_check failure is reported with the restore instruction', () => {
   const path = join(stateDir, 'broken.db');
   const d = new Database(path);
