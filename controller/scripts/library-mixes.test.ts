@@ -478,13 +478,13 @@ test('the target and every row carry likeCount and likedByOperator', async () =>
 
 // ── The read ────────────────────────────────────────────────────────────────
 
-test('the candidate read walks idx_tracks_mix_entry and never a wide row', () => {
+test('the candidate read walks idx_tracks_mix and never a wide row', () => {
   const plan = () => (d.prepare(`EXPLAIN QUERY PLAN ${db.MIX_POOL_SQL}`).all(100, 140) as Array<{ detail: string }>)
     .map(r => r.detail).join('\n');
-  assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix_entry \(<expr>>\? AND <expr><\?\)/);
+  assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix \(bpm>\? AND bpm<\?\)/);
   d.exec('ANALYZE');
   try {
-    assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix_entry \(<expr>>\? AND <expr><\?\)/, 'still chosen once ANALYZE has run');
+    assert.match(plan(), /SEARCH tracks USING COVERING INDEX idx_tracks_mix \(bpm>\? AND bpm<\?\)/, 'still chosen once ANALYZE has run');
   } finally {
     d.exec('DELETE FROM sqlite_stat1');
   }
@@ -492,21 +492,14 @@ test('the candidate read walks idx_tracks_mix_entry and never a wide row', () =>
 
 test('without the index the answer is the same', async () => {
   const withIndex = ids((await get('/library/mixes?after=target&limit=200')).rows);
-  d.exec('DROP INDEX idx_tracks_mix_entry');
+  d.exec('DROP INDEX idx_tracks_mix');
   try {
     assert.deepEqual(ids((await get('/library/mixes?after=target&limit=200')).rows), withIndex);
   } finally {
     db.ensureStatsIndexes();
   }
-  const names = (d.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tracks_mix_entry'`).all() as Array<{ name: string }>);
-  assert.equal(names.length, 1, 'the next open builds it again');
-});
-
-test('an open drops the retired bpm-only idx_tracks_mix', () => {
-  d.exec('CREATE INDEX IF NOT EXISTS idx_tracks_mix ON tracks(bpm, musical_key, id) WHERE bpm IS NOT NULL AND musical_key IS NOT NULL');
-  db.ensureStatsIndexes();
   const names = (d.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tracks_mix'`).all() as Array<{ name: string }>);
-  assert.equal(names.length, 0);
+  assert.equal(names.length, 1, 'the next open builds it again');
 });
 
 test('the pool read answers each measured track once, with its stored tempo and key', () => {

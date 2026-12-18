@@ -178,8 +178,6 @@ export const seamItemSchema = z.object({
   title: z.string().nullable(),
   artist: z.string().nullable(),
   bpm: z.number().optional(),
-  headBpm: z.number().optional(),
-  tailBpm: z.number().optional(),
   musicalKey: z.string().optional(),
   gainDb: z.number().optional(),
   /** The playable span, after both cues: the queue's own duration ladder. */

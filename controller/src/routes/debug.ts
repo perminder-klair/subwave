@@ -146,7 +146,7 @@ router.post('/debug/discovery/compare', requireAdmin, async (_req, res) => {
       eras: activeShow?.eras,
       dominantMood: pickContext?.dominantMood,
       searches, explore,
-      transitionTarget: current ? library.bpmKeyFor(current, 'tail') : null,
+      transitionTarget: current ? library.bpmKeyFor(current) : null,
     });
     const shortlistSelection = shortlist.candidates.length
       ? await djPick({

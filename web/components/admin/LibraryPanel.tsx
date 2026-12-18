@@ -16,7 +16,6 @@ import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
 import CatalogueTab from './library/tabs/CatalogueTab';
 import MixesTab from './library/tabs/MixesTab';
-import SuspectBpmTab from './library/tabs/SuspectBpmTab';
 import { Tabs } from './library/Tabs';
 import { AddToPlaylistBar } from './library/AddToPlaylistBar';
 
@@ -184,7 +183,6 @@ function LibraryBody() {
 
       {tab === 'mixes' && <MixesTab />}
 
-      {tab === 'suspect-bpm' && <SuspectBpmTab />}
       {tab === 'era' && <EraReviewSection />}
 
       {tab === 'genres' && <SceneVocabSection />}

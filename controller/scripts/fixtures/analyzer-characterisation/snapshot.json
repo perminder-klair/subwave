@@ -115,7 +115,7 @@
     38986,
     39474
    ],
-   "bpm": 124.0,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -184,7 +184,7 @@
      148607,
      149095
     ],
-    "bpm": 123.9,
+    "bpm": 123.0,
     "ending": "fade",
     "loudnessCurve": {
      "lufs": [
@@ -293,8 +293,7 @@
     }
    ],
    "tail_silence_ms": 4907,
-   "tail_start_ms": 150093,
-   "track_bpm": 124.0
+   "tail_start_ms": 150093
   },
   "capped_flac": {
    "bars": [
@@ -404,7 +403,7 @@
     38986,
     39474
    ],
-   "bpm": 124.0,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -596,7 +595,7 @@
     38545,
     39033
    ],
-   "bpm": 120.0,
+   "bpm": 117.5,
    "confidence": 0.607,
    "intro_ms": 0,
    "key": "11B",
@@ -676,7 +675,7 @@
      89040,
      89528
     ],
-    "bpm": 120.0,
+    "bpm": 117.5,
     "ending": "cold",
     "loudnessCurve": {
      "lufs": [
@@ -785,8 +784,7 @@
     }
    ],
    "tail_silence_ms": 0,
-   "tail_start_ms": 90000,
-   "track_bpm": 120.0
+   "tail_start_ms": 90000
   },
   "lead_silence_4s": {
    "bars": [
@@ -881,7 +879,7 @@
     37407,
     37895
    ],
-   "bpm": 124.0,
+   "bpm": 123.0,
    "confidence": 0.606,
    "intro_ms": 3970,
    "key": "11B",
@@ -959,7 +957,7 @@
      53392,
      53856
     ],
-    "bpm": 124.0,
+    "bpm": 123.0,
     "ending": "cold",
     "loudnessCurve": {
      "lufs": [
@@ -1068,8 +1066,7 @@
     }
    ],
    "tail_silence_ms": 1912,
-   "tail_start_ms": 54088,
-   "track_bpm": 124.0
+   "tail_start_ms": 54088
   },
   "long_tail_silence": {
    "bars": [
@@ -1179,7 +1176,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -1266,8 +1263,7 @@
      "endMs": 40008,
      "startMs": 15464
     }
-   ],
-   "track_bpm": 124.0
+   ]
   },
   "mp3_junk_prefix": {
    "bars": [
@@ -1377,7 +1373,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -1448,7 +1444,7 @@
      68745,
      69209
     ],
-    "bpm": 124.0,
+    "bpm": 123.0,
     "ending": "fade",
     "loudnessCurve": {
      "lufs": [
@@ -1557,8 +1553,7 @@
     }
    ],
    "tail_silence_ms": 3909,
-   "tail_start_ms": 70091,
-   "track_bpm": 124.0
+   "tail_start_ms": 70091
   },
   "mp3_plain": {
    "bars": [
@@ -1668,7 +1663,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -1739,7 +1734,7 @@
      68745,
      69209
     ],
-    "bpm": 124.0,
+    "bpm": 123.0,
     "ending": "fade",
     "loudnessCurve": {
      "lufs": [
@@ -1848,8 +1843,7 @@
     }
    ],
    "tail_silence_ms": 3909,
-   "tail_start_ms": 70091,
-   "track_bpm": 124.0
+   "tail_start_ms": 70091
   },
   "quiet_intro": {
    "bars": [
@@ -1921,7 +1915,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.591,
    "intro_ms": 14976,
    "key": "11B",
@@ -2000,7 +1994,7 @@
      59531,
      60019
     ],
-    "bpm": 124.1,
+    "bpm": 123.0,
     "ending": "cold",
     "loudnessCurve": {
      "lufs": [
@@ -2109,8 +2103,7 @@
     }
    ],
    "tail_silence_ms": 1912,
-   "tail_start_ms": 60088,
-   "track_bpm": 124.0
+   "tail_start_ms": 60088
   },
   "short_8s": {
    "bars": [
@@ -2136,7 +2129,7 @@
     6803,
     7291
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.578,
    "intro_ms": 0,
    "key": "11B",
@@ -2284,7 +2277,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -2359,7 +2352,7 @@
      59533,
      60020
     ],
-    "bpm": 124.1,
+    "bpm": 123.0,
     "ending": "fade",
     "loudnessCurve": {
      "lufs": [
@@ -2468,8 +2461,7 @@
     }
    ],
    "tail_silence_ms": 2910,
-   "tail_start_ms": 60090,
-   "track_bpm": 124.0
+   "tail_start_ms": 60090
   },
   "tail_3s_complete_unknown": {
    "bars": [
@@ -2579,7 +2571,7 @@
     39219,
     39613
    ],
-   "bpm": 124.1,
+   "bpm": 123.0,
    "confidence": 0.596,
    "intro_ms": 0,
    "key": "11B",
@@ -2654,7 +2646,7 @@
      59533,
      60020
     ],
-    "bpm": 124.1,
+    "bpm": 123.0,
     "ending": "fade",
     "loudnessCurve": {
      "lufs": [

@@ -71,7 +71,6 @@ from beat_this_grid import (
 # set — a plain get(name, default) then returns "" and float("")/get_model("")
 # crash or corrupt the download path (the '' checkpoint hit Errno 21).
 ANALYZE_SECONDS = float(os.environ.get("ANALYZE_SECONDS", "").strip() or "40")
-LIBROSA_TEMPO_V2 = os.environ.get("ANALYZE_LIBROSA_TEMPO_V2", "").strip().lower() not in ("0", "false", "no", "off")
 ANALYZE_SR = int(os.environ.get("ANALYZE_SR", "").strip() or "22050")
 FETCH_TIMEOUT_S = float(os.environ.get("ANALYZE_FETCH_TIMEOUT_S", "").strip() or "60")
 # Ceiling for the one-shot ffmpeg pre-decode (ensure_fast_decode) — the input
@@ -1511,10 +1510,6 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
         t = float(np.atleast_1d(tempo)[0])
         bpm_t = round(t, 1) if 30 <= t <= 300 else None
         beat_frames = tracked_frames
-        if LIBROSA_TEMPO_V2 and bpm_t is not None:
-            candidate = librosa_local_candidate(bpm_t, beat_frames, sr)
-            if candidate is not None:
-                bpm_t = candidate
     except Exception as e:  # noqa: BLE001 — tempo does not gate the learned grid
         log(f"outro tempo tracking failed: {e}")
     try:
@@ -3086,214 +3081,6 @@ def demucs_tail(detector, load, librosa, duration_s, outro, stems_dir=None, stem
         return False
 
 
-def _span_tempo(times):
-    """Estimate pulse from overlapping eight-beat spans, in seconds.
-
-    Longer spans average out frame rounding. A dropped beat stretches the
-    spans that cross it, so exclude those spans instead of filling in beats.
-    """
-    import numpy as np
-
-    times = np.asarray(times, dtype=float)
-    if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
-        return None
-    spans = times[8:] - times[:-8]
-    centre = np.median(spans)
-    consistent = spans[np.abs(spans - centre) <= centre * .025]
-    if consistent.size < .8 * spans.size:
-        return None
-    return 480.0 / float(consistent.mean())
-
-
-def librosa_local_candidate(raw, frames, sr, hop_length=512):
-    """Fit the local pulse without changing its octave. None means insufficient evidence."""
-    import numpy as np
-
-    if raw is None or not np.isfinite(raw) or not 30 <= raw <= 300 or sr <= 0:
-        return None
-    times = np.asarray(frames, dtype=np.float64) * hop_length / sr
-    if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
-        return None
-    # Check individual intervals too. Alternating short and long gaps can
-    # produce a perfectly regular eight-beat span.
-    intervals = np.diff(times)
-    period = float(np.median(intervals))
-    if period <= 0 or np.mean(np.abs(intervals / period - 1) <= .08) < .85:
-        return None
-    fitted = _span_tempo(times)
-    if fitted is None or abs(fitted / raw - 1) > .05:
-        return None
-    return round(fitted, 1)
-
-
-def supporting_edge_tempo(raw, frames, sr, hop_length=512):
-    """Weaker interval evidence for octave checks only. Never a standalone BPM."""
-    import numpy as np
-
-    if raw is None or not 30 <= raw <= 300 or sr <= 0 or len(frames) < 10:
-        return None
-    times = np.asarray(frames, dtype=np.float64) * hop_length / sr
-    intervals = np.diff(times)
-    if not np.all(np.isfinite(times)) or np.any(intervals <= 0):
-        return None
-    kept = intervals[np.abs(intervals / np.median(intervals) - 1) <= .08]
-    if len(kept) < .70 * len(intervals):
-        return None
-    fit = _span_tempo(times)
-    bpm = fit if fit is not None else 60 / float(np.mean(kept))
-    return round(bpm, 1) if 30 <= bpm <= 300 and abs(bpm / raw - 1) <= .05 else None
-
-
-def librosa_track_candidate(beats, duration_s):
-    """Summarise supported 30-second sections, weighted by their actual duration."""
-    import numpy as np
-
-    beats = np.asarray(beats, dtype=np.float64)
-    sections = []
-    for start in np.arange(0.0, duration_s, 30.0):
-        end = min(start + 30.0, duration_s)
-        bpm = _span_tempo(beats[(beats >= start) & (beats < end)])
-        if bpm is not None and 30 <= bpm <= 300:
-            sections.append((float(start), float(end), round(bpm, 2)))
-    if not sections or duration_s <= 0:
-        return {"bpm": None, "median": None, "support": 0.0, "sections": sections}
-    median = float(np.median([x[2] for x in sections]))
-    def support(bpm):
-        return sum(end - start for start, end, value in sections if abs(value / bpm - 1) <= .04)
-    best = max(sections, key=lambda x: (support(x[2]), -abs(x[2] - median)))[2]
-    fraction = support(best) / duration_s
-    supporting = round(best, 1) if .40 <= fraction < .60 and support(best) > 30 else None
-    return {"bpm": round(best, 1) if fraction >= .60 else None, "supporting": supporting,
-            "median": round(median, 1), "support": round(fraction, 4), "sections": sections}
-
-
-def representative_bpm(librosa, path, complete, duration_s):
-    """Use only an available complete recording. Bound the whole-file beat
-    tracker on long programmes and keep the opening on any decode failure."""
-    if not LIBROSA_TEMPO_V2 or complete is not True or not 30 <= duration_s <= 900:
-        return None
-    try:
-        audio, sr = load_audio(librosa, path, sr=ANALYZE_SR, mono=True, duration=901)
-        seconds = len(audio) / sr
-        if seconds > 900 or abs(seconds - duration_s) > 1:
-            return None
-        _, frames = librosa.beat.beat_track(y=audio, sr=sr)
-        return librosa_track_candidate(librosa.frames_to_time(frames, sr=sr), seconds)["bpm"]
-    except Exception as exc:
-        log(f"track tempo unavailable ({type(exc).__name__})")
-        return None
-
-
-def pulse_track(librosa, samples, sr):
-    """Measure alternating accents on the same onset envelope used by librosa."""
-    import numpy as np
-    envelope = librosa.onset.onset_strength(y=samples, sr=sr, aggregate=np.median)
-    tempo, frames = librosa.beat.beat_track(onset_envelope=envelope, sr=sr)
-    # Compare adjacent beats in pairs. Require consistent emphasis, not one loud hit.
-    peaks = np.maximum.reduce([envelope[np.clip(frames + i, 0, len(envelope) - 1)]
-                               for i in (-1, 0, 1)])
-    pairs = peaks[:len(peaks) // 2 * 2].reshape(-1, 2)
-    accent = 0.0
-    if len(pairs) >= 12:
-        contrast = (pairs[:, 0] - pairs[:, 1]) / np.maximum(pairs.sum(axis=1), 1e-8)
-        accent = round(abs(float(np.median(contrast))), 3)
-    return tempo, frames, accent
-
-
-def contextual_edge(local, beats, start, end, track):
-    """Check the same window in the continuous pass before changing pulse."""
-    bpm = track["bpm"]
-    if not local or not bpm or bpm > 185 or track["support"] < .9 or len(track["sections"]) < 3:
-        return local
-    window = beats[(beats >= start) & (beats < end)]
-    if window.size < 12 or window[-1] - window[0] < .65 * (end - start):
-        return local
-    rate = _span_tempo(window)
-    if not rate or abs(rate / bpm - 1) > .04:
-        return local
-    observed = local["candidate"] or local["supporting"]
-    if not observed:
-        return local
-    # Short clips can lock onto a different subdivision. Preserve unrelated
-    # tempos and local drift, including a deliberate change at either end.
-    ratios = (2, .5, 3 / 2, 2 / 3, 4 / 3, 3 / 4)
-    if local["candidate"] is None:
-        ratios += (1,)
-    if any(abs(observed / rate / ratio - 1) <= .03 for ratio in ratios):
-        return {**local, "candidate": round(rate, 1), "supporting": None}
-    return local
-
-
-def compare_librosa_tempos(librosa, req):
-    """Read-only comparison. Decode once, use production window sizes, never load Beat This."""
-    import numpy as np
-
-    if req.get("path"):
-        source = FileSource.from_request(path=req["path"], complete=req.get("complete"))
-    else:
-        path, complete = fetch_audio(req["url"], whole=True)
-        source = FileSource(path, complete=complete, owned=True, kind="complete-download")
-    try:
-        source.open(librosa)
-        if source.complete is not True or source.duration_s <= 0:
-            return {"librosa_tempos": {"reason": "source-not-complete"}}
-        if source.duration_s > 900:
-            return {"librosa_tempos": {"reason": "recording-too-long"}}
-        digest = hashlib.sha256()
-        with open(source.src_path, "rb") as audio_file:
-            for chunk in iter(lambda: audio_file.read(1024 * 1024), b""):
-                digest.update(chunk)
-        y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=901)
-        duration = len(y) / sr
-        if duration <= 0 or duration > 900:
-            return {"librosa_tempos": {"reason": "recording-too-long" if duration > 900 else "empty-decode"}}
-        # A complete response may have an inaccurate MP3 header duration.
-        # Use the actual decoded samples for BPM. Tail placement is checked
-        # separately against this duration below.
-        duration_reconciled = abs(duration - source.duration_s) > 1
-        def local(samples):
-            if len(samples) < sr:
-                return {"raw": None, "previous": None, "candidate": None}
-            tempo, frames, accent = pulse_track(librosa, samples, sr)
-            raw = round(float(np.atleast_1d(tempo)[0]), 1)
-            candidate = librosa_local_candidate(raw, frames, sr)
-            return {"accent": accent, "raw": raw if 30 <= raw <= 300 else None,
-                    "candidate": candidate,
-                    "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
-        head = local(y[:int(ANALYZE_SECONDS * sr)])
-        placement = parse_tail_window(req.get("tail_window"))
-        stale_tail = bool(placement and abs(placement["duration_ms"] / 1000 - duration) > 1)
-        # A stale placement invalidates the Tail window alone. Keep the
-        # independently decoded Head and Track, and never substitute an
-        # unplaced ending for the previously measured musical end.
-        end = 0 if stale_tail else min(duration, placement["end_ms"] / 1000) if placement else duration
-        tail = local(y[max(0, int((end - OUTRO_SECONDS) * sr)):round(end * sr)]) if end > OUTRO_SECONDS + 1 else None
-        pulse_evidence = None
-        if req.get("include_pulse_evidence") is True and sr == 22050:
-            from bpm_pulse import pulse_track_with_bands, pack_bands
-            tempo, frames, accent, bands = pulse_track_with_bands(librosa, y, sr)
-            pulse_evidence = pack_bands(bands, sr)
-        else:
-            tempo, frames, accent = pulse_track(librosa, y, sr)
-        beats = librosa.frames_to_time(frames, sr=sr)
-        track = librosa_track_candidate(beats, duration)
-        head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
-        tail = contextual_edge(tail, beats, end - OUTRO_SECONDS, end, track)
-        track["accent"] = accent
-        if duration < 30:
-            track["bpm"] = None
-        return {"librosa_tempos": {
-            **({"pulse_evidence": pulse_evidence} if pulse_evidence else {}),
-            "source_sha256": digest.hexdigest(), "bytes": os.path.getsize(source.src_path),
-            "duration_s": round(duration, 2), "head": head, "tail": tail, "stale_tail_window": stale_tail, "duration_reconciled": duration_reconciled,
-            "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
-                        "tailStart": max(0.0, end - OUTRO_SECONDS), "tailEnd": end},
-            "vanilla_full": float(np.atleast_1d(tempo)[0]), "track": track,
-        }}
-    finally:
-        source.close()
-
-
 def facet_head(y, sr, librosa):
     """Facet `head`: musical features of the leading window (mono downmix of
     the first ANALYZE_SECONDS). Pure — samples in, result fields out:
@@ -3307,14 +3094,9 @@ def facet_head(y, sr, librosa):
     bpm = None
     beat_frames = []
     try:
-        tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
+        tempo, tracked_frames = librosa.beat.beat_track(y=y, sr=sr)
         bpm = float(np.atleast_1d(tempo)[0])
-        # ANALYZE_LIBROSA_TEMPO_V2=0 keeps exactly the reading develop stored:
-        # librosa's raw tempo, unrounded until the result below.
-        if LIBROSA_TEMPO_V2:
-            raw = round(bpm, 1)
-            candidate = librosa_local_candidate(raw, beat_frames, sr)
-            bpm = candidate if candidate is not None else raw
+        beat_frames = tracked_frames
     except Exception as e:  # noqa: BLE001 — tempo/grid are garnish, never a gate
         log(f"main beat tracking failed: {e}")
 
@@ -4172,7 +3954,6 @@ def analyze(
             librosa, path, sr=ANALYZE_SR, mono=False, duration=ANALYZE_SECONDS
         )
         y = librosa.to_mono(y_src)
-        track_bpm = representative_bpm(librosa, path, complete, duration_s)
         # Outro (tail) features — only meaningful off a complete file; a
         # byte-capped download's "tail" is mid-song. Best-effort like the rest.
         # With an UNKNOWN completeness (old caller) the original path's
@@ -4259,8 +4040,6 @@ def analyze(
             raise RuntimeError("decoded empty audio")
 
         result = facet_head(y, sr, librosa)
-        if track_bpm is not None:
-            result["track_bpm"] = track_bpm
         if result.get("grid_provenance") or (outro and outro.get("gridProvenance")):
             bind_grid_source(result, outro, source_fingerprint(src_path, complete))
     finally:
@@ -4722,10 +4501,6 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     if "head" in wanted and "head" not in out:
         try:
             head = facet_head(y, sr, librosa)
-            if isinstance(source, FileSource):
-                track_bpm = representative_bpm(librosa, source.path, source.complete, source.duration_s)
-                if track_bpm is not None:
-                    head["track_bpm"] = track_bpm
             # Same preference as analyze(): a measured first vocal range is a
             # truer intro than the energy heuristic.
             if vocal_ranges:
@@ -5049,16 +4824,6 @@ def main():
             continue
         try:
             import librosa
-
-            if req.get("score_librosa_pulse") is True:
-                from bpm_pulse import score_pulse
-                emit({"id": rid, "ok": True, "pulse_score": score_pulse(
-                    req.get("pulse_evidence"), req.get("pulse_context") or {})})
-                continue
-
-            if req.get("compare_librosa_tempos") is True:
-                emit({"id": rid, "ok": True, **compare_librosa_tempos(librosa, req)})
-                continue
 
             # No unconditional clock stamp here: this is the general request
             # path and a lean bpm/key pass must NOT keep CLAP/Demucs pinned
