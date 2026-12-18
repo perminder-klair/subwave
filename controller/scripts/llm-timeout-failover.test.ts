@@ -19,6 +19,7 @@ const { setCache } = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
 const { djAgent, djText } = await import('../src/llm/sdk.js');
 const { defineAgent } = await import('../src/llm/agent.js');
+const { journaledState } = await import('../src/skills/segment-state-journal.js');
 const { withFailover, resetFailoverStickyForTest, failoverRoutingSnapshot } = await import('../src/llm/internal/core/failover.js');
 const { withTransientRetry } = await import('../src/llm/internal/core/retry.js');
 const { holdsSnapshot, recentCalls } = await import('../src/llm/log.js');
@@ -97,9 +98,13 @@ const pick = (extra: Record<string, unknown> = {}) => djAgent({
   timeoutMs: BUDGET_MS, ...extra,
 } as never) as Promise<any>;
 
-test('a primary that never answers hands the pick to the backup at half the budget, sending once', async (t) => {
+test('a primary that never answers hands the pick to the backup at half the budget, sending once, and marks nothing down', async (t) => {
   await configure(t);
-  const p = mockProviders(t, { primary: (_b, init) => hang(init), backup: (b) => answers(b, 'track-1') });
+  let primaryHealthy = false;
+  const p = mockProviders(t, {
+    primary: (b, init) => (primaryHealthy ? answers(b, 'primary') : hang(init)),
+    backup: (b) => answers(b, 'track-1'),
+  });
   const started = Date.now();
   const out = await pick();
   const elapsed = Date.now() - started;
@@ -109,10 +114,13 @@ test('a primary that never answers hands the pick to the backup at half the budg
   const failover = recentCalls.find((r: any) => !r.ok);
   assert.match(String(failover?.via), /failover→openai-compatible:backup/);
   assert.equal(failoverRoutingSnapshot()?.reason, 'primary generation timed out');
-  // Marked down ('hung'): the next call goes straight to the backup.
-  assert.equal(typeof failoverRoutingSnapshot()?.retryPrimaryAt, 'number');
-  assert.equal(await djText({ prompt: 'link' }), '{"id":"track-1"}');
-  assert.equal(p.count('primary'), 1, 'the next call did not wait on the primary again');
+  // Half a budget of silence is not proof of a dead host (a cold model
+  // loading, a long first thought): no 'hung' window, so the next call tries
+  // the primary again.
+  assert.equal(failoverRoutingSnapshot()?.retryPrimaryAt, undefined, 'a first-answer cut marks nothing down');
+  primaryHealthy = true;
+  assert.equal(await djText({ prompt: 'link' }), '{"id":"primary"}');
+  assert.equal(p.count('primary'), 2, 'the next call tried the primary');
 });
 
 test('both legs hang: exactly two sends, then the deadline reaches the caller', async (t) => {
@@ -188,6 +196,38 @@ test('without a backup, a hung native call keeps its done-tool rescue and the wh
   assert.equal(out.object.id, 'track-3');
 });
 
+// A backup that takes the call alone (the primary marked down, here by a
+// refused connection) is that call's only leg: no pair, so nothing to cap at
+// two sends, and its hung native run keeps the done-tool rescue a single-leg
+// station has.
+test('a backup that takes the call alone keeps its done-tool rescue', async (t) => {
+  await configure(t);
+  const refused = () => Promise.reject(Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' }),
+  }));
+  let phase = 1;
+  let backupSends = 0;
+  const p = mockProviders(t, {
+    primary: () => refused(),
+    backup: (b, init) => {
+      backupSends++;
+      // The second call's first request (its native run) hangs.
+      if (phase === 2 && backupSends === 1) return hang(init);
+      return answers(b, 'track-9');
+    },
+  });
+  const first = await pick();
+  assert.equal(first.object.id, 'track-9');
+  assert.equal(typeof failoverRoutingSnapshot()?.retryPrimaryAt, 'number', 'the primary is marked down');
+  phase = 2;
+  backupSends = 0;
+  const primaryBefore = p.count('primary');
+  const out = await pick();
+  assert.equal(out.object.id, 'track-9', 'the done-tool rescue answered on the backup');
+  assert.equal(p.count('primary'), primaryBefore, 'the marked-down primary was not tried');
+  assert.ok(backupSends >= 2, 'the backup was sent the rescue after its native run hung');
+});
+
 test('a pinned primary call that times out never switches legs', async (t) => {
   await configure(t);
   const p = mockProviders(t, { primary: (_b, init) => hang(init), backup: (b) => answers(b, 'never') });
@@ -221,9 +261,9 @@ test('a backup rerun builds its own tools and starts from the state the primary 
     maxSteps: 2,
     timeoutMs: BUDGET_MS,
     buildSystem: () => 'Pick.',
-    snapshotToolState: ({ state: s }) => {
-      const saved = { lastLookup: s.lastLookup, burned: new Set(s.burned) };
-      return () => { s.lastLookup = saved.lastLookup; s.burned = new Set(saved.burned); };
+    legToolState: (args) => {
+      const leg = journaledState(args.state);
+      return { args: { ...args, state: leg.view }, undo: leg.undo };
     },
     buildTools: ({ state: s }) => {
       const build = ++builds;
@@ -282,29 +322,78 @@ test('a held backup is not sent the timed-out call, and the primary is not cut s
   assert.equal(p.count('backup'), before, 'the held backup got no request');
 });
 
-// The segment director's own state (skills/_agent.ts): what the primary's
-// tools wrote is undone before the backup reruns, Sets and Maps included.
-test('the segment state a primary run wrote is restored before the backup reruns', async () => {
-  const { snapshotSegmentState } = await import('../src/skills/_agent.js');
+// The segment director's own state (skills/segment-state-journal.ts): only
+// what the primary leg wrote is undone before the backup reruns, Sets and
+// Maps included, and nothing it writes after that lands.
+test('a leg\'s journaled view undoes only that leg\'s writes', () => {
   const state: Record<string, unknown> = { lastSearchedArtist: null, burned: new Set(['a']), seen: new Map([['k', new Set(['x'])]]) };
-  const restore = snapshotSegmentState(state);
-  state.lastSearchedArtist = 'Artist';
-  (state.burned as Set<string>).add('b');
-  ((state.seen as Map<string, Set<string>>).get('k') as Set<string>).add('y');
-  state.addedByTool = true;
-  restore();
+  const leg = journaledState(state);
+  const view = leg.view as typeof state;
+  view.lastSearchedArtist = 'Artist';
+  (view.burned as Set<string>).add('b');
+  ((view.seen as Map<string, Set<string>>).get('k') as Set<string>).add('y');
+  (view.seen as Map<string, Set<string>>).set('new-kind', new Set(['z']));
+  view.addedByTool = true;
+  assert.ok(view.seen instanceof Map && view.burned instanceof Set, 'the view keeps the shapes the tools check');
+  assert.equal((state.burned as Set<string>).has('b'), true, 'a write lands on the shared state at once');
+  leg.undo();
   assert.equal(state.lastSearchedArtist, null);
   assert.deepEqual([...(state.burned as Set<string>)], ['a']);
   assert.deepEqual([...((state.seen as Map<string, Set<string>>).get('k') as Set<string>)], ['x']);
-  assert.ok(!('addedByTool' in state), 'a key the primary run added is dropped');
-  (state.burned as Set<string>).add('c');
-  restore();
-  assert.deepEqual([...(state.burned as Set<string>)], ['a'], 'restoring twice starts from the same snapshot');
+  assert.ok(!(state.seen as Map<string, unknown>).has('new-kind'), 'a Map entry the leg added is dropped');
+  assert.ok(!('addedByTool' in state), 'a key the leg added is dropped');
+});
+
+test('another segment\'s writes during the primary run survive its undo', () => {
+  const state: Record<string, unknown> = { lastAnySegment: 1, lastSearchedArtist: null, seenHeadlines: new Set<string>(), feedSeen: new Map<string, Set<string>>() };
+  const leg = journaledState(state);
+  const view = leg.view as typeof state;
+  view.lastSearchedArtist = 'Primary lookup';
+  (view.seenHeadlines as Set<string>).add('primary-read');
+  // A cron skill fire airs meanwhile and writes the shared state directly.
+  state.lastAnySegment = 2;
+  (state.seenHeadlines as Set<string>).add('aired-headline');
+  (state.feedSeen as Map<string, Set<string>>).set('news', new Set(['aired-item']));
+  leg.undo();
+  assert.equal(state.lastAnySegment, 2, 'the aired segment\'s time stands');
+  assert.equal(state.lastSearchedArtist, null, 'the primary\'s lookup is undone');
+  assert.deepEqual([...(state.seenHeadlines as Set<string>)], ['aired-headline'], 'only the primary\'s read is unburned');
+  assert.deepEqual([...((state.feedSeen as Map<string, Set<string>>).get('news') as Set<string>)], ['aired-item']);
+});
+
+test('a key the primary wrote and another writer then changed keeps the later value', () => {
+  const state: Record<string, unknown> = { lastSearchedArtist: null };
+  const leg = journaledState(state);
+  (leg.view as typeof state).lastSearchedArtist = 'Primary lookup';
+  state.lastSearchedArtist = 'Aired lookup';
+  leg.undo();
+  assert.equal(state.lastSearchedArtist, 'Aired lookup');
+});
+
+test('a primary tool call still running after the undo writes nothing', () => {
+  const state: Record<string, unknown> = { lastSearchedArtist: null, burned: new Set<string>(), feedSeen: new Map<string, Set<string>>([['news', new Set<string>()]]) };
+  const leg = journaledState(state);
+  const view = leg.view as typeof state;
+  // Handles a late tool took before the backup started.
+  const burned = view.burned as Set<string>;
+  const feed = view.feedSeen as Map<string, Set<string>>;
+  const newsSeen = feed.get('news') as Set<string>;
+  leg.undo();
+  view.lastSearchedArtist = 'Late lookup';
+  burned.add('late');
+  newsSeen.add('late-item');
+  feed.set('weather', new Set(['late']));
+  delete view.feedSeen;
+  assert.equal(state.lastSearchedArtist, null);
+  assert.equal((state.burned as Set<string>).size, 0);
+  assert.equal(((state.feedSeen as Map<string, Set<string>>).get('news') as Set<string>).size, 0);
+  assert.ok(!(state.feedSeen as Map<string, unknown>).has('weather'));
+  assert.ok('feedSeen' in state);
 });
 
 // Who gets the first-answer watch and the resend bar: only a call whose
 // backup can take over, and only the primary is cut early.
-test('the attempt scope: watch on an unpinned primary with a usable backup, bar on either leg of such a call', async (t) => {
+test('the attempt scope: watch on an unpinned primary with a usable backup, bar on either leg of such a call, neither on a backup alone', async (t) => {
   await configure(t);
   const { firstAnswerWatch, timedOutResendBarred } = await import('../src/llm/internal/core/retry-policy.js');
   const seen: Record<string, { watch: boolean; barred: boolean }> = {};
@@ -314,12 +403,15 @@ test('the attempt scope: watch on an unpinned primary with a usable backup, bar 
   };
   await withFailover('scope', () => ({}), (leg) => probe(`unpinned:${leg.label}`)());
   await withFailover('scope', () => ({}), (leg) => (leg.label.endsWith(':primary') ? Promise.reject(Object.assign(new Error('Internal Server Error'), { statusCode: 500 })) : probe('backup leg')()));
+  // The 500 marked the primary down: the next call goes to the backup alone.
+  await withFailover('scope', () => ({}), (leg) => probe(`alone:${leg.label}`)());
   resetFailoverStickyForTest();
   await withFailover('scope', () => ({}), probe('pinned primary'), 'primary');
   await withFailover('scope', () => ({}), probe('pinned fallback'), 'fallback');
   assert.deepEqual(seen, {
     'unpinned:openai-compatible:primary': { watch: true, barred: true },
     'backup leg': { watch: false, barred: true },
+    'alone:openai-compatible:backup': { watch: false, barred: false },
     'pinned primary': { watch: false, barred: false },
     'pinned fallback': { watch: false, barred: false },
   });
@@ -412,6 +504,17 @@ test('capped: defineAgent passes the caller\'s time left to djAgent', async (t) 
   await assert.rejects(agent.run({ messages: [{ role: 'user', content: 'Pick.' }], timeLeftMs: ceiling(300) }), { name: 'AgentDeadlineError' });
   assert.ok(Date.now() - started < 400, 'the leg ran on the caller\'s time left');
   assert.equal(p.count('backup'), 0);
+});
+
+// A caller's cap only bounds a two-leg call: with no backup to take the call,
+// or a held one, the primary keeps its whole budget as before.
+test('capped: a call no backup can take keeps its whole budget', async (t) => {
+  await configure(t, { backup: false });
+  lowFloor(t);
+  mockProviders(t, { primary: (_b, init) => hang(init), backup: () => { throw new Error('no backup configured'); } });
+  const started = Date.now();
+  await assert.rejects(pick({ timeLeftMs: ceiling(300) }), { name: 'AgentDeadlineError' });
+  assert.ok(Date.now() - started >= BUDGET_MS - 50, `the single leg ran its whole budget (${Date.now() - started}ms)`);
 });
 
 test('uncapped calls keep the fresh backup budget; the floor is 8 s', () => {

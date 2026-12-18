@@ -37,6 +37,7 @@ import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
+import { journaledState } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -197,22 +198,13 @@ const segmentState: SegmentState = {
   lastAnySegment: 0,
 };
 
-// What the segment tools have written so far, restorable: a backup leg reruns
-// the director after a primary that ran out of time, and must not find the
-// primary's lookups stamped (lastSearchedArtist and the like read as "already
-// covered") or its burn-on-read feed items gone unaired (agent-factory
-// snapshotToolState). Sets and Maps are copied one level deep, the shapes the
-// tools keep; keys a tool added during the primary run are dropped.
-export function snapshotSegmentState(state: Record<string, unknown>): () => void {
-  const clone = (v: unknown): unknown => v instanceof Set ? new Set(v)
-    : v instanceof Map ? new Map([...v].map(([k, x]) => [k, clone(x)]))
-      : v;
-  const copy = () => Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, clone(v)]));
-  const saved = Object.fromEntries(Object.entries(state).map(([k, v]) => [k, clone(v)]));
-  return () => {
-    for (const key of Object.keys(state)) if (!(key in saved)) delete state[key];
-    Object.assign(state, copy());
-  };
+// Each failover leg's tools write the shared segment state through their own
+// journaled view, so a backup rerun of the director finds none of a timed-out
+// primary's lookups stamped or feed items burned, and a segment that aired
+// meanwhile keeps what it wrote (segment-state-journal.ts).
+function segmentStateLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
+  const leg = journaledState(args.segmentState as SegmentState);
+  return { args: { ...args, segmentState: leg.view }, undo: leg.undo };
 }
 
 // Whether the weather is news this tick: the sky or its outlook changed since
@@ -426,7 +418,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
-  snapshotToolState: ({ segmentState }) => snapshotSegmentState(segmentState),
+  legToolState: segmentStateLeg,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -836,7 +828,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     schema: () => forcedSchema({ mayAbstain }),
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
-    snapshotToolState: ({ segmentState }) => snapshotSegmentState(segmentState),
+    legToolState: segmentStateLeg,
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({

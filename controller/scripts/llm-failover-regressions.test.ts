@@ -38,6 +38,8 @@ function configure(t: TestContext) {
 // An unanswered primary used to keep the whole agent deadline and fail the
 // call with the backup idle. It now gets half the budget for its first answer
 // when a backup is waiting; a single-leg station keeps the whole budget.
+// Half a budget of silence is a slow local model as often as a dead one (a
+// cold load), so the cut moves only that call: nothing is marked down.
 test('a slow Ollama primary hands the agent call to the backup only when one is waiting', async (t) => {
   const llm = configure(t);
   const models: string[] = [];
@@ -60,8 +62,8 @@ test('a slow Ollama primary hands the agent call to the backup only when one is 
   const agentCall = () => djAgent({ system: 'test', messages: [{ role: 'user', content: 'test' }], timeoutMs: 400 });
   assert.equal((await agentCall()).object, 'backup', 'no answer by 200 ms: the backup takes the call');
   assert.deepEqual(models, ['primary', 'backup']);
-  assert.equal(await djText({ prompt: 'inside the window' }), 'backup', 'a primary that never answered is marked down');
-  resetFailoverStickyForTest();
+  assert.equal(await djText({ prompt: 'the next call' }), 'primary', 'a first-answer cut marks nothing down: the next call tries the primary');
+  assert.deepEqual(models, ['primary', 'backup', 'primary']);
   llm.fallback.enabled = false;
   models.length = 0;
   assert.equal((await agentCall()).object, 'primary', 'with no backup the primary keeps its whole budget');

@@ -379,7 +379,7 @@ test('a provider request timeout fails over and marks the primary down (a model 
 // An agent deadline is a call timeout like the provider request timeout. It
 // used to fail the call outright, leaving picks and segments to die on a dead
 // primary with the backup idle.
-test('an unanswered agent deadline fails over once and marks the primary down', async () => {
+test('an agent deadline on a primary silent for its whole budget fails over once and marks the primary down', async () => {
   resetFailoverStickyForTest();
   await configure();
   const attempts: string[] = [];
@@ -394,6 +394,57 @@ test('an unanswered agent deadline fails over once and marks the primary down', 
     return { value: 'backup again', via: 'test-backup' };
   });
   assert.deepEqual(attempts, [primaryLabel, backupLabel, backupLabel], 'a primary that never answered is not waited on again');
+  resetFailoverStickyForTest();
+});
+
+// The first-answer cut (failover-policy.ts FIRST_ANSWER_SHARE) gave the
+// primary half its budget: a cold model loading or a long first thought, not
+// proof of a dead host. It moves only its own call.
+test('a first-answer cut fails this call over but marks nothing down', async () => {
+  resetFailoverStickyForTest();
+  await configure();
+  const { markFirstAnswerCut } = await import('../src/llm/internal/core/pure.js');
+  const attempts: string[] = [];
+  const result = await withFailover('first-answer-test', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    if (leg.label === primaryLabel) throw markFirstAnswerCut(agentDeadline());
+    return { value: 'backup', via: 'test-backup' };
+  });
+  assert.equal(result, 'backup', 'the call still went to the backup');
+  assert.equal(windowLeftMs(), null, 'no hung window');
+  await withFailover('first-answer-test', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    return { value: 'primary', via: 'test-primary' };
+  });
+  assert.deepEqual(attempts, [primaryLabel, backupLabel, primaryLabel], 'the next call tries the primary again');
+  resetFailoverStickyForTest();
+});
+
+// A backup that takes the call alone, while the primary is marked down, and
+// times out too: routing to it saves nothing, so the window is cleared and the
+// next call tries the primary (the same rule as both legs failing in one call).
+test('a backup that times out while the primary is marked down clears the window', async () => {
+  resetFailoverStickyForTest();
+  await configure();
+  await withFailover('sticky-backup-timeout', failExtra, async (leg) => {
+    if (leg.label === primaryLabel) throw bare500();
+    return { value: 'backup', via: 'test-backup' };
+  });
+  assert.ok((windowLeftMs() ?? 0) > 0, 'the primary is marked down');
+  const attempts: string[] = [];
+  const backupDeadline = agentDeadline();
+  await assert.rejects(withFailover('sticky-backup-timeout', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    throw backupDeadline;
+  }), (err) => err === backupDeadline);
+  assert.deepEqual(attempts, [backupLabel], 'the marked-down primary was not tried');
+  assert.equal(windowLeftMs(), null, 'the backup timing out cleared the window');
+  assert.equal(failoverRoutingSnapshot()?.lastOk, false, 'the routing line says the backup failed');
+  await withFailover('sticky-backup-timeout', failExtra, async (leg) => {
+    attempts.push(leg.label);
+    return { value: 'primary', via: 'test-primary' };
+  });
+  assert.deepEqual(attempts, [backupLabel, primaryLabel], 'the next call tries the primary');
   resetFailoverStickyForTest();
 });
 
@@ -489,7 +540,7 @@ test('an agent deadline after the model DID answer is an overthinking model: the
 // ── D5 review follow-ups: window length, both legs down, timeouts, probe ──
 
 const { withPermanentNotRetryable } = await import('../src/llm/internal/core/generation.js');
-const { withRefusalFailover } = await import('../src/llm/internal/core/retry-policy.js');
+const { withAttemptScope } = await import('../src/llm/internal/core/retry-policy.js');
 
 
 const quotaError = () => Object.assign(new Error('You exceeded your current quota, please check your plan and billing details'), { statusCode: 429, __via: 'test-primary' });
@@ -673,7 +724,7 @@ test('an eligible primary skips SDK refusal retries while other attempts retain 
   const ordinary = Object.assign(new Error('connect ECONNREFUSED'), { isRetryable: true });
   withPermanentNotRetryable(ordinary);
   assert.equal(ordinary.isRetryable, true);
-  await withRefusalFailover(() => true, async () => {
+  await withAttemptScope({ refusalSkipsRetries: () => true }, async () => {
     for (const code of ['ECONNREFUSED', 'ENOTFOUND']) {
       const err = Object.assign(new Error(`Cannot connect to API: connect ${code} 127.0.0.1:1`), { isRetryable: true, cause: Object.assign(new Error(code), { code }) });
       withPermanentNotRetryable(err);

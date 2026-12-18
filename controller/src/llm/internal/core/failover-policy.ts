@@ -5,16 +5,24 @@
 
 // Share of the agent budget (settings.llm.agentTimeoutMs) a primary gets to
 // return its FIRST generation when a backup is waiting. A primary that has
-// said nothing by then is hung or dead (seen live: agent runs sat out the full
-// deadline on a silent primary and never reached the backup), and the backup
-// then still gets a fresh full budget: worst case 0.5 + 1 = 1.5 budgets (67.5 s
-// at the 45 s default), inside the 75 s between the deadline pick
-// (DRAIN_DEADLINE_SEC, 120 s before the track ends) and the hard drain
-// (HARD_DEADLINE_SEC, 45 s). Equal to the native leg's share
-// (strategy/agent.ts NATIVE_DEADLINE_SHARE), so a hung native call is cut once.
-// A primary that answered keeps its whole budget; if it still runs out, the
-// call goes to the backup with a fresh budget too (2 budgets, 90 s), which can
-// cost the deadline pick its pair seam but still lands before the track ends.
+// said nothing by then is likely hung or dead (seen live: agent runs sat out
+// the full deadline on a silent primary and never reached the backup), so the
+// call goes to the backup, which still gets a fresh full budget. The cut moves
+// only this call and marks nothing down: half a budget of silence can also be
+// a cold local model loading or a long first thought (pure.ts
+// isFirstAnswerCut), so the next call tries the primary again.
+//
+// The worst case grows with agentTimeoutMs. A silent primary costs 1.5
+// budgets: 67.5 s at the 45 s default, inside the 75 s between the deadline
+// pick (DRAIN_DEADLINE_SEC, 120 s before the track ends) and the hard drain
+// (HARD_DEADLINE_SEC, 45 s); past 50 s of budget it no longer fits (135 s at
+// 90 s). A primary that answered keeps its whole budget; if it still runs out,
+// the call goes to the backup with a fresh budget too: 2 budgets, 90 s at the
+// default and past the deadline pick's whole 120 s once the budget is over 60 s. The
+// deadline pick may then lose its pair seam or land after the track ends; a
+// late pick is still queued, never lost, with auto.m3u covering the gap.
+// Equal to the native leg's share (strategy/agent.ts NATIVE_DEADLINE_SHARE),
+// so a hung native call is cut once.
 export const FIRST_ANSWER_SHARE = 0.5;
 
 // A caller with a ceiling of its own can cap the call (djAgent `timeLeftMs`).

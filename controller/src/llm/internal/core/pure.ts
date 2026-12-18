@@ -449,7 +449,7 @@ export function isTransient(err: ErrorLike | null | undefined): boolean {
 // Host down, not merely busy. withDeadline's AgentDeadlineError deliberately
 // does NOT match — a model that overthinks is not a host that is down. The
 // failover path reads the deadline on its own (isCallTimeout below), and only
-// a primary that never answered is marked down for it (failover.ts).
+// a primary silent for its whole budget is marked down for it (failover.ts).
 const UNREACHABLE_CODE = new Set([
   'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT',
 ]);
@@ -639,6 +639,22 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
 // The agent's own wall-clock budget ran out (withDeadline in retry.ts).
 export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
   return unwrapSdkError(err)?.name === 'AgentDeadlineError';
+}
+
+// An agent deadline that ended a leg early because it had not answered once by
+// its first-answer share (failover-policy.ts FIRST_ANSWER_SHARE): the leg
+// stopped being waited for, which is not proof that it was silent for its whole
+// budget, so it moves only this call (no 'hung' window, failover.ts). Set by
+// withDeadline's first-answer timer and by the agent strategy's native cut on
+// an unanswered leg of a two-leg call (strategy/agent.ts), the same moment.
+export function markFirstAnswerCut<E>(err: E): E {
+  if (err && typeof err === 'object') (err as { firstAnswerCut?: boolean }).firstAnswerCut = true;
+  return err;
+}
+
+export function isFirstAnswerCut(err: ErrorLike | null | undefined): boolean {
+  const inner = unwrapSdkError(err) as { firstAnswerCut?: unknown } | null | undefined;
+  return isAgentDeadline(err) && inner?.firstAnswerCut === true;
 }
 
 // The call ran out of time: the provider request timeout or the agent deadline.

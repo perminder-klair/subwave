@@ -5,7 +5,7 @@
 
 import { throwIfCancelled } from './generation.js';
 import { shouldFailoverRefusal } from './retry-policy.js';
-import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
+import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS, markFirstAnswerCut } from './pure.js';
 
 // retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
 // needs them too); re-exported here for existing callers.
@@ -99,11 +99,13 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // matches neither isUnreachable's name checks nor its message regex), so no
 // same-leg retry ever repeats it. withFailover reads it as a call timeout
 // instead (pure.ts isCallTimeout): the call goes to the backup once, and the
-// primary is marked down only when it never answered (failover.ts).
+// primary is marked down only when it stayed silent for its whole budget
+// (failover.ts).
 //
 // `firstAnswer` cuts the race early when the leg has not answered once by
 // `firstAnswer.ms` (an unpinned primary with a backup waiting, see
-// strategy/agent.ts); a leg that answered keeps the full `ms`.
+// strategy/agent.ts); a leg that answered keeps the full `ms`. That cut's
+// error is marked (pure.ts markFirstAnswerCut), so it moves only this call.
 //
 // This is also why the AI SDK's structured timeout (totalMs/stepMs/chunkMs)
 // is NOT used for the wall clock: it aborts with a DOMException named
@@ -124,16 +126,17 @@ export function withDeadline<T>(
   let timer: any;
   let firstTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    const fire = (message: string) => {
+    const fire = (message: string, firstAnswerCut = false) => {
       const err: any = new Error(message);
       err.name = 'AgentDeadlineError';
+      if (firstAnswerCut) markFirstAnswerCut(err);
       reject(err);
       controller.abort(err);
     };
     timer = setTimeout(() => fire(`${label} exceeded ${ms}ms deadline`), ms);
     if (firstAnswer && firstAnswer.ms < ms) {
       firstTimer = setTimeout(() => {
-        if (!firstAnswer.answered()) fire(`${label} got no answer within ${firstAnswer.ms}ms`);
+        if (!firstAnswer.answered()) fire(`${label} got no answer within ${firstAnswer.ms}ms`, true);
       }, Math.max(0, firstAnswer.ms));
     }
   });

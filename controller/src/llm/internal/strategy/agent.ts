@@ -14,9 +14,9 @@ import { PICKER_TOOL_TIMEOUT_MS as TOOL_TIMEOUT_MS } from '../tools/picker/defs.
 import { exactRequestAnswer, exactRequestIn, exactRequestStop } from '../tools/picker/exact-request.js';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
-import { firstAnswerWatch, timedOutResendBarred } from '../core/retry-policy.js';
+import { attemptInFailoverPair, firstAnswerWatch, timedOutResendBarred } from '../core/retry-policy.js';
 import { FIRST_ANSWER_SHARE } from '../core/failover-policy.js';
-import { stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
+import { markFirstAnswerCut, stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
 import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
 import type { Leg } from '../provider/legs.js';
@@ -114,11 +114,12 @@ interface DjAgentOptions {
   providerDiscoveryBudget?: boolean;
   abortSignal?: AbortSignal;
   // The caller's own time left for this call, from a ceiling it owns (a
-  // listener request keeps its catalogue reserve). Read as each leg starts:
-  // the leg's budget is the smaller of `timeoutMs` and it, so a backup never
-  // gets a fresh budget past the caller's ceiling, and withFailover sends no
-  // backup it would leave under MIN_BACKUP_BUDGET_MS (failover-policy.ts).
-  // Absent, every leg gets `timeoutMs`, as before.
+  // listener request keeps its catalogue reserve). Read as each leg starts,
+  // and only on a two-leg call (retry-policy.ts attemptInFailoverPair): the
+  // leg's budget is the smaller of `timeoutMs` and it, so a backup never gets
+  // a fresh budget past the caller's ceiling, and withFailover sends no backup
+  // it would leave under MIN_BACKUP_BUDGET_MS (failover-policy.ts). Absent, or
+  // on a call no backup can take, every leg gets `timeoutMs`, as before.
   timeLeftMs?: () => number;
 }
 
@@ -334,8 +335,11 @@ export async function djAgent({
       // Branches override before their await, so a failure record always
       // attributes to the path actually attempted.
       let lastVia = 'ai-sdk:agent';
-      // This leg's budget: `timeoutMs`, capped by the caller's time left.
-      const budgetMs = legBudgetMs(timeoutMs, timeLeftMs);
+      // This leg's budget: `timeoutMs`, capped by the caller's time left only
+      // on a two-leg call (an unpinned primary with a usable backup, or the
+      // backup after it). A call no backup can take keeps its whole budget, as
+      // a single-leg station always has.
+      const budgetMs = legBudgetMs(timeoutMs, attemptInFailoverPair() ? timeLeftMs : undefined);
       // One shared wall-clock ceiling for every attempt below.
       const deadlineAt = budgetMs !== undefined ? Date.now() + budgetMs : undefined;
       const nativeDeadlineAt = budgetMs !== undefined ? Date.now() + Math.floor(budgetMs * NATIVE_DEADLINE_SHARE) : undefined;
@@ -473,10 +477,13 @@ export async function djAgent({
               && Date.now() < deadlineAt;
             if (!nativeCapHit && (isGenerationControlError(e) || isModelUnavailable(e))) throw e;
             // A leg that has not answered once is not sent the call again:
-            // on a call with a backup, a hung native run ends this leg (the
+            // on a two-leg call, a hung native run ends this leg (the
             // primary's goes to the backup, the backup's to the caller's
-            // degrade path). A single-leg or pinned call keeps the rescue.
-            if (nativeCapHit && timedOutResendBarred()) throw e;
+            // degrade path). A single-leg or pinned call, and a backup that
+            // takes the call alone, keep the rescue. The native cut is the
+            // first-answer moment (the shares are equal), so it is marked as
+            // that cut: it moves this call without marking the leg down.
+            if (nativeCapHit && timedOutResendBarred()) throw markFirstAnswerCut(e);
             if (nativeExactOf()) console.log(`[${kind}] native run stopped on an exact named recording`);
             else console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
           }

@@ -19,12 +19,15 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // Called once per failover leg, so a backup rerun starts from fresh tools
   // and its own extras (the leg that answers is the one whose extras return).
   buildTools?: (args: TArgs) => { tools: any; extras?: TExtras };
-  // Caller-owned state the tools WRITE (not their own closure): returns a
-  // restore function, run before a backup leg rebuilds the tools, so the rerun
-  // starts where the primary did. The segment director needs it: the web
-  // search and track-dig skills stamp the subject they looked up, and a
-  // stamped subject reads to the backup as "already covered".
-  snapshotToolState?: (args: TArgs) => () => void;
+  // Caller-owned state the tools WRITE (not their own closure), isolated per
+  // failover leg: called before each leg builds its tools, it returns the args
+  // to build them from (the state behind a view that records this leg's
+  // writes) and an undo, run before the next leg builds, that reverts only
+  // this leg's writes and drops any it makes later. The segment director needs
+  // it: the web search and track-dig skills stamp the subject they looked up,
+  // and a stamped subject reads to the backup as "already covered", while a
+  // segment that aired meanwhile keeps what it wrote (skills/segment-state-journal.ts).
+  legToolState?: (args: TArgs) => { args: TArgs; undo: () => void };
   maxSteps?: number;
   // A function form is resolved at each run, so the deadline can follow a
   // live setting (settings.llm.agentTimeoutMs) instead of being frozen at
@@ -100,12 +103,15 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
       // TExtras on the result rather than TExtras | undefined, because the only
       // agents that read it are the ones that build tools — widening it would
       // push a null check into every call site to describe a case they can't hit.
-      const restoreToolState = def.buildTools && def.snapshotToolState ? def.snapshotToolState(toolArgs) : null;
-      let legs = 0;
+      // The leg before this one failed (only a failed leg is followed by
+      // another): its writes are undone before the next leg builds.
+      let undoPreviousLeg: (() => void) | null = null;
       const buildTools = def.buildTools
         ? () => {
-          if (legs++ > 0) restoreToolState?.();
-          return timePhase(`${def.kind}.buildTools`, () => def.buildTools!(toolArgs));
+          undoPreviousLeg?.();
+          const leg = def.legToolState ? def.legToolState(toolArgs) : { args: toolArgs, undo: null };
+          undoPreviousLeg = leg.undo;
+          return timePhase(`${def.kind}.buildTools`, () => def.buildTools!(leg.args));
         }
         : undefined;
       const result = await djAgent({
