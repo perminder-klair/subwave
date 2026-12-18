@@ -954,18 +954,36 @@ end
 # heard as a wobble on every kick). Blind filter tests chose this shelf (and
 # found a 180 Hz one cut too much). Every amplify passes override=null, as
 # everywhere in dj_transition.
+# Built on tracks (track.audio.add / amplify, one metadata-free source per
+# low-pass, one muxer for the metadata), never nested source-level add /
+# amplify: on 2.4.6 each source-level wrapper doubles the per-frame
+# `remaining` walk below it (Build effects on tracks, liquidsoap/CLAUDE.md).
+# The source-level pot nested eight deep; this renders bit-identical (the bass
+# move and the safe out), and offline (--cpus 1, a 32 s seam, 3 runs) took a
+# bass-move render from 4.6 s to 4.0 s and a safe-out one from 3.9 s to 3.4 s,
+# a plain seam 2.5 to 2.7 s.
 bass_pot_floor_db = -26.
 bass_pot_centre_hz = 70.
 bass_pot_stage_g = pow(10., bass_pot_floor_db / 40.)
 bass_pot_corner_hz = bass_pot_centre_hz / pow(bass_pot_stage_g, 0.5)
-def bass_pot_stage(s) =
-  add(normalize=false, [s, amplify(override=null, 0. - (1. - bass_pot_stage_g),
-    filter.iir.butterworth.low(frequency=bass_pot_corner_hz, order=1, s))])
+def bass_pot_stage_t(x) =
+  low = source.tracks(filter.iir.butterworth.low(frequency=bass_pot_corner_hz, order=1, source({audio = x}))).audio
+  track.audio.add(normalize=false, [x, track.audio.amplify(override=null, 0. - (1. - bass_pot_stage_g), low)])
 end
-def bass_pot_min(s) = bass_pot_stage(bass_pot_stage(s)) end
-def bass_pot_lows(s) = add(normalize=false, [s, amplify(override=null, -1., bass_pot_min(s))]) end
+def bass_pot_min_t(x) = bass_pot_stage_t(bass_pot_stage_t(x)) end
+def bass_pot_min(s) =
+  t = source.tracks(s)
+  source(t.{audio = bass_pot_min_t(t.audio)})
+end
+def bass_pot_lows(s) =
+  t = source.tracks(s)
+  source(t.{audio = track.audio.add(normalize=false, [t.audio, track.audio.amplify(override=null, -1., bass_pot_min_t(t.audio))])})
+end
 def bass_pot(~level, s) =
-  add(normalize=false, [bass_pot_min(s), amplify(override=null, fun () -> level(), bass_pot_lows(s))])
+  t = source.tracks(s)
+  floor = bass_pot_min_t(t.audio)
+  lows = track.audio.add(normalize=false, [t.audio, track.audio.amplify(override=null, -1., floor)])
+  source(t.{audio = track.audio.add(normalize=false, [floor, track.audio.amplify(override=null, fun () -> level(), lows)])})
 end
 
 def dj_transition(a, b) =
