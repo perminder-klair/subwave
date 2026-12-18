@@ -42,6 +42,7 @@ import {
 } from '../skills/install.js';
 import { isSafeZipEntry, readZipEntryCapped } from '../util/zip-entry.js';
 import { stripManagedSettings } from '../setup/hosted.js';
+import { forgetLibraryReport } from '../music/db-maintenance-state.js';
 
 export const router = express.Router();
 
@@ -368,6 +369,8 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
       clearWalk();
       await libraryDb.restoreFromFile(dbTmp);
       await library.reload();
+      // The maintenance card's report described the file just replaced.
+      forgetLibraryReport(STATE_DIR);
       restored.push('library.db');
     }
 

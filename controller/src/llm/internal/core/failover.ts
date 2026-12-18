@@ -1,10 +1,28 @@
 // Try the fallback on unreachable hosts, quota/auth errors (#438), persistent
 // upstream overload (#671), rate limits that survived same-leg retries (#738),
 // missing/retired models, or a 5xx that survived same-leg retries (a leg that
-// answered but cannot serve the call — e.g. a server with no model loaded).
+// answered but cannot serve the call — e.g. a server with no model loaded),
+// and on a call that ran out of time (see "Timeouts" below).
 // A down primary is remembered for a sticky window so the next call does not
 // re-pay detection; see startSticky below. Permanent model errors skip retries.
 // Record each call once against the leg that actually ran.
+//
+// Timeouts. The provider request timeout and the agent's own deadline are one
+// case: the call goes to the backup ONCE, with the backup's own fresh budget
+// (or, for a caller with a ceiling of its own, only the time it has left:
+// `timeLeftMs`, failover-policy.ts), and a backup failure (a timeout
+// included) surfaces to the caller's degrade path, never back to the primary.
+// A timed-out attempt is never re-sent on its own leg (the timeouts are
+// generation-control errors, which no same-leg retry matches), so a call that
+// times out sends at most twice: one primary, one backup. A primary that stayed
+// silent for its whole budget is marked down ('hung'). One the agent strategy
+// stopped waiting for at its first-answer share (failover-policy.ts
+// FIRST_ANSWER_SHARE, pure.ts isFirstAnswerCut), and one that answered and
+// then ran out of time, move only this call: the next call tries the primary
+// again. A backup that takes the call alone (the primary marked down or held)
+// is that call's only leg, so it keeps a single leg's whole budget and rescue.
+// Not failed over: caller cancellation (the caller walked away; `signal`),
+// pinned calls.
 
 import { createHash } from 'node:crypto';
 import { wrapLanguageModel } from 'ai';
@@ -12,12 +30,13 @@ import * as settings from '../../../settings.js';
 import { ollamaBaseUrl, loccaBaseUrl } from '../provider/registry.js';
 import { guardGenerationModel, throwIfCancelled } from './generation.js';
 import type { Leg } from '../provider/legs.js';
-import { primaryLeg, fallbackLeg, probeLegReachable } from '../provider/legs.js';
+import { primaryLeg, fallbackLeg, probeLegReachable, currentPrimaryLegs } from '../provider/legs.js';
 import { capabilitiesFor } from '../provider/capabilities.js';
-import { withRefusalFailover } from './retry-policy.js';
-import { checkHold, holdKey, isHeld, noteFailure, noteSuccess, resetHoldsForTest } from './hold.js';
+import { withAttemptScope } from './retry-policy.js';
+import { backupWorthSending } from './failover-policy.js';
+import { checkHold, holdTarget, isHeld, noteSuccess, noteTargetFailure, resetHoldsForTest, type HoldTarget } from './hold.js';
 import { record } from '../telemetry/log.js';
-import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isProviderRequestTimeout } from './pure.js';
+import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isCallTimeout, isFirstAnswerCut } from './pure.js';
 
 // The server a leg talks to, credentials and query stripped. Shared by the
 // generation guard's target id and the sticky window's key.
@@ -132,26 +151,39 @@ function logFailurePreview(kind: string, err: any) {
 //                 fails, so only the window expiry retries the primary. The
 //                 re-detection that follows is cheap (the server answers at
 //                 once), which is exactly why this class needs no probe.
-//   hung        — the host accepts the call but never answers: a generation
-//                 hit the provider request timeout before any model response.
-//                 Detection here is the expensive case (up to the full timeout
-//                 per call), so the first verdict marks the primary down at once.
-//                 Expiry only, like exhausted: the server answers a probe.
+//   hung        — the host accepts the call but never answers: the call ran
+//                 out of its whole time (provider request timeout or agent
+//                 deadline) before any model response. Detection here is the
+//                 expensive case (up to the full timeout per call), so the
+//                 first verdict marks the primary down at once. A first-answer
+//                 cut is not this verdict: half a budget of silence can be a
+//                 cold model loading or a long first thought, so it moves only
+//                 its own call. Expiry only, like exhausted: the server
+//                 answers a probe.
 // The window length depends on the class. An unreachable host has a probe to
 // clear it early, so it can hold the long window. An exhausted or hung verdict
 // has only the expiry, and both are common on a self-hosted primary that will
 // serve again within a minute or two: a llama.cpp server answering 503 "Loading
 // model" while it starts, or a cold model running into the provider request
-// timeout. An agent's own deadline says nothing about provider health. These
+// timeout. An agent deadline on a primary that DID answer says nothing about
+// provider health (the model overthinks), so it starts no window. These
 // provider failures hold a short window, so a recovered primary is not
 // left idle while a paid backup takes every call.
 // One verdict is enough for every class: waiting for a second failure would
 // let the next call pay the same detection again, which is the delay this
-// window exists to stop. The window is tied to the primary it judged (model
-// label + server): an operator who switches the primary in Settings gets the
-// new one tried at once. Sticky never applies to pinned calls (an explicit leg
-// choice) and only ever routes TO a configured backup — with none, the primary
-// still gets its try.
+// window exists to stop. The window is tied to what it judged: an unreachable
+// window to the primary's server (stickyHostKey), which every per-call model
+// on it (schemas/llm-call-models.ts) shares, so a pick and a link on two
+// models of a dead host both go straight to the backup; an exhausted or hung
+// window to the one model (model label + server), since a server with one
+// model unloaded or cold still serves the others. An operator who switches
+// the primary's server in Settings gets the new one tried at once, and so
+// does a new model under an exhausted or hung window; a new model on a server
+// whose unreachable window still runs stays behind it, since the server is
+// what is down (the window ends at its expiry, or sooner when the provider's
+// reachability probe finds the server answering).
+// Sticky never applies to pinned calls (an explicit leg choice) and only ever
+// routes TO a configured backup — with none, the primary still gets its try.
 
 interface StickyState {
   until: number;
@@ -170,14 +202,35 @@ function stickyKey(leg: Leg): string {
   return `${leg.label}|${legEndpoint(leg)}`;
 }
 
-// The cross-call hold's key for a leg (hold.ts): its endpoint and model, plus
-// a hash of its key, so a new key or model in Settings starts clean.
-function legHoldKey(leg: Leg): string {
-  return holdKey(leg.label, legEndpoint(leg), leg.cfg?.apiKey);
+function stickyHostKey(leg: Leg): string {
+  return `host:${leg.cfg?.provider}|${legEndpoint(leg)}`;
+}
+
+function stickyKeyFor(kind: StickyState['kind'], leg: Leg): string {
+  return kind === 'unreachable' ? stickyHostKey(leg) : stickyKey(leg);
+}
+
+// Whether a window keyed `key` covers calls on this leg: its own model, or
+// its server's when the server is down.
+function stickyCovers(key: string, leg: Leg): boolean {
+  return key === stickyKey(leg) || key === stickyHostKey(leg);
+}
+
+// The cross-call hold's target for a leg (hold.ts): its host (endpoint and a
+// hash of its key) and its model there, so a new key or model in Settings
+// starts clean and a down host holds every model it serves.
+function legHoldKey(leg: Leg): HoldTarget {
+  return holdTarget(String(leg.cfg?.provider || ''), leg.label, legEndpoint(leg), leg.cfg?.apiKey);
+}
+
+// A key is current when it names the primary's own model or one of its
+// per-call models (schemas/llm-call-models.ts), or the server they run on.
+function isCurrentPrimaryKey(key: string): boolean {
+  return currentPrimaryLegs().some((l) => stickyCovers(key, l));
 }
 
 function isCurrentPrimary(leg: Leg): boolean {
-  try { return stickyKey(primaryLeg()) === stickyKey(leg); } catch { return false; }
+  try { return isCurrentPrimaryKey(stickyKey(leg)); } catch { return false; }
 }
 
 const STICKY_VERDICT: Record<StickyState['kind'], string> = {
@@ -204,18 +257,25 @@ function formatWindow(ms: number): string {
 function startSticky(kind: StickyState['kind'], leg: Leg): StickyState | null {
   if (!isCurrentPrimary(leg)) return null;
   const windowMs = stickyWindowMs(kind);
-  sticky = { until: Date.now() + windowMs, kind, key: stickyKey(leg) };
+  sticky = { until: Date.now() + windowMs, kind, key: stickyKeyFor(kind, leg) };
   console.log(`[failover] primary LLM (${leg.label}) ${STICKY_VERDICT[kind]} — routing to the backup for ${formatWindow(windowMs)}`);
   if (kind === 'unreachable') scheduleStickyProbe();
   return sticky;
 }
 
-// The window holds only for the primary it judged. A different primary (the
-// operator switched model or server) clears it rather than inheriting it.
+// The window holds only for the primary it judged (its server, when that is
+// down). A different primary (the operator switched model or server) clears
+// it rather than inheriting it.
 function stickyHolds(primary: Leg): boolean {
   if (!sticky) return false;
-  if (sticky.key !== stickyKey(primary) || Date.now() >= sticky.until) {
+  if (Date.now() >= sticky.until) {
     clearSticky();
+    return false;
+  }
+  if (!stickyCovers(sticky.key, primary)) {
+    // Another call kind's model (a per-call model) holds the window;
+    // it stays while that model is still current, and this call is not held.
+    if (!isCurrentPrimaryKey(sticky.key)) clearSticky();
     return false;
   }
   return true;
@@ -231,9 +291,8 @@ function scheduleStickyProbe(): void {
   probeTimer = setTimeout(async () => {
     probeTimer = null;
     if (!sticky || sticky.kind !== 'unreachable' || Date.now() >= sticky.until) return;
-    let leg: Leg;
-    try { leg = primaryLeg(); } catch { return; }
-    if (stickyKey(leg) !== sticky.key) { clearSticky(); return; }
+    const leg = currentPrimaryLegs().find((l) => stickyHostKey(l) === sticky!.key);
+    if (!leg) { clearSticky(); return; }
     if (!capabilitiesFor(leg.cfg.provider).reachabilityProbe) return;
     const down = sticky;
     let up = false;
@@ -276,6 +335,7 @@ export interface FailoverRouting {
 
 interface BackupRoutingState {
   primaryKey: string;
+  primaryHostKey: string;
   reason: string;
   since: number;
   lastAt: number;
@@ -294,6 +354,7 @@ function noteRoutedToBackup(primary: Leg, backup: Leg, reason: string): BackupRo
   const same = backupRouting && backupRouting.primaryKey === primaryKey && backupRouting.model === backup.label;
   backupRouting = {
     primaryKey,
+    primaryHostKey: stickyHostKey(primary),
     reason,
     since: same ? backupRouting!.since : now,
     lastAt: now,
@@ -308,18 +369,18 @@ function noteBackupResult(routing: BackupRoutingState | null, ok: boolean): void
   if (routing && backupRouting === routing) routing.lastOk = ok;
 }
 
+// A backup that timed out failed too; a cancelled call says nothing about it.
 function isBackupFailure(err: Parameters<typeof isGenerationControlError>[0], signal?: AbortSignal): boolean {
-  return !signal?.aborted && (!isGenerationControlError(err) || isProviderRequestTimeout(err));
+  return !signal?.aborted && (!isGenerationControlError(err) || isCallTimeout(err));
 }
 
 export function failoverRoutingSnapshot(now: number = Date.now()): FailoverRouting | null {
   if (!backupRouting) return null;
-  let primary: Leg;
-  try { primary = primaryLeg(); } catch { return null; }
-  if (stickyKey(primary) !== backupRouting.primaryKey) return null;
+  if (!isCurrentPrimaryKey(backupRouting.primaryKey)) return null;
   if (!fallbackLeg()) return null;
-  const { primaryKey: _key, ...shown } = backupRouting;
-  const holding = sticky && sticky.key === backupRouting.primaryKey && now < sticky.until;
+  const { primaryKey: _key, primaryHostKey: _host, ...shown } = backupRouting;
+  const holding = sticky && (sticky.key === backupRouting.primaryKey || sticky.key === backupRouting.primaryHostKey)
+    && now < sticky.until;
   return holding ? { ...shown, retryPrimaryAt: sticky!.until } : shown;
 }
 
@@ -358,12 +419,14 @@ export interface AttemptResult<T> {
 // gateway relaying a saturated upstream (#671) OR a rate limit that survived
 // same-leg retries (#738 — a free-tier request cap) OR a permanently missing
 // model OR a 5xx that survived same-leg retries (a leg that answered but cannot
-// serve the call, e.g. a server with no model loaded) — and only when a
-// fallback is configured, is `attempt` retried once against the backup leg.
+// serve the call, e.g. a server with no model loaded) OR a call that ran out of
+// time (provider request timeout or agent deadline, never a caller's own
+// cancellation) — and only when a fallback is configured, is `attempt` retried
+// once against the backup leg.
 // On a failover the primary's failure is also recorded (via `…:failover→<backup>`)
-// so /debug shows the switch happened. A host-down failure (unreachable or
-// exhausted) also starts the sticky window above, so the NEXT call goes
-// straight to the backup without re-paying detection.
+// so /debug shows the switch happened. A host-down failure (unreachable,
+// exhausted, or hung) also starts the sticky window above, so the NEXT call
+// goes straight to the backup without re-paying detection.
 //
 // `pin` overrides leg selection: instead of trying the primary and failing over,
 // the call runs exactly once against the named leg with NO cross-leg failover —
@@ -371,32 +434,53 @@ export interface AttemptResult<T> {
 // pins one consumer per leg, discussion #320). Records carry a `…:pinned` via
 // suffix so /stats' exact-match buckets stay untouched. Unpinned calls are the
 // untouched primary→fallback path.
+//
+// `timeLeftMs`, from a caller with a ceiling of its own (a listener request),
+// is read when the primary fails: a failover is sent only if it leaves the
+// backup MIN_BACKUP_BUDGET_MS (failover-policy.ts). The attempt caps each
+// leg's deadline by it too, on a two-leg call only (strategy/agent.ts). Absent,
+// nothing changes.
 export async function withFailover<T>(
   kind: string,
   failExtra: (err: any) => any,
   attempt: (leg: any) => Promise<AttemptResult<T>>,
   pin?: 'primary' | 'fallback',
   signal?: AbortSignal,
+  timeLeftMs?: () => number,
 ): Promise<T> {
   // Every real attempt reports to its leg's hold (hold.ts): a success clears
   // it, a refusal or repeated failure pauses further calls to that leg.
-  const runAttempt = async (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => {
+  // `afterPrimary`: the backup is sent the call after the primary failed in
+  // this same call. Only then is it the second leg of a pair; a backup that
+  // takes the call alone (the primary marked down or held) is the call's only
+  // leg and keeps a single leg's rescue and whole budget.
+  const runAttempt = async (leg: Leg, role: 'primary' | 'fallback', { onAnswer, afterPrimary = false }: { onAnswer?: () => void; afterPrimary?: boolean } = {}) => {
     const key = legHoldKey(leg);
     try {
-      const r = await withRefusalFailover(
-        () => !pin && role === 'primary' && fallbackLeg() != null,
-        () => attempt(guardedLeg(leg, kind, role, onAnswer)),
-      );
+      // `answered` is per attempt: the agent strategy reads it (through the
+      // attempt scope) to cut a leg that has not answered once, but only on a
+      // call whose backup can take it (unpinned, configured, not held).
+      let answered = false;
+      const r = await withAttemptScope({
+        refusalSkipsRetries: () => !pin && role === 'primary' && fallbackLeg(kind) != null,
+        answered: () => answered,
+        inFailoverPair: () => {
+          if (pin) return false;
+          if (role === 'fallback') return afterPrimary;
+          const backup = fallbackLeg(kind);
+          return backup != null && !isHeld(legHoldKey(backup));
+        },
+      }, () => attempt(guardedLeg(leg, kind, role, () => { answered = true; onAnswer?.(); })));
       noteSuccess(key);
       return r;
     } catch (err) {
-      if (!signal?.aborted) noteFailure(key, leg.label, err);
+      if (!signal?.aborted) noteTargetFailure(key, err);
       throw err;
     }
   };
   throwIfCancelled(signal);
   if (pin) {
-    const leg = pin === 'fallback' ? fallbackLeg() : primaryLeg();
+    const leg = pin === 'fallback' ? fallbackLeg(kind) : primaryLeg(kind);
     if (!leg) throw new Error(`withFailover: pinned leg "${pin}" is not configured`);
     checkHold(legHoldKey(leg));
     const started = Date.now();
@@ -410,7 +494,7 @@ export async function withFailover<T>(
       throw err;
     }
   }
-  const primary = primaryLeg();
+  const primary = primaryLeg(kind);
   // A held primary (hold.ts) is not called: the backup takes the call if it
   // is not held itself, otherwise the call fails at once with HoldError.
   const primaryHeld = isHeld(legHoldKey(primary));
@@ -420,7 +504,7 @@ export async function withFailover<T>(
   // the primary still gets its normal try.
   const sticking = stickyHolds(primary);
   if (sticking || primaryHeld) {
-    const candidate = fallbackLeg();
+    const candidate = fallbackLeg(kind);
     const backup = candidate && !isHeld(legHoldKey(candidate)) ? candidate : null;
     if (!backup && primaryHeld) checkHold(legHoldKey(primary)); // throws, or claims the probe
     if (backup) {
@@ -455,8 +539,8 @@ export async function withFailover<T>(
   const primaryStarted = Date.now();
   let primaryAnswered = false;
   try {
-    const r = await runAttempt(primary, 'primary', () => { primaryAnswered = true; });
-    if (sticky?.key === stickyKey(primary)) clearSticky();
+    const r = await runAttempt(primary, 'primary', { onAnswer: () => { primaryAnswered = true; } });
+    if (sticky && stickyCovers(sticky.key, primary)) clearSticky();
     if (backupRouting?.primaryKey === stickyKey(primary)) backupRouting = null;
     recordSuccess({ kind, started: primaryStarted, via: r.via, model: primary.label, sampling: r.sampling, usage: r.usage, contextPeakInput: r.contextPeakInput, perf: r.perf, warnings: r.warnings, extra: r.extra });
     return r.value;
@@ -467,18 +551,25 @@ export async function withFailover<T>(
     const rateLimited = isRateLimited(err);
     const modelGone = isModelUnavailable(err);
     const serverExhausted = isServerExhausted(err);
-    const backup = ((!isGenerationControlError(err) || isProviderRequestTimeout(err))
+    const timedOut = isCallTimeout(err);
+    const backup = ((!isGenerationControlError(err) || timedOut)
       && !signal?.aborted
-      && (isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
-      ? fallbackLeg()
+      && (timedOut || isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
+      ? fallbackLeg(kind)
       : null;
-    if (!backup || isHeld(legHoldKey(backup))) {
+    // A caller's ceiling (`timeLeftMs`) can leave too little for a useful
+    // backup run: the call then fails to the caller's own fallback now,
+    // instead of starting a run its ceiling would cancel (failover-policy.ts).
+    const timeLeft = backup && timeLeftMs ? Math.max(0, timeLeftMs()) : undefined;
+    const tooLate = !backupWorthSending(timeLeft);
+    if (tooLate) console.log(`[${kind}] primary LLM (${primary.label}) failed (${err?.name || 'error'}) — ${Math.round(timeLeft! / 1000)} s left for this call, too little to send it to ${backup!.label}`);
+    if (!backup || isHeld(legHoldKey(backup)) || tooLate) {
       logFailurePreview(kind, err);
       recordFailure({ kind, started: primaryStarted, via: primaryVia, model: primary.label, error: err?.message, extra: failExtra(err) });
       throwIfCancelled(signal);
       throw err;
     }
-    const reason = isProviderRequestTimeout(err)
+    const reason = timedOut
       ? 'generation timed out'
       : modelGone ? 'model unavailable'
       : quotaOrAuth ? 'refused (quota/auth)'
@@ -492,13 +583,15 @@ export async function withFailover<T>(
     // Only a host-down verdict starts the sticky window. A retired model or a
     // spent quota keeps the host healthy and its errors are immediate — there
     // is no detection cost worth remembering, and marking a healthy box down
-    // would steer calls away from it for nothing. A request timeout reads the
-    // same way as an agent deadline: after an earlier step of this call got an
-    // answer, the model is slow (overthinking), not hung, so this call fails
-    // over but the next one still tries the primary.
+    // would steer calls away from it for nothing. A call timeout (provider
+    // request timeout or agent deadline) after an earlier step of this call got
+    // an answer means the model is slow (overthinking), not hung, so this call
+    // fails over but the next one still tries the primary. So does a
+    // first-answer cut: the primary was given half its budget, not proven
+    // silent for all of it.
     const stickyKind = reason === 'unreachable' ? 'unreachable'
       : reason === 'cannot serve (5xx after retries)' ? 'exhausted'
-      : reason === 'generation timed out' && !primaryAnswered ? 'hung'
+      : reason === 'generation timed out' && !primaryAnswered && !isFirstAnswerCut(err) ? 'hung'
       : null;
     const down = stickyKind ? startSticky(stickyKind, primary) : null;
     throwIfCancelled(signal);
@@ -506,7 +599,7 @@ export async function withFailover<T>(
     const routing = noteRoutedToBackup(primary, backup, `primary ${reason}`);
     const backupStarted = Date.now();
     try {
-      const r = await runAttempt(backup, 'fallback');
+      const r = await runAttempt(backup, 'fallback', { afterPrimary: true });
       noteBackupResult(routing, true);
       recordSuccess({ kind, started: backupStarted, via: r.via, model: backup.label, sampling: r.sampling, usage: r.usage, contextPeakInput: r.contextPeakInput, perf: r.perf, warnings: r.warnings, extra: r.extra });
       return r.value;

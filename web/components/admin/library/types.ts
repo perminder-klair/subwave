@@ -33,8 +33,9 @@ export interface Track {
   instrumental?: boolean | null;
   // Cosine match vs the query — only on sounds-like search results.
   similarity?: number | null;
-  // Likes (#1253). Only /library/liked rows carry these inline; every other listing
-  // takes its heart state from the shared LikeIndex.
+  // Likes (#1253). The admin listings stamp these inline in their routes
+  // (likes.annotate); a row without them takes its heart state from the shared
+  // LikeIndex. queries.ts applyLikeChange keeps both current after a press.
   likeCount?: number;
   likedByOperator?: boolean;
   lastLikedAt?: string;

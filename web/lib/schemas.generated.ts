@@ -401,6 +401,141 @@ export const bpmUndoBodySchema = z.preprocess(
 );
 export type BpmUndoBody = z.infer<typeof bpmUndoBodySchema>;
 
+// ─── from controller/src/schemas/db-maintenance.ts ───────────────────────
+
+// Settings → Backup → "Database maintenance": the library database's
+// report, the "vacuum on next restart" flag, the last boot run and the
+// rollback copies. The report and the run come from the same code as
+// `npm run db-maintenance` (music/db-maintenance-cli.ts); the files, the
+// background refresh and the boot hook live in music/db-maintenance-state.ts,
+// the routes in routes/library/db-maintenance.ts.
+
+// How many tables and indexes the stored report keeps, biggest first.
+export const DB_MAINTENANCE_TOP_BTREES = 8;
+
+const bytes = z.number().min(0);
+
+export const dbMaintenanceBtreeSchema = z.object({
+  name: z.string(),
+  kind: z.enum(['table', 'index']),
+  table: z.string(),
+  withoutRowid: z.boolean(),
+  diskBytes: bytes,
+  payloadBytes: bytes,
+  unusedBytes: bytes,
+  // payload / disk, 0–100, rounded; null for an empty b-tree.
+  fillPct: z.number().min(0).max(100).nullable(),
+  overflowPages: z.number().int().min(0),
+});
+export type DbMaintenanceBtree = z.infer<typeof dbMaintenanceBtreeSchema>;
+
+export const dbMaintenanceFlaggedSchema = z.object({
+  table: z.string(),
+  diskBytes: bytes,
+  avgRowPayload: bytes,
+  reason: z.string(),
+  estimatedSavingBytes: bytes,
+});
+
+export const dbMaintenanceReportSchema = z.object({
+  // The database file's name in the state dir (never a host path).
+  db: z.string(),
+  takenAt: z.string(),
+  durationMs: z.number().int().min(0),
+  fileBytes: bytes,
+  pageSize: z.number().int().min(0),
+  pageCount: z.number().int().min(0),
+  freelistBytes: bytes,
+  journalMode: z.string(),
+  unusedBytes: bytes,
+  vacuumEstimateBytes: bytes,
+  btreeCount: z.number().int().min(0),
+  top: z.array(dbMaintenanceBtreeSchema),
+  flagged: z.array(dbMaintenanceFlaggedSchema),
+  // WITHOUT ROWID tables with small rows: fine, listed so the card can say so.
+  withoutRowidFine: z.array(z.string()),
+});
+export type DbMaintenanceReport = z.infer<typeof dbMaintenanceReportSchema>;
+
+// The flag file the boot hook runs (state dir db-maintenance-pending.json).
+export const dbMaintenancePendingSchema = z.object({
+  requestedAt: z.string(),
+  db: z.string(),
+  // `rebuild --auto` before the VACUUM: set when the report flagged a table,
+  // or when no report had been taken (--auto then finds out by itself).
+  rebuild: z.boolean(),
+  vacuum: z.literal(true),
+  backup: z.boolean(),
+});
+export type DbMaintenancePending = z.infer<typeof dbMaintenancePendingSchema>;
+
+// What the last boot run did (state dir db-maintenance-last-run.json). Written
+// once when the run starts (`endedAt` null, `ok` null) and again at its end,
+// so a run the process never finished reads as interrupted.
+export const dbMaintenanceRunResultSchema = z.object({
+  db: z.string(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  ok: z.boolean().nullable(),
+  // Refused before anything was written (disk space, the file in use…).
+  refused: z.boolean(),
+  error: z.string().nullable(),
+  rebuild: z.boolean(),
+  rebuiltTables: z.array(z.string()),
+  beforeBytes: bytes.nullable(),
+  afterBytes: bytes.nullable(),
+  // The rollback copy's file name in the state dir.
+  rollbackCopy: z.string().nullable(),
+  integrity: z.string().nullable(),
+  log: z.array(z.string()),
+});
+export type DbMaintenanceRunResult = z.infer<typeof dbMaintenanceRunResultSchema>;
+
+export const dbMaintenanceRollbackCopySchema = z.object({
+  name: z.string(),
+  bytes,
+  modifiedAt: z.string(),
+});
+export type DbMaintenanceRollbackCopy = z.infer<typeof dbMaintenanceRollbackCopySchema>;
+
+// GET /library/db-maintenance: stored figures only, never a scan.
+export const dbMaintenanceStateSchema = z.object({
+  db: z.string(),
+  report: dbMaintenanceReportSchema.nullable(),
+  refreshing: z.boolean(),
+  refreshError: z.string().nullable(),
+  pending: dbMaintenancePendingSchema.nullable(),
+  lastRun: dbMaintenanceRunResultSchema.nullable(),
+  rollbackCopies: z.array(dbMaintenanceRollbackCopySchema),
+  // Free bytes on the state dir's disk now (statfs, no scan); null unknown.
+  diskFreeBytes: bytes.nullable(),
+  // The database (+ WAL) on disk now (stat, no scan), and what a boot run with
+  // its rollback copy needs free on the state dir's disk (the policy's
+  // vacuumBytesNeeded: the copy, the VACUUM's journal, and its scratch copy
+  // when SQLite's temp dir shares that disk); null when there is no database.
+  dbBytes: bytes.nullable(),
+  runNeedsBytes: bytes.nullable(),
+});
+export type DbMaintenanceState = z.infer<typeof dbMaintenanceStateSchema>;
+
+export const dbMaintenanceVacuumBodySchema = z.object({
+  restartNow: z.boolean(),
+}).strict();
+export type DbMaintenanceVacuumBody = z.infer<typeof dbMaintenanceVacuumBodySchema>;
+
+// POST /library/db-maintenance/vacuum-on-restart: 202 when restarting.
+export const dbMaintenanceVacuumResponseSchema = z.object({
+  pending: dbMaintenancePendingSchema,
+  restarting: z.boolean(),
+});
+
+// POST /library/db-maintenance/report: 202, the refresh runs in the background.
+export const dbMaintenanceRefreshResponseSchema = z.object({
+  refreshing: z.literal(true),
+  // false when a refresh was already running (one at a time).
+  started: z.boolean(),
+});
+
 // ─── from controller/src/schemas/dj.ts ───────────────────────────────────
 
 // Shared shapes for the studio's own queue actions (#1622 FR 4) — the block
@@ -1061,6 +1196,151 @@ export function eraOverrideSchema() {
   });
 }
 
+// ─── from controller/src/schemas/llm-call-models.ts ──────────────────────
+
+// A per-call model on an LLM leg. Each kind of call the station makes
+// (the `kind` every djText / djObject / djAgent call carries, shown in the
+// telemetry as `[djAgentPick] provider:model`) can name its own model on the
+// primary and on the backup leg, served by that leg's provider, while that
+// leg's `callRouting` switch is on: a tool-capable
+// model for the picks, a stronger writer for the DJ's speech. A kind with no
+// entry, and any kind not in the catalogue, uses the leg's own model, so an
+// empty map is the station as before. Mirrored to the web by
+// `npm run gen:schemas`, so it imports nothing.
+
+// `aliases`: other telemetry kinds that ride this row's model (they must run
+// on one model, e.g. tagging's batch and one-track calls share row stamps).
+export interface LlmCallKind { id: string; label: string; group: LlmCallGroup; description: string; aliases?: readonly string[] }
+export type LlmCallGroup = 'picks' | 'speech' | 'programme' | 'library' | 'builders';
+
+// The areas, in the order the Settings table shows them: a bold heading each.
+export const LLM_CALL_GROUPS: ReadonlyArray<{ id: LlmCallGroup; label: string; hint: string }> = [
+  { id: 'picks', label: 'Track selection', hint: 'tool calls and structured answers: a model good at tools' },
+  { id: 'speech', label: 'DJ speech', hint: 'free text read on air: a model good at language' },
+  { id: 'programme', label: 'Programmes and skills', hint: 'segments, features and their plans' },
+  { id: 'library', label: 'Library', hint: 'tagging and playlists' },
+  { id: 'builders', label: 'Admin helpers', hint: 'operator tools: builders, suggestions, the Doctor review' },
+];
+
+const K = (id: string, group: LlmCallGroup, label: string, description: string, aliases?: string[]): LlmCallKind => ({ id, label, group, description, ...(aliases ? { aliases } : {}) });
+
+export const LLM_CALL_KINDS: readonly LlmCallKind[] = [
+  K('djAgentPick', 'picks', 'Agentic pick', 'The DJ agent searches the library with its tools and commits the next track.'),
+  K('djAgentRepick', 'picks', 'Agentic re-pick', 'Picks again when the first answer named an unknown track, or the artist guard wants a different artist.'),
+  K('djAgentLeaningsReview', 'picks', 'Agentic leanings review', 'Weighs the pick against the host\'s Musical Leanings and may swap it for a close, verified challenger.'),
+  K('djAgentRequest', 'picks', 'Request agent', 'Searches the library with its tools for the track a listener asked for.'),
+  K('djAgentRequestRepick', 'picks', 'Request re-pick', 'Finds another track when a listener\'s request cannot air as asked.'),
+  K('djShortlistPick', 'picks', 'Shortlist pick', 'Chooses the next track from a prepared shortlist (Track Shortlist mode).'),
+  K('djShortlistRepick', 'picks', 'Shortlist re-pick', 'Chooses again from the shortlist after a refused pick.'),
+  K('djShortlistLeaningsReview', 'picks', 'Shortlist leanings review', 'The Musical Leanings review for Track Shortlist mode.'),
+  K('djShortlistSearchPreparation', 'picks', 'Shortlist search preparation', 'Writes the library searches a show\'s shortlists are built from, ahead of its airing.'),
+  K('djShortlistSearchVerification', 'picks', 'Shortlist search verification', 'Independently checks those prepared searches before they are used.'),
+  K('pickNextTrack', 'picks', 'Pool pick', 'One-shot pick from a candidate pool: the fallback when the agent route fails.'),
+  K('matchRequest', 'picks', 'Request match', 'Matches a listener\'s request text to tracks in the library.'),
+  K('identifyRequest', 'picks', 'Request identification', 'Works out which song, artist or album a listener means.'),
+  K('generateLink', 'speech', 'Link between tracks', 'The DJ\'s talk over the seam between two tracks.'),
+  K('generateIntro', 'speech', 'Track intro', 'Introduces the next track over its opening.'),
+  K('generateStationId', 'speech', 'Station ID', 'A short spoken station identification.'),
+  K('generateHourlyTime', 'speech', 'Hourly time check', 'The top-of-the-hour time and context line.'),
+  K('generateBanter', 'speech', 'Co-host banter', 'An exchange between two hosts on a co-hosted show.'),
+  K('generateAdLib', 'speech', 'Ad-lib', 'Performs the operator\'s Say instruction in character (styled mode).'),
+  K('generateSignoff', 'speech', 'Show sign-off', 'The outgoing host\'s goodbye at a show change.'),
+  K('generateHandoffGreeting', 'speech', 'Show greeting', 'The incoming host\'s hello at a show change.'),
+  K('generateAnnounceLinkFallback', 'speech', 'Announce-only link', '"This is / Next up, <artist>" in the host\'s language, when announce-only links cannot compose it.'),
+  K('djAgentRequestSpeech', 'speech', 'Request reply', 'What the DJ says on air about a listener\'s request.'),
+  K('generateSegment', 'programme', 'Skill segment', 'A skill\'s spoken segment (news, weather, …) from its data.'),
+  K('djAgentSegment', 'programme', 'Skill segment (agent)', 'A skill segment the agent writes using the skill\'s tools.'),
+  K('generateCohostedSkill', 'programme', 'Co-hosted skill', 'A skill segment shared between two hosts.'),
+  K('generateProgrammePlan', 'programme', 'Programme plan', 'Plans a programme episode\'s beats before it airs.'),
+  K('generateProgrammeIntro', 'programme', 'Programme intro', 'Opens a programme episode.'),
+  K('generateProgrammeIntroExchange', 'programme', 'Programme intro (co-hosted)', 'Opens a programme episode as an exchange between hosts.'),
+  K('generateProgrammeFeature', 'programme', 'Programme feature', 'A feature beat inside a programme episode.'),
+  K('generateProgrammeOutro', 'programme', 'Programme outro', 'Closes a programme episode.'),
+  K('generateProgrammeOutroExchange', 'programme', 'Programme outro (co-hosted)', 'Closes a programme episode as an exchange between hosts.'),
+  K('tag-library', 'library', 'Mood tagging', 'Tags moods and energy: the library run\'s batches and a one-track Retag (one model, as rows are stamped with it).', ['tag-library-batch']),
+  K('playlistCurate', 'library', 'Playlist curation', 'Selects and orders the tracks of a generated playlist.'),
+  K('generateShow', 'builders', 'Show builder', 'Drafts a show from a description in the Shows editor.'),
+  K('generatePersona', 'builders', 'Persona builder', 'Drafts a DJ persona from a description.'),
+  K('generateTheme', 'builders', 'Theme builder', 'Drafts a player theme from a description.'),
+  K('generateSaySuggestions', 'builders', 'Say suggestions', 'Suggests six ideas for the operator\'s Say box.'),
+  K('doctor:review', 'builders', 'Doctor review', 'The Doctor page\'s AI reading of the station health report.'),
+];
+
+const KIND_IDS: ReadonlySet<string> = new Set(LLM_CALL_KINDS.map((k) => k.id));
+const ROUTE_OF: ReadonlyMap<string, string> = new Map(
+  LLM_CALL_KINDS.flatMap((k) => [[k.id, k.id] as [string, string], ...(k.aliases ?? []).map((a) => [a, k.id] as [string, string])]),
+);
+
+/** The catalogue row a telemetry kind is routed by (itself, or the row that
+ *  lists it as an alias); undefined for a kind outside the catalogue. */
+export function callRouteOf(kind: string | undefined): string | undefined {
+  return kind ? ROUTE_OF.get(kind) : undefined;
+}
+
+/** The call kind a track pick runs as on a Music selection route: what the
+ *  status surfaces (Doctor, /stats) read to name the model picks run on. */
+export function pickCallKind(trackSelection: unknown): string {
+  return trackSelection === 'shortlist' ? 'djShortlistPick' : 'djAgentPick';
+}
+
+/** The tagging row: the tagger's probes and row stamps read its model. */
+export const TAG_CALL_KIND = 'tag-library';
+export const LLM_CALL_MODEL_MAX = 200;
+
+export function isLlmCallKind(v: unknown): v is string {
+  return typeof v === 'string' && KIND_IDS.has(v);
+}
+
+// One row of a map: its model id, trimmed ('' clears the row), or the
+// problem with it. The one rule both readers below apply: the normaliser drops
+// a row with a problem, the validator refuses it with the problem's message.
+type CallModelRow = { model: string; problem?: undefined } | { model?: undefined; problem: (label: string) => string };
+
+function callModelRow(kind: string, model: unknown): CallModelRow {
+  if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
+  if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
+  const id = model.trim();
+  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  return { model: id };
+}
+
+function isCallModelMap(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Stored value → the map: known kinds with a non-empty model id, trimmed.
+ *  Anything else is dropped, so a malformed file reads as "no overrides". */
+export function normalizeCallModels(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!isCallModelMap(v)) return out;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.model) out[k] = row.model;
+  }
+  return out;
+}
+
+/** A PATCH value → the map, or the first problem as a message. An empty
+ *  string clears that kind; the editor always sends the whole map. */
+export function validateCallModels(v: unknown, label: string): Record<string, string> {
+  if (!isCallModelMap(v)) throw new Error(`${label} must be an object of call kind → model id`);
+  const out: Record<string, string> = {};
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.problem) throw new Error(row.problem(label));
+    if (row.model) out[k] = row.model;
+  }
+  return out;
+}
+
+/** The model the leg's map names for a call of `kind`, or undefined when
+ *  the call keeps the leg's own model. */
+export function callModelFor(callModels: Record<string, string> | undefined, kind: string | undefined): string | undefined {
+  const route = callRouteOf(kind);
+  const m = route ? callModels?.[route] : undefined;
+  return m && m.trim() ? m.trim() : undefined;
+}
+
 // ─── from controller/src/schemas/lyrics.ts ───────────────────────────────
 
 // Shared lyrics shapes: the public `GET /lyrics/current` payload, its query,
@@ -1496,8 +1776,17 @@ export const navidromeProbeSchema = z
     'url, user, and pass are required',
   );
 
+// The station name the wizard's LLM test may carry, as it goes into the test
+// prompt: one line, no quotes, bounded.
+export const LLM_PROBE_STATION_MAX = 80;
+export function probeStationName(raw: unknown): string {
+  return String(raw ?? '').replace(/["\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LLM_PROBE_STATION_MAX);
+}
+
 // POST /onboarding/test-llm. The openai-compatible rule lives here rather than
-// in the probe so it also holds the wizard's button shut.
+// in the probe so it also holds the wizard's button shut. `station` is
+// optional: with it the test asks for the DJ's first line on that station
+// instead of the single word OK, so the wizard can show (and speak) it.
 export const llmProbeSchema = z
   .unknown()
   .transform((raw) => {
@@ -1508,6 +1797,7 @@ export const llmProbeSchema = z
       apiKey: String(r.apiKey ?? '').trim(),
       baseUrl: String(r.baseUrl ?? '').trim(),
       ollamaUrl: String(r.ollamaUrl ?? '').trim(),
+      station: probeStationName(r.station),
     };
   })
   .refine((c) => Boolean(c.provider && c.model), 'provider and model are required')
@@ -1533,6 +1823,24 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
   return null;
 }
+
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts). The session is
+// the control plane's own token, passed through: bounded and one line, since
+// it goes into an Authorization header.
+const cloudSessionSchema = z.string().trim().min(8).max(256).regex(/^[\x21-\x7e]+$/, 'session is malformed');
+const cloudEmailSchema = z.string().trim().toLowerCase().min(3).max(254).regex(/^\S+@\S+\.\S+$/, 'a valid email is required');
+
+export const cloudCodeRequestSchema = z.object({ email: cloudEmailSchema });
+export const cloudCodeVerifySchema = z.object({
+  email: cloudEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits'),
+});
+export const cloudBrainSchema = z.object({ session: cloudSessionSchema });
+export const cloudCheckoutSchema = z.object({
+  session: cloudSessionSchema,
+  tier: z.enum(['brain', 'brain-voice']),
+  interval: z.enum(['month', 'year']),
+});
 
 // ─── from controller/src/schemas/peaks.ts ────────────────────────────────
 
@@ -7372,6 +7680,7 @@ export const MIX_DROP_REASONS = [
   'show-boundary',   // the seam is a show-change cut, which airs as a plain fade
   'variety',         // the anti-streak rule: a third identical ask in a row
   'yields-to-exit',  // the previous track already exits through a washout or loop
+  'short-canvas',    // the previous track's exit overlap is too short to carry it
   'pair-fit',        // the measured pair does not suit this effect
   'no-tempo',        // the exit loop needs the track's measured tempo
   'bed',             // an instrumental bed replaced the seam it was chosen for
@@ -7389,6 +7698,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'show-boundary': 'Show change cut',
   'variety': 'Repeat rule',
   'yields-to-exit': 'Previous exit effect',
+  'short-canvas': 'Seam too short',
   'pair-fit': 'Pair did not suit it',
   'no-tempo': 'No measured tempo',
   'bed': 'Bed took the seam',
@@ -7504,7 +7814,7 @@ export const SEAM_ASK_REFUSALS = [
   'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
-  'yields-to-exit', 'pair-fit', 'no-tempo',
+  'yields-to-exit', 'short-canvas', 'pair-fit', 'no-tempo',
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 

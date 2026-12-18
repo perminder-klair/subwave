@@ -37,7 +37,39 @@ export interface TokenUsage {
   totalTokens?: number;
   promptTokens?: number;
   completionTokens?: number;
+  // The provider's own usage block, as the AI SDK passes it through (v7
+  // `usage.raw`). Present on one model call's usage; the SDK drops it when it
+  // sums several steps.
+  raw?: unknown;
+  // Flat detail counts. Pre-v7 SDK result shapes, and what
+  // UsageMeter.attachTo puts on an error; never zero-filled.
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  reasoningTokens?: number;
 }
+
+// One record's token counts. input/output/total are always present (0 when the
+// provider reported none, as before). The rest are present only when the
+// provider REPORTED them, so an unmeasured count reads as absent, never as 0:
+// - cachedInput: input tokens served from the provider's prompt cache (part
+//   of `input`);
+// - cacheWriteInput: input tokens written to it (Anthropic; part of `input`);
+// - reasoning: thinking tokens (part of `output`);
+// - calls / callInputs: how many billed model calls a metered record spans
+//   (object and agent calls), and, when more than one, the input of each in
+//   order (a multi-step agent re-sends its whole prompt on every step).
+export interface UsageCounts {
+  input: number;
+  output: number;
+  total: number;
+  cachedInput?: number;
+  cacheWriteInput?: number;
+  reasoning?: number;
+  calls?: number;
+  callInputs?: number[];
+}
+
+type UsageDetails = Pick<UsageCounts, 'cachedInput' | 'cacheWriteInput' | 'reasoning'>;
 
 // One step's tool call / result off an AI SDK agent result. The
 // provider-varying `input`/`args` and `output`/`result` aliases stay `unknown`.
@@ -144,16 +176,79 @@ export function extractJson(s: string): string {
   return t.slice(start, end + 1);
 }
 
+const count = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+const field = (o: unknown, k: string): unknown =>
+  o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined;
+
+// The cache and reasoning counts ONE model call's provider reported. Read off
+// the provider's raw usage block, because the SDK's normalised
+// `inputTokenDetails` / `outputTokenDetails` zero-fill what a provider never
+// sent (the OpenAI-compatible and DeepSeek converters write `?? 0`), which
+// would log "0 cached" for a server with no prompt cache at all. Shapes:
+// - DeepSeek: `prompt_cache_hit_tokens` (+ `prompt_cache_miss_tokens`, the
+//   rest of the prompt), `completion_tokens_details.reasoning_tokens`;
+// - OpenAI chat and compatible servers (vLLM, llama.cpp, OpenRouter):
+//   `prompt_tokens_details.cached_tokens`,
+//   `completion_tokens_details.reasoning_tokens`;
+// - OpenAI responses: `input_tokens_details.cached_tokens`,
+//   `output_tokens_details.reasoning_tokens`;
+// - Anthropic: `cache_read_input_tokens`, `cache_creation_input_tokens`,
+//   `output_tokens_details.thinking_tokens`;
+// - Google: `cachedContentTokenCount`, `thoughtsTokenCount`;
+// - Ollama: none of them, so nothing is recorded.
+// With no raw block, only the flat fields (pre-v7 shapes, an error's attached
+// sum) count.
+export function usageDetailsOf(u: TokenUsage | null | undefined): UsageDetails {
+  const raw = u?.raw && typeof u.raw === 'object' ? u.raw : null;
+  const out: UsageDetails = {};
+  const cachedInput = raw
+    ? count(field(raw, 'prompt_cache_hit_tokens'))
+      ?? count(field(field(raw, 'prompt_tokens_details'), 'cached_tokens'))
+      ?? count(field(field(raw, 'input_tokens_details'), 'cached_tokens'))
+      ?? count(field(raw, 'cache_read_input_tokens'))
+      ?? count(field(raw, 'cachedContentTokenCount'))
+    : count(u?.cachedInputTokens);
+  const cacheWriteInput = raw ? count(field(raw, 'cache_creation_input_tokens')) : count(u?.cacheWriteInputTokens);
+  const reasoning = raw
+    ? count(field(field(raw, 'completion_tokens_details'), 'reasoning_tokens'))
+      ?? count(field(field(raw, 'output_tokens_details'), 'reasoning_tokens'))
+      ?? count(field(field(raw, 'output_tokens_details'), 'thinking_tokens'))
+      ?? count(field(raw, 'thoughtsTokenCount'))
+    : count(u?.reasoningTokens);
+  if (cachedInput !== undefined) out.cachedInput = cachedInput;
+  if (cacheWriteInput !== undefined) out.cacheWriteInput = cacheWriteInput;
+  if (reasoning !== undefined) out.reasoning = reasoning;
+  return out;
+}
+
+// Sum detail counts across calls. A count no call reported stays absent; one
+// that some calls reported sums over those.
+function addDetails(into: UsageDetails, d: UsageDetails): void {
+  for (const k of ['cachedInput', 'cacheWriteInput', 'reasoning'] as const) {
+    if (d[k] !== undefined) into[k] = (into[k] ?? 0) + (d[k] as number);
+  }
+}
+
 // Normalise the AI SDK usage block. In v7 `usage` already sums across steps;
-// `totalUsage` is the deprecated alias, kept for pre-v7-shaped fixtures.
+// `totalUsage` is the deprecated alias, kept for pre-v7-shaped fixtures. The
+// SDK's sum drops each call's raw block, so the detail counts are summed from
+// the steps when the result has them.
 export function usageOf(
-  result: { totalUsage?: TokenUsage; usage?: TokenUsage } | null | undefined,
-): { input: number; output: number; total: number } {
+  result: { totalUsage?: TokenUsage; usage?: TokenUsage; steps?: unknown } | null | undefined,
+): UsageCounts {
   const u: TokenUsage = result?.usage || result?.totalUsage || {};
   const input = u.inputTokens ?? u.promptTokens ?? 0;
   const output = u.outputTokens ?? u.completionTokens ?? 0;
   const total = u.totalTokens ?? (input + output);
-  return { input, output, total };
+  const details: UsageDetails = {};
+  const steps = Array.isArray(result?.steps) ? (result.steps as StepLike[]) : [];
+  if (steps.length) {
+    for (const step of steps) addDetails(details, usageDetailsOf(step?.usage));
+  } else {
+    addDetails(details, usageDetailsOf(u));
+  }
+  return { input, output, total, ...details };
 }
 
 // Every billed provider call inside one per-leg attempt, summed as it ENDS
@@ -168,26 +263,41 @@ export function usageOf(
 // failover's backup leg records its own spend and nothing is counted twice.
 export interface UsageMeter {
   readonly onLanguageModelCallEnd: (event: { usage?: TokenUsage }) => void;
-  usage(): { input: number; output: number; total: number };
+  usage(): UsageCounts;
   attachTo(err: unknown): void;
 }
 
 export function createUsageMeter(): UsageMeter {
   const sum = { input: 0, output: 0, total: 0 };
+  const details: UsageDetails = {};
+  const callInputs: number[] = [];
   return {
     onLanguageModelCallEnd: (event) => {
       const u = usageOf({ usage: event?.usage });
       sum.input += u.input;
       sum.output += u.output;
       sum.total += u.total;
+      // One event is one model call, so its raw block is still there.
+      addDetails(details, usageDetailsOf(event?.usage));
+      callInputs.push(u.input);
     },
-    usage: () => ({ ...sum }),
+    usage: () => ({
+      ...sum,
+      ...details,
+      ...(callInputs.length ? { calls: callInputs.length } : {}),
+      ...(callInputs.length > 1 ? { callInputs: [...callInputs] } : {}),
+    }),
     attachTo(err) {
       // A metered zero says nothing, so it never overwrites usage an error
       // already carried; otherwise the meter saw every call the error did.
       if (!err || typeof err !== 'object' || sum.total <= 0) return;
       try {
-        (err as ErrorLike).usage = { inputTokens: sum.input, outputTokens: sum.output, totalTokens: sum.total };
+        (err as ErrorLike).usage = {
+          inputTokens: sum.input, outputTokens: sum.output, totalTokens: sum.total,
+          ...(details.cachedInput !== undefined ? { cachedInputTokens: details.cachedInput } : {}),
+          ...(details.cacheWriteInput !== undefined ? { cacheWriteInputTokens: details.cacheWriteInput } : {}),
+          ...(details.reasoning !== undefined ? { reasoningTokens: details.reasoning } : {}),
+        } satisfies TokenUsage;
       } catch { /* A frozen error keeps whatever it carried. */ }
     },
   };
@@ -283,7 +393,9 @@ export function unwrapSdkError(err: ErrorLike | null | undefined): ErrorLike | n
 }
 
 // Stable control codes are checked before message/status heuristics, including
-// SDK retry wrappers. Caller cancellation and the agent budget never fail over.
+// SDK retry wrappers. Control errors are never a same-leg retry or a provider
+// verdict; caller cancellation never fails over, the two call timeouts fail
+// over once (isCallTimeout below, failover.ts).
 export function isProviderRequestTimeout(err: ErrorLike | null | undefined): boolean {
   err = unwrapSdkError(err);
   return err?.code === 'PROVIDER_REQUEST_TIMEOUT';
@@ -335,7 +447,9 @@ export function isTransient(err: ErrorLike | null | undefined): boolean {
 }
 
 // Host down, not merely busy. withDeadline's AgentDeadlineError deliberately
-// does NOT match — a model that overthinks is not a host that is down.
+// does NOT match — a model that overthinks is not a host that is down. The
+// failover path reads the deadline on its own (isCallTimeout below), and only
+// a primary silent for its whole budget is marked down for it (failover.ts).
 const UNREACHABLE_CODE = new Set([
   'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT',
 ]);
@@ -386,7 +500,14 @@ export function isServerExhausted(err: ErrorLike | null | undefined): boolean {
 // latency before failover gets to decide, and a service mid-restart is better
 // served by the backup than by waiting out the port. EAI_AGAIN (temporary DNS
 // failure) stays retryable — it can clear in a second.
-const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+//
+// A connect timeout (undici's UND_ERR_CONNECT_TIMEOUT, "Connect Timeout
+// Error") counts too: no TCP handshake within undici's 10 s means the host or
+// its route is gone, and every retry re-pays the 10 s. The SDK's three
+// attempts under withTransientRetry's three cost ~114 s per leg in a live
+// outage before the backup was tried. A bare ETIMEDOUT (a socket that stalled
+// after connecting) stays retryable.
+const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export function isConnectionRefused(err: ErrorLike | null | undefined): boolean {
   const seen = new Set<ErrorLike>();
@@ -396,7 +517,7 @@ export function isConnectionRefused(err: ErrorLike | null | undefined): boolean 
     const inner = unwrapSdkError(err);
     if (inner !== err) { err = inner; continue; }
     if (typeof err.code === 'string' && CONNECTION_REFUSED_CODE.has(err.code)) return true;
-    if (/connect ECONNREFUSED|ENOTFOUND/i.test(providerMessage(err))) return true;
+    if (/connect ECONNREFUSED|ENOTFOUND|Connect Timeout Error|UND_ERR_CONNECT_TIMEOUT/i.test(providerMessage(err))) return true;
     err = err.cause;
   }
   return false;
@@ -484,6 +605,42 @@ export function isQuotaOrAuthError(err: ErrorLike | null | undefined): boolean {
   return false;
 }
 
+// A quota refusal that names the model it counts (Gemini's per-model free
+// tier: "Quota exceeded for metric: …, limit: 50, model: gemini-2.5-pro"). It
+// is that model's, not the key's: another model on the same key still
+// answers, so hold.ts holds only the model (failureScope). Money is never a
+// model's: an account out of credit or balance, or a 402, is refused on every
+// model whichever one the message happens to name ("Insufficient credits for
+// model: …").
+const MODEL_QUOTA_RE = /\bmodel\s*[:=]|\bper[ _-]?model\b/i;
+const ACCOUNT_FUNDS_RE = /\bcredits?\b|\bbalance\b|\bfunds\b|\bpayment\b|\bafford\b/i;
+
+export function isModelQuota(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 402 || status === 403) return false;
+  const msg = providerMessage(err);
+  return QUOTA_RE.test(msg) && MODEL_QUOTA_RE.test(msg) && !ACCOUNT_FUNDS_RE.test(msg);
+}
+
+// A refusal of the key itself, which every model it reaches meets alike: a
+// rejected key (401, or auth wording), an account that must pay (402), a
+// quota that does not name its model, or the DJ Brain's monthly cap. A 403
+// with none of that wording is not one: it is the model's or the request's
+// (a moderation flag, a region-locked or gated model), so hold.ts holds only
+// that model (failureScope) and a backup on the same key still takes the call.
+export function isKeyRefusal(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 402) return true;
+  const msg = providerMessage(err);
+  if (AUTH_RE.test(msg)) return true;
+  if (upstreamErrorCode(err) === BRAIN_CAP_CODE || BRAIN_CAP_RE.test(msg)) return true;
+  return QUOTA_RE.test(msg) && !isModelQuota(err);
+}
+
 // A reachable gateway relayed a SATURATED upstream (#671). Kept tight so it
 // can't steal plain rate-limit 429s: an explicit overload phrase or a 529 only.
 const UPSTREAM_OVERLOAD_RE = /upstream error|resource[ _]?exhausted|overloaded|no instances?\b.*\bavailable|worker local total request limit/i;
@@ -513,6 +670,33 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
   const headers = err.responseHeaders ?? err.cause?.responseHeaders;
   const hasRetryAfter = !!(headers?.['retry-after'] ?? headers?.['retry-after-ms']);
   return hasRetryAfter || RATE_LIMIT_RE.test(msg);
+}
+
+// The agent's own wall-clock budget ran out (withDeadline in retry.ts).
+export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
+  return unwrapSdkError(err)?.name === 'AgentDeadlineError';
+}
+
+// An agent deadline that ended a leg early because it had not answered once by
+// its first-answer share (failover-policy.ts FIRST_ANSWER_SHARE): the leg
+// stopped being waited for, which is not proof that it was silent for its whole
+// budget, so it moves only this call (no 'hung' window, failover.ts). Set by
+// withDeadline's first-answer timer and by the agent strategy's native cut on
+// an unanswered leg of a two-leg call (strategy/agent.ts), the same moment.
+export function markFirstAnswerCut<E>(err: E): E {
+  if (err && typeof err === 'object') (err as { firstAnswerCut?: boolean }).firstAnswerCut = true;
+  return err;
+}
+
+export function isFirstAnswerCut(err: ErrorLike | null | undefined): boolean {
+  const inner = unwrapSdkError(err) as { firstAnswerCut?: unknown } | null | undefined;
+  return isAgentDeadline(err) && inner?.firstAnswerCut === true;
+}
+
+// The call ran out of time: the provider request timeout or the agent deadline.
+// Both fail over, at most once per call (see the timeout section in failover.ts).
+export function isCallTimeout(err: ErrorLike | null | undefined): boolean {
+  return isProviderRequestTimeout(err) || isAgentDeadline(err);
 }
 
 // Short reason string for logs. A transport failure surfaces as undici's opaque
@@ -968,6 +1152,6 @@ export function retryAfterMs(err: any): number | null {
 // saying "come back much later", and the right move is to throw immediately so
 // withFailover can try the configured backup leg NOW (issue #738). Kept well
 // under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
-// honoured wait can't blow the deadline and surface as AgentDeadlineError,
-// which matches no failover classifier (PR #751 review).
+// honoured wait can't blow the deadline: the backup should get the call while
+// its budget is fresh, not after the primary slept through it (PR #751 review).
 export const MAX_RETRY_AFTER_MS = 15_000;

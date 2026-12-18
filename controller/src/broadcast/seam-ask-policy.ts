@@ -59,8 +59,8 @@
 //   * The same validation as the DJ's: a press is refused with the drain's own
 //     strip code when the drain would take the gesture back (DJ mode off,
 //     switched off, no predecessor, a stem-blend or show-change seam, the
-//     previous exit owning the seam, the pair not suiting it, no tempo for a
-//     loop). The drain still judges it again, so a change between the press and
+//     previous exit owning the seam or leaving it under six seconds, the pair
+//     not suiting it, no tempo for a loop). The drain still judges it again, so a change between the press and
 //     the drain is a recorded drop, never an unvalidated stamp. A predecessor
 //     that is itself not drained yet is judged on the exit it would drain with
 //     (`exitAsAsked`: the operator's exit ask on it over the DJ's flag); what
@@ -90,14 +90,45 @@ export function askSide(effect: SeamAskEffect | null, side?: SeamAskSide): SeamA
   return isEntryEffect(effect) ? 'entry' : 'exit';
 }
 
+/** The shortest exit overlap an ENTRY gesture is armed over. Every entry
+ *  gesture's envelope is a fraction of the overlap it is given, and the
+ *  previous track's exit stamp is that overlap. A cold ending stamps 3 to 4 s
+ *  (mix.endingCrossSecondsFor): a chop is then three quarter-note stabs, a
+ *  sweep's filter closes in under two seconds and a dissolve's wash has no
+ *  time to bloom, so the seam reads as a glitch and the tight cut the ending
+ *  asked for is lost with it. Six seconds is the pair blend's own floor
+ *  (mix.CROSS_MIN_SECONDS). */
+export const ENTRY_MIN_CANVAS_SEC = 6;
+
+/** Whether `prev`'s exit overlap is too short for an entry gesture. Only a
+ *  STAMPED overlap is judged: a predecessor the drain has not reached carries
+ *  none yet (the drain judges again once it does), and one without a stamp
+ *  airs the station crossfade. A station whose own crossfade is under the
+ *  floor is the operator's choice of short seams, so there the floor is that
+ *  crossfade: a seam as long as the station's is never refused for length. */
+export function entryCanvasTooShort(prev: Track, stationCrossSec: number | null | undefined): boolean {
+  const own = prev.crossSec;
+  if (typeof own !== 'number' || !Number.isFinite(own) || own < 0) return false;
+  const station = typeof stationCrossSec === 'number' && Number.isFinite(stationCrossSec) && stationCrossSec > 0
+    ? stationCrossSec : ENTRY_MIN_CANVAS_SEC;
+  return own < Math.min(ENTRY_MIN_CANVAS_SEC, station) - 1e-9;
+}
+
 /** The drain's pair veto for an ENTRY gesture on the track after `prev`.
  *  Sweep and blend yield to a loop on the previous exit; dissolve and chop to
- *  a washout or a loop there (both shape the same outgoing ending). Else the
+ *  a washout or a loop there (both shape the same outgoing ending). Then the
+ *  previous exit must leave the gesture room (`entryCanvasTooShort`). Else the
  *  measured pair must suit it (`fits`, mix.effectAllowedFor, asked only when
- *  nothing yielded first). */
-export function entryVeto(kind: EntryEffect, prev: Track, fits: () => boolean): 'yields-to-exit' | 'pair-fit' | null {
+ *  nothing refused first). */
+export function entryVeto(
+  kind: EntryEffect,
+  prev: Track,
+  fits: () => boolean,
+  stationCrossSec?: number | null,
+): 'yields-to-exit' | 'short-canvas' | 'pair-fit' | null {
   const yields = kind === 'sweep' || kind === 'blend' ? !!prev.loop : !!(prev.washout || prev.loop);
   if (yields) return 'yields-to-exit';
+  if (entryCanvasTooShort(prev, stationCrossSec)) return 'short-canvas';
   return fits() ? null : 'pair-fit';
 }
 
@@ -193,6 +224,8 @@ export interface SeamAskInput {
   fits: () => boolean;
   /** The next track's measured tempo, for a loop. */
   bpm: number | null;
+  /** settings.crossfadeDuration, the floor's cap (entryCanvasTooShort). */
+  stationCrossSec?: number | null;
 }
 
 /** Why the press changes nothing, or null when it lands. The order is the
@@ -208,7 +241,7 @@ export function seamAskRefusal(i: SeamAskInput): SeamAskRefusal | null {
   if (isEntryEffect(i.effect)) {
     if (i.next.stemSeam) return 'stem-seam';
     if (i.prev.showFade) return 'show-boundary';
-    return entryVeto(i.effect, i.prev, i.fits);
+    return entryVeto(i.effect, i.prev, i.fits, i.stationCrossSec);
   }
   return exitVeto(i.effect, i.bpm);
 }

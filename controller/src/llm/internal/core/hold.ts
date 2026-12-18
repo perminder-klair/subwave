@@ -29,9 +29,22 @@
 // request; callers take the path they already take when the model fails.
 // When it expires, ONE call is let through as the probe (the others still
 // wait); its success clears the hold, its failure lengthens it. A hold is
-// keyed by target, model and a hash of the key, so changing any of them in
-// Settings starts clean. Process-local: a restart forgets it, which costs one
-// probe.
+// keyed by target and a hash of the key, so a new key in Settings starts
+// clean, and so does a new target. Process-local: a restart forgets it, which
+// costs one probe.
+//
+// An LLM leg is two targets (HoldTarget): its host (provider, endpoint and
+// key) and the model on it. A leg with per-call models (schemas/
+// llm-call-models.ts) sends several models to one host, and what a failure
+// says decides which it holds (failureScope): an unreachable host or a
+// refusal of the key itself (401, 402, auth wording, a quota that names no
+// model: pure.ts isKeyRefusal) is the host's, so every model on it waits
+// after two failed calls in all, not two per model, and a new model in
+// Settings stays held with it; any other 403 (a moderation flag, a
+// region-locked or gated model), a retired model, a quota naming its model,
+// a 5xx or a rate limit stays the model's, so a healthy model on the same
+// host and key, a backup there included, keeps working and a new model starts
+// clean. A call is turned away while either of its two is held.
 //
 // A failure no rule above reads still settles the probe: one with an HTTP
 // status (a 400, say) means the target answered, which clears the hold, and
@@ -46,7 +59,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import {
-  errReason, retryAfterMs, isGenerationControlError, isModelUnavailable, isQuotaOrAuthError,
+  errReason, retryAfterMs, isGenerationControlError, isKeyRefusal, isModelQuota, isModelUnavailable, isQuotaOrAuthError,
   isRateLimited, isServerExhausted, isTransient, isUnreachable, isUpstreamOverloaded, unwrapSdkError,
 } from './pure.js';
 
@@ -114,6 +127,37 @@ export function holdKey(label: string, endpoint: string, apiKey: unknown): strin
   return `${label}|${endpoint}|${k}`;
 }
 
+/** An LLM leg's two hold keys: the model on its host, and the host itself. */
+export interface HoldTarget {
+  model: string;
+  host: string;
+  label: string;      // the model's label, as `provider:model`
+  hostLabel: string;  // the host's, as `provider (endpoint)`
+}
+
+/** The hold target for a model on a host: `label` is `provider:model`. */
+export function holdTarget(provider: string, label: string, endpoint: string, apiKey: unknown): HoldTarget {
+  return {
+    model: holdKey(label, endpoint, apiKey),
+    host: holdKey(`host:${provider}`, endpoint, apiKey),
+    label,
+    hostLabel: endpoint && endpoint !== provider ? `${provider} (${endpoint})` : provider,
+  };
+}
+
+/** Whose failure this is: the host's (unreachable, or the key itself refused:
+ *  every model it serves fails the same) or one model's (retired, any other
+ *  403, a quota that names the model, a 5xx, a rate limit). Pure. */
+export function failureScope(err: unknown): 'host' | 'model' {
+  const e = err as Parameters<typeof isModelUnavailable>[0];
+  if (!e || isModelUnavailable(e) || isModelQuota(e)) return 'model';
+  return isUnreachable(e) || isKeyRefusal(e) ? 'host' : 'model';
+}
+
+function keysOf(target: string | HoldTarget): string[] {
+  return typeof target === 'string' ? [target] : [target.host, target.model];
+}
+
 /** What a failed call says about its target. Pure. */
 export function classifyFailure(err: unknown): HoldKind | null {
   const e = err as any;
@@ -140,27 +184,63 @@ export function holdMs(kind: HoldKind, failures: number, retryAfter: number | nu
  * expired hold lets exactly one caller through as the probe. An operator press
  * (withHoldBypass) always goes through and claims no probe.
  */
-export function checkHold(key: string, now: number = Date.now()): void {
-  const h = holds.get(key);
-  if (!h || !h.kind || bypassing()) return;
-  if (now < h.until || now < h.probeUntil) {
-    h.calls++;
-    throw new HoldError(h.label, h.kind, Math.max(h.until, h.probeUntil), h.reason);
+export function checkHold(target: string | HoldTarget, now: number = Date.now()): void {
+  if (bypassing()) return;
+  const keys = keysOf(target);
+  // Every key is judged before any claims its probe, so a call one key turns
+  // away never holds the other's probe slot.
+  for (const key of keys) {
+    const h = holds.get(key);
+    if (!h?.kind) continue;
+    if (now < h.until || now < h.probeUntil) {
+      h.calls++;
+      throw new HoldError(h.label, h.kind, Math.max(h.until, h.probeUntil), h.reason);
+    }
   }
-  h.probeUntil = now + PROBE_TIMEOUT_MS;
+  for (const key of keys) {
+    const h = holds.get(key);
+    if (h?.kind) h.probeUntil = now + PROBE_TIMEOUT_MS;
+  }
 }
 
-/** True if `key` would be turned away now. Read-only: claims no probe. */
-export function isHeld(key: string, now: number = Date.now()): boolean {
-  const h = holds.get(key);
-  return !!h?.kind && (now < h.until || now < h.probeUntil);
+/** True if `target` would be turned away now. Read-only: claims no probe. */
+export function isHeld(target: string | HoldTarget, now: number = Date.now()): boolean {
+  return keysOf(target).some((key) => {
+    const h = holds.get(key);
+    return !!h?.kind && (now < h.until || now < h.probeUntil);
+  });
 }
 
-export function noteSuccess(key: string): void {
+export function noteSuccess(target: string | HoldTarget): void {
+  for (const key of keysOf(target)) {
+    const h = holds.get(key);
+    if (!h) continue;
+    holds.delete(key);
+    if (h.kind) console.log(`[llm-hold] ${h.label} answering again — calls resume (${h.calls} held back)`);
+  }
+}
+
+/** Record a failed call on an LLM leg: the host or the model is charged with
+ *  it by failureScope, and the other only settles any probe it let through. */
+export function noteTargetFailure(t: HoldTarget, err: unknown, now: number = Date.now()): HoldKind | null {
+  if (!classifyFailure(err)) {
+    noteFailure(t.host, t.hostLabel, err, now);
+    noteFailure(t.model, t.label, err, now);
+    return null;
+  }
+  if (failureScope(err) === 'host') {
+    releaseProbe(t.model);
+    return noteFailure(t.host, t.hostLabel, err, now);
+  }
+  // The model's own failure: a host that answered it is up and took the key.
+  if (answered(err)) noteSuccess(t.host);
+  else releaseProbe(t.host);
+  return noteFailure(t.model, t.label, err, now);
+}
+
+function releaseProbe(key: string): void {
   const h = holds.get(key);
-  if (!h) return;
-  holds.delete(key);
-  if (h.kind) console.log(`[llm-hold] ${h.label} answering again — calls resume (${h.calls} held back)`);
+  if (h) h.probeUntil = 0;
 }
 
 /** Record a failed call; returns the hold it started or extended, if any. */

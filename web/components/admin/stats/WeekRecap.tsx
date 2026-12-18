@@ -96,7 +96,9 @@ export function WeekRecap({ recap }: { recap: Recap | null }) {
       sub={`${weekRange(week.from, week.to)} · vs the week before`}
     >
       <Panel>
-        <div className="flex flex-wrap justify-between gap-2 border-b-[3px] border-double border-ink px-6 py-4">
+        {/* One rule, as every other panel's head (parts.tsx PanelHead): the
+            double masthead rule read as a gap between two boxes. */}
+        <div className="flex flex-wrap justify-between gap-2 border-b border-ink px-6 py-4">
           <span className={LABEL}>The week on {recap.station}</span>
           <span className={NOTE}>No. {week.number} · {weekSpan(week.from, week.to)}</span>
         </div>

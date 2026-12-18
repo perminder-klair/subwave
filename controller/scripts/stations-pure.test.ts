@@ -9,6 +9,8 @@ import {
   slugifyStationName,
   duplicateAction,
   conversionAction,
+  conversionLinksInPlace,
+  relocatedStemsAction,
   conversionLogAction,
 } from '../src/stations/pure.js';
 
@@ -73,6 +75,15 @@ for (const f of ['settings.json', 'library.db', 'jingles', 'archive', 'session.j
 // `logs` is split (#2349): liquidsoap's radio.log, which the AIO links and
 // compose mounts at the root, stays; the station's own history moves with it.
 assert.equal(conversionAction('logs'), 'split');
+// Only the stem cache is linked in place, and only because it is another mount.
+assert.equal(conversionLinksInPlace('stems', 'EBUSY'), true);
+assert.equal(conversionLinksInPlace('stems', 'EXDEV'), true);
+assert.equal(conversionLinksInPlace('stems', 'EACCES'), false);
+assert.equal(conversionLinksInPlace('stems', undefined), false);
+assert.equal(conversionLinksInPlace('voices', 'EBUSY'), false);
+// A relocated cache moves whole into its station segment, bar the segment's parent.
+assert.equal(relocatedStemsAction('stations'), 'keep');
+for (const f of ['track-1', '.subwave-stems', '.orphans']) assert.equal(relocatedStemsAction(f), 'move', f);
 for (const f of ['radio.log', 'radio.log.old', '.write-probe', 'web-dev.log', 'web-dev.pid'])
   assert.equal(conversionLogAction(f), 'keep', f);
 for (const f of [

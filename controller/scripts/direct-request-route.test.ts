@@ -52,6 +52,9 @@ let agentCalls = 0;
 let agentResult: any = null;
 let agentError: Error | null = null;
 let agentDelayMs = 0;
+// Replaces the stubbed run when set: sees the arguments the route passes.
+type AgentRunArgs = { timeLeftMs?: () => number };
+let agentRun: ((args: AgentRunArgs) => Promise<unknown>) | null = null;
 let modelDelayMs = 0;
 let libraryStalls = false;
 let libraryDelayMs = 0;
@@ -89,6 +92,7 @@ beforeEach(async context => {
   agentResult = null;
   agentError = null;
   agentDelayMs = 0;
+  agentRun = null;
   modelDelayMs = 0;
   libraryStalls = false;
   libraryDelayMs = 0;
@@ -96,8 +100,9 @@ beforeEach(async context => {
   librarySignals = [];
   songSearches = [];
   modelOutput = { kind: 'track', title: exact.title, artist: 'Queen', search_terms: [exact.title, 'Queen'], genre: 'Rock', scope: 'song' };
-  t.mock.method(requestAgent, 'run', async () => {
+  t.mock.method(requestAgent, 'run', async (args: AgentRunArgs) => {
     agentCalls++;
+    if (agentRun) return agentRun(args);
     if (agentDelayMs) await new Promise(resolve => setTimeout(resolve, agentDelayMs));
     if (agentError) throw agentError;
     if (agentResult) return agentResult;
@@ -1304,6 +1309,49 @@ test('an agent that fails at its deadline still leaves the interpreter 20 s and 
   assert.equal(queue.upcoming[0].track.id, exact.id);
   assert.equal(bodies.length, 1, 'the interpreter was given its time');
   agentError = null;
+});
+
+// The request agent is capped by the time left before the catalogue's 25 s
+// (djAgent `timeLeftMs`): a backup rerun after a primary that answered and ran
+// out gets what is left (20 s at the defaults), never a fresh 45 s.
+test('the request agent is given the time left before the catalogue reserve', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  const read: number[] = [];
+  agentRun = async args => {
+    read.push(args.timeLeftMs?.() ?? NaN);
+    await new Promise(resolve => setTimeout(resolve, 45_000));
+    read.push(args.timeLeftMs?.() ?? NaN);
+    return agentPicked(exact);
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 50_000);
+  await settled;
+  assert.equal(entry.outcome, 'matched');
+  assert.ok(read[0] > 64_000 && read[0] <= 65_000, `90 s less 25 s at the start (${read[0]})`);
+  assert.ok(read[1] > 19_000 && read[1] <= 20_000, `20 s left once the primary spent its 45 s (${read[1]})`);
+});
+
+// The run below stands in for djAgent's legs: a primary that answered, then
+// ran out at 45 s, and a backup that never answers and runs to its budget,
+// which is the caller's time left when there is one, a fresh 45 s otherwise.
+test('a backup rerun that never answers still leaves the request its catalogue fallback', async t => {
+  await settings.update({ llm: { requestMatching: 'agentic' } } as never);
+  agentRun = async args => {
+    await new Promise(resolve => setTimeout(resolve, 45_000));
+    const backupMs = args.timeLeftMs ? Math.min(45_000, args.timeLeftMs()) : 45_000;
+    await new Promise(resolve => setTimeout(resolve, backupMs));
+    throw Object.assign(new Error('djAgentRequest backup exceeded its deadline'), { name: 'AgentDeadlineError' });
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const entry = listenerEntry('Bohemian Rhapsody by Queen');
+  const settled = resolveListenerRequest(entry);
+  await advanceUntilSettled(t, entry, 89_000);
+  await settled;
+  assert.equal(entry.outcome, 'matched', 'reached the catalogue, not the ceiling');
+  assert.equal(queue.upcoming[0].track.id, exact.id);
+  assert.equal(entry.interpretationFallback, true, 'the catalogue reserve went to the literal lookup');
 });
 
 test('a raised Agent deadline is honoured: an answer at 70 s still queues', async t => {

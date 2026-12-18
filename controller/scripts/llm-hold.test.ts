@@ -17,6 +17,8 @@ const store = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
 const { withFailover, resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
 const hold = await import('../src/llm/internal/core/hold.js');
+const { isModelQuota } = await import('../src/llm/internal/core/pure.js');
+type QuotaErr = Parameters<typeof isModelQuota>[0];
 const { withPermanentNotRetryable } = await import('../src/llm/internal/core/generation.js');
 const { holdsSnapshot } = await import('../src/llm/log.js');
 const { recentCalls } = await import('../src/llm/internal/telemetry/log.js');
@@ -131,11 +133,23 @@ test('a held primary hands calls to a configured backup without calling the prim
   assert.equal(attempts['ollama:llama3.1:8b'], 3);
 });
 
-test('a different model in Settings starts clean', async () => {
+test('a different model in Settings starts clean from its own refusal', async () => {
+  const retired = () => Object.assign(new Error('The model `dj-brain` has been deprecated'), { statusCode: 404 });
   await configure(brain);
-  await assert.rejects(call(capped));
-  await assert.rejects(call(capped), (e: any) => hold.isHoldError(e));
+  await assert.rejects(call(retired));
+  await assert.rejects(call(retired), (e: any) => hold.isHoldError(e));
   await configure({ ...brain, model: 'dj-brain-2' });
+  assert.equal(await call(null), 'brain');
+});
+
+test('a spent cap belongs to the key: another model on it waits, a new key starts clean', async () => {
+  // A cap, a quota or a rejected key is the host's (hold.ts failureScope):
+  // every model the key reaches, a per-call model included, is refused alike.
+  await configure({ ...brain, keys: { 'openai-compatible': 'key-1' } });
+  await assert.rejects(call(capped));
+  await configure({ ...brain, model: 'dj-brain-2', keys: { 'openai-compatible': 'key-1' } });
+  await assert.rejects(call(null), (e: any) => hold.isHoldError(e), 'the same key on another model');
+  await configure({ ...brain, model: 'dj-brain-2', keys: { 'openai-compatible': 'key-2' } });
   assert.equal(await call(null), 'brain');
 });
 
@@ -223,6 +237,36 @@ test('classifyFailure and holdMs', () => {
   assert.equal(hold.holdMs('failing', 20, null, mid), hold.FAILING_MAX_MS);
   assert.equal(hold.holdMs('failing', 2, 120_000, mid), 120_000);
   assert.equal(hold.holdMs('failing', 2, 86_400_000, mid), 3_600_000, 'Retry-After is capped at an hour');
+
+  // Whose failure it is: the host's, or one model's on it (per-call models).
+  assert.equal(hold.failureScope(Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:11434'), { code: 'ECONNREFUSED' })), 'host');
+  assert.equal(hold.failureScope(Object.assign(new Error('Unauthorized'), { statusCode: 401 })), 'host');
+  assert.equal(hold.failureScope(capped()), 'host', 'a monthly cap is the key\'s');
+  assert.equal(hold.failureScope(Object.assign(new Error('You exceeded your current quota, please check your plan and billing details'), { statusCode: 429 })), 'host');
+  assert.equal(hold.failureScope(Object.assign(new Error('You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50, model: gemini-2.5-pro'), { statusCode: 429 })), 'model', 'a quota naming its model is that model\'s');
+  assert.equal(hold.failureScope(Object.assign(new Error('model "x" not found, try pulling it first'), { statusCode: 404 })), 'model');
+  assert.equal(hold.failureScope(unavailable()), 'model');
+  // A 403 is the key's only with auth wording; otherwise it is the model's or
+  // the request's (moderation, a region-locked or gated model).
+  assert.equal(hold.failureScope(Object.assign(new Error('Your chosen model requires moderation and your input was flagged'), { statusCode: 403 })), 'model', 'a moderation flag');
+  assert.equal(hold.failureScope(Object.assign(new Error('This model is not available in your region.'), { statusCode: 403 })), 'model', 'a region-locked model');
+  assert.equal(hold.failureScope(Object.assign(new Error('Your organization must be verified to use the model `o3`.'), { statusCode: 403 })), 'model', 'a gated model');
+  assert.equal(hold.failureScope(Object.assign(new Error('API key not valid. Please pass a valid API key.'), { statusCode: 403 })), 'host', 'a 403 that names the key');
+  assert.equal(hold.failureScope(Object.assign(new Error('Payment Required'), { statusCode: 402 })), 'host');
+  // Money is the account's even when the message names a model.
+  const credits = Object.assign(new Error('Insufficient credits for model: openai/gpt-5. Add more credits to continue.'), { statusCode: 402 });
+  assert.equal(isModelQuota(credits as QuotaErr), false);
+  assert.equal(hold.failureScope(credits), 'host', 'a 402 naming a model is the account\'s');
+  const balance = Object.assign(new Error('Quota exceeded: insufficient balance (model: deepseek-chat)'), { statusCode: 429 });
+  assert.equal(isModelQuota(balance as QuotaErr), false);
+  assert.equal(hold.failureScope(balance), 'host', 'a balance refusal naming a model is the account\'s');
+  const gemini = Object.assign(new Error('You exceeded your current quota, please check your plan and billing details. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50, model: gemini-2.5-pro'), { statusCode: 429 });
+  assert.equal(isModelQuota(gemini as QuotaErr), true, 'Gemini\'s per-model free tier, billing wording and all');
+  assert.equal(hold.failureScope(gemini), 'model');
+  const t = hold.holdTarget('ollama', 'ollama:a', 'http://h:11434', '');
+  assert.equal(t.host, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').host, 'two models on one host share its key');
+  assert.notEqual(t.model, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').model);
+  assert.notEqual(t.host, hold.holdTarget('ollama', 'ollama:a', 'http://other:11434', '').host);
 
   assert.notEqual(hold.holdKey('a', 'u', 'key-1'), hold.holdKey('a', 'u', 'key-2'));
   assert.ok(!hold.holdKey('a', 'u', 'secret-key').includes('secret'), 'the key itself is never kept');

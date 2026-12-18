@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { inflateRawSync } from 'node:zlib';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { failingMusicServer } from './test-utils/http.js';
+import { decodeWholeBeatGrid } from '../src/music/beat-grid-codec.js';
 import { downbeatCrossSeconds, gridChopTiming, gridEarlyExitSec, gridLoopTiming, gridWashoutTiming } from '../src/music/mix.js';
 import { beatThisModelSha256, wholeTrackBeatGridSchema } from '../src/schemas/beat-grid.js';
 import type { QueueItem } from '../src/broadcast/queue.js';
@@ -151,13 +151,13 @@ test('whole-track preparation respects the opt-in and persists only verified rec
         model: string; model_sha256: string; measured_at: string;
       };
   assert.equal(record.grid_json, '{}');
-  assert.equal(record.encoding_version, 1);
+  assert.equal(record.encoding_version, 2, 'a new grid is stored in format 2 (beat-grid-codec.ts)');
   assert.equal(record.status, 'ready');
   assert.equal(record.source_bytes, 123);
   assert.equal(record.model, 'small0');
   assert.match(record.model_sha256, /^[a-f0-9]{64}$/);
   assert.ok(record.measured_at);
-  assert.equal(JSON.parse(inflateRawSync(record.grid_blob).toString()).source.sha256, 'a'.repeat(64));
+  assert.equal((decodeWholeBeatGrid(null, record.grid_blob, 2) as { source: { sha256: string } }).source.sha256, 'a'.repeat(64));
 
   // A legacy row remains readable, then compacts without changing its grid.
   const rowId = db.requireDb().prepare('SELECT rowid FROM tracks WHERE id = ?').pluck().get(legacy) as number;
@@ -168,7 +168,7 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   const compacted = db.requireDb().prepare('SELECT grid_json, encoding_version FROM whole_track_beat_grids WHERE track_id = ?').get(legacy) as {
     grid_json: string; encoding_version: number;
   };
-  assert.deepEqual(compacted, { grid_json: '{}', encoding_version: 1 });
+  assert.deepEqual(compacted, { grid_json: '{}', encoding_version: 2 });
   assert.deepEqual(cachedWholeBeatGrid(legacy), first.grid);
 
   current = fingerprint('b'); // Different bytes at the same size and track ID.
@@ -298,7 +298,11 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
   queue.current = { ...pick({ id: 'on-air', duration: 300 }), startedAt: new Date().toISOString(), sent: true };
   const setPair = (entry: Partial<QueueItem['track']> = {}, exit: Partial<QueueItem['track']> = {}) => {
     queue.upcoming = [
-      pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 120, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
+      // 80 BPM: a 3 s bar, so the 9 s station crossfade is itself on the half-bar
+      // grid (mix.ts snapWithin) and every stamp below is the ceiling, as the
+      // grid arithmetic here assumes. The measured grid is separate: it is the
+      // fixture's own 120 BPM pulse.
+      pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 80, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
       pick({ id: 'successor', title: 'Incoming', artist: 'Other', bpm: 86, musicalKey: '2B', duration: 200, ...entry }),
     ];
   };
@@ -384,7 +388,9 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
     assert.equal(queue.upcoming[0].gridCrossSec, undefined, 'a washout keeps its full overlap');
-    assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
+    // An 8.5 s intro caps the blend's range at 8.5: the pair stamp is the half
+    // bar under it, 7.5 s, and the grid proposes nothing over that window.
+    assert.doesNotMatch(await handoff({ introMs: 8500 }, 7.5), /subwave_grid/);
     const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
     db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0
       WHERE track_id = ?`).run(
