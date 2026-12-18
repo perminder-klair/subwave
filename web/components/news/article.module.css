@@ -1,0 +1,537 @@
+/* A dispatch, set as an inside page of the paper whose front is /news
+   (frontpage.module.css): the small nameplate as a running head, a banner
+   headline with its deck and byline, then the story in one reading column with
+   the facts of the piece to its left and more of the paper to its right.
+
+   The story is one column, not several: a dispatch carries screenshots, code
+   and tables, and those do not survive being broken across newspaper columns.
+   The page says newspaper through its faces, rules, drop cap and justified
+   text instead.
+
+   .prose styles the marked() HTML of content/news/*.md itself and shares no
+   rule with .bs-prose (globals.css), which /privacy and /terms keep. Fraunces
+   is loaded upright only, so nothing here asks for italic. */
+
+.page {
+  --serif: var(--font-fraunces), Georgia, 'Times New Roman', serif;
+  --hair: color-mix(in oklab, var(--ink) 30%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  padding-top: clamp(10px, 1.6vw, 22px);
+  font-family: var(--serif);
+  font-optical-sizing: auto;
+  font-synthesis: none;
+}
+.page a {
+  color: inherit;
+  text-decoration: none;
+}
+.mono,
+.run,
+.folio,
+.byline,
+.facts,
+.slug,
+.kicker,
+.turn span {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ── Running head ────────────────────────────────────────────────────────── */
+.run {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px 24px;
+  margin: 0;
+  padding-bottom: 10px;
+}
+.run > :last-child {
+  text-align: right;
+}
+.run a:hover,
+.run a:focus-visible {
+  color: var(--accent);
+}
+.plate {
+  font-family: var(--serif);
+  font-size: clamp(22px, 3vw, 44px);
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  text-transform: none;
+  white-space: nowrap;
+}
+.plate i {
+  color: var(--accent);
+  font-style: normal;
+}
+.folio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 24px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 4px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  box-shadow: inset 0 1px 0 var(--bg), inset 0 2px 0 var(--ink);
+}
+.folio b {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* ── Headline ────────────────────────────────────────────────────────────── */
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 1.6vw, 22px);
+  padding: clamp(20px, 3vw, 44px) 0 0;
+}
+.headline {
+  max-width: 18ch;
+  margin: 0;
+  font-family: var(--font-display), var(--font-anton), sans-serif;
+  font-size: clamp(44px, 7.6vw, 128px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 0.9;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.deck {
+  max-width: 44ch;
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 30px);
+  font-weight: 500;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+.byline {
+  margin: 0;
+  padding: 7px 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+
+/* ── The page: facts, story, more of the paper ───────────────────────────── */
+.body {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 700px) minmax(240px, 1.5fr);
+  align-items: start;
+  padding: clamp(20px, 2.6vw, 36px) 0 clamp(24px, 3vw, 44px);
+}
+.facts {
+  position: sticky;
+  top: 80px;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding-right: clamp(18px, 2.4vw, 36px);
+}
+.facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.facts div:first-child {
+  border-top: 4px solid var(--ink);
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  text-transform: none;
+}
+.facts a {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink);
+}
+.facts a:hover,
+.facts a:focus-visible {
+  color: var(--accent);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-left: clamp(18px, 2.4vw, 36px);
+  padding-left: clamp(18px, 2.4vw, 36px);
+  border-left: 1px solid var(--ink);
+}
+.slug {
+  margin: 0 0 4px;
+  padding: 5px 10px;
+  background: var(--ink);
+  color: var(--bg);
+}
+.rail ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rail li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.rail li:last-child {
+  border-bottom: 0;
+}
+.kicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+}
+.kicker b {
+  color: var(--accent);
+  font-weight: 700;
+}
+.rail h3 {
+  margin: 0;
+  font-size: clamp(20px, 1.8vw, 25px);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.rail h3 a:hover,
+.rail h3 a:focus-visible {
+  color: var(--accent);
+}
+.rail li p:last-child {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* ── The story ───────────────────────────────────────────────────────────── */
+.prose {
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.6;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose p {
+  margin: 0 0 1em;
+  text-align: justify;
+  hyphens: auto;
+}
+.prose > p:first-of-type::first-letter {
+  float: left;
+  padding: 0.07em 0.1em 0 0;
+  font-size: 3.7em;
+  font-weight: 900;
+  line-height: 0.76;
+}
+/* The end sign, when the story ends on a paragraph. */
+.prose > p:last-child::after {
+  content: ' ■';
+  color: var(--accent);
+}
+/* Crossheads. */
+.prose h2 {
+  margin: 1.5em 0 0.5em;
+  padding-top: 0.45em;
+  border-top: 1px solid var(--ink);
+  font-family: var(--font-display), var(--font-anton), sans-serif;
+  font-size: clamp(28px, 2.9vw, 40px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 0.98;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.prose h3 {
+  margin: 1.4em 0 0.4em;
+  font-size: clamp(21px, 2vw, 25px);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+.prose a {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+.prose a:hover,
+.prose a:focus-visible {
+  color: var(--accent);
+}
+.prose strong {
+  font-weight: 800;
+}
+.prose ul,
+.prose ol {
+  margin: 0 0 1em;
+  padding-left: 24px;
+}
+.prose ul {
+  list-style: square;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  margin-bottom: 0.45em;
+}
+.prose li::marker {
+  color: var(--accent);
+  font-weight: 800;
+}
+/* A loose list renders each item as a <p>; keep such lists tight and ragged. */
+.prose li p {
+  margin: 0 0 0.4em;
+  text-align: left;
+  hyphens: manual;
+}
+.prose li > p:last-child {
+  margin-bottom: 0;
+}
+/* A quotation is a pull quote: big, between a heavy rule and a light one. */
+.prose blockquote {
+  margin: 1.4em 0;
+  padding: 14px 0;
+  border-top: 4px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: clamp(22px, 2.2vw, 28px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.22;
+}
+.prose blockquote p {
+  margin: 0;
+  text-align: left;
+  hyphens: manual;
+}
+.prose blockquote p + p {
+  margin-top: 0.6em;
+}
+.prose hr {
+  height: 5px;
+  margin: 2em 0;
+  border: 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+.prose code,
+.prose pre {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+.prose code {
+  padding: 1px 5px;
+  border: 1px solid var(--hair);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  font-size: 0.82em;
+  overflow-wrap: anywhere;
+}
+.prose pre {
+  margin: 0 0 1.2em;
+  padding: 16px;
+  border: 1px solid var(--ink);
+  border-top-width: 4px;
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+.prose pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: normal;
+}
+/* Pictures: full column width in a thin ink frame, like a printed plate. A
+   shot taller than it is wide is wrapped in <figure data-shot="phone|tall"> in
+   the markdown and framed to its top (aspect-ratio, so the crop holds at every
+   column width). */
+.prose img,
+.prose video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin: 1.4em 0;
+  border: 1px solid var(--ink);
+  background: var(--bg);
+}
+.prose figure {
+  margin: 1.4em 0;
+}
+.prose figure img {
+  margin: 0;
+}
+.prose figure[data-shot] img {
+  object-fit: cover;
+  object-position: top;
+}
+.prose figure[data-shot='phone'] img {
+  width: min(100%, 300px);
+  aspect-ratio: 828 / 1240;
+}
+.prose figure[data-shot='tall'] img {
+  width: min(100%, 420px);
+  aspect-ratio: 17 / 20;
+}
+.prose figcaption {
+  padding-top: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.prose table {
+  width: 100%;
+  margin: 0 0 1.2em;
+  border-top: 4px solid var(--ink);
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.prose th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: left;
+  text-transform: uppercase;
+}
+.prose td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+}
+.prose th:first-child,
+.prose td:first-child {
+  padding-left: 0;
+}
+
+/* ── Turn the page ───────────────────────────────────────────────────────── */
+.turn {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 4px double var(--ink);
+}
+.turn a,
+.turn > span {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(14px, 1.8vw, 24px) 0;
+  font-size: clamp(21px, 2.2vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.turn a:first-child {
+  padding-right: clamp(18px, 2.4vw, 36px);
+}
+.turn a:last-child {
+  padding-left: clamp(18px, 2.4vw, 36px);
+  border-left: 1px solid var(--ink);
+  align-items: flex-end;
+  text-align: right;
+}
+.turn span {
+  color: var(--muted);
+}
+.turn a:hover,
+.turn a:focus-visible {
+  color: var(--accent);
+}
+
+@media (max-width: 1150px) {
+  .body {
+    grid-template-columns: minmax(0, 700px) minmax(220px, 1fr);
+  }
+  /* The facts become a ruled strip above the story. */
+  .facts {
+    position: static;
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+    gap: 0 28px;
+    margin-bottom: 22px;
+    padding-right: 0;
+    border-top: 4px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+  }
+  .facts div,
+  .facts div:first-child {
+    border-top: 0;
+  }
+  .facts a {
+    align-self: center;
+    margin: 0 0 0 auto;
+    padding: 9px 0;
+    border-top: 0;
+  }
+}
+@media (max-width: 820px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    margin: 28px 0 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .run {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .run > :first-child,
+  .run > :last-child {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .prose p {
+    text-align: left;
+    hyphens: manual;
+  }
+  .turn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .turn a:first-child,
+  .turn a:last-child {
+    padding-right: 0;
+    padding-left: 0;
+    border-left: 0;
+    align-items: flex-start;
+    text-align: left;
+  }
+  .turn a + a {
+    border-top: 1px solid var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page a {
+    transition: color 120ms ease;
+  }
+}

@@ -1,0 +1,1244 @@
+/* /studio. The grounds, headlines, ledes and buttons are the landing page's
+   (landing.module.css); this file holds what only this page has: the keycaps
+   and the screen they switch, the Studio's rooms, the own-station switch and
+   the strip of small facts. Resting CSS is the finished still frame; motion
+   layers on under prefers-reduced-motion: no-preference. */
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(16px, 2vw, 28px);
+}
+.h1 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(64px, 13.4vw, 210px);
+  font-weight: 400;
+  line-height: 0.88;
+  text-transform: uppercase;
+}
+.heroRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px 48px;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+.small {
+  max-width: 60ch;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.soft {
+  color: var(--muted);
+}
+
+/* ── The key tour ────────────────────────────────────────────────────────── */
+.tour {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
+  align-items: center;
+  gap: 28px clamp(24px, 4vw, 64px);
+}
+.screens {
+  position: relative;
+  aspect-ratio: 1400 / 943;
+}
+.screens img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.screens img[data-on] {
+  opacity: 1;
+}
+.tourSide {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 12px;
+}
+.keyCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+/* A key: its depth is a thicker bottom edge, and pressing it takes that away. */
+.cap,
+.capBig {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-bottom-width: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-weight: 700;
+}
+.cap {
+  width: 64px;
+  height: 68px;
+  font-size: 24px;
+}
+.capBig {
+  width: 0.92em;
+  height: 0.98em;
+  border-width: 0.035em;
+  border-bottom-width: 0.14em;
+  font-size: 0.86em;
+  vertical-align: 0.02em;
+}
+.keyCell[aria-selected='true'] {
+  color: var(--ink);
+}
+.keyCell[aria-selected='true'] .cap {
+  height: 62px;
+  margin-top: 6px;
+  border-bottom-width: 3px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+.tourNote {
+  min-height: 6.6em;
+  margin: 0;
+  font-size: clamp(18px, 1.6vw, 22px);
+  line-height: 1.4;
+}
+.tourNote b {
+  display: block;
+  margin-bottom: 6px;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(30px, 3.2vw, 46px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.tourNote b span {
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  vertical-align: middle;
+}
+
+/* ── The Studio ──────────────────────────────────────────────────────────── */
+.studio {
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 28px clamp(24px, 4vw, 56px);
+}
+.deskWrap {
+  min-width: 0;
+}
+.rooms {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: room;
+  border-bottom: 2px solid var(--ink);
+}
+.rooms li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0 14px;
+  border-top: 2px solid var(--ink);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.rooms b {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(24px, 2.4vw, 34px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+/* ── A station of your own ───────────────────────────────────────────────── */
+.own {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 28px clamp(24px, 5vw, 80px);
+}
+.ownLeft,
+.ownRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  min-width: 0;
+}
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  border: 2px solid var(--ink);
+}
+.way {
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.way[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+/* The switch: a round ink button the size of a fist. */
+.power {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: clamp(180px, 20vw, 240px);
+  aspect-ratio: 1 / 1;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  outline: 6px solid var(--ink);
+  outline-offset: 6px;
+}
+.power[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--ink);
+}
+.steps {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 2px solid var(--ink);
+}
+.steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 2px solid var(--ink);
+  font-size: clamp(20px, 2.2vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  opacity: 0.38;
+}
+.steps li[data-lit] {
+  opacity: 1;
+}
+.steps i {
+  flex: none;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  font-style: normal;
+  letter-spacing: 0.08em;
+}
+.lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 18px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.6vw, 38px);
+  line-height: 1;
+  text-transform: uppercase;
+}
+.lamp span {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+.lampOn {
+  background: var(--ink);
+  color: var(--bg);
+}
+.lampOn span {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* ── Around the edges ────────────────────────────────────────────────────── */
+.around {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 0 36px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.around li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
+  font-size: 17px;
+  line-height: 1.35;
+}
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 84px;
+  height: 44px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 2px solid var(--ink);
+  border-bottom-width: 6px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* ── The story: chapters, and the walk-throughs ──────────────────────────── */
+/* The page's own rhythm, like the landing page's: room to stand in, and room
+   between a headline and what it introduces. */
+.story > section:not(.hero):not([class*='inkOuter']),
+.story > section > div[class*='inkInner'] {
+  padding-block: clamp(64px, 8.4vw, 128px);
+}
+/* A small printed label on a panel: whose screen this is. */
+.plate {
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.demoNote {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.make {
+  align-self: flex-start;
+  min-height: 52px;
+  padding: 0 24px;
+  border: 0;
+  background: var(--ink);
+  color: var(--bg);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.make:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.make:hover:not(:disabled),
+.make:focus-visible {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+/* Pairing: the station's half and the app's half. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px clamp(20px, 3vw, 44px);
+}
+.pairSide {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: clamp(18px, 2.4vw, 30px);
+  border: 2px solid var(--ink);
+}
+.pairSide[data-paired] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.pairSide[data-paired] .plate {
+  border-bottom-color: var(--bg);
+}
+.scopes {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scopes label {
+  display: grid;
+  grid-template-columns: 22px 5.2em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 22%, var(--bg));
+  font-size: 15px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.scopes input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  align-self: center;
+}
+.scopes b {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.scopes span {
+  color: var(--muted);
+}
+.codeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+  min-height: 1.1em;
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+.codeLine b {
+  color: var(--accent);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(44px, 5vw, 72px);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  line-height: 1;
+}
+.pairAsk {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(28px, 3vw, 44px);
+  line-height: 1;
+  text-transform: uppercase;
+}
+.digits {
+  display: flex;
+  gap: clamp(6px, 0.9vw, 12px);
+  margin: 0;
+}
+.digits span {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  max-width: 84px;
+  aspect-ratio: 3 / 4;
+  border: 2px solid currentColor;
+  border-bottom-width: 8px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: clamp(22px, 3vw, 42px);
+  font-weight: 700;
+}
+.digits span[data-on] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* The mode switch, and who has each job. */
+.mode {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 28px clamp(24px, 5vw, 80px);
+}
+.modeLeft {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  min-width: 0;
+}
+.modeAbout {
+  min-height: 3.3em;
+  margin: 0;
+  font-size: clamp(22px, 2.3vw, 32px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+.jobs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 2px solid var(--ink);
+}
+.jobs li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+  padding: 12px 0;
+  border-top: 2px solid var(--ink);
+  font-size: clamp(18px, 1.9vw, 24px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.jobs b {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.jobs li[data-you] b {
+  padding: 4px 10px;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* The pads: the key tour's keycaps, with the note beside them. */
+.hands {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 28px clamp(24px, 5vw, 80px);
+}
+.pads {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: 16px 14px;
+}
+.pads .cap {
+  width: clamp(84px, 9vw, 124px);
+  height: clamp(74px, 8vw, 104px);
+  font-size: clamp(18px, 1.9vw, 26px);
+}
+.pads .keyCell[aria-selected='true'] .cap {
+  height: calc(clamp(74px, 8vw, 104px) - 6px);
+}
+
+/* The crew: three paired computers, and the rules they share. */
+.crewRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: start;
+  gap: 28px clamp(24px, 5vw, 80px);
+}
+.crew,
+.shared,
+.reach {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.crew {
+  gap: 12px;
+}
+.crew li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
+  border-left-width: 12px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.crew li:first-child {
+  border-left-color: var(--accent);
+}
+.crew b {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(26px, 2.6vw, 36px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.crew i {
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.crew span {
+  color: var(--muted);
+}
+.shared {
+  border-bottom: 2px solid var(--ink);
+}
+.shared li {
+  padding: 13px 0;
+  border-top: 2px solid var(--ink);
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1.4;
+}
+.shared b {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+/* Go public: the address card, and who can reach it. */
+.public {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 1fr);
+  align-items: center;
+  gap: 20px clamp(24px, 5vw, 80px);
+}
+.publicCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(18px, 2.4vw, 30px);
+  border: 2px solid var(--ink);
+}
+.publicCard[data-open] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.publicCard[data-open] .plate {
+  border-bottom-color: var(--bg);
+  color: var(--accent);
+}
+.publicCard[data-open] .make {
+  background: var(--bg);
+  color: var(--ink);
+}
+.publicUrl {
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: clamp(17px, 2vw, 28px);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.reach {
+  border-bottom: 2px solid var(--ink);
+}
+.reach li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 2px solid var(--ink);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(24px, 2.6vw, 38px);
+  line-height: 1;
+  text-transform: uppercase;
+  opacity: 0.32;
+}
+.reach span {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+.reach .reachOn {
+  opacity: 1;
+}
+.reach .reachOn span {
+  background: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .tour,
+  .studio,
+  .own,
+  .pair,
+  .mode,
+  .hands,
+  .crewRow,
+  .public {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tourNote {
+    min-height: 0;
+  }
+  .cap {
+    width: 54px;
+    height: 58px;
+    font-size: 20px;
+  }
+  .keyCell[aria-selected='true'] .cap {
+    height: 52px;
+  }
+}
+
+@keyframes on {
+  50% { outline-offset: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .screens img {
+    transition: opacity 220ms ease;
+  }
+  .cap {
+    transition: height 90ms ease, margin 90ms ease, border-width 90ms ease, background 90ms ease;
+  }
+  .steps li {
+    transition: opacity 300ms ease;
+  }
+  .reach li,
+  .jobs b,
+  .pairSide,
+  .publicCard {
+    transition: opacity 300ms ease, background 200ms ease, color 200ms ease;
+  }
+  .power[aria-pressed='true'] {
+    animation: on 1.6s ease-in-out infinite;
+  }
+}
+
+/* ── The hero picture: the app on a laptop, on a desk (DeskScene.tsx) ───────
+   The laptop is drawn, not a photo: a lid with a bezel and a camera, a screen
+   with a menu bar, a wallpaper and the app's window, and the base's lip with
+   its notch. Its metal and glass are a physical object's colours, the same on
+   every theme, so they are named once here; everything around it takes the
+   station's tokens. The resting frame is the lid open; the scroll-driven
+   opening below layers on only where it is supported and motion is welcome. */
+.scene {
+  --metal-hi: oklch(0.93 0.004 260);
+  --metal: oklch(0.82 0.006 260);
+  --metal-lo: oklch(0.56 0.008 260);
+  --glass: oklch(0.13 0.004 260);
+  --bezel: oklch(0.1 0.003 260);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(20px, 2.4vw, 32px);
+  margin-top: clamp(12px, 2vw, 28px);
+}
+.sceneStage {
+  position: relative;
+  width: min(1080px, 100%);
+  padding: clamp(10px, 3vw, 40px) clamp(0px, 7vw, 96px) clamp(18px, 3vw, 40px);
+  perspective: 2400px;
+}
+.laptop {
+  position: relative;
+  z-index: 1;
+  transform-style: preserve-3d;
+}
+.lid {
+  position: relative;
+  transform-origin: 50% 100%;
+  transform-style: preserve-3d;
+}
+.bezel {
+  position: relative;
+  padding: 2.2% 2.2% 3.2%;
+  border-radius: clamp(12px, 1.6vw, 22px) clamp(12px, 1.6vw, 22px) 4px 4px;
+  background: var(--bezel);
+  box-shadow:
+    inset 0 0 0 1.5px oklch(0.32 0.004 260),
+    inset 0 0 0 3px var(--bezel),
+    0 40px 80px -30px oklch(0 0 0 / 0.55),
+    0 18px 30px -18px oklch(0 0 0 / 0.5);
+}
+.camera {
+  position: absolute;
+  top: 0.95%;
+  left: 50%;
+  width: 0.55%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  translate: -50% 0;
+  background: radial-gradient(circle at 35% 35%, oklch(0.45 0.05 250), oklch(0.12 0 0) 60%);
+}
+.screen {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 10.4;
+  border-radius: 3px;
+  /* The wallpaper: the station's own accent, low in a night sky. */
+  background:
+    radial-gradient(120% 80% at 50% 115%, color-mix(in oklab, var(--accent) 70%, transparent), transparent 62%),
+    radial-gradient(60% 50% at 15% 10%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 70%),
+    linear-gradient(oklch(0.16 0.02 280), oklch(0.08 0.01 280));
+}
+.menubar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1.8%;
+  height: 3.6%;
+  padding: 0 1.6%;
+  background: oklch(0.12 0.01 280 / 0.55);
+  backdrop-filter: blur(10px);
+  color: oklch(0.96 0 0 / 0.92);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(5px, 0.78vw, 10px);
+  white-space: nowrap;
+}
+.menubar b {
+  font-weight: 700;
+}
+.menubar i {
+  margin-left: auto;
+  font-style: normal;
+}
+.menuApple {
+  width: 0.9%;
+  aspect-ratio: 1;
+  border-radius: 50% 50% 45% 45%;
+  background: currentColor;
+}
+/* The app's window, sitting on the desktop with its own shadow. The
+   screenshots carry the window's rounded corners and title bar. */
+.window {
+  position: absolute;
+  top: 6.5%;
+  left: 50%;
+  width: 88%;
+  aspect-ratio: 1440 / 900;
+  translate: -50% 0;
+  filter: drop-shadow(0 18px 30px oklch(0 0 0 / 0.55)) drop-shadow(0 2px 4px oklch(0 0 0 / 0.4));
+}
+.window img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 0;
+  opacity: 0;
+}
+.window img.windowOn {
+  opacity: 1;
+}
+.glare {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(118deg, oklch(1 0 0 / 0.09) 0%, oklch(1 0 0 / 0.02) 34%, transparent 35%);
+}
+.base {
+  position: relative;
+  z-index: 2;
+  height: clamp(9px, 1.5vw, 18px);
+  margin: 0 -7.5%;
+  border-radius: 2px 2px 50% 50% / 2px 2px 100% 100%;
+  background: linear-gradient(var(--metal-hi), var(--metal) 45%, var(--metal-lo));
+  box-shadow: 0 1px 0 oklch(1 0 0 / 0.5) inset;
+}
+.notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 14%;
+  height: 42%;
+  translate: -50% 0;
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(var(--metal-lo), var(--metal));
+}
+/* The laptop's shadow on the desk, and the screen's light spilling on it. */
+.deskGlow {
+  position: absolute;
+  right: 4%;
+  bottom: 0;
+  left: 4%;
+  z-index: 0;
+  height: clamp(30px, 5vw, 70px);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, oklch(0 0 0 / 0.45), transparent);
+  filter: blur(6px);
+}
+
+/* What floats beside the laptop: the mini player and a notification. */
+.mini,
+.toast {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid oklch(1 0 0 / 0.14);
+  border-radius: 14px;
+  background: oklch(0.16 0.006 270 / 0.78);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow:
+    0 24px 50px -18px oklch(0 0 0 / 0.6),
+    inset 0 1px 0 oklch(1 0 0 / 0.12);
+  color: oklch(0.97 0 0);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+.mini figcaption,
+.toast figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.mini figcaption > span:not(.miniTag):not(.miniWave),
+.toast figcaption > span:not(.toastHead) {
+  opacity: 0.7;
+}
+.mini b,
+.toast figcaption > b {
+  font-size: 14px;
+  font-weight: 700;
+}
+.mini {
+  bottom: 12%;
+  left: 0;
+  width: clamp(230px, 26vw, 290px);
+}
+.miniCover,
+.toastCover {
+  flex: none;
+  border-radius: 7px;
+  background-repeat: no-repeat;
+  box-shadow: 0 2px 6px oklch(0 0 0 / 0.4);
+}
+.miniCover {
+  width: 64px;
+  height: 64px;
+}
+/* Covers cropped from the app's own screenshots, so they are the real art. */
+.coverLive {
+  background-image: url('/screenshots/desktop/live.webp');
+  background-size: 415% auto;
+  background-position: 5.4% 45.7%;
+}
+.coverBooth {
+  background-image: url('/screenshots/desktop/booth.webp');
+  background-size: 765% auto;
+  background-position: 3.3% 41.4%;
+}
+.miniTag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.miniDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.miniWave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  margin-top: 5px;
+}
+.miniWave i {
+  flex: 1;
+  height: 40%;
+  border-radius: 1px;
+  background: oklch(1 0 0 / 0.3);
+}
+.miniWave i:nth-child(3n) { height: 90%; }
+.miniWave i:nth-child(4n + 1) { height: 65%; }
+.miniWave i:nth-child(5n + 2) { height: 100%; }
+.miniWave i.miniPlayed {
+  background: var(--accent);
+}
+.miniKeys {
+  position: absolute;
+  top: -10px;
+  right: 12px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bg);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+.toast {
+  top: 6%;
+  right: 0;
+  width: clamp(250px, 28vw, 320px);
+}
+.toastIcon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+.toast figcaption {
+  flex: 1;
+}
+.toastHead {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  opacity: 0.6;
+  text-transform: uppercase;
+}
+.toastHead b {
+  font-size: 10px;
+  font-weight: 700;
+}
+.toastHead i {
+  font-style: normal;
+}
+.toastCover {
+  width: 40px;
+  height: 40px;
+}
+
+/* The screens, as keys under the picture. */
+.sceneKeys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 10px;
+}
+.sceneKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.sceneCap {
+  margin-left: -8px;
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  border: 1.5px solid currentColor;
+  border-bottom-width: 3px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+}
+.sceneKey:hover,
+.sceneKey[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+@media (max-width: 760px) {
+  .mini,
+  .toast {
+    display: none;
+  }
+  .sceneStage {
+    padding-inline: 4%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .window img {
+    transition: opacity 600ms ease, transform 900ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    transform: scale(0.985);
+  }
+  .window img.windowOn {
+    transform: none;
+  }
+  .sceneKey {
+    transition: background 120ms, color 120ms;
+  }
+  /* The lid opens and the floating windows drift up as the hero scrolls. */
+  @supports (animation-timeline: scroll()) {
+    .lid {
+      animation: lid-open linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 520px;
+    }
+    .mini {
+      animation: float-up linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 700px;
+    }
+    .toast {
+      animation: float-up-far linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0px 700px;
+    }
+  }
+}
+@keyframes lid-open {
+  from {
+    transform: rotateX(-24deg);
+  }
+  to {
+    transform: rotateX(0deg);
+  }
+}
+@keyframes float-up {
+  from {
+    translate: 0 40px;
+  }
+  to {
+    translate: 0 -10px;
+  }
+}
+@keyframes float-up-far {
+  from {
+    translate: 0 70px;
+  }
+  to {
+    translate: 0 -30px;
+  }
+}
+
+/* ── The Desk, as the app's own window ───────────────────────────────────────
+   The drawn Desk (landing/StudioDesk.tsx) in a desktop window: title bar,
+   rounded corners and a deep shadow, with the accent glowing under it. It
+   leans back a little and straightens as it scrolls into view; at rest it is
+   flat. */
+.appWin {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+  border-radius: 12px;
+  background: var(--ink);
+  box-shadow:
+    0 1px 0 color-mix(in oklab, white 25%, transparent) inset,
+    0 50px 90px -40px color-mix(in oklab, var(--ink) 70%, transparent),
+    0 18px 36px -20px color-mix(in oklab, var(--ink) 50%, transparent);
+  transform-origin: 50% 0;
+}
+.appWin::before {
+  content: '';
+  position: absolute;
+  inset: 12% 8% -6%;
+  z-index: -1;
+  border-radius: 40%;
+  background: color-mix(in oklab, var(--accent) 45%, transparent);
+  filter: blur(60px);
+  opacity: 0.55;
+}
+.appBar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--bg) 12%, transparent);
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in oklab, var(--bg) 8%, var(--ink));
+  color: color-mix(in oklab, var(--bg) 70%, transparent);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.lights {
+  display: flex;
+  gap: 8px;
+}
+.lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--bg) 22%, var(--ink));
+}
+.appTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.appLive {
+  display: flex;
+  justify-self: end;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.appWin .deskWrap {
+  overflow: hidden;
+  border-radius: 0 0 11px 11px;
+}
+/* The window is the frame, so the drawing's own border goes. */
+.appWin .deskWrap > * > :first-child {
+  border: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .appWin {
+      animation: win-settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 40%;
+    }
+  }
+}
+@keyframes win-settle {
+  from {
+    transform: perspective(1800px) rotateX(14deg) scale(0.94);
+  }
+  to {
+    transform: none;
+  }
+}

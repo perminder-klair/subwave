@@ -258,7 +258,7 @@ const APP_LINKS: AppLink[] = [
     icon: Smartphone,
   },
   {
-    href: 'https://github.com/getsubwave/subwave-desktop/releases/latest',
+    href: '/download',
     label: 'Desktop app',
     icon: Monitor,
   },

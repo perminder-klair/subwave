@@ -32,7 +32,7 @@
 .card:focus-within,
 .card:target {
     transform: translate(-3px, -3px);
-    box-shadow: 8px 8px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
 }
 .cardStrip {
     display: flex;
@@ -263,7 +263,7 @@
     color: var(--bg);
     font-weight: 700;
     text-decoration: none;
-    box-shadow: 3px 3px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
     transition:
         transform 120ms ease,
         box-shadow 120ms ease;
@@ -271,7 +271,7 @@
 .get:hover,
 .get:focus-visible {
     transform: translate(-2px, -2px);
-    box-shadow: 5px 5px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
 }
 .credit {
     padding-top: 12px;
