@@ -12,7 +12,8 @@
 #   scripts/fx-render-test.sh render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop]
 #       Phase 1 — render the a→b transition with the production envelope logic
 #       (mirrored from radio.liq) and print an RMS-over-time table. Default
-#       renders every variant.
+#       renders every variant. EP=false renders the blend and the loop with
+#       the equal-power switch off.
 #   scripts/fx-render-test.sh xchain
 #       Regression checks for distinct tracks, repeated files/jingles and
 #       metadata replay; every transition must buffer its outgoing stamp.
@@ -57,6 +58,15 @@
 #       at the layer's p under it and recovers after. Lifts smooth_add_track
 #       and the sound-effects layer from radio.liq (the layer aired every
 #       stinger at 1 - p, 10.5 dB down, until its pre-gain made that up).
+#   scripts/fx-render-test.sh gestures
+#       Regression check — renders radio.liq's own dj_transition (lifted whole,
+#       not mirrored) for every gesture on uncorrelated pink noise and fails one
+#       whose mix leaves its level band across the seam: the washout must not
+#       sink into a hole (it once fell to -11.8 dB), the blend and the loop
+#       must hold the equal-power level and fall back to linear with the switch
+#       off. Also sends one burst through the washout and counts its tail:
+#       fifteen falling repeats, then silence, and bounds its worst case, a
+#       tone that repeats exactly at the tap (+5.0 dB, allowed +6).
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams must not leave never-started clocks
 #       behind (a_source/b_source built but unused on a jingle seam leaked ~3
@@ -161,6 +171,16 @@ LIQ
   echo "  fx:  $m_fx"
 }
 
+# cross_stamps reads a verified whole-track grid (verified_grid), so any mode
+# that lifts the cross stamps from radio.liq needs these three with them. No
+# handoff in a harness carries a grid probe, so each lookup answers no_grid.
+grid_helpers() {
+  local radio="$HERE/../liquidsoap/radio.liq"
+  grep -m1 '^subhttp_grid_proofs = ' "$radio"
+  grep -m1 '^no_grid = ' "$radio"
+  awk '/^def verified_grid\(m, fname\) =$/{on=1} on{print} on&&/^end$/{exit}' "$radio"
+}
+
 rms_table() { # rms_table <wav> — RMS per 0.5 s window so envelope shape is visible
   ffprobe -v error -f lavfi "amovie=$1,astats=metadata=1:reset=22050,ametadata=print:key=lavfi.astats.Overall.RMS_level" -show_entries frame_tags=lavfi.astats.Overall.RMS_level -of csv=p=0 2>/dev/null \
     | awk '{printf "%5.1fs  %s dB\n", NR*0.5, $0}'
@@ -195,11 +215,29 @@ blend_on   = mode == "blend"
 dissolve_on = mode == "dissolve"
 chop_on    = mode == "chop"
 loop_on    = mode == "loop"
+# radio.liq's equal-power switch (EP=false renders the blend and the loop on
+# their linear faders, as a station with the switch off airs them).
+eq_on      = environment.get(default="true", "EP") == "true"
+eq_blend   = eq_on and blend_on
+eq_loop    = eq_on and loop_on
 loop_bar   = float_of_string(default=2.0, environment.get(default="2.0", "BAR"))
 
 q = request.queue(id="q")
 q.push(request.create("/work/ra.wav"))
 q.push(request.create("/work/rb.wav"))
+
+# radio.liq's equal_power_fade, for the blend's two sides and the loop's
+# incoming one.
+half_pi = acos(-1.) / 2.
+def equal_power_fade(~span, ~rising, s) =
+  def gain() =
+    e = source.elapsed(s)
+    x = if span <= 0. then 1. else e / span end
+    x = if x < 0. then 0. elsif x > 1. then 1. else x end
+    if rising then pow(sin(half_pi * x), 1.5) else cos(half_pi * x) end
+  end
+  amplify(override=null, gain, s)
+end
 
 def t(a, b) =
   d = 12.
@@ -211,6 +249,8 @@ def t(a, b) =
       fade.out(duration=d, type="log", a.source)
     elsif loop_on then
       a.source
+    elsif eq_blend then
+      equal_power_fade(span=d, rising=false, a.source)
     else
       fade.out(duration=d, a.source)
     end
@@ -288,38 +328,53 @@ def t(a, b) =
         30.0 * pow(1800.0 / 30.0, sxx)
       end
       blend_low = filter.rc(frequency=blend_hp, mode="low", wetness=1., a_src)
-      add(normalize=false, [a_src, amplify(override=null, -1., blend_low)])
+      # Built on tracks (see the dissolve block): the subtraction as track
+      # operators under one muxer, where the source-level add and amplify
+      # walked the faded track three times a frame. Same operators and
+      # summation order, bit-identical render; the old add relayed the
+      # outgoing metadata twice, this relays it once.
+      blend_in = source.tracks(a_src)
+      source(blend_in.{audio = track.audio.add(normalize=false,
+        [blend_in.audio, track.audio.amplify(override=null, -1., source.tracks(blend_low).audio)])})
     else a_src end
   a_src =
     if washout_on then
+      # WASHOUT — keep in lockstep with radio.liq's washout block: the un-faded
+      # track thrown into a four-stage doubling cascade (fifteen repeats), the
+      # send subtracted once, the repeats darkened, summed with the exp-faded dry.
       wash_src = a_src
-      def wash_fb() =
+      wd = 0.30                                # radio.liq's default tap
+      t_ring = if 15. * wd < 0.5 * d then 15. * wd else 0.5 * d end
+      tap_db = 0. - 24. * wd / t_ring
+      tap_db = if tap_db < -6. then -6. else tap_db end
+      tap_pow = pow(10., tap_db / 10.)
+      taps_pow = tap_pow * (1. - pow(tap_pow, 15.)) / (1. - tap_pow)
+      send_peak = pow(10., -4. / 20.) / sqrt(taps_pow)
+      def wash_send() =
         e = source.elapsed(wash_src)
         e = if e < 0. then 0. else e end
-        fb_max = -1.0
-        fb_off = -90.0
-        t_swell = 0.10 * d
-        t_hold  = 0.85 * d
-        t_rel   = 0.97 * d
+        t_swell = 0.07 * d
+        t_close = 0.35 * d
         if e < t_swell then
           x = e / t_swell
-          s = 3.0 * x * x - 2.0 * x * x * x
-          fb_off + s * (fb_max - fb_off)
-        elsif e < t_hold then fb_max
-        elsif e < t_rel then fb_max + ((e - t_hold) / (t_rel - t_hold)) * (fb_off - fb_max)
-        else fb_off end
+          send_peak * (3.0 * x * x - 2.0 * x * x * x)
+        elsif e < t_close then send_peak
+        elsif e < t_close + wd then
+          x = (e - t_close) / wd
+          send_peak * (1.0 - (3.0 * x * x - 2.0 * x * x * x))
+        else 0.0 end
       end
-      def wash_gain() =
-        e = source.elapsed(wash_src)
-        e = if e < 0. then 0. else e end
-        g_max = 1.95
-        t_from = 0.30 * d
-        t_to   = 0.55 * d
-        if e <= t_from then 1.0
-        elsif e >= t_to then g_max
-        else
-          x = (e - t_from) / (t_to - t_from)
-          1.0 + (3.0 * x * x - 2.0 * x * x * x) * (g_max - 1.0)
+      def wash_fb(stage) =
+        fun () -> begin
+          e = source.elapsed(wash_src)
+          e = if e < 0. then 0. else e end
+          fb_on = stage * tap_db
+          fb_off = -90.0
+          t_hold = 0.85 * d
+          t_rel  = 0.97 * d
+          if e < t_hold then fb_on
+          elsif e < t_rel then fb_on + ((e - t_hold) / (t_rel - t_hold)) * (fb_off - fb_on)
+          else fb_off end
         end
       end
       def tail_cut() =
@@ -340,10 +395,16 @@ def t(a, b) =
       end
       # Built on tracks, as radio.liq (the per-frame `remaining` walk).
       wash_in = source.tracks(a_src)
-      washed = source({audio = track.audio.comb(delay=0.30, feedback=wash_fb, wash_in.audio)})   # radio.liq's default tap
+      sent = track.audio.amplify(override=null, wash_send, source.tracks(a.source).audio)
+      tail = track.audio.comb(delay=wd, feedback=wash_fb(1.), sent)
+      tail = track.audio.comb(delay=2.0 * wd, feedback=wash_fb(2.), tail)
+      tail = track.audio.comb(delay=4.0 * wd, feedback=wash_fb(4.), tail)
+      tail = track.audio.comb(delay=8.0 * wd, feedback=wash_fb(8.), tail)
+      tail = track.audio.add(normalize=false, [tail, track.audio.amplify(override=null, -1., sent)])
+      washed = source({audio = tail})
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
+      source(wash_in.{audio = track.audio.add(normalize=false, [wash_in.audio, source.tracks(washed).audio])})
     else a_src end
   # DISSOLVE — keep in lockstep with radio.liq's dissolve block: 4 parallel
   # combs at mutually prime delays, shared swell/hold/release feedback, ONE
@@ -481,7 +542,10 @@ def t(a, b) =
           end
         g * master
       end
-      amplify(override=null, chop_gain, a_src)
+      # Built on tracks (see the dissolve block): the gate on the track under
+      # one muxer, bit-identical render.
+      chop_in = source.tracks(a_src)
+      source(chop_in.{audio = track.audio.amplify(override=null, chop_gain, chop_in.audio)})
     else a_src end
   # LOOP — keep in lockstep with radio.liq's loop block: comb is a one-shot
   # feed-forward echo, so the loop is a cascade of doubling delays (taps at every
@@ -522,7 +586,7 @@ def t(a, b) =
       def loop_gain() =
         e = source.elapsed(loop_src)
         e = if e < 0. then 0. else e end
-        if e >= d then 0.0 else 1.0 - e / d end
+        if e >= d then 0.0 elsif eq_loop then cos(half_pi * e / d) else 1.0 - e / d end
       end
       # Built on tracks, as radio.liq (the per-frame `remaining` walk).
       loop_in = source.tracks(a_src)
@@ -537,7 +601,12 @@ def t(a, b) =
       source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else a_src end
   b_fade = if chop_on then chop_dd else d end
-  b_src = fade.in(duration=b_fade, b.source)
+  b_src =
+    if eq_blend or eq_loop then
+      equal_power_fade(span=b_fade, rising=true, b.source)
+    else
+      fade.in(duration=b_fade, b.source)
+    end
   b_src =
     if blend_on then
       bin_src = b_src
@@ -590,7 +659,9 @@ def t(a, b) =
       bsf = filter.rc(frequency=surf_cut, mode="low", wetness=surf_wet,
               filter.rc(frequency=surf_cut, mode="low", wetness=surf_wet, in_src))
       bsf_low = filter.rc(frequency=160., mode="low", wetness=1., bsf)
-      add(normalize=false, [bsf, amplify(override=null, bass_amt, bsf_low)])
+      bs_in = source.tracks(bsf)
+      source(bs_in.{audio = track.audio.add(normalize=false,
+        [bs_in.audio, track.audio.amplify(override=null, bass_amt, source.tracks(bsf_low).audio)])})
     else b_src end
   add(normalize=false, [a_src, b_src])
 end
@@ -610,7 +681,7 @@ LIQ
   esac
   for m in $modes; do
     echo "== render: $m =="
-    liq render.liq -e MODE="$m" -e BAR="${BAR:-2.0}" -e OUT="render-$m.wav" | grep -Ei "RENDER:|error|early computation" || true
+    liq render.liq -e MODE="$m" -e BAR="${BAR:-2.0}" -e EP="${EP:-true}" -e OUT="render-$m.wav" | grep -Ei "RENDER:|error|early computation" || true
     echo "--- RMS over time ($m) — transition region ---"
     rms_table "$WORK/render-$m.wav" 2>/dev/null | sed -n '90,140p' || true
     echo "wav: $WORK/render-$m.wav"
@@ -637,6 +708,168 @@ loopcheck() {
   ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:amplitude=0.1:duration=45:seed=1408" \
     -ar 44100 -ac 2 "$WORK/loopcheck-b.wav"
   render "$WORK/loopcheck-a.wav" "$WORK/loopcheck-b.wav" loopcheck
+}
+
+# The REAL dj_transition, lifted whole from radio.liq (cross stamps, the
+# equal-power fader and the transition itself), rendered with one gesture's
+# flags annotated on the two tracks. The render() mirror above is for listening
+# to real pairs; this is the copy that cannot drift.
+gestures_lift() {
+  local radio="$HERE/../liquidsoap/radio.liq"
+  {
+    grid_helpers
+    awk '/^cross_prev_end = ref/{on=1} /^# The PRE-cross handle/{on=0} on' "$radio"
+  } > "$WORK/gest-mixer.liq"
+  grep -q '^def dj_transition(a, b) =$' "$WORK/gest-mixer.liq" && grep -q '^def equal_power_fade' "$WORK/gest-mixer.liq" \
+    && grep -q '^def verified_grid' "$WORK/gest-mixer.liq" && grep -q '^no_grid = ' "$WORK/gest-mixer.liq" \
+    && grep -q '^subhttp_grid_proofs = ' "$WORK/gest-mixer.liq" \
+    || { echo "GESTURES FAIL — could not lift dj_transition and its helpers from radio.liq"; return 1; }
+  cat > "$WORK/gest.liq" <<'LIQ'
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(12.0)
+equal_power_crossfade = ref(environment.get(default="true", "EP") == "true")
+%include "/work/gest-mixer.liq"
+a_flags = environment.get(default="", "AFLAGS")
+b_flags = environment.get(default="", "BFLAGS")
+cross_sec = environment.get(default="12", "X")
+sa = once(single("annotate:title=\"A\",liq_cross_duration=\"#{cross_sec}\"#{a_flags}:/work/#{environment.get('A')}"))
+sb = once(single("annotate:title=\"B\"#{b_flags}:/work/#{environment.get('B')}"))
+music = sequence([sa, sb])
+music = metadata.map(update=true, strip=true, fun (m) -> cross_stamps(m), music)
+music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)
+output.file(%wav, fallible=true, "/work/#{environment.get('OUT')}", music)
+clock.assign_new(sync="none", [music])
+thread.run(delay=20., fun() -> shutdown())
+LIQ
+}
+
+gest_render() { # gest_render <out> <a.wav> <b.wav> <a-flags> <b-flags> [EP] [cross seconds]
+  local log
+  log=$(liq gest.liq -e OUT="$1" -e A="$2" -e B="$3" -e AFLAGS="$4" -e BFLAGS="$5" -e EP="${6:-true}" -e X="${7:-12}") \
+    || { echo "$log" | grep -v "Using: " | tail -8 | cut -c1-300; return 1; }
+  if echo "$log" | grep -Eqi "early computation|Error [0-9]|exception"; then
+    echo "$log" | grep -v "Using: " | tail -8 | cut -c1-300; return 1
+  fi
+}
+
+gest_rms() { # gest_rms <wav> <start> <duration> — RMS dB, -200 for silence
+  ffmpeg -hide_banner -nostats -ss "$2" -t "$3" -i "$WORK/$1" -af astats=metadata=0:reset=0 -f null - 2>&1 \
+    | awk '/Overall/{o=1} o && /RMS level dB/{v=$NF; print (v ~ /inf/) ? -200 : v; f=1; exit} END{if(!f) print "x"}'
+}
+
+gestures() {
+  gestures_lift || return 1
+  # Uncorrelated pink noise both sides: A 60 s, B 40 s, so the 12 s seam starts
+  # at 48 s of the render.
+  ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:amplitude=0.1:duration=60:seed=1407" -ar 44100 -ac 2 "$WORK/gest-a.wav"
+  ffmpeg -v error -y -f lavfi -i "anoisesrc=color=pink:amplitude=0.1:duration=40:seed=1408" -ar 44100 -ac 2 "$WORK/gest-b.wav"
+  ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 40 "$WORK/gest-sil.wav"
+  # A 60 ms 1 kHz burst one second into the seam, and nothing else.
+  ffmpeg -v error -y -f lavfi -i "sine=frequency=1000:duration=60" \
+    -af "volume='if(between(t,49.0,49.06),4,0)':eval=frame" -ar 44100 -ac 2 "$WORK/gest-burst.wav"
+
+  local fail=0 name aflags bflags ep lo hi top
+  # name | outgoing flags | incoming flags | equal-power | the band the seam's
+  # LOWEST second must sit in, and the highest any second may reach, in dB
+  # against the steady level. The band has a floor and a ceiling: the floor
+  # catches a hole, the ceiling a gesture that stopped shaping the seam (and,
+  # on the -linear rows, a switch that no longer falls back to linear).
+  while IFS='|' read -r name aflags bflags ep lo hi top; do
+    [ -n "$name" ] || continue
+    gest_render "gest-$name.wav" gest-a.wav gest-b.wav "$aflags" "$bflags" "$ep" \
+      || { echo "GESTURES FAIL — $name did not render"; fail=1; continue; }
+    local ref min=99 max=-99 row="" t v
+    ref=$(gest_rms "gest-$name.wav" 15 20)
+    for t in 48 49 50 51 52 53 54 55 56 57 58 59; do
+      v=$(gest_rms "gest-$name.wav" "$t" 1)
+      [ "$v" != x ] && [ "$ref" != x ] || { echo "GESTURES FAIL — $name: could not measure the render"; fail=1; continue 2; }
+      v=$(awk -v v="$v" -v r="$ref" 'BEGIN{printf "%.1f", v-r}')
+      row="$row $v"
+      min=$(awk -v a="$min" -v b="$v" 'BEGIN{print (b<a)?b:a}')
+      max=$(awk -v a="$max" -v b="$v" 'BEGIN{print (b>a)?b:a}')
+    done
+    printf '  %-14s%s   (lowest %s, allowed %s..%s; highest %s, allowed %s)\n' "$name" "$row" "$min" "$lo" "$hi" "$max" "$top"
+    awk -v min="$min" -v max="$max" -v lo="$lo" -v hi="$hi" -v top="$top" 'BEGIN{exit !(min >= lo && min <= hi && max <= top)}' \
+      || { echo "GESTURES FAIL — $name leaves its level band"; fail=1; }
+  done <<'ROWS'
+plain||||-1.5|0.0|1.0
+plain-linear|||false|-4.0|-2.0|1.0
+sweep||,liq_sweep="true"||-4.5|-1.5|1.0
+washout|,liq_washout="true",liq_washout_delay="0.30"|||-7.5|-3.5|1.0
+washout-sweep|,liq_washout="true",liq_washout_delay="0.30"|,liq_sweep="true"||-8.0|-3.5|1.0
+blend||,liq_blend="true"||-4.7|-2.0|1.0
+blend-linear||,liq_blend="true"|false|-7.0|-5.0|1.0
+dissolve||,liq_dissolve="true"||-3.5|0.0|2.5
+chop||,liq_chop="true",liq_chop_period="0.5"||-5.0|-1.5|1.0
+loop|,liq_loop="true",liq_loop_bar="2.0"|||-3.5|-1.0|1.0
+loop-linear|,liq_loop="true",liq_loop_bar="2.0"||false|-5.5|-3.5|1.0
+ROWS
+
+  # THE WASHOUT'S TAIL. One burst a second into the seam must come back as
+  # fifteen repeats, one per tap, each quieter than the last, and then nothing:
+  # the cascade's taps multiply out to exactly fifteen, and a sixteenth would
+  # mean a stage is ringing on.
+  if gest_render gest-tail.wav gest-burst.wav gest-sil.wav ',liq_washout="true",liq_washout_delay="0.30"' ""; then
+    local k prev=0 heard=0 falling=1 t v last
+    for k in $(seq 1 15); do
+      t=$(awk -v k="$k" 'BEGIN{printf "%.3f", 49.0 + k * 0.3}')
+      v=$(gest_rms gest-tail.wav "$t" 0.08)
+      awk -v v="$v" 'BEGIN{exit !(v != "x" && v > -90)}' && heard=$((heard + 1))
+      [ "$k" = 1 ] || awk -v v="$v" -v p="$prev" 'BEGIN{exit !(v < p)}' || falling=0
+      prev=$v
+    done
+    last=$(gest_rms gest-tail.wav "$(awk 'BEGIN{printf "%.3f", 49.0 + 16 * 0.3}')" 0.5)
+    printf '  washout tail: %s of 15 repeats heard, each under the last: %s, after the fifteenth: %s dB\n' \
+      "$heard" "$([ "$falling" = 1 ] && echo yes || echo no)" "$last"
+    [ "$heard" = 15 ] && [ "$falling" = 1 ] && awk -v v="$last" 'BEGIN{exit !(v != "x" && v < -90)}' \
+      || { echo "GESTURES FAIL — the washout's tail is not fifteen falling repeats and then silence"; fail=1; }
+  else
+    echo "GESTURES FAIL — the washout tail did not render"; fail=1
+  fi
+
+  # A SHORT SEAM. A two-second overlap is shorter than the tail's ring, so the
+  # per-tap step is at its 6 dB bound and the send is scaled up to match: the
+  # un-faded track must still never reach the mix. Quarter-second windows
+  # across the seam (58 to 60 s) stay at or under the steady level.
+  if gest_render gest-short.wav gest-a.wav gest-b.wav ',liq_washout="true",liq_washout_delay="0.30"' "" true 2; then
+    local sref smax=-99 t v
+    sref=$(gest_rms gest-short.wav 15 20)
+    for t in 58.00 58.25 58.50 58.75 59.00 59.25 59.50 59.75; do
+      v=$(gest_rms gest-short.wav "$t" 0.25)
+      smax=$(awk -v a="$smax" -v v="$v" -v r="$sref" 'BEGIN{d = v - r; print (d > a) ? d : a}')
+    done
+    printf '  washout over a 2 s seam: loudest quarter second %+.1f dB against the steady level (allowed +1.5)\n' "$smax"
+    awk -v m="$smax" 'BEGIN{exit !(m <= 1.5 && m > -20)}' \
+      || { echo "GESTURES FAIL — the washout over a short seam leaves its band"; fail=1; }
+  else
+    echo "GESTURES FAIL — the short washout did not render"; fail=1
+  fi
+
+  # THE COMB'S PEAK. The send is sized for repeats whose POWERS add, which is
+  # what a track that does not repeat itself gives. A tone that repeats exactly
+  # at the tap (100 Hz, thirty cycles in 0.30 s) adds in AMPLITUDE instead: the
+  # worst case there is, measured +5.0 dB over the track for about three
+  # seconds (half a hertz off the peak it is 5 to 10 dB under). It is bounded
+  # here so a change to the send or the step cannot raise it unnoticed; the bus
+  # compressor is what meets it on air.
+  ffmpeg -v error -y -f lavfi -i "sine=frequency=100:duration=60" -af volume=0.4 -ar 44100 -ac 2 "$WORK/gest-peak.wav"
+  if gest_render gest-peaked.wav gest-peak.wav gest-sil.wav ',liq_washout="true",liq_washout_delay="0.30"' ""; then
+    local pref pmax=-99 t v
+    pref=$(gest_rms gest-peaked.wav 15 20)
+    for t in 48 49 50 51 52 53 54 55; do
+      v=$(gest_rms gest-peaked.wav "$t" 1)
+      pmax=$(awk -v a="$pmax" -v v="$v" -v r="$pref" 'BEGIN{d = v - r; print (d > a) ? d : a}')
+    done
+    printf '  washout on a tone at the comb peak: loudest second %+.1f dB against the steady level (allowed +6.0)\n' "$pmax"
+    awk -v m="$pmax" 'BEGIN{exit !(m <= 6.0 && m > -20)}' \
+      || { echo "GESTURES FAIL — the washout's worst case on a tone at the tap is over its bound"; fail=1; }
+  else
+    echo "GESTURES FAIL — the comb-peak washout did not render"; fail=1
+  fi
+
+  [ "$fail" = 0 ] || return 1
+  echo "GESTURES PASS — every gesture holds its level band on the mixer's own dj_transition, and the washout rings out"
 }
 
 xdur() {
@@ -691,7 +924,7 @@ xchain() {
   for f in 1 2 3 4 5; do
     [ -f "$WORK/x$f.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=$((220 + f * 110)):duration=30" -af volume=-12dB -ar 44100 -ac 2 "$WORK/x$f.wav"
   done
-  awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq" > "$WORK/xchain-stamps.liq"
+  { grid_helpers; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/xchain-stamps.liq"
   grep -q "def strip_cross_stamps" "$WORK/xchain-stamps.liq" \
     || { echo "XCHAIN FAIL — could not lift cross_stamps/strip_cross_stamps out of radio.liq"; return 1; }
   cat > "$WORK/xchain.liq" <<'LIQ'
@@ -805,7 +1038,7 @@ jingleseam() {
   # rewrite are LIFTED from radio.liq so the harness cannot drift from the
   # mixer; each seam logs what it armed.
   gen_tones
-  awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq" > "$WORK/jseam-stamps.liq"
+  { grid_helpers; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/jseam-stamps.liq"
   grep -E '^  (boundary_fading|jingle_out|washing|looping|sweeping|dissolving|chopping|blending) = ' \
     "$HERE/../liquidsoap/radio.liq" > "$WORK/jseam-arming.liq"
   local mark
@@ -1364,12 +1597,15 @@ orphans() {
   grep -E '^  (boundary_fading|jingle_out|jingle_in|washing|looping|sweeping|dissolving|chopping|blending) = ' "$rl" > "$WORK/orph-arming.liq"
   awk '/^half_pi = /{on=1} on{print} on&&/^end$/{exit}' "$rl" > "$WORK/orph-eqfade.liq"
   awk '/^  def flagged\(m, k\)/{on=1} on{print} on&&/liq_blend"\)$/{exit}' "$rl" > "$WORK/orph-eqrule.liq"
+  # The gesture curve's three lines: the lifted a_source / b_source read them.
+  grep -E '^  (eq_gesture|eq_blend|eq_loop) = ' "$rl" > "$WORK/orph-eqgest.liq"
   awk '/^  a_source =$/{n++} n==1{print} n==1&&/^    end$/{exit}' "$rl" > "$WORK/orph-a.liq"
   # The first b_source is either one line (`b_source = fade.in(...)`) or an if-block.
   awk '/^  b_source =/{ if ($0 ~ /fade\.in/) {print; exit} on=1 } on{print} on&&/^    end$/{exit}' "$rl" > "$WORK/orph-b.liq"
   awk '/^  seam =$/{on=1} on{print} on&&/^    end$/{exit}' "$rl" > "$WORK/orph-seam.liq"
   mark=$(grep -m1 -oE 'metadata\.map\(update=true, fun \(_\) -> \[\("subwave_jingle", "true"\)\]' "$rl")
   [ "$(wc -l < "$WORK/orph-arming.liq")" = 9 ] && [ -n "$mark" ] && [ -s "$WORK/orph-a.liq" ] \
+    && [ "$(wc -l < "$WORK/orph-eqgest.liq")" = 3 ] \
     && grep -q 'def equal_power_fade' "$WORK/orph-eqfade.liq" && grep -q 'equal_power_seam =' "$WORK/orph-eqrule.liq" \
     && grep -q "fade.in" "$WORK/orph-b.liq" && grep -q "jingle_in" "$WORK/orph-seam.liq" \
     || { echo "ORPHANS FAIL — could not lift the arming lines / a_source / b_source / seam blocks from radio.liq"; return 1; }
@@ -1395,6 +1631,8 @@ def t(a, b) =
   d = min(source.remaining(a.source), source.remaining(b.source))
   a_fade = d
   b_fade = d
+  b_delay = 0.
+%include "/work/orph-eqgest.liq"
 %include "/work/orph-a.liq"
 %include "/work/orph-b.liq"
 %include "/work/orph-seam.liq"
@@ -1450,6 +1688,7 @@ case "${1:-}" in
   duckdepth) duckdepth ;;
   sfxlevel) sfxlevel ;;
   xdur)   xdur ;;
+  gestures) gestures ;;
   xchain) xchain ;;
-  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | orphans | xdur | xchain"; exit 2 ;;
+  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | gestures | orphans | xdur | xchain"; exit 2 ;;
 esac

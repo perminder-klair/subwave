@@ -298,7 +298,11 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
   queue.current = { ...pick({ id: 'on-air', duration: 300 }), startedAt: new Date().toISOString(), sent: true };
   const setPair = (entry: Partial<QueueItem['track']> = {}, exit: Partial<QueueItem['track']> = {}) => {
     queue.upcoming = [
-      pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 120, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
+      // 80 BPM: a 3 s bar, so the 9 s station crossfade is itself on the half-bar
+      // grid (mix.ts snapWithin) and every stamp below is the ceiling, as the
+      // grid arithmetic here assumes. The measured grid is separate: it is the
+      // fixture's own 120 BPM pulse.
+      pick({ id, title: 'Outgoing', artist: 'Fixture', bpm: 80, musicalKey: '8A', duration: 121, replayGain: { trackGain: 0 }, ...exit }),
       pick({ id: 'successor', title: 'Incoming', artist: 'Other', bpm: 86, musicalKey: '2B', duration: 200, ...entry }),
     ];
   };
@@ -384,7 +388,9 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     assert.match(await handoff({}, 9, { loop: true }), /:8\.600:loop:2\.000$/);
     assert.match(await handoff({}, 9, { washout: true }), /:9\.000:washout:0\.375000$/);
     assert.equal(queue.upcoming[0].gridCrossSec, undefined, 'a washout keeps its full overlap');
-    assert.doesNotMatch(await handoff({ introMs: 8500 }, 8.5), /subwave_grid/);
+    // An 8.5 s intro caps the blend's range at 8.5: the pair stamp is the half
+    // bar under it, 7.5 s, and the grid proposes nothing over that window.
+    assert.doesNotMatch(await handoff({ introMs: 8500 }, 7.5), /subwave_grid/);
     const shiftedBeats = playbackGrid.beatsMs.slice(0, -1).map(ms => ms + 500);
     db.requireDb().prepare(`UPDATE whole_track_beat_grids SET grid_json = ?, grid_blob = NULL, encoding_version = 0
       WHERE track_id = ?`).run(

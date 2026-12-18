@@ -7446,6 +7446,7 @@ export const MIX_DROP_REASONS = [
   'show-boundary',   // the seam is a show-change cut, which airs as a plain fade
   'variety',         // the anti-streak rule: a third identical ask in a row
   'yields-to-exit',  // the previous track already exits through a washout or loop
+  'short-canvas',    // the previous track's exit overlap is too short to carry it
   'pair-fit',        // the measured pair does not suit this effect
   'no-tempo',        // the exit loop needs the track's measured tempo
   'bed',             // an instrumental bed replaced the seam it was chosen for
@@ -7463,6 +7464,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'show-boundary': 'Show change cut',
   'variety': 'Repeat rule',
   'yields-to-exit': 'Previous exit effect',
+  'short-canvas': 'Seam too short',
   'pair-fit': 'Pair did not suit it',
   'no-tempo': 'No measured tempo',
   'bed': 'Bed took the seam',
@@ -7578,7 +7580,7 @@ export const SEAM_ASK_REFUSALS = [
   'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
-  'yields-to-exit', 'pair-fit', 'no-tempo',
+  'yields-to-exit', 'short-canvas', 'pair-fit', 'no-tempo',
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 
