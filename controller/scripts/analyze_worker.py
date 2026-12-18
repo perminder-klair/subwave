@@ -4105,7 +4105,7 @@ _RESULT_ORDER = (
 def analyze(
     librosa, url=None, path=None, embed=None, vocal=None, complete=None,
     stems_dir=None, embedding_only=False, stems_require_marker=False,
-    tail_window=None, stream_url=None, source_size=None,
+    tail_window=None, stream_url=None, source_size=None, skip_track_bpm=False,
 ):
     import numpy as np
 
@@ -4177,7 +4177,7 @@ def analyze(
             librosa, path, sr=ANALYZE_SR, mono=False, duration=ANALYZE_SECONDS
         )
         y = librosa.to_mono(y_src)
-        track_bpm = representative_bpm(librosa, path, complete, duration_s)
+        track_bpm = None if skip_track_bpm else representative_bpm(librosa, path, complete, duration_s)
         # Outro (tail) features — only meaningful off a complete file; a
         # byte-capped download's "tail" is mid-song. Best-effort like the rest.
         # With an UNKNOWN completeness (old caller) the original path's
@@ -4530,7 +4530,7 @@ def parse_stems_windows(raw):
 
 
 def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=False, stems_require_marker=False,
-                   whole_input=None, tail_window=None, stems_windows=None, source_size=None):
+                   whole_input=None, tail_window=None, stems_windows=None, source_size=None, skip_track_bpm=False):
     """Compute exactly `facets` from an opened source. Each facet answers on
     its own: ok + data, unmeasurable + reason (this file can't give it at this
     version), unavailable + reason (this engine can't: no CLAP / no Demucs), or
@@ -4727,7 +4727,7 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     if "head" in wanted and "head" not in out:
         try:
             head = facet_head(y, sr, librosa)
-            if isinstance(source, FileSource):
+            if isinstance(source, FileSource) and not skip_track_bpm:
                 track_bpm = representative_bpm(librosa, source.path, source.complete, source.duration_s)
                 if track_bpm is not None:
                     head["track_bpm"] = track_bpm
@@ -4892,6 +4892,7 @@ def analyze_facet_request(librosa, req):
             tail_window=req.get("tail_window"),
             stems_windows=parse_stems_windows(req.get("stems_windows")),
             source_size=req.get("source_size"),
+            skip_track_bpm=req.get("skip_track_bpm") is True,
         )
         return {"facets": result, "source": source.describe()}
     finally:
@@ -5087,6 +5088,7 @@ def main():
                     stems_require_marker=req.get("stems_require_marker") is True,
                     tail_window=req.get("tail_window"), stream_url=req.get("stream_url"),
                     source_size=req.get("source_size"),
+                    skip_track_bpm=req.get("skip_track_bpm") is True,
                 )
                 # If a getter stamped the clock, this request DID use a model —
                 # re-stamp so the countdown starts from the end of the work, not

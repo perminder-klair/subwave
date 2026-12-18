@@ -537,23 +537,28 @@ test('Library analysis shares the upgrade engine and preserves individually chos
   sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run(id);
   try {
     const measure = review.libraryBpmPass();
-    await measure(id);
+    await measure(id, () => {
+      assert.equal(db.getTrack(id)?.bpm, 117.5);
+      db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95 });
+    });
     assert.equal(db.getTrack(id)?.bpm, 120);
     assert.equal(db.getTrack(id)?.tailBpm, 124);
     review.startBpmReview('upgrade', 0, [id], () => false);
     await waitForJob();
     assert.equal(review.bpmReviewJob()?.total, 0);
     [measured, measuredHead, measuredTail] = [121, 119, 150];
-    await measure(id);
+    await measure(id, () => {});
     const row = (review.listBpmReviews(0, 100, false, 'review').rows as {id: string; token: string}[]).find(r => r.id === id)!;
     assert.ok(row);
     assert.ok(review.decideBpm(id, true, 121, 121, true, row.token, undefined, true));
-    db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95, outro: { bpm: 96, startMs: 180000, ending: 'cold', lufs: null, beats: null, bars: null } });
+    await measure(id, () => db.upsertTrackAnalysis(id, {
+      bpm: 93, trackBpm: 95, outro: { bpm: 96, startMs: 180000, ending: 'cold', lufs: null, beats: null, bars: null },
+    }));
     assert.equal(db.getTrack(id)?.bpm, 121);
     assert.equal(db.getTrack(id)?.headBpm, 119);
     assert.equal(db.getTrack(id)?.tailBpm, 150);
     const count = pulseRequests;
-    await measure(id);
+    await measure(id, () => {});
     assert.equal(pulseRequests, count);
   } finally {
     [measured, measuredHead, measuredTail] = tempos;

@@ -808,6 +808,8 @@ class AnalyzeRequest(BaseModel):
     # CLAP backfill for a track whose baseline analysis is already current.
     # Skips every non-embedding feature in the worker.
     embedding_only: bool = False
+    # The Library obtains its authoritative Track BPM from the tempo comparison.
+    skip_track_bpm: bool = False
     # Per-facet request: compute ONLY these facets (head, loudness, tail,
     # clap, vocal, stems, edges) and answer {"facets": {...}, "source": {...}}.
     # Absent = the flat response above, unchanged. embed / vocal /
@@ -883,6 +885,8 @@ async def analyze(req: AnalyzeRequest):
         payload["source_size"] = req.source_size
     if req.embedding_only:
         payload["embedding_only"] = True
+    if req.skip_track_bpm:
+        payload["skip_track_bpm"] = True
     # A placed tail window (flat and facet requests alike) and the stream URL
     # the worker reads it from when the staged copy cannot prove it reaches it.
     if req.tail_window is not None:

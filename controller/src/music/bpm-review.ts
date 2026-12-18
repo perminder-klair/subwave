@@ -2,7 +2,7 @@
 // decision and recheck the track and grid revision inside the transaction.
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos } from './analyzer.js';
+import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
 import { exitTail, fallbackHead, refinedPulseReadings, reviewTrack } from './bpm-pulse-refinement.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
@@ -566,7 +566,7 @@ function newRun(mode: Job['mode']): Job {
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
 }
 
-async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath?: string) {
+async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath?: string, measuredResult?: LibrosaTempos) {
   const id = s.id;
   const db = requireDb();
   const nonce = getDbNonce();
@@ -575,11 +575,13 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   db.prepare(`DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL
     AND (? = 0 OR (preview_json IS NOT NULL AND json_extract(preview_json, '$.reason') IS NULL))`).run(id, Number(upgrade));
   let result: LibrosaTempos;
-  try {
-    result = await compareLibrosaTempos(id, tailWindowFor(s), true, completePath);
-  } catch {
-    // An analyzer without pulse support can still provide the normal preview.
-    result = await compareLibrosaTempos(id, tailWindowFor(s), !!completePath);
+  if (measuredResult) result = measuredResult;
+  else {
+    try {
+      result = await compareLibrosaTempos(id, tailWindowFor(s), true, completePath);
+    } catch {
+      result = await compareLibrosaTempos(id, tailWindowFor(s), !!completePath);
+    }
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
   if (run.status !== 'running') { run.skipped++; return; }
@@ -674,14 +676,61 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   }
 }
 
-// One trust snapshot per Library pass.
+// Measure before the Library writes its other facets. Keep the previous
+// catalogue values until the same proposal engine has assessed this result.
 export function libraryBpmPass() {
   const stats = bpmTrustStats();
   const run = newRun('upgrade');
-  return async (id: string, completePath?: string) => {
+  return async (id: string, writeAnalysis: () => void, completePath?: string, measuredWindow?: TailWindow | null) => {
+    const db = requireDb();
+    const nonce = getDbNonce();
+    const before = snapshot(id);
+    const window = measuredWindow === undefined ? tailWindowFor(before) : measuredWindow;
+    let result: LibrosaTempos | undefined;
+    let initial: number | null = null;
+    if (before && !before.protectedGrid && !isHeld(id) && !hasDecision(review(id))) {
+      try {
+        result = await compareLibrosaTempos(id, window, true, completePath);
+        // A new track has no stored tempo to retain. Only initialise it
+        // after a qualified Track and successful pulse scoring.
+        if (!before.bpm && !result.reason && result.source_sha256 && valid(result.track?.bpm) && result.pulse_evidence) {
+          const base = result.track!.bpm!;
+          const score = await scoreLibrosaPulse(id, result.pulse_evidence, {
+            base, stored: base, head: result.head?.candidate ?? null, tail: result.tail?.candidate ?? null,
+            vanilla: result.vanilla_full ?? null, support: result.track?.support ?? 0,
+            headAccent: result.head?.accent ?? 0, tailAccent: result.tail?.accent ?? 0,
+          });
+          initial = valid(score.bpm);
+        }
+      } catch {
+        result = undefined;
+      }
+    }
+    if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+    // The normal writer also updates outro metadata. Preserve its BPM and
+    // any explicit tail override until the measured proposal is accepted.
+    const stillCurrent = db.transaction(() => {
+      const current = snapshot(id);
+      const fresh = !!before && matches(before, current);
+      writeAnalysis();
+      if (!current) return false;
+      const written = snapshot(id);
+      // If comparison was unavailable, a new track can retain the ordinary
+      // analyzer's opening BPM until a later upgrade succeeds.
+      if (fresh && !before!.bpm && initial == null) return false;
+      db.prepare('UPDATE tracks SET bpm = ?, track_bpm = ?, head_bpm = ?, tail_bpm = ? WHERE id = ?')
+        .run(current.bpm || (fresh ? initial : null), current.trackBpm ?? (fresh ? initial : null),
+          current.head ?? (!current.bpm && fresh ? written?.head ?? null : null), current.tail, id);
+      db.prepare(`UPDATE tracks SET outro_json = json_set(outro_json, '$.bpm', ?)
+        WHERE id = ? AND json_valid(outro_json)`).run(current.outro, id);
+      return fresh;
+    }).immediate();
     const s = snapshot(id);
-    if (!s?.bpm || s.protectedGrid || isHeld(id) || hasDecision(review(id))) return;
-    await measureBpm(s, run, stats, completePath);
+    if (!stillCurrent || !result || !s?.bpm || s.protectedGrid || isHeld(id) || hasDecision(review(id))) return;
+    // The ordinary analysis can discover new edges. Do not apply a Tail
+    // measured at the old placement; a later pass can measure the new one.
+    if (JSON.stringify(window) !== JSON.stringify(tailWindowFor(s))) return;
+    await measureBpm(s, run, stats, completePath, result);
   };
 }
 

@@ -752,14 +752,9 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // Only refresh BPM when measuring Head, never on an embedding,
   // loudness, vocal, stem or Tail-only maintenance pass.
   let bpmPass: Promise<ReturnType<typeof import('./bpm-review.js').libraryBpmPass>> | undefined;
-  const upgradeTempo = async (id: string, path?: string) => {
-    try {
-      bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
-      await (await bpmPass)(id, path);
-    } catch {
-      // Keep the ordinary analysis. An unstamped track remains due for upgrade.
-      console.warn(`[analyze] BPM upgrade unavailable for ${id}`);
-    }
+  const writeWithTempo = async (id: string, write: () => void, path?: string, window?: analyzer.TailWindow | null) => {
+    bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
+    await (await bpmPass)(id, write, path, window);
   };
 
   const runFacetTrack = async (
@@ -786,7 +781,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const res = requestedFacets.length ? await analyzer.analyzeFacets(
       id,
       {
-        facets: requestedFacets, tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
+        facets: requestedFacets, skipTrackBpm: requestedFacets.includes('head'), tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
         tailWindow,
       },
       localPath ?? undefined,
@@ -898,8 +893,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       db.setAudioEmbeddingMeta(audioModelLabel, db.AUDIO_EMBEDDING_DIM);
       audioMetaStamped = true;
     }
-    db.writeFacetResults(id, w);
-    if (w.head) await upgradeTempo(id, localComplete ? localPath ?? undefined : undefined);
+    if (w.head) await writeWithTempo(id, () => db.writeFacetResults(id, w), localComplete ? localPath ?? undefined : undefined,
+      w.edges ? analyzer.tailWindowFor({ edgeTailMs: Math.max(0, Math.round(w.edges.tailMs)),
+        decodedDurationMs: Math.max(0, Math.round(w.edges.durationMs)) }) : undefined);
+    else db.writeFacetResults(id, w);
     return { kind: 'analyzed', audioEmbedded: wroteClap, vocalAnalyzed: !!w.vocal };
   };
 
@@ -956,6 +953,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             stems_dir,
             stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
+            skip_track_bpm: !embeddingOnly || undefined,
             ...placement,
           }, () => { viaUrl = true; })
         : await analyzer.analyze(id, {
@@ -964,6 +962,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             stems_dir,
             stems_require_marker: stems_dir ? true : undefined,
             embedding_only: embeddingOnly || undefined,
+            skip_track_bpm: !embeddingOnly || undefined,
             ...(placement.tail_window ? { tail_window: placement.tail_window } : {}),
           });
       let storedVocal = false;
@@ -980,7 +979,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           tailStems: a.tailStemsLanded ?? null,
           priorTailMisses: db.trackStemTailMisses(id),
         });
-        db.upsertTrackAnalysis(id, {
+        await writeWithTempo(id, () => db.upsertTrackAnalysis(id, {
           bpm: a.bpm, trackBpm: a.trackBpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
@@ -1012,8 +1011,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           source: viaUrl
             ? 'url'
             : (localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown'),
-        });
-        await upgradeTempo(id, localComplete && !viaUrl ? localPath ?? undefined : undefined);
+        }), localComplete && !viaUrl ? localPath ?? undefined : undefined);
         storedVocal = vocalRanges != null;
         // Surface the tail-vocal stuck case rather than retargeting it forever.
         if (a.outro == null && (lyricVocal != null || (vocal && a.vocalRanges != null))) {

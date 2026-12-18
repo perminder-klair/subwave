@@ -485,6 +485,7 @@ export interface AnalyzeRequestOpts {
   source_size?: number;
   // Baseline analysis is already current; compute only the CLAP vector.
   embedding_only?: boolean;
+  skip_track_bpm?: boolean;
   // Where the music stops (from the stored edges): the tail window ends there.
   // `stream_url` is what the worker decodes that window from when the staged
   // copy cannot prove it reaches it. Both from flatTailOpts().
@@ -1379,6 +1380,7 @@ export function tailWindowFor(t: { edgeTailMs?: number | null; decodedDurationMs
 export type StemWindow = 'head' | 'tail';
 
 export interface FacetRequestOpts {
+  skipTrackBpm?: boolean;
   facets: FacetName[];
   // Tail facet: place the window from the stored edges.
   tailWindow?: TailWindow | null;
@@ -1558,6 +1560,7 @@ export async function analyzeFacets(
   localPath?: string,
 ): Promise<FacetAnalysis> {
   const body: Record<string, unknown> = { facets: opts.facets };
+  if (opts.skipTrackBpm) body.skip_track_bpm = true;
   if (opts.tailVocals) body.tail_vocals = true;
   if (opts.tailWindow && usesTailWindow(opts.facets)) {
     body.tail_window = { end_ms: opts.tailWindow.endMs, duration_ms: opts.tailWindow.durationMs };
