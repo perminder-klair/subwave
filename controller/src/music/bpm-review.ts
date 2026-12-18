@@ -674,8 +674,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   }
 }
 
-// One trust snapshot per Library pass. Keep this trial opt-in until the
-// automatic decisions have been checked on an independent sample.
+// One trust snapshot per Library pass.
 export function libraryBpmPass() {
   const stats = bpmTrustStats();
   const run = newRun('upgrade');

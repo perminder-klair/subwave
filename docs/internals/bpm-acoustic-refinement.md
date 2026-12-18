@@ -25,9 +25,9 @@ readings and queues uncertain readings for listening. Re-measure includes
 current recordings. Scan history supports undo of the latest batch while
 its saved values still match. Individual listening decisions remain protected.
 
-The Library analysis integration uses the same measurement path when
-`ANALYZE_BPM_UPGRADE=1` is set in the controller environment. It is opt-in
-until the new automatic rules have been checked on an independent sample.
-A Head analysis triggers it; other facet-only passes leave BPMs alone.
+Library analysis uses the same measurement path by default when Librosa V2
+is enabled. A Head analysis triggers it; other facet-only passes leave BPMs
+alone. Setting `ANALYZE_LIBROSA_TEMPO_V2=0` retains the legacy analysis path.
+The latest automatic rules still need independent sample validation.
 The ordinary Library pass can still use a capped download. Complete BPM
 measurement requests the full recording when no complete staged file exists.

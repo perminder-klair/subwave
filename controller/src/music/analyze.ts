@@ -753,8 +753,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // loudness, vocal, stem or Tail-only maintenance pass.
   let bpmPass: Promise<ReturnType<typeof import('./bpm-review.js').libraryBpmPass>> | undefined;
   const upgradeTempo = async (id: string, path?: string) => {
-    if (process.env.ANALYZE_BPM_UPGRADE !== '1' ||
-      /^(0|false|no|off)$/i.test(process.env.ANALYZE_LIBROSA_TEMPO_V2?.trim() ?? '')) return;
+    if (/^(0|false|no|off)$/i.test(process.env.ANALYZE_LIBROSA_TEMPO_V2?.trim() ?? '')) return;
     try {
       bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
       await (await bpmPass)(id, path);
