@@ -209,7 +209,7 @@ def t_span_tempo():
     assert aw.contextual_edge(edge, beats[:210], 100, 120, track) == edge
     changed = np.r_[beats[:200], np.arange(100, 120, .75)]
     assert aw.contextual_edge(edge, changed, 100, 120, track) == edge
-    assert aw._diagnostic_tempos(changed, 120)["tail"] == 80
+    assert aw._span_tempo(changed[changed >= 120 - aw.OUTRO_SECONDS]) == 80
 
 
 def t_stale_tail_keeps_head_and_track():

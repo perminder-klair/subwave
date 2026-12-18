@@ -28,8 +28,7 @@ const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
   AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
-  AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
-  AND (r.origin != 'grid' OR r.grid_revision = g.revision)`;
+  AND t.bpm = r.original_bpm`;
 interface Values { track: number | null; head: number | null; tail: number | null }
 interface Preview {
   token: string; before: Values; after: Values; previousTail: number | null;
@@ -55,7 +54,7 @@ interface Snapshot {
 }
 interface Review {
   id: string; stamp: string; original_bpm: number; proposed_bpm: number; raw_bpm: number | null;
-  preview_json: string | null; origin: 'opening' | 'grid' | 'librosa'; grid_sha: string | null; grid_revision: string | null;
+  preview_json: string | null; origin: 'librosa'; grid_sha: string | null; grid_revision: string | null;
   decision: string | null; chosen_bpm: number | null; bpm: number; revision: string | null;
 }
 
@@ -79,8 +78,7 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
   } satisfies Record<BpmReading, [number, number]>;
 }
 
-function reviewReason(original: number, proposed: number, preview: Preview, origin: string, stats: TrustStats) {
-  if (origin === 'grid' && proposed !== original) return 'Whole-track grid';
+function reviewReason(original: number, proposed: number, preview: Preview, stats: TrustStats) {
   if (preview.pulseReason) return preview.pulseReason;
   // Only already-eligible proposals can receive this refinement.
   if (preview.acousticRefinement) return null;
@@ -111,13 +109,13 @@ function refreshPendingTrust() {
   const signature = Object.entries(stats).filter(([, value]) => value.trusted).map(([key]) => key).sort().join(',');
   if (classifiedNonce === nonce && classifiedSignature === signature) return;
   db.transaction(() => {
-    const rows = db.prepare(`SELECT track_id, original_bpm, proposed_bpm, origin, preview_json
+    const rows = db.prepare(`SELECT track_id, original_bpm, proposed_bpm, preview_json
       FROM bpm_review WHERE decision IS NULL AND preview_json IS NOT NULL`)
-      .all() as { track_id: string; original_bpm: number; proposed_bpm: number; origin: string; preview_json: string }[];
+      .all() as { track_id: string; original_bpm: number; proposed_bpm: number; preview_json: string }[];
     const update = db.prepare('UPDATE bpm_review SET preview_json = ? WHERE track_id = ?');
     for (const row of rows) {
       const preview: Preview = JSON.parse(row.preview_json);
-      const reason = reviewReason(row.original_bpm, row.proposed_bpm, preview, row.origin, stats);
+      const reason = reviewReason(row.original_bpm, row.proposed_bpm, preview, stats);
       if (preview.reason !== reason) {
         preview.reason = reason;
         update.run(JSON.stringify(preview), row.track_id);
@@ -194,7 +192,7 @@ function proposeReadings(s: Snapshot, result: LibrosaTempos, stats: TrustStats):
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
   if (consistentTempo(result.track, result.windows, measured, aligned)) preview.consistentTempo = true;
   if (!correction && corroborated(result, measured, previousTail, s.bpm)) preview.consistentTempo = true;
-  preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
+  preview.reason = reviewReason(s.bpm, bpm, preview, stats);
   // A proposed Track can itself be double-time. When the track still needs
   // review, keep the corroborated alternative instead of doubling its slow edge.
   // If a fresh supporting window backs the original Track, keep that
@@ -254,9 +252,7 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
       ? "r.decision IN ('accept', 'keep') AND t.bpm = r.chosen_bpm"
       : `r.decision IS NULL
         ${view === 'eligible' ? "AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL"
-          : view === 'review' ? "AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL)" : ''} AND t.bpm = r.original_bpm
-        AND (r.origin != 'opening' OR t.track_bpm IS NULL)
-        AND (r.origin != 'grid' OR r.grid_revision = g.revision)`}`;
+          : view === 'review' ? "AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL)" : ''} AND t.bpm = r.original_bpm`}`;
   const total = (db.prepare('SELECT count(*) AS n ' + where).get() as { n: number }).n;
   const rows = db.prepare(`SELECT t.id, t.title, t.artist, t.bpm, r.proposed_bpm AS proposed,
     NOT ${fresh} AS stale, r.raw_bpm AS raw, r.origin, r.decision, r.original_bpm AS original,
@@ -341,9 +337,7 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
     const s = snapshot(id);
     const r = review(id);
     if (!s || s.protectedGrid || !r || r.decision || s.bpm !== expected || r.original_bpm !== expected
-      || (r.origin === 'opening' && s.trackBpm != null)
-      || r.proposed_bpm !== proposed || (r.origin === 'grid' && r.grid_revision !== s.revision)
-      || isHeld(id)) return false;
+      || r.proposed_bpm !== proposed || isHeld(id)) return false;
     const preview = checkedPreview(r, s, token);
     if (preview === false) return false;
     if (choices && (!accept || !preview)) return false;

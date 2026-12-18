@@ -12,7 +12,7 @@ export function defaultBpmChoices(row: { head: number | null; tail: number | nul
 
 export function BpmDecisionControls({ row, disabled, choices, onChoices, onDecide }: {
   row: { token: string | null; original: number; proposed: number; oldHead: number | null;
-    oldTail: number | null; head: number | null; tail: number | null; origin: string };
+    oldTail: number | null; head: number | null; tail: number | null };
   disabled: boolean;
   choices: BpmChoices;
   onChoices: (choices: BpmChoices) => void;
@@ -33,7 +33,7 @@ export function BpmDecisionControls({ row, disabled, choices, onChoices, onDecid
   return <>
     <div className="flex flex-wrap items-center gap-2">
       <Btn sm disabled={disabled} onClick={() => onDecide(true, adjust ? choices : undefined)}>
-        {adjust ? 'Accept selected' : row.token ? 'Accept changes' : row.origin === 'grid' ? 'Accept grid BPM' : 'Accept opening BPM'}
+        {adjust ? 'Accept selected' : row.token ? 'Accept changes' : 'Accept BPM'}
       </Btn>
       <Btn sm disabled={disabled} onClick={() => onDecide(false)}>Keep current</Btn>
       {row.token && <Btn sm disabled={disabled} onClick={() => {

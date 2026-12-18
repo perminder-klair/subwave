@@ -72,7 +72,6 @@ from beat_this_grid import (
 # crash or corrupt the download path (the '' checkpoint hit Errno 21).
 ANALYZE_SECONDS = float(os.environ.get("ANALYZE_SECONDS", "").strip() or "40")
 LIBROSA_TEMPO_V2 = os.environ.get("ANALYZE_LIBROSA_TEMPO_V2", "").strip().lower() not in ("0", "false", "no", "off")
-REFINE_OPENING_BPM = os.environ.get("ANALYZE_REFINE_BPM", "").strip().lower() in ("1", "true", "yes", "on")
 ANALYZE_SR = int(os.environ.get("ANALYZE_SR", "").strip() or "22050")
 FETCH_TIMEOUT_S = float(os.environ.get("ANALYZE_FETCH_TIMEOUT_S", "").strip() or "60")
 # Ceiling for the one-shot ffmpeg pre-decode (ensure_fast_decode) — the input
@@ -3087,58 +3086,6 @@ def demucs_tail(detector, load, librosa, duration_s, outro, stems_dir=None, stem
         return False
 
 
-def refine_opening_bpm(raw_bpm, beat_frames, sr, hop_length=512):
-    """Refine librosa's quantized tempo using its own beat positions.
-
-    Only a long, consistent pulse close to the original estimate is eligible.
-    This measures the opening, and cannot resolve half-time or later changes.
-    Keep the original reading when the intervals provide insufficient evidence.
-    """
-    candidate = opening_candidate(raw_bpm, beat_frames, sr, hop_length)
-    return raw_bpm if candidate is None else candidate
-
-
-def opening_candidate(raw_bpm, beat_frames, sr, hop_length=512):
-    import numpy as np
-
-    if raw_bpm is None or not np.isfinite(raw_bpm) or raw_bpm <= 0 or sr <= 0 or hop_length <= 0:
-        return None
-    frames = np.asarray(beat_frames, dtype=np.float64)
-    if frames.ndim != 1 or frames.size < 33 or not np.all(np.isfinite(frames)):
-        return None
-    intervals = np.diff(frames) * (1000.0 * hop_length / sr)
-    if np.any(intervals <= 0):
-        return None
-    median = np.median(intervals)
-    retained = intervals[np.abs(intervals / median - 1) <= 0.08]
-    if retained.size < 0.95 * intervals.size:
-        return None
-    candidate = round(60000.0 / float(np.mean(retained)), 1)
-    return candidate if abs(candidate / raw_bpm - 1) <= 0.05 else None
-
-
-def opening_tempo(y, sr, librosa):
-    """Return the original and refined readings from one librosa call."""
-    import numpy as np
-
-    tempo, frames = librosa.beat.beat_track(y=y, sr=sr)
-    raw = round(float(np.atleast_1d(tempo)[0]), 1)
-    return raw, opening_candidate(raw, frames, sr), frames
-
-
-def compare_opening_tempo(librosa, req):
-    """Read only the head window; never run other facets or write catalogue data."""
-    source = FileSource.from_request(url=req.get("url"), path=req.get("path"), complete=req.get("complete"))
-    try:
-        source.open(librosa)
-        y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True, duration=ANALYZE_SECONDS)
-        raw, refined, _frames = opening_tempo(y, sr, librosa)
-        return {"raw_bpm": raw, "refined_bpm": raw if refined is None else refined,
-                "refinement_rejected": refined is None}
-    finally:
-        source.close()
-
-
 def _span_tempo(times):
     """Estimate pulse from overlapping eight-beat spans, in seconds.
 
@@ -3156,20 +3103,6 @@ def _span_tempo(times):
     if consistent.size < .8 * spans.size:
         return None
     return 480.0 / float(consistent.mean())
-
-
-def _diagnostic_tempos(beats, duration_s):
-    """Compare the optional grid on the same opening and outro lengths as librosa."""
-    import numpy as np
-
-    times = np.asarray(beats, dtype=float)
-    summary = librosa_track_candidate(times, duration_s)
-    return {
-        "whole": summary["bpm"],
-        "head": _span_tempo(times[times < ANALYZE_SECONDS]),
-        "tail": _span_tempo(times[times >= duration_s - OUTRO_SECONDS]),
-        "stable_sections": [(start, bpm) for start, _, bpm in summary["sections"]],
-    }
 
 
 def librosa_local_candidate(raw, frames, sr, hop_length=512):
@@ -3323,10 +3256,8 @@ def compare_librosa_tempos(librosa, req):
                 return {"raw": None, "previous": None, "candidate": None}
             tempo, frames, accent = pulse_track(librosa, samples, sr)
             raw = round(float(np.atleast_1d(tempo)[0]), 1)
-            previous = opening_candidate(raw, frames, sr)
             candidate = librosa_local_candidate(raw, frames, sr)
             return {"accent": accent, "raw": raw if 30 <= raw <= 300 else None,
-                    "previous": previous if previous is not None else raw,
                     "candidate": candidate,
                     "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
         head = local(y[:int(ANALYZE_SECONDS * sr)])
@@ -3358,60 +3289,6 @@ def compare_librosa_tempos(librosa, req):
             "windows": {"headEnd": min(duration, ANALYZE_SECONDS),
                         "tailStart": max(0.0, end - OUTRO_SECONDS), "tailEnd": end},
             "vanilla_full": float(np.atleast_1d(tempo)[0]), "track": track,
-            "production_head_refinement_enabled": REFINE_OPENING_BPM,
-        }}
-    finally:
-        source.close()
-
-
-def compare_three_tempos(librosa, req):
-    """Diagnostic measurements from one complete downloaded recording."""
-    import numpy as np
-    if req.get("path"):
-        source = FileSource.from_request(path=req["path"], complete=req.get("complete"))
-    else:
-        path, complete = fetch_audio(req["url"], whole=True)
-        source = FileSource(path, complete=complete, owned=True, kind="complete-download")
-    try:
-        source.open(librosa)
-        if source.complete is not True or source.duration_s <= 0:
-            return {"three_tempos": {"reason": "source-not-complete"}}
-        digest = hashlib.sha256()
-        with open(source.src_path, "rb") as audio_file:
-            for chunk in iter(lambda: audio_file.read(1024 * 1024), b""):
-                digest.update(chunk)
-        y, sr = source.load(librosa, sr=ANALYZE_SR, mono=True)
-        window = int(ANALYZE_SECONDS * sr)
-        if len(y) < 2 * window:
-            return {"three_tempos": {"reason": "recording-too-short"}}
-        head_raw, head, _ = opening_tempo(y[:window], sr, librosa)
-        tail_raw, tail, _ = opening_tempo(y[-window:], sr, librosa)
-        tempo, frames = librosa.beat.beat_track(y=y, sr=sr)
-        intervals = np.diff(librosa.frames_to_time(frames, sr=sr))
-        intervals = intervals[intervals > 0]
-        whole = None
-        support = None
-        if intervals.size >= 32:
-            median = float(np.median(intervals))
-            retained = intervals[np.abs(intervals / median - 1) <= .08]
-            support = float(retained.size / intervals.size)
-            if retained.size >= 32 and support >= .6:
-                whole = round(60.0 / float(np.mean(retained)), 1)
-        beat_this = get_downbeat_tracker(whole_grid_opt_in=True)
-        beat_this_result = None
-        if beat_this is not None:
-            try:
-                y_bt = y if sr == BT_SR else librosa.resample(y, orig_sr=sr, target_sr=BT_SR)
-                bt_beats, _ = beat_this.track(y_bt, BT_SR, librosa)
-                beat_this_result = _diagnostic_tempos(bt_beats, source.duration_s)
-            except Exception as exc:  # diagnostic only; retain librosa readings
-                log(f"Beat This diagnostic unavailable ({type(exc).__name__})")
-        return {"three_tempos": {
-            "source_sha256": digest.hexdigest(), "duration_s": source.duration_s,
-            "head_raw": head_raw, "head": head, "tail_raw": tail_raw, "tail": tail,
-            "whole": whole, "whole_support": support,
-            "vanilla": float(np.atleast_1d(tempo)[0]),
-            "beat_this_sections": beat_this_result,
         }}
     finally:
         source.close()
@@ -3430,9 +3307,14 @@ def facet_head(y, sr, librosa):
     bpm = None
     beat_frames = []
     try:
-        raw, refined, beat_frames = opening_tempo(y, sr, librosa)
-        candidate = librosa_local_candidate(raw, beat_frames, sr) if LIBROSA_TEMPO_V2 else None
-        bpm = candidate if candidate is not None else (refined if REFINE_OPENING_BPM and refined is not None else raw)
+        tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
+        bpm = float(np.atleast_1d(tempo)[0])
+        # ANALYZE_LIBROSA_TEMPO_V2=0 keeps exactly the reading develop stored:
+        # librosa's raw tempo, unrounded until the result below.
+        if LIBROSA_TEMPO_V2:
+            raw = round(bpm, 1)
+            candidate = librosa_local_candidate(raw, beat_frames, sr)
+            bpm = candidate if candidate is not None else raw
     except Exception as e:  # noqa: BLE001 — tempo/grid are garnish, never a gate
         log(f"main beat tracking failed: {e}")
 
@@ -5176,13 +5058,6 @@ def main():
 
             if req.get("compare_librosa_tempos") is True:
                 emit({"id": rid, "ok": True, **compare_librosa_tempos(librosa, req)})
-                continue
-            if req.get("compare_three_tempos") is True:
-                emit({"id": rid, "ok": True, **compare_three_tempos(librosa, req)})
-                continue
-
-            if req.get("compare_opening_bpm") is True:
-                emit({"id": rid, "ok": True, **compare_opening_tempo(librosa, req)})
                 continue
 
             # No unconditional clock stamp here: this is the general request

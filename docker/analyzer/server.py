@@ -782,9 +782,7 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
-    # Compare both opening tempo estimates from a single beat-tracking pass.
-    compare_opening_bpm: bool = False
-    compare_three_tempos: bool = False
+    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
     compare_librosa_tempos: bool = False
     include_pulse_evidence: bool = False
     score_librosa_pulse: bool = False
@@ -871,10 +869,6 @@ async def analyze(req: AnalyzeRequest):
         payload["score_librosa_pulse"] = True
         payload["pulse_evidence"] = req.pulse_evidence
         payload["pulse_context"] = req.pulse_context
-    if req.compare_three_tempos:
-        payload["compare_three_tempos"] = True
-    if req.compare_opening_bpm:
-        payload["compare_opening_bpm"] = True
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:

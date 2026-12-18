@@ -280,9 +280,6 @@ interface WorkerMessage {
   fatal?: boolean;
   error?: string;
   track_bpm?: number | null;
-  raw_bpm?: number | null;
-  refinement_rejected?: boolean;
-  refined_bpm?: number | null;
   // Ready-line capability flags (find_spec probes, no model load); the sidecar
   // surfaces the same fields via /health.
   audio_embedding_capable?: boolean;
@@ -1470,41 +1467,14 @@ async function facetRequest(body: Record<string, unknown>, deadlineMs?: number):
   return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
 }
 
-// Read-only diagnostic: one opening decode and beat-tracking pass supplies
-// both readings. A stale analyzer must not be mistaken for a valid comparison.
-export async function compareOpeningBpm(songId: string): Promise<{ raw: number | null; refined: number | null; rejected: boolean }> {
-  const msg = await rawFacetRequest({
-    url: subsonic.getRawStreamUrl(songId), compare_opening_bpm: true, embed: false, vocal: false,
-  });
-  if (!('raw_bpm' in msg) || !('refined_bpm' in msg)) {
-    throw new Error('analyzer does not support opening BPM comparison; update the analyzer image');
-  }
-  return { raw: parseFinite(msg.raw_bpm), refined: parseFinite(msg.refined_bpm), rejected: msg.refinement_rejected ?? msg.raw_bpm === msg.refined_bpm };
-}
-
-export interface ThreeTempos {
-  reason?: string; source_sha256?: string; duration_s?: number;
-  head_raw?: number; head?: number | null; tail_raw?: number; tail?: number | null;
-  whole?: number | null; whole_support?: number | null; vanilla?: number;
-}
-
-export async function compareThreeTempos(songId: string): Promise<ThreeTempos> {
-  const msg = await rawFacetRequest({
-    url: subsonic.getRawStreamUrl(songId), compare_three_tempos: true, embed: false, vocal: false,
-  }, 600_000);
-  const result = (msg as unknown as { three_tempos?: ThreeTempos }).three_tempos;
-  if (!result) throw new Error('Analyzer does not support three-tempo comparison');
-  return result;
-}
-
 export interface LibrosaTempos {
   stale_tail_window?: boolean;
   duration_reconciled?: boolean;
   pulse_evidence?: string;
   reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
-  head?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };
-  tail?: { raw: number | null; previous: number | null; candidate: number | null; supporting?: number | null; accent?: number };
-  vanilla_full?: number; production_head_refinement_enabled?: boolean;
+  head?: { raw: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  tail?: { raw: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  vanilla_full?: number;
   track?: { bpm: number | null; median: number | null; support: number; supporting?: number | null; accent?: number; sections: [number, number, number][] };
   windows?: { headEnd: number; tailStart: number; tailEnd: number };
 }

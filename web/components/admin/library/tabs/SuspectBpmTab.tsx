@@ -12,7 +12,7 @@ import { useAdminQuery } from '../useAdminQuery';
 import type { Track } from '../types';
 
 type Suggestion = Track & {
-  bpm: number; proposed: number; raw: number | null; origin: 'opening' | 'grid' | 'librosa';
+  bpm: number; proposed: number; raw: number | null; origin: 'librosa';
   stale: number; token: string | null; reason: string | null;
   head: number | null; tail: number | null; oldHead: number | null; oldTail: number | null;
   timeline: string | null;
@@ -197,7 +197,7 @@ export default function SuspectBpmTab() {
                   {row.previousTrack != null && <div>Acoustic pulse refined from {row.previousTrack} BPM</div>}
                   {!!row.fastPulse && !reviewed && <div>Unusually fast tempo · check for double time</div>}
                   {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM using timing from all three sections.</div>}
-                  {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
+                  {row.reason}
                 </div>
               </div>
               {reviewed ? <Btn sm disabled={pending || running} onClick={() => void post('/undo', { id: row.id, token: row.token, bpm: row.bpm, releaseOnly: !!row.stale })}>
