@@ -272,6 +272,30 @@ test('a down primary server is one outage for every model on it: picks and links
   resetFailoverStickyForTest();
 });
 
+test('a first-answer cut on a routed model marks nothing down, by window or hold (#2621)', async () => {
+  // Half a budget of silence is not a hung server: the cut moves only its own
+  // call, so the next pick on that model, and a link on the leg's own model,
+  // both try the primary again, and no hold is charged to either key.
+  const { markFirstAnswerCut } = await import('../src/llm/internal/core/pure.js');
+  const { holdsSnapshot } = await import('../src/llm/log.js');
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' }, fallback });
+  resetFailoverStickyForTest(60_000, 3_600_000);
+  const cut = () => markFirstAnswerCut(Object.assign(new Error('agent run cut: no first answer'), { name: 'AgentDeadlineError' }));
+  const legs: string[] = [];
+  const run = (kind: string, failOn: string | null) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
+    legs.push(leg.label);
+    if (leg.label === failOn) throw cut();
+    return { value: leg.label, via: 'test' };
+  }));
+  for (let i = 0; i < 3; i++) assert.equal(await run('djAgentPick', 'locca:tool-model'), 'ollama:backup-model');
+  assert.deepEqual(legs, Array(3).fill(['locca:tool-model', 'ollama:backup-model']).flat(), 'every pick tried the primary first');
+  assert.deepEqual(holdsSnapshot(), []);
+  legs.length = 0;
+  assert.equal(await run('generateLink', null), 'locca:main-model');
+  assert.deepEqual(legs, ['locca:main-model']);
+  resetFailoverStickyForTest();
+});
+
 test('a down server holds every model on it, a retired model only itself (#2616 holds)', async () => {
   // No backup, so only the cross-call holds stand between a call and the server.
   await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' } });
