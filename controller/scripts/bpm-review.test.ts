@@ -550,7 +550,7 @@ test('new Library tracks assess independent windows without a qualified Track', 
         head: { candidate: head }, tail: { candidate: tail } };
       await measure(id, () => db.upsertTrackAnalysis(id, { bpm: id === 'silent' || id === 'head-only' ? null : 107.2 }));
       assert.equal(outcome.get(id), expected, id);
-      assert.equal(db.getTrack(id)?.trackBpm ?? null, null);
+      assert.equal(sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id), null, id);
       if (id === 'head-only') assert.equal(db.getTrack(id)?.bpm, 107.2);
       if (id === 'agree') assert.equal(db.getTrack(id)?.tailBpm, 107);
     }
