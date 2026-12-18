@@ -7,6 +7,7 @@
     "start": "tsx src/server.ts",
     "dev": "tsx watch src/server.ts",
     "tag": "tsx src/music/tag-library.ts",
+    "db-maintenance": "tsx src/music/db-maintenance-cli.ts",
     "analyze": "tsx src/music/analyze-library.ts",
     "facets": "tsx src/music/facets-cli.ts",
     "curve-ab": "tsx src/music/curve-ending-ab.ts",

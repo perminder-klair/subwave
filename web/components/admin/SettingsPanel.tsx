@@ -26,6 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
+import DbMaintenancePanel from './DbMaintenancePanel';
 import {
   SETTINGS_AAC_BITRATES,
   SETTINGS_MP3_BITRATES,
@@ -746,7 +747,12 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             />
           </>
         )}
-        {activeSection === 'backup' && <BackupPanel />}
+        {activeSection === 'backup' && (
+          <>
+            <BackupPanel />
+                        <DbMaintenancePanel />
+          </>
+        )}
         {activeSection === 'stems' && (
           <>
             <SectionHeader

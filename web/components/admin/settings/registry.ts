@@ -377,6 +377,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Archive bitrate', section: 'archives', card: 'Hourly archive', keywords: 'kbps encoder cpu restart' },
   { label: 'Keep recordings for', section: 'archives', card: 'Hourly archive', keywords: 'retention days disk cleanup' },
 
+  // ── backup ──────────────────────────────────────────────────────────────────
+  { label: 'Database maintenance', section: 'backup', card: 'Database maintenance', keywords: 'library db sqlite vacuum compact shrink free list unused pages rebuild without rowid rollback copy disk size report restart' },
+
   // ── broadcast & mixer ────────────────────────────────────────────────────────────
   { label: 'Stop stream', section: 'broadcast', card: 'Broadcast', keywords: 'off air disconnect icecast mount' },
   { label: 'Pause when the room is empty', section: 'broadcast', card: 'Idle pause', keywords: 'idle empty listeners resume' },
