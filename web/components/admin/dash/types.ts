@@ -101,9 +101,11 @@ export interface ActResponse {
   ok?: boolean;
   spoken?: string;
   error?: string;
-  // `/dj/skill`: the skill ran and had nothing worth saying, and why.
+  // `/dj/skill`'s shapes, read only by skills/skill-run.ts `skillRunToast`.
   aired?: boolean;
-  reason?: string;
+  queued?: boolean;
+  deferred?: boolean;
+  reason?: string | null;
 }
 
 // Mirrors broadcast/trusted-proxies-pure.ts. `known: false` is an older

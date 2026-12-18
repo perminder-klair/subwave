@@ -26,6 +26,7 @@ import SkillKeyAlert from './skills/SkillKeyAlert';
 import type { PersonaLite } from './skills/SkillEditModal';
 import SkillsTable from './skills/SkillsTable';
 import { cooldownLabel, iconFor } from './skills/shared';
+import { skillRunToast, type SkillRunAnswer } from './skills/skill-run';
 import type { Skill, SortMode, StatusFilter } from './skills/shared';
 import { useSettingsQuery } from './settings/queries';
 import {
@@ -51,17 +52,6 @@ function personaHasSkill(p: PersonaLite, name: string): boolean {
 
 interface SkillToggleResponse {
   skills?: Skill[];
-  error?: string;
-}
-
-interface SkillRunResponse {
-  spoken?: string | null;
-  // false when the skill ran but had nothing usable to speak from: a normal
-  // outcome, so it arrives as a 200 with a reason attached.
-  aired?: boolean;
-  queued?: boolean;
-  deferred?: boolean;
-  reason?: string | null;
   error?: string;
 }
 
@@ -213,16 +203,11 @@ export default function SkillsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
-      const j = (await r.json().catch(() => ({}))) as SkillRunResponse;
-      // A stand-down is reported as-is rather than as a success: the operator
-      // pressed Run now and nothing went to air (#1412).
-      if (j.queued && j.deferred) {
-        notify.ok(j.spoken ? `Queued for the next break: “${j.spoken}”` : `${name} queued for the next break`);
-      } else if (j.aired === false) {
-        notify.info(`${name} stayed silent — ${j.reason || 'nothing usable to speak from'}`);
-      } else {
-        notify.ok(j.spoken ? `On air: “${j.spoken}”` : `${name} fired`);
-      }
+      const j = (await r.json().catch(() => ({}))) as SkillRunAnswer;
+      // A held line and a stand-down are reported as they are, never as a
+      // line on air (#1412): the one reading of the answer, shared with the Dash.
+      const t = skillRunToast(name, j);
+      notify[t.tone](t.message);
     } catch (e) {
       notify.err(`Run failed: ${errorMessage(e)}`);
     } finally { setBusy(null); }

@@ -43,7 +43,9 @@ import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
-import { SegmentsCard, firableSkills, skillPad, type FirePad } from './dash/SegmentsCard';
+import { SegmentsCard, skillPad, type FirePad } from './dash/SegmentsCard';
+import { firableSkills } from './dash/fire-pads';
+import { skillRunToast, type SkillRunToast } from './skills/skill-run';
 import { useInstalledSkillsQuery } from './skills/queries';
 import { SeamCard } from './dash/SeamCard';
 import { BoothLogCard } from './dash/BoothLogCard';
@@ -234,13 +236,15 @@ export default function DashPanel() {
     path: string,
     body: Record<string, unknown> | null,
     label: string,
+    // How the answer reads, when the route has its own shapes: a skill's is
+    // `skillRunToast`, the Skills page's own reading (skills/skill-run.ts).
+    describe?: (j: ActResponse) => SkillRunToast,
   ): Promise<ActResponse | null> => {
     setBusy(key);
     try {
       const j = await actionMutation.mutateAsync({ path, body });
-      // A skill that ran with nothing worth saying is a 200 with `aired: false`
-      // and its reason (routes/dj.ts /dj/skill).
-      if (j.aired === false) notify.ok(`${label}: nothing to say${j.reason ? ` (${j.reason})` : ''}`);
+      const t = describe?.(j);
+      if (t) notify[t.tone](t.message);
       else notify.ok(j.spoken ? `on air: “${j.spoken}”` : `${label} done`);
       return j;
     } catch (e) {
@@ -253,16 +257,17 @@ export default function DashPanel() {
 
   // The fire pads: the built-in segments (banter only while a show has guest
   // co-hosts: a one-person exchange is a 400), then the enabled skills.
-  const firePads: FirePad[] = [
-    ...[...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])].map((seg) => ({
+  const segmentPads: FirePad[] = [...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])]
+    .map((seg) => ({
       key: `seg:${seg.type}`,
       label: seg.label,
       icon: seg.icon,
       onFire: () => void act(`seg:${seg.type}`, '/dj/segment', { type: seg.type }, seg.label),
-    })),
-    ...firableSkills(skillsQuery.data).map((sk) =>
-      skillPad(sk, () => void act(`skill:${sk.name}`, '/dj/skill', { name: sk.name }, sk.label || sk.name))),
-  ];
+    }));
+  const skillPads: FirePad[] = firableSkills(skillsQuery.data).map((sk) => {
+    const label = sk.label || sk.name;
+    return skillPad(sk, () => void act(`skill:${sk.name}`, '/dj/skill', { name: sk.name }, label, (j) => skillRunToast(label, j)));
+  });
 
   const sendVoice = async (text: string) => {
     setSayStatus('submitted');
@@ -918,7 +923,7 @@ export default function DashPanel() {
 
       {/* The operator's hand on the music and the talk: steer it, fire a
           segment, or pin a show. */}
-      <SegmentsCard pads={firePads} busy={busy} />
+      <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
       {/* Side by side at one height (the row stretches both). */}
       <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
         <SteerCard tz={tz} locale={locale} />
