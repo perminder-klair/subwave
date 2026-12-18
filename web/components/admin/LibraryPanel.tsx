@@ -18,6 +18,7 @@ import CatalogueTab from './library/tabs/CatalogueTab';
 import MixesTab from './library/tabs/MixesTab';
 import { Tabs } from './library/Tabs';
 import { AddToPlaylistBar } from './library/AddToPlaylistBar';
+import { SelectionDownload } from './library/DownloadButton';
 
 export default function LibraryPanel() {
   return <LibraryPanelInner />;
@@ -61,6 +62,20 @@ function LibraryBody() {
   // "Add 12" with 9 off-screen rows is a foot-gun. Lives here rather than in
   // the provider because only the panel knows the tab changed.
   useEffect(() => { clearSelection(); }, [tab, clearSelection]);
+
+  // Ticked rows are acted on from one bar, placed directly above the list it
+  // acts on: under Browse's filters and Search's box, at the top of Tracks and
+  // History, and above an album's or an artist's Tracks card.
+  const selectionBar = selected.size > 0 ? (
+    <AddToPlaylistBar
+      count={selected.size}
+      playlists={playlists}
+      busy={plBusy}
+      onAdd={addSelectedToPlaylist}
+      onClear={clearSelection}
+      download={<SelectionDownload ids={Array.from(selected)} />}
+    />
+  ) : null;
 
   // The figures the tab strip shows beside a name. Only what waits on the
   // operator is an alert; the never-play total is just a size.
@@ -168,6 +183,7 @@ function LibraryBody() {
           q={q} setQ={setQ}
           sort={sort} setSort={setSort}
           libStats={tag.libStats}
+          selectionBar={selectionBar}
         />
       )}
 
@@ -176,10 +192,11 @@ function LibraryBody() {
           searchQuery={searchQuery} setSearchQuery={setSearchQuery}
           searchMode={searchMode} setSearchMode={setSearchMode}
           urlRestored={urlRestored}
+          selectionBar={selectionBar}
         />
       )}
 
-      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} />}
+      {(tab === 'albums' || tab === 'artists') && <CatalogueTab mode={tab} selectionBar={selectionBar} />}
 
       {tab === 'mixes' && <MixesTab />}
 
@@ -187,19 +204,11 @@ function LibraryBody() {
 
       {tab === 'genres' && <SceneVocabSection />}
 
-      {tab !== 'blocked' && tab !== 'history' && tab !== 'genres' && selected.size > 0 && (
-        <AddToPlaylistBar
-          count={selected.size}
-          playlists={playlists}
-          busy={plBusy}
-          onAdd={addSelectedToPlaylist}
-          onClear={clearSelection}
-        />
-      )}
-
       {tab === 'blocked' && <BlockedTabContainer />}
 
-      {tab === 'history' && <HistoryTabContainer />}
+      {tab === 'history' && <HistoryTabContainer selectionBar={selectionBar} />}
+
+      {tab === 'tracks' && selectionBar}
 
       {tab === 'tracks' && (
         <TracksTab

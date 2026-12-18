@@ -102,11 +102,61 @@ async function respondPlaylist(req: Request, res: Response, src: HostSource, pl:
 
 // Endpoints whose success path is raw bytes. A failure there must never be an
 // HTTP 200 (see respond.ts); server.ts reads this to pick the crash status.
-export const BINARY_ENDPOINTS = new Set(['stream', 'getCoverArt']);
+export const BINARY_ENDPOINTS = new Set(['stream', 'download', 'getCoverArt']);
 
 function indexLetter(name: string): string {
   const c = name.trim().normalize('NFD').charAt(0).toUpperCase();
   return /[A-Z]/.test(c) ? c : '#';
+}
+
+// `stream` and `download` serve the same bytes: a source's stream() already
+// hands over the original file (Navidrome's format=raw, Jellyfin's static
+// stream, Plex's Part), and the router never transcodes, so `download` is
+// `stream` under the name a client asks by for the stored file (the admin
+// Library download asks `download` first). One body for both, so the Range
+// passthrough, the media guard and the early-hangup release cannot drift.
+function mediaHandler(endpoint: 'stream' | 'download'): Handler {
+  return async (req, res, src) => {
+    const id = qs(req, 'id');
+    const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+    let stream;
+    try {
+      stream = id ? await src.stream(id, range) : undefined;
+    } catch (err) {
+      if (err instanceof MediaError) return respondError(req, res, src.name, 0, err.message, err.httpStatus);
+      throw err;
+    }
+    // 404, not the usual 200 envelope — see respond.ts.
+    if (!stream) return respondError(req, res, src.name, 70, 'Song not found', 404);
+    res.status(stream.status);
+    for (const [k, v] of Object.entries(stream.headers)) res.setHeader(k, v);
+    if (!stream.body) return void res.end();
+    // The client going away (Liquidsoap timeout, analyzer cap reached) must
+    // stop the upstream download too. It may already be gone: 'close' fires
+    // only once, and a client can give up while stream() is still waiting on
+    // the backend. A write to a closed response never drains, so the wait
+    // ends on 'close' as well, or the upstream is held until it times out.
+    const iterator = stream.body[Symbol.asyncIterator]();
+    let closed = false;
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      void iterator.return?.();
+    };
+    res.on('close', stop);
+    if (res.destroyed) stop();
+    try {
+      while (!closed) {
+        const { done, value } = await iterator.next();
+        if (done || closed) break;
+        if (!res.write(value)) await drainOrClose(res);
+      }
+      res.end();
+    } catch (err) {
+      console.warn(`[rest] ${endpoint} ${id} broke mid-body: ${(err as Error).message}`);
+      res.destroy();
+    }
+  };
 }
 
 export const handlers: Record<string, Handler> = {
@@ -366,47 +416,9 @@ export const handlers: Record<string, Handler> = {
 
   // --- media ------------------------------------------------------------------
 
-  async stream(req, res, src) {
-    const id = qs(req, 'id');
-    const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-    let stream;
-    try {
-      stream = id ? await src.stream(id, range) : undefined;
-    } catch (err) {
-      if (err instanceof MediaError) return respondError(req, res, src.name, 0, err.message, err.httpStatus);
-      throw err;
-    }
-    // 404, not the usual 200 envelope — see respond.ts.
-    if (!stream) return respondError(req, res, src.name, 70, 'Song not found', 404);
-    res.status(stream.status);
-    for (const [k, v] of Object.entries(stream.headers)) res.setHeader(k, v);
-    if (!stream.body) return void res.end();
-    // The client going away (Liquidsoap timeout, analyzer cap reached) must
-    // stop the upstream download too. It may already be gone: 'close' fires
-    // only once, and a client can give up while stream() is still waiting on
-    // the backend. A write to a closed response never drains, so the wait
-    // ends on 'close' as well, or the upstream is held until it times out.
-    const iterator = stream.body[Symbol.asyncIterator]();
-    let closed = false;
-    const stop = () => {
-      if (closed) return;
-      closed = true;
-      void iterator.return?.();
-    };
-    res.on('close', stop);
-    if (res.destroyed) stop();
-    try {
-      while (!closed) {
-        const { done, value } = await iterator.next();
-        if (done || closed) break;
-        if (!res.write(value)) await drainOrClose(res);
-      }
-      res.end();
-    } catch (err) {
-      console.warn(`[rest] stream ${id} broke mid-body: ${(err as Error).message}`);
-      res.destroy();
-    }
-  },
+  stream: mediaHandler('stream'),
+
+  download: mediaHandler('download'),
 
   async getCoverArt(req, res, src) {
     const id = qs(req, 'id');
