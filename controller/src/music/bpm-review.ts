@@ -493,7 +493,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(s.id, s.stamp, BPM_VERSION, run.batch,
-      rejected ? 'unavailable' : pending ? 'review' : 'current', s.revision, now.state, now.bpm, prior,
+      rejected ? 'unavailable' : pending ? 'review' : 'current', s.revision, now.state, now.bpm ?? 0, prior,
       pending ? change?.preview.token : null);
     return { changed: !!changed, manual: !!pending };
   }).immediate();
@@ -715,9 +715,21 @@ export function libraryBpmPass() {
       writeAnalysis();
       if (!current) return false;
       const written = snapshot(id);
-      // If comparison was unavailable, a new track can retain the ordinary
-      // analyzer's opening BPM until a later upgrade succeeds.
-      if (fresh && !before!.bpm && initial == null) return false;
+      if (fresh && !current.bpm && initial == null) {
+        // A missing Track candidate does not invalidate independent windows.
+        // Use the opening as a baseline, never as a qualified Track. Keep the
+        // ordinary outro when the comparison has no replacement for it.
+        if (!result || result.reason || !result.source_sha256) return true;
+        if (!valid(written?.bpm) && valid(result.head?.candidate)) {
+          db.prepare('UPDATE tracks SET bpm = ?, head_bpm = ? WHERE id = ?')
+            .run(result.head!.candidate, result.head!.candidate, id);
+        }
+        if (valid(written?.bpm) && valid(result.tail?.candidate) && current.outro == null) {
+          db.prepare(`UPDATE tracks SET outro_json = json_set(outro_json, '$.bpm', NULL)
+            WHERE id = ? AND json_valid(outro_json)`).run(id);
+        }
+        return true;
+      }
       db.prepare('UPDATE tracks SET bpm = ?, track_bpm = ?, head_bpm = ?, tail_bpm = ? WHERE id = ?')
         .run(current.bpm || (fresh ? initial : null), current.trackBpm ?? (fresh ? initial : null),
           current.head ?? (!current.bpm && fresh ? written?.head ?? null : null), current.tail, id);
@@ -726,10 +738,17 @@ export function libraryBpmPass() {
       return fresh;
     }).immediate();
     const s = snapshot(id);
-    if (!stillCurrent || !result || !s?.bpm || s.protectedGrid || isHeld(id) || hasDecision(review(id))) return;
+    if (!stillCurrent || !result || !s || s.protectedGrid || isHeld(id) || hasDecision(review(id))) return;
     // The ordinary analysis can discover new edges. Do not apply a Tail
     // measured at the old placement; a later pass can measure the new one.
     if (JSON.stringify(window) !== JSON.stringify(tailWindowFor(s))) return;
+    if (!s.bpm) {
+      // No catalogue baseline for a proposal. Only stamp a definitive answer.
+      if (result.reason === 'recording-too-long' || (!result.reason && result.source_sha256)) {
+        commitUpgrade(s, result, null, run, stats, true);
+      }
+      return;
+    }
     await measureBpm(s, run, stats, completePath, result);
   };
 }

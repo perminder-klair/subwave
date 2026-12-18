@@ -20,6 +20,7 @@ let pulseFailure = false;
 let pulseSwitch = false;
 let pulseScores: number[][] | undefined;
 let pulseRequests = 0;
+let comparisonOverride: object | undefined;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.url === '/health') { res.end(JSON.stringify({ ok: true, engines: ['analyze'] })); return; }
@@ -41,6 +42,7 @@ const server = createServer(async (req, res) => {
     ...(payload.include_pulse_evidence && { pulse_evidence: 'test-evidence' }),
     source_sha256: 'a'.repeat(64), track: { bpm: measured, support: .95 },
     head: { raw: 117.5, candidate: measuredHead }, tail: { raw: 123, candidate: measuredTail },
+    ...comparisonOverride,
   } }));
 });
 server.listen(0, '127.0.0.1');
@@ -526,6 +528,38 @@ test('an uncertain Tail leaves a review after independently saving Track and Hea
   } finally {
     [measured, measuredHead, measuredTail] = tempos;
     sql.exec("DELETE FROM tracks WHERE id='mixed'");
+  }
+});
+
+test('new Library tracks assess independent windows without a qualified Track', async () => {
+  const measure = review.libraryBpmPass();
+  const outcome = sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck();
+  const cases = [
+    ['agree', 107.2, 107, undefined, 'current'],
+    ['conflict', 107.2, 150, undefined, 'review'],
+    ['weak', null, null, undefined, 'unavailable'],
+    ['silent', null, null, undefined, 'unavailable'],
+    ['head-only', 107.2, null, undefined, 'current'],
+    ['long', null, null, 'recording-too-long', 'unavailable'],
+    ['retry', null, null, 'source-not-complete', undefined],
+  ] as const;
+  try {
+    for (const [id, head, tail, reason, expected] of cases) {
+      db.upsertTrackMeta(id, { title: id, duration: 200 });
+      comparisonOverride = { reason, track: { bpm: null, support: .4 },
+        head: { candidate: head }, tail: { candidate: tail } };
+      await measure(id, () => db.upsertTrackAnalysis(id, { bpm: id === 'silent' || id === 'head-only' ? null : 107.2 }));
+      assert.equal(outcome.get(id), expected, id);
+      assert.equal(db.getTrack(id)?.trackBpm ?? null, null);
+      if (id === 'head-only') assert.equal(db.getTrack(id)?.bpm, 107.2);
+      if (id === 'agree') assert.equal(db.getTrack(id)?.tailBpm, 107);
+    }
+  } finally {
+    comparisonOverride = undefined;
+    for (const [id] of cases) {
+      sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
+      sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+    }
   }
 });
 
