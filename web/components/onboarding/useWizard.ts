@@ -58,6 +58,10 @@ export interface WizardData {
   // The location was offered from the browser's time zone once already; a
   // return to the step never offers it again over what was picked since.
   locationGuessed: boolean;
+  // Each persona's own voice slot, by persona id, as the station holds it:
+  // the Voice step auditions Kokoro in the chosen DJ's voice. Empty when the
+  // roster could not be read.
+  personaVoices: Record<string, { engine: string; voice: string }>;
   // The DJ's first line, as the model wrote it in the Brain step's test. The
   // Voice step speaks it; '' until a test answered with one.
   djLine: string;
@@ -99,6 +103,7 @@ export const DEFAULT_DATA: WizardData = {
     personaName: '',
   },
   locationGuessed: false,
+  personaVoices: {},
   djLine: '',
   apiKeys: {},
 };
@@ -148,12 +153,28 @@ interface SavedStation {
   weather?: { locationName?: string; lat?: number | string; lng?: number | string };
   llm?: { provider?: string; model?: string; baseUrl?: string; ollamaUrl?: string };
   tts?: { defaultEngine?: string; heavyEnabled?: boolean };
+  personas?: { id?: string; tts?: { engine?: string; voice?: string } }[];
+}
+
+/** The Kokoro voice the DJ with this slot speaks in when the station's voice
+ * is Kokoro: the slot's own voice when it follows the station's engine or
+ * names Kokoro itself (schemas/persona.ts resolvePersonaVoiceSlot), and
+ * otherwise none, which is the engine's default. */
+export function kokoroVoiceOf(slot: { engine: string; voice: string } | undefined): string {
+  if (!slot || !slot.voice) return '';
+  return slot.engine === 'inherit' || slot.engine === 'kokoro' ? slot.voice : '';
 }
 
 const WIZARD_ENGINES: readonly WizardData['tts']['defaultEngine'][] = ['piper', 'kokoro', 'cloud', 'chatterbox', 'pocket-tts', 'remote', 'gemini'];
 
-/** `fresh`: setup has never been finished on this station, so the wizard may
- * offer guesses (the location from the browser's time zone) over defaults. */
+/** A passed Navidrome test in a line: the server, and how much music is
+ * behind it when the server said. */
+export function connectedLine(j: { serverType?: string; serverVersion?: string; tracks?: number }): string {
+  const server = `${j.serverType || 'Subsonic'} v${j.serverVersion || ''}`.trim();
+  if (typeof j.tracks !== 'number') return server;
+  return `${server} · ${j.tracks.toLocaleString('en-US')} ${j.tracks === 1 ? 'track' : 'tracks'}`;
+}
+
 /** A model's test answer as a line to show and speak: its wrapping quotes
  * off, and nothing at all for an answer too short to be a sentence (a model
  * that said only "OK"). */
@@ -167,13 +188,25 @@ export function auditionLine(djLine: string, stationName: string): string {
   return djLine || `You're listening to ${stationName.trim() || 'SUB/WAVE'}.`;
 }
 
-export function useWizard(hosted = false, fresh = false) {
+/** Where the wizard opens: the stage named, when this station's wizard has
+ * it, with every stage before it open to go back to; the first otherwise. */
+export function openingStep(steps: readonly StepId[], startAt: string | null | undefined): number {
+  const i = steps.indexOf(startAt as StepId);
+  return i > 0 ? i : 0;
+}
+
+/** `fresh`: setup has never been finished on this station, so the wizard may
+ * offer guesses (the location from the browser's time zone) over defaults.
+ * `startAt`: a stage to open on (`/onboarding?rerun=1&step=llm`), for a
+ * station whose earlier stages were answered somewhere else: the desktop app
+ * asks the name and the music while the station downloads. */
+export function useWizard(hosted = false, fresh = false, startAt: string | null = null) {
   const auth = useAdminAuth();
   const [data, setData] = useState<WizardData>(DEFAULT_DATA);
-  const [stepIdx, setStepIdx] = useState(0);
+  const [stepIdx, setStepIdx] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
   // The furthest step reached, so the chain lets a finished stage be reopened
   // and never a stage ahead of the one being worked on.
-  const [reached, setReached] = useState(0);
+  const [reached, setReached] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
   // The saved station was read (or could not be): the Station step waits for
   // this before it offers a guess, so a guess never lands under a saved value.
   const [stationRead, setStationRead] = useState(false);
@@ -194,8 +227,17 @@ export function useWizard(hosted = false, fresh = false) {
         // choice: the wizard opens on its own there (the stock Ollama model).
         const llm = fresh ? undefined : saved.llm;
         const engine = fresh ? undefined : WIZARD_ENGINES.find((e) => e === saved.tts?.defaultEngine);
+        const personaVoices: WizardData['personaVoices'] = {};
+        for (const p of Array.isArray(saved.personas) ? saved.personas : []) {
+          if (typeof p?.id !== 'string' || !p.id) continue;
+          personaVoices[p.id] = {
+            engine: typeof p.tts?.engine === 'string' ? p.tts.engine : '',
+            voice: typeof p.tts?.voice === 'string' ? p.tts.voice : '',
+          };
+        }
         setData((d) => ({
           ...d,
+          personaVoices,
           // The model and the voice the station runs on now, so going through
           // a re-run to change one thing leaves the others as they are. Keys
           // are never read back: a blank key field saves nothing.
@@ -293,8 +335,8 @@ export function useWizard(hosted = false, fresh = false) {
         body: JSON.stringify(creds),
         signal: AbortSignal.timeout(15000),
       });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; error?: string };
-      const result = { ok: !!j.ok, msg: j.ok ? `${j.serverType || 'Subsonic'} v${j.serverVersion || ''}` : (j.error || `controller returned HTTP ${r.status}`) };
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; tracks?: number; error?: string };
+      const result = { ok: !!j.ok, msg: j.ok ? connectedLine(j) : (j.error || `controller returned HTTP ${r.status}`) };
       patch({ navidromeTest: result });
       return result;
     } catch (err: unknown) {

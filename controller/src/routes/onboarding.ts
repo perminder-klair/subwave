@@ -13,6 +13,10 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import {
+  cloudBrainSchema,
+  cloudCheckoutSchema,
+  cloudCodeRequestSchema,
+  cloudCodeVerifySchema,
   fishAudioIssue,
   llmProbeSchema,
   navidromeProbeSchema,
@@ -33,7 +37,8 @@ import { getSetupStatus } from '../setup/firstRun.js';
 import { armAfterSetup } from '../setup/first-analysis.js';
 import { unreachableLlmHint } from '../setup/llm-reach-policy.js';
 import { stripManagedSecrets, stripManagedSettings } from '../setup/hosted.js';
-import { pingWith } from '../music/subsonic.js';
+import { pingWith, trackCountWith } from '../music/subsonic.js';
+import * as cloud from '../setup/cloud-account.js';
 
 export const router = express.Router();
 
@@ -58,7 +63,11 @@ router.get('/onboarding/status', async (req, res) => {
 
 router.post('/onboarding/test-navidrome', requireAdmin, validateBody(navidromeProbeSchema), async (req, res) => {
   const { url, user, pass } = req.body as { url: string; user: string; pass: string };
-  res.json(await pingWith({ url, user, pass, client: 'sub-wave-wizard' }));
+  const ping = await pingWith({ url, user, pass, client: 'sub-wave-wizard' });
+  if (!ping.ok) return res.json(ping);
+  // How much music is behind the connection, when the server says.
+  const tracks = await trackCountWith({ url, user, pass, client: 'sub-wave-wizard' });
+  res.json(tracks === null ? ping : { ...ping, tracks });
 });
 
 // Constructs a one-off model and asks for a single token; never touches live
@@ -148,6 +157,27 @@ router.post('/onboarding/test-llm', requireAdmin, validateBody(llmProbeSchema), 
     const hint = target ? unreachableLlmHint(err, target, targetName) : null;
     res.json({ ok: false, error: hint || err.message || 'LLM call failed' });
   }
+});
+
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts): sign in by
+// emailed code, then read the account's DJ Brain key or start a subscription.
+// Always 200 with `{ ok }`: a refusal is an answer the step shows in words,
+// and `status` carries the control plane's own (401 = sign in again). Nothing
+// is stored; the key is saved only by /onboarding/save.
+router.post('/onboarding/cloud/request', requireAdmin, validateBody(cloudCodeRequestSchema), async (req, res) => {
+  res.json(await cloud.requestCode(req.body.email));
+});
+
+router.post('/onboarding/cloud/verify', requireAdmin, validateBody(cloudCodeVerifySchema), async (req, res) => {
+  res.json(await cloud.verifyCode(req.body.email, req.body.code));
+});
+
+router.post('/onboarding/cloud/brain', requireAdmin, validateBody(cloudBrainSchema), async (req, res) => {
+  res.json(await cloud.brainOf(req.body.session));
+});
+
+router.post('/onboarding/cloud/checkout', requireAdmin, validateBody(cloudCheckoutSchema), async (req, res) => {
+  res.json(await cloud.brainCheckout(req.body.session, req.body.tier, req.body.interval));
 });
 
 // The non-blank fields of a normalised credentials block. saveSetupConfig

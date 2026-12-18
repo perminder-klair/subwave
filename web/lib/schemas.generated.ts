@@ -1618,6 +1618,24 @@ export function fishAudioIssue(cloud: unknown): string | null {
   return null;
 }
 
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts). The session is
+// the control plane's own token, passed through: bounded and one line, since
+// it goes into an Authorization header.
+const cloudSessionSchema = z.string().trim().min(8).max(256).regex(/^[\x21-\x7e]+$/, 'session is malformed');
+const cloudEmailSchema = z.string().trim().toLowerCase().min(3).max(254).regex(/^\S+@\S+\.\S+$/, 'a valid email is required');
+
+export const cloudCodeRequestSchema = z.object({ email: cloudEmailSchema });
+export const cloudCodeVerifySchema = z.object({
+  email: cloudEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits'),
+});
+export const cloudBrainSchema = z.object({ session: cloudSessionSchema });
+export const cloudCheckoutSchema = z.object({
+  session: cloudSessionSchema,
+  tier: z.enum(['brain', 'brain-voice']),
+  interval: z.enum(['month', 'year']),
+});
+
 // ─── from controller/src/schemas/peaks.ts ────────────────────────────────
 
 // The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its

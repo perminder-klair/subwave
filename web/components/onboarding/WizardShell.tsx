@@ -13,8 +13,17 @@ import OnAir from './OnAir';
 // Outer chrome for the first-run wizard: sign-in gate (admin creds from .env),
 // the signal chain, the step's body, Back. The last step calls `onDone`, and
 // the wizard gives way to the station playing (OnAir).
-export default function WizardShell({ hosted = false, fresh = false }: { hosted?: boolean; fresh?: boolean }) {
-  const w = useWizard(hosted, fresh);
+export default function WizardShell({
+  hosted = false,
+  fresh = false,
+  startAt = null,
+}: {
+  hosted?: boolean;
+  fresh?: boolean;
+  /** A stage to open on, from `?step=`. */
+  startAt?: string | null;
+}) {
+  const w = useWizard(hosted, fresh, startAt);
   const [done, setDone] = useState(false);
 
   // Each stage opens at its top: a long stage left scrolled down would open

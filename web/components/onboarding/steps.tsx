@@ -25,9 +25,11 @@ import {
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
 } from '@/lib/schemas.generated';
-import { DEFAULT_DATA, STEP_LABELS, auditionLine, type StepId, type WizardController, type WizardData } from './useWizard';
+import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, type StepId, type WizardController, type WizardData } from './useWizard';
 import { fetchPreviewSample } from '../admin/tts/previewApi';
 import { cn } from '@/lib/cn';
+import { ChoiceCards } from './ChoiceCards';
+import { CloudSignIn } from './CloudSignIn';
 import { ProviderPicker } from '../admin/llm/ProviderPicker';
 import { useSettingsQuery } from '../admin/settings/queries';
 import { ModelCombobox } from '../admin/llm/ModelCombobox';
@@ -45,7 +47,6 @@ import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated'
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
-  DJ_BRAIN_SIGNUP_URL,
   isDjBrainUrl,
 } from '@/lib/djBrain';
 
@@ -80,56 +81,6 @@ function TestPill({ result }: { result: { ok: boolean | null; msg?: string } }) 
     >
       {result.ok ? '✓ ' : '✗ '}
       {result.msg || (result.ok ? 'connection ok' : 'connection failed')}
-    </div>
-  );
-}
-
-// A choice among a few, as cards pressed whole: a radiogroup, so the arrow
-// keys and a screen reader treat it as one question.
-function ChoiceCards<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  columns = 2,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; kicker?: string; title: string; body: string; aside?: React.ReactNode }[];
-  onChange: (value: T) => void;
-  columns?: 2 | 3;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className={cn('grid gap-2', columns === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <div
-            key={o.value}
-            className={cn(
-              'flex flex-col border',
-              on ? 'border-ink bg-accent-soft' : 'border-soft-border hover:border-ink',
-            )}
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => onChange(o.value)}
-              className="flex flex-1 cursor-pointer flex-col gap-1 p-3 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              {o.kicker && (
-                <span className={cn('font-mono text-[10px] font-bold tracking-[0.18em] uppercase', on ? 'text-vermilion' : 'text-ink-faint')}>
-                  {on ? '● ' : '○ '}{o.kicker}
-                </span>
-              )}
-              <span className="font-display text-base font-bold text-ink">{o.title}</span>
-              <span className="text-xs leading-relaxed text-muted">{o.body}</span>
-            </button>
-            {o.aside && <div className="px-3 pb-3">{o.aside}</div>}
-          </div>
-        );
-      })}
     </div>
   );
 }
@@ -572,10 +523,13 @@ export function LlmStep({ w }: { w: WizardController }) {
           ]}
         />
         {isDjBrain && (
-          <p className="text-sm text-ink">
-            <a href={DJ_BRAIN_SIGNUP_URL} target="_blank" rel="noreferrer" className="underline">Get a DJ Brain key</a>{' '}
-            at my.getsubwave.com/brain, then paste it below. The same key wires the studio voice when your plan has it.
-          </p>
+          <CloudSignIn
+            adminFetch={w.auth.adminFetch}
+            onKey={(key) => {
+              form.setValue('apiKey', key, { shouldValidate: true, shouldDirty: true });
+              setBrainCheck(null);
+            }}
+          />
         )}
         {/* ProviderPicker labels its radiogroup. A wrapping label would hijack clicks. */}
         <div className={cn('flex flex-col gap-1', isDjBrain && 'hidden')}>
@@ -621,7 +575,7 @@ export function LlmStep({ w }: { w: WizardController }) {
             type="password"
             autoComplete="off"
             description={isDjBrain
-              ? 'Your DJ Brain key from my.getsubwave.com/brain. On Brain Studio it wires the studio voice too. Stored in settings.json'
+              ? 'Filled in when you sign in above, or paste one from my.getsubwave.com/brain. On Brain Studio it wires the studio voice too. Stored in settings.json'
               : isCustom
                 ? 'Optional for most self-hosted servers — stored in settings.json'
                 : 'Stored in state/secrets.env (mode 0600), not in settings.json'}
@@ -747,7 +701,7 @@ function useAudition(w: WizardController, line: string) {
   };
   useEffect(() => stop, []);
 
-  const play = async (engine: string) => {
+  const play = async (engine: string, voice = '') => {
     const same = state?.engine === engine;
     stop();
     setState(null);
@@ -757,7 +711,7 @@ function useAudition(w: WizardController, line: string) {
     run.current = mine;
     setState({ engine, phase: 'loading' });
     try {
-      const r = await fetchPreviewSample(w.auth.adminFetch, { engine, voice: '', text: line }, mine.abort.signal);
+      const r = await fetchPreviewSample(w.auth.adminFetch, { engine, voice, text: line }, mine.abort.signal);
       if (run.current !== mine) return;
       if (!r.ok) {
         run.current = null;
@@ -819,14 +773,30 @@ export function TtsStep({ w }: { w: WizardController }) {
     if (next === 'cloud') form.setValue('cloud.enabled', true, { shouldValidate: true, shouldDirty: true });
     if (next === 'chatterbox' || next === 'pocket-tts') form.setValue('heavyEnabled', true, { shouldValidate: true, shouldDirty: true });
   };
+  // Kokoro speaks in the chosen DJ's own voice, as it will on air; Piper has
+  // one voice here, whoever is on the mic.
+  const djVoice = kokoroVoiceOf(w.data.personaVoices[w.data.dj.personaId]);
   const hearButton = (value: WizardEngine) => {
     const mine = audition.state?.engine === value ? audition.state.phase : null;
     return (
-      <Button type="button" variant="outline" size="sm" onClick={() => void audition.play(value)} aria-label={`Hear ${value === 'piper' ? 'Piper' : 'Kokoro'}`}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => void audition.play(value, value === 'kokoro' ? djVoice : '')}
+        aria-label={`Hear ${value === 'piper' ? 'Piper' : 'Kokoro'}`}
+      >
         {mine === 'loading' ? 'Rendering…' : mine === 'playing' ? '■ Stop' : '▶ Hear it'}
       </Button>
     );
   };
+  const builtInCards = BUILT_IN_ENGINES.map((o) => ({
+    ...o,
+    body: o.value === 'kokoro' && djVoice && w.data.dj.personaName
+      ? `${o.body} Heard here in ${w.data.dj.personaName}'s voice.`
+      : o.body,
+    aside: hearButton(o.value),
+  }));
 
   // Side-effecting onChange (clears the credential, pre-fills Fish Audio
   // defaults), so a raw useController rather than SelectField.
@@ -884,7 +854,7 @@ export function TtsStep({ w }: { w: WizardController }) {
           label="Voice"
           value={engine as WizardEngine}
           onChange={pickEngine}
-          options={BUILT_IN_ENGINES.map((o) => ({ ...o, aside: hearButton(o.value) }))}
+          options={builtInCards}
         />
         {audition.error && (
           <p role="alert" className="text-sm text-destructive">
