@@ -12,10 +12,12 @@
 //     so a backfill writing one grid every few seconds recounts at most twice
 //     a minute;
 //   - the end of a tagging run, which walks, prunes and analyses.
-// The same walk compacts legacy JSON grid rows into the deflated blob, 64 rows
-// at a time, writing only where a window holds one.
+// The same walk compacts legacy JSON grid rows (format 0) into the current
+// blob (beat-grid-codec.ts), 64 rows at a time, writing only where a window
+// holds one. Format 1 rows are converted only by the explicit command
+// (beat-grid-encoding-cli.ts), so the operator chooses when, and on how many.
 import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { deflateRawSync } from 'node:zlib';
+import { encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { getDb, getDbNonce } from './library-db.js';
 
 export type BeatGridCounts = { total: number; whole: number; legacy: number };
@@ -38,7 +40,7 @@ export function beatGridCounts(): BeatGridCounts | null {
   return countsNonce === getDbNonce() ? counts : null;
 }
 
-// Compact legacy JSON rows in one rowid window into the deflated blob.
+// Compact legacy JSON rows in one rowid window into the current blob.
 export function compactLegacyWholeBeatGridRows(afterRowId: number, throughRowId: number): void {
   const db = getDb();
   if (!db || throughRowId <= afterRowId) return;
@@ -49,10 +51,16 @@ export function compactLegacyWholeBeatGridRows(afterRowId: number, throughRowId:
         trackId: string; revision: string; gridJson: string;
       }>;
   if (!rows.length) return;
-  const update = db.prepare(`UPDATE whole_track_beat_grids SET grid_json = '{}', grid_blob = ?, encoding_version = 1
+  const update = db.prepare(`UPDATE whole_track_beat_grids SET grid_json = '{}', grid_blob = ?, encoding_version = ?
     WHERE track_id = ? AND revision = ? AND grid_blob IS NULL AND encoding_version = 0`);
   db.transaction(() => {
-    for (const row of rows) update.run(deflateRawSync(Buffer.from(row.gridJson)), row.trackId, row.revision);
+    for (const row of rows) {
+      // encodeWholeBeatGrid keeps format 1 for anything format 2 would not
+      // read back identical, a legacy row that is not a schema-valid grid
+      // included (it is stored exactly as before).
+      const { blob, encoding } = encodeWholeBeatGrid(JSON.parse(row.gridJson));
+      update.run(blob, encoding, row.trackId, row.revision);
+    }
   }).immediate();
 }
 
