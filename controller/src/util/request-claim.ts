@@ -290,6 +290,8 @@ const DECLINES: Array<[RegExp | null, RegExp | null]> = [
   [/\bno(?:\s+more)?\s+$/iu, /^(?:\s*(?:[,.;:!?—–…]|$)|\s+(?:tonight|today|in|on|here|for|but)\b)/iu],
   // "not Beyoncé tonight, but…"
   [/\bnot\s+$/iu, /^\W*(?:(?:tonight|today)\W+)?but\b/iu],
+  // "you asked for PJ Harvey, but we're spinning…" (#2614)
+  [/\b(?:asked|were asking|was asking) for(?:\s+(?:any|some|more|the))*\s+$/iu, /^\W*but\b/iu],
   // "Adele isn't in the crates", "Michael Jackson's not in the library"
   [null, /^(?:['’]s not|\s+(?:is|are)(?:n['’]?t| not)) in (?:the |my |our )?(?:crates?|library|collection)\b/iu],
 ];
@@ -604,6 +606,27 @@ export function requestLookups(
   return out;
 }
 
+// The names the run looked up in the LISTENER's own words: the queries and
+// artist arguments above whose every word is one they wrote. A run with one of
+// these read the request as naming something and asked the library for it, so
+// its "no id" is an answer about that name (dj-agent/named-miss-policy.ts),
+// and an artist argument is the artist it read them as asking for.
+export function lookedUpListenerWords(
+  toolCalls: ReadonlyArray<{ name?: string | null; args?: unknown } | null | undefined> | null | undefined,
+  requestText: string | null | undefined,
+  only?: 'artist',
+): string[] {
+  const req = keysOf(requestText);
+  const out: string[] = [];
+  for (const c of toolCalls ?? []) {
+    const arg = c?.name ? NAMED_LOOKUP_ARG.get(c.name) : undefined;
+    if (!arg || (only && arg !== only)) continue;
+    const value = (c?.args as Record<string, unknown> | null)?.[arg];
+    if (typeof value === 'string' && inListenerWords(value, req)) out.push(value);
+  }
+  return out;
+}
+
 // What the stateless cascade's term search found in the listener's own
 // spelling (#1993): requestLookups' rule for the searches routes/request.ts
 // step 2c runs. The matcher copies the listener's spelling into a term as a
@@ -672,9 +695,8 @@ function literalTracks(result: unknown): any[] {
 // evidence. A substitution owned without a name ("can't do that one") is an
 // accepted miss: the track airs as it always did.
 export function requestStandIn(lines: Iterable<string | null | undefined>, ctx: ClaimContext): boolean {
-  const asked = [ctx.requestText, ...(ctx.lookups ?? [])];
-  if (asked.some((a) => asksForTrack(a, ctx.track))) return false;
-  const onAirAsked = !!ctx.onAir && pointsAtOnAir(ctx.requestText) && asksForTrack(ctx.onAir.artist, ctx.track);
+  if (namedByAsk(ctx)) return false;
+  const onAirAsked = namedByOnAir(ctx);
   const asksName = askedNameTest(ctx.requestText);
   const asks = (c: LineClaim) => asksName(c.text);
   // Only the request's own words are evidence, so the other candidates count
@@ -686,6 +708,22 @@ export function requestStandIn(lines: Iterable<string | null | undefined>, ctx: 
     if (read.declines.some(asks) || (!onAirAsked && unexcused(read).some((c) => c.source === 'request' && asks(c)))) return true;
   }
   return false;
+}
+
+// The excusal half of requestStandIn, on its own: is this track what the
+// listener asked for, by their words, by a name the run looked up, or by the
+// credit on air for an ask that points at it? No line is read, so it answers
+// before any is written (dj-agent/named-miss-policy.ts).
+function namedByAsk(ctx: Pick<ClaimContext, 'track' | 'requestText' | 'lookups'>): boolean {
+  return [ctx.requestText, ...(ctx.lookups ?? [])].some((a) => asksForTrack(a, ctx.track));
+}
+
+function namedByOnAir(ctx: Pick<ClaimContext, 'track' | 'requestText' | 'onAir'>): boolean {
+  return !!ctx.onAir && pointsAtOnAir(ctx.requestText) && asksForTrack(ctx.onAir.artist, ctx.track);
+}
+
+export function answersRequest(ctx: Pick<ClaimContext, 'track' | 'requestText' | 'lookups' | 'onAir'>): boolean {
+  return namedByAsk(ctx) || namedByOnAir(ctx);
 }
 
 // The stand-in reading for the stateless cascade (#1993): is a pool track a

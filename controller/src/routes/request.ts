@@ -790,6 +790,17 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         entry.pick = agentRes.track;
         entry.candidateCount = agentRes.candidateCount || 1;
         entry.confidence = agentRes.confidence ?? 1;
+        // The agent's own verdict on its pick (#2614): a stand-in it owned on
+        // air is a substitution in the record too, with the artist it could
+        // not meet, as on the cascade below.
+        if (agentRes.standIn) {
+          entry.outcome = 'substituted';
+          const askedArtist = literal.artist || agentRes.askedArtist;
+          if (askedArtist && !requestArtistMatches(askedArtist, agentRes.track)) {
+            entry.artistMiss = askedArtist;
+            entry.missedArtist = cleanMissedArtist(askedArtist);
+          }
+        }
         entry.introScript = agentRes.introScript || null;
         return resolved({
           ack: withWaitNotice(agentRes.ack, agentRes.track.id),
@@ -813,10 +824,16 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         entry.providerFailure = err.reason;
         return failed('The configured search provider could not resolve that request. Try again shortly.');
       }
-      // Provider, tool, timeout, and malformed-response failures retain the
-      // stateless cascade. They are infrastructure failures, not evidence
-      // misses, and should not be hidden behind a no-match response.
-      queue.log('error', `DJ agent request failed — using stateless fallback: ${err.message}`);
+      // A miss on a name the listener asked for (#2552) is no failure: the
+      // cascade below holds it to that name or takes the honest alternative.
+      if (err instanceof RequestIdentificationMiss) {
+        queue.log('request', `agent found no match (${err.message}) — the direct lane answers`);
+      } else {
+        // Provider, tool, timeout, and malformed-response failures retain the
+        // stateless cascade. They are infrastructure failures, not evidence
+        // misses, and should not be hidden behind a no-match response.
+        queue.log('error', `DJ agent request failed — using stateless fallback: ${err.message}`);
+      }
     }
   }
 
