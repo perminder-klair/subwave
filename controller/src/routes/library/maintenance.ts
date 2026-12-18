@@ -34,8 +34,13 @@ import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
+import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 import { bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, hasEligibleBpmPreview, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import {
+  bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
+  type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
+} from '../../schemas/bpm-review.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -56,9 +61,19 @@ interface LibrarySong {
 
 export const router = express.Router();
 
+// tagger.running is the one single-flight slot for the tagger, the analysis
+// pass (startAnalyzer) and reconcile, so it covers every analysis pass.
 function libraryMaintenanceBusy() {
   const phase = beatGridStatus().job?.status;
   return tagger.running || phase === 'running' || phase === 'cancelling';
+}
+
+// What a BPM run waits for between tracks: library maintenance, and any
+// analyzer job (a background whole-track grid, pick-time stems), so its whole
+// file decodes never compete with them for the analyzer. Decisions only wait
+// on maintenance: a short stem job must not refuse an operator's click.
+function bpmReviewMustWait() {
+  return libraryMaintenanceBusy() || anyAnalyzerJobActive();
 }
 
 router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
@@ -68,27 +83,17 @@ router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
     req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob() });
 });
 
-function validBpmScope(limit: unknown, ids: unknown): ids is string[] | null | undefined {
-  return Number.isSafeInteger(limit) && (limit as number) >= 0
-    && (ids == null || (Array.isArray(ids) && ids.length > 0 && ids.length <= 10000
-      && ids.every((id: unknown) => typeof id === 'string' && id.length > 0)));
-}
-
-router.post('/library/suspect-bpm/availability', requireAdmin, (req, res) => {
-  const { limit, ids } = req.body ?? {};
-  if (!validBpmScope(limit, ids)) return res.status(400).json({ error: 'Invalid BPM scan scope.' });
+router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { limit, ids } = req.body as BpmAvailabilityBody;
   return res.json({ canApply: hasEligibleBpmPreview(limit, ids ?? null) });
 });
 
-router.post('/library/suspect-bpm/scan', requireAdmin, (req, res) => {
-  const { mode, limit, ids } = req.body ?? {};
-  if (!['preview', 'apply'].includes(mode) || !validBpmScope(limit, ids)) {
-    return res.status(400).json({ error: 'Invalid BPM scan scope or mode.' });
-  }
+router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { mode, limit, ids } = req.body as BpmScanBody;
   if (mode === 'apply' && !hasEligibleBpmPreview(limit, ids ?? null)) {
     return res.status(409).json({ error: 'No eligible pending previews in this scope. Run a BPM preview first.' });
   }
-  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy)) {
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait)) {
     return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
   }
   return res.status(202).json({ job: bpmReviewJob() });
@@ -99,26 +104,19 @@ router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
   return res.json({ job: bpmReviewJob() });
 });
 
-router.post('/library/suspect-bpm/decision', requireAdmin, (req, res) => {
-  const { id, accept, bpm, proposed } = req.body ?? {};
-  if (typeof id !== 'string' || !id || typeof accept !== 'boolean'
-    || !Number.isFinite(bpm) || !Number.isFinite(proposed) || bpm <= 0 || proposed <= 0) {
-    return res.status(400).json({ error: 'Invalid BPM decision.' });
-  }
+router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecisionBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, accept, bpm, proposed, token, choices } = req.body as BpmDecisionBody;
   if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
-  if (!decideBpm(id, accept, bpm, proposed, true, req.body.token, req.body.choices, true)) {
+  if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
     return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
   }
   return res.json({ ok: true });
 });
 
-router.post('/library/suspect-bpm/undo', requireAdmin, (req, res) => {
-  const { id, bpm } = req.body ?? {};
-  if (typeof id !== 'string' || !id || !Number.isFinite(bpm) || bpm <= 0) {
-    return res.status(400).json({ error: 'Invalid BPM decision.' });
-  }
+router.post('/library/suspect-bpm/undo', requireAdmin, validateBody(bpmUndoBodySchema, { messages: 'verbatim' }), (req, res) => {
+  const { id, bpm, token, releaseOnly } = req.body as BpmUndoBody;
   if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
-  if (!undoBpmDecision(id, bpm, req.body.token, req.body.releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
+  if (!undoBpmDecision(id, bpm, token ?? undefined, releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
   return res.json({ ok: true });
 });
 

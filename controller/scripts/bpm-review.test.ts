@@ -418,3 +418,19 @@ test('pulse scoring failure preserves the normal preview', async () => {
     sql.prepare('DELETE FROM tracks WHERE id=?').run('pulse-failure');
   }
 });
+
+test('a run holds between tracks while mustWait says the analyzer is busy, and refuses a start only on maintenance', async () => {
+  db.upsertTrackMeta('wait', { title: 'Wait', artist: 'Artist', duration: 200 });
+  sql.prepare("UPDATE tracks SET bpm=117.5, musical_key='8A' WHERE id=?").run('wait');
+  assert.equal(review.startBpmReview('preview', 0, ['wait'], () => true, () => false), false, 'maintenance refuses a start');
+  let analyzerBusy = true;
+  assert.equal(review.startBpmReview('preview', 0, ['wait'], () => false, () => analyzerBusy), true, 'a busy analyzer does not');
+  for (let i = 0; i < 100 && !review.bpmReviewJob()?.waiting; i++) await delay(10);
+  assert.equal(review.bpmReviewJob()?.waiting, true);
+  assert.equal(review.bpmReviewJob()?.processed, 0);
+  analyzerBusy = false;
+  await waitForJob();
+  assert.equal(review.bpmReviewJob()?.processed, 1);
+  sql.prepare('DELETE FROM bpm_review WHERE track_id=?').run('wait');
+  sql.prepare('DELETE FROM tracks WHERE id=?').run('wait');
+});

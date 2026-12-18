@@ -4,6 +4,7 @@ import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/prom
 import { randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos } from './analyzer.js';
 import { refinedPulseReadings } from './bpm-pulse-refinement.js';
+import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
 import { markTextVectorDirtyIfSoundChanged } from './library-db/tracks.js';
@@ -41,8 +42,8 @@ interface Preview {
   timeline?: { duration: number; headEnd: number; tailStart: number; tailEnd: number };
   acousticRefinement?: { version: string; previousTrack: number; margin: number };
 }
-type TempoChoice = 'stored' | 'proposed' | 'half' | 'double';
-type TempoChoices = Record<'track' | 'head' | 'tail', TempoChoice>;
+type TempoChoices = BpmTempoChoices;
+type TempoChoice = TempoChoices['track'];
 interface Snapshot {
   head: number | null; tail: number | null; outro: number | null; state: string;
   edgeTailMs: number | null; decodedDurationMs: number | null;
@@ -417,8 +418,11 @@ export function cancelBpmReview() {
   return true;
 }
 
+// `maintenanceBusy` refuses a start; `mustWait` (maintenance plus any analyzer
+// job, by default maintenance alone) holds the run between tracks.
 export function startBpmReview(
   mode: 'preview' | 'apply', limit: number, ids: string[] | null, maintenanceBusy: () => boolean,
+  mustWait: () => boolean = maintenanceBusy,
 ) {
   const db = getDb();
   if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
@@ -449,7 +453,7 @@ export function startBpmReview(
           const count = enabled ? await probeListenerCount() : null;
           const gate = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
           quiet = gate.state;
-          run.waiting = maintenanceBusy() || !gate.proceed;
+          run.waiting = mustWait() || !gate.proceed;
           if (!run.waiting) break;
           await delay(1500);
         }
