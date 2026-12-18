@@ -45,6 +45,7 @@ export interface KeyRange {
 // must read null as "no signal, behave as today", which is what keeps a lean
 // backend byte-identical.
 export interface AnalysisResult {
+  trackBpm?: number | null;
   bpm: number | null;
   musicalKey: string | null;
   introMs: number | null;
@@ -278,6 +279,7 @@ interface WorkerMessage {
   ready?: boolean;
   fatal?: boolean;
   error?: string;
+  track_bpm?: number | null;
   // Ready-line capability flags (find_spec probes, no model load); the sidecar
   // surfaces the same fields via /health.
   audio_embedding_capable?: boolean;
@@ -503,7 +505,7 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
   const curve = msg.loudness_curve == null ? null : parseWholeLoudnessCurve(msg.loudness_curve);
   const outro = parseOutro(msg.outro);
   return {
-          bpm: msg.bpm ?? null,
+          bpm: msg.bpm ?? null, trackBpm: parseFinite(msg.track_bpm),
           musicalKey: msg.key ?? null,
           introMs: msg.intro_ms ?? null,
           confidence: msg.confidence ?? null,
@@ -739,7 +741,7 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
   if (!resBody.ok) throw new Error(resBody.error || 'analysis failed');
   const outro = parseOutro(resBody.outro);
   return {
-    bpm: resBody.bpm ?? null,
+    bpm: resBody.bpm ?? null, trackBpm: parseFinite(resBody.track_bpm),
     musicalKey: resBody.key ?? null,
     introMs: resBody.intro_ms ?? null,
     confidence: resBody.confidence ?? null,
@@ -1463,6 +1465,59 @@ async function rawFacetRequest(
 
 async function facetRequest(body: Record<string, unknown>, deadlineMs?: number): Promise<FacetAnalysis> {
   return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
+}
+
+export interface LibrosaTempos {
+  exit_pulse?: { fit: number; peak: number };
+  stale_tail_window?: boolean;
+  duration_reconciled?: boolean;
+  pulse_evidence?: string;
+  reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
+  head?: { raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  tail?: { raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  vanilla_full?: number;
+  track?: { bpm: number | null; median: number | null; support: number; supporting?: number | null; accent?: number; sections: [number, number, number][] };
+  windows?: { headEnd: number; tailStart: number; tailEnd: number };
+}
+
+export async function compareLibrosaTempos(
+  songId: string, window?: TailWindow | null, includePulseEvidence = false, completePath?: string,
+): Promise<LibrosaTempos> {
+  const msg = await rawFacetRequest({
+    ...(completePath ? { path: completePath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    compare_librosa_tempos: true, embed: false, vocal: false,
+    ...(includePulseEvidence && { include_pulse_evidence: true }),
+    ...(window && { tail_window: { end_ms: window.endMs, duration_ms: window.durationMs } }),
+  }, 600_000);
+  const result = (msg as unknown as { librosa_tempos?: LibrosaTempos }).librosa_tempos;
+  if (!result) throw new Error('Analyzer does not support librosa tempo comparison');
+  return result;
+}
+
+export interface PulseScore {
+  scores?: [number, number][];
+  version: 'librosa-pulse-v1'; bpm: number; margin: number; switched: boolean;
+}
+
+export interface PulseScoreContext {
+  base: number; stored: number; head: number | null; tail: number | null; vanilla: number | null;
+  support: number; headAccent: number; tailAccent: number;
+}
+
+// The second request scores the transient onset bands. The worker never fetches
+// or decodes the recording again for this operation.
+export async function scoreLibrosaPulse(
+  songId: string, evidence: string, context: PulseScoreContext,
+): Promise<PulseScore> {
+  const msg = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), score_librosa_pulse: true,
+    pulse_evidence: evidence, pulse_context: context, embed: false, vocal: false,
+  }, 600_000);
+  const score = (msg as unknown as { pulse_score?: PulseScore }).pulse_score;
+  if (!score || score.version !== 'librosa-pulse-v1' || !Number.isFinite(score.bpm)
+    || score.bpm < 30 || score.bpm > 300 || !Number.isFinite(score.margin)
+    || typeof score.switched !== 'boolean') throw new Error('Pulse score unavailable');
+  return score;
 }
 
 export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';

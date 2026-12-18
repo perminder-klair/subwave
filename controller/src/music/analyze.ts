@@ -749,6 +749,21 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // One planned track over the facet protocol: ask for exactly its facets,
   // write each answer to its own columns + facet row (writeFacetResults).
+  // Only refresh BPM when measuring Head, never on an embedding,
+  // loudness, vocal, stem or Tail-only maintenance pass.
+  let bpmPass: Promise<ReturnType<typeof import('./bpm-review.js').libraryBpmPass>> | undefined;
+  const upgradeTempo = async (id: string, path?: string) => {
+    if (process.env.ANALYZE_BPM_UPGRADE !== '1' ||
+      /^(0|false|no|off)$/i.test(process.env.ANALYZE_LIBROSA_TEMPO_V2?.trim() ?? '')) return;
+    try {
+      bpmPass ??= import('./bpm-review.js').then(m => m.libraryBpmPass());
+      await (await bpmPass)(id, path);
+    } catch {
+      // Keep the ordinary analysis. An unstamped track remains due for upgrade.
+      console.warn(`[analyze] BPM upgrade unavailable for ${id}`);
+    }
+  };
+
   const runFacetTrack = async (
     id: string,
     localPath: string | null,
@@ -812,7 +827,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       const r = a.result;
       if (f === 'head') {
         w.head = {
-          bpm: r.bpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
+          bpm: r.bpm, trackBpm: r.trackBpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
           sections: r.sections, pace: r.paceCurve, beats: r.beats, bars: r.bars, gridProvenance: r.gridProvenance, keyRanges: r.keyRanges,
           leadSilenceMs: r.leadSilenceMs,
         };
@@ -886,6 +901,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       audioMetaStamped = true;
     }
     db.writeFacetResults(id, w);
+    if (w.head) await upgradeTempo(id, localComplete ? localPath ?? undefined : undefined);
     return { kind: 'analyzed', audioEmbedded: wroteClap, vocalAnalyzed: !!w.vocal };
   };
 
@@ -967,7 +983,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           priorTailMisses: db.trackStemTailMisses(id),
         });
         db.upsertTrackAnalysis(id, {
-          bpm: a.bpm,
+          bpm: a.bpm, trackBpm: a.trackBpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
           confidence: a.confidence,
@@ -999,6 +1015,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
             ? 'url'
             : (localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown'),
         });
+        await upgradeTempo(id, localComplete && !viaUrl ? localPath ?? undefined : undefined);
         storedVocal = vocalRanges != null;
         // Surface the tail-vocal stuck case rather than retargeting it forever.
         if (a.outro == null && (lyricVocal != null || (vocal && a.vocalRanges != null))) {
