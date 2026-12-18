@@ -1071,6 +1071,12 @@ export function callRouteOf(kind: string | undefined): string | undefined {
   return kind ? ROUTE_OF.get(kind) : undefined;
 }
 
+/** The call kind a track pick runs as on a Music selection route: what the
+ *  status surfaces (Doctor, /stats) read to name the model picks run on. */
+export function pickCallKind(trackSelection: unknown): string {
+  return trackSelection === 'shortlist' ? 'djShortlistPick' : 'djAgentPick';
+}
+
 /** The tagging row: the tagger's probes and row stamps read its model. */
 export const TAG_CALL_KIND = 'tag-library';
 export const LLM_CALL_MODEL_MAX = 200;
@@ -1107,11 +1113,12 @@ export function validateCallModels(v: unknown, label: string): Record<string, st
   return out;
 }
 
-/** The model a call of `kind` runs on, given the leg's own model and map. */
-export function callModelFor(legModel: string, callModels: Record<string, string> | undefined, kind: string | undefined): string {
+/** The model the leg's map names for a call of `kind`, or undefined when
+ *  the call keeps the leg's own model. */
+export function callModelFor(callModels: Record<string, string> | undefined, kind: string | undefined): string | undefined {
   const route = callRouteOf(kind);
   const m = route ? callModels?.[route] : undefined;
-  return m && m.trim() ? m.trim() : legModel;
+  return m && m.trim() ? m.trim() : undefined;
 }
 
 // ─── from controller/src/schemas/lyrics.ts ───────────────────────────────

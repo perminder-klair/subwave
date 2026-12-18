@@ -2,10 +2,10 @@
 // error eligibility; see core/failover.ts and discussion #320.
 
 import * as settings from '../../../settings.js';
-import { languageModel, resolveModelId, ollamaBaseUrl, chatBaseUrl, llmCfg } from './registry.js';
+import { languageModel, resolveModelId, ollamaBaseUrl, chatBaseUrl, llmCfg, activeModelLabel } from './registry.js';
 import { capabilitiesFor, discoveryStepsFor, DISCOVERY_STEPS_MIN } from './capabilities.js';
 import { resolveCompatibleMode, detectCompatibleMode, type CompatDetection } from './compat-detect.js';
-import { callModelFor } from '../../../schemas/llm-call-models.js';
+import { callModelFor, pickCallKind } from '../../../schemas/llm-call-models.js';
 
 export interface Leg {
   cfg: any;       // the resolved llm config for this leg
@@ -32,18 +32,19 @@ export function legLabel(cfg: any): string {
   }
 }
 
-// The active primary leg. Throws on a misconfigured primary (empty model on a
-// cloud provider) exactly as languageModel() does today — that's a hard error
-// the caller surfaces, not something to silently route around.
-// `kind` (the call's telemetry kind) picks the leg's per-call model when
-// its `callModels` names one (schemas/llm-call-models.ts); everything else
-// about the leg, provider and credentials included, stays the leg's.
-// Each leg's `callRouting` switch: off, every call runs on the leg's own
-// model and its map is kept for later.
-function withCallModel(cfg: any, kind?: string): any {
-  if (!kind || cfg?.callRouting !== true || !cfg?.callModels) return cfg;
-  const model = callModelFor('', cfg.callModels, kind);
-  return model ? { ...cfg, model } : cfg;
+// The map of per-call models a stored leg routes by: its `callModels` while
+// its `callRouting` switch is on, else none (the map is kept for later).
+function routedModels(stored: any): Record<string, string> | undefined {
+  return stored?.callRouting === true ? stored.callModels as Record<string, string> | undefined : undefined;
+}
+
+// The model a call of `kind` runs on instead of the stored leg's own, or
+// undefined. It goes onto the RAW stored leg, before resolveCompatibleMode:
+// an Auto-detect openai-compatible leg's mode is detected per model id, so a
+// routed `claude-…` behind a LAN proxy is hosted even when the leg's own
+// local model is not.
+function callModelOf(stored: any, kind?: string): string | undefined {
+  return kind ? callModelFor(routedModels(stored), kind) : undefined;
 }
 
 // Every primary leg a call can run on now, the leg's own model and each
@@ -52,31 +53,42 @@ function withCallModel(cfg: any, kind?: string): any {
 export function currentPrimaryLegs(): Leg[] {
   const legs: Leg[] = [];
   try { legs.push(primaryLeg()); } catch { /* misconfigured: none */ }
-  const llm = settings.get().llm;
-  const callModels = llm?.callRouting === true ? llm?.callModels as Record<string, string> | undefined : undefined;
-  for (const kind of Object.keys(callModels ?? {})) {
+  for (const kind of Object.keys(routedModels(settings.get().llm) ?? {})) {
     try { legs.push(primaryLeg(kind)); } catch { /* skip */ }
   }
   return legs;
 }
 
+// The active primary leg. Throws on a misconfigured primary (empty model on a
+// cloud provider) exactly as languageModel() does today — that's a hard error
+// the caller surfaces, not something to silently route around.
+// `kind` (the call's telemetry kind) picks the leg's per-call model when
+// its `callModels` names one (schemas/llm-call-models.ts); everything else
+// about the leg, provider and credentials included, stays the leg's.
 export function primaryLeg(kind?: string): Leg {
-  const cfg = withCallModel(llmCfg(), kind);
+  const cfg = llmCfg(callModelOf(settings.get().llm, kind));
   return { cfg, model: languageModel(cfg), noThinkModel: languageModel(cfg, { forceNoThink: true }), label: legLabel(cfg) };
+}
+
+// The label of the model a track pick runs on now: the primary's per-call
+// model for the active Music selection route, else the leg's own. Doctor's
+// model checks and /stats name this, never the leg's own model alone.
+export function pickModelLabel(): string {
+  try { return primaryLeg(pickCallKind(settings.get().llm?.trackSelection)).label; } catch { return activeModelLabel(); }
 }
 
 // The optional backup leg, or null when no usable fallback is configured.
 // Built lazily — only after a primary failure — so a disabled or misconfigured
 // fallback never affects healthy calls. A bad config (e.g. cloud provider with
 // no model) degrades to "no fallback" rather than throwing over the primary's
-// own error.
+// own error. `kind` picks the backup leg's own per-call model, as above.
 export function fallbackLeg(kind?: string): Leg | null {
   const stored = settings.get().llm?.fallback;
   if (!stored || !stored.enabled) return null;
   // Resolve the fallback's inline key per-provider (issue #657) — the stored
   // fallback.apiKey slot is legacy/empty now. Empty → its env var, as before.
-  const fb = resolveCompatibleMode({ ...stored, apiKey: settings.llmKeyFor(stored.provider) });
-  const cfg = withCallModel(fb, kind);
+  const model = callModelOf(stored, kind);
+  const cfg = resolveCompatibleMode({ ...stored, ...(model ? { model } : {}), apiKey: settings.llmKeyFor(stored.provider) });
   try {
     return { cfg, model: languageModel(cfg), noThinkModel: languageModel(cfg, { forceNoThink: true }), label: legLabel(cfg) };
   } catch {

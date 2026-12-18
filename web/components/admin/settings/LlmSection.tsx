@@ -21,6 +21,7 @@ import { LLM_ENV_VARS, groupProviders, llmProviderLabel } from '../llm/providerM
 import { Advanced } from './section-chrome';
 import { ContextSizing } from './ContextSizing';
 import { CallModelsTable } from './CallModelsTable';
+import { callModelsForSave } from './call-models';
 import { DjBrainFields, brainVoiceKeyOnFile, savedBrainState } from './DjBrainFields';
 import {
   DJ_BRAIN_BASE_URL, DJ_BRAIN_CHAT_MODEL, brainVoiceWirable, djBrainSettingsPatch,
@@ -681,7 +682,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
         reasoning: form.llm.reasoning,
         reasoningEffort: form.llm.reasoningEffort,
         callRouting: form.llm.callRouting,
-        callModels: form.llm.callModels,
+        callModels: callModelsForSave(form.llm.callModels, form.llm.model),
         toolChoice: form.llm.toolChoice,
         pauseWhenEmpty: form.llm.pauseWhenEmpty,
         dailyTokenCap: form.llm.dailyTokenCap,
@@ -709,7 +710,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           reasoning: form.llm.fallback.reasoning,
           reasoningEffort: form.llm.fallback.reasoningEffort,
           callRouting: form.llm.fallback.callRouting,
-          callModels: form.llm.fallback.callModels,
+          callModels: callModelsForSave(form.llm.fallback.callModels, form.llm.fallback.model),
           toolChoice: form.llm.fallback.toolChoice,
           ...(INLINE_KEY_PROVIDERS.includes(activeFallbackProvider) && compatFallbackKeyInput.trim()
             ? { apiKey: compatFallbackKeyInput.trim() }
@@ -759,7 +760,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
         <div className="grid gap-[18px]">
           <NowBanner label={<>Routing now · {brainSaved.routed ? 'DJ Brain' : llmProviderLabel(activeProvider)}</>}>
             {activeModel
-              ? <>Model <code>{activeModel}</code>, every LLM call goes here. {llmDirty ? 'Your edits below aren’t live until you Save.' : 'This is the saved, running config.'}</>
+              ? <>Model <code>{activeModel}</code>, {savedLlm.callRouting && Object.keys(savedLlm.callModels || {}).length > 0 ? 'every LLM call without its own model under Context routing goes here' : 'every LLM call goes here'}. {llmDirty ? 'Your edits below aren’t live until you Save.' : 'This is the saved, running config.'}</>
               : <>No model is set for this provider yet.</>}
           </NowBanner>
 
@@ -1132,6 +1133,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
               onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, callModels } }))}
               on={form.llm.callRouting}
               onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, callRouting } }))}
+              provider={form.llm.provider}
+              savedProvider={savedLlm.provider}
             />
           </div>
 
@@ -1507,6 +1510,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callModels } } }))}
                   on={form.llm.fallback.callRouting}
                   onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callRouting } } }))}
+                  provider={form.llm.fallback.provider}
+                  savedProvider={savedLlm.fallback?.provider}
                 />
               </div>
 

@@ -131,11 +131,23 @@ test('a held primary hands calls to a configured backup without calling the prim
   assert.equal(attempts['ollama:llama3.1:8b'], 3);
 });
 
-test('a different model in Settings starts clean', async () => {
+test('a different model in Settings starts clean from its own refusal', async () => {
+  const retired = () => Object.assign(new Error('The model `dj-brain` has been deprecated'), { statusCode: 404 });
   await configure(brain);
-  await assert.rejects(call(capped));
-  await assert.rejects(call(capped), (e: any) => hold.isHoldError(e));
+  await assert.rejects(call(retired));
+  await assert.rejects(call(retired), (e: any) => hold.isHoldError(e));
   await configure({ ...brain, model: 'dj-brain-2' });
+  assert.equal(await call(null), 'brain');
+});
+
+test('a spent cap belongs to the key: another model on it waits, a new key starts clean', async () => {
+  // A cap, a quota or a rejected key is the host's (hold.ts failureScope):
+  // every model the key reaches, a per-call model included, is refused alike.
+  await configure({ ...brain, keys: { 'openai-compatible': 'key-1' } });
+  await assert.rejects(call(capped));
+  await configure({ ...brain, model: 'dj-brain-2', keys: { 'openai-compatible': 'key-1' } });
+  await assert.rejects(call(null), (e: any) => hold.isHoldError(e), 'the same key on another model');
+  await configure({ ...brain, model: 'dj-brain-2', keys: { 'openai-compatible': 'key-2' } });
   assert.equal(await call(null), 'brain');
 });
 
@@ -223,6 +235,19 @@ test('classifyFailure and holdMs', () => {
   assert.equal(hold.holdMs('failing', 20, null, mid), hold.FAILING_MAX_MS);
   assert.equal(hold.holdMs('failing', 2, 120_000, mid), 120_000);
   assert.equal(hold.holdMs('failing', 2, 86_400_000, mid), 3_600_000, 'Retry-After is capped at an hour');
+
+  // Whose failure it is: the host's, or one model's on it (per-call models).
+  assert.equal(hold.failureScope(Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:11434'), { code: 'ECONNREFUSED' })), 'host');
+  assert.equal(hold.failureScope(Object.assign(new Error('Unauthorized'), { statusCode: 401 })), 'host');
+  assert.equal(hold.failureScope(capped()), 'host', 'a monthly cap is the key\'s');
+  assert.equal(hold.failureScope(Object.assign(new Error('You exceeded your current quota, please check your plan and billing details'), { statusCode: 429 })), 'host');
+  assert.equal(hold.failureScope(Object.assign(new Error('You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50, model: gemini-2.5-pro'), { statusCode: 429 })), 'model', 'a quota naming its model is that model\'s');
+  assert.equal(hold.failureScope(Object.assign(new Error('model "x" not found, try pulling it first'), { statusCode: 404 })), 'model');
+  assert.equal(hold.failureScope(unavailable()), 'model');
+  const t = hold.holdTarget('ollama', 'ollama:a', 'http://h:11434', '');
+  assert.equal(t.host, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').host, 'two models on one host share its key');
+  assert.notEqual(t.model, hold.holdTarget('ollama', 'ollama:b', 'http://h:11434', '').model);
+  assert.notEqual(t.host, hold.holdTarget('ollama', 'ollama:a', 'http://other:11434', '').host);
 
   assert.notEqual(hold.holdKey('a', 'u', 'key-1'), hold.holdKey('a', 'u', 'key-2'));
   assert.ok(!hold.holdKey('a', 'u', 'secret-key').includes('secret'), 'the key itself is never kept');

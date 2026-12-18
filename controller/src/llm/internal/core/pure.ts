@@ -594,6 +594,21 @@ export function isQuotaOrAuthError(err: ErrorLike | null | undefined): boolean {
   return false;
 }
 
+// A quota refusal that names the model it counts (Gemini's per-model free
+// tier: "Quota exceeded for metric: …, limit: 50, model: gemini-2.5-pro"). It
+// is that model's, not the key's: another model on the same key still
+// answers, so hold.ts holds only the model (failureScope).
+const MODEL_QUOTA_RE = /\bmodel\s*[:=]|\bper[ _-]?model\b/i;
+
+export function isModelQuota(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 403) return false;
+  const msg = providerMessage(err);
+  return QUOTA_RE.test(msg) && MODEL_QUOTA_RE.test(msg);
+}
+
 // A reachable gateway relayed a SATURATED upstream (#671). Kept tight so it
 // can't steal plain rate-limit 429s: an explicit overload phrase or a 529 only.
 const UPSTREAM_OVERLOAD_RE = /upstream error|resource[ _]?exhausted|overloaded|no instances?\b.*\bavailable|worker local total request limit/i;

@@ -20,6 +20,8 @@ import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const stateRoot = createTempDir(path.join(tmpdir(), 'subwave-llm-call-models-'));
 process.env.STATE_DIR = stateRoot;
+process.env.ADMIN_USER = 'stats-admin';
+process.env.ADMIN_PASS = 'stats-test';
 
 const store = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
@@ -68,9 +70,9 @@ test('the catalogue, the normaliser and the validator', () => {
   assert.throws(() => validateCallModels({ notAKind: 'a' }, 'llm.callModels'), /unknown call kind "notAKind"/);
   assert.throws(() => validateCallModels({ djAgentPick: 1 }, 'llm.callModels'), /must be a model id/);
   assert.throws(() => validateCallModels('x', 'llm.callModels'), /must be an object/);
-  assert.equal(callModelFor('main', { djAgentPick: 'tools' }, 'djAgentPick'), 'tools');
-  assert.equal(callModelFor('main', { djAgentPick: 'tools' }, 'generateLink'), 'main');
-  assert.equal(callModelFor('main', undefined, 'djAgentPick'), 'main');
+  assert.equal(callModelFor({ djAgentPick: 'tools' }, 'djAgentPick'), 'tools');
+  assert.equal(callModelFor({ djAgentPick: 'tools' }, 'generateLink'), undefined, 'no row: the leg keeps its own model');
+  assert.equal(callModelFor(undefined, 'djAgentPick'), undefined);
 });
 
 async function sourceText(): Promise<string> {
@@ -224,18 +226,20 @@ test('with no maps a call\'s leg is exactly today\'s', async () => {
   }
 });
 
-test('a sticky window on one kind\'s model neither holds nor is cleared by another kind\'s call', async () => {
+test('a model\'s own outage window neither holds nor is cleared by another model\'s call', async () => {
+  // A 5xx after retries is the model's (a server with that one model
+  // unloaded still serves the others): its window is per model.
   resetFailoverStickyForTest(60_000, 3_600_000);
   await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' }, fallback });
   const legs: string[] = [];
   const run = (kind: string, downModel: string | null) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
     legs.push(leg.label);
-    if (downModel && leg.label === downModel) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8080'), { code: 'ECONNREFUSED' });
+    if (downModel && leg.label === downModel) throw Object.assign(new Error('Internal Server Error'), { statusCode: 500 });
     return { value: leg.label, via: 'test' };
   }));
-  // The tool model's server is unreachable: the pick fails over and starts the window.
+  // The tool model cannot serve: the pick fails over and starts the window.
   assert.equal(await run('djAgentPick', 'locca:tool-model'), 'ollama:backup-model');
-  // A link on the main model is not held by it…
+  // A link on the main model, on the same server, is not held by it…
   legs.length = 0;
   assert.equal(await run('generateLink', null), 'locca:main-model');
   assert.deepEqual(legs, ['locca:main-model']);
@@ -244,4 +248,137 @@ test('a sticky window on one kind\'s model neither holds nor is cleared by anoth
   assert.equal(await run('djAgentPick', null), 'ollama:backup-model');
   assert.deepEqual(legs, ['ollama:backup-model'], 'the window still holds for the tool model');
   resetFailoverStickyForTest();
+});
+
+test('a down primary server is one outage for every model on it: picks and links alternating', async () => {
+  // Unreachable is the server's, which every per-call model on it shares: the
+  // first failure, whatever model it was on, sends every call to the backup.
+  const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8080'), { code: 'ECONNREFUSED' });
+  for (const routing of [false, true]) {
+    await configure({ ...base, callRouting: routing, callModels: { djAgentPick: 'tool-model' }, fallback });
+    resetFailoverStickyForTest(60_000, 3_600_000);
+    let primaryAttempts = 0;
+    const answered: string[] = [];
+    const run = (kind: string) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
+      if (leg.label.startsWith('locca:')) { primaryAttempts++; throw refused(); }
+      return { value: leg.label, via: 'test' };
+    }));
+    for (let i = 0; i < 4; i++) {
+      answered.push(await run('djAgentPick'), await run('generateLink'));
+    }
+    assert.equal(primaryAttempts, 1, `routing ${routing ? 'on' : 'off'}: only the first call pays for the dead server`);
+    assert.deepEqual(answered, Array(8).fill('ollama:backup-model'));
+  }
+  resetFailoverStickyForTest();
+});
+
+test('a down server holds every model on it, a retired model only itself (#2616 holds)', async () => {
+  // No backup, so only the cross-call holds stand between a call and the server.
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' } });
+  resetFailoverStickyForTest();
+  const calls = (kind: string, fail: (label: string) => Error | null) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
+    const err = fail(leg.label);
+    if (err) throw err;
+    return { value: leg.label, via: 'test' };
+  })).then(v => v, (e: any) => e);
+  const down = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8080'), { code: 'ECONNREFUSED' });
+  let hits = 0;
+  const dead = () => { hits++; return down(); };
+  // Two failed calls in all, on two different models, hold the server…
+  await calls('djAgentPick', dead);
+  await calls('generateLink', dead);
+  const held = await calls('generateStationId', dead);
+  assert.equal(held?.code, 'LLM_ON_HOLD', 'a third model on the dead server is turned away without a request');
+  assert.equal(hits, 2);
+  assert.match(String(held.message), /^locca/);
+
+  // A retired model holds only itself: the other model on the server still answers.
+  resetFailoverStickyForTest();
+  const gone = (label: string) => label === 'locca:tool-model'
+    ? Object.assign(new Error('model "tool-model" not found, try pulling it first'), { statusCode: 404 })
+    : null;
+  assert.equal((await calls('djAgentPick', gone))?.statusCode, 404);
+  assert.equal((await calls('djAgentPick', gone))?.code, 'LLM_ON_HOLD', 'the retired model is paused');
+  assert.equal(await calls('generateLink', gone), 'locca:main-model', 'its server is not');
+
+  // A rejected key is the host's: every model on it is paused at once.
+  resetFailoverStickyForTest();
+  const rejected = () => Object.assign(new Error('Unauthorized'), { statusCode: 401 });
+  assert.equal((await calls('djAgentPick', rejected))?.statusCode, 401);
+  assert.equal((await calls('generateLink', () => null))?.code, 'LLM_ON_HOLD');
+  resetFailoverStickyForTest();
+});
+
+test('a routed model on an Auto-detect compatible leg is detected as itself, on both legs', async () => {
+  // The model id is detection evidence (compat-detect.ts): a `claude-…` row
+  // behind a LAN proxy is hosted while the leg's own local model is not, so the
+  // row's model must reach the leg before its mode is resolved.
+  const { detectCompatibleMode, clearCompatDetectionCache } = await import('../src/llm/internal/provider/compat-detect.js');
+  clearCompatDetectionCache();
+  const baseUrl = 'http://127.0.0.1:1/v1';
+  const leg = { provider: 'openai-compatible', compatibleMode: 'auto', model: 'qwen3:8b', baseUrl, providerBaseUrls: { 'openai-compatible': baseUrl } };
+  await configure({
+    ...leg, callRouting: true, callModels: { djAgentPick: 'claude-sonnet-4-5' },
+    fallback: { ...leg, enabled: true, model: 'llama3.1:8b', callRouting: true, callModels: { djAgentPick: 'gpt-5-mini' } },
+  });
+  const opts = { timeoutMs: 300 } as any;
+  assert.equal((await detectCompatibleMode({ baseUrl, model: 'qwen3:8b' }, opts)).mode, null);
+  assert.equal((await detectCompatibleMode({ baseUrl, model: 'claude-sonnet-4-5' }, opts)).mode, 'hosted');
+  assert.equal((await detectCompatibleMode({ baseUrl, model: 'llama3.1:8b' }, opts)).mode, null);
+  assert.equal((await detectCompatibleMode({ baseUrl, model: 'gpt-5-mini' }, opts)).mode, 'hosted');
+  assert.equal(primaryLeg('djAgentPick').cfg.compatibleMode, 'hosted');
+  assert.equal(primaryLeg('generateLink').cfg.compatibleMode, 'local', 'the leg\'s own model keeps its own mode');
+  assert.equal(fallbackLeg('djAgentPick')!.cfg.compatibleMode, 'hosted');
+  assert.equal(fallbackLeg('generateLink')!.cfg.compatibleMode, 'local');
+  clearCompatDetectionCache();
+});
+
+test('Doctor and /stats name the model the picks run on', async () => {
+  const { pickModelLabel } = await import('../src/llm/provider.js');
+  const { checkLlm } = await import('../src/doctor/checks-services.js');
+  const modelClass = async () => (await quietly(() => checkLlm(settings.get()))).filter(f => f.label === 'model class');
+
+  // The leg's own model is fine; the agentic picks run on a small one.
+  await configure({ ...base, trackSelection: 'agentic', callRouting: true, callModels: { djAgentPick: 'llama3.2:3b', djShortlistPick: 'qwen2.5-coder:7b' } });
+  assert.equal(pickModelLabel(), 'locca:llama3.2:3b');
+  let [f] = await modelClass();
+  assert.match(f?.detail ?? '', /~3B model with Agentic Tools selected \(locca:llama3\.2:3b/);
+
+  // On Track Shortlist the pick is djShortlistPick, here a code model.
+  await configure({ ...base, trackSelection: 'shortlist', callRouting: true, callModels: { djAgentPick: 'llama3.2:3b', djShortlistPick: 'qwen2.5-coder:7b' } });
+  assert.equal(pickModelLabel(), 'locca:qwen2.5-coder:7b');
+  [f] = await modelClass();
+  assert.equal(f?.detail, 'locca:qwen2.5-coder:7b looks code-specialised');
+
+  // A code model on the leg's own model is still flagged when the picks are elsewhere.
+  await configure({ ...base, model: 'deepseek-coder:33b', trackSelection: 'agentic', callRouting: true, callModels: { djAgentPick: 'qwen3:32b' } });
+  [f] = await modelClass();
+  assert.equal(f?.detail, 'locca:deepseek-coder:33b looks code-specialised');
+
+  // Routing off: the leg's own model, as before.
+  await configure({ ...base, trackSelection: 'agentic', callModels: { djAgentPick: 'llama3.2:3b' } });
+  assert.equal(pickModelLabel(), 'locca:main-model');
+  assert.deepEqual(await modelClass(), []);
+
+  // /stats: activeModel is the picks' model, legModel the leg's when it differs.
+  const { default: express } = await import('express');
+  const { listen } = await import('./test-utils/http.js');
+  const { router } = await import('../src/routes/stats.js');
+  const app = express();
+  app.use(router);
+  const srv = await listen(app);
+  try {
+    const stats = async () => ((await (await fetch(`${srv.url}/stats`, {
+      headers: { Authorization: `Basic ${Buffer.from('stats-admin:stats-test').toString('base64')}` },
+    })).json()) as { llm: { activeModel: string; legModel?: string } }).llm;
+    let llm = await stats();
+    assert.equal(llm.activeModel, 'locca:main-model');
+    assert.equal(llm.legModel, undefined, 'routing off: one model');
+    await configure({ ...base, trackSelection: 'agentic', callRouting: true, callModels: { djAgentPick: 'llama3.2:3b' } });
+    llm = await stats();
+    assert.equal(llm.activeModel, 'locca:llama3.2:3b');
+    assert.equal(llm.legModel, 'locca:main-model');
+  } finally {
+    srv.close();
+  }
 });

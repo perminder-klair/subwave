@@ -9,6 +9,9 @@
 // in it at once. Turning it
 // off keeps the table for later. Switch and table are leg fields, so the swap
 // button moves both with their leg (controller settings/llm-swap.ts).
+// A row names a model on the leg's provider, so a provider switched in the
+// form flags the whole table, and a row the provider does not list is
+// flagged too. Row edits are pure (call-models.ts): kept as typed until Save.
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { LLM_CALL_GROUPS, LLM_CALL_KINDS } from '@/lib/schemas.generated';
@@ -16,6 +19,7 @@ import { cn } from '../../../lib/cn';
 import { ModelCombobox } from '../llm/ModelCombobox';
 import { Input } from '../../ui/input';
 import { Btn, Pill } from '../ui';
+import { setCallModel, setCallModels, unlistedCallModels } from './call-models';
 
 interface CallModelsTableProps {
   /** 'main' or 'backup': the leg this table routes. */
@@ -29,28 +33,21 @@ interface CallModelsTableProps {
   /** This leg's "Context routing" switch; on opens the table. */
   on: boolean;
   onToggle: (on: boolean) => void;
+  /** The leg's provider in the form, and as saved: rows were picked on the
+   *  saved one, so a switch in the form flags them. */
+  provider: string;
+  savedProvider?: string;
 }
 
-export function CallModelsTable({ leg, legModel, models, value, onChange, on, onToggle }: CallModelsTableProps) {
+export function CallModelsTable({ leg, legModel, models, value, onChange, on, onToggle, provider, savedProvider }: CallModelsTableProps) {
   const set = Object.keys(value).filter(k => value[k]).length;
   const legName = leg === 'main' ? 'main model' : 'backup model';
-  const setRow = (id: string, model: string) => {
-    const next = { ...value };
-    if (model.trim() && model.trim() !== legModel) next[id] = model.trim();
-    else delete next[id];
-    onChange(next);
-  };
+  const providerSwitched = set > 0 && !!savedProvider && provider !== savedProvider;
+  const unlisted = new Set(unlistedCallModels(value, models));
+  const setRow = (id: string, model: string) => onChange(setCallModel(value, id, model));
   // A section's picker: every row of the section to one model at once
-  // (empty, or the leg's own model, clears them).
-  const setMany = (ids: readonly string[], model: string) => {
-    const next = { ...value };
-    const m = model.trim();
-    for (const id of ids) {
-      if (m && m !== legModel) next[id] = m;
-      else delete next[id];
-    }
-    onChange(next);
-  };
+  // (empty clears them).
+  const setMany = (ids: readonly string[], model: string) => onChange(setCallModels(value, ids, model));
 
   return (
     <div className="grid gap-3">
@@ -72,6 +69,15 @@ export function CallModelsTable({ leg, legModel, models, value, onChange, on, on
         </span>
       </label>
 
+      {providerSwitched && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12px] text-vermilion">
+          <span className="min-w-0 flex-1">
+            {`This leg's provider is now ${provider}, but the ${set} per-call model${set === 1 ? ' was' : 's were'} picked on ${savedProvider}, which ${provider} may not serve. Pick them again, or clear the table.`}
+          </span>
+          <Btn onClick={() => onChange({})}>Clear this table</Btn>
+        </div>
+      )}
+
       {on && (
         <div className="grid gap-3 border-l border-[var(--separator-strong)] pl-4">
           <div className="field-hint">
@@ -87,6 +93,7 @@ export function CallModelsTable({ leg, legModel, models, value, onChange, on, on
               legName={legName}
               models={models}
               value={value}
+              unlisted={unlisted}
               setRow={setRow}
               setMany={setMany}
             />
@@ -116,18 +123,21 @@ interface GroupSectionProps {
   legName: string;
   models: string[];
   value: Record<string, string>;
+  /** Rows whose model the provider does not list. */
+  unlisted: ReadonlySet<string>;
   setRow: (id: string, model: string) => void;
   setMany: (ids: readonly string[], model: string) => void;
 }
 
 // One area of the table: a collapsible heading (closed by default) with a
 // picker that sets every row of the area, and the rows beneath it.
-function GroupSection({ group, legName, models, value, setRow, setMany }: GroupSectionProps) {
+function GroupSection({ group, legName, models, value, unlisted, setRow, setMany }: GroupSectionProps) {
   const [open, setOpen] = useState(false);
   const kinds = LLM_CALL_KINDS.filter(k => k.group === group.id);
   if (kinds.length === 0) return null;
   const ids = kinds.map(k => k.id);
   const set = ids.filter(id => value[id]).length;
+  const notListed = ids.filter(id => unlisted.has(id)).length;
   // The section picker shows a model only when every row shares it.
   const first = value[ids[0] ?? ''] ?? '';
   const shared = ids.every(id => (value[id] ?? '') === first) ? first : '';
@@ -146,6 +156,7 @@ function GroupSection({ group, legName, models, value, setRow, setMany }: GroupS
           <b>{group.label}</b>
           <span className="hidden truncate text-[12px] text-muted sm:inline">· {group.hint}</span>
           <span className="shrink-0 text-[11px] text-muted">{set}/{ids.length}</span>
+          {notListed > 0 && <span className="shrink-0 text-[11px] text-vermilion">{notListed} not listed</span>}
         </button>
         <div className="flex w-full items-center gap-1 sm:w-[46%]">
           <ModelField
@@ -181,6 +192,9 @@ function GroupSection({ group, legName, models, value, setRow, setMany }: GroupS
                       <Btn onClick={() => setRow(k.id, '')} title={`Use the ${legName}`} aria-label={`Reset ${k.label} to the ${legName}`}>×</Btn>
                     )}
                   </div>
+                  {unlisted.has(k.id) && (
+                    <div className="mt-1 text-[11px] text-vermilion">This provider does not list <code>{value[k.id]}</code>.</div>
+                  )}
                 </td>
               </tr>
             ))}
