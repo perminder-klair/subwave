@@ -3,11 +3,11 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { logEvent } from '../observability/events.js';
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import * as settings from '../settings.js';
 import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
 import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
+import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { getDb, getDbNonce, requireDb } from './library-db.js';
 import * as subsonic from './subsonic.js';
@@ -51,13 +51,13 @@ function sameSnapshot(a: TrackSnapshot, b: TrackSnapshot | undefined): boolean {
     && a.title === b.title && a.revision === b.revision;
 }
 
+// The stored grid through the one decoder (beat-grid-codec.ts: formats 0, 1
+// and 2), then the schema.
 function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodingVersion: number | null): WholeTrackBeatGrid | null {
   try {
-    const json = gridBlob && encodingVersion === 1
-      ? inflateRawSync(gridBlob).toString('utf8')
-      : gridJson;
-    if (!json) return null;
-    const parsed = wholeTrackBeatGridSchema.safeParse(JSON.parse(json));
+    const raw = decodeWholeBeatGrid(gridJson, gridBlob, encodingVersion);
+    if (raw == null) return null;
+    const parsed = wholeTrackBeatGridSchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -204,19 +204,19 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
     // The worker fingerprints the exact local copy it measured and rechecks a
     // shared path after inference. Playback verifies the same digest on air.
     const db = requireDb();
-    const gridBlob = deflateRawSync(Buffer.from(JSON.stringify(grid)));
+    const { blob: gridBlob, encoding } = encodeWholeBeatGrid(grid);
     const revision = randomUUID();
     const measuredAt = new Date().toISOString();
     const savedGrid = db.transaction(() => {
       if (!isCurrent()) return false;
       db.prepare(`INSERT INTO whole_track_beat_grids
         (track_id, revision, grid_json, grid_blob, encoding_version, status, source_bytes, model, model_sha256, measured_at)
-        VALUES (?, ?, '{}', ?, 1, ?, ?, ?, ?, ?)
+        VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(track_id) DO UPDATE SET revision = excluded.revision, grid_json = '{}',
           grid_blob = excluded.grid_blob, encoding_version = excluded.encoding_version,
           status = excluded.status, source_bytes = excluded.source_bytes, model = excluded.model,
           model_sha256 = excluded.model_sha256, measured_at = excluded.measured_at`)
-        .run(trackId, revision, gridBlob, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
+        .run(trackId, revision, gridBlob, encoding, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
       return true;
     }).immediate();
     if (savedGrid) requestBeatGridCoverageRefresh();

@@ -327,6 +327,22 @@ with them. Two consequences worth knowing before you do it:
   with your library's tags still on the other source's track ids. Switch back
   to Navidrome in Admin → Music source *before* rolling back past it, so the
   re-link runs while the newer version is still there to do it.
+- **Whole-track beat grids need converting back first.** A version with
+  compact beat-grid storage (format 2) writes every new whole-track grid that
+  way, and an older version cannot read it. It does not simply measure the
+  grids again: a track picked to play is measured again, but the backfill and
+  the coverage counts see the stored row and count it as covered, so the rest
+  lose their on-air grid timing and are never re-measured. *Before* rolling
+  back past it, while the newer version is still running, convert them back:
+
+  ```bash
+  docker compose exec controller npm run beat-grid-encoding -- --to 1   # image installs
+  cd controller && npm run beat-grid-encoding -- --to 1                 # clone installs
+  ```
+
+  Only the newer version has this command, so it cannot be run after the
+  rollback. Stations that never turned on whole-track beat grids have none
+  to convert.
 
 So: rolling back **one release** is routine. Rolling back **several**, or
 across a release whose notes mention a schema change, is the case where you

@@ -11,6 +11,7 @@
     "analyze": "tsx src/music/analyze-library.ts",
     "facets": "tsx src/music/facets-cli.ts",
     "curve-ab": "tsx src/music/curve-ending-ab.ts",
+    "beat-grid-encoding": "tsx src/music/beat-grid-encoding-cli.ts",
     "lastfm-session": "tsx scripts/lastfm-session.ts",
     "test:embed": "tsx scripts/embedding-preflight-test.ts",
     "test:llm": "tsx scripts/run-tests.ts llm-pure.test.ts",
