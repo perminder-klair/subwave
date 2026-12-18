@@ -71,7 +71,6 @@ from beat_this_grid import (
 # set — a plain get(name, default) then returns "" and float("")/get_model("")
 # crash or corrupt the download path (the '' checkpoint hit Errno 21).
 ANALYZE_SECONDS = float(os.environ.get("ANALYZE_SECONDS", "").strip() or "40")
-LIBROSA_TEMPO_V2 = os.environ.get("ANALYZE_LIBROSA_TEMPO_V2", "").strip().lower() not in ("0", "false", "no", "off")
 ANALYZE_SR = int(os.environ.get("ANALYZE_SR", "").strip() or "22050")
 FETCH_TIMEOUT_S = float(os.environ.get("ANALYZE_FETCH_TIMEOUT_S", "").strip() or "60")
 # Ceiling for the one-shot ffmpeg pre-decode (ensure_fast_decode) — the input
@@ -1511,7 +1510,7 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
         t = float(np.atleast_1d(tempo)[0])
         bpm_t = round(t, 1) if 30 <= t <= 300 else None
         beat_frames = tracked_frames
-        if LIBROSA_TEMPO_V2 and bpm_t is not None:
+        if bpm_t is not None:
             candidate = librosa_local_candidate(bpm_t, beat_frames, sr)
             if candidate is not None:
                 bpm_t = candidate
@@ -3170,7 +3169,7 @@ def librosa_track_candidate(beats, duration_s):
 def representative_bpm(librosa, path, complete, duration_s):
     """Use only an available complete recording. Bound the whole-file beat
     tracker on long programmes and keep the opening on any decode failure."""
-    if not LIBROSA_TEMPO_V2 or complete is not True or not 30 <= duration_s <= 900:
+    if complete is not True or not 30 <= duration_s <= 900:
         return None
     try:
         audio, sr = load_audio(librosa, path, sr=ANALYZE_SR, mono=True, duration=901)
@@ -3318,12 +3317,9 @@ def facet_head(y, sr, librosa):
     try:
         tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
         bpm = float(np.atleast_1d(tempo)[0])
-        # ANALYZE_LIBROSA_TEMPO_V2=0 keeps exactly the reading develop stored:
-        # librosa's raw tempo, unrounded until the result below.
-        if LIBROSA_TEMPO_V2:
-            raw = round(bpm, 1)
-            candidate = librosa_local_candidate(raw, beat_frames, sr)
-            bpm = candidate if candidate is not None else raw
+        raw = round(bpm, 1)
+        candidate = librosa_local_candidate(raw, beat_frames, sr)
+        bpm = candidate if candidate is not None else raw
     except Exception as e:  # noqa: BLE001 — tempo/grid are garnish, never a gate
         log(f"main beat tracking failed: {e}")
 

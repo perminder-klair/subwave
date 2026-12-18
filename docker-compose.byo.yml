@@ -396,7 +396,6 @@ services:
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
       - ANALYZE_CLAP_WINDOWS=${ANALYZE_CLAP_WINDOWS:-}
       - ANALYZE_OUTRO_SECONDS=${ANALYZE_OUTRO_SECONDS:-}
-      - ANALYZE_LIBROSA_TEMPO_V2=${ANALYZE_LIBROSA_TEMPO_V2:-}
       # Beat This opt-in for window grids and explicit whole-track preparation.
       # Unset keeps librosa's bar-grid path.
       - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}

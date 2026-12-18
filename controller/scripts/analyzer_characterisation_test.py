@@ -127,7 +127,7 @@ def _write(path, x, codec_args):
 
 
 
-# track_bpm is the whole-file Track reading (ANALYZE_LIBROSA_TEMPO_V2): only a
+# track_bpm is the whole-file Track reading: only a
 # complete file of 30-900 s has one, and it rides the head facet.
 HEAD_KEYS = ("bpm", "track_bpm", "key", "intro_ms", "confidence", "lead_silence_ms", "sections",
              "pace_curve", "beats", "bars", "key_ranges")
