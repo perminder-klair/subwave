@@ -30,6 +30,7 @@ const SUITES = [
   'tts_heavy_idle_test.py', // tts-heavy idle unload + cold-engine health (#1579)
   'analyzer_noise_test.py', // decode-noise filter + capability loss (#1300)
   'analyzer_silence_test.py', // edge dead-air measurement (silence trim)
+  'clip_qa_test.py', // clip verifier core: one defect per synthetic clip, absent is not zero (#2636)
   'analyzer_beat_test.py', // main beat tracking is best-effort (#1647)
   'analyzer_downbeat_test.py', // ANALYZE_DOWNBEATS: off is today's grid, every fallback too; the real-model case skips here
   'analyzer_facets_test.py', // facet functions are pure; path wrappers = decode + facet
