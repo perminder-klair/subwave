@@ -2275,10 +2275,13 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
 
     // A stand-in for a name the listener asked for outright is the direct
     // lane's to judge (named-miss-policy.ts, #2552): the agent's own lines
-    // decline the name, so nothing is queued here and the route's cascade
-    // answers `no-match` or takes its honest alternative. An ask for a kind of
-    // music keeps its stand-in, and the result below says it is one.
-    if (!confirmed && standInForNamedAsk({ standIn: standIn(song, extras.seen), requestText: text })) {
+    // decline the name, or it looked the name up and chose a track nothing it
+    // looked up names, so nothing is queued here and the route's cascade
+    // answers `no-match` or takes its honest alternative. An open ask keeps
+    // its stand-in, and the result below says it is one.
+    if (!confirmed && standInForNamedAsk({
+      standIn: standIn(song, extras.seen), track: song, toolCalls, requestText: text, lookups, onAir: cur,
+    })) {
       logEvent('request.namedMiss', { agent: 'request', reason: 'stand-in', id: song.id, candidates: extras.seen.size });
       queue.log('request', `agent offered "${song.title}" by ${song.artist} as a stand-in for a name the listener asked for — not queued`);
       throw new RequestIdentificationMiss('request agent offered a stand-in for a named ask');

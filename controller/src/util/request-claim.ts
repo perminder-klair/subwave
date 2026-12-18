@@ -791,7 +791,7 @@ function askedNameTest(requestText: string | null | undefined): (name: string | 
 const DEICTIC = /(?<!\b(?:no|not|any)\s+)\b(?:more\s+(?:of\s+|like\s+)?(?:this|that|these|those)|(?:another(?:\s+one)?|one\s+more|something|anything)\s+like\s+(?:this|that|these|those)|more\s+of\s+the\s+same|same\s+again|keep\s+(?:it|this|them|em|['’]em|the\s+vibes?)\s+(?:going|coming|rolling))\b/giu;
 const DEMONSTRATIVE_END = /(?:this|that|these|those)$/iu;
 
-function pointsAtOnAir(requestText: string | null | undefined): boolean {
+export function pointsAtOnAir(requestText: string | null | undefined): boolean {
   const text = normalizeListenerText(requestText);
   for (const m of text.matchAll(DEICTIC)) {
     const next = /^\s+([\p{L}\p{N}]+)/u.exec(text.slice((m.index ?? 0) + m[0].length))?.[1] ?? '';

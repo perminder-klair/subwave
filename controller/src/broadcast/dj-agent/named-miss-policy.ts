@@ -18,18 +18,35 @@
 //   own words up by name, and nothing it surfaced is what those words name.
 //   The unknown-id salvage used to overrule that with a forced re-pick among
 //   searchLibrary's neighbours by feel, which has no "none" to choose.
-// - `standInForNamedAsk`: the agent returned a track and its own lines decline
-//   a name the listener used (util/request-claim.ts requestStandIn). Words
-//   asking for a kind of music ("some PJ Harvey", "something like the Eagles")
-//   keep the stand-in, as they keep the honest alternative on the direct lane
-//   (asksForKindOfMusic); the route records it as `substituted`.
+// - `standInForNamedAsk`: the agent returned a track that is not the ask. Its
+//   own lines decline a name the listener used (util/request-claim.ts
+//   requestStandIn), or, read without any line, it looked the listener's words
+//   up by name and the track it chose is nothing those words or its lookups
+//   name. The second reading is what holds a stand-in announced with no
+//   decline ("Here's a gem for Pete") or one declined in another language,
+//   which the English cue list cannot read.
+//
+// Neither holds an open ask (`openAsk`): words asking for a kind of music
+// ("some PJ Harvey", "something like the Eagles", "play something chill"), as
+// they keep the honest alternative on the direct lane (asksForKindOfMusic), or
+// words pointing at what is on air ("more like this"). Those keep the re-pick
+// and the stand-in, which the route records as `substituted`.
+//
+// The line-free reading errs wide on purpose. The literal parse cannot tell
+// "slow jams" from a title, so a mood ask the agent searched word for word and
+// answered by feel goes to the direct lane too. That costs its interpreter
+// call and never airs a wrong track; the other direction aired one as a match.
 //
 // A weak model that forgot the id while holding the track the listener named
 // is still salvaged: a candidate that answers the request keeps the re-pick.
 import { asksForKindOfMusic } from '../../music/request-match.js';
-import { answersRequest, lookedUpListenerWords, type ClaimTrack } from '../../util/request-claim.js';
+import { answersRequest, lookedUpListenerWords, pointsAtOnAir, type ClaimTrack } from '../../util/request-claim.js';
 
 type ToolCall = { name?: string | null; args?: unknown; result?: unknown } | null | undefined;
+
+function openAsk(requestText: string): boolean {
+  return asksForKindOfMusic(requestText) || pointsAtOnAir(requestText);
+}
 
 export function admitsNamedMiss(opts: {
   id: string | null | undefined;
@@ -39,7 +56,7 @@ export function admitsNamedMiss(opts: {
   candidates: Iterable<ClaimTrack>;
   onAir?: ClaimTrack | null;
 }): boolean {
-  if (opts.id) return false;
+  if (opts.id || openAsk(opts.requestText)) return false;
   if (!lookedUpListenerWords(opts.toolCalls, opts.requestText).length) return false;
   for (const track of opts.candidates) {
     if (answersRequest({ track, requestText: opts.requestText, lookups: opts.lookups, onAir: opts.onAir })) return false;
@@ -47,6 +64,17 @@ export function admitsNamedMiss(opts: {
   return true;
 }
 
-export function standInForNamedAsk(opts: { standIn: boolean; requestText: string }): boolean {
-  return opts.standIn && !asksForKindOfMusic(opts.requestText);
+export function standInForNamedAsk(opts: {
+  // requestStandIn's reading of the run's own lines.
+  standIn: boolean;
+  track: ClaimTrack;
+  toolCalls: ReadonlyArray<ToolCall>;
+  requestText: string;
+  lookups: readonly string[];
+  onAir?: ClaimTrack | null;
+}): boolean {
+  if (openAsk(opts.requestText)) return false;
+  if (opts.standIn) return true;
+  return lookedUpListenerWords(opts.toolCalls, opts.requestText).length > 0
+    && !answersRequest({ track: opts.track, requestText: opts.requestText, lookups: opts.lookups, onAir: opts.onAir });
 }

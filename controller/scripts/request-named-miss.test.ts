@@ -154,6 +154,18 @@ test('a stand-in the agent owns for a named song is not queued: no-match, as on 
   assert.equal(repickCalls, 0);
 });
 
+test('a stand-in announced with no decline, or declined in another language, is not queued either', async () => {
+  for (const lines of [
+    { ack: 'Here is a gem for you.', intro: 'Here is Mera Ke Haal by Amrinder Gill.' },
+    { ack: 'ईगल्स हमारे पास नहीं है, पर यह सुनिए।', intro: 'यह रहा Mera Ke Haal, Amrinder Gill की आवाज़ में।' },
+  ]) {
+    agentAnswers({ kind: 'track', id: 'mera', ...lines }, [vibe('Hotel California', [mera])], [mera]);
+    const state = await submit('Hotel California by Eagles');
+    assert.equal(state.outcome, 'no-match', lines.ack);
+    assert.equal(queue.upcoming.length, 0);
+  }
+});
+
 test('an honest "no id" for a named song is not overruled by the re-pick', async () => {
   agentAnswers({ kind: 'track', id: null, ack: 'Not in the library.', intro: '' }, [vibe('Hotel California', [mera])], [mera]);
   const state = await submit('Hotel California by Eagles');
@@ -223,10 +235,28 @@ test('admitsNamedMiss: only a null id, after a lookup in the listener\'s words, 
   }), false);
 });
 
-test('standInForNamedAsk: a kind-of-music ask keeps its stand-in', () => {
-  assert.equal(standInForNamedAsk({ standIn: true, requestText: 'Hotel California by Eagles' }), true);
-  assert.equal(standInForNamedAsk({ standIn: true, requestText: 'play some PJ Harvey' }), false);
-  assert.equal(standInForNamedAsk({ standIn: false, requestText: 'Hotel California by Eagles' }), false);
+test('standInForNamedAsk: by the run\'s lines, or by its lookups when no line declines', () => {
+  const calls = [vibe('Hotel California', [mera])];
+  const ask = (requestText: string, track: typeof mera, toolCalls: unknown[] = calls) => ({
+    track, toolCalls: toolCalls as never, requestText, lookups: requestLookups(toolCalls as never, requestText),
+  });
+  assert.equal(standInForNamedAsk({ ...ask('Hotel California by Eagles', mera), standIn: true }), true);
+  // No line declines, but the run looked the name up and chose something else.
+  assert.equal(standInForNamedAsk({ ...ask('Hotel California by Eagles', mera), standIn: false }), true);
+  // The track they named is no stand-in.
+  const found = [{ name: 'searchLibrary', args: { query: 'Hotel California' }, result: [hotel] }];
+  assert.equal(standInForNamedAsk({ ...ask('Hotel California by Eagles', hotel, found), standIn: false }), false);
+  // A run that looked nothing up in the listener's words read no name.
+  assert.equal(standInForNamedAsk({ ...ask('Hotel California by Eagles', mera, [vibe('soft rock', [mera])]), standIn: false }), false);
+  // An open ask keeps its stand-in either way.
+  assert.equal(standInForNamedAsk({ ...ask('play some PJ Harvey', mera, [vibe('PJ Harvey', [mera])]), standIn: true }), false);
+  assert.equal(standInForNamedAsk({ ...ask('more like this please', mera, [vibe('more like this', [mera])]), standIn: false }), false);
+});
+
+test('admitsNamedMiss: an open ask with a forgotten id keeps the re-pick', () => {
+  const text = 'play something chill';
+  const calls = [vibe('chill', [mera])];
+  assert.equal(admitsNamedMiss({ id: null, toolCalls: calls, requestText: text, lookups: requestLookups(calls, text), candidates: [mera] }), false);
 });
 
 test('"you asked for X, but" declines the name, so the track reads as a stand-in', () => {
