@@ -49,7 +49,22 @@ export interface WizardData {
     // IANA zone. '' = Auto (server zone), matching the admin sentinel.
     timezone: string;
     frequency: 'silent' | 'quiet' | 'moderate' | 'chatty' | 'aggressive';
+    // Who is on the mic: one of the station's personas, by id. '' = not
+    // chosen (the roster could not be read), which saves nothing.
+    personaId: string;
+    // That persona's name, for the summary before going on air.
+    personaName: string;
   };
+  // The location was offered from the browser's time zone once already; a
+  // return to the step never offers it again over what was picked since.
+  locationGuessed: boolean;
+  // Each persona's own voice slot, by persona id, as the station holds it:
+  // the Voice step auditions Kokoro in the chosen DJ's voice. Empty when the
+  // roster could not be read.
+  personaVoices: Record<string, { engine: string; voice: string }>;
+  // The DJ's first line, as the model wrote it in the Brain step's test. The
+  // Voice step speaks it; '' until a test answered with one.
+  djLine: string;
 
   // Destined for state/secrets.env, keyed by env-var name to match the
   // controller's allow list.
@@ -84,24 +99,40 @@ export const DEFAULT_DATA: WizardData = {
     lng: '76.7794',
     timezone: '',
     frequency: 'moderate',
+    personaId: '',
+    personaName: '',
   },
+  locationGuessed: false,
+  personaVoices: {},
+  djLine: '',
   apiKeys: {},
 };
 
 export type StepId = 'navidrome' | 'llm' | 'tts' | 'dj' | 'review';
 
-export const STEP_ORDER: StepId[] = ['navidrome', 'llm', 'tts', 'dj', 'review'];
+// The station is named first: it cannot fail, and every later step speaks of
+// the station by that name (the Brain step's test line, the Voice audition).
+export const STEP_ORDER: StepId[] = ['dj', 'navidrome', 'llm', 'tts', 'review'];
 // A station run by SUB/WAVE Cloud (status.hosted): its box agent manages the
 // LLM route and the voice engine, so those steps would only offer choices the
 // controller then ignores (setup/hosted.ts).
-export const HOSTED_STEP_ORDER: StepId[] = ['navidrome', 'dj', 'review'];
+export const HOSTED_STEP_ORDER: StepId[] = ['dj', 'navidrome', 'review'];
 
 export const STEP_LABELS: Record<StepId, string> = {
-  navidrome: 'Music source',
-  llm: 'LLM',
-  tts: 'TTS',
-  dj: 'DJ persona',
-  review: 'Review',
+  dj: 'Station',
+  navidrome: 'Music',
+  llm: 'Brain',
+  tts: 'Voice',
+  review: 'On air',
+};
+
+// What each stage of the chain is, in a few words, under its name.
+export const STEP_HINTS: Record<StepId, string> = {
+  dj: 'name and place',
+  navidrome: 'your library',
+  llm: 'what the DJ thinks with',
+  tts: 'what the DJ sounds like',
+  review: 'throw the switch',
 };
 
 // AbortSignal timeouts reject with TimeoutError; everything else (refused, DNS,
@@ -114,10 +145,140 @@ function fetchErrorMsg(err: unknown): string {
   return `could not reach the controller${m ? ` (${m})` : ''}`;
 }
 
-export function useWizard(hosted = false) {
+// The station's saved name, place and persona, as GET /settings answers.
+interface SavedStation {
+  station?: string;
+  timezone?: string;
+  activePersonaId?: string;
+  weather?: { locationName?: string; lat?: number | string; lng?: number | string };
+  llm?: { provider?: string; model?: string; baseUrl?: string; ollamaUrl?: string };
+  tts?: { defaultEngine?: string; heavyEnabled?: boolean };
+  personas?: { id?: string; tts?: { engine?: string; voice?: string } }[];
+}
+
+/** The Kokoro voice the DJ with this slot speaks in when the station's voice
+ * is Kokoro: the slot's own voice when it follows the station's engine or
+ * names Kokoro itself (schemas/persona.ts resolvePersonaVoiceSlot), and
+ * otherwise none, which is the engine's default. */
+export function kokoroVoiceOf(slot: { engine: string; voice: string } | undefined): string {
+  if (!slot || !slot.voice) return '';
+  return slot.engine === 'inherit' || slot.engine === 'kokoro' ? slot.voice : '';
+}
+
+const WIZARD_ENGINES: readonly WizardData['tts']['defaultEngine'][] = ['piper', 'kokoro', 'cloud', 'chatterbox', 'pocket-tts', 'remote', 'gemini'];
+
+/** A passed Navidrome test in a line: the server, and how much music is
+ * behind it when the server said. */
+export function connectedLine(j: { serverType?: string; serverVersion?: string; tracks?: number }): string {
+  const server = `${j.serverType || 'Subsonic'} v${j.serverVersion || ''}`.trim();
+  if (typeof j.tracks !== 'number') return server;
+  return `${server} · ${j.tracks.toLocaleString('en-US')} ${j.tracks === 1 ? 'track' : 'tracks'}`;
+}
+
+/** A model's test answer as a line to show and speak: its wrapping quotes
+ * off, and nothing at all for an answer too short to be a sentence (a model
+ * that said only "OK"). */
+export function spokenLine(sample: unknown): string {
+  const line = String(sample ?? '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+  return line.split(/\s+/).length >= 3 ? line : '';
+}
+
+/** What the Voice step speaks: the model's own line, or a plain ident. */
+export function auditionLine(djLine: string, stationName: string): string {
+  return djLine || `You're listening to ${stationName.trim() || 'SUB/WAVE'}.`;
+}
+
+/** Where the wizard opens: the stage named, when this station's wizard has
+ * it, with every stage before it open to go back to; the first otherwise. */
+export function openingStep(steps: readonly StepId[], startAt: string | null | undefined): number {
+  const i = steps.indexOf(startAt as StepId);
+  return i > 0 ? i : 0;
+}
+
+/** `fresh`: setup has never been finished on this station, so the wizard may
+ * offer guesses (the location from the browser's time zone) over defaults.
+ * `startAt`: a stage to open on (`/onboarding?rerun=1&step=llm`), for a
+ * station whose earlier stages were answered somewhere else: the desktop app
+ * asks the name and the music while the station downloads. */
+export function useWizard(hosted = false, fresh = false, startAt: string | null = null) {
   const auth = useAdminAuth();
   const [data, setData] = useState<WizardData>(DEFAULT_DATA);
-  const [stepIdx, setStepIdx] = useState(0);
+  const [stepIdx, setStepIdx] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
+  // The furthest step reached, so the chain lets a finished stage be reopened
+  // and never a stage ahead of the one being worked on.
+  const [reached, setReached] = useState(() => openingStep(hosted ? HOSTED_STEP_ORDER : STEP_ORDER, startAt));
+  // The saved station was read (or could not be): the Station step waits for
+  // this before it offers a guess, so a guess never lands under a saved value.
+  const [stationRead, setStationRead] = useState(false);
+
+  // A re-run opens on what the station is called and where it is now; before
+  // this the wizard opened on its own defaults and a save renamed the station.
+  useEffect(() => {
+    if (!auth.auth) return;
+    let live = true;
+    (async () => {
+      try {
+        const r = await auth.adminFetch('/settings', { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) return;
+        // GET /settings answers the stored settings under `values`.
+        const saved = ((await r.json()) as { values?: SavedStation }).values ?? {};
+        if (!live) return;
+        // A station never set up holds the controller's defaults, not a
+        // choice: the wizard opens on its own there (the stock Ollama model).
+        const llm = fresh ? undefined : saved.llm;
+        const engine = fresh ? undefined : WIZARD_ENGINES.find((e) => e === saved.tts?.defaultEngine);
+        const personaVoices: WizardData['personaVoices'] = {};
+        for (const p of Array.isArray(saved.personas) ? saved.personas : []) {
+          if (typeof p?.id !== 'string' || !p.id) continue;
+          personaVoices[p.id] = {
+            engine: typeof p.tts?.engine === 'string' ? p.tts.engine : '',
+            voice: typeof p.tts?.voice === 'string' ? p.tts.voice : '',
+          };
+        }
+        setData((d) => ({
+          ...d,
+          personaVoices,
+          // The model and the voice the station runs on now, so going through
+          // a re-run to change one thing leaves the others as they are. Keys
+          // are never read back: a blank key field saves nothing.
+          ...(llm && typeof llm.provider === 'string' && llm.provider && typeof llm.model === 'string' && llm.model
+            ? {
+              llm: {
+                ...d.llm,
+                provider: llm.provider,
+                model: llm.model,
+                baseUrl: typeof llm.baseUrl === 'string' ? llm.baseUrl : '',
+                ollamaUrl: typeof llm.ollamaUrl === 'string' && llm.ollamaUrl ? llm.ollamaUrl : d.llm.ollamaUrl,
+              },
+            }
+            : {}),
+          ...(engine
+            ? { tts: { ...d.tts, defaultEngine: engine, heavyEnabled: saved.tts?.heavyEnabled === true || d.tts.heavyEnabled } }
+            : {}),
+          dj: {
+            ...d.dj,
+            stationName: typeof saved.station === 'string' && saved.station ? saved.station : d.dj.stationName,
+            timezone: typeof saved.timezone === 'string' ? saved.timezone : d.dj.timezone,
+            personaId: typeof saved.activePersonaId === 'string' ? saved.activePersonaId : d.dj.personaId,
+            ...(saved.weather && saved.weather.lat != null && saved.weather.lng != null
+              ? {
+                locationName: String(saved.weather.locationName ?? d.dj.locationName),
+                lat: String(saved.weather.lat),
+                lng: String(saved.weather.lng),
+              }
+              : {}),
+          },
+        }));
+      } catch {
+        // The wizard still works, on its defaults.
+      } finally {
+        if (live) setStationRead(true);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [auth, fresh]);
 
   // What the station plays from now, so the music step opens on it and a
   // Navidrome choice on a router station actually switches it back.
@@ -143,12 +304,18 @@ export function useWizard(hosted = false) {
 
   const steps = hosted ? HOSTED_STEP_ORDER : STEP_ORDER;
   const step = steps[stepIdx];
-  const next = useCallback(() => setStepIdx(i => Math.min(i + 1, steps.length - 1)), [steps]);
+  const next = useCallback(() => {
+    setStepIdx(i => {
+      const to = Math.min(i + 1, steps.length - 1);
+      setReached(r => Math.max(r, to));
+      return to;
+    });
+  }, [steps]);
   const back = useCallback(() => setStepIdx(i => Math.max(i - 1, 0)), []);
   const goto = useCallback((id: StepId) => {
     const i = steps.indexOf(id);
-    if (i >= 0) setStepIdx(i);
-  }, [steps]);
+    if (i >= 0 && i <= reached) setStepIdx(i);
+  }, [steps, reached]);
 
   const patch = useCallback((p: Partial<WizardData> | ((d: WizardData) => Partial<WizardData>)) => {
     setData(d => {
@@ -168,8 +335,8 @@ export function useWizard(hosted = false) {
         body: JSON.stringify(creds),
         signal: AbortSignal.timeout(15000),
       });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; error?: string };
-      const result = { ok: !!j.ok, msg: j.ok ? `${j.serverType || 'Subsonic'} v${j.serverVersion || ''}` : (j.error || `controller returned HTTP ${r.status}`) };
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; serverType?: string; serverVersion?: string; tracks?: number; error?: string };
+      const result = { ok: !!j.ok, msg: j.ok ? connectedLine(j) : (j.error || `controller returned HTTP ${r.status}`) };
       patch({ navidromeTest: result });
       return result;
     } catch (err: unknown) {
@@ -179,6 +346,8 @@ export function useWizard(hosted = false) {
     }
   }, [auth, patch]);
 
+  // The test asks for the DJ's first line on this station; `station` is the
+  // name as the Station step has it (the wizard commits a step on Next).
   const testLlm = useCallback(async (values: WizardData['llm']) => {
     // 60s sits above the controller's 45s generateText abort, so a slow model
     // surfaces the server's error rather than a client timeout.
@@ -186,19 +355,21 @@ export function useWizard(hosted = false) {
       const r = await auth.adminFetch('/onboarding/test-llm', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, station: data.dj.stationName }),
         signal: AbortSignal.timeout(60000),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; sample?: string; error?: string };
-      const result = { ok: !!j.ok, msg: j.ok ? `responded: "${j.sample}"` : (j.error || `controller returned HTTP ${r.status}`) };
-      patch({ llmTest: result });
+      const line = j.ok ? spokenLine(j.sample) : '';
+      const result = { ok: !!j.ok, msg: j.ok ? (line || 'the model answered') : (j.error || `controller returned HTTP ${r.status}`) };
+      // An answer with no line clears the last one: it was another model's.
+      patch({ llmTest: result, ...(j.ok ? { djLine: line } : {}) });
       return result;
     } catch (err: unknown) {
       const result = { ok: false, msg: fetchErrorMsg(err) };
       patch({ llmTest: result });
       return result;
     }
-  }, [auth, patch]);
+  }, [auth, patch, data.dj.stationName]);
 
   // What a DJ Brain key includes. Never throws.
   const checkDjBrain = useCallback(async (baseUrl: string, apiKey: string): Promise<DjBrainCheckResult> => {
@@ -299,6 +470,7 @@ export function useWizard(hosted = false) {
       station: data.dj.stationName,
       // '' = Auto; sent so a picked city's zone reaches settings.update().
       timezone: data.dj.timezone,
+      activePersonaId: data.dj.personaId,
       apiKeys,
     };
     // Hosted: never send the LLM, the voice engine or provider keys. The box
@@ -318,6 +490,9 @@ export function useWizard(hosted = false) {
     data,
     patch,
     hosted,
+    fresh,
+    stationRead,
+    reached,
     steps,
     step,
     stepIdx,
