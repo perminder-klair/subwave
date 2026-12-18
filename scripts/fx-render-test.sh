@@ -12,7 +12,8 @@
 #   scripts/fx-render-test.sh render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop]
 #       Phase 1 — render the a→b transition with the production envelope logic
 #       (mirrored from radio.liq) and print an RMS-over-time table. Default
-#       renders every variant.
+#       renders every variant. EP=false renders the blend and the loop with
+#       the equal-power switch off.
 #   scripts/fx-render-test.sh xchain
 #       Regression checks for distinct tracks, repeated files/jingles and
 #       metadata replay; every transition must buffer its outgoing stamp.
@@ -64,7 +65,8 @@
 #       sink into a hole (it once fell to -11.8 dB), the blend and the loop
 #       must hold the equal-power level and fall back to linear with the switch
 #       off. Also sends one burst through the washout and counts its tail:
-#       fifteen falling repeats, then silence.
+#       fifteen falling repeats, then silence, and bounds its worst case, a
+#       tone that repeats exactly at the tap (+5.0 dB, allowed +6).
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams must not leave never-started clocks
 #       behind (a_source/b_source built but unused on a jingle seam leaked ~3
@@ -213,6 +215,11 @@ blend_on   = mode == "blend"
 dissolve_on = mode == "dissolve"
 chop_on    = mode == "chop"
 loop_on    = mode == "loop"
+# radio.liq's equal-power switch (EP=false renders the blend and the loop on
+# their linear faders, as a station with the switch off airs them).
+eq_on      = environment.get(default="true", "EP") == "true"
+eq_blend   = eq_on and blend_on
+eq_loop    = eq_on and loop_on
 loop_bar   = float_of_string(default=2.0, environment.get(default="2.0", "BAR"))
 
 q = request.queue(id="q")
@@ -242,7 +249,7 @@ def t(a, b) =
       fade.out(duration=d, type="log", a.source)
     elsif loop_on then
       a.source
-    elsif blend_on then
+    elsif eq_blend then
       equal_power_fade(span=d, rising=false, a.source)
     else
       fade.out(duration=d, a.source)
@@ -579,7 +586,7 @@ def t(a, b) =
       def loop_gain() =
         e = source.elapsed(loop_src)
         e = if e < 0. then 0. else e end
-        if e >= d then 0.0 else cos(half_pi * e / d) end
+        if e >= d then 0.0 elsif eq_loop then cos(half_pi * e / d) else 1.0 - e / d end
       end
       # Built on tracks, as radio.liq (the per-frame `remaining` walk).
       loop_in = source.tracks(a_src)
@@ -595,7 +602,7 @@ def t(a, b) =
     else a_src end
   b_fade = if chop_on then chop_dd else d end
   b_src =
-    if blend_on or loop_on then
+    if eq_blend or eq_loop then
       equal_power_fade(span=b_fade, rising=true, b.source)
     else
       fade.in(duration=b_fade, b.source)
@@ -674,7 +681,7 @@ LIQ
   esac
   for m in $modes; do
     echo "== render: $m =="
-    liq render.liq -e MODE="$m" -e BAR="${BAR:-2.0}" -e OUT="render-$m.wav" | grep -Ei "RENDER:|error|early computation" || true
+    liq render.liq -e MODE="$m" -e BAR="${BAR:-2.0}" -e EP="${EP:-true}" -e OUT="render-$m.wav" | grep -Ei "RENDER:|error|early computation" || true
     echo "--- RMS over time ($m) — transition region ---"
     rms_table "$WORK/render-$m.wav" 2>/dev/null | sed -n '90,140p' || true
     echo "wav: $WORK/render-$m.wav"
@@ -837,6 +844,28 @@ ROWS
       || { echo "GESTURES FAIL — the washout over a short seam leaves its band"; fail=1; }
   else
     echo "GESTURES FAIL — the short washout did not render"; fail=1
+  fi
+
+  # THE COMB'S PEAK. The send is sized for repeats whose POWERS add, which is
+  # what a track that does not repeat itself gives. A tone that repeats exactly
+  # at the tap (100 Hz, thirty cycles in 0.30 s) adds in AMPLITUDE instead: the
+  # worst case there is, measured +5.0 dB over the track for about three
+  # seconds (half a hertz off the peak it is 5 to 10 dB under). It is bounded
+  # here so a change to the send or the step cannot raise it unnoticed; the bus
+  # compressor is what meets it on air.
+  ffmpeg -v error -y -f lavfi -i "sine=frequency=100:duration=60" -af volume=0.4 -ar 44100 -ac 2 "$WORK/gest-peak.wav"
+  if gest_render gest-peaked.wav gest-peak.wav gest-sil.wav ',liq_washout="true",liq_washout_delay="0.30"' ""; then
+    local pref pmax=-99 t v
+    pref=$(gest_rms gest-peaked.wav 15 20)
+    for t in 48 49 50 51 52 53 54 55; do
+      v=$(gest_rms gest-peaked.wav "$t" 1)
+      pmax=$(awk -v a="$pmax" -v v="$v" -v r="$pref" 'BEGIN{d = v - r; print (d > a) ? d : a}')
+    done
+    printf '  washout on a tone at the comb peak: loudest second %+.1f dB against the steady level (allowed +6.0)\n' "$pmax"
+    awk -v m="$pmax" 'BEGIN{exit !(m <= 6.0 && m > -20)}' \
+      || { echo "GESTURES FAIL — the washout's worst case on a tone at the tap is over its bound"; fail=1; }
+  else
+    echo "GESTURES FAIL — the comb-peak washout did not render"; fail=1
   fi
 
   [ "$fail" = 0 ] || return 1
@@ -1661,5 +1690,5 @@ case "${1:-}" in
   xdur)   xdur ;;
   gestures) gestures ;;
   xchain) xchain ;;
-  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | orphans | xdur | xchain"; exit 2 ;;
+  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | gestures | orphans | xdur | xchain"; exit 2 ;;
 esac

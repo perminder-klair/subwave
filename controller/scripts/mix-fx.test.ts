@@ -362,6 +362,34 @@ test('a locked pair blends over whole bars at the floor, not a flat 6.0 s', () =
   }
 });
 
+test('a bar that misses a bound by less than the quantise is taken at the bound', () => {
+  // Judged to the nanosecond, three half bars at 120.1 BPM (5.99 s) were under
+  // the 6 s floor and five at 119.9 (10.01 s) over a 10 s ceiling, so a hair
+  // of tempo moved a locked blend from 6.0 to 8.0 s and a washout from 10.0 to
+  // 8.0 s, at the commonest tempo there is.
+  for (const bpm of [119, 119.5, 119.9, 120, 120.1, 120.5, 121]) {
+    const t = { bpm, key: '8A' };
+    const pair = crossSecondsFor(t, t, { maxSec: 10 })!;
+    assert.ok(pair >= 6 && pair <= 6.1, `${bpm} BPM: a locked pair blends over the bar at the floor, got ${pair}s`);
+    const wash = washoutCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(wash >= 9.9 && wash <= 10, `${bpm} BPM: washout ${wash}s stays at the ceiling's bar`);
+    const loop = loopCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(loop >= 9.9 && loop <= 10, `${bpm} BPM: loop ${loop}s keeps five loops`);
+  }
+  // Never past a bound: the multiple is clamped onto it.
+  for (let bpm = 60; bpm <= 200; bpm += 0.7) {
+    const t = { bpm, key: '8A' };
+    const pair = crossSecondsFor(t, t, { maxSec: 10 })!;
+    assert.ok(pair >= 6 && pair <= 10, `${bpm} BPM: pair ${pair}s`);
+    const wash = washoutCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(wash >= 8 && wash <= 10, `${bpm} BPM: washout ${wash}s`);
+    const loop = loopCrossSecondsFor({ bpm, key: null }, 10);
+    assert.ok(loop >= 8 && loop <= 10, `${bpm} BPM: loop ${loop}s`);
+  }
+  // Past the tolerance the next bar is still the answer (124 BPM: 5.81 s).
+  assert.equal(crossSecondsFor({ bpm: 124, key: '8A' }, { bpm: 124, key: '8A' }, { maxSec: 10 }), 7.7);
+});
+
 test('a whole-bar snap already in range is kept, and the intro cap is part of the range', () => {
   const a = { bpm: 120, key: '8A' };
   const b = { bpm: 126, key: '9A' };

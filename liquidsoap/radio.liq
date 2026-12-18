@@ -1043,11 +1043,14 @@ def dj_transition(a, b) =
   # -3.7 dB and -3.4 dB, and neither reads above the steady level anywhere.
   # The same switch as the plain seam, so with it off every gesture renders as
   # before. Never on a delayed clip seam, whose two sides fade over the cue
-  # lead, and a blend stacked with another gesture keeps that gesture's own
-  # fader. The sweep, the chop and the washout stay on theirs: each was tuned
+  # lead, and never into or out of a bed or a pause break (subwave_kind), which
+  # the plain seam leaves on linear faders too: a loop keeps its stamp when a
+  # bed is queued behind its track, so that seam would otherwise be the one
+  # seam into a bed on this curve. A blend stacked with another gesture keeps
+  # that gesture's own fader. The sweep, the chop and the washout stay on theirs: each was tuned
   # against the log or exp fade it rides (`fx-render-test.sh sweepstep`), and
   # the dissolve's wash already fills the middle (+1.4 dB at its peak).
-  eq_gesture = equal_power_crossfade() and b_delay == 0.
+  eq_gesture = equal_power_crossfade() and b_delay == 0. and a.metadata["subwave_kind"] == "" and b.metadata["subwave_kind"] == ""
   eq_blend = eq_gesture and blending and not washing and not sweeping and not chopping and not dissolving
   eq_loop = eq_gesture and looping
   # FADE SHAPE per effect. exp drops the dry EARLY so the washout's tail reads
@@ -1072,9 +1075,7 @@ def dj_transition(a, b) =
       fade.out(duration=a_fade, type="log", initial_metadata=a.metadata, a.source)
     elsif looping then
       a.source
-    elsif eq_blend then
-      equal_power_fade(span=d, rising=false, a.source)
-    elsif equal_power_seam then
+    elsif equal_power_seam or eq_blend then
       equal_power_fade(span=d, rising=false, a.source)
     else
       fade.out(duration=a_fade, initial_metadata=a.metadata, a.source)
@@ -1260,7 +1261,11 @@ def dj_transition(a, b) =
       # that does not repeat itself their POWERS add. The send is scaled by
       # that sum so the tail sits at one level whatever the tap: nominally
       # -4 dB under the track, measured -6.8 dB on pink noise once the
-      # darkening lowpass has had its share.
+      # darkening lowpass has had its share. A sustained tone that repeats
+      # exactly at the tap adds in amplitude instead: +5.0 dB over the track
+      # for about three seconds at 100 Hz, 5 to 10 dB under it half a hertz
+      # off the peak. `fx-render-test.sh gestures` bounds it at +6 dB, and the
+      # bus compressor meets it on air.
       tap_pow = pow(10., tap_db / 10.)
       taps_pow = tap_pow * (1. - pow(tap_pow, 15.)) / (1. - tap_pow)
       send_peak = pow(10., -4. / 20.) / sqrt(taps_pow)

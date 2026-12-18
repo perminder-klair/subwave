@@ -2383,7 +2383,7 @@ class Queue {
   // them), and applyMixTransition's ending-aware canvas is narrowed, never
   // widened — the pair value wins only when SHORTER, so a cold ending's tight
   // cut survives a clash's long wash and a measured fade never doubles under a
-  // locked pair's 4s blend.
+  // locked pair's tight blend (the first bar at or past 6 s).
   // The successor's instrumental runway on air: its measured intro, moved onto
   // the trimmed timeline, so a blend is sized against the runway it will
   // actually have, not the one its file starts with. null when unmeasured.

@@ -58,7 +58,7 @@ test('the fader is cos out and sin^1.5 in over the elapsed fraction of its span,
 
 test('both sides span the full buffer and keep the linear fade otherwise', () => {
   assert.match(radio,
-    /elsif equal_power_seam then\s+equal_power_fade\(span=d, rising=false, a\.source\)\s+else\s+fade\.out\(duration=(?:d|a_fade), initial_metadata=a\.metadata, a\.source\)/,
+    /elsif equal_power_seam(?: or eq_blend)? then\s+equal_power_fade\(span=d, rising=false, a\.source\)\s+else\s+fade\.out\(duration=(?:d|a_fade), initial_metadata=a\.metadata, a\.source\)/,
     // a_fade where the stem-blend clip seam alignment (#1933) is present: it
     // equals d on every seam that is not a clip seam, so on every equal-power one.
     'outgoing: equal-power over d, else the unchanged linear fade.out');

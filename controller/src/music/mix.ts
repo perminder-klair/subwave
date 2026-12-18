@@ -302,14 +302,18 @@ export function crossSecondsFor(
   // 4 s is under the 6 s floor, so every locked pair aired at exactly 6.0 s
   // whatever its tempo (3.2 bars at 128 BPM). A whole-bar snap that already
   // lands in the range is kept as it always was; otherwise the nearest half
-  // bar in the range (snapWithin), else the clamped length unsnapped.
+  // bar in the range (snapWithin), else the clamped length unsnapped. A bar
+  // that misses a bound by less than the quantise is taken AT the bound
+  // (SNAP_EDGE_TOLERANCE_SEC).
   let out = Math.max(lo, Math.min(hi, secs));
   const curTimingBpm = timingBpm(cur.bpm);
   if (curTimingBpm != null) {
     const barSec = (4 * 60) / curTimingBpm;
     if (barSec > 0) {
       const whole = Math.max(1, Math.round(secs / barSec)) * barSec;
-      if (whole >= 3 && whole <= 14 && whole >= lo && whole <= hi) out = whole;
+      if (whole >= 3 && whole <= 14 && whole >= lo - SNAP_EDGE_TOLERANCE_SEC && whole <= hi + SNAP_EDGE_TOLERANCE_SEC) {
+        out = Math.max(lo, Math.min(hi, whole));
+      }
       else out = snapWithin(out, barSec / 2, lo, hi) ?? out;
     }
   }
@@ -317,22 +321,32 @@ export function crossSecondsFor(
   return Math.round(out * 10) / 10;
 }
 
+// How far outside its range a bar multiple may fall and still be taken, at the
+// bound. Every length is quantised to 0.1 s after the snap, so the stamp is
+// already up to that far off the bar; judged to the nanosecond instead, a
+// multiple a few hundredths past a bound was refused and the length fell a
+// whole half bar away. At 120.1 BPM three half bars are 5.99 s, so a locked
+// pair blended over 8.0 s where 120 BPM took 6.0, and at 119.9 five half bars
+// are 10.01 s, so a washout under a 10 s ceiling took 8.0 s where 120 took
+// 10.0: the commonest tempo sat on a 2 s cliff. The bound itself is never
+// passed: the length is clamped onto it.
+const SNAP_EDGE_TOLERANCE_SEC = 0.1;
+
 // The multiple of `unitSec` inside [lo, hi] nearest `target`, the shorter on a
-// tie, or null when the range holds none. The unit a caller passes for a
+// tie, or null when the range holds none. A multiple within
+// SNAP_EDGE_TOLERANCE_SEC of a bound counts, as the bound. The unit a caller passes for a
 // fallback is HALF a bar of the octave-safe pulse: that pulse folds a tempo of
 // 110 BPM and up to half-time, so its half bar is one whole bar of such a
 // track and two beats of a slower one, never a fraction of a beat.
 function snapWithin(target: number, unitSec: number, lo: number, hi: number): number | null {
   if (!(unitSec > 0) || !(hi >= lo)) return null;
-  // A hair of tolerance: a multiple that IS the bound must not be lost to
-  // floating point (5 x 1.875 against a 9.375 ceiling).
   const eps = 1e-9;
-  const first = Math.ceil((lo - eps) / unitSec);
-  const last = Math.floor((hi + eps) / unitSec);
+  const first = Math.ceil((lo - SNAP_EDGE_TOLERANCE_SEC - eps) / unitSec);
+  const last = Math.floor((hi + SNAP_EDGE_TOLERANCE_SEC + eps) / unitSec);
   if (first < 1 && last < 1) return null;
   let best: number | null = null;
   for (let n = Math.max(1, first); n <= last; n++) {
-    const v = n * unitSec;
+    const v = Math.max(lo, Math.min(hi, n * unitSec));
     if (best == null || Math.abs(v - target) < Math.abs(best - target) - eps) best = v;
   }
   return best;
@@ -567,7 +581,7 @@ export function washoutCrossSecondsFor(a: Analysis, maxSec: number | null = null
     // 12 s target always overshot the ceiling, and the clamp put every washout
     // on exactly 10.0 s, off the bar (5.3 bars at 128 BPM). The nearest half
     // bar under the ceiling instead (crossSecondsFor's snapWithin).
-    if (secs < lo || secs > ceil) {
+    if (secs < lo - SNAP_EDGE_TOLERANCE_SEC || secs > ceil + SNAP_EDGE_TOLERANCE_SEC) {
       const clamped = Math.max(lo, Math.min(ceil, secs));
       secs = snapWithin(clamped, barSec / 2, lo, ceil) ?? clamped;
     }
@@ -623,8 +637,8 @@ export function loopCrossSecondsFor(a: Analysis, maxSec: number | null = null): 
     // (10.0 s was 5.3 loops of a 1.88 s bar). With no such count the clamp
     // stands.
     if (secs > ceil) {
-      const fit = Math.floor((ceil + 1e-9) / bar);
-      if (fit >= 3 && fit * bar >= lo) secs = fit * bar;
+      const fit = Math.floor((ceil + SNAP_EDGE_TOLERANCE_SEC + 1e-9) / bar);
+      if (fit >= 3 && fit * bar >= lo - SNAP_EDGE_TOLERANCE_SEC) secs = fit * bar;
     }
   }
   secs = Math.max(lo, Math.min(ceil, secs));

@@ -177,11 +177,12 @@ test('liquidsoap/radio.liq: the three ducks run on the bus track, under one muxe
 
 test('liquidsoap/radio.liq: the gesture curve follows the equal-power switch and never a delayed clip seam', () => {
   const radio = code(join(repo, 'liquidsoap', 'radio.liq'));
-  assert.ok(radio.includes('  eq_gesture = equal_power_crossfade() and b_delay == 0.'), 'one switch, and only where both fades span d');
+  assert.ok(radio.includes('  eq_gesture = equal_power_crossfade() and b_delay == 0. and a.metadata["subwave_kind"] == "" and b.metadata["subwave_kind"] == ""\n'),
+    'one switch, only where both fades span d, and never a bed or pause seam (the plain seam\'s own exclusion)');
   assert.ok(radio.includes('  eq_blend = eq_gesture and blending and not washing and not sweeping and not chopping and not dissolving'),
     'a blend stacked with another gesture keeps that gesture\'s fader');
   assert.ok(radio.includes('  eq_loop = eq_gesture and looping'));
-  assert.match(radio, /elsif eq_blend then\s+equal_power_fade\(span=d, rising=false, a\.source\)/, 'outgoing blend');
+  assert.match(radio, /elsif equal_power_seam or eq_blend then\s+equal_power_fade\(span=d, rising=false, a\.source\)/, 'outgoing blend');
   assert.ok(radio.includes('if e >= d then 0.0 elsif eq_loop then cos(half_pi * e / d) else 1.0 - e / d end'),
     'the loop falls back to the linear ride with the switch off');
   // Decided after the delay and the arming lines it reads.
