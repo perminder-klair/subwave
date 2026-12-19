@@ -2059,7 +2059,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         open={gridOptIn !== null}
         onOpenChange={open => { if (!open) setGridOptIn(null); }}
         title="Enable whole-track Beat This grids?"
-        description="New Style Stems needs whole-track beat grids to match transitions. Enabling them is a permanent opt-in and cannot be undone. The analyzer can prepare grids in the background, using CPU or GPU resources. You can pause background preparation in Library settings and manage transition preparation in Library → Stems."
+        description="New Style Stems needs whole-track beat grids to match transitions. The analyzer can prepare grids in the background, using CPU or GPU resources. You can pause background preparation or turn grids off again in Library settings, and manage transition preparation in Library → Stems. While grids are off, New Style Stems stand down to the normal transition."
         confirmLabel="Enable grids"
         cancelLabel="Cancel"
         onConfirm={() => { void confirmStemGridOptIn(); }}
