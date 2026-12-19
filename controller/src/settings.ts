@@ -24,7 +24,6 @@ import { readFile, unlink, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { STATE_DIR } from './config.js';
 import { writeFileAtomic } from './util/atomic-file.js';
-import { envStr } from './util/env.js';
 import { DEFAULT_THEME_ID, isValidThemeId, listThemes } from './themes.js';
 import { isValidTimezone, setStationTimezone } from './time.js';
 // The bitrate vocabularies are no longer read here — the archive/stream
@@ -2667,13 +2666,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // 500 → 1000 (#1257) — at the measured ~13 MB/track a 500 GB budget stops
     // short of a ~50k-track library.
     const au = parseSettingsPatchKey<Record<string, unknown>>('audio', patch.audio);
-    if (au.wholeTrackBeatGrids !== undefined) {
-      const wholeTrackEnabled = cur.audio.wholeTrackBeatGrids
-        ?? envStr('ANALYZE_DOWNBEATS', '').trim().toLowerCase() === 'beat-this';
-      if (wholeTrackEnabled && au.wholeTrackBeatGrids !== true) {
-        throw new Error('Whole-track Beat This grids are a one-way opt-in and cannot be disabled.');
-      }
-    }
     for (const k of [
       'embeddings',
       'vocalActivity',

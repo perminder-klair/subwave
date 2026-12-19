@@ -157,7 +157,8 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   assert.equal(lastGridComplete, true);
   assert.equal(facetRequests, beforeMeasurement + 1);
   delete process.env.MUSIC_LIBRARY_PATH;
-  await assert.rejects(wholeTrack(false), /one-way opt-in/);
+  await wholeTrack(false);
+  assert.equal((await prepareWholeBeatGrid(legacy)).outcome, 'unavailable');
   db.close();
   await db.open({ embeddingDim: 8 });
   await wholeTrack(true);
@@ -434,22 +435,10 @@ test('queue handoff runs during grid preparation and reuses the verified grid on
     }
     // Off, a saved grid is kept and nothing airs on it, whatever the
     // analyzer's own window-grid switch says.
-    const { setCache } = await import('../src/settings/store.js');
-    const settingsFile = join(state, 'settings.json');
-    const savedSettings = await readFile(settingsFile, 'utf8');
-    const unopted = JSON.parse(savedSettings);
-    delete unopted.audio.wholeTrackBeatGrids;
-    try {
-      await writeFile(settingsFile, JSON.stringify(unopted));
-      setCache(null);
-      await settings.load();
-      assert.equal(cachedWholeBeatGrid(id), null);
-      assert.doesNotMatch(await handoff(), /subwave_grid/);
-    } finally {
-      await writeFile(settingsFile, savedSettings);
-      setCache(null);
-      await settings.load();
-    }
+    await wholeTrack(false);
+    assert.equal(cachedWholeBeatGrid(id), null);
+    assert.doesNotMatch(await handoff(), /subwave_grid/);
+    await wholeTrack(true);
     db.clearTrackAudio(id);
     assert.equal(cachedWholeBeatGrid(id), null);
     assert.doesNotMatch(await handoff(), /subwave_grid/);
@@ -790,9 +779,9 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   await prepareQueuedWholeBeatGrid([{ id: 'opt-in-pick', duration: 120 }]);
   assert.equal(lastGridDevice, 'gpu');
   process.env.ANALYZE_DOWNBEATS = 'beat-this';
-  await assert.rejects(settings.update({ audio: { wholeTrackBeatGrids: false } }), /one-way opt-in/);
-  assert.equal(wholeBeatGridEnabled(), true);
-  assert.ok(cachedWholeBeatGrid('opt-in-test'));
+  await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  assert.equal(wholeBeatGridEnabled(), false);
+  assert.equal(cachedWholeBeatGrid('opt-in-test'), null);
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
 });
 

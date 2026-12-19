@@ -34,7 +34,8 @@ before(async () => {
   await settings.load();
   const personas = settings.get().personas.map((persona, index) =>
     index === 0 ? { ...persona, djMode: true } : persona);
-  await settings.update({ personas });
+  // Grids on, so pair drain is the only reason New Style Stems could stand down.
+  await settings.update({ personas, audio: { wholeTrackBeatGrids: true } });
 });
 
 test('pairDrain off turns the held drain off under a DJ-mode persona', async () => {

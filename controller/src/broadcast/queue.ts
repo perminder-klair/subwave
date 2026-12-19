@@ -2387,16 +2387,19 @@ class Queue {
       && !!settings.getEffectivePersona()?.djMode;
   }
 
-  // Say once, when it starts, that New Style Stems are switched on but cannot
-  // run, and once when they can again; never on every drain.
+  // Say once, when it starts or its reason changes, that New Style Stems are
+  // switched on but cannot run, and once when they can again; never on every
+  // drain.
   private newStyleStandDownLogged: string | null = null;
   private noteNewStyleStandDown() {
     const reason = newStyleStandDown();
     if (reason === this.newStyleStandDownLogged) return;
     if (reason === 'pair-drain-off') {
       this.log('warn', 'New Style Stems stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
+    } else if (reason === 'grids-off') {
+      this.log('warn', 'New Style Stems stand down: whole-track beat grids are off, so no grid or prepared cue is read. Seams use the normal transition until grids are back on.');
     } else if (this.newStyleStandDownLogged) {
-      this.log('mix', 'New Style Stems can run again: Pair-aware transitions are on.');
+      this.log('mix', 'New Style Stems can run again.');
     }
     this.newStyleStandDownLogged = reason;
   }

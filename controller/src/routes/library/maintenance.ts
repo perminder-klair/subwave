@@ -75,18 +75,11 @@ router.get('/library/stem-beats/candidates', requireAdmin, (_req, res) => {
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
   const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
-  try {
-    await settings.update({ audio: {
-      ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
-      ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
-      ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),
-    } });
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('one-way opt-in')) {
-      return res.status(409).json({ error: error.message });
-    }
-    throw error;
-  }
+  await settings.update({ audio: {
+    ...(paused !== undefined ? { beatGridBackgroundPaused: paused } : {}),
+    ...(enabled !== undefined ? { wholeTrackBeatGrids: enabled } : {}),
+    ...(pickTimeDevice !== undefined ? { beatGridPickTimeDevice: pickTimeDevice } : {}),
+  } });
   return res.json(beatGridStatus());
 });
 
