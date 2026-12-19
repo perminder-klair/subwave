@@ -126,6 +126,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - Both sides of a rendered seam are gained by `music/loudness.ts` `resolveGainDb`, never from the analyzer's LUFS.
 - The Opus encoder is hard CBR (`vbr="none"`): `<burst-size>` is bytes, and VBR idle silence stretched a new listener's burst back past the pause (#2138).
 - Loudness and peak are one whole-file measurement (`loudness` v2, stamped `loudness_version`); nothing that measures less may overwrite it. The `edges` facet outranks the window figures in silence trim.
+- **A rendered stem clip is measured, never judged, and never made late** (`clip_qa.py`, log only until #2636's later steps): kick drift has one sign on every path, Hot Mix included (B − A, positive when the incoming kick is late), its metre is the grid's own count (`music/bar-metre.ts`), never 4/4 by default, and the verifier spends only what is left of the request's own `answer_within_ms`, nothing without one (`broadcast.md`, Clip verifier).
 - **Two basslines never play at once on a Hot Mix seam**: bass moves on each track's DESK BASS POT (a 70 Hz shelf to −26 dB, never a blend into a high-pass) and swaps in 140 ms ending 10 ms before the incoming punch; the safe out cuts the outgoing pot once, fast (`liquidsoap/CLAUDE.md`).
 
 **Library, picker, LLM, TTS** (`music.md`, `broadcast.md`)

@@ -308,8 +308,9 @@ def t_clean():
     # one is measured, and no beat is counted twice.
     assert has(qa, "kick_drift_segments") == 16, f"{qa['kick_drift_segments']} beats measured, expected 16"
     # The grid has no attack to rise through the kick band: the 55 Hz kick's
-    # rise reads one 0.998 ms frame late against it, on every beat.
-    assert has(qa, "kick_drift_grid_ms") == 1.0 and has(qa, "kick_drift_grid_median_ms") == 1.0, \
+    # rise reads one 0.998 ms frame late against it, on every beat, which in
+    # the B - A sign (incoming minus outgoing) is the grid 1 ms early.
+    assert has(qa, "kick_drift_grid_ms") == -1.0 and has(qa, "kick_drift_grid_median_ms") == -1.0, \
         f"grid drift {qa['kick_drift_grid_ms']} / median {qa['kick_drift_grid_median_ms']}"
     assert has(qa, "kick_drift_grid_segments") == 16, f"{qa['kick_drift_grid_segments']} grid beats, expected 16"
     assert has(qa, "vocal_overlap_sec") == 0.0, f"vocal overlap {qa['vocal_overlap_sec']}"
@@ -338,27 +339,29 @@ def t_vocal_over_muted_beat():
 # --- One defect per clip ----------------------------------------------------
 
 def t_kick_drift():
+    # The loop (outgoing) 40 ms late is the incoming 40 ms early: B - A = -40,
+    # the sign #2633's Hot Mix offset prints.
     qa = case("kick_drift_40ms", loop_offset=0.040)
-    assert abs(has(qa, "kick_drift_ms") - 40.0) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~40"
-    assert abs(has(qa, "kick_drift_median_ms") - 40.0) <= 2.0, f"median {qa['kick_drift_median_ms']}, expected ~40"
-    # The grid reading sits ~1-3 ms late on this kick: a 55 Hz attack takes that
-    # long to rise through the kick-band filter, and a grid pulse has no rise.
-    assert abs(has(qa, "kick_drift_grid_ms") - 40.0) <= 5.0, f"grid drift {qa['kick_drift_grid_ms']}, expected ~40"
+    assert abs(has(qa, "kick_drift_ms") + 40.0) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~-40"
+    assert abs(has(qa, "kick_drift_median_ms") + 40.0) <= 2.0, f"median {qa['kick_drift_median_ms']}, expected ~-40"
+    # The grid reading sits ~1-3 ms further on this kick: a 55 Hz attack takes
+    # that long to rise through the kick-band filter, and a grid pulse has no rise.
+    assert abs(has(qa, "kick_drift_grid_ms") + 40.0) <= 5.0, f"grid drift {qa['kick_drift_grid_ms']}, expected ~-40"
 
 
 def t_kick_drift_tiled():
     # The legacy wrap: a 2.057 s loop bar in 2 s slots puts beat k of every
     # slot k x 14.25 ms late, so the worst beat is ~43 ms and the first is on.
     qa = case("tiled_loop_bar_57ms_long", loop_bar_sec=BAR + 0.057)
-    assert abs(has(qa, "kick_drift_ms") - 42.75) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~43"
-    # F4: beats read 0, 14.25, 28.5, 42.75 ms in every bar: the median is ~21.4,
-    # half the worst, which is why both are reported.
-    assert abs(has(qa, "kick_drift_median_ms") - 21.4) <= 3.0, f"median {qa['kick_drift_median_ms']}, expected ~21"
+    assert abs(has(qa, "kick_drift_ms") + 42.75) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~-43"
+    # F4: beats read 0, -14.25, -28.5, -42.75 ms in every bar: the median is
+    # ~-21.4, half the worst, which is why both are reported.
+    assert abs(has(qa, "kick_drift_median_ms") + 21.4) <= 3.0, f"median {qa['kick_drift_median_ms']}, expected ~-21"
 
 
 def t_kick_drift_early():
     qa = case("kick_drift_minus_40ms", loop_offset=-0.040)
-    assert abs(has(qa, "kick_drift_ms") + 40.0) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~-40"
+    assert abs(has(qa, "kick_drift_ms") - 40.0) <= 5.0, f"kick drift {qa['kick_drift_ms']}, expected ~+40"
 
 
 def t_vocal_overlap():
@@ -539,7 +542,7 @@ def t_f5_offsets():
     # F5: 50 ms is inside the search (pins the +-80 ms cap from below); 90 ms
     # and a half beat (250 ms) are past it (pins it from above).
     qa = case("loop_50ms_late", loop_offset=0.050)
-    assert abs(has(qa, "kick_drift_ms") - 50.0) <= 2.0, f"kick drift {qa['kick_drift_ms']}, expected ~50"
+    assert abs(has(qa, "kick_drift_ms") + 50.0) <= 2.0, f"kick drift {qa['kick_drift_ms']}, expected ~-50"
     assert has(qa, "kick_drift_unmatched_segments") == 0
     # At a half beat the loop's last (faded) kick lands at 7.75 s, inside the
     # window of the incoming beat at 8.0 s: 17 judged beats, all unmatched.
@@ -553,7 +556,7 @@ def t_f5_offsets():
 def t_f5_band_limited_kick():
     # F5: a kick with nothing above 150 Hz, so only the kick band can time it.
     qa = case("band_limited_kick_40ms", loop_offset=0.040, band_limited=True)
-    assert abs(has(qa, "kick_drift_ms") - 40.0) <= 3.0, f"kick drift {qa['kick_drift_ms']}, expected ~40"
+    assert abs(has(qa, "kick_drift_ms") + 40.0) <= 3.0, f"kick drift {qa['kick_drift_ms']}, expected ~-40"
     assert has(qa, "kick_drift_segments") == 16
 
 
@@ -569,14 +572,14 @@ def t_f5_fast_tempo():
     qa = clip_qa.measure_clip(clip, SR, out_placed={"drums": loop}, in_placed={}, in_drums_ref=ref,
                               in_bars_sec=[k * bar for k in range(int(sec / bar) + 1)], beats_per_bar=4)
     show("fast_tempo_50ms_late", qa)
-    assert abs(has(qa, "kick_drift_median_ms") - 50.0) <= 3.0, f"median {qa['kick_drift_median_ms']}, expected ~50"
-    assert abs(has(qa, "kick_drift_ms") - 50.0) <= 3.0, f"worst {qa['kick_drift_ms']}, expected ~50"
+    assert abs(has(qa, "kick_drift_median_ms") + 50.0) <= 3.0, f"median {qa['kick_drift_median_ms']}, expected ~-50"
+    assert abs(has(qa, "kick_drift_ms") + 50.0) <= 3.0, f"worst {qa['kick_drift_ms']}, expected ~-50"
 
 
 def t_f5_panned_loop():
     # F5: the loop panned hard right. Timing reads every channel.
     qa = case("loop_panned_right_40ms", loop_offset=0.040, loop_pan="right")
-    assert abs(has(qa, "kick_drift_ms") - 40.0) <= 5.0, f"kick drift {qa.get('kick_drift_ms')}"
+    assert abs(has(qa, "kick_drift_ms") + 40.0) <= 5.0, f"kick drift {qa.get('kick_drift_ms')}"
 
 
 def t_f3_vocal_bleed():
@@ -603,12 +606,13 @@ def t_f3_heavy_drum_bleed():
 
 
 def t_f4_short_loop_bar():
-    # F4: a loop bar 57 ms SHORT, tiled: beats read 0, -14, -29, -43 ms, and
-    # each later slot starts with the wrap fragment's kick 57 ms early beside
-    # the restart (a real flam). Worst -57, median -28.9; a mean would be -32.
+    # F4: a loop bar 57 ms SHORT, tiled: the loop's beats run 0, 14, 29, 43 ms
+    # early, and each later slot starts with the wrap fragment's kick 57 ms
+    # early beside the restart (a real flam). In B - A the incoming is that
+    # much late: worst +57, median +28.9; a mean would be +32.
     qa = case("tiled_loop_bar_57ms_short", loop_bar_sec=BAR - 0.057)
-    assert abs(has(qa, "kick_drift_ms") + 57.0) <= 3.0, f"worst {qa['kick_drift_ms']}, expected ~-57"
-    assert abs(has(qa, "kick_drift_median_ms") + 28.9) <= 1.5, f"median {qa['kick_drift_median_ms']}, expected ~-28.9"
+    assert abs(has(qa, "kick_drift_ms") - 57.0) <= 3.0, f"worst {qa['kick_drift_ms']}, expected ~+57"
+    assert abs(has(qa, "kick_drift_median_ms") - 28.9) <= 1.5, f"median {qa['kick_drift_median_ms']}, expected ~+28.9"
 
 
 def t_f5_band_empty():
@@ -783,12 +787,90 @@ def t_f10_degenerate_grid():
         assert not any(k.startswith("kick_drift") for k in qa), f"{bars[:3]}: {sorted(k for k in qa if 'kick' in k)}"
 
 
+# --- The renders' guarded entry point (#2640 step 5) ------------------------
+
+def t_limit():
+    clip = np.full((SR, 2), 0.1)
+    assert has(clip_qa.measure_clip(clip, SR, limit_scale=1.0), "limit_db") == 0.0
+    qa = clip_qa.measure_clip(clip, SR, limit_scale=0.5)
+    assert has(qa, "limit_db") == -6.02, qa["limit_db"]
+    for bad in (None, 0.0, -0.5, 1.5, float("nan"), True, "0.5"):
+        assert "limit_db" not in clip_qa.measure_clip(clip, SR, limit_scale=bad), f"{bad!r}"
+
+
+def t_guarded_ok():
+    clip = np.full((SR, 2), 0.1)
+    qa = clip_qa.measure_clip_guarded(lambda: {"clip": clip, "sr": SR, "loop_duck": 0.5})
+    assert qa is not None and qa["loop_duck_db"] == -6.02, qa
+    assert isinstance(qa["measure_ms"], float) and qa["measure_ms"] >= 0.0, qa
+    # JSON as the worker emits it: plain numbers and bools only.
+    json.dumps(qa, allow_nan=False)
+
+
+def t_guarded_error():
+    logged = []
+    saved = clip_qa.measure_clip
+    clip_qa.measure_clip = lambda *a, **k: 1 / 0
+    try:
+        qa = clip_qa.measure_clip_guarded(lambda: {"clip": np.zeros((10, 2)), "sr": SR}, log=logged.append)
+    finally:
+        clip_qa.measure_clip = saved
+    assert qa is None, qa
+    assert len(logged) == 1 and "failed" in logged[0], logged
+    # Building the inputs is guarded the same way.
+    logged.clear()
+    assert clip_qa.measure_clip_guarded(lambda: {}["clip"], log=logged.append) is None
+    assert len(logged) == 1 and "failed" in logged[0], logged
+
+
+def t_guarded_overrun():
+    # An overrun answers at its budget, not when the measurement ends, and
+    # the inputs' assembly counts against the budget too.
+    logged = []
+    started = time.monotonic()
+    slow = lambda: (time.sleep(0.5), {"clip": np.zeros((10, 2)), "sr": SR})[1]  # noqa: E731
+    qa = clip_qa.measure_clip_guarded(slow, log=logged.append, budget_s=0.05)
+    waited = time.monotonic() - started
+    assert qa is None, qa
+    assert waited < 0.3, f"waited {waited:.2f}s past a 0.05 s budget"
+    assert len(logged) == 1 and "overran" in logged[0], logged
+
+
+def t_guarded_no_budget():
+    logged = []
+    called = []
+    qa = clip_qa.measure_clip_guarded(lambda: called.append(1), log=logged.append, budget_s=None)
+    assert qa is None and not called, (qa, called)
+    assert len(logged) == 1 and "no time left" in logged[0], logged
+
+
+def t_guarded_bad_logger():
+    # A logger that throws is swallowed too: nothing reaches the render.
+    def bad(_message):
+        raise RuntimeError("log down")
+    assert clip_qa.measure_clip_guarded(lambda: 1 / 0, log=bad) is None
+
+
+def t_budget_for():
+    now = time.monotonic()
+    # No deadline from the caller: no measurement (an older controller).
+    for bad in (None, True, "9000", float("nan"), float("inf")):
+        assert clip_qa.budget_for(bad, now) is None, bad
+    # Capped at QA_BUDGET_S, and never into the margin the answer needs.
+    assert clip_qa.budget_for(60_000, now) == clip_qa.QA_BUDGET_S
+    left = clip_qa.budget_for(3_000, now)
+    assert abs(left - (3.0 - clip_qa.QA_MARGIN_S)) < 0.05, left
+    # A render that already spent its time leaves nothing worth starting.
+    assert clip_qa.budget_for(3_000, now - 2.0) is None
+    assert clip_qa.budget_for(500, now) is None
+
+
 CASES = [
     ("clean render passes", t_clean),
     ("a vocal alone over a muted beat is no energy dip", t_vocal_over_muted_beat),
-    ("drums 40 ms late: kick drift ~+40 ms", t_kick_drift),
-    ("drums 40 ms early: kick drift ~-40 ms", t_kick_drift_early),
-    ("a loop bar 57 ms long tiled unstretched: worst beat ~43 ms", t_kick_drift_tiled),
+    ("loop drums 40 ms late: kick drift ~-40 ms (B - A)", t_kick_drift),
+    ("loop drums 40 ms early: kick drift ~+40 ms (B - A)", t_kick_drift_early),
+    ("a loop bar 57 ms long tiled unstretched: worst beat ~-43 ms", t_kick_drift_tiled),
     ("both vocal stems through the carry: vocal overlap", t_vocal_overlap),
     ("both bass stems through the carry: bass overlap", t_bass_overlap),
     ("incoming side +6 dB: level step", t_level_step),
@@ -816,7 +898,7 @@ CASES = [
     ("F3: vocal bleed in an emptied bar does not excuse the hole", t_f3_vocal_bleed),
     ("F3: bass bleed in the drum stem does not excuse the hole", t_f3_drum_bleed),
     ("F3: heavy bass bleed (band energy, no onset) does not excuse the hole", t_f3_heavy_drum_bleed),
-    ("F4: a loop bar 57 ms short: worst -57 ms, median -28.9 ms", t_f4_short_loop_bar),
+    ("F4: a loop bar 57 ms short: worst +57 ms, median +28.9 ms (B - A)", t_f4_short_loop_bar),
     ("a kick band with nothing in it reads no kick drift", t_f5_band_empty),
     ("F5: a thin vocal under a pad does not excuse a stripped bar", t_f5_thin_vocal),
     ("F5: a hole inside the first second belongs to the edge", t_f5_hole_in_edge),
@@ -834,6 +916,13 @@ CASES = [
     ("F9: a fully carried clip reads 0.0 over 0 judged windows", t_f9_all_carried),
     ("a steady pad judges all 17 dip windows", t_judged_window_count),
     ("F10: a degenerate grid reads no kick drift", t_f10_degenerate_grid),
+    ("limit_db is the render's deepest fitting gain, absent when unsaid", t_limit),
+    ("guarded: a reading carries measure_ms and is plain JSON", t_guarded_ok),
+    ("guarded: an error is logged and answers None", t_guarded_error),
+    ("guarded: an overrun answers None at its budget, inputs included", t_guarded_overrun),
+    ("guarded: a throwing logger is swallowed", t_guarded_bad_logger),
+    ("guarded: no budget, no measurement and nothing built", t_guarded_no_budget),
+    ("budget_for: the caller's deadline less the margin, capped; none without one", t_budget_for),
     ("timing", t_timing),
 ]
 

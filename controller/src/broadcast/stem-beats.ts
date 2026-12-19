@@ -15,6 +15,9 @@ import { renderStandsDown } from './pick-stems-policy.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { clipSeamCues } from './stem-seam.js';
 import { claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
+import { cachedStemBeatsCues } from '../music/whole-beat-grid.js';
+import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
+import { verifierGrid } from '../music/bar-metre.js';
 
 type ReadyPair = Extract<ReturnType<typeof planStemBeatsPair>, { outcome: 'ready' }>;
 export type StemBeatsPlayback = Pick<ReadyPair, 'timing' | 'tempo' | 'style' | 'brightness'> & { gainsDb: [number, number] };
@@ -32,7 +35,7 @@ export async function maybeRenderStemBeats(
     outTrimEndSec?: number | null;
     outCueInSec?: number | null;
   } = {},
-): Promise<{ clipPath: string; leadPath: string; entryPath: string; clipSec: number; outCueSec: number; inCueSec: number; preview: StemBeatsPreview; beatsPlayback: StemBeatsPlayback; prepTiming: StemPreparationTiming } | null> {
+): Promise<{ clipPath: string; leadPath: string; entryPath: string; clipSec: number; outCueSec: number; inCueSec: number; preview: StemBeatsPreview; beatsPlayback: StemBeatsPlayback; prepTiming: StemPreparationTiming; qa?: ClipQa } | null> {
   if (!stemBeatsEnabled()
       || !settings.getEffectivePersona()?.djMode
       || !outgoing.id || !incoming.id || remainingSec == null || bulkPassRunning()) return null;
@@ -92,7 +95,11 @@ export async function maybeRenderStemBeats(
     const result = await withStemBeatsWindows(plan, deadlineMs, async ({ outgoing: outWindow, incoming: inWindow }, evidenceCurrent) => {
       const output = path.join(path.dirname(outWindow.directory), 'audition.wav');
       const renderStarted = performance.now();
+      // The incoming window is the recording from 0 to where it resumes.
+      const incomingGrid = verifierGrid(cachedStemBeatsCues(incoming.id!)?.grid, 0,
+        plan.timing.incomingResumeSample / plan.timing.sampleRate * 1000);
       const answer = await analyzer.requestStemBeatsAudition({
+        ...(incomingGrid ? { incoming_grid: incomingGrid } : {}),
         timing: plan.timing,
         mix_style: plan.style,
         brightness: plan.brightness,
@@ -103,7 +110,7 @@ export async function maybeRenderStemBeats(
         output,
       }, deadlineMs);
       const prepTiming = stemPreparationTiming({ outgoing: outWindow, incoming: inWindow }, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown } | undefined;
       if (answer?.status !== 'ok' || clip?.path !== output || typeof clip.clip_sec !== 'number'
           || clip.clip_sec !== plan.timing.clipFrames / plan.timing.sampleRate || clip.clip_sec <= 2) {
         throw new Error(answer?.reason ?? 'Stem Beats audition render failed.');
@@ -114,8 +121,9 @@ export async function maybeRenderStemBeats(
       if ((await stat(stagedPath)).size < 44) throw new Error('Stem Beats audition clip is empty.');
       if (!evidenceCurrent()) throw new Error('The Stem Beats plan changed or expired during rendering.');
       await rename(stagedPath, finalPath);
+      const qa = clipQaFromWire(clip.qa);
       return {
-        clipPath: finalPath, leadPath, entryPath, clipSec: clip.clip_sec, ...cues, prepTiming,
+        clipPath: finalPath, leadPath, entryPath, clipSec: clip.clip_sec, ...cues, prepTiming, ...(qa ? { qa } : {}),
         beatsPlayback: { timing: plan.timing, tempo: plan.tempo, style: plan.style, brightness: plan.brightness, gainsDb: [outGainDb, inGainDb] as [number, number] },
         preview: {
           directory: path.dirname(outWindow.directory),

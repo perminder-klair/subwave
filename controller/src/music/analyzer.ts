@@ -19,6 +19,7 @@ import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
+import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -353,6 +354,8 @@ interface WorkerMessage {
   outgoing_drum_loop_start_sec?: number;
   outgoing_drum_loop_end_sec?: number;
   gains_db?: unknown;
+  // The clip verifier's reading (clip_qa.py), parsed by clipQaFromWire.
+  qa?: unknown;
 }
 
 type Pending = { resolve: (m: WorkerMessage) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
@@ -1064,6 +1067,9 @@ export interface RenderTransitionPayload {
   in: {
     stems_dir: string;
     bars: number[];
+    // The incoming grid's metre (music/bar-metre.ts), for the clip verifier's
+    // kick readings only; absent, they are absent.
+    beats_per_bar?: number | null;
     gain_db?: number | null;
     lufs?: number | null;
   };
@@ -1071,6 +1077,10 @@ export interface RenderTransitionPayload {
   clip_name: string;
   target_lufs?: number | null;
   stem_cache_gate?: string;
+  // This request's own timeout: the worker's clip verifier spends only what
+  // is left of it, so it can never make a render answer late. Set by
+  // renderTransition.
+  answer_within_ms?: number;
 }
 
 export interface RenderTransitionResult {
@@ -1087,6 +1097,10 @@ export interface RenderTransitionResult {
     outgoingDrumLoopEndSec: number;
     gainsDb: [number, number];
   };
+  // The clip verifier's reading (#2636 step 1, log only). Absent: not
+  // measured (an older analyzer image, a verifier that failed or ran out of
+  // time), never a failure.
+  qa?: ClipQa;
 }
 
 // Mix a pre-rendered transition WAV from two tracks' cached stems. Returns null
@@ -1097,8 +1111,8 @@ export async function renderTransition(
   payload: RenderTransitionPayload,
   opts: { timeoutMs?: number } = {},
 ): Promise<RenderTransitionResult | null> {
-  payload = { ...payload, stem_cache_gate: stemCacheGatePath };
   const timeoutMs = opts.timeoutMs ?? config.analyzer.renderTimeoutMs;
+  payload = { ...payload, stem_cache_gate: stemCacheGatePath, answer_within_ms: timeoutMs };
   const backend = await resolveBackend();
   if (!backend) return null;
   if (backend === 'sidecar') {
@@ -1143,7 +1157,8 @@ function coerceRenderResult(msg: WorkerMessage & { ok?: boolean }): RenderTransi
     ? { outgoingDrumsFadeStartSec, incomingDrumsAtSec, outgoingDrumLoopStartSec, outgoingDrumLoopEndSec,
       gainsDb: [gainsDb[0], gainsDb[1]] as [number, number] }
     : undefined;
-  return { path: msg.path, blendStartSec, inCueSec, clipSec, ...(legacyTiming ? { legacyTiming } : {}) };
+  const qa = clipQaFromWire(msg.qa);
+  return { path: msg.path, blendStartSec, inCueSec, clipSec, ...(legacyTiming ? { legacyTiming } : {}), ...(qa ? { qa } : {}) };
 }
 
 function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: number): Promise<RenderTransitionResult | null> {
@@ -1586,10 +1601,16 @@ export async function requestStemBeatsWindow(songId: string, window: StemBeatsWi
   return result.facets?.stem_beats_window;
 }
 
+const STEM_BEATS_AUDITION_TIMEOUT_MS = 120_000;
+
+// A Stem Beats or New Style render. `answer_within_ms` is this request's own
+// time limit (the timeout or the deadline, whichever is nearer), so the
+// worker's clip verifier spends only what is left of it.
 export async function requestStemBeatsAudition(request: Record<string, unknown>, deadlineMs: number) {
+  const answerWithinMs = Math.max(0, Math.min(STEM_BEATS_AUDITION_TIMEOUT_MS, deadlineMs - Date.now()));
   const result = await rawFacetRequest(
-    { facets: ['stem_beats_audition'], stem_beats_audition: request },
-    { deadlineMs, timeoutMs: 120_000 },
+    { facets: ['stem_beats_audition'], stem_beats_audition: { ...request, answer_within_ms: answerWithinMs } },
+    { deadlineMs, timeoutMs: STEM_BEATS_AUDITION_TIMEOUT_MS },
   );
   return result.facets?.stem_beats_audition;
 }

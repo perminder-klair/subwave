@@ -140,6 +140,7 @@ import {
 import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
 import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
+import { clipQaSummary } from './clip-qa-log.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
@@ -2887,7 +2888,18 @@ class Queue {
                 successor.stemSeam = true;
                 successor.stemCueInSec = blend.inCueSec;
                 const label = beats ? 'Stem Beats' : 'Stem Blend';
-                this.log('mix', `${label} armed: ${item.track.title} ✕ ${successor.track.title} (cut ${blend.outCueSec}s, cue-in ${blend.inCueSec}s, clip ${blend.clipSec}s)`);
+                // The clip verifier's reading rides this line, log only
+                // (#2636 step 1): nothing here acts on it.
+                this.log('mix', `${label} armed: ${item.track.title} ✕ ${successor.track.title} (cut ${blend.outCueSec}s, cue-in ${blend.inCueSec}s, clip ${blend.clipSec}s) · ${clipQaSummary(blend.qa)}`,
+                  { clipQa: blend.qa ?? null });
+                // The same reading in the persistent event log, where the
+                // distributions #2636's thresholds will be set from can be
+                // read back (the booth log keeps its last 200 lines in memory).
+                logEvent('stemBlend.clipQa', {
+                  kind: item.stemBlend.kind, mode: item.stemBlend.mode,
+                  outgoingId: item.track.id, incomingId: successor.track.id,
+                  clipSeconds: blend.clipSec ?? null, measured: blend.qa != null, ...(blend.qa ?? {}),
+                });
                 if (previousBlend && previousBlend.clipPath !== blend.clipPath) {
                   await this.removeStemRenderFiles(previousBlend);
                 }

@@ -24,6 +24,8 @@ import { renderStandsDown } from './pick-stems-policy.js';
 import { HARD_DEADLINE_SEC } from './drain-policy.js';
 import { CLIP_SEAM_CROSS_SEC, clipSeamCues, type ClipSeamCues } from './stem-seam.js';
 import { claimAnalyzerJob, releaseAnalyzerJob } from '../music/analyzer-job-slot.js';
+import { gridBeatsPerBar, verifierGrid } from '../music/bar-metre.js';
+import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // Cross length at the two clip seams (X→clip, clip→Y); the overlap arithmetic
 // lives with it in broadcast/stem-seam.ts.
@@ -52,6 +54,8 @@ interface BlendPlan extends ClipSeamCues {
   legacyTiming?: LegacyStemPlayback;
   preview?: StemBeatsPreview;
   prepTiming?: StemPreparationTiming;
+  /** The clip verifier's reading (#2636 step 1, log only); absent: not measured. */
+  qa?: ClipQa;
 }
 
 function transitionsDir(): string {
@@ -125,12 +129,15 @@ async function renderRegularBlend(
       const extractedSec = (performance.now() - started) / 1000;
       const output = path.join(path.dirname(windows.outgoing.directory), 'audition.wav');
       const renderStarted = performance.now();
+      const incomingGrid = verifierGrid(cachedWholeBeatGridEvidence(inId)?.grid,
+        plan.incoming.startSample / plan.sampleRate * 1000, plan.incoming.endSample / plan.sampleRate * 1000);
       const answer = await analyzer.requestStemBeatsAudition({
         ...windows, regular_style: plan.style, output,
         out_gain_db: outGainDb, in_gain_db: inGainDb,
+        ...(incomingGrid ? { incoming_grid: incomingGrid } : {}),
       }, deadlineMs);
       const prepTiming = stemPreparationTiming(windows, performance.now() - renderStarted);
-      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown } | undefined;
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown; qa?: unknown } | undefined;
       const frames = plan.outgoing.endSample - plan.outgoing.startSample;
       const clipSec = frames / plan.sampleRate;
       if (answer?.status !== 'ok' || clip?.path !== output || clip.clip_sec !== clipSec) {
@@ -146,8 +153,9 @@ async function renderRegularBlend(
       await rename(stagedPath, clipPath);
       if (!evidenceCurrent()) throw new Error('the pair or its evidence changed before arming');
       opts.log?.(`Regular Stem Blend ready (${plan.style}): ${extractedSec.toFixed(1)}s window prep, ${((performance.now() - started) / 1000 - extractedSec).toFixed(1)}s render`);
+      const qa = clipQaFromWire(clip.qa);
       return {
-        ...cues, clipSec, clipPath, prepTiming,
+        ...cues, clipSec, clipPath, prepTiming, ...(qa ? { qa } : {}),
         regular: { id: path.basename(clipPath), style: plan.style, gainsDb: [outGainDb, inGainDb],
           outgoingStartSec: plan.outgoing.startSample / plan.sampleRate,
           incomingStartSec: plan.incoming.startSample / plan.sampleRate },
@@ -271,6 +279,8 @@ async function renderLegacyBlend(
     in: {
       stems_dir: stemCache.dirFor(inId),
       bars: inn.bars,
+      // The head grid's own metre, for the clip verifier's kick readings.
+      beats_per_bar: gridBeatsPerBar(inn.beats, inn.bars),
       gain_db: inGainDb,
       lufs: inn.loudnessLufs ?? null,
     },
@@ -295,6 +305,7 @@ async function renderLegacyBlend(
     ...cues,
     clipSec: result.clipSec,
     legacyTiming: result.legacyTiming,
+    ...(result.qa ? { qa: result.qa } : {}),
   };
 }
 

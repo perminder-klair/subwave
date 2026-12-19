@@ -10,6 +10,53 @@ import soundfile as sf
 
 SR = 44_100
 STEMS = ("vocals", "bass", "drums", "other")
+# The stems the clip verifier reads per side (clip_qa.py): drums for the kick
+# readings and the dip's kick carry, bass and vocals for the overlaps.
+QA_STEMS = ("drums", "bass", "vocals")
+
+
+def _mono(part):
+    """A (channels, frames) stem part as mono float32 (frames,): every stem
+    metric clip_qa reads is a mono one, and half the memory is half."""
+    return part.mean(axis=0, dtype=np.float32)
+
+
+def _measure(label, inputs, req, started):
+    """The clip verifier over a clip ALREADY written, log only (#2636 step 1,
+    #2640 step 5): its `qa` dict or None, never an exception. `inputs` builds
+    measure_clip's keywords on the verifier's thread; the budget is what is
+    left of the caller's `answer_within_ms` since `started`. See
+    analyze_worker.measure_rendered_clip; this is the same call for the two
+    renders in this file, which do not import the worker."""
+    try:
+        import clip_qa
+        answer_within_ms = req.get("answer_within_ms")
+        budget = clip_qa.budget_for(answer_within_ms, started)
+        if budget is None and answer_within_ms is None:
+            return None  # an older controller: it reads no qa, so nothing is spent
+        return clip_qa.measure_clip_guarded(lambda: {"sr": SR, **inputs()},
+                                            log=lambda m: _log(f"{label}: {m}"), budget_s=budget)
+    except Exception as e:  # noqa: BLE001 - the verifier never fails a render
+        _log(f"{label}: clip verifier unavailable ({e}); the clip is not measured")
+        return None
+
+
+def _log(message):
+    import sys
+    print(message, file=sys.stderr, flush=True)
+
+
+def _grid(req, offset_frames=0):
+    """The incoming bar grid and metre the controller sends for the verifier
+    (`incoming_grid`: `bars_sec`, absolute in the incoming recording, and
+    `beats_per_bar`), as window-relative seconds. Absent or malformed: (None,
+    None), and the kick readings are absent."""
+    grid = req.get("incoming_grid")
+    if not isinstance(grid, dict) or not isinstance(grid.get("bars_sec"), list):
+        return None, None
+    bars = [float(b) - offset_frames / SR for b in grid["bars_sec"]
+            if isinstance(b, (int, float)) and not isinstance(b, bool) and np.isfinite(b)]
+    return bars, grid.get("beats_per_bar")
 
 
 def _read(folder, side, frames):
@@ -100,6 +147,7 @@ def _render_regular(req):
             raise ValueError("Invalid Regular Stem Blend window")
         return end - start
 
+    started = time.monotonic()
     frames, in_frames = frame_count(out_spec), frame_count(in_spec)
     if not 2 * SR < frames <= in_frames <= 120 * SR:
         raise ValueError("Regular Stem Blend windows have insufficient coverage")
@@ -110,25 +158,52 @@ def _render_regular(req):
     position = np.linspace(0.0, 1.0, frames, endpoint=True, dtype=np.float32)
     out_gain = np.cos(position * (np.pi / 2)).astype(np.float32)
     mix = np.zeros((2, frames), dtype=np.float32)
+    placed = {"out": {}, "in": {}}  # mono copies for the verifier, never mixed
     for name in ("drums", "bass", "other", "vocals"):
         ramp_start = delays[style].get(name, 0.0)
         ramp = np.clip((position - ramp_start) / (1.0 - ramp_start), 0.0, 1.0)
         in_gain = np.sin(ramp * (np.pi / 2)).astype(np.float32)
-        mix += (outgoing[name] * out_level) * out_gain + (incoming[name][:, :frames] * in_level) * in_gain
+        # The same two products, in the same order, as one expression: the
+        # sum is bit-identical, the parts are kept for the verifier.
+        out_part = (outgoing[name] * out_level) * out_gain
+        in_part = (incoming[name][:, :frames] * in_level) * in_gain
+        mix += out_part + in_part
+        if name in QA_STEMS:
+            placed["out"][name], placed["in"][name] = _mono(out_part), _mono(in_part)
     peak = float(np.max(np.abs(mix)))
+    limit = 1.0  # the whole-clip scale, for the verifier's limit_db only
     if peak > 10 ** (-1 / 20):
         mix *= 10 ** (-1 / 20) / peak
+        limit = 10 ** (-1 / 20) / peak
     edge = max(1, int(.01 * SR))
     ramp = np.linspace(0.0, 1.0, edge, dtype=np.float32)
     mix[:, :edge] *= ramp
     mix[:, -edge:] *= ramp[::-1]
     with Path(output).open("xb") as file:
         sf.write(file, mix.T, SR, subtype="PCM_16", format="WAV")
-    return {"ok": True, "path": output, "clip_sec": frames / SR}
+    # The clip verifier, after the write. The window holds no audio outside
+    # the clip, so the level step is absent here; the clip's edges are the
+    # tracks themselves at full gain.
+    def qa_inputs():
+        bars, beats_per_bar = _grid(req, in_spec["startSample"])
+        return dict(
+            clip=mix.T,
+            out_placed={k: v * limit for k, v in placed["out"].items()},
+            in_placed={k: v * limit for k, v in placed["in"].items()},
+            in_drums_ref=_mono(incoming["drums"][:, :frames]) * (in_level * limit),
+            in_bars_sec=bars, beats_per_bar=beats_per_bar,
+            limit_scale=limit,
+            out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
+            blend_start_sec=0.0,
+        )
+    qa = _measure("New Style Stem Blend", qa_inputs, req, started)
+    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
 
 
-def _mix_beats(outgoing, incoming, timing, style, out_level, in_level):
-    """The live Stem Beats envelopes, on the planned render clock."""
+def _mix_beats(outgoing, incoming, timing, style, out_level, in_level, placed=None):
+    """The live Stem Beats envelopes, on the planned render clock. `placed`,
+    a dict, collects each side's QA_STEMS as mono full-clip arrays for the
+    verifier; it never changes the mix."""
     if style not in ("long-blend", "short-exchange", "bass-swap", "drums-first"):
         raise ValueError("Unknown Stem Beats mix style")
     frames = timing["clipFrames"]
@@ -153,8 +228,17 @@ def _mix_beats(outgoing, incoming, timing, style, out_level, in_level):
                 or (style == "bass-swap" and name == "bass")):
             out_env *= 1 - exchange[:out_end]
             in_env = exchange[entry:]
-        mix[:, :out_end] += (outgoing[name][:, :out_end] * out_level) * out_env
-        mix[:, entry:] += (incoming[name] * in_level) * in_env
+        out_part = (outgoing[name][:, :out_end] * out_level) * out_env
+        in_part = (incoming[name] * in_level) * in_env
+        mix[:, :out_end] += out_part
+        mix[:, entry:] += in_part
+        if placed is not None and name in QA_STEMS:
+            try:
+                o, i = np.zeros(frames, np.float32), np.zeros(frames, np.float32)
+                o[:out_end], i[entry:] = _mono(out_part), _mono(in_part)
+                placed.setdefault("out", {})[name], placed.setdefault("in", {})[name] = o, i
+            except Exception:  # noqa: BLE001 - a verifier input, never the render
+                placed["failed"] = True
     if not np.isfinite(mix).all() or float(np.max(np.abs(mix))) < 1e-8:
         raise ValueError("Stem Beats render contains no usable audio")
     return mix
@@ -240,6 +324,7 @@ def _fit_beats_peak(audio, timing):
 
 def render(req):
     """Write a bounded WAV audition; callers own and remove its workspace."""
+    started = time.monotonic()
     if "regular_style" in req:
         return _render_regular(req)
     timing, out_spec, in_spec = (req.get(key) for key in ("timing", "outgoing", "incoming"))
@@ -314,8 +399,10 @@ def render(req):
             raise ValueError("Outgoing Stem Beats window differs from the planned render clock")
         if req.get("brightness") is True:
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
-        mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level)
+        placed = {}
+        mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
+        unfitted = mix
         mix = _fit_beats_peak(mix, timing)
         with Path(output).open("xb") as file:
             sf.write(file, mix.T, SR, subtype="FLOAT", format="WAV")
@@ -324,4 +411,65 @@ def render(req):
         for name, audio in (("lead.wav", mix[:, :entry + seam]), ("entry.wav", mix[:, entry:])):
             with Path(output).with_name(name).open("xb") as file:
                 sf.write(file, audio.T, SR, subtype="FLOAT", format="WAV")
-    return {"ok": True, "path": output, "clip_sec": frames / SR}
+        # The clip verifier, after all three writes. lead.wav and entry.wav are
+        # slices of this same mix, so measuring the mix measures every clip.
+        # Inside the two seam guards the clip is the original audio, which the
+        # placed stems (the stem mix the guards replaced) only approximate.
+        def qa_inputs():
+            if placed.get("failed") or "out" not in placed:
+                raise ValueError("the placed stems were not collected")
+            in_drums = np.zeros(frames, np.float32)
+            in_drums[entry:] = _mono(warped_in["drums"]) * in_level
+            bars, beats_per_bar = _grid(req)
+            return dict(
+                clip=mix.T,
+                out_placed=placed["out"], in_placed=placed["in"],
+                in_drums_ref=in_drums,
+                in_bars_sec=None if bars is None else incoming_clip_seconds(timing, bars),
+                beats_per_bar=beats_per_bar,
+                limit_scale=_deepest_gain(unfitted, mix),
+                out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
+                blend_start_sec=0.0,
+            )
+        qa = _measure("Stem Beats", qa_inputs, req, started)
+    return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+
+
+def _deepest_gain(unfitted, fitted):
+    """The deepest gain `_fit_beats_peak` applied, for the verifier's limit_db:
+    1.0 when it handed the mix back untouched, else the lowest ratio of the
+    fitted mix to the mix before the fit. Its gain is one envelope shared by
+    both channels, so the louder channel's ratio is that gain; samples too
+    quiet to carry it are skipped. Reads both, writes nothing."""
+    if fitted is unfitted:
+        return 1.0
+    before = np.max(np.abs(unfitted), axis=0)
+    audible = before > 1e-4
+    if not audible.any():
+        return None
+    ratio = np.max(np.abs(fitted), axis=0)[audible] / before[audible]
+    return min(1.0, float(ratio.min()))
+
+
+def incoming_clip_seconds(timing, source_sec):
+    """Where each incoming source time (seconds in the incoming recording; its
+    window starts at 0) lands on the clip, through the same time map the render
+    hands Rubber Band: rate `incomingRate` from `incomingEntryFrame`, a linear
+    rate release to 1 between `releaseStartFrame` and `releaseEndFrame`, native
+    after. Times outside the clip are dropped."""
+    entry = timing["incomingEntryFrame"]
+    rate = float(timing["incomingRate"])
+    rel_start = timing["releaseStartFrame"] - entry
+    rel_end = timing["releaseEndFrame"] - entry
+    span = timing["clipFrames"] - entry
+    # Every 32nd frame (0.7 ms) and the last: the map is piecewise linear or
+    # quadratic, so interpolating it this finely is exact to well under a
+    # sample, at 1/32 of the memory of a per-frame array.
+    target = np.append(np.arange(0, span, 32, dtype=np.float64), float(span))
+    ramp = np.clip(target - rel_start, 0, rel_end - rel_start)
+    source = rate * np.minimum(target, rel_start) + rate * ramp + np.maximum(0, target - rel_end)
+    if rel_end > rel_start:
+        source += (1 - rate) * ramp * ramp / (2 * (rel_end - rel_start))
+    frames = np.asarray(source_sec, dtype=np.float64) * SR
+    keep = (frames >= source[0]) & (frames <= source[-1])
+    return list((entry + np.interp(frames[keep], source, target)) / SR)

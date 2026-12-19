@@ -2434,6 +2434,26 @@ def write_head_meta(dest_dir, stamp):
         }, f)
 
 
+def measure_rendered_clip(label, inputs, answer_within_ms, started):
+    """The clip verifier (clip_qa.py) over a clip a render has ALREADY
+    written: its `qa` dict, or None. Log only (#2636 step 1): nothing here
+    changes a byte of the clip or decides anything. `inputs` builds
+    measure_clip's arguments on the verifier's thread; `answer_within_ms` is
+    the caller's own timeout for this request and `started` when the render
+    began (time.monotonic()), so the measurement only spends what is left of
+    it (clip_qa.budget_for). A missing module, no deadline, an error or an
+    overrun answers None, never a failed or late render."""
+    try:
+        import clip_qa
+    except Exception as e:  # noqa: BLE001 - an image without the verifier still renders
+        log(f"{label}: clip verifier unavailable ({e}); the clip is not measured")
+        return None
+    budget = clip_qa.budget_for(answer_within_ms, started)
+    if budget is None and answer_within_ms is None:
+        return None  # an older controller: it reads no qa, so nothing is spent
+    return clip_qa.measure_clip_guarded(inputs, log=lambda m: log(f"{label}: {m}"), budget_s=budget)
+
+
 def render_transition(req):
     """Pre-rendered stem-blend transition (feature: stem-blend transitions —
     docs/stem-transitions-research.md Option B). Mixes the OUTGOING track's
@@ -2456,6 +2476,7 @@ def render_transition(req):
     import numpy as np
     import soundfile as sf
 
+    started = time.monotonic()
     out_spec = req.get("out") or {}
     in_spec = req.get("in") or {}
     out_dir = req.get("out_dir")
@@ -2626,11 +2647,13 @@ def render_transition(req):
     ceiling = 10.0 ** (-1.0 / 20.0)  # -1 dBFS, the headroom the station's own per-track gain cap leaves
     LOOP_DUCK_FLOOR = 0.25           # -12 dB: duck the groove harder than this and the beat carry is gone
     head_peak = float(np.max(np.abs(mix_buf)))
+    limit = 1.0  # the whole-clip scale, for the verifier's limit_db only
     if head_peak > ceiling:
         log(f"render_transition: incoming stems peak {head_peak:.3f} over ceiling; scaling whole clip")
         scale = ceiling / head_peak
         mix_buf *= scale
         loop_buf *= scale
+        limit *= scale
 
     def sum_peak(s):
         return float(np.max(np.abs(mix_buf + loop_buf * s)))
@@ -2654,8 +2677,10 @@ def render_transition(req):
     # that clips in 16-bit. Between the ceiling and here is ~1 dB of real
     # headroom, so this engages only when the duck floor wasn't enough.
     final_peak = float(np.max(np.abs(mix_buf)))
+    backstop = 1.0
     if final_peak > 0.995:
         mix_buf *= 0.995 / final_peak
+        backstop = 0.995 / final_peak
 
     # 10ms edge declicks (the clip meets its neighbours through ~0.3s
     # crossfades, but a hard first/last sample still clicks through them).
@@ -2668,7 +2693,43 @@ def render_transition(req):
     out_path = os.path.join(out_dir, os.path.basename(clip_name))
     with shared_output(out_path) as tmp:
         sf.write(tmp, mix_buf, sr, subtype="PCM_16", format="WAV")
+
+    # Clip verifier, log only (#2636 step 1, #2640 step 5): measured on the
+    # clip as written, after the write, so it cannot change a byte of it.
+    # Every input is a fresh array built on the verifier's thread; mix_buf,
+    # loop_buf and the stems are only read.
+    def qa_inputs():
+        level = limit * backstop  # the loop's own scale is in loop_buf already
+        g_out_airs = gain_for(out_spec)  # the outgoing track as it airs, no -3 dB
+        mono = lambda x: np.asarray(x, dtype=np.float32).mean(axis=1)  # noqa: E731
+        in_placed = {name: mono(to_stereo(head[name], n)) * (g_in * level) for name in ("bass", "vocals")}
+        in_drums_ref = mono(to_stereo(head["drums"], n)) * (g_in * level)
+        in_drums_placed = in_drums_ref.copy()
+        in_drums_placed[:dstart] = 0.0  # the incoming beat drops at carry_end
+        in_placed["drums"] = in_drums_placed
+        tail_mono = {name: mono(tail[name]) for name in stem_names}
+        before = int(round(3.5 * sr))
+
+        def summed(parts):  # stems of one window, trimmed to the shortest
+            m = min(p.shape[0] for p in parts)
+            return np.sum([p[:m] for p in parts], axis=0)
+        return {
+            "clip": mix_buf, "sr": sr,
+            "out_placed": {"drums": mono(loop_buf) * (duck * backstop)},
+            "in_placed": in_placed,
+            "in_drums_ref": in_drums_ref,
+            "in_bars_sec": in_bars,
+            "beats_per_bar": in_spec.get("beats_per_bar"),
+            "out_before": summed([tail_mono[name][max(0, i2 - before):i2] for name in stem_names]) * g_out_airs,
+            "in_after": summed([mono(head[name][n:n + before]) for name in stem_names]) * g_in,
+            "loop_duck": duck,
+            "limit_scale": level,
+            "out_tail_stems": tail_mono,
+            "blend_start_sec": blend_start_s - tail_start_s,
+        }
+    qa = measure_rendered_clip("render_transition", qa_inputs, req.get("answer_within_ms"), started)
     return {
+        **({"qa": qa} if qa is not None else {}),
         "ok": True,
         "path": out_path,
         "blend_start_sec": round(blend_start_s, 3),

@@ -46,10 +46,15 @@ interface AnalyzeBody {
   stems_windows?: string[];
   stems_device?: 'cpu';
   stem_beats_window?: { destination: string; side: 'head' | 'tail'; startSample: number; endSample: number; cacheKey?: string };
-  stem_beats_audition?: { outgoing: { startSample: number; endSample: number }; output: string };
+  stem_beats_audition?: {
+    outgoing: { startSample: number; endSample: number }; output: string;
+    incoming_grid?: { bars_sec: number[]; beats_per_bar: number }; answer_within_ms?: number;
+  };
 }
 
-const seen = { analyze: [] as AnalyzeBody[], render: 0, stream: [] as string[] };
+interface RenderBody { in?: { beats_per_bar?: number | null }; answer_within_ms?: number }
+
+const seen = { analyze: [] as AnalyzeBody[], render: 0, renderBodies: [] as RenderBody[], stream: [] as string[] };
 // Set by a test to hold the fake worker mid-separation.
 let holdWorker: Promise<void> | null = null;
 let onWorkerStart: (() => void) | null = null;
@@ -102,6 +107,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
   }
   if (req.method === 'POST' && url.pathname === '/render-transition') {
     seen.render += 1;
+    seen.renderBodies.push(await readJson(req) as RenderBody);
     res.writeHead(404).end(); // a pre-render sidecar: no blend, and no error
     return;
   }
@@ -126,7 +132,11 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       for (const part of ['lead.wav', 'entry.wav']) writeFileSync(path.join(path.dirname(output), part), Buffer.alloc(100));
       res.end(JSON.stringify({ ok: true, facets: {
         stem_beats_audition: { status: 'ok', data: {
-          stem_beats_audition: { path: output, clip_sec: (outgoing.endSample - outgoing.startSample) / 44100 },
+          stem_beats_audition: {
+            path: output, clip_sec: (outgoing.endSample - outgoing.startSample) / 44100,
+            // The clip verifier's reading, with one malformed key (#2636).
+            qa: { peak_dbfs: -1.5, kick_drift_median_ms: 2.5, limit_db: 'none' },
+          },
         } },
       } }));
       return;
@@ -689,6 +699,13 @@ test('while it separates, a second pick is turned away and the blend render stan
   const rendersBefore = seen.render;
   await render();
   assert.equal(seen.render, rendersBefore + 1, 'the setup does reach the render');
+  // The clip verifier's inputs (#2636): this request's own timeout, so the
+  // worker never measures past it, and the head grid's metre, which these
+  // tracks (bars, no beats) cannot give: sent as null, never a guessed 4.
+  const body = seen.renderBodies.at(-1)!;
+  assert.ok(typeof body.answer_within_ms === 'number' && body.answer_within_ms > 0
+    && body.answer_within_ms <= config.analyzer.renderTimeoutMs, `answer_within_ms ${body.answer_within_ms}`);
+  assert.equal(body.in?.beats_per_bar, null);
   // And the next pick goes through.
   assert.equal((await run('p6').outcome).ran, true);
 });
@@ -913,6 +930,14 @@ test('a cold-cache Regular Stem Blend renders its exact source windows and disca
     source, startSample: 0, endSample: 16 * 44100,
   });
   assert.ok(render.stem_beats_audition);
+  // The clip verifier's inputs (#2636): the incoming window's downbeats,
+  // absolute, with the whole grid's own metre, and the request's own limit.
+  assert.deepEqual(render.stem_beats_audition.incoming_grid,
+    { bars_sec: [0, 2, 4, 6, 8, 10, 12, 14, 16], beats_per_bar: 4 });
+  const within = render.stem_beats_audition.answer_within_ms;
+  assert.ok(typeof within === 'number' && within > 0 && within <= 120_000, `answer_within_ms ${within}`);
+  // Its reading comes back key by key: the malformed limit is dropped alone.
+  assert.deepEqual(clip.qa, { peakDbfs: -1.5, kickDriftMedianMs: 2.5 });
   assert.equal(existsSync(clip.clipPath), true);
   assert.ok(clip.preview);
   assert.equal(existsSync(path.join(clip.preview.directory, '.stem-beats-preview.json')), true);
