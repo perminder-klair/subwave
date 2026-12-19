@@ -23,13 +23,14 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Route } from 'lucide-react';
+import { Plus, Route } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { adminJson, useAdminQuery, type AdminFetch } from '../../../lib/admin-query';
 import { errorMessage, notify } from '../../../lib/notify';
 import { cn } from '../../../lib/cn';
 import { V3Alert } from '../../ui/alert';
 import { V3AlertDialog } from '../../ui/alert-dialog';
+import { Modal } from '../../ui/modal';
 import { Button } from '../../ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
 import { Btn, Card, Toggle } from '../ui';
@@ -213,6 +214,7 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
   const [reading, setReading] = useState<{ label: string; count: number | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [installing, setInstalling] = useState(false);
 
   const savedChoice = choiceOf(view);
   const onAirLabel = selectionLabel(view, plugins);
@@ -476,18 +478,33 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
         </V3Alert>
       )}
 
-      <Card title="Where is your music?" sub="pick the library the DJ plays from">
+      <Card
+        title="Where is your music?"
+        sub="pick the library the DJ plays from"
+        right={
+          <Btn sm onClick={() => setInstalling(true)} className="gap-2">
+            <Plus size={14} aria-hidden="true" />
+            Install a plugin
+          </Btn>
+        }
+      >
         <div className="grid gap-3">
-          <SourcePicker options={options} value={choice} onChange={pick} onAir={savedChoice} onAirProblem={onAirProblem} />
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12px] text-muted">
-            {choice !== ADVANCED && savedChoice !== ADVANCED && view.router ? (
+          <SourcePicker
+            options={options}
+            value={choice}
+            onChange={pick}
+            onAir={savedChoice}
+            onAirProblem={onAirProblem}
+            trailing={<InstallPluginTile onClick={() => setInstalling(true)} />}
+          />
+          {choice !== ADVANCED && savedChoice !== ADVANCED && view.router && (
+            <div>
               <Btn sm onClick={() => pick(ADVANCED)} className="gap-2">
                 <Route size={14} aria-hidden="true" />
                 Combine libraries into one station
               </Btn>
-            ) : <span />}
-            <AddSourceHint adminFetch={adminFetch} onRescanned={reload} routerUp={!!view.router} />
-          </div>
+            </div>
+          )}
           {back && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[color-mix(in_oklab,var(--ink)_20%,transparent)] pt-3 text-[12.5px] leading-[1.5] text-muted">
               <span className="min-w-0 flex-1">
@@ -554,6 +571,8 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
           onClick={() => void start(draft)}
         />
       )}
+
+      <InstallPluginModal open={installing} onOpenChange={setInstalling} adminFetch={adminFetch} onRescanned={reload} routerUp={!!view.router} />
 
       {confirm && (
         <V3AlertDialog
@@ -731,9 +750,36 @@ function CombinedSources({ plugins, sources, setSources, sourceFor, adminFetch }
 }
 
 // ── installing a plugin ──
+//
+// "My server is not here" is the moment an operator needs this, so the way in
+// sits where they are looking: a tile at the end of the source cards, and a
+// button on the card's head. It was a small link under the cards, and was
+// missed. The install itself is a modal: it is a task with its own steps
+// (fetch, review, install), not a setting of the source being edited behind it.
 
-function AddSourceHint({ adminFetch, onRescanned, routerUp }: { adminFetch: AdminFetch; onRescanned: () => Promise<void>; routerUp: boolean }) {
-  const [open, setOpen] = useState(false);
+function InstallPluginTile({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'flex min-h-[112px] cursor-pointer flex-col gap-1.5 border border-dashed border-[color-mix(in_oklab,var(--ink)_55%,transparent)] px-4 pt-3.5 pb-3 text-left transition-colors hover:border-solid hover:border-ink',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50',
+      )}
+    >
+      <span className="flex items-center gap-2 font-mono text-[13px] font-bold tracking-[0.08em] text-[color:var(--accent)] uppercase">
+        <Plus size={15} aria-hidden="true" />
+        Install a plugin
+      </span>
+      <span className="text-[12.5px] leading-[1.45] text-muted">
+        Don&apos;t see your server? Add another kind of source from GitHub. You review it before it runs.
+      </span>
+    </button>
+  );
+}
+
+function InstallPluginModal({ open, onOpenChange, adminFetch, onRescanned, routerUp }: { open: boolean; onOpenChange: (open: boolean) => void; adminFetch: AdminFetch; onRescanned: () => Promise<void>; routerUp: boolean }) {
   const [rescanning, setRescanning] = useState(false);
   const rescan = async () => {
     setRescanning(true);
@@ -748,20 +794,21 @@ function AddSourceHint({ adminFetch, onRescanned, routerUp }: { adminFetch: Admi
     }
   };
   return (
-    <div className="grid w-full gap-2 sm:w-auto">
-      <button type="button" aria-expanded={open} className="cursor-pointer self-end text-left underline underline-offset-2 hover:text-ink sm:text-right" onClick={() => setOpen(!open)}>
-        Don&apos;t see your server? Install a plugin
-      </button>
-      {open && (
-        <div className="w-full max-w-[640px] border border-ink bg-[var(--ink-softer)] p-3 text-left sm:w-[640px]">
-          <PluginInstall adminFetch={adminFetch} routerUp={routerUp} onChanged={onRescanned} />
-          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[color-mix(in_oklab,var(--ink)_20%,transparent)] pt-3 text-[12px] leading-[1.55] text-muted">
-            <span className="min-w-0 flex-1">Copied a plugin into <code>state/router/plugins/</code> by hand, or with the CLI? Rescan to load it.</span>
-            <Btn sm onClick={rescan} disabled={rescanning || !routerUp}>{rescanning ? 'Rescanning…' : 'Rescan plugins'}</Btn>
-          </div>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Install a source plugin"
+      sub="from GitHub, after you review it"
+      width={680}
+      footer={
+        <div className="flex w-full flex-wrap items-center gap-3 text-[12px] leading-[1.5] text-muted">
+          <span className="min-w-0 flex-1">Copied a plugin into <code>state/router/plugins/</code> by hand, or with the CLI? Rescan to load it.</span>
+          <Btn sm onClick={rescan} disabled={rescanning || !routerUp}>{rescanning ? 'Rescanning…' : 'Rescan plugins'}</Btn>
         </div>
-      )}
-    </div>
+      }
+    >
+      {open && <PluginInstall adminFetch={adminFetch} routerUp={routerUp} onChanged={onRescanned} />}
+    </Modal>
   );
 }
 
