@@ -41,6 +41,7 @@ import type { TaggerState } from '../LibraryTaggingPanel';
 import { MUSIC_SOURCES_MAX, type MusicMode, type MusicPluginInfo, type RouterTestResult } from '../../../lib/schemas.generated';
 import { NavidromeFields, useNavidromeDraft } from './NavidromeConnection';
 import { SourceFields } from './SourceFields';
+import { PluginInstall } from './PluginInstall';
 import { SourcePicker } from './SourcePicker';
 import { TestResultLine } from './TestResultLine';
 import { MUSIC_RELINK_KEY, MUSIC_SOURCE_KEY, type MusicSaveResponse, type MusicSourceView } from './queries';
@@ -749,18 +750,13 @@ function AddSourceHint({ adminFetch, onRescanned, routerUp }: { adminFetch: Admi
   return (
     <div className="grid w-full gap-2 sm:w-auto">
       <button type="button" aria-expanded={open} className="cursor-pointer self-end text-left underline underline-offset-2 hover:text-ink sm:text-right" onClick={() => setOpen(!open)}>
-        Don&apos;t see your server?
+        Don&apos;t see your server? Install a plugin
       </button>
       {open && (
-        <div className="max-w-[560px] border border-ink bg-[var(--ink-softer)] p-3 text-[12px] leading-[1.55] text-ink">
-          Other servers come as source plugins. With the CLI, <code>subwave source add &lt;folder or link&gt;</code> installs one
-          and rescans. By hand, copy a plugin folder into <code>state/router/plugins/</code> as root
-          (<code>sudo cp -r</code>: the folder is root&apos;s, so plugin code cannot rewrite a plugin), then Rescan.
-          Plugins are code that runs in the router — install only ones you have read and trust.{' '}
-          <Link href="/plugins" className="underline">Find a plugin</Link>
-          {' · '}
-          <Link href="/manual/music-sources" className="underline">Installing and writing one</Link>
-          <div className="mt-2">
+        <div className="w-full max-w-[640px] border border-ink bg-[var(--ink-softer)] p-3 text-left sm:w-[640px]">
+          <PluginInstall adminFetch={adminFetch} routerUp={routerUp} onChanged={onRescanned} />
+          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[color-mix(in_oklab,var(--ink)_20%,transparent)] pt-3 text-[12px] leading-[1.55] text-muted">
+            <span className="min-w-0 flex-1">Copied a plugin into <code>state/router/plugins/</code> by hand, or with the CLI? Rescan to load it.</span>
             <Btn sm onClick={rescan} disabled={rescanning || !routerUp}>{rescanning ? 'Rescanning…' : 'Rescan plugins'}</Btn>
           </div>
         </div>

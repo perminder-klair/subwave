@@ -307,6 +307,42 @@ test('rescan picks up a plugin dropped into state/router/plugins', async () => {
   assert.ok(res.body.router.plugins.some((p: any) => p.name === 'good' && p.error === null && !p.builtin));
 });
 
+test('the plugin install routes: admin-only, GitHub links only, and off where installs are off', async () => {
+  assert.equal((await fetch(`${base}/settings/music-source/plugins`)).status, 401);
+  const view = await call('GET', '/settings/music-source/plugins');
+  assert.equal(view.body.enabled, true);
+  assert.deepEqual(view.body.pending, []);
+  // The plugin the rescan test dropped in by hand is listed as installed.
+  assert.ok(view.body.installed.some((p: any) => p.name === 'good' && p.onAir === false));
+
+  let res = await call('POST', '/settings/music-source/plugins/fetch', { url: 'https://example.com/acme/plugin' });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error, /only https:\/\/github\.com/);
+  res = await call('POST', '/settings/music-source/plugins/good/install', { sha256: 'nope' });
+  assert.equal(res.status, 400);
+  res = await call('POST', '/settings/music-source/plugins/good/install', { sha256: 'a'.repeat(64) });
+  assert.equal(res.status, 404, 'nothing pending under that name');
+  res = await call('DELETE', '/settings/music-source/plugins/good/pending');
+  assert.equal(res.status, 404);
+
+  process.env.MUSIC_PLUGIN_INSTALL = 'off';
+  try {
+    res = await call('POST', '/settings/music-source/plugins/fetch', { url: 'https://github.com/acme/plugin' });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'plugin-install-off');
+    assert.equal((await call('DELETE', '/settings/music-source/plugins/good')).status, 403);
+    assert.equal((await call('GET', '/settings/music-source/plugins')).body.enabled, false);
+  } finally {
+    delete process.env.MUSIC_PLUGIN_INSTALL;
+  }
+
+  // Removing an installed plugin the station does not play from.
+  res = await call('DELETE', '/settings/music-source/plugins/good');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(!res.body.installed.some((p: any) => p.name === 'good'));
+  assert.ok(!existsSync(path.join(routerDir, 'plugins', 'good')));
+});
+
 test('switching back to Navidrome restores the stored connection and idles the router', async () => {
   const res = await call('POST', '/settings/music-source', { mode: 'navidrome' });
   assert.equal(res.status, 200, JSON.stringify(res.body));

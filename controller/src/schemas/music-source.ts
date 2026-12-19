@@ -211,6 +211,53 @@ export const routerTestResultSchema = z.object({
 
 export type RouterTestResult = z.infer<typeof routerTestResultSchema>;
 
+// --- installing a plugin from the admin page (setup/plugin-install.ts) -----------
+
+/** POST /settings/music-source/plugins/fetch — a GitHub repository or folder link. */
+export const musicPluginFetchSchema = z.object({ url: z.string().trim().min(1, 'paste a GitHub link to the plugin').max(500) });
+
+/** POST /settings/music-source/plugins/:name/install — the digest the operator reviewed. */
+export const musicPluginInstallSchema = z.object({ sha256: z.string().trim().toLowerCase().regex(/^[0-9a-f]{64}$/, 'the digest of the reviewed plugin is required') });
+
+/** A plugin fetched into quarantine, as the operator reviews it. */
+export const pendingMusicPluginSchema = z.object({
+  name: z.string().regex(MUSIC_PLUGIN_NAME_RE),
+  label: z.string(),
+  version: z.string(),
+  apiVersion: z.number(),
+  description: z.string(),
+  source: z.object({
+    owner: z.string(),
+    repo: z.string(),
+    ref: z.string().nullable(),
+    subdir: z.string().nullable(),
+    /** The commit that was fetched; null when GitHub would not say. */
+    commit: z.string().nullable(),
+    /** The page on GitHub to read it at. */
+    url: z.string(),
+  }),
+  files: z.array(z.object({ rel: z.string(), size: z.number() })),
+  bytes: z.number(),
+  /** One digest of every file's path and bytes; an install repeats it. */
+  sha256: z.string(),
+  fetchedAt: z.string(),
+  /** The installed version this would replace; null for a new plugin. */
+  replaces: z.string().nullable(),
+});
+
+export type PendingMusicPlugin = z.infer<typeof pendingMusicPluginSchema>;
+
+/** GET /settings/music-source/plugins. */
+export const musicPluginInstallViewSchema = z.object({
+  enabled: z.boolean(),
+  /** Why installs are not offered here, when they are not. */
+  reason: z.string().nullable(),
+  pending: z.array(pendingMusicPluginSchema),
+  installed: z.array(z.object({ name: z.string(), label: z.string(), version: z.string(), error: z.string().nullable(), onAir: z.boolean() })),
+});
+
+export type MusicPluginInstallView = z.infer<typeof musicPluginInstallViewSchema>;
+
 // --- router activity (GET /internal/activity on the router) -----------------------
 // The admin Music source page's Signal path monitor: recent Subsonic requests
 // and the source calls each made. Mirrors router/src/host/activity.ts, which
