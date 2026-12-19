@@ -188,9 +188,22 @@ export function mandatoryReasoningFloor(): { effort: 'minimal' } {
 // "Reasoning is mandatory for this endpoint and cannot be disabled."
 const REASONING_MANDATORY_RE = /\breasoning is mandatory\b[^"]{0,80}\bcannot be disabled\b/i;
 
-// Model ids already logged as needing the retry below, so a station on a model
-// that always needs it gets one line, not one per call.
+// A model that sets top_p itself from its reasoning effort (#2632): OpenRouter
+// relays the provider's 400, e.g. "[Mistral] top_p is controlled by
+// reasoning_effort for this model; omit it or use 1.0." The same model accepts
+// the request without top_p.
+const TOP_P_CONTROLLED_RE = /\btop_p\b[^"]{0,80}\bomit it\b/i;
+
+// Model ids already logged as needing one of the retries below, so a station on
+// a model that always needs it gets one line, not one per call.
 const reasoningMandatoryLogged = new Set<string>();
+const topPControlledLogged = new Set<string>();
+
+function logOnce(seen: Set<string>, model: string, line: string): void {
+  if (seen.has(model)) return;
+  seen.add(model);
+  console.log(line);
+}
 
 // Fetch wrapper for the openrouter provider. reasoningMandatoryModel covers the
 // families known by id, but no id list can cover a router id (`openrouter/free`
@@ -198,26 +211,43 @@ const reasoningMandatoryLogged = new Set<string>();
 // mandatory model it has not met yet, so OpenRouter's rejection is answered
 // here: the same request is sent once more with mandatoryReasoningFloor() in
 // place of `enabled:false`. Only that rejection of a body that asked for
-// reasoning off triggers it; every other request and response passes through
-// untouched, and a successful response is never read. Nothing is remembered,
-// because the next request may land on a model that can switch reasoning off,
-// and the operator's "reasoning off" should still reach it.
+// reasoning off triggers it. Likewise a model that rejects any top_p it does not
+// set itself (#2632) gets the request once more without top_p. Each rewrite is
+// applied at most once, so a model that needs both (reasoning off and top_p are
+// both refused) takes three requests. Every other request and response passes
+// through untouched, and a successful response is never read. Nothing is
+// remembered, because the next request may land on a model that accepts the
+// original body, and the operator's settings should still reach it.
 export function openRouterFetch(baseFetch: any = fetch) {
   return async (url: any, init: any) => {
-    const res = await baseFetch(url, init);
+    let res = await baseFetch(url, init);
     if (res?.ok !== false || typeof init?.body !== 'string') return res;
     let body: any;
     try { body = JSON.parse(init.body); } catch { return res; }
-    if (body?.reasoning?.enabled !== false) return res;
-    let text = '';
-    try { text = await res.clone().text(); } catch { return res; }
-    if (!REASONING_MANDATORY_RE.test(text)) return res;
-    const model = String(body.model || '');
-    if (!reasoningMandatoryLogged.has(model)) {
-      reasoningMandatoryLogged.add(model);
-      console.log(`[llm] openrouter: ${model} cannot switch reasoning off — retrying such requests at minimal effort`);
+    let floored = false;
+    let droppedTopP = false;
+    for (;;) {
+      if (res?.ok !== false) return res;
+      const canFloor = !floored && body?.reasoning?.enabled === false;
+      const canDropTopP = !droppedTopP && body?.top_p != null;
+      if (!canFloor && !canDropTopP) return res;
+      let text = '';
+      try { text = await res.clone().text(); } catch { return res; }
+      const model = String(body.model || '');
+      if (canFloor && REASONING_MANDATORY_RE.test(text)) {
+        floored = true;
+        logOnce(reasoningMandatoryLogged, model, `[llm] openrouter: ${model} cannot switch reasoning off — retrying such requests at minimal effort`);
+        body = { ...body, reasoning: mandatoryReasoningFloor() };
+      } else if (canDropTopP && TOP_P_CONTROLLED_RE.test(text)) {
+        droppedTopP = true;
+        logOnce(topPControlledLogged, model, `[llm] openrouter: ${model} sets top_p itself — retrying such requests without top_p`);
+        const { top_p: _dropped, ...rest } = body;
+        body = rest;
+      } else {
+        return res;
+      }
+      res = await baseFetch(url, { ...init, body: JSON.stringify(body) });
     }
-    return baseFetch(url, { ...init, body: JSON.stringify({ ...body, reasoning: mandatoryReasoningFloor() }) });
   };
 }
 
