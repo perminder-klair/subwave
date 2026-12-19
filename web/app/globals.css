@@ -178,7 +178,22 @@
     --booth-fill: color-mix(in oklab, var(--sidebar) 52%, transparent);
     --booth-tile: color-mix(in oklab, var(--card-bg) 22%, transparent);
     --booth-edge: color-mix(in oklab, var(--ink) 28%, transparent);
-    --booth-blur: blur(18px) saturate(1.5) brightness(0.97);
+    --booth-blur: var(--glass-frost);
+    /* Glass, one material for every pane that blurs the page (the booth, the
+       listener drawer, the classic top bar, the Observatory's controls): two
+       depths of frost and a two-sided rim. Real glass catches light on the edge
+       that faces it and darkens on the one that faces away, so a pane lights
+       its top edge (--glass-rim-light) and shades its bottom one
+       (--glass-rim-shade) rather than drawing one flat line. Both rims follow
+       the booth's sheen and smoke, so dark themes get a fainter light edge and
+       a deeper shade. The opaque fallbacks below (reduced motion, html.lite, no
+       backdrop-filter) only swap the fills; the rims stay, since they cost
+       nothing and still read as an edge on a flat pane. */
+    --glass-frost: blur(18px) saturate(1.5) brightness(0.97);
+    --glass-frost-deep: blur(28px) saturate(1.9) brightness(1.07);
+    --glass-rim-light: var(--booth-sheen);
+    --glass-rim-shade: color-mix(in oklab, var(--booth-smoke) 14%, transparent);
+    --glass-rim: inset 0 1px 0 var(--glass-rim-light), inset 0 -1px 0 var(--glass-rim-shade);
     /* Drawer glass: the listener Sheet (components/ui/sheet.tsx) is a thin --bg
        wash that only its backdrop blur makes readable. It turns opaque wherever
        the booth fills do, and where backdrop-filter is unsupported, or the
@@ -3399,7 +3414,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
         linear-gradient(180deg, color-mix(in oklab, var(--booth-smoke) 12%, transparent), color-mix(in oklab, var(--booth-smoke) 4%, transparent)),
         var(--booth-fill);
     border-bottom: 1px solid var(--booth-edge);
-    box-shadow: inset 0 1px 0 var(--booth-sheen);
+    box-shadow: var(--glass-rim);
     -webkit-backdrop-filter: var(--booth-blur);
     backdrop-filter: var(--booth-blur);
 }

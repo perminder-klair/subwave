@@ -229,7 +229,7 @@ def clipboard_sites(page) -> None:
 
 
 def clock_and_media_query(ctx, page) -> None:
-    # useClock reaches the UI as turnClock's HH:MM (tty / subamp / drift skins).
+    # useClock reaches the UI as turnClock's HH:MM (tty / glass / drift skins).
     clocked = ctx.new_page()
     clocked.clock.install(time="2026-08-12T09:15:00")
     clocked.add_init_script("localStorage.setItem('subwave-skin-override', 'tty')")
