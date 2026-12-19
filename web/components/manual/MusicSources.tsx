@@ -27,11 +27,25 @@ export default function MusicSources() {
         <p>
           Everything but direct Navidrome is served by the <strong>music router</strong>, a small
           service in the stack (<code className="bs-code-inline">router</code>) that speaks the same
-          API from a <em>source plugin</em>. On a Navidrome station it sits idle. Under{' '}
-          <em>Advanced: route Navidrome through the router, or combine libraries</em> you can serve
-          your own Navidrome through the router, starting from the connection the station already
-          has and keeping every track id, or merge two sources into one station. Nothing is
-          de-duplicated, so an album both servers hold appears twice.
+          API from a <em>source plugin</em>. On a Navidrome station it sits idle.
+        </p>
+        <p>
+          Choosing a card changes nothing on air. The station keeps playing from its current
+          library until you press <em>Switch to …</em> at the bottom of the page, which tests the
+          new source first and tells you what the switch does. A source reading a large library
+          for the first time can take a minute; the test waits for it and shows its progress.
+        </p>
+        <p>
+          A new source does not have to replace your library. <em>Add to my library instead</em>{' '}
+          (or <em>Combine libraries into one station</em>) serves two or more sources as one
+          station. Nothing is de-duplicated, so an album both servers hold appears twice. Your own
+          Navidrome joins a combined station through the router, starting from the connection the
+          station already has and keeping every track id; the Navidrome card&rsquo;s{' '}
+          <em>Advanced · connection</em> setting does the same for Navidrome alone.
+        </p>
+        <p>
+          After a switch the page offers the way back: the source you left keeps its settings on
+          file, so <em>Switch back to …</em> needs nothing typed again.
         </p>
         <figure className="bs-manual-figure">
           <video

@@ -19,6 +19,7 @@ import {
   routerReload,
   routerStatus,
   routerTest,
+  storedSources,
   withDirectNavidrome,
 } from '../../setup/music-source.js';
 import { applySelection, directNavidrome, prepareSelection } from '../../setup/music-source-save.js';
@@ -80,7 +81,7 @@ router.post('/settings/music-source/test', requireAdmin, async (req, res) => {
   try {
     const prev = readSelection(await loadSetupConfig());
     const status = await routerStatus();
-    const stored = withDirectNavidrome(prev.sources, await directNavidrome());
+    const stored = withDirectNavidrome(storedSources(prev), await directNavidrome());
     const [entry] = keepStoredSecrets([parsed.data], stored, status.plugins);
     res.json(await routerTest(entry!));
   } catch (err: any) {

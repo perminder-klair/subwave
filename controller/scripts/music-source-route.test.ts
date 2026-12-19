@@ -226,6 +226,30 @@ test('secrets stay in the process; a blank secret keeps the stored one', async (
   assert.equal(stored.config.url, jfUrl, 'nothing saved');
 });
 
+// Switching away used to drop the source's settings, API key included, and
+// the page had no way back short of typing them again.
+test('a switch keeps the source it leaves on file, and coming back needs no key', async () => {
+  let res = await call('POST', '/settings/music-source', { mode: 'router', sources: [{ plugin: 'mock', config: {} }] });
+  assert.equal(res.body.ok, true, JSON.stringify(res.body));
+  assert.deepEqual(res.body.previous, { mode: 'router', merge: false, plugins: ['jellyfin'] });
+  const kept = res.body.remembered.find((r: any) => r.plugin === 'jellyfin');
+  assert.equal(kept.config.url, jfUrl);
+  assert.deepEqual(kept.secretsSet, ['apiKey']);
+  assert.ok(!JSON.stringify(res.body).includes(JF_KEY));
+  const routerConfig = readFileSync(path.join(routerDir, 'config.json'), 'utf8');
+  assert.ok(!routerConfig.includes(JF_KEY), 'a source the station left is not handed to the router');
+
+  // A Test of the remembered source borrows its key too, for the same server.
+  const tested = await call('POST', '/settings/music-source/test', { plugin: 'jellyfin', config: { url: jfUrl, apiKey: '' } });
+  assert.equal(tested.body.ok, true, JSON.stringify(tested.body));
+
+  res = await call('POST', '/settings/music-source', { mode: 'router', sources: [{ plugin: 'jellyfin', config: { url: jfUrl, apiKey: '', user: 'radio' } }] });
+  assert.equal(res.body.ok, true, JSON.stringify(res.body));
+  assert.deepEqual(res.body.previous, { mode: 'router', merge: false, plugins: ['mock'] });
+  assert.ok(!res.body.remembered.some((r: any) => r.plugin === 'jellyfin'), 'live again, so no longer only remembered');
+  assert.equal(ms.readSelection(await setupConfig.loadSetupConfig()).sources[0]!.config.apiKey, JF_KEY);
+});
+
 // The manifest check only proves the form is filled in. A wrong key used to
 // save, point the station at a source that answered 401, and starve it at the
 // next track; now the source must answer before it goes live.

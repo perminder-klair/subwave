@@ -22,12 +22,14 @@ import { envInt, envUrl } from '../util/env.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import {
   DEFAULT_MUSIC_SELECTION,
+  MUSIC_REMEMBERED_MAX,
   musicSecretKeys,
   musicSelectionSchema,
   routerActivitySchema,
   routerStatusSchema,
   routerTestResultSchema,
   type MusicPluginInfo,
+  type MusicPreviousSelection,
   type MusicSelection,
   type MusicSourceEntry,
   type RouterActivity,
@@ -187,26 +189,78 @@ export interface MaskedSourceEntry extends MusicSourceEntry {
   secretsSet: string[];
 }
 
-export function maskSelection(sel: MusicSelection, plugins: readonly MusicPluginInfo[]): { mode: MusicSelection['mode']; merge: boolean; sources: MaskedSourceEntry[] } {
+export interface MaskedSelection {
+  mode: MusicSelection['mode'];
+  merge: boolean;
+  sources: MaskedSourceEntry[];
+  /** Settings kept for sources the station is not playing from, masked the same way. */
+  remembered: MaskedSourceEntry[];
+  previous: MusicPreviousSelection | null;
+}
+
+export function maskSelection(sel: MusicSelection, plugins: readonly MusicPluginInfo[]): MaskedSelection {
+  const mask = (entry: MusicSourceEntry): MaskedSourceEntry => {
+    // Without the manifest we cannot tell a secret from a URL, so nothing is
+    // shown. A plugin whose manifest failed to load is listed with no config
+    // fields, which would otherwise read as "no secrets" and show them all.
+    const listed = plugins.find((p) => p.name === entry.plugin);
+    const plugin = listed && !(listed.error && listed.config.length === 0) ? listed : undefined;
+    const secrets = plugin ? secretKeys(plugin) : Object.keys(entry.config);
+    const config: MusicSourceEntry['config'] = {};
+    const secretsSet: string[] = [];
+    for (const [k, v] of Object.entries(entry.config)) {
+      if (secrets.includes(k)) {
+        if (v !== '' && v !== null) secretsSet.push(k);
+      } else config[k] = v;
+    }
+    return { ...entry, config, secretsSet };
+  };
   return {
     mode: sel.mode,
     merge: sel.merge,
-    sources: sel.sources.map((entry) => {
-      // Without the manifest we cannot tell a secret from a URL, so nothing is
-      // shown. A plugin whose manifest failed to load is listed with no config
-      // fields, which would otherwise read as "no secrets" and show them all.
-      const listed = plugins.find((p) => p.name === entry.plugin);
-      const plugin = listed && !(listed.error && listed.config.length === 0) ? listed : undefined;
-      const secrets = plugin ? secretKeys(plugin) : Object.keys(entry.config);
-      const config: MusicSourceEntry['config'] = {};
-      const secretsSet: string[] = [];
-      for (const [k, v] of Object.entries(entry.config)) {
-        if (secrets.includes(k)) {
-          if (v !== '' && v !== null) secretsSet.push(k);
-        } else config[k] = v;
-      }
-      return { ...entry, config, secretsSet };
-    }),
+    sources: sel.sources.map(mask),
+    remembered: (sel.remembered ?? []).map(mask),
+    previous: sel.previous ?? null,
+  };
+}
+
+// --- settings kept across a switch ----------------------------------------------
+
+/** Every source with settings on file: the selection's own first, then the remembered ones. */
+export function storedSources(sel: MusicSelection): MusicSourceEntry[] {
+  return [...sel.sources, ...(sel.remembered ?? [])];
+}
+
+function selectionShape(sel: Pick<MusicSelection, 'mode' | 'merge' | 'sources'>): MusicPreviousSelection {
+  const router = sel.mode === 'router';
+  return { mode: sel.mode, merge: router && sel.merge, plugins: router ? sel.sources.map((s) => s.plugin) : [] };
+}
+
+/**
+ * What a save keeps beside the selection it makes live: the settings of every
+ * source it leaves (so switching back to one asks for nothing again), and the
+ * selection it replaced (so the admin page can offer the way back). A save
+ * that only edits the live sources' settings changes neither. A source's kept
+ * settings carry its secrets, which is why they stay in setup-config.json and
+ * are never written to the router's config.
+ */
+export function keptAcrossSwitch(
+  next: Pick<MusicSelection, 'mode' | 'merge' | 'sources'>,
+  prev: MusicSelection,
+): Pick<MusicSelection, 'remembered' | 'previous'> {
+  const live = new Set(next.sources.map((s) => s.plugin));
+  const remembered: MusicSourceEntry[] = [];
+  for (const entry of storedSources(prev)) {
+    if (live.has(entry.plugin) || remembered.some((r) => r.plugin === entry.plugin)) continue;
+    if (remembered.length < MUSIC_REMEMBERED_MAX) remembered.push(entry);
+  }
+  const was = selectionShape(prev);
+  const changed = JSON.stringify(was) !== JSON.stringify(selectionShape(next));
+  // A router selection with no source was never on air: nothing to go back to.
+  const previous = changed ? (was.mode === 'router' && !was.plugins.length ? undefined : was) : prev.previous;
+  return {
+    ...(remembered.length ? { remembered } : {}),
+    ...(previous ? { previous } : {}),
   };
 }
 

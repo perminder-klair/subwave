@@ -124,7 +124,7 @@ Leave any of these out and the station degrades instead of failing — the admin
 | `starred()` / `starredSongs()` / `star(ids)` / `unstar(ids)` | favourites both ways |
 | `playlists()` / `playlist(id)` / `createPlaylist` / `overwritePlaylist` / `updatePlaylist` / `deletePlaylist` | playlists both ways |
 | `scrobble(id, { submission, time })` | play counts on your backend |
-| `scanStatus()` | `{ scanning }` — the station holds library pruning while your backend rescans |
+| `scanStatus()` | `{ scanning, count? }` — the station holds library pruning while your backend rescans. If your first read of a library can take longer than ten seconds (a long playlist, a slow index), report `scanning: true` and the tracks read so far as `count` while it runs: the admin's connection test then waits and shows the progress instead of reporting no answer. Share that read across instances (a module-level map), because every press of Test builds a new one |
 | `stats()` | library counts, and the router's health probe |
 | `capabilities.sonicSimilarity` | advertise the OpenSubsonic `sonicSimilarity` extension (served by `similarSongs`) |
 

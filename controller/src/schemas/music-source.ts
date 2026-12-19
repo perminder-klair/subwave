@@ -32,12 +32,32 @@ export const musicSourceEntrySchema = z.object({
 
 export type MusicSourceEntry = z.infer<typeof musicSourceEntrySchema>;
 
+/** Most deselected sources whose settings are kept on file. */
+export const MUSIC_REMEMBERED_MAX = 16;
+
+/**
+ * What the station played from before its current selection: enough to offer
+ * "switch back" (the sources' settings are in `sources` or `remembered`).
+ */
+export const musicPreviousSelectionSchema = z.object({
+  mode: z.enum(MUSIC_MODES),
+  merge: z.boolean().catch(false),
+  plugins: z.array(z.string().regex(MUSIC_PLUGIN_NAME_RE)).max(MUSIC_SOURCES_MAX).catch([]),
+});
+
+export type MusicPreviousSelection = z.infer<typeof musicPreviousSelectionSchema>;
+
 /** The saved selection, read leniently: a damaged block degrades to direct Navidrome. */
 export const musicSelectionSchema = z
   .object({
     mode: z.enum(MUSIC_MODES).catch('navidrome'),
     merge: z.boolean().catch(false),
     sources: z.array(musicSourceEntrySchema).max(MUSIC_SOURCES_MAX).catch([]),
+    // Settings of sources the operator switched away from, so coming back to
+    // one needs nothing typed again. Never sent to the router: only `sources`
+    // is. Absent on a station that has not switched since this was added.
+    remembered: z.array(musicSourceEntrySchema).max(MUSIC_REMEMBERED_MAX).optional().catch(undefined),
+    previous: musicPreviousSelectionSchema.optional().catch(undefined),
   })
   .catch({ mode: 'navidrome', merge: false, sources: [] });
 
@@ -116,6 +136,9 @@ export const musicHealthSchema = z.object({
   error: z.string().optional(),
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   ms: z.number().optional(),
+  // The probe timed out while the source says it is scanning (router host/health.ts).
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export const musicPluginInfoSchema = z.object({
@@ -181,6 +204,9 @@ export const routerTestResultSchema = z.object({
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   capabilities: musicCapabilitiesSchema.optional(),
   envLocked: z.array(z.string()).optional(),
+  // Still reading its library for the first time: not a failure, ask again.
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export type RouterTestResult = z.infer<typeof routerTestResultSchema>;
