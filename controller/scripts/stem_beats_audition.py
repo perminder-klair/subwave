@@ -402,6 +402,7 @@ def render(req):
         placed = {}
         mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level, placed)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
+        unfitted = mix
         mix = _fit_beats_peak(mix, timing)
         with Path(output).open("xb") as file:
             sf.write(file, mix.T, SR, subtype="FLOAT", format="WAV")
@@ -426,12 +427,28 @@ def render(req):
                 in_drums_ref=in_drums,
                 in_bars_sec=None if bars is None else incoming_clip_seconds(timing, bars),
                 beats_per_bar=beats_per_bar,
-                limit_scale=1.0,  # this render scales nothing
+                limit_scale=_deepest_gain(unfitted, mix),
                 out_tail_stems={name: _mono(outgoing[name]) for name in STEMS},
                 blend_start_sec=0.0,
             )
         qa = _measure("Stem Beats", qa_inputs, req, started)
     return {"ok": True, "path": output, "clip_sec": frames / SR, **({"qa": qa} if qa is not None else {})}
+
+
+def _deepest_gain(unfitted, fitted):
+    """The deepest gain `_fit_beats_peak` applied, for the verifier's limit_db:
+    1.0 when it handed the mix back untouched, else the lowest ratio of the
+    fitted mix to the mix before the fit. Its gain is one envelope shared by
+    both channels, so the louder channel's ratio is that gain; samples too
+    quiet to carry it are skipped. Reads both, writes nothing."""
+    if fitted is unfitted:
+        return 1.0
+    before = np.max(np.abs(unfitted), axis=0)
+    audible = before > 1e-4
+    if not audible.any():
+        return None
+    ratio = np.max(np.abs(fitted), axis=0)[audible] / before[audible]
+    return min(1.0, float(ratio.min()))
 
 
 def incoming_clip_seconds(timing, source_sec):

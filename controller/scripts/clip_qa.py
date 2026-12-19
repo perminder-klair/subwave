@@ -94,12 +94,17 @@ The metrics (#2636's table plus the one its comment adds):
       `_raw_` is the same over every window, so a reader can see what the
       exemption forgave.
   limit_db
-      The whole-clip gain the render applied to fit its ceiling (the
-      legacy blend's incoming-alone scale and its 0.995 backstop, New Style's
-      -1 dBFS normalisation), in dB, never positive. 0.0 when the render
-      scaled nothing; absent when the caller did not say. `peak_dbfs` is read
-      AFTER this gain (the clip as it airs), so the peak before it is
-      `peak_dbfs - limit_db`.
+      The deepest gain the render applied to fit its ceiling, in dB, never
+      positive. For the legacy blend (its incoming-alone scale and its 0.995
+      backstop) and New Style (its -1 dBFS normalisation) that gain is one
+      scale over the whole clip. Stem Beats' overlap fit rides a gain over
+      the overlap alone, two beats at a time, so its `limit_db` is that
+      gain's deepest point and the rest of the clip took less or none. 0.0
+      when the render scaled nothing; absent when the caller did not say.
+      `peak_dbfs` is read AFTER the gain (the clip as it airs). For a
+      whole-clip scale the peak before it is `peak_dbfs - limit_db`; for
+      Stem Beats it is not, because its loudest sample may lie outside the
+      overlap, where nothing was cut.
   out_vocal_at_blend_start
       Whether the outgoing vocal stem is above the gate in at least half its
       frames within +-250 ms of `blend_start` (the #2343 defect: the outgoing
@@ -541,7 +546,8 @@ def loop_duck_metrics(loop_duck):
 
 
 def limit_metrics(limit_scale):
-    """The render's whole-clip scale (linear, 0 < s <= 1) as `limit_db`."""
+    """The render's deepest fitting gain (linear, 0 < s <= 1) as `limit_db`:
+    a whole-clip scale, or the low point of a gain that rides (Stem Beats)."""
     if (
         not isinstance(limit_scale, (int, float))
         or isinstance(limit_scale, bool)

@@ -7860,8 +7860,10 @@ export const clipQaSchema = z.object({
   samplesOverFullScale: clipQaCount.optional(),
   /** The legacy loop's own duck, dB (its -12 dB floor reads -12.04). */
   loopDuckDb: clipQaAttenuation.optional(),
-  /** The whole-clip gain the render applied to fit its ceiling, dB; 0 when it
-   *  scaled nothing. `peakDbfs - limitDb` is the peak before it. */
+  /** The deepest gain the render applied to fit its ceiling, dB; 0 when it
+   *  scaled nothing. Legacy and New Style scale the whole clip, so
+   *  `peakDbfs - limitDb` is the peak before it; Stem Beats rides a gain
+   *  over the overlap alone, and this is its deepest point. */
   limitDb: clipQaAttenuation.optional(),
   /** Kick drift in ms, one sign on every path, Hot Mix included: incoming
    *  minus outgoing (B − A). Positive means the INCOMING kick lands late

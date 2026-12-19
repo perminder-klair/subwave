@@ -916,7 +916,7 @@ CASES = [
     ("F9: a fully carried clip reads 0.0 over 0 judged windows", t_f9_all_carried),
     ("a steady pad judges all 17 dip windows", t_judged_window_count),
     ("F10: a degenerate grid reads no kick drift", t_f10_degenerate_grid),
-    ("limit_db is the render's whole-clip scale, absent when unsaid", t_limit),
+    ("limit_db is the render's deepest fitting gain, absent when unsaid", t_limit),
     ("guarded: a reading carries measure_ms and is plain JSON", t_guarded_ok),
     ("guarded: an error is logged and answers None", t_guarded_error),
     ("guarded: an overrun answers None at its budget, inputs included", t_guarded_overrun),

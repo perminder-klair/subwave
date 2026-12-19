@@ -271,7 +271,7 @@ class StemBeatsRenderTests(unittest.TestCase):
                   releaseStartFrame=6 * SR, releaseEndFrame=6 * SR,
                   incomingRate=1, incomingResumeSample=8 * SR, tempoPeriodSeconds=BEAT)
 
-    def render(self, root, name, grid=True, offset=0.0):
+    def render(self, root, name, grid=True, offset=0.0, gains_db=(-1.0, -2.0)):
         from stem_beats_audition import render
 
         out = root / name
@@ -286,12 +286,56 @@ class StemBeatsRenderTests(unittest.TestCase):
             "incoming": {"directory": str(out / "head"), "startSample": 0, "endSample": 8 * SR},
             "output": str(out / "audition.wav"),
             "mix_style": "long-blend",
-            "out_gain_db": -1.0, "in_gain_db": -2.0,
+            "out_gain_db": gains_db[0], "in_gain_db": gains_db[1],
             "answer_within_ms": 60_000,
         }
         if grid:
             req["incoming_grid"] = {"bars_sec": [k * BAR for k in range(5)], "beats_per_bar": 4}
         return render(req)
+
+    # Loud enough that the overlap goes over the -1.01 dBFS ceiling, so the
+    # overlap fit cuts it.
+    LOUD = (8.0, 8.0)
+
+    def test_limit_db_is_the_deepest_overlap_cut(self):
+        import soundfile as sf
+        import stem_beats_audition
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            qa = self.render(root, "cut", gains_db=self.LOUD)["qa"]
+            with patch.object(stem_beats_audition, "_fit_beats_peak", lambda audio, timing: audio):
+                self.render(root, "unfit", gains_db=self.LOUD)
+            fitted = sf.read(root / "cut" / "audition.wav", dtype="float64")[0]
+            unfitted = sf.read(root / "unfit" / "audition.wav", dtype="float64")[0]
+            entry, end = self.TIMING["incomingEntryFrame"], self.TIMING["outgoingEndFrame"]
+            ceiling = 10 ** (-1.01 / 20)
+            self.assertGreater(np.abs(unfitted[entry:end]).max(), ceiling)
+            self.assertLessEqual(np.abs(fitted[entry:end]).max(), ceiling + 1e-6)
+            before = np.abs(unfitted).max(axis=1)
+            audible = before > 1e-4
+            deepest = (np.abs(fitted).max(axis=1)[audible] / before[audible]).min()
+            self.assertLess(qa["limit_db"], -0.5, qa)
+            self.assertAlmostEqual(qa["limit_db"], 20 * np.log10(deepest), delta=0.011)
+            # Only the overlap and its two-beat ramps were cut.
+            span = round(2 * BEAT * SR)
+            np.testing.assert_array_equal(fitted[:entry - span], unfitted[:entry - span])
+            np.testing.assert_array_equal(fitted[end + span:], unfitted[end + span:])
+
+    def test_cut_clip_bytes_identical_without_the_verifier(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            measured = self.render(root, "m", gains_db=self.LOUD)
+            self.assertLess(measured["qa"]["limit_db"], -0.5, measured["qa"])
+            with without_verifier():
+                missing = self.render(root, "x", gains_db=self.LOUD)
+            with verifier_raises():
+                raised = self.render(root, "r", gains_db=self.LOUD)
+            for result in (missing, raised):
+                self.assertNotIn("qa", result)
+                for clip in ("audition.wav", "lead.wav", "entry.wav"):
+                    self.assertEqual(md5(Path(result["path"]).with_name(clip)),
+                                     md5(Path(measured["path"]).with_name(clip)), clip)
 
     def test_qa_and_sign(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -300,7 +344,7 @@ class StemBeatsRenderTests(unittest.TestCase):
             for key in ("peak_dbfs", "samples_over_full_scale", "limit_db", "kick_drift_median_ms",
                         "vocal_overlap_sec", "bass_overlap_sec", "energy_dip_db", "measure_ms"):
                 self.assertIn(key, qa, sorted(qa))
-            self.assertEqual(qa["limit_db"], 0.0)
+            self.assertEqual(qa["limit_db"], 0.0)  # the overlap is under the ceiling: no cut
             self.assertLessEqual(abs(qa["kick_drift_median_ms"]), 2.0, qa)
             late = self.render(root, "late", offset=0.030)["qa"]
             self.assertAlmostEqual(late["kick_drift_median_ms"], 30.0, delta=3.0)
