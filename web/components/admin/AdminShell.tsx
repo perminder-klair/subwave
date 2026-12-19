@@ -16,9 +16,6 @@ import {
   SlidersHorizontal,
   Terminal,
   BookOpen,
-  Apple,
-  Smartphone,
-  Monitor,
   Users,
   Headphones,
   Plug,
@@ -110,11 +107,9 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { APP_STORE_URL, DESKTOP_DOWNLOAD_PATH, GOOGLE_PLAY_URL, STUDIO_PATH } from '../../lib/appLinks';
+import ListenMenu from './ListenMenu';
 import { DiscMark } from '../../lib/discMark';
 import { fmtClock, fmtStationDateTime } from '../../lib/format';
 import { animate as motionAnimate } from 'motion/react';
@@ -245,24 +240,6 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/admin/debug', id: 'debug', label: 'Debug', icon: Terminal },
     ],
   },
-];
-
-interface AppLink {
-  href: string;
-  label: string;
-  icon: NavIcon;
-}
-
-// The header's Listen menu: where to hear the station, then the apps that run
-// it. The dashboard's Apps card (dash/AppsCard.tsx) says what each one is for.
-const LISTEN_LINKS: AppLink[] = [
-  { href: APP_STORE_URL, label: 'iPhone and iPad app', icon: Apple },
-  { href: GOOGLE_PLAY_URL, label: 'Android app', icon: Smartphone },
-  { href: DESKTOP_DOWNLOAD_PATH, label: 'Desktop app', icon: Monitor },
-];
-const OPERATE_LINKS: AppLink[] = [
-  { href: STUDIO_PATH, label: 'The Studio and the phone console', icon: BookOpen },
-  { href: '/admin/connect?tab=access', label: 'Pair an app', icon: KeyRound },
 ];
 
 const FOOTER_LINKS: { href: string; label: string; icon: NavIcon; pill: string }[] = [
@@ -819,55 +796,7 @@ function TopBar({
           <span className="caption">DJ Doc</span>
         </Link>
         <ThemeSwitcher variant="admin" />
-        {/* Disable Radix scroll locking to avoid shifting the sticky header. */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger
-            className="caption inline-flex min-h-9 cursor-pointer items-center gap-1 text-muted focus:outline-none sm:min-h-0"
-            aria-label="Listen and get the apps"
-            title="Listen and apps"
-          >
-            <Headphones size={15} strokeWidth={2} aria-hidden="true" />
-            <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[13rem]">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Listen</DropdownMenuLabel>
-              <DropdownMenuItem asChild>
-                <Link href="/listen" target="_blank" rel="noopener noreferrer">
-                  <Headphones aria-hidden="true" />
-                  Listen in browser
-                </Link>
-              </DropdownMenuItem>
-              {LISTEN_LINKS.map(app => {
-                const Icon = app.icon;
-                return (
-                  <DropdownMenuItem asChild key={app.href}>
-                    <a href={app.href} target="_blank" rel="noopener noreferrer">
-                      <Icon aria-hidden="true" />
-                      {app.label}
-                    </a>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Run it from an app</DropdownMenuLabel>
-              {OPERATE_LINKS.map(app => {
-                const Icon = app.icon;
-                const inAdmin = app.href.startsWith('/admin');
-                return (
-                  <DropdownMenuItem asChild key={app.href}>
-                    <Link href={app.href} {...(inAdmin ? {} : { target: '_blank', rel: 'noopener noreferrer' })}>
-                      <Icon aria-hidden="true" />
-                      {app.label}
-                    </Link>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ListenMenu />
       </span>
     </header>
   );

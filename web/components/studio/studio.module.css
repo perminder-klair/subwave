@@ -1244,27 +1244,91 @@
 }
 
 /* ── The phone console (PhoneConsole.tsx) ────────────────────────────────────
-   A drawn phone: an ink body, the console's screen in the station's tokens,
-   and its five tabs along the foot, which are the tablist. */
-.phoneRow {
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-  align-items: center;
-  gap: 28px clamp(24px, 5vw, 80px);
-}
-.phone {
+   A fan of six drawn phones across the page, one per screen of the console.
+   Each is a button: the one pressed comes forward, the rest lean back and dim.
+   A phone's type is sized from its own width (cqw), so the fan can be any
+   width and every screen keeps its proportions. */
+.fanWrap {
   display: flex;
   flex-direction: column;
-  box-sizing: border-box;
-  width: min(320px, 78vw);
-  aspect-ratio: 9 / 18.5;
-  padding: 10px;
-  border-radius: 40px;
-  background: var(--ink);
+  gap: clamp(20px, 3vw, 40px);
+  min-width: 0;
+}
+.fan {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(8px, 1.4vw, 22px);
+  padding: clamp(28px, 4vw, 56px) 1.6% clamp(18px, 2.4vw, 34px);
+}
+.phone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  container-type: inline-size;
+  opacity: 0.62;
+  translate: 0 5%;
+}
+.phone:nth-child(odd) {
+  rotate: -2.2deg;
+}
+.phone:nth-child(even) {
+  rotate: 2.2deg;
+  translate: 0 9%;
+}
+.phone:hover {
+  opacity: 0.9;
+}
+.phone[aria-selected='true'] {
+  z-index: 1;
+  opacity: 1;
+  rotate: 0deg;
+  scale: 1.12;
+  translate: 0 -4%;
+}
+.phone:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 6px;
+}
+.phIn {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 9 / 18.6;
+  padding: 3.4cqw;
+  border-radius: 13cqw;
+  background: var(--ink);
+  font-size: 4.3cqw;
+  line-height: 1.3;
   box-shadow:
-    0 50px 90px -40px color-mix(in oklab, var(--ink) 70%, transparent),
-    0 18px 36px -20px color-mix(in oklab, var(--ink) 50%, transparent);
+    0 18cqw 30cqw -16cqw color-mix(in oklab, var(--ink) 60%, transparent),
+    0 6cqw 12cqw -6cqw color-mix(in oklab, var(--ink) 45%, transparent);
+}
+.phone[aria-selected='true'] .phIn {
+  box-shadow:
+    0 0 0 1.2cqw var(--accent),
+    0 22cqw 36cqw -14cqw color-mix(in oklab, var(--accent) 55%, transparent),
+    0 8cqw 14cqw -6cqw color-mix(in oklab, var(--ink) 50%, transparent);
+}
+.phName {
+  align-self: center;
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.phone[aria-selected='true'] .phName {
+  color: var(--accent);
 }
 .phTop,
 .phBody,
@@ -1275,190 +1339,342 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22px 16px 10px;
-  border-bottom: 2px solid var(--ink);
-  border-radius: 30px 30px 0 0;
+  padding: 1.9em 1.4em 0.9em;
+  border-bottom: 0.2em solid var(--ink);
+  border-radius: 10cqw 10cqw 0 0;
   font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 11px;
+  font-size: 0.78em;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+.phLive {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--accent);
+}
+.phLive::before {
+  content: '';
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: var(--accent);
 }
 .phBody {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.7em;
   min-height: 0;
-  padding: 14px 14px 12px;
+  padding: 1em 1em 0.9em;
   overflow: hidden;
-  font-size: 13px;
-  line-height: 1.3;
+}
+.phBody > span,
+.phDeck > *,
+.phBoothNow > * {
+  display: block;
 }
 .phDeck {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 2px solid var(--ink);
+  padding: 0.7em 0.8em;
+  border: 0.15em solid var(--ink);
 }
 .phDeck[data-live] {
-  border-left: 8px solid var(--accent);
+  border-left: 0.6em solid var(--accent);
 }
-.phDeck i,
+.phDeck > i,
 .phSeam,
 .phRows i,
-.phSearch {
+.phSearch,
+.phQuote > i,
+.phBoothNow > i {
   font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 10px;
+  font-size: 0.72em;
   font-style: normal;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.phDeck i,
-.phSeam {
+.phDeck > i,
+.phSeam,
+.phQuote > i {
   color: var(--muted);
 }
-.phDeck[data-live] i {
+.phDeck[data-live] > i,
+.phBoothNow > i {
   color: var(--accent);
 }
-.phDeck b {
+.phDeck b,
+.phBoothNow b {
   font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
-  font-size: 20px;
+  font-size: 1.5em;
   font-weight: 400;
   line-height: 1.05;
   text-transform: uppercase;
 }
-.phDeck span,
-.phRows span {
+.phDeck > span,
+.phBoothNow > span {
   color: var(--muted);
 }
-.phDeck em {
-  height: 4px;
-  margin-top: 6px;
-  background: color-mix(in oklab, var(--ink) 18%, transparent);
-}
-.phDeck em[data-at='mid'] {
-  background: linear-gradient(to right, var(--accent) 62%, color-mix(in oklab, var(--ink) 18%, transparent) 62%);
-}
-.phSeam {
-  margin: 0;
-  text-align: center;
-}
-.phKeys {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: auto;
-}
-.phKeys span,
-.phCart span,
-.phHold,
-.phSay {
+.phBody .phWave {
   display: flex;
   align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-height: 40px;
-  padding: 4px;
-  border: 2px solid var(--ink);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-align: center;
-  text-transform: uppercase;
+  gap: 0.18em;
+  height: 1.7em;
+  margin-top: 0.4em;
 }
-.phHold {
-  border-style: dashed;
+.phWave i {
+  flex: 1;
+  height: 50%;
+  background: color-mix(in oklab, var(--ink) 26%, transparent);
 }
-.phSay,
-.phCart span[data-on] {
-  border-color: var(--accent);
+.phWave i[data-on] {
   background: var(--accent);
-  color: var(--bg);
 }
-.phRows {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.phWave i[data-h='3'] { height: 30%; }
+.phWave i[data-h='4'] { height: 42%; }
+.phWave i[data-h='5'] { height: 54%; }
+.phWave i[data-h='6'] { height: 66%; }
+.phWave i[data-h='7'] { height: 78%; }
+.phWave i[data-h='8'] { height: 90%; }
+.phWave i[data-h='9'] { height: 100%; }
+.phSeam {
+  text-align: center;
 }
-.phRows li {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
-}
-.phRows li span {
+.phBody .phQuote {
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-width: 0;
-}
-.phRows b {
-  color: var(--ink);
-  font-weight: 800;
-}
-.phRows i {
-  color: var(--accent);
-}
-.phSearch {
-  padding: 10px 12px;
-  border: 2px solid var(--ink);
-}
-.phLine {
-  margin: 0;
-  padding: 12px;
-  border: 2px solid var(--ink);
+  justify-content: center;
+  gap: 0.3em;
+  min-height: 0;
+  padding-left: 0.8em;
+  border-left: 0.2em solid var(--accent);
   font-family: Georgia, 'Times New Roman', serif;
-  font-size: 16px;
+  font-size: 1.08em;
   font-style: italic;
-  line-height: 1.35;
+  line-height: 1.3;
 }
-.phCart {
+.phBody .phKeys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45em;
+}
+.phBody .phPads {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-auto-rows: 1fr;
   flex: 1;
-  gap: 8px;
+  gap: 0.55em;
+}
+.phBody .phChips {
+  display: flex;
+  gap: 0.4em;
+}
+.phChips span {
+  padding: 0.25em 0.6em;
+  border: 0.12em solid var(--ink);
+  border-radius: 99em;
+  font-size: 0.74em;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.phKeys span,
+.phPads > span,
+.phBody .phHold,
+.phBody .phSay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  min-height: 3em;
+  padding: 0.3em;
+  border: 0.15em solid var(--ink);
+  font-size: 0.8em;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.phPads i {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.92em;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.phBody .phHold {
+  border-style: dashed;
+}
+.phBody .phSay,
+.phPads > span[data-on],
+.phChips span[data-on] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+.phBody .phRows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.phRows > span {
+  display: flex;
+  align-items: baseline;
+  gap: 0.9em;
+  padding: 0.62em 0;
+  border-bottom: 0.08em solid color-mix(in oklab, var(--ink) 22%, transparent);
+}
+.phRows > span > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--muted);
+}
+.phRows b {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phRows i {
+  color: var(--accent);
+}
+.phRows > span[data-mark] {
+  margin: 0 -1em;
+  padding-inline: 1em;
+  background: var(--ink);
+}
+.phRows > span[data-mark] b {
+  color: var(--bg);
+}
+.phSearch {
+  padding: 0.8em 1em;
+  border: 0.18em solid var(--ink);
+}
+.phLine {
+  padding: 0.8em;
+  border: 0.15em solid var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.15em;
+  font-style: italic;
+  line-height: 1.3;
 }
 .phTabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 2px solid var(--ink);
-  border-radius: 0 0 30px 30px;
+  border-top: 0.2em solid var(--ink);
+  border-radius: 0 0 10cqw 10cqw;
   overflow: hidden;
 }
-.phTabs button {
-  min-height: 52px;
-  padding: 0 0 6px;
-  border: 0;
-  background: none;
+.phTabs span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 4.6em;
+  padding-bottom: 0.6em;
   color: var(--muted);
-  font: inherit;
-  font-size: 10px;
+  font-size: 0.66em;
   font-weight: 800;
-  letter-spacing: 0.04em;
   text-transform: uppercase;
-  cursor: pointer;
 }
-.phTabs button[aria-selected='true'] {
+.phTabs span[data-on] {
   background: var(--accent);
   color: var(--bg);
 }
-.phTabs button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: -4px;
+
+/* The booth view: the same phone with the grounds swapped, whatever the theme. */
+.phoneDark .phIn {
+  background: var(--bg);
 }
-@media (max-width: 900px) {
-  .phoneRow {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
+.phoneDark .phBody {
+  justify-content: space-between;
+  padding: 2.2em 1.2em 1.6em;
+  border-radius: 10cqw;
+  background: var(--ink);
+  color: var(--bg);
+}
+.phoneDark .phBoothNow b {
+  font-size: 2.3em;
+}
+.phoneDark .phBoothNow > span,
+.phoneDark .phSeam {
+  color: color-mix(in oklab, var(--bg) 62%, transparent);
+}
+.phBody .phClock {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: 7.4em;
+  line-height: 0.9;
+  text-align: center;
+}
+.phoneDark .phWave i {
+  background: color-mix(in oklab, var(--bg) 26%, transparent);
+}
+.phoneDark .phWave i[data-on] {
+  background: var(--accent);
+}
+.phoneDark .phKeys span,
+.phoneDark .phHold {
+  min-height: 3.8em;
+  border-color: var(--bg);
+}
+
+/* Under the fan: which screen, and what it is for. */
+.fanNote {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(18px, 3vw, 48px);
+  padding-top: clamp(16px, 2vw, 28px);
+  border-top: 2px solid var(--ink);
+}
+.fanNote .tourNote {
+  max-width: 34em;
+  min-height: 5.6em;
+}
+.fanCount {
+  color: var(--accent);
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(64px, 9vw, 132px);
+  line-height: 0.86;
+}
+.fanCount i {
+  color: var(--muted);
+  font-size: 0.32em;
+  font-style: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone {
+    transition: opacity 220ms ease, rotate 260ms ease, scale 260ms ease, translate 260ms ease;
   }
-  .phoneRow .tourNote {
-    justify-self: stretch;
+}
+/* Narrow: the fan becomes a strip to swipe, a phone at a time. */
+@media (max-width: 900px) {
+  .fan {
+    display: flex;
+    gap: 18px;
+    margin-inline: calc(-1 * clamp(16px, 4vw, 40px));
+    padding-inline: clamp(16px, 4vw, 40px);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .phone,
+  .phone:nth-child(even) {
+    flex: 0 0 min(62vw, 260px);
+    rotate: 0deg;
+    translate: 0 0;
+    scroll-snap-align: center;
+  }
+  .phone[aria-selected='true'] {
+    scale: 1;
+    translate: 0 0;
+  }
+  .fanNote .tourNote {
+    min-height: 0;
   }
 }
