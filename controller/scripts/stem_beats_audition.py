@@ -200,6 +200,46 @@ def _apply_seam_guards(audio, out_spec, in_spec, timing, out_level, in_level):
     audio[:, native_start + join:] = end[:, join:]
 
 
+
+def _fit_beats_peak(audio):
+    """Fit overlap peaks while keeping the source-aligned seam guards at unity."""
+    ceiling = 10 ** (-1.01 / 20)
+    guard_ceiling = .9999  # Preserve the source at the seam up to just below full scale.
+    peaks = np.max(np.abs(audio), axis=0)
+    if not np.isfinite(peaks).all():
+        raise ValueError("Stem Beats render has non-finite samples")
+    over = np.flatnonzero(peaks > ceiling)
+    if not len(over):
+        return audio
+
+    guard, ramp = round(.3 * SR), round(.25 * SR)
+    if audio.shape[1] < 2 * (guard + ramp):
+        raise ValueError("Stem Beats clip is too short for peak protection")
+    # A raised cosine has zero slope at the guard and at full attenuation.
+    rise = (.5 - .5 * np.cos(np.linspace(0, np.pi, ramp))).astype(np.float32)
+    weight = np.ones(audio.shape[1], dtype=np.float32)
+    weight[:guard] = weight[-guard:] = 0
+    weight[guard:guard + ramp] = rise
+    weight[-guard - ramp:-guard] = rise[::-1]
+    # The permitted peak follows the same ramp from full scale to the
+    # overlap ceiling. The guards themselves must remain at source gain.
+    available = weight[over]
+    permitted = guard_ceiling + (ceiling - guard_ceiling) * available
+    required = np.maximum(0, 1 - permitted / peaks[over])
+    needs_gain = required > 0
+    if not np.any(needs_gain):
+        return audio
+    if np.any(available[needs_gain] <= 0):
+        raise ValueError("Stem Beats seam exceeds the peak ceiling at unity gain")
+    reduction = float(np.max(required[needs_gain] / available[needs_gain]))
+    if reduction > 1:
+        raise ValueError("Stem Beats peak exceeds the available ramp attenuation")
+    fitted = audio * (1 - reduction * weight)
+    if np.any(np.max(np.abs(fitted), axis=0)[over] > permitted + 1e-6):
+        raise ValueError("Stem Beats peak protection failed")
+    return fitted
+
+
 def render(req):
     """Write a bounded WAV audition; callers own and remove its workspace."""
     if "regular_style" in req:
@@ -278,6 +318,7 @@ def render(req):
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
         mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
+        mix = _fit_beats_peak(mix)
         with Path(output).open("xb") as file:
             sf.write(file, mix.T, SR, subtype="FLOAT", format="WAV")
         # Publish identical overlap samples at the metadata boundary.
