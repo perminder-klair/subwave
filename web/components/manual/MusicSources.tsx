@@ -141,6 +141,19 @@ PLEX_TOKEN=…`}</CodeBlock>
           station&rsquo;s router, so read its source before you install it.
         </p>
         <p>
+          The quickest install is from the station itself. In{' '}
+          <Link href="/admin/music">Admin → Music source</Link>, open{' '}
+          <em>Don&rsquo;t see your server? Install a plugin</em>, paste the plugin&rsquo;s GitHub
+          link and press <em>Fetch for review</em>. Fetching runs nothing: the page shows the
+          plugin&rsquo;s name, version, files and the exact commit to read on GitHub, and it only
+          starts running when you press <em>Install</em> and confirm. If the router refuses it, it
+          is taken out again and any version you already had is put back. This takes the admin
+          password itself (an operator token can&rsquo;t install code), works with public GitHub
+          repositories only, and is off on hosted stations. Set{' '}
+          <code className="bs-code-inline">MUSIC_PLUGIN_INSTALL=off</code> in the root{' '}
+          <code className="bs-code-inline">.env</code> to turn it off on yours.
+        </p>
+        <p>
           On a compose install the CLI does steps 1 and 3 for you. It shows the plugin&rsquo;s manifest
           and files, asks before installing, copies it in as root, rescans, and tells you whether the
           router loaded it, undoing the copy if it didn&rsquo;t:

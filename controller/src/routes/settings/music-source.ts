@@ -7,9 +7,13 @@
 // so a save cannot strand the station on a source that is missing settings.
 
 import express from 'express';
+import path from 'node:path';
+import { currentActor } from '../../access/actor.js';
 import { requireAdmin } from '../../middleware/auth.js';
+import { queue } from '../../broadcast/queue.js';
 import { loadSetupConfig } from '../../setup/config.js';
 import {
+  ROUTER_DIR,
   ROUTER_URL,
   RouterUnavailableError,
   keepStoredSecrets,
@@ -24,7 +28,24 @@ import {
 } from '../../setup/music-source.js';
 import { applySelection, directNavidrome, prepareSelection } from '../../setup/music-source-save.js';
 import { firstMessage } from '../../util/zod-error.js';
-import { musicSourceTestSchema, type RouterStatus } from '../../schemas/music-source.js';
+import {
+  musicPluginFetchSchema,
+  musicPluginInstallSchema,
+  musicSourceTestSchema,
+  type MusicPluginInstallView,
+  type RouterStatus,
+} from '../../schemas/music-source.js';
+import {
+  PluginInstallError,
+  discardPending,
+  fetchPlugin,
+  installAvailability,
+  installPending,
+  listPending,
+  removePlugin,
+  type InstallDeps,
+  type RouterPluginView,
+} from '../../setup/plugin-install.js';
 
 export const router = express.Router();
 
@@ -108,5 +129,108 @@ router.get('/settings/music-source/activity', requireAdmin, async (_req, res) =>
   } catch (err) {
     const code = err instanceof RouterUnavailableError ? 503 : 500;
     res.status(code).json({ error: (err instanceof Error && err.message) || 'the music router is not reachable' });
+  }
+});
+
+// --- installing a plugin from the admin page ------------------------------------
+// Fetch a plugin from GitHub into quarantine, review it, then install or
+// discard it (setup/plugin-install.ts holds the reasoning). These start code
+// running in the router, so they take the admin password itself, never an
+// operator token, and answer 403 where installs are off.
+
+const pluginViews = (status: RouterStatus): RouterPluginView[] =>
+  status.plugins.map((p) => ({ name: p.name, label: p.label, version: p.version, builtin: p.builtin, error: p.error }));
+
+const installDeps: InstallDeps = {
+  pluginsDir: path.join(ROUTER_DIR, 'plugins'),
+  fetch: (...args) => fetch(...args),
+  plugins: async () => pluginViews(await routerStatus()),
+  rescan: async () => pluginViews(await routerReload()),
+  onAir: async () => {
+    const sel = readSelection(await loadSetupConfig());
+    return sel.mode === 'router' ? sel.sources.map((s) => s.plugin) : [];
+  },
+};
+
+function pluginInstallGate(_req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (currentActor()?.kind === 'token') {
+    return res.status(403).json({ ok: false, error: 'only the admin password can install or remove plugins', code: 'password-only' });
+  }
+  const { enabled, reason } = installAvailability();
+  if (!enabled) return res.status(403).json({ ok: false, error: reason, code: 'plugin-install-off' });
+  next();
+}
+
+function installFailure(res: express.Response, err: unknown) {
+  if (err instanceof PluginInstallError) return res.status(err.status).json({ ok: false, error: err.message });
+  const code = err instanceof RouterUnavailableError ? 503 : 500;
+  res.status(code).json({ ok: false, error: (err instanceof Error && err.message) || 'the plugin could not be installed' });
+}
+
+async function installView(): Promise<MusicPluginInstallView> {
+  const { enabled, reason } = installAvailability();
+  const { status } = await statusOrError();
+  const onAir = await installDeps.onAir();
+  return {
+    enabled,
+    reason,
+    pending: enabled ? await listPending(installDeps) : [],
+    installed: (status?.plugins ?? [])
+      .filter((p) => !p.builtin)
+      .map((p) => ({ name: p.name, label: p.label, version: p.version, error: p.error, onAir: onAir.includes(p.name) })),
+  };
+}
+
+router.get('/settings/music-source/plugins', requireAdmin, async (_req, res) => {
+  try {
+    res.json(await installView());
+  } catch (err) {
+    installFailure(res, err);
+  }
+});
+
+router.post('/settings/music-source/plugins/fetch', requireAdmin, pluginInstallGate, async (req, res) => {
+  const parsed = musicPluginFetchSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: firstMessage(parsed.error) });
+  try {
+    const pending = await fetchPlugin(parsed.data.url, installDeps);
+    res.json({ ok: true, fetched: pending, ...(await installView()) });
+  } catch (err) {
+    installFailure(res, err);
+  }
+});
+
+router.post('/settings/music-source/plugins/:name/install', requireAdmin, pluginInstallGate, async (req, res) => {
+  const parsed = musicPluginInstallSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: firstMessage(parsed.error) });
+  try {
+    const name = String(req.params.name);
+    const done = await installPending(name, parsed.data.sha256, installDeps);
+    queue.log('scheduler', `Music-source plugin ${done.plugin.label ?? name} ${done.plugin.version ?? ''} installed from the admin page${done.replaced ? ` (replacing ${done.replaced})` : ''}`);
+    res.json({ ok: true, plugin: done.plugin, replaced: done.replaced, ...(await installView()) });
+  } catch (err) {
+    installFailure(res, err);
+  }
+});
+
+router.delete('/settings/music-source/plugins/:name/pending', requireAdmin, pluginInstallGate, async (req, res) => {
+  try {
+    if (!(await discardPending(String(req.params.name), installDeps))) {
+      return res.status(404).json({ ok: false, error: 'no plugin of that name is waiting to be installed' });
+    }
+    res.json({ ok: true, ...(await installView()) });
+  } catch (err) {
+    installFailure(res, err);
+  }
+});
+
+router.delete('/settings/music-source/plugins/:name', requireAdmin, pluginInstallGate, async (req, res) => {
+  try {
+    const name = String(req.params.name);
+    await removePlugin(name, installDeps);
+    queue.log('scheduler', `Music-source plugin ${name} removed from the admin page`);
+    res.json({ ok: true, ...(await installView()) });
+  } catch (err) {
+    installFailure(res, err);
   }
 });
