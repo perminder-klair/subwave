@@ -2147,6 +2147,16 @@ orphans() {
   if grep -qE '^  bass_moving = ' "$rl"; then
     { echo "  bass_moving = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
   fi
+  # The clip seam's own fader (`aligned`, `clip_fade`) is read by both
+  # a_source and b_source blocks. These tones carry no clip lead, so it never
+  # arms; the fader is lifted as written, and only when radio.liq has it.
+  : > "$WORK/orph-clip.liq"
+  if grep -qE '^  aligned = ' "$rl"; then
+    { echo "  aligned = false"
+      awk '/^  def clip_fade\(/{on=1} on{print} on&&/^  end$/{exit}' "$rl"; } > "$WORK/orph-clip.liq"
+    grep -q 'def clip_fade' "$WORK/orph-clip.liq" \
+      || { echo "ORPHANS FAIL — could not lift clip_fade from radio.liq"; return 1; }
+  fi
   {
     cat <<'LIQ'
 settings.log.stdout := true
@@ -2170,6 +2180,7 @@ def t(a, b) =
   a_fade = d
   b_fade = d
   b_delay = 0.
+%include "/work/orph-clip.liq"
 %include "/work/orph-eqgest.liq"
 %include "/work/orph-a.liq"
 %include "/work/orph-b.liq"
