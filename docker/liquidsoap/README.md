@@ -1,9 +1,12 @@
 # Liquidsoap 2.4.6
 
-Both the broadcast and AIO images run the stock upstream
+Both the broadcast and AIO images run Liquidsoap 2.4.6 rebuilt from its own
+release commit (`f46fec43`, the `v2.4.6` tag) with one patch, `cross.patch`
+(The cross patch, below). The `liquidsoap-build` stage compiles it with
+`compile.sh` on savonet's CI image, pinned by digest, and the stock
 `savonet/liquidsoap:v2.4.6` release, pinned by its multi-platform manifest
-digest. Keep the `liquidsoap` stage identical in both Dockerfiles; CI compares
-the two executables.
+digest, is the base whose executable it replaces. Keep both stages identical in
+both Dockerfiles; CI compares the two executables.
 
 Two things travel with the base-image swap, both under the encoders:
 
@@ -35,7 +38,8 @@ Two things travel with the base-image swap, both under the encoders:
   with #5336 and #5342). On 2.4.5 a long-running station spends an increasing
   share of CPU walking unifier reference chains, and a restart clears the chains
   without fixing their growth. Earlier SUB/WAVE images rebuilt 2.4.5 from source
-  with #5257 backported; 2.4.6 ships it, so the source build is gone.
+  with #5257 backported; 2.4.6 ships it. The source build now exists only for
+  `cross.patch`.
 - **Lost partial frame after `cross`** (#5296). On 2.4.5, `sequence` drops the
   first chunk of the incoming source when the source before it ends partway
   through a 20 ms frame. Every `dj_transition` ends in a `sequence`, so the
@@ -68,17 +72,51 @@ the same as before (no seam 8.2 vs 8.4, plain seams 11.6 vs 11.6, every seam a
 sweep 14.7 vs 15.2, run-to-run noise); built, one to one and a half points more
 (no seam 8.4 to 9.2, plain seams 11.6 to 13.2, sweeps 15.2 to 16.4); every seam
 a Hot Mix seam with its bass build (8 s overlap) 20 to 28 at x1.0 or stretched
-x0.97, by how many seams a minute holds. One 2.4.6 defect touches it: after a
-seam whose incoming side waited a sub-frame delay (every aligned Hot Mix seam,
-and a stem-blend clip seam), the NEXT seam's outgoing track skips
-`round(wait × 44100) mod 882` samples, up to 20 ms
+x0.97, by how many seams a minute holds. One stock 2.4.6 defect touches it,
+which `cross.patch` removes (next section). On every upgrade, run the `hotmix`,
+`hmbypass`, `hmpots`, `hmoff` and `safelate` checks too.
+
+## The cross patch
+
+Stock 2.4.6 drops samples from the start of a seam's outgoing track when the
+seam before it delayed its incoming side
 ([savonet/liquidsoap#5717](https://github.com/savonet/liquidsoap/issues/5717),
-fixed in 2.5 by #5656). On every upgrade, run the `hotmix`, `hmbypass`,
-`hmpots`, `hmoff` and `safelate` checks too.
+fixed upstream in 2.5 by #5656). Every aligned Hot Mix seam and every
+stem-blend clip seam delays its incoming side. `cross.patch` makes `cross`'s
+pre-buffer take from its generator only what completes the next frame, so it
+keeps no surplus to lose when it retires.
+
+`scripts/fx-render-test.sh subframe` measures it on the mixer's own
+`cross_stamps` and `dj_transition`: a Hot Mix seam whose wait is swept, then a
+plain seam, finding the outgoing track's samples in the render.
+
+- **Stock 2.4.6:** the second seam's outgoing track loses
+  `round(wait × 44100) mod 882` samples, up to 20 ms, when the wait is a frame
+  or more. That is 617 samples at the 0.093991 s wait of an 8 s Hot Mix lead,
+  and nothing at whole-frame waits. A wait under one frame loses nothing, and
+  so does a seam with no delay.
+- **The patched build:** nothing is lost in any case, and every other sample of
+  every render is identical to stock.
+
+`subframe` states its expectation per binary (`SUBFRAME_EXPECT=present|absent`;
+only the stock image defaults to `present`), so it fails if either binary
+stops behaving as measured.
+
+Against stock, the patched build changed nothing else measured. `gestures`,
+`hmoff`, `hotmix`, `safelate`, `hmbypass`, `hmpots`, `xchain`, `jingleseam`,
+`jingledry`, `eqpower` and `loopcheck` print the same figures on both, and
+`orphans` (which counts seams for a fixed time) finds no orphaned clock on
+either. The image smoke passes on the patched image. `compile.sh` builds from
+nothing in about 3.5 minutes (about a minute of it compiling: the CI image ships
+the opam dependencies). The broadcast image grows by about 205 MB, because the
+new 130 MB executable and its stdlib cache sit over the stock copies.
 
 Moving to a new release: run `scripts/fx-render-test.sh` and
 `scripts/stem-seam-test.sh` with `LIQ_IMAGE` set to it, check `radio.liq` with
-`liquidsoap --check`, then follow the validation below.
+`liquidsoap --check`, then follow the validation below. `subframe` needs
+`SUBFRAME_EXPECT`: `absent` for a release that carries #5656 or this patch.
+A release that carries #5656 makes the patch unneeded; check that before
+porting it.
 
 ## Validation
 
