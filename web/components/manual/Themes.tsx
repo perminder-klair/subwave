@@ -35,8 +35,8 @@ const SKINS = [
     blurb: 'Ninety percent weather, ten percent type — the cover art blooms out to fill the room. Press F to unfocus: the page gives way to a kaleidoscope of the cover\u2019s colours that moves with the music.',
   },
   {
-    name: 'Subamp',
-    blurb: "A compact modular player — deck, booth and log stacked like it's 1998, with a live spectrum analyzer.",
+    name: 'Glass',
+    blurb: 'The title and artist drift across the room as a wall of very large type, fogged over the cover. One big glass lens in the middle clears the fog and bends the type passing behind it, and pressing it tunes you in. Lite mode swaps the glass for a plain ring and stills the type.',
   },
   {
     name: 'TTY',

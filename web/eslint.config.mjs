@@ -26,6 +26,8 @@ export default defineConfig([
     'node_modules/**',
     'next-env.d.ts',
     'public/sw.js',
+    // Vendored Liquid Glass (components/liquid-glass/README.md): kept verbatim.
+    'components/liquid-glass/**',
   ]),
 
   // Strict styling rules — scoped to TypeScript files only so PR1 lands with

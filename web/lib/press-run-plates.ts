@@ -4,7 +4,7 @@
 // Plain data, no React, because the capture script imports it from node.
 
 export type PressRunSkinId =
-  | 'classic' | 'unit' | 'drift' | 'subamp' | 'tty' | 'platter' | 'axo' | 'cipher';
+  | 'classic' | 'unit' | 'drift' | 'glass' | 'tty' | 'platter' | 'axo' | 'cipher';
 
 export type PressRunThemeId =
   | 'classic-light' | 'classic-dark' | 'blueprint' | 'cyberpunk'
@@ -64,8 +64,8 @@ export const PRESS_RUN_PLATES: readonly PressRunPlate[] = [
   plate(5, 'drift', 'Drift',
     'Ninety percent weather, ten percent type — the cover art becomes the room; unfocus lets it trip.',
     'classic-dark', 'Classic Dark'),
-  plate(6, 'subamp', 'Subamp',
-    "A compact modular player — deck, booth and log stacked like it's 1998.",
+  plate(6, 'glass', 'Glass',
+    'A wall of type drifts through fog over the cover, and one big glass lens clears and bends it.',
     'blueprint', 'Blueprint'),
   plate(7, 'cipher', 'Cipher-3',
     'A rotor cipher machine — the lampboard spells the song, and your request is typed on its keys.',

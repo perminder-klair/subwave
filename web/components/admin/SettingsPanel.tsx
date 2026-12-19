@@ -1947,6 +1947,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         description="Restart the mixer to apply pending settings? The broadcast will drop for roughly 3–5 seconds."
         confirmLabel="restart mixer"
         danger
+        slideToConfirm
         onConfirm={restartMixer}
       />
       <V3AlertDialog
@@ -1956,6 +1957,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         description="Take the station off air? The Icecast mount disconnects. Every current listener is dropped and new listeners get nothing until you start the stream again."
         confirmLabel="stop stream"
         danger
+        slideToConfirm
         onConfirm={stopStream}
       />
     </div>
