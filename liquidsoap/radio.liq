@@ -1293,7 +1293,9 @@ def dj_transition(a, b) =
   # On 2.4.6 fade.out starts reducing this short buffer before the
   # delayed incoming audio arrives. Hold the outgoing gain through the wait.
   # The incoming clock starts after blank(), at the first clip sample.
-  aligned = b_delay > 0. and not (jingle_in or jingle_out)
+  # Clip seams only. A Hot Mix seam and a safe out wait b_delay too, and keep
+  # their own faders (HOT MIX SEAMS, HOT MIX SAFE OUT).
+  aligned = clip_lead >= 0. and b_delay > 0. and not (jingle_in or jingle_out)
   def clip_fade(~rising, s) =
     def gain() =
       start = if rising then 0. else b_delay end
@@ -2109,6 +2111,8 @@ def dj_transition(a, b) =
       # to the nearest sample, keeping the fade and metadata clocks intact.
       wait = b_delay + 0.5 / float(audio.samplerate())
       sequence(merge=true, [blank(duration=wait), b_source])
+    elsif b_delay > 0. and not (jingle_in or jingle_out) then
+      sequence(merge=true, [blank(duration=b_delay), b_source])
     else
       b_source
     end
