@@ -49,6 +49,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
     },
     transitions: {
       stemsEnabled: v.transitions?.stemsEnabled !== false,
+      pairDrain: v.transitions?.pairDrain ?? true,
       stemsStyle: v.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
       cacheNewStyleStems: v.transitions?.cacheNewStyleStems === true,
       newStyleStemBlends: v.transitions?.newStyleStemBlends === true,

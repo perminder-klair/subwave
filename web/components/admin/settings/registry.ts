@@ -49,7 +49,7 @@ export const LLM_PROVIDER_FORM_KEYS = [
 // stem cache under transitions; it saves to `audio.*`). One list, read by the
 // section's dirty check and its SaveBar's error scope.
 export const STEM_FORM_KEYS = [
-  'transitions.stemsEnabled', 'transitions.stemsStyle', 'transitions.newStyleStemBlends', 'transitions.cacheNewStyleStems',
+  'transitions.stemsEnabled', 'transitions.pairDrain', 'transitions.stemsStyle', 'transitions.newStyleStemBlends', 'transitions.cacheNewStyleStems',
   'transitions.newStyleStemBeats', 'transitions.stemBlends', 'transitions.pickTimeStems',
   'transitions.stemCache', 'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
 ] as const;
@@ -387,9 +387,10 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },
-  { label: 'Stem cache', section: 'stems', card: 'Stem transitions', keywords: 'demucs drums bass vocals disk' },
-  { label: 'Stem cache budget', section: 'stems', card: 'Stem transitions', keywords: 'gb evict oldest' },
-  { label: 'Stem-blend seams', section: 'stems', card: 'Stem transitions', keywords: 'drums carry under intro blend' },
+  { label: 'Pair-aware transitions', section: 'stems', card: 'Stems', keywords: 'pair drain successor crossfade' },
+  { label: 'Stem cache', section: 'stems', card: 'Stems', keywords: 'demucs drums bass vocals disk' },
+  { label: 'Stem cache budget', section: 'stems', card: 'Stems', keywords: 'gb evict oldest' },
+  { label: 'Stem-blend seams', section: 'stems', card: 'Stems', keywords: 'drums carry under intro blend' },
   { label: 'Orphan stems cleanup', section: 'stems', card: 'Orphan stems cleanup', keywords: 'quarantine purge deleted tracks left library reclaim disk daily pass' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },
   { label: 'Cut fade endings at their audible end', section: 'broadcast', card: 'Crossfade', keywords: 'fade out ending tail silence quiet inaudible cue out exit overlap' },

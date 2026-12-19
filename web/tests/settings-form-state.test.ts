@@ -268,7 +268,7 @@ test('the Stems save and the Broadcast save post disjoint fields, so neither com
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'newStyleStemBeats', 'newStyleStemBlends', 'pairDrain', 'pickTimeStems', 'stemBlends', 'stemsEnabled', 'stemsStyle']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCache', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   assert.equal('audio' in danger, false);
@@ -281,13 +281,28 @@ test('the Stems save bar owns its fields through one list, alias paths included'
   // The cache fields report under audio.*, the form keeps them under transitions.
   const errors = {
     'audio.stemCacheGb': 'must be a number',
-    'transitions.pairDrain': 'retired control',
+    'transitions.pairDrain': 'bad',
     'transitions.newStyleStemBlends': 'bad blend value',
     'transitions.equalPowerCrossfade': 'not this page',
     'audio.vocalActivity': 'not this page',
   };
   assert.deepEqual(ownedFieldErrors(errors, STEM_FORM_KEYS).map(([path]) => path).sort(),
-    ['audio.stemCacheGb', 'transitions.newStyleStemBlends']);
+    ['audio.stemCacheGb', 'transitions.newStyleStemBlends', 'transitions.pairDrain']);
+});
+
+test('pair-aware transitions hydrate on unless saved false, and save from the Stems page', () => {
+  // The controller honours transitions.pairDrain (absent = on); the Stems card
+  // is the one place an operator can turn it back on.
+  assert.equal(settingsForm({}).transitions.pairDrain, true);
+  const off = settingsForm({ transitions: { pairDrain: false } });
+  assert.equal(off.transitions.pairDrain, false);
+  assert.equal(stemsSavePayload(off).patch.transitions.pairDrain, false);
+  const on = structuredClone(off);
+  on.transitions.pairDrain = true;
+  assert.equal(stemsSavePayload(on).patch.transitions.pairDrain, true);
+  assert.equal('pairDrain' in dangerSavePayload(on).patch.transitions, false);
+  const stems = sectionById('stems')!.formKeys;
+  assert.deepEqual(dirtyPaths(on, off, stems), ['transitions.pairDrain']);
 });
 
 test('pick-time stems (#2197) hydrates off unless saved true, and saves from the Stems page', async () => {

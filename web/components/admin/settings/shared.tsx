@@ -334,6 +334,7 @@ export interface LoudnessForm {
 
 export interface TransitionsForm {
   stemsEnabled: boolean;
+  pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem transition needs it
   stemsStyle: 'legacy' | 'new-style';
   cacheNewStyleStems: boolean;
   newStyleStemBlends: boolean;
@@ -499,6 +500,7 @@ export interface SettingsData {
     tagger?: { auto?: TaggerAutoSettings };
     transitions?: {
       stemsEnabled?: boolean;
+      pairDrain?: boolean;
       stemsStyle?: 'legacy' | 'new-style';
       cacheNewStyleStems?: boolean;
       newStyleStemBlends?: boolean;

@@ -88,6 +88,7 @@ export function stemsSavePayload(form: FormState) {
   const patch = {
     transitions: {
       stemsEnabled: form.transitions.stemsEnabled,
+      pairDrain: form.transitions.pairDrain,
       stemsStyle: form.transitions.stemsStyle,
       cacheNewStyleStems: form.transitions.cacheNewStyleStems,
       newStyleStemBlends: form.transitions.newStyleStemBlends,
