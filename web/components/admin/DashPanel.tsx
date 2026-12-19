@@ -46,6 +46,7 @@ import { ChevronDown, ChevronUp, ChevronsUp, RefreshCw, X } from 'lucide-react';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
+import { AppsCard } from './dash/AppsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
 import { SeamCard } from './dash/SeamCard';
@@ -1173,6 +1174,8 @@ export default function DashPanel() {
       </Card>
 
       <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
+
+      <AppsCard />
 
       {!status && !err && <div className="text-muted italic">connecting…</div>}
 

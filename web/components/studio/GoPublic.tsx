@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn';
 import d from './studio.module.css';
 
 // Chapter 7, "Put it on the internet": the Go public control on the app's
-// station sheet (getsubwave/desktop, app/src/own/Own.tsx). The app opens a
+// station sheet (getsubwave/apps, apps/desktop/app/src/own/Own.tsx). The app opens a
 // temporary Cloudflare address with nothing to set up; the words on each side
 // of the switch are the app's. The address shown is an example of the shape
 // such an address has, not a real one.

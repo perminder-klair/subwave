@@ -12,17 +12,19 @@ import KeyTour from './KeyTour';
 import ModeSwitch from './ModeSwitch';
 import OwnStation from './OwnStation';
 import PairDemo from './PairDemo';
+import PhoneConsole from './PhoneConsole';
 import d from './studio.module.css';
 
 // /studio: the desktop app's Studio, told as one evening at a station, in the
 // landing page's language and on its three grounds. Seven chapters, each one
 // idea and one thing to press: the station already on air, pairing a computer,
 // switching to Manual, what you can send to air, sharing the desk, starting a
-// station from the app, and putting it on the internet. The app as a player
+// station from the app, and putting it on the internet. The phone app's
+// console sits after the shared desk, as one more way to hold it. The app as a player
 // (the key tour) closes the page.
 //
 // Every claim here is something the app or the station does today. They come
-// from the app's README and app/DESIGN.md (getsubwave/desktop) and from the
+// from the app's README and app/DESIGN.md (getsubwave/apps, apps/desktop) and from the
 // station's docs/internals; the walk-throughs carry their own sources. What is
 // not built is left out: Assist mode, a named tunnel or your own domain on the
 // public address, and any display of who else is at the desk.
@@ -48,6 +50,18 @@ const SHARED = [
   ['The log names the computer.', 'The station’s booth log notes which computer sent each thing to air. Listeners never see a name.'],
   ['Only the password makes keys.', 'A paired computer can’t pair another. Making and revoking takes the station’s own password.'],
 ] as const;
+
+// The phone console's rules (getsubwave/apps, apps/mobile: CLAUDE.md, the
+// operator console; src/console/onair, src/console/more).
+const POCKET = [
+  ['Sign in the same two ways.', 'A six-digit pairing code from the station, or the station’s own login.'],
+  ['Unlock before the air.', 'Anything that changes what listeners hear asks for Face ID or your passcode first, or unlock once for the length of your set.'],
+  ['A booth view for a stand.', 'Prop the phone up in a dark room: what is on air in large type, the time left, and three big keys.'],
+  ['The rest of the station.', 'Who is listening, with a QR code to hold up for the room. The booth log, show take-overs, the station’s health and the play history, to export.'],
+  ['In the station’s own colours.', 'The console takes the station’s theme, as the desktop app does, and spreads out on an iPad.'],
+] as const;
+
+const STUDIO_LICENCE_URL = 'https://licence.getsubwave.com/studio';
 
 const AROUND = [
   ['⌘⇧M', 'A floating mini player.'],
@@ -227,6 +241,26 @@ export default function StudioPage() {
           </div>
         </section>
 
+        <section id="phone" className={l.sec}>
+          <div className={l.stack}>
+            <div className={l.split}>
+              <h2 className={l.h2x}>And from your phone.</h2>
+              <p className={cn(l.lede, l.ledeNarrow, l.soft)}>
+                The SUB/WAVE app for iPhone, iPad and Android has the console too: the same
+                desk, for when you are not at one. Press a tab.
+              </p>
+            </div>
+            <PhoneConsole />
+            <ul className={d.shared}>
+              {POCKET.map(([head, note]) => (
+                <li key={head}>
+                  <b>{head}</b> {note}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
         <section id="own" className={cn(l.sec, l.hot)}>
           <div className={l.stack}>
             <div className={l.split}>
@@ -310,10 +344,18 @@ export default function StudioPage() {
                 Or set a station up by hand
               </Link>
             </div>
+            <p className={l.lede}>
+              <strong>Listening is free.</strong> On a computer the Studio runs free for 7 days
+              from your first sign-in or pairing, then takes a one-time licence, with a year of
+              updates.{' '}
+              <a href={STUDIO_LICENCE_URL} target="_blank" rel="noreferrer" className={l.textLink}>
+                The Studio licence ↗
+              </a>
+            </p>
             <p className={d.small}>
               For macOS, Windows and Linux, checked most on macOS. Pairing, the station mode, the
               live mic and the public address need station 1.36 or newer. Starting a station on
-              this computer needs Docker, on macOS or Linux.
+              this computer works on macOS, and on Linux with Docker.
             </p>
           </div>
         </section>

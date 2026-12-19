@@ -4,7 +4,7 @@ import styles from './landing.module.css';
 // The desktop app's Studio, on its DESK tab, caught four seconds into a join:
 // the seam header, deck A going out, the read-only mixer, deck B coming in,
 // the arrangement lanes under a fixed NOW line, and the effect pads. A drawing
-// after the app's own layout (getsubwave/desktop, app/src/desk/Desk.tsx), not a
+// after the app's own layout (getsubwave/apps, apps/desktop/app/src/desk/Desk.tsx), not a
 // reading of this station, so the whole figure is hidden from a screen reader
 // and the words beside it say what it is.
 

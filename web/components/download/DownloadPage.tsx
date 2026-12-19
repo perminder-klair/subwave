@@ -83,8 +83,8 @@ export default function DownloadPage({
                 <li>
                   <b>Or start one.</b>
                   <span>
-                    The app can install a whole station on this computer. That needs Docker, on
-                    macOS or Linux.
+                    The app can install a whole station on this computer. On a Mac it brings
+                    everything it needs; on Linux it uses the computer&rsquo;s Docker.
                   </span>
                 </li>
               </ol>
@@ -100,8 +100,10 @@ export default function DownloadPage({
                 </Link>
               </div>
               <p className={cn(d.small, l.soft)}>
-                The app is built for macOS, Windows and Linux. It has been run and checked most
-                on macOS.
+                Listening is free. The Studio runs free for 7 days from your first sign-in,
+                then takes a one-time licence with a year of updates. The app is built for
+                macOS, Windows and Linux, and keeps itself up to date. It has been run and
+                checked most on macOS.
               </p>
             </div>
           </div>

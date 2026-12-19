@@ -3,8 +3,8 @@ import { IS_OFFICIAL_HOST } from '@/lib/site';
 import SetupPage from './SetupPage';
 
 // The no-terminal route: the desktop app installs the station itself. What the
-// app does here comes from its README (getsubwave/desktop, "A station of your
-// own"); keep the two in step. The hosted option is the project's paid
+// app does here comes from its README (getsubwave/apps, apps/desktop, "A station of
+// your own"); keep the two in step. The hosted option is the project's paid
 // offering, so it shows only on the project's own site, like /cloud.
 
 export default function DesktopApp() {
@@ -12,19 +12,22 @@ export default function DesktopApp() {
     <SetupPage
       eyebrow="SETUP · DESKTOP APP"
       title="No terminal. The app does it."
-      intro="The desktop app can install a whole station on the computer it runs on: it checks Docker, fetches the installer, starts the station and tunes in. It ends at the same station as every other path in this guide."
+      intro="The desktop app can install a whole station on the computer it runs on: it starts the station’s engine, fetches the installer, starts the station and tunes in. It ends at the same station as every other path in this guide."
       current="/setup/desktop"
     >
       <section className="bs-section">
         <p className="bs-eyebrow">WHAT YOU NEED</p>
-        <h2>Docker, and a Mac or a Linux machine.</h2>
+        <h2>A Mac, or a Linux machine with Docker.</h2>
         <ul className="bs-list">
           <li>
-            <strong>Docker, installed and running.</strong> Docker Desktop or OrbStack on
-            macOS, Docker Engine on Linux. The{' '}
-            <Link href="/setup/macos" className="bs-link">macOS</Link> and{' '}
-            <Link href="/setup/linux" className="bs-link">Linux</Link> pages cover installing
-            it and how much memory to give it.
+            <strong>On a Mac, nothing else.</strong> The app carries its own engine for the
+            station, a small Linux machine it keeps for itself, so there is no Docker to
+            install or start.
+          </li>
+          <li>
+            <strong>On Linux, Docker Engine, installed and running.</strong> The{' '}
+            <Link href="/setup/linux" className="bs-link">Linux</Link> page covers installing
+            it.
           </li>
           <li>
             <strong>Your music and a language model.</strong> The app installs the station,
@@ -58,8 +61,8 @@ export default function DesktopApp() {
             stations list (<kbd className="bs-kbd">⌘</kbd> <kbd className="bs-kbd">K</kbd>).
           </li>
           <li>
-            <strong>Choose &ldquo;On this computer&rdquo;.</strong> The app checks Docker,
-            fetches the station&rsquo;s own installer and verifies it, then installs the
+            <strong>Choose &ldquo;On this computer&rdquo;.</strong> The app starts the
+            station&rsquo;s engine, fetches the station&rsquo;s own installer and verifies it, then installs the
             station and starts it. It tells you in words what it is doing.
           </li>
           <li>

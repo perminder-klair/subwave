@@ -9,7 +9,7 @@ import d from './studio.module.css';
 // app's window on it, crossfading through the Studio's rooms (the Desk, the
 // Library, Mixes, Host, the station mode and the on-air queue), then the
 // player's LIVE stage. The Studio windows are rendered from the app's design
-// boards (getsubwave/desktop docs/design-reference, the spec its screens are
+// boards (getsubwave/apps, apps/desktop docs/design-reference, the spec its screens are
 // built to); LIVE is the app's own screenshot. Beside the laptop float two
 // things the app does around the window: the mini player (Cmd Shift M) and a
 // notification for each new track, their covers cropped from the screenshots.

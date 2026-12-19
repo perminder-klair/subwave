@@ -15,6 +15,7 @@ import {
   type VisitorOs,
 } from '@/lib/desktopDownloads';
 import s from './download.module.css';
+import { APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/appLinks';
 
 // /download's two working parts: the headline and one button for the computer
 // the visitor is on, and under them every build, a column per system.
@@ -28,8 +29,6 @@ import s from './download.module.css';
 // attachment, so the browser stays on this page and saves the file; the click
 // only records which build it was, to show what to do with it.
 
-const APP_STORE_URL = 'https://apps.apple.com/app/sub-wave/id6778786696';
-const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.getsubwave.app';
 
 const OS_NAME: Record<DesktopOs, string> = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
 const SYSTEMS: DesktopOs[] = ['mac', 'windows', 'linux'];

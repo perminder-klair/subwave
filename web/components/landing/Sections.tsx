@@ -12,6 +12,7 @@ import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
 import ThemeCoats from './ThemeCoats';
 import styles from './landing.module.css';
+import { APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/appLinks';
 
 // The landing page's sections, in reading order. Each is one headline, a
 // sentence or two, and one thing to look at; the detail lives in the manual.
@@ -304,8 +305,6 @@ export function TheBox() {
   );
 }
 
-const APP_STORE_URL = 'https://apps.apple.com/app/sub-wave/id6778786696';
-const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.getsubwave.app';
 
 // The close: three ways in, and under them the three apps standing in a row,
 // cut off by the bottom of the section. The screens are real captures of each

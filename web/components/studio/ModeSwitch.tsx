@@ -5,7 +5,7 @@ import d from './studio.module.css';
 
 // Chapter 3, "Switch to Manual": the station mode as a two-way switch, and who
 // does each job on air in each. The words for the two modes are the app's own
-// (getsubwave/desktop, app/src/mode/Mode.tsx); what the station keeps doing in
+// (getsubwave/apps, apps/desktop/app/src/mode/Mode.tsx); what the station keeps doing in
 // Manual is docs/internals/broadcast.md. Assist is left out: no station has it
 // yet.
 
