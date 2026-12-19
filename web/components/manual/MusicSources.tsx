@@ -14,7 +14,7 @@ export default function MusicSources() {
         <p className="bs-eyebrow">WHERE IS YOUR MUSIC?</p>
         <h2>Pick your library.</h2>
         <p>
-          Open <Link href="/admin/music">Admin → Music source</Link> (or the first step of the
+          Open <Link href="/admin/music?tab=source">Admin → Music source</Link> (or the first step of the
           setup wizard) and choose a card:
         </p>
         <ul className="bs-list">
@@ -142,8 +142,8 @@ PLEX_TOKEN=…`}</CodeBlock>
         </p>
         <p>
           The quickest install is from the station itself. In{' '}
-          <Link href="/admin/music">Admin → Music source</Link>, open{' '}
-          <em>Don&rsquo;t see your server? Install a plugin</em>, paste the plugin&rsquo;s GitHub
+          <Link href="/admin/music?tab=source">Admin → Music source</Link>, open{' '}
+          <em>Install a plugin</em>, paste the plugin&rsquo;s GitHub
           link and press <em>Fetch for review</em>. Fetching runs nothing: the page shows the
           plugin&rsquo;s name, version, files and the exact commit to read on GitHub, and it only
           starts running when you press <em>Install</em> and confirm. If the router refuses it, it
@@ -197,8 +197,8 @@ subwave source remove emby`}</CodeBlock>
           it needs.
         </p>
         <p>
-          <strong>3. Rescan.</strong> In <Link href="/admin/music">Admin → Music source</Link>, open{' '}
-          <em>Don&rsquo;t see your server?</em> and press <strong>Rescan plugins</strong>. The plugin appears
+          <strong>3. Rescan.</strong> In <Link href="/admin/music?tab=source">Admin → Music source</Link>, open{' '}
+          <em>Install a plugin</em> and press <strong>Rescan plugins</strong>. The plugin appears
           as a card tagged <em>installed</em>, with its settings form. One that fails to load says why there,
           and the Doctor lists it.
         </p>

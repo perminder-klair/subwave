@@ -80,7 +80,7 @@ export function PluginInstall({ adminFetch, routerUp, onChanged }: { adminFetch:
   if (!view) return <div className="text-[12px] text-muted">{q.isError ? refusal(q.error) : 'Loading…'}</div>;
 
   return (
-    <div className="grid gap-3 text-[12px] leading-[1.55] text-ink">
+    <div className="grid gap-3 text-[13px] leading-[1.55] text-ink">
       <p className="m-0">
         Other servers come as <b>source plugins</b>: code that runs in the music router, with the settings of every source
         you have set up within its reach. Install only one you have read and trust.{' '}

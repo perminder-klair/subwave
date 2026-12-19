@@ -147,7 +147,7 @@ export default function OnAir({ stationName, hosted, noMusic }: { stationName: s
       <ul className="mt-3 grid gap-2 sm:grid-cols-3">
         {noMusic ? (
           <NextThing
-            href="/admin/music"
+            href="/admin/music?tab=source"
             title="Connect your music"
             body="Navidrome, Jellyfin or Plex, or the demo library to hear the station straight away. It goes on air as soon as it has one."
           />
