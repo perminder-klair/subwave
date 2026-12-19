@@ -132,6 +132,66 @@ test('the retry happens once: a second rejection is returned as-is', async () =>
   assert.match((await res.json()).error.message, /Reasoning is mandatory/);
 });
 
+// ── Models that set top_p themselves (#2632) ────────────────────────────────
+
+function topPRejection(): Response {
+  return Response.json({
+    error: {
+      message: '[Mistral] top_p is controlled by reasoning_effort for this model; omit it or use 1.0.',
+      code: 400,
+    },
+  }, { status: 400 });
+}
+
+const WITH_TOP_P = { model: 'mistralai/mistral-5-flash', messages: [{ role: 'user', content: 'hi' }], max_tokens: 50, top_p: 0.9 };
+
+test('a top_p rejection is sent again once without top_p, nothing else changed', async () => {
+  const { sent, base } = recorder((body) => ('top_p' in body ? topPRejection() : okReply()));
+  const init = request(WITH_TOP_P);
+  const res = await openRouterFetch(base)(URL, init);
+  assert.equal(res.status, 200);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].body.top_p, 0.9);
+  assert.equal('top_p' in sent[1].body, false);
+  assert.equal(sent[1].init.signal, init.signal);
+  const { top_p: _t, ...rest } = sent[0].body;
+  assert.deepEqual(sent[1].body, rest);
+});
+
+test('reasoning off and top_p both refused: floor first, then top_p dropped, each once', async () => {
+  // What the report measured: with reasoning off the endpoint answers the
+  // mandatory-reasoning 400 first; at the floor it still refuses top_p.
+  const { sent, base } = recorder((body) => {
+    if (body.reasoning?.enabled === false) return mandatoryRejection();
+    if ('top_p' in body) return topPRejection();
+    return okReply();
+  });
+  const res = await openRouterFetch(base)(URL, request({ ...WITH_TOP_P, reasoning: { enabled: false } }));
+  assert.equal(res.status, 200);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[1].body.reasoning, { effort: 'minimal' });
+  assert.equal(sent[1].body.top_p, 0.9);
+  assert.deepEqual(sent[2].body.reasoning, { effort: 'minimal' });
+  assert.equal('top_p' in sent[2].body, false);
+});
+
+test('the top_p retry happens once, and never for a body without top_p', async () => {
+  {
+    const { sent, base } = recorder(() => topPRejection());
+    const res = await openRouterFetch(base)(URL, request(WITH_TOP_P));
+    assert.equal(sent.length, 2);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error.message, /top_p is controlled/);
+  }
+  {
+    const { top_p: _t, ...noTopP } = WITH_TOP_P;
+    const { sent, base } = recorder(() => topPRejection());
+    const res = await openRouterFetch(base)(URL, request(noTopP));
+    assert.equal(sent.length, 1);
+    assert.equal(res.status, 400);
+  }
+});
+
 // ── Through the tagger ──────────────────────────────────────────────────────
 
 const SONGS = [
