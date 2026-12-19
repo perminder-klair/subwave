@@ -2,10 +2,12 @@
 stem-blend clip, taken on the arrays the render already holds in memory.
 
 numpy is the ONLY dependency: no torch, no librosa, no scipy, no audio files.
-Every function is pure. Nothing calls this module yet. Wiring it into the
-renders (log only) is a later step, and the thresholds and the veto are later
-still, in their own policy module (#2636 rollout). So this file states no
-pass/fail line: it measures, and the callers judge.
+Every metric function is pure. The three stem renders call it through
+`measure_clip_guarded` (#2640 step 5: the legacy `render_transition`, New
+Style Stem Blend and Stem Beats), AFTER the clip is written, and only log what
+it returns (#2636 rollout step 1). The thresholds and the veto are later
+steps, in their own policy module. So this file states no pass/fail line: it
+measures, and nothing acts on the numbers yet.
 
 One definition of each metric (#2640, "One definition of each metric"): a kick
 offset from the legacy blend, New Style Stems or Hot Mix is the same number
@@ -91,13 +93,27 @@ The metrics (#2636's table plus the one its comment adds):
       so, where an absent key would make every carried clip look unmeasured.
       `_raw_` is the same over every window, so a reader can see what the
       exemption forgave.
+  limit_db
+      The whole-clip gain the render applied to fit its ceiling (the
+      legacy blend's incoming-alone scale and its 0.995 backstop, New Style's
+      -1 dBFS normalisation), in dB, never positive. 0.0 when the render
+      scaled nothing; absent when the caller did not say. `peak_dbfs` is read
+      AFTER this gain (the clip as it airs), so the peak before it is
+      `peak_dbfs - limit_db`.
   out_vocal_at_blend_start
       Whether the outgoing vocal stem is above the gate in at least half its
       frames within +-250 ms of `blend_start` (the #2343 defect: the outgoing
       song replaced across a sung line). Judged on the outgoing track's own
       tail window.
 
-Wiring notes (#2640 step 5):
+  measure_ms
+      What the measurement itself cost (inputs assembled and measured), wall
+      clock, from `measure_clip_guarded`.
+      Not a property of the clip: it is there so the cost on real pairs is
+      measured, not assumed (#2636 constraints).
+
+Wiring notes (#2640 step 5, as wired: docs/internals/broadcast.md, Clip
+verifier, log only):
 
   * `in_drums_ref` is the incoming HEAD window's drum stem on the clip
     timeline, not the placed drums. The legacy carry mutes the incoming drums
@@ -112,6 +128,8 @@ Wiring notes (#2640 step 5):
 """
 
 import math
+import threading
+import time
 
 import numpy as np
 
@@ -522,6 +540,18 @@ def loop_duck_metrics(loop_duck):
     return {"loop_duck_db": round(20.0 * math.log10(float(loop_duck)), 2)}
 
 
+def limit_metrics(limit_scale):
+    """The render's whole-clip scale (linear, 0 < s <= 1) as `limit_db`."""
+    if (
+        not isinstance(limit_scale, (int, float))
+        or isinstance(limit_scale, bool)
+        or not math.isfinite(limit_scale)
+        or not 0.0 < limit_scale <= 1.0
+    ):
+        return {}
+    return {"limit_db": round(20.0 * math.log10(float(limit_scale)), 2) + 0.0}
+
+
 def kick_drift_metrics(sr, n, loop, in_drums_ref, in_bars_sec, beats_per_bar):
     """`loop`: the borrowed loop as placed (out_placed['drums']). `in_drums_ref`:
     the incoming HEAD window's drum stem on the clip timeline, whether or not
@@ -712,6 +742,7 @@ def measure_clip(
     out_before=None,
     in_after=None,
     loop_duck=None,
+    limit_scale=None,
     out_tail_stems=None,
     blend_start_sec=None,
 ):
@@ -728,6 +759,7 @@ def measure_clip(
         return {}
     qa = {}
     qa.update(loop_duck_metrics(loop_duck))
+    qa.update(limit_metrics(limit_scale))
     loop = out_placed.get("drums") if out_placed else None
     if in_drums_ref is None and in_placed:
         in_drums_ref = in_placed.get("drums")
@@ -741,3 +773,90 @@ def measure_clip(
     qa.update(level_step_metrics(sr, a, power, out_before, in_after))
     qa.update(energy_dip_metrics(sr, a, power, out_placed, in_placed))
     return qa
+
+
+# --- The renders' one entry point (#2640 step 5) --------------------------
+
+# The most wall time a render ever gives the verifier, inputs included.
+# Measured in the heavy analyzer image (docs/internals/broadcast.md, Clip
+# verifier) at about 20-25 ms per clip second: 0.3 s for a 12-16 s legacy or
+# New Style clip, 2.9 s for a 119 s Stem Beats clip, the longest the planner
+# allows. Past the budget the render answers without `qa` and the
+# measurement finishes on its own thread, its result dropped.
+QA_BUDGET_S = 5.0
+# What a render keeps back from the caller's own timeout for writing its
+# answer and the trip back (the pool wait and transport before the worker saw
+# the request are not on its clock either).
+QA_MARGIN_S = 1.0
+# Less than this left is not worth starting.
+QA_MIN_BUDGET_S = 0.05
+
+
+def budget_for(answer_within_ms, started):
+    """Seconds the verifier may take in a render that began at `started`
+    (time.monotonic()) and must answer within `answer_within_ms` of the
+    request, or None: don't measure. No deadline from the caller (an older
+    controller, which never reads `qa`) means no measurement at all, so such a
+    station's renders answer exactly when they always did."""
+    if (
+        isinstance(answer_within_ms, bool)
+        or not isinstance(answer_within_ms, (int, float))
+        or not math.isfinite(answer_within_ms)
+    ):
+        return None
+    left = answer_within_ms / 1000.0 - (time.monotonic() - started) - QA_MARGIN_S
+    budget = min(QA_BUDGET_S, left)
+    return budget if budget >= QA_MIN_BUDGET_S else None
+
+
+def measure_clip_guarded(inputs, *, log=None, budget_s=QA_BUDGET_S):
+    """The verifier for a render that has already written its clip.
+    `inputs` is a zero-argument callable answering measure_clip's arguments
+    as a dict (`clip`, `sr` and the keywords): it runs on the verifier's
+    thread, so assembling them is under the budget too. Answers the reading
+    plus `measure_ms`, or None. Never raises and never waits past `budget_s`
+    (None: no measurement): an error or an overrun is logged through `log` (a
+    one-argument callable) and answers None, so a render can never fail or
+    stall on its verifier. Inputs must be read, never written: a measurement
+    that outlives its budget then cannot touch anything the render uses."""
+    if budget_s is None:
+        _note(log, "no time left before the caller's deadline; the clip is not measured")
+        return None
+    box = {}
+
+    def run():
+        try:
+            args = dict(inputs())
+            box["qa"] = measure_clip(args.pop("clip"), args.pop("sr"), **args)
+        except BaseException as e:  # noqa: BLE001 - the verifier never fails a render
+            box["error"] = e
+
+    started = time.monotonic()
+    try:
+        worker = threading.Thread(target=run, name="clip-qa", daemon=True)
+        worker.start()
+        worker.join(budget_s)
+    except BaseException as e:  # noqa: BLE001 - e.g. no thread could be started
+        _note(log, f"clip verifier could not run ({e}); the clip is not measured")
+        return None
+    elapsed_ms = (time.monotonic() - started) * 1000.0
+    if worker.is_alive():
+        _note(log, f"clip verifier overran its {budget_s:.2f}s budget; the clip is not measured")
+        return None
+    if "error" in box:
+        _note(log, f"clip verifier failed ({box['error']!r}); the clip is not measured")
+        return None
+    qa = box.get("qa")
+    if not isinstance(qa, dict):
+        return None
+    qa["measure_ms"] = round(elapsed_ms, 1)
+    return qa
+
+
+def _note(log, message):
+    if log is None:
+        return
+    try:
+        log(message)
+    except Exception:  # noqa: BLE001 - a failing logger must not fail the render either
+        pass

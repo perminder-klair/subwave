@@ -787,6 +787,84 @@ def t_f10_degenerate_grid():
         assert not any(k.startswith("kick_drift") for k in qa), f"{bars[:3]}: {sorted(k for k in qa if 'kick' in k)}"
 
 
+# --- The renders' guarded entry point (#2640 step 5) ------------------------
+
+def t_limit():
+    clip = np.full((SR, 2), 0.1)
+    assert has(clip_qa.measure_clip(clip, SR, limit_scale=1.0), "limit_db") == 0.0
+    qa = clip_qa.measure_clip(clip, SR, limit_scale=0.5)
+    assert has(qa, "limit_db") == -6.02, qa["limit_db"]
+    for bad in (None, 0.0, -0.5, 1.5, float("nan"), True, "0.5"):
+        assert "limit_db" not in clip_qa.measure_clip(clip, SR, limit_scale=bad), f"{bad!r}"
+
+
+def t_guarded_ok():
+    clip = np.full((SR, 2), 0.1)
+    qa = clip_qa.measure_clip_guarded(lambda: {"clip": clip, "sr": SR, "loop_duck": 0.5})
+    assert qa is not None and qa["loop_duck_db"] == -6.02, qa
+    assert isinstance(qa["measure_ms"], float) and qa["measure_ms"] >= 0.0, qa
+    # JSON as the worker emits it: plain numbers and bools only.
+    json.dumps(qa, allow_nan=False)
+
+
+def t_guarded_error():
+    logged = []
+    saved = clip_qa.measure_clip
+    clip_qa.measure_clip = lambda *a, **k: 1 / 0
+    try:
+        qa = clip_qa.measure_clip_guarded(lambda: {"clip": np.zeros((10, 2)), "sr": SR}, log=logged.append)
+    finally:
+        clip_qa.measure_clip = saved
+    assert qa is None, qa
+    assert len(logged) == 1 and "failed" in logged[0], logged
+    # Building the inputs is guarded the same way.
+    logged.clear()
+    assert clip_qa.measure_clip_guarded(lambda: {}["clip"], log=logged.append) is None
+    assert len(logged) == 1 and "failed" in logged[0], logged
+
+
+def t_guarded_overrun():
+    # An overrun answers at its budget, not when the measurement ends, and
+    # the inputs' assembly counts against the budget too.
+    logged = []
+    started = time.monotonic()
+    slow = lambda: (time.sleep(0.5), {"clip": np.zeros((10, 2)), "sr": SR})[1]  # noqa: E731
+    qa = clip_qa.measure_clip_guarded(slow, log=logged.append, budget_s=0.05)
+    waited = time.monotonic() - started
+    assert qa is None, qa
+    assert waited < 0.3, f"waited {waited:.2f}s past a 0.05 s budget"
+    assert len(logged) == 1 and "overran" in logged[0], logged
+
+
+def t_guarded_no_budget():
+    logged = []
+    called = []
+    qa = clip_qa.measure_clip_guarded(lambda: called.append(1), log=logged.append, budget_s=None)
+    assert qa is None and not called, (qa, called)
+    assert len(logged) == 1 and "no time left" in logged[0], logged
+
+
+def t_guarded_bad_logger():
+    # A logger that throws is swallowed too: nothing reaches the render.
+    def bad(_message):
+        raise RuntimeError("log down")
+    assert clip_qa.measure_clip_guarded(lambda: 1 / 0, log=bad) is None
+
+
+def t_budget_for():
+    now = time.monotonic()
+    # No deadline from the caller: no measurement (an older controller).
+    for bad in (None, True, "9000", float("nan"), float("inf")):
+        assert clip_qa.budget_for(bad, now) is None, bad
+    # Capped at QA_BUDGET_S, and never into the margin the answer needs.
+    assert clip_qa.budget_for(60_000, now) == clip_qa.QA_BUDGET_S
+    left = clip_qa.budget_for(3_000, now)
+    assert abs(left - (3.0 - clip_qa.QA_MARGIN_S)) < 0.05, left
+    # A render that already spent its time leaves nothing worth starting.
+    assert clip_qa.budget_for(3_000, now - 2.0) is None
+    assert clip_qa.budget_for(500, now) is None
+
+
 CASES = [
     ("clean render passes", t_clean),
     ("a vocal alone over a muted beat is no energy dip", t_vocal_over_muted_beat),
@@ -838,6 +916,13 @@ CASES = [
     ("F9: a fully carried clip reads 0.0 over 0 judged windows", t_f9_all_carried),
     ("a steady pad judges all 17 dip windows", t_judged_window_count),
     ("F10: a degenerate grid reads no kick drift", t_f10_degenerate_grid),
+    ("limit_db is the render's whole-clip scale, absent when unsaid", t_limit),
+    ("guarded: a reading carries measure_ms and is plain JSON", t_guarded_ok),
+    ("guarded: an error is logged and answers None", t_guarded_error),
+    ("guarded: an overrun answers None at its budget, inputs included", t_guarded_overrun),
+    ("guarded: a throwing logger is swallowed", t_guarded_bad_logger),
+    ("guarded: no budget, no measurement and nothing built", t_guarded_no_budget),
+    ("budget_for: the caller's deadline less the margin, capped; none without one", t_budget_for),
     ("timing", t_timing),
 ]
 
