@@ -252,7 +252,16 @@ image with no primary or two, and a build or architecture tag on more than one
 entry, because either races two jobs for one tag on a release. It also fails
 the AIO and analyzer CUDA images out of lockstep (`LOCKSTEP_IMAGES`, which
 leaves `subwave-tts-heavy-cuda` out): a tag one carries and the other lacks, or
-a tag (`:latest` included) on a different `cuda_family` in each. Only the
+a tag (`:latest` included) on a different `cuda_family` in each. Since the two
+images build their analyzer venv from two Dockerfiles, it also fails
+`Dockerfile.aio` and `Dockerfile.analyzer` installing different onnxruntime
+wheels: each `pip install` of one into `/opt/analyzer/venv`, with its pin, feed,
+flags and the build branch it runs under, must match (the CUDA 12
+`onnxruntime-gpu` on cu128, `onnxruntime-gpu` 1.20.2 on cu124, the CPU wheel
+otherwise). The AIO once kept the CPU wheel on its CUDA builds, so Beat This
+could not reach the GPU there (#2567). Each CUDA build of either Dockerfile also
+fails unless `CUDAExecutionProvider` is available and the CPU `onnxruntime`
+wheel is absent. Only the
 primary build takes `:latest`, the plain version tags and the plain `sha-`
 commit tag; another build's commit tag is `sha-<family>-`. A non-primary build
 also sets the metadata-action flavor `latest=false`. The action adds `:latest`
