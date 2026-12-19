@@ -146,20 +146,20 @@ function recordOffered(ids: Array<string | undefined>) {
 
 // Prefers the analyzer's numbers over the candidate's own ID3-derived fields
 // (#862), and carries the boundary keys (keyStart/keyEnd).
-function analysisFor(t: Candidate): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
-  return library.bpmKeyFor(t);
+function analysisFor(t: Candidate, side: 'head' | 'tail' | 'track'): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
+  return library.bpmKeyFor(t, side);
 }
 
 // Soft re-rank, never a filter: random base nudged up for tempo/harmonic
 // compatibility and freshness. Key compares the pair the transition meets.
-function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex): Candidate[] {
+function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex, programmeTarget: boolean): Candidate[] {
   const now = Date.now();
   const hasAnchor = current.bpm != null || current.key != null;
   return pool
     .map((t) => {
       const compat = hasAnchor
         ? (() => {
-            const a = analysisFor(t);
+            const a = analysisFor(t, programmeTarget ? 'track' : 'head');
             return 0.4 * bpmCompat(current.bpm, a.bpm) + 0.3 * keyCompat(current.keyEnd ?? current.key, a.keyStart ?? a.key);
           })()
         : 0;
@@ -565,11 +565,11 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   const perArtist = new Map<string, number>();
   // Soft re-rank runs BEFORE the cap so compatible tracks survive the slice.
   const curAnalysis = rankTarget
-    || (currentTrack?.id ? analysisFor(currentTrack) : { bpm: null, key: null });
+    || (currentTrack?.id ? analysisFor(currentTrack, 'tail') : { bpm: null, key: null });
   // Minimum track length (#1573) — a SELECTION filter, unlike the max cap's
   // cue_out cut. never-starve here: the wider scope behind the agent's hard floor.
   const longEnough = applyTrackFloor(applyKnownTrackCeiling(selectionPool, maxTrackSec), minTrackSec, { starve: false });
-  const final = filterPickerCandidates(softRankByCompat(longEnough, curAnalysis, library.lastAiredInfo()), {
+  const final = filterPickerCandidates(softRankByCompat(longEnough, curAnalysis, library.lastAiredInfo(), !!rankTarget), {
     recentIds,
     recentKeys,
     recentArtistRoots,
@@ -825,7 +825,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
           }
         : null,
       candidates: candidates.map(c => {
-        const a = analysisFor(c);
+        const a = analysisFor(c, rankTarget ? 'track' : 'head');
         // Omitted, not false, when unaired can't be proven.
         const neverAired = unairedFlag(c, airedNow);
         // Join tags/analysis from the library store: Subsonic-sourced candidates
@@ -864,7 +864,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
       context: ctx,
       // The expected predecessor: the criteria judge the transition from it.
       current: currentTrack ? (() => {
-        const ca = analysisFor(currentTrack);
+        const ca = analysisFor(currentTrack, rankTarget ? 'track' : 'tail');
         const crec = currentTrack.id ? library.get(currentTrack.id) : null;
         return {
           title: currentTrack.title,

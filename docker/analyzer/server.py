@@ -782,6 +782,12 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
+    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
+    compare_librosa_tempos: bool = False
+    include_pulse_evidence: bool = False
+    score_librosa_pulse: bool = False
+    pulse_evidence: str | None = Field(default=None, max_length=700000)
+    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -802,6 +808,8 @@ class AnalyzeRequest(BaseModel):
     # CLAP backfill for a track whose baseline analysis is already current.
     # Skips every non-embedding feature in the worker.
     embedding_only: bool = False
+    # The Library obtains its authoritative Track BPM from the tempo comparison.
+    skip_track_bpm: bool = False
     # Per-facet request: compute ONLY these facets (head, loudness, tail,
     # clap, vocal, stems, edges) and answer {"facets": {...}, "source": {...}}.
     # Absent = the flat response above, unchanged. embed / vocal /
@@ -855,6 +863,14 @@ async def analyze(req: AnalyzeRequest):
         payload = {"id": "1", "url": req.url}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
+    if req.compare_librosa_tempos:
+        payload["compare_librosa_tempos"] = True
+        if req.include_pulse_evidence:
+            payload["include_pulse_evidence"] = True
+    if req.score_librosa_pulse:
+        payload["score_librosa_pulse"] = True
+        payload["pulse_evidence"] = req.pulse_evidence
+        payload["pulse_context"] = req.pulse_context
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
@@ -869,6 +885,8 @@ async def analyze(req: AnalyzeRequest):
         payload["source_size"] = req.source_size
     if req.embedding_only:
         payload["embedding_only"] = True
+    if req.skip_track_bpm:
+        payload["skip_track_bpm"] = True
     # A placed tail window (flat and facet requests alike) and the stream URL
     # the worker reads it from when the staged copy cannot prove it reaches it.
     if req.tail_window is not None:
@@ -912,7 +930,7 @@ async def analyze(req: AnalyzeRequest):
         "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
         "tail_stems_landed",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_score",
     ):
         if k in msg:
             out[k] = msg[k]

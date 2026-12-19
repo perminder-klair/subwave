@@ -15,3 +15,8 @@ export function releaseAnalyzerJob(job: AnalyzerJob): void {
 export function analyzerJobActive(job: AnalyzerJob): boolean {
   return active === job;
 }
+
+/** Whether any analyzer job holds the slot (a background beat grid or pick-time stems). */
+export function anyAnalyzerJobActive(): boolean {
+  return active !== null;
+}

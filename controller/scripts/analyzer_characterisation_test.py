@@ -127,7 +127,9 @@ def _write(path, x, codec_args):
 
 
 
-HEAD_KEYS = ("bpm", "key", "intro_ms", "confidence", "lead_silence_ms", "sections",
+# track_bpm is the whole-file Track reading: only a
+# complete file of 30-900 s has one, and it rides the head facet.
+HEAD_KEYS = ("bpm", "track_bpm", "key", "intro_ms", "confidence", "lead_silence_ms", "sections",
              "pace_curve", "beats", "bars", "key_ranges")
 LOUDNESS_KEYS = ("loudness_lufs", "peak_db")
 TAIL_KEYS = ("tail_silence_ms", "tail_start_ms", "outro")

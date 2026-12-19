@@ -56,7 +56,7 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   },
   {
     anchor: 'analysis_version',
-    cols: ['bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
+    cols: ['bpm', 'head_bpm', 'track_bpm', 'musical_key', 'intro_ms', 'analysis_confidence', 'analysis_version', 'loudness_lufs',
       'peak_db', 'structure_json', 'pace_json', 'beats_json', 'bars_json', 'grid_provenance_json', 'key_ranges_json',
       'lead_silence_ms', 'analyze_error', 'analyze_failed_at', 'analyze_fail_count',
       // loudness_lufs/peak_db mean whatever loudness_version says, so the
@@ -83,7 +83,7 @@ const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'te
 // Default carried values to new ?? old. This list documents an explicit choice for columnPlan;
 // unlisted carried columns use the same behavior.
 const COALESCE_COLS = [
-  'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'stems_at',
+  'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'tail_bpm', 'stems_at',
   'tail_silence_ms', 'tail_start_ms', 'language_primary', 'languages',
 ];
 
