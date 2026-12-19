@@ -746,9 +746,17 @@ export function stemBeatsCuesReady(d: Database.Database = requireDb()): boolean 
 // whole-track grid table (a failed ensureWholeTrackBeatGrids defers it).
 function stemBeatsCuesWork(d: Database.Database): boolean {
   if (!tableExists(d, 'stem_beats_cues') || !tableExists(d, 'transition_refresh_migrations')) return true;
-  return !d.prepare('SELECT 1 FROM transition_refresh_migrations WHERE name = ?').get(STALE_GRID_SOURCE_SEED)
-    && tableExists(d, 'whole_track_beat_grids');
+  if (!tableExists(d, 'whole_track_beat_grids')) return false;
+  if (!d.prepare('SELECT 1 FROM transition_refresh_migrations WHERE name = ?').get(STALE_GRID_SOURCE_SEED)) return true;
+  return !!d.prepare(`SELECT 1 FROM stem_beats_cues WHERE ${ORPHAN_CUES_WHERE} LIMIT 1`).get();
 }
+
+// Cue rows whose grid row is gone. The table's declared cascade fires only on
+// a connection with foreign_keys on (the controller's: better-sqlite3's
+// default), not on one with it off (the sqlite3 CLI, the maintenance rebuild
+// around its copy); every path that deletes or moves a grid also takes its
+// cues by hand, and this sweep removes what a connection without it left.
+const ORPHAN_CUES_WHERE = 'NOT EXISTS (SELECT 1 FROM whole_track_beat_grids g WHERE g.track_id = stem_beats_cues.track_id)';
 
 // Outside the user_version chain, like the grid table. Reads first and takes
 // the write lock only when work is owed; never throws, so a busy first open
@@ -769,6 +777,8 @@ function ensureStemBeatsCues(d: Database.Database): void {
       )`);
       d.exec('CREATE TABLE IF NOT EXISTS transition_refresh_migrations (name TEXT PRIMARY KEY)');
       if (!tableExists(d, 'whole_track_beat_grids')) return;
+      const removed = d.prepare(`DELETE FROM stem_beats_cues WHERE ${ORPHAN_CUES_WHERE}`).run().changes;
+      if (removed) console.log(`[library-db] removed ${removed} orphan Stem Beats cue row(s)`);
       if (!d.prepare('INSERT OR IGNORE INTO transition_refresh_migrations(name) VALUES (?)').run(STALE_GRID_SOURCE_SEED).changes) return;
       d.prepare(`UPDATE tracks SET transition_refresh_due = 1
         WHERE file_size IS NOT NULL AND EXISTS (

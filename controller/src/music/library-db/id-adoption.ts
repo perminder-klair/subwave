@@ -3,6 +3,7 @@
 // #5824.
 
 import { requireDb } from './handle.js';
+import { stemBeatsCuesReady } from './schema.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { canonicalId } from '../id-canonical.js';
@@ -260,6 +261,15 @@ export function adoptRotatedIds(
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
+  // A grid's Stem Beats cues follow it. The cue table declares ON UPDATE /
+  // ON DELETE CASCADE, which fires on this connection (better-sqlite3 turns
+  // foreign_keys on) but not on one with it off, so the moves and deletes are
+  // also written out and are no-ops after a cascade. Absent until an open
+  // could create the table (schema.ts ensureStemBeatsCues).
+  const cueTable = stemBeatsCuesReady(d);
+  const hasGrid = d.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?');
+  const moveCues = cueTable ? d.prepare('UPDATE OR IGNORE stem_beats_cues SET track_id = ? WHERE track_id = ?') : null;
+  const dropCues = cueTable ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -306,10 +316,17 @@ export function adoptRotatedIds(
       moveExternalLyrics.run(neu, old);
       dropExternalLyrics.run(old);
       // A grid carried with an adopted ID still needs a complete source match.
-      moveBeatGrid.run(neu, old);
+      // A cue row under an id with no grid is stale; cleared first so the
+      // grid's cues can take its place (a cascade would otherwise collide).
+      if (!hasGrid.get(neu)) dropCues?.run(neu);
+      const gridMoved = moveBeatGrid.run(neu, old).changes > 0;
+      // The cues go where the grid went (a cascade already moved them).
+      if (gridMoved) moveCues?.run(neu, old);
       // If the new ID already had a grid, it wins; don't leave the old one
-      // orphaned when the old track row is removed (foreign keys are off).
+      // orphaned when the old track row is removed. Its cues described the
+      // losing grid and go with it.
       dropBeatGrid.run(old);
+      dropCues?.run(old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the
