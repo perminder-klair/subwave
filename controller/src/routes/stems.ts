@@ -32,12 +32,16 @@ router.get('/stems/orphans', requireAdmin, async (_req, res) => {
 // The readable list behind the panel's button: every orphan dir (and every
 // quarantine entry, flagged) with title/artist/album resolved from the
 // sidecar → library/plays → recent-plays → event logs. Unresolvable ids still
-// appear with null names — they are still disk to reclaim.
+// appear with null names — they are still disk to reclaim. The event-log read
+// gets ORPHAN_LIST_LOG_BUDGET_MS: past it the list answers without those
+// names and the read finishes for the next open (orphan-names.ts), so a cold
+// read of weeks of logs never runs the panel past the web's read deadline.
+const ORPHAN_LIST_LOG_BUDGET_MS = 2_000;
 router.get('/stems/orphans/tracks', requireAdmin, async (_req, res) => {
   try {
     const known = new Set(allTrackIdsOrdered());
     const [orphanIds, quarantineIds] = await Promise.all([listOrphanDirNames(known), listQuarantineDirNames()]);
-    const names = await resolveOrphanNames([...orphanIds, ...quarantineIds]);
+    const names = await resolveOrphanNames([...orphanIds, ...quarantineIds], { logBudgetMs: ORPHAN_LIST_LOG_BUDGET_MS });
     const row = (id: string, state: 'orphan' | 'quarantined') => {
       const n = names.get(id);
       return { id, state, title: n?.title ?? null, artist: n?.artist ?? null, album: n?.album ?? null };
