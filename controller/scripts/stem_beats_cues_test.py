@@ -1,4 +1,5 @@
 """Exercise the worker facet on a source-matched whole-track grid."""
+import importlib.util
 import tempfile
 import unittest
 import wave
@@ -11,6 +12,14 @@ import analyze_worker as worker
 from beat_this_grid import BT_SR, PREPROCESSING_VERSION, SMALL0_SHA256
 
 
+# Every case decodes, separates or renders audio through librosa or
+# soundfile, which the analyzer images carry and a bare host may not: there
+# each case skips (npm test's analyzer-python shim installs only NumPy).
+HAVE_AUDIO_STACK = all(importlib.util.find_spec(m) is not None for m in ("librosa", "soundfile"))
+NEEDS_AUDIO_STACK = "needs librosa and soundfile (the analyzer image has both)"
+
+
+@unittest.skipUnless(HAVE_AUDIO_STACK, NEEDS_AUDIO_STACK)
 class StemBeatsCueTests(unittest.TestCase):
     def test_opening_percussion_matches_librosa(self):
         import librosa
