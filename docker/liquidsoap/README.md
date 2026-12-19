@@ -57,6 +57,25 @@ took a plain seam from 7.7% to 6.3% of a core and an all-dissolve mixer from
 `scripts/fx-render-test.sh duckdepth` renders it and fails a duck that does not
 duck.
 
+**DJ Hot Mix** (`soundtouch`). The Hot Mix tempo stretch is one
+`soundtouch` before `cross`, built only while `liquidsoap_hotmix.txt` says
+`true` (absent: nothing is built, and every seam renders bit-identical to a
+mixer without it, `scripts/fx-render-test.sh hmoff`). The savonet image ships
+`soundtouch` (2.4.6 and the 2.5 rolling builds). At x1.0 it is not bit-exact
+(within 2 LSB, lag 0 at every track boundary, `hmbypass`). Cost on the live
+2.4.6 mixer (mp3 only, 2 CPUs, % of one core, 25 s pink-noise tracks): absent,
+the same as before (no seam 8.2 vs 8.4, plain seams 11.6 vs 11.6, every seam a
+sweep 14.7 vs 15.2, run-to-run noise); built, one to one and a half points more
+(no seam 8.4 to 9.2, plain seams 11.6 to 13.2, sweeps 15.2 to 16.4); every seam
+a Hot Mix seam with its bass build (8 s overlap) 20 to 28 at x1.0 or stretched
+x0.97, by how many seams a minute holds. One 2.4.6 defect touches it: after a
+seam whose incoming side waited a sub-frame delay (every aligned Hot Mix seam,
+and a stem-blend clip seam), the NEXT seam's outgoing track skips
+`round(wait × 44100) mod 882` samples, up to 20 ms
+([savonet/liquidsoap#5717](https://github.com/savonet/liquidsoap/issues/5717),
+fixed in 2.5 by #5656). On every upgrade, run the `hotmix`, `hmbypass`,
+`hmpots`, `hmoff` and `safelate` checks too.
+
 Moving to a new release: run `scripts/fx-render-test.sh` and
 `scripts/stem-seam-test.sh` with `LIQ_IMAGE` set to it, check `radio.liq` with
 `liquidsoap --check`, then follow the validation below.
