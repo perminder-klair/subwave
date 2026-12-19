@@ -716,13 +716,9 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
-  d.exec(`CREATE TABLE IF NOT EXISTS stem_beats_cues (
-    track_id TEXT NOT NULL PRIMARY KEY REFERENCES whole_track_beat_grids(track_id)
-      ON UPDATE CASCADE ON DELETE CASCADE,
-    grid_revision TEXT NOT NULL,
-    cues_json TEXT NOT NULL
-  )`);
-  seedStaleTransitionRefresh(d);
+  // Stem Beats cues and the transition-refresh seed: by name and never
+  // throwing, like the grids above.
+  ensureStemBeatsCues(d);
   return effectiveDim;
 }
 
@@ -731,18 +727,58 @@ const WHOLE_BEAT_GRID_COLUMNS: Array<[string, string]> = [
   ['source_bytes', 'INTEGER'], ['model', 'TEXT'], ['model_sha256', 'TEXT'], ['measured_at', 'TEXT'],
 ];
 
-function seedStaleTransitionRefresh(d: Database.Database): void {
-  d.exec(`CREATE TABLE IF NOT EXISTS transition_refresh_migrations (name TEXT PRIMARY KEY)`);
-  if (d.prepare(`SELECT 1 FROM transition_refresh_migrations WHERE name = 'stale-grid-source-size-v1'`).get()) return;
-  d.transaction(() => {
-    const inserted = d.prepare(`INSERT OR IGNORE INTO transition_refresh_migrations(name) VALUES ('stale-grid-source-size-v1')`).run();
-    if (!inserted.changes) return;
-    d.prepare(`UPDATE tracks SET transition_refresh_due = 1
-      WHERE file_size IS NOT NULL AND EXISTS (
-        SELECT 1 FROM whole_track_beat_grids g
-        WHERE g.track_id = tracks.id AND g.source_bytes IS NOT NULL AND g.source_bytes != tracks.file_size
-      )`).run();
-  }).immediate();
+const STALE_GRID_SOURCE_SEED = 'stale-grid-source-size-v1';
+
+function tableExists(d: Database.Database, name: string): boolean {
+  return !!d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+}
+
+// Whether the Stem Beats cue table exists yet. Its readers and writers ask
+// first: ensureStemBeatsCues never throws, so an open that could not create
+// it (another process held the write lock) leaves a library without it until
+// the next open, and that library must still read and write its grids.
+export function stemBeatsCuesReady(d: Database.Database = requireDb()): boolean {
+  return tableExists(d, 'stem_beats_cues');
+}
+
+// What an open owes the Stem Beats tables, read without a write lock: the cue
+// table, the seed marker table, and the one-time seed itself, which needs the
+// whole-track grid table (a failed ensureWholeTrackBeatGrids defers it).
+function stemBeatsCuesWork(d: Database.Database): boolean {
+  if (!tableExists(d, 'stem_beats_cues') || !tableExists(d, 'transition_refresh_migrations')) return true;
+  return !d.prepare('SELECT 1 FROM transition_refresh_migrations WHERE name = ?').get(STALE_GRID_SOURCE_SEED)
+    && tableExists(d, 'whole_track_beat_grids');
+}
+
+// Outside the user_version chain, like the grid table. Reads first and takes
+// the write lock only when work is owed; never throws, so a busy first open
+// leaves the work to the next one. The seed marks once every track whose saved
+// grid was measured on another file size (tracks.transition_refresh_due, a
+// named column ensureNamedColumns added before this runs).
+function ensureStemBeatsCues(d: Database.Database): void {
+  try {
+    if (!stemBeatsCuesWork(d)) return;
+    d.transaction(() => {
+      // Recheck under the lock: another opener may have done it meanwhile.
+      if (!stemBeatsCuesWork(d)) return;
+      d.exec(`CREATE TABLE IF NOT EXISTS stem_beats_cues (
+        track_id TEXT NOT NULL PRIMARY KEY REFERENCES whole_track_beat_grids(track_id)
+          ON UPDATE CASCADE ON DELETE CASCADE,
+        grid_revision TEXT NOT NULL,
+        cues_json TEXT NOT NULL
+      )`);
+      d.exec('CREATE TABLE IF NOT EXISTS transition_refresh_migrations (name TEXT PRIMARY KEY)');
+      if (!tableExists(d, 'whole_track_beat_grids')) return;
+      if (!d.prepare('INSERT OR IGNORE INTO transition_refresh_migrations(name) VALUES (?)').run(STALE_GRID_SOURCE_SEED).changes) return;
+      d.prepare(`UPDATE tracks SET transition_refresh_due = 1
+        WHERE file_size IS NOT NULL AND EXISTS (
+          SELECT 1 FROM whole_track_beat_grids g
+          WHERE g.track_id = tracks.id AND g.source_bytes IS NOT NULL AND g.source_bytes != tracks.file_size
+        )`).run();
+    }).immediate();
+  } catch (err) {
+    console.warn(`[library-db] Stem Beats cue tables not ensured (${(err as Error).message}); the next open tries again`);
+  }
 }
 
 // What an open owes the whole-track grid table, read without a write lock: the

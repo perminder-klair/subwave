@@ -20,7 +20,7 @@ import {
 } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrackLite, requireDb } from './library-db.js';
+import { getDb, getDbNonce, getTrackLite, requireDb, stemBeatsCuesReady } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
@@ -54,18 +54,23 @@ interface TrackSnapshot {
 }
 
 const CUE_POLICY = 3;
-export const CURRENT_CUES_SQL = `EXISTS(
+const CURRENT_CUES_EXISTS = `EXISTS(
   SELECT 1 FROM stem_beats_cues c WHERE c.track_id = t.id AND c.grid_revision = g.revision
     AND CASE WHEN json_valid(c.cues_json) THEN json_extract(c.cues_json, '$.cuePolicy') = ${CUE_POLICY}
       AND json_type(c.cues_json, '$.incoming') = 'array'
       AND json_type(c.cues_json, '$.outgoing') = 'array' ELSE 0 END)`;
+// Whether track t holds current cues for its grid g, as SQL. 0 while the cue
+// table does not exist yet (stemBeatsCuesReady), so grid reads never fail on it.
+export function currentCuesSql(): string {
+  return stemBeatsCuesReady() ? CURRENT_CUES_EXISTS : '0';
+}
 
 function snapshot(trackId: string): TrackSnapshot | undefined {
   return requireDb().prepare(`
     SELECT t.rowid AS rowId, t.file_size AS bytes, t.file_path AS path, t.title,
            g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
            g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes,
-           ${CURRENT_CUES_SQL} AS hasCurrentCues,
+           ${currentCuesSql()} AS hasCurrentCues,
            t.transition_refresh_due AS transitionRefreshDue
     FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
   `).get(trackId) as TrackSnapshot | undefined;
@@ -465,7 +470,7 @@ export async function prepareWholeBeatGrid(
           status = excluded.status, source_bytes = excluded.source_bytes, model = excluded.model,
           model_sha256 = excluded.model_sha256, measured_at = excluded.measured_at`)
         .run(trackId, revision, gridBlob, encoding, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
-      db.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(trackId);
+      if (stemBeatsCuesReady(db)) db.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(trackId);
       return true;
     }).immediate();
     if (savedGrid) requestBeatGridCoverageRefresh();
@@ -507,7 +512,7 @@ const stemBeatsCuesSchema = z.object({
 const storedStemBeatsCuesSchema = stemBeatsCuesSchema.extend({ cuePolicy: z.literal(CUE_POLICY) });
 
 export function cachedStemBeatsCues(trackId: string) {
-  if (!wholeBeatGridEnabled() || !getDb()) return null;
+  if (!wholeBeatGridEnabled() || !getDb() || !stemBeatsCuesReady()) return null;
   const row = snapshot(trackId);
   const grid = savedGridFor(row);
   if (!grid || !hasCueCoverage(grid) || !row?.revision || !row.hasCurrentCues) return null;
@@ -528,7 +533,8 @@ export function listStemBeatsCandidates() {
            c.cues_json AS cuesJson
     FROM tracks t
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
-    LEFT JOIN stem_beats_cues c ON c.track_id = t.id AND c.grid_revision = g.revision
+    LEFT JOIN ${stemBeatsCuesReady() ? 'stem_beats_cues' : '(SELECT NULL AS track_id, NULL AS grid_revision, NULL AS cues_json WHERE 0)'} c
+      ON c.track_id = t.id AND c.grid_revision = g.revision
     WHERE t.bpm BETWEEN 90 AND 180
     ORDER BY lower(coalesce(t.artist, '')), lower(coalesce(t.album, '')), lower(coalesce(t.title, ''))
   `).all() as Array<{
@@ -576,6 +582,9 @@ export async function prepareStemBeatsCues(
   const transitions = settings.get().transitions;
   if (transitions.stemsEnabled === false || transitions.stemsStyle !== 'new-style' || transitions.newStyleStemBeats !== true) {
     return { outcome: 'unavailable', reason: 'New Style Stem Beats is off.' };
+  }
+  if (!getDb() || !stemBeatsCuesReady()) {
+    return { outcome: 'unavailable', reason: 'The Stem Beats cue table is not ready yet; the next library open creates it.' };
   }
   if (preparing) {
     prioritizeAnalyzerJob(job);

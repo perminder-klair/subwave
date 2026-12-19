@@ -4,9 +4,9 @@ import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
 import { isHeld, servedFilter } from './held-rows.js';
-import { getDb, getDbNonce, getTrackLite } from './library-db.js';
+import { getDb, getDbNonce, getTrackLite, stemBeatsCuesReady } from './library-db.js';
 import { clearTransitionRefreshDue, transitionRefreshDueCount } from './library-db/tracks.js';
-import { cachedWholeBeatGrid, CURRENT_CUES_SQL, hasCueCoverage, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
+import { cachedWholeBeatGrid, currentCuesSql, hasCueCoverage, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
@@ -96,15 +96,18 @@ export function startBeatGridBackfill(
   const nonce = getDbNonce();
   const selected = selectedTrackIds ? [...new Set(selectedTrackIds)] : null;
   const selectedScan = selected !== null;
+  // No cue table yet (a busy first open, schema.ts ensureStemBeatsCues): no
+  // cue work, as with Stem Beats off; the grids are still prepared.
   const prepareCues = settings.get().transitions.stemsEnabled !== false
     && settings.get().transitions.stemsStyle === 'new-style'
-    && settings.get().transitions.newStyleStemBeats === true;
+    && settings.get().transitions.newStyleStemBeats === true
+    && stemBeatsCuesReady(db);
   const prepareBlend = settings.get().transitions.stemsEnabled !== false
     && settings.get().transitions.stemsStyle === 'new-style'
     && settings.get().transitions.newStyleStemBlends === true;
   if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues) return false;
   const cueMissing = `(${currentGrid}) AND g.status = 'ready'
-    AND NOT ${CURRENT_CUES_SQL}`;
+    AND NOT ${currentCuesSql()}`;
   const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' :
     `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
   const cueEligible = prepareCues ? (cuesOnly && refreshCues
