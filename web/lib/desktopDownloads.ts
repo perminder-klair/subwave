@@ -20,12 +20,14 @@ export type VisitorOs = DesktopOs | 'ios' | 'android' | 'unknown';
 export type MacArch = 'arm' | 'intel';
 
 export type BuildId =
+  | 'mac-universal'
   | 'mac-arm'
   | 'mac-intel'
   | 'windows-zip'
   | 'windows-installer'
   | 'linux-deb'
   | 'linux-rpm'
+  | 'linux-appimage'
   | 'linux-arch'
   | 'linux-tar';
 
@@ -52,36 +54,50 @@ export interface DesktopRelease {
 }
 
 const ORDER: BuildId[] = [
+  'mac-universal',
   'mac-arm',
   'mac-intel',
   'windows-installer',
   'windows-zip',
   'linux-deb',
   'linux-rpm',
+  'linux-appimage',
   'linux-arch',
   'linux-tar',
 ];
 
 const DESCRIBE: Record<BuildId, Pick<DesktopBuild, 'os' | 'label' | 'kind'>> = {
+  'mac-universal': { os: 'mac', label: 'Apple silicon and Intel', kind: '.dmg' },
   'mac-arm': { os: 'mac', label: 'Apple silicon', kind: '.dmg' },
   'mac-intel': { os: 'mac', label: 'Intel Mac', kind: '.dmg' },
   'windows-installer': { os: 'windows', label: 'Installer, 64-bit', kind: '.exe' },
   'windows-zip': { os: 'windows', label: '64-bit', kind: '.zip' },
   'linux-deb': { os: 'linux', label: 'Debian, Ubuntu, Mint', kind: '.deb' },
   'linux-rpm': { os: 'linux', label: 'Fedora, openSUSE, RHEL', kind: '.rpm' },
+  'linux-appimage': { os: 'linux', label: 'Any distribution, no install', kind: '.AppImage' },
   'linux-arch': { os: 'linux', label: 'Arch, Omarchy, Manjaro', kind: '.pkg.tar.zst' },
   'linux-tar': { os: 'linux', label: 'Any distribution', kind: '.tar.gz' },
 };
 
-/** Which build a release file is, from its name alone. Null when unknown. */
+const MAC_INTEL = /intel|x64|x86_64/;
+const MAC_ARM = /aarch64|arm64|apple-?silicon/;
+
+/**
+ * Which build a release file is, from its name alone. Null when unknown. A
+ * .dmg that names no chip is Apple silicon here; parseRelease makes it the
+ * universal build when the release ships no Intel one beside it.
+ */
 export function classifyAsset(fileName: string): BuildId | null {
   const n = fileName.toLowerCase();
-  if (n.endsWith('.dmg')) return /intel|x64|x86_64/.test(n) ? 'mac-intel' : 'mac-arm';
+  if (n.endsWith('.dmg')) return MAC_INTEL.test(n) ? 'mac-intel' : 'mac-arm';
   if (n.endsWith('.deb')) return 'linux-deb';
   if (n.endsWith('.rpm')) return 'linux-rpm';
+  if (n.endsWith('.appimage')) return 'linux-appimage';
   if (n.endsWith('.pkg.tar.zst')) return 'linux-arch';
+  // The macOS .tar.gz files are the updater's, never a download.
   if (n.endsWith('.tar.gz') && n.includes('linux')) return 'linux-tar';
-  if (n.includes('windows') || n.includes('win')) {
+  // "win" as its own word: "darwin" must never read as Windows.
+  if (/windows|(^|[-_.])win(32|64)?([-_.]|$)/.test(n)) {
     if (n.endsWith('.zip')) return 'windows-zip';
     if (n.endsWith('.exe') || n.endsWith('.msi')) return 'windows-installer';
   }
@@ -120,6 +136,14 @@ export function parseRelease(data: unknown): DesktopRelease | null {
     });
   }
   if (found.size === 0) return null;
+
+  // One .dmg that names no chip, with no Intel one beside it, is the universal
+  // build (0.13 on), which every Mac takes.
+  const dmg = found.get('mac-arm');
+  if (dmg && !found.has('mac-intel') && !MAC_ARM.test(dmg.fileName.toLowerCase())) {
+    found.delete('mac-arm');
+    found.set('mac-universal', { ...dmg, id: 'mac-universal', ...DESCRIBE['mac-universal'] });
+  }
 
   const notesUrl =
     typeof d.html_url === 'string' && d.html_url.startsWith(`https://github.com/${DESKTOP_REPO}/`)
@@ -188,7 +212,15 @@ export function pickBuilds(
 ): { primary: DesktopBuild; others: DesktopBuild[] } | null {
   const mine = release.builds.filter((b) => b.os === os);
   const wanted: BuildId | undefined =
-    os === 'mac' ? (prefer.macArch === 'intel' ? 'mac-intel' : 'mac-arm') : os === 'linux' ? prefer.linux : undefined;
+    os === 'mac'
+      ? mine.some((b) => b.id === 'mac-universal')
+        ? 'mac-universal'
+        : prefer.macArch === 'intel'
+          ? 'mac-intel'
+          : 'mac-arm'
+      : os === 'linux'
+        ? prefer.linux
+        : undefined;
   const primary = mine.find((b) => b.id === wanted) ?? mine[0];
   if (!primary) return null;
   return { primary, others: mine.filter((b) => b !== primary) };
@@ -205,6 +237,7 @@ export function formatSize(bytes: number): string {
 /** One line on what to do with the file once it has landed. */
 export function installHint(build: DesktopBuild): { text: string; command?: string } {
   switch (build.id) {
+    case 'mac-universal':
     case 'mac-arm':
     case 'mac-intel':
       return { text: 'Open the disk image and drag the app into Applications.' };
@@ -216,6 +249,8 @@ export function installHint(build: DesktopBuild): { text: string; command?: stri
       return { text: 'Install it with apt:', command: `sudo apt install ./${build.fileName}` };
     case 'linux-rpm':
       return { text: 'Install it with dnf:', command: `sudo dnf install ./${build.fileName}` };
+    case 'linux-appimage':
+      return { text: 'Make it runnable, then open it:', command: `chmod +x ${build.fileName} && ./${build.fileName}` };
     case 'linux-arch':
       return { text: 'Install it with pacman:', command: `sudo pacman -U ${build.fileName}` };
     case 'linux-tar':

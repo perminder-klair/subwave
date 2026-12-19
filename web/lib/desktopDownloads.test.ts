@@ -53,7 +53,50 @@ test('each shipped file is its own build', () => {
 test('a file the page does not know is left out, not guessed', () => {
   assert.equal(classifyAsset('checksums.txt'), null);
   assert.equal(classifyAsset('SUBWAVE-Player-0.12.0-source.tar.gz'), null);
-  assert.equal(classifyAsset('SUBWAVE-Player-0.12.0.AppImage'), null);
+  assert.equal(classifyAsset('SUBWAVE-0.13.0-macos-aarch64.tar.gz'), null);
+  assert.equal(classifyAsset('SHA256SUMS-windows.txt'), null);
+  assert.equal(classifyAsset('latest.json'), null);
+  // "darwin" holds "win"; it is not a Windows file.
+  assert.equal(classifyAsset('SUBWAVE-1.0.0-darwin.zip'), null);
+});
+
+const V013_BASE = 'https://github.com/getsubwave/subwave-desktop/releases/download/v0.13.0/';
+const a13 = (name: string, size = 30_000_000) => asset(name, size, V013_BASE + name);
+// The files v0.13.0 shipped: one universal .dmg, the updater's own files.
+const V013 = {
+  tag_name: 'v0.13.0',
+  assets: [
+    a13('latest.json', 2090),
+    a13('latest.json.sig', 89),
+    a13('release.json', 47),
+    a13('SHA256SUMS-linux.txt', 381),
+    a13('SHA256SUMS-windows.txt', 206),
+    a13('SUBWAVE-0.13.0-amd64.deb', 34_592_164),
+    a13('SUBWAVE-0.13.0-linux-x86_64.tar.gz', 42_561_889),
+    a13('SUBWAVE-0.13.0-macos-aarch64.tar.gz', 79_932_312),
+    a13('SUBWAVE-0.13.0-macos-x86_64.tar.gz', 79_932_312),
+    a13('SUBWAVE-0.13.0-windows-x86_64-setup.exe', 23_199_918),
+    a13('SUBWAVE-0.13.0-windows-x86_64.zip', 30_706_055),
+    a13('SUBWAVE-0.13.0-x86_64.AppImage', 41_023_992),
+    a13('SUBWAVE-0.13.0-x86_64.rpm', 36_336_776),
+    a13('SUBWAVE-0.13.0.dmg', 86_389_371),
+  ],
+};
+
+test('one .dmg with no Intel one beside it is the universal build', () => {
+  const r = parseRelease(V013);
+  assert.ok(r);
+  assert.deepEqual(
+    r.builds.map((b) => b.id),
+    ['mac-universal', 'windows-installer', 'windows-zip', 'linux-deb', 'linux-rpm', 'linux-appimage', 'linux-tar'],
+  );
+  // Every Mac gets it, whatever the browser says about the chip.
+  assert.equal(pickBuilds(r, 'mac', { macArch: 'intel' })?.primary.fileName, 'SUBWAVE-0.13.0.dmg');
+  assert.deepEqual(pickBuilds(r, 'mac')?.others, []);
+  assert.equal(pickBuilds(r, 'windows')?.primary.fileName, 'SUBWAVE-0.13.0-windows-x86_64-setup.exe');
+  const appImage = r.builds.find((b) => b.id === 'linux-appimage');
+  assert.ok(appImage);
+  assert.equal(installHint(appImage).command, 'chmod +x SUBWAVE-0.13.0-x86_64.AppImage && ./SUBWAVE-0.13.0-x86_64.AppImage');
 });
 
 test('a release reads in display order, whatever order the API lists it in', () => {
