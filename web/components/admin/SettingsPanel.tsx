@@ -824,7 +824,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                     <div className="field-hint">
                       Off disables stem preparation and stem transitions while keeping your selected mode and settings.
-                      When enabled, each pick waits until its successor is known so DJ-mode crossfades use the real pair.
                       Applies live.
                     </div>
                   </div>
@@ -848,6 +847,29 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       />
                     </div>
                     <div className="field-hint">Legacy keeps the upstream options below. New Style uses shared Beat This grids for Stem Blend and Stem Beats.</div>
+                  </div>
+
+                  <div className="field">
+                    <Label>Pair-aware transitions</Label>
+                    <div className="flex items-center gap-2">
+                      <Seg
+                        options={[
+                          { id: 'on', label: 'On' },
+                          { id: 'off', label: 'Off' },
+                        ]}
+                        value={form.transitions.pairDrain ? 'on' : 'off'}
+                        onChange={id =>
+                          setForm(f =>
+                            f ? { ...f, transitions: { ...f.transitions, pairDrain: id === 'on' } } : f,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="field-hint">
+                      Holds each pick until the next one is known, so a DJ-mode crossfade is sized for the real
+                      pair. Off hands each pick over at once. Every stem transition, Legacy or New Style, needs it:
+                      with it off they stand down to the normal transition. Applies live.
+                    </div>
                   </div>
 
                   {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
