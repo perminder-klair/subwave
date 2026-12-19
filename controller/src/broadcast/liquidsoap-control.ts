@@ -360,6 +360,7 @@ interface DjQueueSnapshot {
   // clip's rid and a cancel would remove the clip, not the track. Kept here
   // instead and excluded from ids/ridBySubsonicId.
   clipRidBySubsonicId: Map<string, string>;
+  stemLeadRidByIncomingId: Map<string, string>;
   // Request ids in FIFO push order, so the entry immediately ahead of a track
   // (where a bed rides) can be found. dj_queue.queue lists oldest-first.
   orderedRids: string[];
@@ -381,6 +382,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
   const ridBySubsonicId = new Map<string, string>();
   const ridsBySubsonicId = new Map<string, string[]>();
   const clipRidBySubsonicId = new Map<string, string>();
+  const stemLeadRidByIncomingId = new Map<string, string>();
   const bedRids = new Set<string>();
 
   for (const rid of rids) {
@@ -393,7 +395,9 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
       if (match && match[1]) {
         // Clips masquerade as their incoming track; route to the clip map.
         if (/subwave_clip=\\?"1/.test(meta)) {
-          if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
+          const lead = /subwave_stem_lead_into=\\?"([^"\\]+)/.exec(meta)?.[1];
+          if (lead) stemLeadRidByIncomingId.set(lead, rid);
+          else if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
         } else {
           ids.add(match[1]);
           if (!ridBySubsonicId.has(match[1])) ridBySubsonicId.set(match[1], rid);
@@ -408,7 +412,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
     }
   }
 
-  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
+  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, stemLeadRidByIncomingId, orderedRids: rids, bedRids };
 }
 
 // Returns a Set of subsonic_ids currently in the queue (cached ~4s).
@@ -462,6 +466,24 @@ export async function resolveClipRid(subsonicId: string): Promise<string | null>
   const snap = await fetchDjQueue();
   _djQueueCache = { timestamp: Date.now(), ...snap };
   return snap.clipRidBySubsonicId.get(subsonicId) ?? null;
+}
+
+export async function hasPendingStemPart(file: string): Promise<boolean> {
+  const ids = (await sendCommand('dj_queue.queue', 2000)).trim().split(/\s+/).filter(Boolean);
+  for (const id of ids) {
+    const metadata = await sendCommand(`request.metadata ${id}`, 2000);
+    if (metadata.includes(file)) return true;
+  }
+  return false;
+}
+
+export async function removePendingStemClip(incomingId: string): Promise<boolean> {
+  const pending = await fetchDjQueue();
+  const entry = pending.clipRidBySubsonicId.get(incomingId);
+  if (!entry || !await removeFromDjQueue(entry)) return false;
+  const lead = pending.stemLeadRidByIncomingId.get(incomingId);
+  if (lead) await removeFromDjQueue(lead);
+  return true;
 }
 
 // False when Liquidsoap replies NOT_FOUND: the request already left the queue

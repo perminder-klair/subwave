@@ -88,6 +88,14 @@
 #   scripts/fx-render-test.sh hmpots
 #       Regression check — the DESK BASS POT is the 70 Hz shelf to -26 dB with
 #       no dip at any level, and the dry track at level 1.
+#   scripts/fx-render-test.sh stembeats
+#       Measurement of the Stem Beats handoff (X -> lead clip -> entry clip ->
+#       Y, as queue.ts writes it, every URI from the controller's own writers)
+#       through the lifted cross_stamps and dj_transition: each seam's
+#       placement against what its millisecond cues predict, and what each
+#       clip loses after a delayed seam (savonet/liquidsoap#5717).
+#       STEMBEATS_EXPECT=present (the default for the stock image only) or
+#       absent, as for subframe. Needs controller/node_modules.
 #   scripts/fx-render-test.sh hmoff
 #       Regression check — with liquidsoap_hotmix.txt absent, every seam (each
 #       gesture, jingles, a clip seam, a show cut, a bed, a pair carrying Hot
@@ -2255,6 +2263,207 @@ safeout_eqp|true|$safe_a|"
   echo "HMOFF PASS — with liquidsoap_hotmix.txt absent all $n seams render bit-identical to the mixer without Hot Mix"
 }
 
+stembeats() {
+  # The Stem Beats handoff on this mixer: X -> lead clip -> entry clip -> Y, the
+  # three URIs queue.ts handoffUri writes as one bundle and radio.liq poll_queue
+  # pushes into dj_queue, then Y. Every URI comes from the controller's own
+  # writers (controller/scripts/stem-beats-chain-fixture.ts, cues from
+  # clipSeamCues, Y's cue-in landing probed) and every seam goes through the
+  # lifted cross_stamps and dj_transition. The pieces are cut from one
+  # white-noise reference R the way stem_beats_audition.py cuts its render:
+  # the lead clip starts at the blend start b0 in X (X cued out 0.3 s later),
+  # it overlaps the entry clip by 13230 samples from e0, and the entry clip
+  # ends where Y resumes (Y, a FLAC, cued in 0.3 s before). Each case moves b0,
+  # e0 and the resume point by a different number of samples, so the seams'
+  # waits land at different frame phases. Two renders silence alternate
+  # pieces, so inside each seam's overlap the outgoing and the incoming copy
+  # are each found alone in R: the incoming's lag less the outgoing's is that
+  # seam's placement error (0 = the two copies coincide, + = the incoming is
+  # late), and the outgoing's lag inside the overlap less its lag before the
+  # seam is what it lost there (savonet/liquidsoap#5717).
+  # Two expectations, each judged against what it predicts:
+  #   placement: the cues are written to the millisecond (clipSeamCues), so
+  #     X's cue-out and Y's cue-in move each end seam by up to 22 samples; a
+  #     seam must sit within STEMBEATS_TOLERANCE (samples, default 2) of what
+  #     that rounding predicts, the lead -> entry seam within it of 0.
+  #   loss: STEMBEATS_EXPECT=present (the default for the stock image only)
+  #     expects each clip to lose the previous seam's wait past its last whole
+  #     frame (nothing for a wait under a frame, fx-render-test.sh subframe),
+  #     absent expects nothing lost anywhere. Set it for any other LIQ_IMAGE.
+  # STEMBEATS_REPORT=1 prints the table without judging it.
+  local rl="$HERE/../liquidsoap/radio.liq" root tsx expect="${STEMBEATS_EXPECT:-}"
+  if [ -z "$expect" ]; then
+    [ "$IMAGE" = "savonet/liquidsoap:v2.4.6" ] && expect=present \
+      || { echo "STEMBEATS FAIL — set STEMBEATS_EXPECT=present or absent for $IMAGE"; return 1; }
+  fi
+  case "$expect" in present|absent) ;; *) echo "STEMBEATS FAIL — STEMBEATS_EXPECT must be present or absent"; return 1 ;; esac
+  root="$(cd "$HERE/.." && pwd)"; tsx="$root/controller/node_modules/.bin/tsx"
+  [ -x "$tsx" ] || { echo "STEMBEATS FAIL — needs controller/node_modules (npm ci in controller/)"; return 1; }
+  grep -q 'Stem Beats handoff bundle' "$rl" || { echo "STEMBEATS FAIL — this radio.liq takes no Stem Beats bundle"; return 1; }
+  umask 022
+  local sb="$WORK/stembeats"
+  mkdir -p "$sb"
+  hm_lift "$rl" "$WORK/sb" || { echo "STEMBEATS FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  # name:b0:e0:resume offsets in samples from R 11.7 s, 20.0 s and 28.3 s.
+  local cases="${STEMBEATS_CASES:-c0:0:0:0 c1:1:1:1 c2:221:441:661 c3:441:881:1 c4:661:220:440 c5:881:661:221 c6:300:300:700 c7:37:519:803}"
+  python3 - "$sb" $cases <<'PY'
+import array, os, random, sys, wave
+sb, SR, cases = sys.argv[1], 44100, sys.argv[2:]
+rng = random.Random(2598)
+r = array.array('h', (rng.randint(-14000, 14000) for _ in range(46 * SR)))
+def write(name, mono):
+    st = array.array('h', bytes(4 * len(mono)))
+    st[0::2] = mono; st[1::2] = mono
+    w = wave.open(f"{sb}/{name}", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+    w.writeframes(st.tobytes()); w.close()
+def both(name, mono):
+    write(f"{name}.wav", mono); write(f"{name}0.wav", array.array('h', bytes(2 * len(mono))))
+with open(f"{sb}/r.raw", "wb") as f: f.write(r.tobytes())
+both("x", r[0:15 * SR]); both("y", r[16 * SR:46 * SR])
+write("p.wav", array.array('h', bytes(2 * 6 * SR)))
+for c in cases:
+    name, d1, d2, d3 = c.split(":")
+    b0, e0, res = int(11.7 * SR) + int(d1), 20 * SR + int(d2), int(28.3 * SR) + int(d3)
+    both(f"lead-{name}", r[b0:e0 + 13230]); both(f"entry-{name}", r[e0:res])
+    with open(f"{sb}/case-{name}.txt", "w") as f: f.write(f"{b0} {e0} {res}\n")
+PY
+  local v
+  for v in y y0; do ffmpeg -v error -y -i "$sb/$v.wav" -c:a flac "$sb/$v.flac"; done
+  local curve
+  curve=$(grep -m1 -E '^equal_power_crossfade = ref\((true|false)\)$' "$rl" || true)
+  local c name b0 e0 res variant uris n=0
+  for c in $cases; do
+    name=${c%%:*}
+    read -r b0 e0 res < "$sb/case-$name.txt"
+    # Y's file starts at R 16 s.
+    STATE_DIR="$sb/state" MUSIC_LIBRARY_PATH="$sb" "$tsx" "$root/controller/scripts/stem-beats-chain-fixture.ts" \
+      "$(awk -v s="$b0" 'BEGIN{printf "%.9f", s / 44100}')" "$(awk -v s="$res" 'BEGIN{printf "%.9f", s / 44100 - 16}')" y.flac \
+      > "$sb/fixture-$name.json" || { echo "STEMBEATS FAIL — the fixture did not run ($name)"; return 1; }
+    for variant in even odd; do
+      uris=$(python3 - "$sb/fixture-$name.json" "$name" "$variant" <<'PY'
+import json, sys
+fx, name, variant = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+silent = {"even": ("lead", "y"), "odd": ("x", "entry")}[variant]
+out = []
+for u in fx["uris"]:
+    u = u.replace(fx["libraryPath"], "/work/stembeats")
+    u = u.replace("/lead.wav", f"/lead-{name}.wav").replace("/entry.wav", f"/entry-{name}.wav")
+    for piece, ext in (("x", "wav"), (f"lead-{name}", "wav"), (f"entry-{name}", "wav"), ("y", "flac")):
+        if piece.split("-")[0] in silent: u = u.replace(f"/{piece}.{ext}", f"/{piece}0.{ext}")
+    out.append(json.dumps(u))
+print(", ".join(out))
+PY
+)
+      cat > "$WORK/sb-$name-$variant.liq" <<LIQ
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+$curve
+hot_mix_stretch = ref(false)
+%include "/work/sb-cross.liq"
+# The bundle's three requests and Y, in dj_queue's order.
+music = sequence(list.map(fun (u) -> once(single(u)), [$uris]))
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+def seam_name(m) =
+  if m["subwave_clip"] == "1" then m["title"] ^ " clip" else m["title"] end
+end
+def seam_transition(a, b) =
+  log("STEMBEATS seam: " ^ seam_name(a.metadata) ^ " -> " ^ seam_name(b.metadata))
+  dj_transition(a, b)
+end
+music = cross(duration=crossfade_duration(), persist_override=true, seam_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, fallible=true, "/work/stembeats/sb-$name-$variant.wav", music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+      ( liq "sb-$name-$variant.liq" > "$sb/sb-$name-$variant.log" 2>&1 ) &
+      n=$((n + 1)); [ $((n % 4)) = 0 ] && wait
+    done
+  done
+  wait
+  local names=""
+  for c in $cases; do
+    name=${c%%:*}
+    for variant in even odd; do
+      [ -s "$sb/sb-$name-$variant.wav" ] || { tail -20 "$sb/sb-$name-$variant.log"; echo "STEMBEATS FAIL — the lifted mixer did not run ($name $variant)"; return 1; }
+    done
+    [ "$(grep -c 'clip\.seam:3\] buffered .*incoming waits' "$sb/sb-$name-even.log")" = 3 ] \
+      || { grep -E 'STEMBEATS seam|clip\.seam' "$sb/sb-$name-even.log"; echo "STEMBEATS FAIL — the chain did not take three aligned clip seams ($name)"; return 1; }
+    names="$names $name"
+  done
+  local prc=0
+  python3 - "$sb" "${STEMBEATS_TOLERANCE:-2}" "${STEMBEATS_REPORT:-0}" "$IMAGE" "$expect" $names <<'PY' || prc=$?
+import array, json, re, sys, wave
+sb, tol, report, image, expect, names = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4], sys.argv[5], sys.argv[6:]
+SR, FRAME = 44100, 882
+r = array.array('h'); r.frombytes(open(f"{sb}/r.raw", "rb").read())
+def left(path):
+    w = wave.open(path); return array.array('h', w.readframes(w.getnframes()))[0::2]
+def exact_lag(out, j0, n=64):
+    want = r[j0:j0 + n]
+    for i in range(len(out) - n):
+        if abs(out[i] - want[0]) <= 2 and all(abs(out[i + k] - want[k]) <= 2 for k in range(n)):
+            return i - j0
+    return None
+def corr_lag(out, j_mid, lag0, span=1000, n=2048):
+    best, best_lag = None, None
+    j = j_mid - n // 2
+    ref = r[j:j + n]
+    for lag in range(lag0 - span, lag0 + span + 1):
+        i = j + lag
+        if i < 0 or i + n > len(out): continue
+        v = sum(p * q for p, q in zip(out[i:i + n], ref))
+        if best is None or v > best: best, best_lag = v, lag
+    return best_lag
+ok = True
+print(f"  {'case':<5}{'seam':<15}{'wait s':>10}{'mod 882':>8}{'lost':>6}{'want':>6}{'placed':>8}{'cue rounding':>13}")
+for name in names:
+    b0, e0, res = map(int, open(f"{sb}/case-{name}.txt").read().split())
+    fx = json.load(open(f"{sb}/fixture-{name}.json"))
+    renders = {v: left(f"{sb}/sb-{name}-{v}.wav") for v in ("even", "odd")}
+    log = open(f"{sb}/sb-{name}-even.log").read()
+    waits = [float(w) for w in re.findall(r"\[clip\.seam:3\] buffered .*?incoming waits ([0-9.e-]+)s", log)]
+    # What the millisecond cues predict: X playing past b0 + 0.3 s makes the
+    # lead late; Y cued in past its resume less 0.3 s makes Y early.
+    rounding = [round((fx["outCue"] - (b0 / SR + 0.3)) * SR, 1), 0.0,
+                round(-(fx["inCue"] - ((res - 13230) / SR - 16)) * SR, 1)]
+    # (label, outgoing render, outgoing steady R sample, incoming render, overlap R start)
+    seams = [("X -> lead", "even", 8 * SR, "odd", b0),
+             ("lead -> entry", "odd", (b0 + e0) // 2, "even", e0),
+             ("entry -> Y", "even", (e0 + res) // 2, "odd", res - 13230)]
+    for k, (label, ov, steady_j, iv, ostart) in enumerate(seams):
+        steady = exact_lag(renders[ov], steady_j)
+        if steady is None:
+            print(f"  {name:<5}{label:<15}  outgoing not found in its steady stretch"); ok = False; continue
+        mid = ostart + 6615
+        out_lag = corr_lag(renders[ov], mid, steady)
+        in_lag = corr_lag(renders[iv], mid, out_lag)
+        lost, place = steady - out_lag, in_lag - out_lag
+        prev = round(waits[k - 1] * SR) if k else 0   # X follows a plain seam
+        want = prev % FRAME if expect == "present" and prev >= FRAME else 0
+        good = abs(lost - want) <= 1 and abs(place - rounding[k]) <= tol
+        ok = ok and good
+        print(f"  {name:<5}{label:<15}{waits[k]:>10.6f}{round(waits[k] * SR) % FRAME:>8}{lost:>6}{want:>6}{place:>+8}{rounding[k]:>+13.1f}"
+              + ("" if good else "   <-- MISMATCH"))
+print(f"  ({image}, expect {expect}; samples at 44.1 kHz. lost: what the outgoing piece lost at this seam, want: the expectation,")
+print("   placed: the incoming copy's lag less the outgoing's inside the overlap, + = late; cue rounding: what the ms cues predict)")
+sys.exit(0 if (ok or report) else 1)
+PY
+  if [ "$prc" != 0 ]; then
+    echo "STEMBEATS FAIL — a Stem Beats seam is placed off its cues or loses what $expect does not expect ($IMAGE)"; return 1
+  fi
+  if [ "${STEMBEATS_REPORT:-0}" = 1 ]; then
+    echo "STEMBEATS REPORT — measured, not judged ($IMAGE)"
+  else
+    if [ "$expect" = present ]; then
+      echo "STEMBEATS PASS — every seam placed within ${STEMBEATS_TOLERANCE:-2} samples of its cues; bug present, as documented: each clip loses the previous wait's sub-frame remainder ($IMAGE)"
+    else
+      echo "STEMBEATS PASS — every seam placed within ${STEMBEATS_TOLERANCE:-2} samples of its cues; bug absent: nothing lost at any seam ($IMAGE)"
+    fi
+  fi
+}
+
 orphans() {
   # Liquidsoap 2.4.6 never frees an operator that was built and never wired in:
   # it stays as its own never-started clock (`ticks: 0` in `clock.dump`) and the
@@ -2297,6 +2506,16 @@ orphans() {
   if grep -qE '^  bass_moving = ' "$rl"; then
     { echo "  bass_moving = false"; cat "$WORK/orph-arming.liq"; } > "$WORK/orph-arming.tmp" && mv "$WORK/orph-arming.tmp" "$WORK/orph-arming.liq"
   fi
+  # The clip seam's own fader (`aligned`, `clip_fade`) is read by both
+  # a_source and b_source blocks. These tones carry no clip lead, so it never
+  # arms; the fader is lifted as written, and only when radio.liq has it.
+  : > "$WORK/orph-clip.liq"
+  if grep -qE '^  aligned = ' "$rl"; then
+    { echo "  aligned = false"
+      awk '/^  def clip_fade\(/{on=1} on{print} on&&/^  end$/{exit}' "$rl"; } > "$WORK/orph-clip.liq"
+    grep -q 'def clip_fade' "$WORK/orph-clip.liq" \
+      || { echo "ORPHANS FAIL — could not lift clip_fade from radio.liq"; return 1; }
+  fi
   {
     cat <<'LIQ'
 settings.log.stdout := true
@@ -2320,6 +2539,7 @@ def t(a, b) =
   a_fade = d
   b_fade = d
   b_delay = 0.
+%include "/work/orph-clip.liq"
 %include "/work/orph-eqgest.liq"
 %include "/work/orph-a.liq"
 %include "/work/orph-b.liq"
@@ -2423,6 +2643,7 @@ case "${1:-}" in
   probe)  probe ;;
   orphans) orphans ;;
   safelate) safelate ;;
+  stembeats) stembeats ;;
   hotmix) hotmix ;;
   hmbypass) hmbypass ;;
   hmpots) hmpots ;;
