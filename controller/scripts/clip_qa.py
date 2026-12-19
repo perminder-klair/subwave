@@ -53,11 +53,12 @@ The metrics (#2636's table plus the one its comment adds):
       `kick_drift_ms` is the worst confident beat's lag and `_median_ms` the
       median; the worst grows with the number of beats, so compare medians
       across paths with different carry lengths.
-      SIGN: positive means the loop's (outgoing) kick lands LATE against the
-      incoming reference, i.e. loop minus incoming. #2633's `fx-render-test.sh
-      hotmix` reports `errs = B - A`, positive when the INCOMING side is late:
-      the opposite sign. The wiring step reconciles the two; neither changes
-      here.
+      SIGN, the one convention for every path (legacy blend, New Style Stems
+      and Hot Mix, #2640): incoming minus outgoing, B - A, in ms. Positive
+      means the INCOMING kick lands LATE against the outgoing one (equally,
+      the outgoing kick is early). It is the sign #2633's `fx-render-test.sh
+      hotmix` already prints (`errs = B - A`, "offset to the outgoing grid"),
+      so a Hot Mix offset and a clip's drift read the same way round.
       Needs `beats_per_bar` from the caller. Without it every key is absent: a
       window must hold one kick, and a bar-wide window over kick and snare
       returns a compromise lag that belongs to neither.
@@ -437,8 +438,9 @@ def _beat_windows(bars_sec, beats_per_bar, clip_sec):
 def _segment_drift(loop_env, ref_env, windows, sr):
     """Per beat window: whether it is judged (both envelopes carry an onset in
     it) and, if so, the lag (ms) at which the loop's onset envelope best
-    matches the reference's. Returns (confident lags, unmatched count); a
-    positive lag means the loop is late."""
+    matches the reference's. Returns (confident lags, unmatched count) in the
+    header's B - A sign: a positive lag means the incoming reference is late
+    against the loop."""
     hop_s = _onset_hop_sec(sr)
     loop_env, ref_env = _smooth(loop_env, sr), _smooth(ref_env, sr)
     n = loop_env.shape[0]
@@ -475,7 +477,9 @@ def _segment_drift(loop_env, ref_env, windows, sr):
             if ncc > best_ncc:
                 best_ncc, best_lag = ncc, lag
         if best_ncc >= KICK_MIN_NCC:
-            lags.append(best_lag * hop_s * 1000.0)
+            # B - A (the header's SIGN): the loop matched `best_lag` frames
+            # later, i.e. it is late and the incoming early, so negate.
+            lags.append(-best_lag * hop_s * 1000.0)
         else:
             unmatched += 1
     return lags, unmatched
@@ -488,7 +492,7 @@ def _drift_keys(prefix, lags, unmatched):
         return {}
     out = {f"{prefix}_segments": len(lags), f"{prefix}_unmatched_segments": unmatched}
     if lags:
-        out[f"{prefix}_ms"] = round(float(max(lags, key=abs)), 1)
+        out[f"{prefix}_ms"] = round(float(max(lags, key=abs)), 1) + 0.0
         out[f"{prefix}_median_ms"] = round(float(np.median(lags)), 1) + 0.0
     return out
 
