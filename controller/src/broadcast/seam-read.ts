@@ -105,7 +105,8 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     crossSec: num(t.crossSec),
     showFade: yes(t.showFade),
     stemSeam: yes(item.stemSeam),
-    stemBlend: item.stemBlend ? true : undefined,
+    stemBlend: item.stemBlend && item.stemBlend.kind !== 'stem-beats' ? true : undefined,
+    stemBeats: item.stemBlend?.kind === 'stem-beats' ? true : undefined,
     transitionAsk: ask,
     // Per side: an operator ask outranks the DJ's on its own side only
     // (seam-ask-policy.ts askedBySide). applyMixTransition records the DJ's

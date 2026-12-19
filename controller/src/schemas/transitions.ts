@@ -204,6 +204,8 @@ export const seamItemSchema = z.object({
   stemSeam: z.literal(true).optional(),
   /** A rendered stem clip airs right after this track. */
   stemBlend: z.literal(true).optional(),
+  /** A rendered Stem Beats clip airs right after this track. */
+  stemBeats: z.literal(true).optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
   /** Who decides each side of this track (seam-ask-policy.ts askedBySide):

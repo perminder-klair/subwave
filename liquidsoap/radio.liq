@@ -40,6 +40,7 @@ def ensure_tmp_dir(p) =
 end
 
 np_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/now-playing")
+stream_clock_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/stream-clock")
 jingle_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle")
 bed_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/bed")
 pause_talk_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-talk")
@@ -461,8 +462,8 @@ end
 
 protocol.add(temporary=true, syntax="subhttp:<full url>", doc="Navidrome stream via curl", "subhttp", proto_subhttp)
 
-# QUEUE — the controller writes one annotated track URI to next.txt; polled
-# every 1s into request.queue.
+# QUEUE — poll next.txt every second for one annotated URI or a Stem Beats
+# bundle (outgoing source, lead, incoming entry).
 
 dj_queue = request.queue(id="dj_queue")
 jingle_now_queue = request.queue(id="jingle_now_queue")
@@ -472,8 +473,21 @@ def poll_queue() =
     contents = string.trim(file.contents("#{state_dir}/next.txt"))
     file.remove("#{state_dir}/next.txt")
     if contents != "" then
-      log("Queueing: #{redact_subhttp_uri(contents)}")
-      ignore(dj_queue.push(request.create(contents)))
+      if string.match(pattern="^\\[", contents) then
+        try
+          let json.parse (bundle : [string]) = contents
+          if list.length(bundle) == 3 then
+            list.iter(fun(uri) -> ignore(dj_queue.push(request.create(uri))), bundle)
+          else
+            log(level=2, "Invalid Stem Beats handoff bundle")
+          end
+        catch _ do
+          log(level=2, "Could not read the Stem Beats handoff bundle")
+        end
+      else
+        log("Queueing: #{redact_subhttp_uri(contents)}")
+        ignore(dj_queue.push(request.create(contents)))
+      end
     end
   end
 end
@@ -1018,14 +1032,14 @@ def dj_transition(a, b) =
   # it on Y (liq_clip_cue_late); here Y waits that much longer, so its first
   # sample meets the clip at the same instant of Y. An MP3 with a LAME header
   # lands EARLY by its encoder delay (#2077): the stamp is negative and Y waits
-  # that much less, out of clip_seam_slack. Read only when the OUTGOING side is
-  # the clip: X -> clip and every other seam are untouched. Bounded
-  # (-(slack - frame) < late < min(lead, 0.15s)): the buffer can be a frame
-  # short of lead + slack, and an earlier Y would need more than it holds.
-  # Anything else is logged and ignored.
+  # that much less, out of clip_seam_slack. When Y itself hands off to
+  # another clip, its decoded source is still offset by the same amount.
+  # Reverse the correction on exit so the new clip meets Y's actual audio.
   cue_late =
     if a.metadata["subwave_clip"] == "1" then
       float_of_string(default=0., b.metadata["liq_clip_cue_late"])
+    elsif b.metadata["subwave_clip"] == "1" then
+      0. - float_of_string(default=0., a.metadata["liq_clip_cue_late"])
     else 0. end
   cue_early_max = clip_seam_slack - frame.duration()
   seam_lead =
@@ -1276,10 +1290,21 @@ def dj_transition(a, b) =
   # stab at full level. Loop takes NO fader here: it captures the raw outgoing
   # bar and applies its own complementary ride after the cascade; the hot fade
   # made every loop transition jump in level at its start.
-  # A delayed clip seam (b_delay > 0) fades the outgoing side over the lead
-  # too, so both fades start where the clip enters and sum to unity; over the
-  # full d it was already down to (d - b_delay)/d when the clip came in (0.75,
-  # -2.5 dB, at the 0.4s/0.3s clip seam; arithmetic for linear fades).
+  # On 2.4.6 fade.out starts reducing this short buffer before the
+  # delayed incoming audio arrives. Hold the outgoing gain through the wait.
+  # The incoming clock starts after blank(), at the first clip sample.
+  # Clip seams only. A Hot Mix seam and a safe out wait b_delay too, and keep
+  # their own faders (HOT MIX SEAMS, HOT MIX SAFE OUT).
+  aligned = clip_lead >= 0. and b_delay > 0. and not (jingle_in or jingle_out)
+  def clip_fade(~rising, s) =
+    def gain() =
+      start = if rising then 0. else b_delay end
+      x = (source.elapsed(s) - start) / (d - b_delay)
+      x = min(1., max(0., x))
+      if rising then x else 1. - x end
+    end
+    amplify(override=null, gain, s)
+  end
   a_fade = d - b_delay
   # The safe out and the bass move rebuild the outgoing side from the raw
   # a.source below, so a fader built here for them would never be wired in
@@ -1294,6 +1319,8 @@ def dj_transition(a, b) =
       fade.out(duration=a_fade, type="log", initial_metadata=a.metadata, a.source)
     elsif looping then
       a.source
+    elsif aligned then
+      clip_fade(rising=false, a.source)
     elsif equal_power_seam or eq_blend then
       equal_power_fade(span=d, rising=false, a.source)
     else
@@ -1967,6 +1994,8 @@ def dj_transition(a, b) =
   b_source =
     if jingle_in or jingle_out then
       b.source
+    elsif aligned then
+      clip_fade(rising=true, b.source)
     elsif equal_power_seam or eq_blend or eq_loop then
       equal_power_fade(span=b_fade, rising=true, b.source)
     else
@@ -2077,7 +2106,12 @@ def dj_transition(a, b) =
       b_source
     end
   b_source =
-    if b_delay > 0. and not (jingle_in or jingle_out) then
+    if aligned then
+      # blank truncates to samples. Round the microsecond cue correction
+      # to the nearest sample, keeping the fade and metadata clocks intact.
+      wait = b_delay + 0.5 / float(audio.samplerate())
+      sequence(merge=true, [blank(duration=wait), b_source])
+    elsif b_delay > 0. and not (jingle_in or jingle_out) then
       sequence(merge=true, [blank(duration=b_delay), b_source])
     else
       b_source
@@ -2097,6 +2131,18 @@ def dj_transition(a, b) =
     else
       add(normalize=false, [a_source, b_source])
     end
+  # Carry the incoming clock mark at the same delay as its audio.
+  seam = if not (jingle_in or jingle_out) and b.metadata["subsonic_id"] != "" then
+    seam = insert_metadata(seam)
+    seam.insert_metadata(new_track=false, [
+      ("subwave_clock_id", b.metadata["subsonic_id"]),
+      ("subwave_clock_filename", b.metadata["filename"]),
+      ("subwave_clock_rid", b.metadata["rid"]),
+      ("subwave_clock_clip", b.metadata["subwave_clip"]),
+      ("subwave_clock_delay", string(b_delay))
+    ])
+    seam
+  else seam end
   strip_cross_stamps(seam)
 end
 
@@ -3266,6 +3312,55 @@ radio = compress(
   radio
 )
 
+stream_clock = ref({subsonic_id="", filename="", requestId="", clip=false, startedAtMs=0, trackStartedAtMs=0})
+written_stream_clock = ref(0)
+recent_stream_requests = ref([])
+
+# Record the track mark on the final shared mix, after transitions, beds and
+# ducking have been composed, but BEFORE metadata.map strips track metadata and
+# insert_metadata turns the root into the continuous ICY output track. The
+# public player applies its listener buffer to this anchor; the Admin applies
+# that buffer plus its saved manual correction.
+#
+# Capture time on the streaming thread. A single writer publishes snapshots
+# outside that thread, in order. A stem clip and the native request following
+# it share a song clock but each keeps its own physical entry time.
+radio.on_metadata(synchronous=true, fun (m) -> begin
+  marked = m["subwave_clock_id"] != ""
+  track_id = if marked then m["subwave_clock_id"] else m["subsonic_id"] end
+  filename = if marked then m["subwave_clock_filename"] else m["filename"] end
+  rid = if marked then m["subwave_clock_rid"] else m["rid"] end
+  is_clip = (if marked then m["subwave_clock_clip"] else m["subwave_clip"] end) == "1"
+  request_key = "#{rid}:#{filename}:#{track_id}"
+  previous = stream_clock()
+  if track_id != "" and filename != ""
+      and (marked or (m["subwave_kind"] == "" and m["subwave_jingle"] != "true"
+        and m["liq_cross_replayed_metadata"] != "true"))
+      and not list.mem(request_key, recent_stream_requests()) then
+    seam_wait = if marked then float_of_string(default=0., m["subwave_clock_delay"]) else 0. end
+    output_at = int_of_float((time() + seam_wait) * 1000.)
+    song_at = if track_id == previous.subsonic_id and (is_clip or previous.clip) then previous.trackStartedAtMs else output_at end
+    recent_stream_requests := list.prefix(8, list.cons(request_key, recent_stream_requests()))
+    stream_clock := {subsonic_id=track_id, filename=filename, requestId=rid, clip=is_clip, startedAtMs=output_at, trackStartedAtMs=song_at}
+  end
+end)
+thread.run(every=0.1, fun () -> begin
+  stamp = stream_clock()
+  if stamp.startedAtMs != written_stream_clock() then
+    try
+      file.write(
+        data=json.stringify(compact=true, stamp),
+        atomic=true,
+        temp_dir=stream_clock_tmp_dir,
+        "#{state_dir}/stream-clock.json"
+      )
+    catch err do
+      log(label="stream.clock", level=2, "Could not publish final mix timing: #{error.message(err)}")
+    end
+    written_stream_clock := stamp.startedAtMs
+  end
+end)
+
 # METADATA — ICY title driven explicitly from the pre-cross on_meta hook so it
 # matches now-playing.json. BOTH operators are load-bearing:
 #  1. metadata.map strip kills ALL metadata still flowing through the chain.
@@ -3392,6 +3487,7 @@ def on_meta(m) =
       album = album,
       subsonic_id = subsonic_id,
       filename = filename,
+      requestId = m["rid"],
       timestamp = ts,
       cueOutSec = float_of_string(default=0., m["liq_cue_out"]),
       # The verified grid cross for this track's exit (0. = none), so the

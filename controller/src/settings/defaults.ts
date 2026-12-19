@@ -796,13 +796,20 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
+    // Umbrella switch and path selector. Existing installs stay on the
+    // upstream path; the defaults preserve existing stem settings behavior.
+    stemsEnabled: true,
+    stemsStyle: 'legacy' as 'legacy' | 'new-style',
+    newStyleStemBlends: false,
+    cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
     // stem-blend clips — can be sized for the actual pair (#749). Kill-switch: off
     // reverts to the eager drain.
-    pairDrain: true,
-    // Needs pairDrain plus the heavy analyzer with a warmed stem cache.
+    pairDrain: true, // retained for older settings clients
+    // Needs the heavy analyzer with a warmed legacy stem cache.
     stemBlends: false,
+    newStyleStemBeats: false,
     // Separate a picked track's missing stem windows while it is held behind
     // the on-air one (broadcast/pick-stems.ts, #2197), so the cache fills with
     // what the station plays instead of waiting for the bulk backfill. Off

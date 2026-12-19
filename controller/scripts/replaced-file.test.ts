@@ -247,6 +247,8 @@ test('an accepted file keeps its analysis, stores its size, and is not found aga
 
   // The walk's candidates: the size signal's size, and null from the change time.
   assert.equal(db.acceptReplacedFiles(new Map<string, number | null>([['accepted', 4_000], ['dated', null]])), 1);
+  assert.ok(db.transitionRefreshDueIds().includes('accepted'), 'accepted replacements owe a transition refresh');
+  assert.ok(!db.transitionRefreshDueIds().includes('dated'), 'a time-only change does not invalidate transition data');
 
   const t = sql(`SELECT file_size, bpm, stems_at FROM tracks WHERE id = 'accepted'`).get() as Record<string, unknown>;
   assert.equal(t.file_size, 4_000);
