@@ -950,6 +950,9 @@ class RenderTransitionRequest(BaseModel):
     clip_name: str | None = None
     target_lufs: float | None = None
     stem_cache_gate: str | None = None
+    # The controller's own timeout for this render: the clip verifier spends
+    # only what is left of it (clip_qa.budget_for), and nothing without it.
+    answer_within_ms: float | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -972,13 +975,20 @@ async def render_transition(req: RenderTransitionRequest):
         payload["target_lufs"] = req.target_lufs
     if req.stem_cache_gate is not None:
         payload["stem_cache_gate"] = req.stem_cache_gate
+    if req.answer_within_ms is not None:
+        payload["answer_within_ms"] = req.answer_within_ms
     msg = await analyzer_pool.request(payload)
     if not msg.get("ok"):
         # A clean miss (stems absent, degenerate grids) is an expected
         # outcome, not a server fault — pass the reason through as 200 so the
         # controller can distinguish fallback from failure.
         return {"ok": False, "error": msg.get("error") or "render failed"}
+    # The clip verifier's reading (#2636, log only) passes through as the
+    # worker wrote it, and only when it wrote one: absent means not measured,
+    # never a null the controller would have to tell from a reading.
+    qa = {"qa": msg["qa"]} if isinstance(msg.get("qa"), dict) else {}
     return {
+        **qa,
         "ok": True,
         "path": msg.get("path"),
         "blend_start_sec": msg.get("blend_start_sec"),
