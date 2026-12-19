@@ -200,42 +200,40 @@ def _apply_seam_guards(audio, out_spec, in_spec, timing, out_level, in_level):
     audio[:, native_start + join:] = end[:, join:]
 
 
-
-def _fit_beats_peak(audio):
-    """Fit overlap peaks while keeping the source-aligned seam guards at unity."""
-    ceiling = 10 ** (-1.01 / 20)
-    guard_ceiling = .9999  # Preserve the source at the seam up to just below full scale.
-    peaks = np.max(np.abs(audio), axis=0)
-    if not np.isfinite(peaks).all():
+def _fit_beats_peak(audio, timing):
+    """Limit the summed overlap with one smooth gain shared by both channels."""
+    if not np.isfinite(audio).all():
         raise ValueError("Stem Beats render has non-finite samples")
-    over = np.flatnonzero(peaks > ceiling)
-    if not len(over):
+    entry, end = timing["incomingEntryFrame"], timing["outgoingEndFrame"]
+    guard = round(.3 * SR)
+    if not guard < entry < end < audio.shape[1] - guard:
+        raise ValueError("Stem Beats overlap intersects a seam guard")
+    ceiling = 10 ** (-1.01 / 20)
+    span = max(1, round(2 * timing["tempoPeriodSeconds"] * SR))
+    # Only overlapping stems set the gain. Source peaks outside this interval
+    # already air at station gain and must never cause a refusal or deeper cut.
+    peaks = np.max(np.abs(audio[:, entry:end]), axis=0)
+    if peaks.max() <= ceiling:
         return audio
 
-    guard, ramp = round(.3 * SR), round(.25 * SR)
-    if audio.shape[1] < 2 * (guard + ramp):
-        raise ValueError("Stem Beats clip is too short for peak protection")
-    # A raised cosine has zero slope at the guard and at full attenuation.
-    rise = (.5 - .5 * np.cos(np.linspace(0, np.pi, ramp))).astype(np.float32)
-    weight = np.ones(audio.shape[1], dtype=np.float32)
-    weight[:guard] = weight[-guard:] = 0
-    weight[guard:guard + ramp] = rise
-    weight[-guard - ramp:-guard] = rise[::-1]
-    # The permitted peak follows the same ramp from full scale to the
-    # overlap ceiling. The guards themselves must remain at source gain.
-    available = weight[over]
-    permitted = guard_ceiling + (ceiling - guard_ceiling) * available
-    required = np.maximum(0, 1 - permitted / peaks[over])
-    needs_gain = required > 0
-    if not np.any(needs_gain):
-        return audio
-    if np.any(available[needs_gain] <= 0):
-        raise ValueError("Stem Beats seam exceeds the peak ceiling at unity gain")
-    reduction = float(np.max(required[needs_gain] / available[needs_gain]))
-    if reduction > 1:
-        raise ValueError("Stem Beats peak exceeds the available ramp attenuation")
-    fitted = audio * (1 - reduction * weight)
-    if np.any(np.max(np.abs(fitted), axis=0)[over] > permitted + 1e-6):
+    # Divide the overlap evenly so a short final block cannot force a fast
+    # release. Each boundary takes the lower gain of its two neighbours.
+    # Interpolation then stays below the safe gain throughout every block.
+    count = (end - entry + span - 1) // span
+    edges = np.linspace(entry, end, count + 1, dtype=int)
+    maxima = np.maximum.reduceat(peaks, edges[:-1] - entry)
+    gains = ceiling / np.maximum(ceiling, maxima)
+    levels = np.minimum(np.r_[1., gains], np.r_[gains, 1.])
+    edges = np.r_[max(guard, entry - span), edges, min(audio.shape[1] - guard, end + span)]
+    levels = np.r_[1., levels, 1.]
+    fitted = audio.copy()
+    for start, stop, left, right in zip(edges, edges[1:], levels, levels[1:]):
+        if left == right:
+            fitted[:, start:stop] *= left
+        else:
+            phase = np.linspace(0, np.pi, stop - start, endpoint=False)
+            fitted[:, start:stop] *= left + (right - left) * (.5 - .5 * np.cos(phase))
+    if np.max(np.abs(fitted[:, entry:end])) > ceiling + 1e-6:
         raise ValueError("Stem Beats peak protection failed")
     return fitted
 
@@ -318,7 +316,7 @@ def render(req):
             _apply_brightness(outgoing, out_end, timing.get("tempoPeriodSeconds"))
         mix = _mix_beats(outgoing, warped_in, timing, req.get("mix_style"), out_level, in_level)
         _apply_seam_guards(mix, out_spec, in_spec, timing, out_level, in_level)
-        mix = _fit_beats_peak(mix)
+        mix = _fit_beats_peak(mix, timing)
         with Path(output).open("xb") as file:
             sf.write(file, mix.T, SR, subtype="FLOAT", format="WAV")
         # Publish identical overlap samples at the metadata boundary.
