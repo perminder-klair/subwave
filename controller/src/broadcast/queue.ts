@@ -143,7 +143,7 @@ import * as stemBlend from './stem-blend.js';
 import { gridSeamDecision } from './grid-transition-policy.js';
 import * as beatGridBackground from './beat-grid-background-policy.js';
 import * as stemBeats from './stem-beats.js';
-import { regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
+import { newStyleStandDown, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from './regular-stem-mode.js';
 import * as pickStems from './pick-stems.js';
 import type {
   DjGestures,
@@ -2375,10 +2375,30 @@ class Queue {
     return cut.cueOutSec;
   }
 
-  // DJ-mode drains hold for a known successor so they can plan the seam.
-  // Personas without DJ mode hand tracks to the mixer as they become ready.
+  // Whether pair-aware drains are in effect. The toggle is transitions.
+  // pairDrain, but the feature only pays off under a DJ-mode persona — both
+  // consumers of the hold (applyPairStamps, maybeRenderBlend) no-op without
+  // djMode, so holding would cost dj_queue visibility (and a wider restart
+  // window) for nothing. Non-DJ personas keep the eager drain byte-for-byte.
+  // pairDrain off is the kill-switch back to the eager drain: every stem
+  // transition stands down with it (regular-stem-mode.ts newStyleStandDown).
   pairDrainActive(): boolean {
-    return !!settings.getEffectivePersona()?.djMode;
+    return settings.get().transitions?.pairDrain !== false
+      && !!settings.getEffectivePersona()?.djMode;
+  }
+
+  // Say once, when it starts, that New Style Stems are switched on but cannot
+  // run, and once when they can again; never on every drain.
+  private newStyleStandDownLogged: string | null = null;
+  private noteNewStyleStandDown() {
+    const reason = newStyleStandDown();
+    if (reason === this.newStyleStandDownLogged) return;
+    if (reason === 'pair-drain-off') {
+      this.log('warn', 'New Style Stems stand down: Pair-aware transitions are off, so no pair is held for a stem render. Seams use the normal transition until it is back on.');
+    } else if (this.newStyleStandDownLogged) {
+      this.log('mix', 'New Style Stems can run again: Pair-aware transitions are on.');
+    }
+    this.newStyleStandDownLogged = reason;
   }
 
   latestStemPreparation() {
@@ -2621,6 +2641,7 @@ class Queue {
     }
     this.senderBusy = true;
     try {
+      this.noteNewStyleStandDown();
       await this.recoverSplitPublications();
       while (true) {
         // A successor also contributes audio to a rendered seam. Validate the
