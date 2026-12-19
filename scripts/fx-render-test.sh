@@ -94,6 +94,15 @@
 #       Mix stamps, a track carrying safe-out stamps) renders bit-identical to
 #       the last radio.liq without Hot Mix (HMOFF_BASE overrides it); the file
 #       saying true must differ.
+#   scripts/fx-render-test.sh subframe
+#       Measurement of savonet/liquidsoap#5717 — after a delayed seam (a Hot
+#       Mix seam here, through the lifted cross_stamps and dj_transition) the
+#       NEXT seam's outgoing track loses round(wait x 44100) mod 882 samples
+#       on stock 2.4.6. Sweeps whole-frame, under-a-frame and sub-frame waits
+#       plus a seam with no delay, and finds the outgoing track's samples in
+#       the render. SUBFRAME_EXPECT=present (the default for the stock image
+#       only) passes on the documented loss, absent on no loss at all: set it
+#       for any other LIQ_IMAGE, the patched build in docker/liquidsoap/.
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams, Hot Mix safe-out seams and linear
 #       bass-move seams must not leave never-started clocks behind (a_source/
@@ -1988,6 +1997,147 @@ PY
   echo "HMPOTS PASS — the bass pot is a monotonic 70 Hz shelf to -26 dB, and dry at level 1"
 }
 
+subframe() {
+  # savonet/liquidsoap#5717 on this mixer: after a seam whose incoming side
+  # waited a delay that is not a whole number of frames (every aligned Hot Mix
+  # seam, and a clip seam), the NEXT seam's outgoing track loses
+  # round(wait x 44100) mod 882 samples on stock 2.4.6, when the wait is at
+  # least one frame (measured here: a wait under one frame loses nothing). A -> B is a Hot Mix seam through the lifted cross_stamps and
+  # dj_transition (no soundtouch: hot_mix_stretch is true but the stretch is
+  # not built, so nothing else touches the samples); B's liq_mix_cue_late moves
+  # the wait across whole frames and sub-frame remainders. B -> C is a plain
+  # seam. A and C are digital silence and B is white noise, so B's position in
+  # the render is found sample-exact before the B -> C seam (an exact match)
+  # and inside its fade (cross-correlation): their difference is what B lost.
+  # A plain A -> B seam is the negative control. Expectation is per binary and
+  # never guessed: SUBFRAME_EXPECT=present (the documented loss, the default
+  # only for the stock image) or absent (every case loses nothing).
+  local rl="$HERE/../liquidsoap/radio.liq" expect="${SUBFRAME_EXPECT:-}"
+  if [ -z "$expect" ]; then
+    [ "$IMAGE" = "savonet/liquidsoap:v2.4.6" ] && expect=present \
+      || { echo "SUBFRAME FAIL — set SUBFRAME_EXPECT=present or absent for $IMAGE"; return 1; }
+  fi
+  case "$expect" in present|absent) ;; *) echo "SUBFRAME FAIL — SUBFRAME_EXPECT must be present or absent"; return 1 ;; esac
+  umask 022
+  mkdir -p "$WORK"
+  hm_lift "$rl" "$WORK/sf" || { echo "SUBFRAME FAIL — could not lift cross_stamps / dj_transition from radio.liq"; return 1; }
+  [ -f "$WORK/sf-a12.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 12 -c:a pcm_s16le "$WORK/sf-a12.wav"
+  [ -f "$WORK/sf-c.wav" ] || ffmpeg -v error -y -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 6 -c:a pcm_s16le "$WORK/sf-c.wav"
+  [ -f "$WORK/sf-b20.wav" ] || ffmpeg -v error -y -f lavfi -i "anoisesrc=color=white:seed=5717:amplitude=0.5" -t 20 -ar 44100 -ac 2 -c:a pcm_s16le "$WORK/sf-b20.wav"
+  cat > "$WORK/sf.liq" <<'LIQ'
+settings.log.stdout := true
+settings.log.level := 3
+crossfade_duration = ref(10.)
+equal_power_crossfade = ref(false)
+hot_mix_stretch = ref(true)
+%include "/work/sf-cross.liq"
+music = sequence([once(single(environment.get("A_URI"))), once(single(environment.get("B_URI"))),
+  once(single("/work/sf-c.wav"))])
+music = amplify(override="liq_amplify", 1., music)
+music = metadata.map(update=true, strip=true, cross_stamps, music)
+music = cross(duration=crossfade_duration(), persist_override=true, dj_transition, music)
+clock.assign_new(sync="none", [music])
+o = output.file(%wav, "/work/" ^ environment.get("OUT"), fallible=true, music)
+o.on_stop(synchronous=true, shutdown)
+LIQ
+  # Cases are lead:late. With a 2 s lead the buffer lands 0.08 s (3528
+  # samples, four frames) past the lead, so the wait is 0.08 + late.
+  # 0.093991 s is the wait the #2633 review measured on its Hot Mix seam (617
+  # samples lost). Whole frames, waits under one frame, and sub-frame
+  # remainders past one frame; "plain" is a seam with no delay.
+  local cases="plain:0:0" w
+  for w in 0.093991 0.04 0.06 0.08 0.10 0.12 0.14 0.005 0.0125 0.019 0.0301 0.0511 0.0713 0.0971 0.1198 0.1736 0.2; do
+    cases="$cases w$w:2:$(awk -v w="$w" 'BEGIN{printf "%.6f", w - 0.08}')"
+  done
+  local c name rest lead late_v a_uri b_uri n=0
+  for c in $cases; do
+    name=${c%%:*}; rest=${c#*:}; lead=${rest%%:*}; late_v=${rest#*:}
+    if [ "$name" = plain ]; then
+      a_uri="annotate:liq_cross_duration=\"2\":/work/sf-a12.wav"
+      b_uri="annotate:liq_cross_duration=\"2\":/work/sf-b20.wav"
+    else
+      a_uri="annotate:liq_mix_out=\"sf\",liq_mix_lead=\"$lead\":/work/sf-a12.wav"
+      b_uri="annotate:liq_mix_in=\"sf\",liq_mix_tempo=\"1.000000\",liq_mix_cue_late=\"$late_v\",liq_cross_duration=\"2\":/work/sf-b20.wav"
+    fi
+    ( liq sf.liq -e A_URI="$a_uri" -e B_URI="$b_uri" -e OUT="sf-out-$name.wav" > "$WORK/sf-$name.log" 2>&1 ) &
+    n=$((n + 1)); [ $((n % 4)) = 0 ] && wait
+  done
+  wait
+  local names=""
+  for c in $cases; do
+    name=${c%%:*}
+    [ -s "$WORK/sf-out-$name.wav" ] || { tail -20 "$WORK/sf-$name.log"; echo "SUBFRAME FAIL — the lifted mixer did not run ($name)"; return 1; }
+    if [ "$name" != plain ]; then
+      grep -qE '\[hotmix:3\] buffered .*incoming waits [0-9.e-]+s' "$WORK/sf-$name.log" \
+        || { grep hotmix "$WORK/sf-$name.log" | tail -3; echo "SUBFRAME FAIL — the A -> B seam was not delayed ($name)"; return 1; }
+    fi
+    names="$names $name"
+  done
+  local prc=0
+  python3 - "$WORK" "$expect" $names <<'PY' || prc=$?
+import array, re, sys, wave
+work, expect, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+def left(path):
+    w = wave.open(path)
+    x = array.array('h', w.readframes(w.getnframes()))
+    return x[0::2]
+b = left(f"{work}/sf-b20.wav")
+FRAME = 882
+def exact_lag(out, j0, n=64):
+    # out[i] == b[i - lag] on the steady stretch, to the float round trip's
+    # 1 LSB (16-bit -> float -> 16-bit scales by 32767/32768).
+    want = b[j0:j0 + n]
+    for i in range(len(out) - n):
+        if abs(out[i] - want[0]) <= 2 and all(abs(out[i + k] - want[k]) <= 2 for k in range(n)):
+            return i - j0
+    return None
+def corr_lag(out, i0, lag0, n=1024):
+    best, best_lag = None, None
+    seg = out[i0:i0 + n]
+    for s in range(-64, 2 * FRAME):
+        lag = lag0 - s
+        j = i0 - lag
+        if j < 0 or j + n > len(b): continue
+        v = sum(p * q for p, q in zip(seg, b[j:j + n]))
+        if best is None or v > best: best, best_lag = v, lag
+    return best_lag
+ok, rows = True, []
+for name in names:
+    out = left(f"{work}/sf-out-{name}.wav")
+    log = open(f"{work}/sf-{name}.log").read()
+    m = re.search(r"\[hotmix:3\] buffered ([0-9.e-]+)s.*incoming waits ([0-9.e-]+)s", log)
+    wait = float(m.group(2)) if m else 0.
+    # B's 10th second is past the A -> B overlap; B -> C starts 2 s before B ends.
+    lag0 = exact_lag(out, 10 * 44100)
+    if lag0 is None:
+        print(f"  {name}: B not found sample-exact in its steady stretch"); ok = False; continue
+    seam = len(b) - 2 * 44100 + lag0   # where B -> C would start with nothing lost
+    lags = [corr_lag(out, seam + int(t * 44100), lag0) for t in (0.25, 0.75, 1.25)]
+    lost = [lag0 - l for l in lags]
+    samples = round(wait * 44100)
+    # Measured on stock 2.4.6: a wait of a frame or more loses its remainder
+    # past the last whole frame; a wait under one frame loses nothing.
+    predicted = samples % FRAME if name != "plain" and samples >= FRAME else 0
+    steady = len(set(lost)) == 1
+    want = predicted if expect == "present" else 0
+    good = steady and abs(lost[0] - want) <= 1
+    ok = ok and good
+    rows.append((name, wait, samples, predicted, lost, good))
+print(f"  {'case':<16}{'wait s':>11}{'samples':>9}{'mod 882':>9}   B lost at B -> C (0.25/0.75/1.25 s in)   expect {expect}")
+for name, wait, samples, predicted, lost, good in rows:
+    print(f"  {name:<16}{wait:>11.6f}{samples:>9}{predicted:>9}   {'/'.join(str(v) for v in lost):<38} {'ok' if good else 'MISMATCH'}")
+sys.exit(0 if ok else 1)
+PY
+  if [ "$prc" != 0 ]; then
+    echo "SUBFRAME FAIL — B's loss at the B -> C seam is not what $expect expects"; return 1
+  fi
+  if [ "$expect" = present ]; then
+    echo "SUBFRAME PASS — bug present, as documented: after a delay of a frame or more the next outgoing track loses round(wait x 44100) mod 882 samples, and nothing under one frame ($IMAGE)"
+  else
+    echo "SUBFRAME PASS — bug absent: no case loses a sample at the next seam ($IMAGE)"
+  fi
+}
+
 hmoff() {
   # With liquidsoap_hotmix.txt absent the mixer must render exactly what the
   # mixer before Hot Mix did, on every seam: each gesture, a jingle either
@@ -2277,6 +2427,7 @@ case "${1:-}" in
   hmbypass) hmbypass ;;
   hmpots) hmpots ;;
   hmoff) hmoff ;;
+  subframe) subframe ;;
   render) shift; render "$@" ;;
   loopcheck) loopcheck ;;
   loopgaps) loopgaps ;;
