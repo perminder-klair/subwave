@@ -150,7 +150,7 @@ export default function StemsPage() {
           <FeatureLine icon={Disc3} title="Stem Beats" description="Uses prepared beat positions near a track’s start or end to line up compatible songs. Cue preparation uses the shared Beat This grid; audio separation waits until a suitable pair is picked." />
         </div>
         <p className="border-t border-dashed border-separator-strong pt-3 text-xs text-muted">
-          Turn on Stem Blend, Stem Beats or both in Stems settings. Both use whole-track Beat This grids, which are a separate one-way opt-in. After switching to New Style, prepare or re-scan transition data here; refresh retagged tracks in Library maintenance below.
+          Turn on Stem Blend, Stem Beats or both in Stems settings. Both use whole-track Beat This grids, a separate setting you can turn on and off. After switching to New Style, prepare or re-scan transition data here; refresh retagged tracks in Library maintenance below.
           {!grids.isPending && grids.data?.enabled === false && <> <Link className="font-semibold text-vermilion underline underline-offset-2" href={beatGridSettingsUrl}>Open Beat Grid settings</Link>.</>}
           {grids.isPending && <> Checking Beat This grid status…</>}
         </p>

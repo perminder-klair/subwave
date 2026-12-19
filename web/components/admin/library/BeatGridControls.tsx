@@ -197,6 +197,7 @@ export function BeatGridProgress({ job, onPause, onCancel, pending }: {
 export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
   const { data, error, action } = useBeatGrids(adminFetch);
   const [confirm, setConfirm] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
   return (
     <div className="grid gap-3 text-[12px] text-ink">
       {data && <>
@@ -206,13 +207,16 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
           To process tracks ahead of time, start a batch from the <a className="font-bold text-vermilion underline" href="/admin/library">Library Tagger</a>.
         </p>
         {data.enabled ? (
-          <div className="lib-batch w-fit">
-            <label htmlFor="beat-grid-pick-device">Pick-time device</label>
-            <select id="beat-grid-pick-device" value={data.pickTimeDevice} disabled={action.isPending}
-              onChange={event => action.mutate({ method: 'PATCH', body: { pickTimeDevice: event.target.value } })}>
-              <option value="cpu">CPU</option>
-              <option value="gpu">CUDA</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="lib-batch w-fit">
+              <label htmlFor="beat-grid-pick-device">Pick-time device</label>
+              <select id="beat-grid-pick-device" value={data.pickTimeDevice} disabled={action.isPending}
+                onChange={event => action.mutate({ method: 'PATCH', body: { pickTimeDevice: event.target.value } })}>
+                <option value="cpu">CPU</option>
+                <option value="gpu">CUDA</option>
+              </select>
+            </div>
+            <Btn disabled={action.isPending} onClick={() => setConfirmOff(true)}>Turn off whole-track grids</Btn>
           </div>
         ) : (
           <div>
@@ -225,9 +229,17 @@ export function BeatGridOptIn({ adminFetch }: { adminFetch: AdminFetch }) {
         open={confirm}
         onOpenChange={setConfirm}
         title="Enable whole-track Beat This grids?"
-        description="This is a one-way opt-in. Eligible tracks can be upgraded as they’re queued when automatic preparation is running. You can also start a separate batch in Library Tagger to prepare tracks ahead of time."
+        description="Eligible tracks can be upgraded as they’re queued when automatic preparation is running. You can also start a separate batch in Library Tagger to prepare tracks ahead of time. You can turn them off again here."
         confirmLabel="Enable whole-track grids"
         onConfirm={() => action.mutate({ method: 'PATCH', body: { enabled: true } })}
+      />
+      <V3AlertDialog
+        open={confirmOff}
+        onOpenChange={setConfirmOff}
+        title="Turn off whole-track Beat This grids?"
+        description="The station goes back to Legacy grids. Saved grids and prepared Stem Beats cues are kept, and are used again when you turn grids back on. While they are off, New Style Stems stand down and seams use the normal transition."
+        confirmLabel="Turn off grids"
+        onConfirm={() => action.mutate({ method: 'PATCH', body: { enabled: false } })}
       />
     </div>
   );

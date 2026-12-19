@@ -9,7 +9,7 @@ test('only New Style without the whole-track opt-in needs confirmation', () => {
   assert.equal(needsStemGridOptIn('new-style', true), false);
 });
 
-test('confirmation enables the existing one-way grid setting', async () => {
+test('confirmation enables the existing grid setting', async () => {
   let calls = 0;
   await optInToStemGrids(async (path, init) => {
     calls++;
