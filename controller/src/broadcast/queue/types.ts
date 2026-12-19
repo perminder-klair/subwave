@@ -10,7 +10,7 @@ import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 import type { StemBeatsPlayback } from '../stem-beats.js';
 import type { StemBeatsPreview, StemPreparationTiming } from '../../music/stem-beats-extraction.js';
-import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
+import type { ClipQa, MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -336,6 +336,9 @@ export interface QueueItem {
     // Source-bound extracted windows retained briefly for the Mixing Desk.
     preview?: StemBeatsPreview;
     prepTiming?: StemPreparationTiming;
+    // The clip verifier's reading of this clip (#2636 step 1, log only).
+    // Absent: not measured. Read back through parseClipQa, never trusted raw.
+    qa?: ClipQa;
     // Persist the provisional exit so restart recovery can undo it exactly.
     originalExit?: Pick<Track, 'washout' | 'washoutAuto' | 'washoutDelay' | 'loop' | 'loopBar' | 'crossSec'>;
   } | null;

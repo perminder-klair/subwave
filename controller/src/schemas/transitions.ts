@@ -8,7 +8,8 @@
 //
 // Also the admin seam read's shape (GET /dj/seam), below the labels: it lives
 // here because a mirrored schema module may import nothing but zod, and its drop
-// reasons are this file's.
+// reasons are this file's. So does the clip verifier's reading it carries
+// (`clipQaSchema`, #2636).
 import { z } from 'zod';
 
 export const MIX_DROP_REASONS = [
@@ -157,6 +158,104 @@ export const SEAM_ASK_REFUSALS = [
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 
+// ---------------------------------------------------------------- clip QA
+//
+// The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
+// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
+// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// Log only: nothing reads these numbers to decide anything yet. Thresholds and
+// a veto are later steps, in their own policy module.
+//
+// The worker sends snake_case (`kick_drift_ms`); the controller stores and
+// publishes camelCase (`kickDriftMs`). Each key here is the worker's key in
+// camelCase, so the one list below is the whole mapping.
+//
+// Absent, never zero: a metric the worker could not measure is absent, and so
+// is one that arrives malformed. A missing, non-object or empty `qa` (an
+// analyzer image from before the verifier) is "not measured", never a failure
+// and never a reading of zeros. clip_qa.py's header defines each metric.
+// It lives in this file because the seam read below publishes it, and a
+// mirrored schema module may import nothing but zod.
+
+const clipQaFinite = z.number();
+const clipQaCount = z.number().int().nonnegative();
+const clipQaNonNegative = z.number().nonnegative();
+const clipQaAttenuation = z.number().max(0);
+
+export const clipQaSchema = z.object({
+  /** Sample peak of the clip as it airs, dBFS. Absent for an all-zero clip. */
+  peakDbfs: clipQaFinite.optional(),
+  /** Samples over full scale (|x| > 1.0): only a float clip can carry any. */
+  samplesOverFullScale: clipQaCount.optional(),
+  /** The legacy loop's own duck, dB (its -12 dB floor reads -12.04). */
+  loopDuckDb: clipQaAttenuation.optional(),
+  /** The whole-clip gain the render applied to fit its ceiling, dB; 0 when it
+   *  scaled nothing. `peakDbfs - limitDb` is the peak before it. */
+  limitDb: clipQaAttenuation.optional(),
+  /** Kick drift in ms, one sign on every path, Hot Mix included: incoming
+   *  minus outgoing (B − A). Positive means the INCOMING kick lands late
+   *  against the outgoing one. `kickDriftMs` is the worst confident beat,
+   *  `kickDriftMedianMs` the median (compare medians across paths). Absent
+   *  without the incoming metre. */
+  kickDriftMs: clipQaFinite.optional(),
+  kickDriftMedianMs: clipQaFinite.optional(),
+  /** Beats judged with a confident lag, and judged with none (kicks further
+   *  apart than the ±80 ms search: the worst flam, not "unmeasured"). */
+  kickDriftSegments: clipQaCount.optional(),
+  kickDriftUnmatchedSegments: clipQaCount.optional(),
+  /** The same against the incoming bar grid's beats, same sign. */
+  kickDriftGridMs: clipQaFinite.optional(),
+  kickDriftGridMedianMs: clipQaFinite.optional(),
+  kickDriftGridSegments: clipQaCount.optional(),
+  kickDriftGridUnmatchedSegments: clipQaCount.optional(),
+  /** Seconds both sides' vocal (bass) stems sit above the gate at once. */
+  vocalOverlapSec: clipQaNonNegative.optional(),
+  bassOverlapSec: clipQaNonNegative.optional(),
+  /** Short-term loudness of the clip's edges against each neighbour as it
+   *  airs, dB, clip minus neighbour; `levelStepDb` is the larger in size.
+   *  Absent where the render holds under 3 s of a neighbour. */
+  levelStepOutDb: clipQaFinite.optional(),
+  levelStepInDb: clipQaFinite.optional(),
+  levelStepDb: clipQaFinite.optional(),
+  /** The deepest uncarried hole inside the clip under its edges, dB, and the
+   *  same over every window (`Raw`); `JudgedWindows` 0 means every window was
+   *  carried, so a 0 dip is measured. */
+  energyDipDb: clipQaNonNegative.optional(),
+  energyDipRawDb: clipQaNonNegative.optional(),
+  energyDipJudgedWindows: clipQaCount.optional(),
+  /** The outgoing vocal is sung through the cut (#2343). */
+  outVocalAtBlendStart: z.boolean().optional(),
+  /** What the measurement cost in the worker, ms. Not a property of the clip. */
+  measureMs: clipQaNonNegative.optional(),
+});
+
+export type ClipQa = z.infer<typeof clipQaSchema>;
+
+type ClipQaKey = Extract<keyof typeof clipQaSchema.shape, string>;
+const CLIP_QA_KEYS = Object.keys(clipQaSchema.shape) as ClipQaKey[];
+
+function pickClipQa(value: unknown, keyFor: (key: ClipQaKey) => string): ClipQa | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of CLIP_QA_KEYS) {
+    const parsed = clipQaSchema.shape[key].safeParse(raw[keyFor(key)]);
+    if (parsed.success && parsed.data !== undefined) out[key] = parsed.data;
+  }
+  return Object.keys(out).length ? (out as ClipQa) : undefined;
+}
+
+/** The worker's `qa` (snake_case), key by key: a malformed key is dropped on
+ *  its own, unknown keys are ignored, and nothing usable is undefined. */
+export function clipQaFromWire(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`));
+}
+
+/** A stored reading (camelCase, e.g. from a saved queue), read as leniently. */
+export function parseClipQa(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key);
+}
+
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
   reason: z.enum(MIX_DROP_REASONS),
@@ -206,6 +305,9 @@ export const seamItemSchema = z.object({
   stemBlend: z.literal(true).optional(),
   /** A rendered Stem Beats clip airs right after this track. */
   stemBeats: z.literal(true).optional(),
+  /** The clip verifier's reading of that clip (#2636 step 1, log only;
+   *  clipQaSchema above). Absent: no clip, or it was not measured. */
+  clipQa: clipQaSchema.optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
   /** Who decides each side of this track (seam-ask-policy.ts askedBySide):
