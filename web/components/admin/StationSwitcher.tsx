@@ -103,6 +103,7 @@ export default function StationSwitcher({
         description={`Make “${confirmLive?.name ?? ''}” the live station? Every listener is dropped for ~10 seconds while the mixer and controller restart.`}
         confirmLabel="Make live"
         danger
+        slideToConfirm
         onConfirm={() => {
           if (confirmLive?.id) void activate(confirmLive.id);
           setConfirmLive(null);

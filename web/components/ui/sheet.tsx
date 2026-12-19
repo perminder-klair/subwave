@@ -117,10 +117,14 @@ export function Sheet({ open, onOpenChange, title, children, container }: SheetP
                 // lets the spread through; motion's own handler wins.
                 {...((gestureEnabled ? bind() : {}) as Record<string, unknown>)}
                 className={cn(
-                  'v3-drawer-content z-50 flex touch-pan-y flex-col border-x border-ink text-ink shadow-drawer',
-                  'bg-[var(--drawer-fill)]',
-                  '[backdrop-filter:blur(28px)_saturate(1.9)_brightness(1.07)]',
-                  '[-webkit-backdrop-filter:blur(28px)_saturate(1.9)_brightness(1.07)]',
+                  'v3-drawer-content z-50 flex touch-pan-y flex-col border-x border-ink text-ink',
+                  // The shared glass material (globals.css, --glass-*): a
+                  // diagonal sheen over the fill, the deep frost and the
+                  // two-sided rim under the drawer's own drop shadow.
+                  'bg-[linear-gradient(118deg,var(--glass-rim-light)_0%,transparent_22%),var(--drawer-fill)]',
+                  '[box-shadow:var(--glass-rim),var(--drawer-shadow)]',
+                  '[backdrop-filter:var(--glass-frost-deep)]',
+                  '[-webkit-backdrop-filter:var(--glass-frost-deep)]',
                   pos,
                   contained
                     ? 'top-16 right-4 bottom-16 w-[min(420px,calc(100%-32px))]'

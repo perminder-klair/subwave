@@ -1,0 +1,149 @@
+/* Glass: the geometry of the room and its one lens (GlassSkin.tsx).
+
+   The room is a size container, so the lens is placed and sized from the
+   skin's own box (cqw/cqh), never the viewport: a showcase frame gets the same
+   face at its own size. --cy and --d are only ever read by descendants, where
+   the container units resolve against the room. */
+.room {
+  container-type: size;
+  /* The lens's centre line and its diameter. */
+  --cy: 42cqh;
+  --d: min(64cqw, 42cqh, 440px);
+}
+
+/* Everything the lens bends lives here, drawn only with what the glass engine
+   can see (components/liquid-glass/README.md): images, flat colour, radial
+   gradients, text, a box that clips its children. */
+.scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* One picture of the room, laid out at the room's size wherever it is placed,
+   so the fogged copy and the clear copy in the porthole line up to the pixel. */
+.fill {
+  position: absolute;
+  width: 100cqw;
+  height: 100cqh;
+  max-width: none;
+  object-fit: cover;
+}
+.pools {
+  background:
+    radial-gradient(60% 50% at 25% 30%, var(--accent), transparent),
+    radial-gradient(55% 50% at 80% 75%, var(--accent-2), transparent);
+}
+
+.fog {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  opacity: 0.8;
+}
+
+/* The lens's box, shared by the porthole behind it, the button and its ring. */
+.lensBox {
+  position: absolute;
+  left: calc(50cqw - var(--d) / 2);
+  top: calc(var(--cy) - var(--d) / 2);
+  width: var(--d);
+  height: var(--d);
+}
+
+/* The hole in the fog: the same picture, exactly where the lens sits, under a
+   veil thin enough to leave it vivid and thick enough that the type crossing
+   it still reads on a cover of its own colour. */
+.porthole {
+  border-radius: 9999px;
+  overflow: hidden;
+}
+.veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  opacity: 0.38;
+}
+.porthole .fill {
+  left: calc(var(--d) / 2 - 50cqw);
+  top: calc(var(--d) / 2 - var(--cy));
+}
+
+/* The wall of type. Two rows cross the lens, one through each half, and drift
+   opposite ways. Each row holds its text twice over, so a shift of half its
+   width loops with no seam. */
+.row {
+  position: absolute;
+  left: -0.18em;
+  display: flex;
+  width: max-content;
+  font-size: calc(var(--d) * 0.4);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  white-space: pre;
+}
+.rowTitle {
+  top: calc(var(--cy) - var(--d) * 0.43);
+  color: var(--ink);
+}
+.rowArtist {
+  top: calc(var(--cy) + var(--d) * 0.04);
+  color: var(--accent);
+}
+
+@keyframes drift {
+  to { transform: translateX(-50%); }
+}
+/* The drift is motion layered on a finished still: without it the rows rest
+   where they start. */
+@media (prefers-reduced-motion: no-preference) {
+  .drift {
+    animation: drift var(--glass-drift, 30s) linear infinite;
+  }
+  .rowArtist.drift {
+    animation-direction: reverse;
+  }
+  .held {
+    animation-play-state: paused;
+  }
+}
+:global(html.lite) .drift {
+  animation: none;
+}
+
+/* The lens before the glass draws, and for good in lite mode or without
+   WebGL2: a plain ring. The engine drops these once it has a frame. */
+.lens {
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--ink) 30%, transparent);
+  box-shadow:
+    inset 0 0 0 6px color-mix(in oklab, var(--bg) 35%, transparent),
+    0 18px 50px -18px color-mix(in oklab, var(--ink) 55%, transparent);
+  cursor: pointer;
+}
+
+.ring {
+  position: absolute;
+  left: calc(50cqw - var(--d) / 2 - 12px);
+  top: calc(var(--cy) - var(--d) / 2 - 12px);
+  width: calc(var(--d) + 24px);
+  height: calc(var(--d) + 24px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+/* Everything under the lens: the caption, then the dock pushed to the floor. */
+.below {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--cy) + var(--d) / 2 + 24px);
+  bottom: 0;
+}
+
+/* A short room (a phone on its side, a showcase frame) has no height for the
+   booth line: the controls keep theirs. */
+@container (max-height: 600px) {
+  .spare { display: none; }
+}
