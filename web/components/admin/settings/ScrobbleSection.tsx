@@ -174,6 +174,12 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
             it tags your tracks. Everything under the{' '}
             <strong className="text-ink">Scrobbling</strong> line is only for sending your
             plays to Last.fm.
+            <span className="mt-1.5 block">
+              Since 1 December 2026 tag lookups need Last.fm Pro on the account that owns the
+              key; scrobbling does not. Without Pro, Library tagger&apos;s{' '}
+              <strong className="text-ink">Tags from Discogs</strong> gives genres and styles
+              from a free Discogs token.
+            </span>
             {!lfTagsOff && (
               <span className="mt-1.5 block">
                 Library tagger&apos;s{' '}
@@ -266,9 +272,9 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
                 options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
               />
               <div className="field-hint">
-                When on, every track that plays with at least one listener tuned in is
-                scrobbled to your Last.fm profile. This switch only sends plays: the API
-                key alone feeds the Library tagger&apos;s Last.fm tags, whether this is on or off.
+                On, every track that plays with at least one listener is scrobbled to your Last.fm
+                profile. The API key alone feeds the Library tagger&apos;s Last.fm tags, whether this is on or
+                off.
               </div>
             </div>
           </div>
@@ -529,22 +535,18 @@ export function ScrobbleCards({ data, form, setForm, busy, saveSettings, adminFe
               options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
             />
             <div className="field-hint">
-              Reports plays back to the Navidrome you already stream from, so
-              <strong> play count</strong> and <strong>last played</strong> move as the
-              station airs tracks. That is what <code>.nsp</code> smart playlists filter
-              on, so a rule like &ldquo;not played in the last 7 days&rdquo; finally keeps
-              the Auto-DJ off the same handful of songs. Off by default; nothing else to
-              configure, it reuses your existing Navidrome connection.
+              Reports plays to the Navidrome you stream from, so <strong>play count</strong> and{' '}
+              <strong>last played</strong> move as the station airs tracks. <code>.nsp</code> smart
+              playlists filter on those, so a rule like &ldquo;not played in the last 7 days&rdquo; works.
+              Off by default; it reuses your Navidrome connection.
             </div>
           </div>
 
           <div className="field">
             <Label>Listener gate</Label>
             <div className="field-hint">
-              Unlike Last.fm and ListenBrainz, this one is <strong>not</strong> gated on
-              listeners. A track the station played to an empty room still has to stop
-              the picker reaching for it again an hour later, and this is your own
-              library rather than a public profile.
+              Unlike Last.fm and ListenBrainz, this is <strong>not</strong> gated on listeners: a track
+              played to an empty room still has to rest.
             </div>
           </div>
 

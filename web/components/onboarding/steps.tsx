@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { useController } from 'react-hook-form';
 import { useZodForm, fieldAria } from '@/lib/form';
-import { TextField, SelectField, SwitchField } from '@/lib/form-fields';
+import { TextField, SwitchField } from '@/lib/form-fields';
 import {
   Field,
   FieldLabel,
@@ -25,7 +25,11 @@ import {
   TTS_CLOUD_PROVIDERS,
   SETTINGS_STATION_NAME_MAX,
 } from '@/lib/schemas.generated';
-import type { WizardController, WizardData } from './useWizard';
+import { DEFAULT_DATA, STEP_LABELS, auditionLine, kokoroVoiceOf, type StepId, type WizardController, type WizardData } from './useWizard';
+import { fetchPreviewSample } from '../admin/tts/previewApi';
+import { cn } from '@/lib/cn';
+import { ChoiceCards } from './ChoiceCards';
+import { CloudSignIn } from './CloudSignIn';
 import { ProviderPicker } from '../admin/llm/ProviderPicker';
 import { useSettingsQuery } from '../admin/settings/queries';
 import { ModelCombobox } from '../admin/llm/ModelCombobox';
@@ -38,11 +42,11 @@ import { V3Alert } from '@/components/ui/alert';
 import { SourceFields } from '../admin/music/SourceFields';
 import { DIRECT_NAVIDROME, blankSource, missingFields, sourceOptions, type DraftSource, type SourceChoice } from '../admin/music/sourceDraft';
 import { SourcePicker } from '../admin/music/SourcePicker';
+import { llmNext, nextStillApplies } from './llmGate';
 import type { MusicPluginInfo, RouterTestResult } from '@/lib/schemas.generated';
 import {
   DJ_BRAIN_BASE_URL,
   DJ_BRAIN_CHAT_MODEL,
-  DJ_BRAIN_SIGNUP_URL,
   isDjBrainUrl,
 } from '@/lib/djBrain';
 
@@ -81,11 +85,22 @@ function TestPill({ result }: { result: { ok: boolean | null; msg?: string } }) 
   );
 }
 
-function NextButton({ disabled }: { disabled: boolean }) {
+// The DJ's line, set as the thing it is: words about to go on air.
+function OnTheMic({ line, note }: { line: string; note?: string }) {
+  return (
+    <figure className="border-l-2 border-vermilion bg-accent-soft px-4 py-3">
+      <figcaption className="font-mono text-[10px] font-bold tracking-[0.18em] text-vermilion uppercase">On the mic</figcaption>
+      <blockquote className="mt-1 font-display text-lg leading-snug text-ink">“{line}”</blockquote>
+      {note && <p className="mt-1.5 text-xs text-muted">{note}</p>}
+    </figure>
+  );
+}
+
+function NextButton({ disabled, label = 'Next →' }: { disabled: boolean; label?: string }) {
   return (
     <div className="mt-2 flex justify-end">
       <Button type="submit" variant="solid" disabled={disabled}>
-        Next →
+        {label}
       </Button>
     </div>
   );
@@ -136,7 +151,7 @@ export function NavidromeStep({ w }: { w: WizardController }) {
     <div>
       <StepHeader
         title="Where is your music?"
-        blurb="Pick the library the AI DJ plays from. No server ready? Start with the demo library and connect yours later in Admin → Music source."
+        blurb={`Pick the library ${w.data.dj.stationName.trim() || 'the station'} plays from. No server ready? Start with the demo library to hear it straight away, and connect yours later in Admin → Music source.`}
       />
       <div className="mb-6">
         <SourcePicker options={options} value={choice} onChange={setChosen} narrow />
@@ -341,6 +356,9 @@ const llmStepSchema = z.object({
 export function LlmStep({ w }: { w: WizardController }) {
   const [busy, setBusy] = useState(false);
   const [brainCheck, setBrainCheck] = useState<{ ok: boolean; msg: string } | null>(null);
+  // The values whose test failed on Next: the step held once to say so, and
+  // Next with the same values goes on (the model can be fixed in Settings).
+  const [heldFor, setHeldFor] = useState<string | null>(null);
   const form = useZodForm(llmStepSchema, {
     provider: w.data.llm.provider,
     model: w.data.llm.model,
@@ -359,23 +377,48 @@ export function LlmStep({ w }: { w: WizardController }) {
   const isDjBrain = isCustom && isDjBrainUrl(baseUrl);
 
   const providerField = useController({ control, name: 'provider' });
-  const useDjBrain = () => {
+  const pickDjBrain = () => {
     form.setValue('provider', 'openai-compatible', { shouldValidate: true });
     form.setValue('baseUrl', DJ_BRAIN_BASE_URL, { shouldValidate: true });
     form.setValue('model', DJ_BRAIN_CHAT_MODEL, { shouldValidate: true });
     form.setValue('ollamaUrl', '', { shouldValidate: true });
   };
+  // Back from the brain to a model of one's own: the wizard's opening values,
+  // and never the brain key carried into another provider's key field.
+  const pickOwnModel = () => {
+    form.setValue('provider', DEFAULT_DATA.llm.provider, { shouldValidate: true });
+    form.setValue('baseUrl', DEFAULT_DATA.llm.baseUrl, { shouldValidate: true });
+    form.setValue('model', DEFAULT_DATA.llm.model, { shouldValidate: true });
+    form.setValue('ollamaUrl', DEFAULT_DATA.llm.ollamaUrl, { shouldValidate: true });
+    form.setValue('apiKey', '', { shouldValidate: true });
+    setBrainCheck(null);
+  };
+  const station = w.data.dj.stationName.trim() || 'the station';
   const modelField = useController({ control, name: 'model' });
   const modelAria = fieldAria('llm-model', modelField.fieldState.error);
 
   // Same staleness tracking as NavidromeStep.
   const testedRef = useRef<string | null>(null);
   const liveValues = form.watch();
-  const stale = testedRef.current !== JSON.stringify(liveValues);
+  const liveKey = JSON.stringify(liveValues);
+  const stale = testedRef.current !== liveKey;
+  // Next holds on these values once (llmGate.ts).
+  const held = heldFor === liveKey;
+
+  // Next awaits a check (the LLM test, or the DJ Brain check) that can take
+  // up to 45 s, while Back and the fields stay live: it acts on the answer only
+  // if the step is still here, on the same values (llmGate.ts nextStillApplies).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const stillApplies = (startedOn: string) =>
+    nextStillApplies(mountedRef.current, startedOn, JSON.stringify(form.getValues()));
 
   const onTest = async () => {
     setBusy(true);
-    testedRef.current = JSON.stringify(liveValues);
+    testedRef.current = liveKey;
     try {
       await w.testLlm(form.getValues() as unknown as WizardData['llm']);
     } finally {
@@ -409,20 +452,43 @@ export function LlmStep({ w }: { w: WizardController }) {
 
   const onNext = form.handleSubmit(async vals => {
     const v = vals as unknown as WizardData['llm'];
+    const startedOn = JSON.stringify(form.getValues());
     let djBrainVoice = false;
     if (v.provider === 'openai-compatible' && isDjBrainUrl(v.baseUrl)) {
       // The brain can't work without a key it accepts, so a refusal stays here.
       setBusy(true);
       const c = await w.checkDjBrain(v.baseUrl, v.apiKey);
       setBusy(false);
+      if (!stillApplies(startedOn)) return;
       setBrainCheck({ ok: c.ok, msg: c.message });
       if (!c.ok) return;
       djBrainVoice = c.voice;
+    } else {
+      // Untested values are tested here; a failure holds the step once
+      // (llmGate.ts).
+      const key = liveKey;
+      let ok = testedRef.current === key ? w.data.llmTest.ok : null;
+      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'test') {
+        setBusy(true);
+        testedRef.current = key;
+        try {
+          ok = (await w.testLlm(v)).ok;
+        } finally {
+          setBusy(false);
+        }
+        // Back or an edit during the test: the answer is about values this
+        // step no longer shows, so Next neither holds nor goes on.
+        if (!stillApplies(startedOn)) return;
+      }
+      if (llmNext(key, testedRef.current, ok, heldFor).kind === 'hold') {
+        setHeldFor(key);
+        return;
+      }
     }
     w.patch({
       llm: v,
       djBrainVoice,
-      ...(testedRef.current !== JSON.stringify(liveValues) ? { llmTest: { ok: null } } : {}),
+      ...(testedRef.current !== liveKey ? { llmTest: { ok: null } } : {}),
     });
     w.next();
   });
@@ -430,25 +496,43 @@ export function LlmStep({ w }: { w: WizardController }) {
   return (
     <form onSubmit={onNext} noValidate>
       <StepHeader
-        title="Pick a language model"
-        blurb="The DJ talks between tracks. Ollama running on the host is the homelab default — no API key needed."
+        title="Who runs the DJ's brain?"
+        blurb={`A language model picks the records on ${station} and writes what the DJ says between them. Run it yourself, or let SUB/WAVE run it.`}
       />
       <div className="grid gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 border border-ink bg-accent-soft p-3">
-          <div className="grid gap-0.5">
-            <span className={WIZARD_LABEL_CLASS}>No model to run?</span>
-            <span className="text-sm text-ink">
-              SUB/WAVE DJ Brain is a hosted brain for this station, with the studio voice on Brain Studio. One key, from $6/month.{' '}
-              <a href={DJ_BRAIN_SIGNUP_URL} target="_blank" rel="noreferrer" className="underline">Get a key</a>
-              {isDjBrain ? ', then paste it below.' : '.'}
-            </span>
-          </div>
-          <Button type="button" variant={isDjBrain ? 'solid' : 'outline'} onClick={useDjBrain} disabled={isDjBrain}>
-            {isDjBrain ? '✓ Using DJ Brain' : 'Use DJ Brain'}
-          </Button>
-        </div>
+        <ChoiceCards
+          label="Who runs the DJ's brain"
+          value={isDjBrain ? 'cloud' : 'own'}
+          onChange={(v) => {
+            if (v === 'cloud' && !isDjBrain) pickDjBrain();
+            if (v === 'own' && isDjBrain) pickOwnModel();
+          }}
+          options={[
+            {
+              value: 'own',
+              kicker: 'Self-hosted',
+              title: 'Your own model',
+              body: 'Ollama on this machine, or your own key for Anthropic, OpenAI, Google and others. Free with a local model.',
+            },
+            {
+              value: 'cloud',
+              kicker: 'SUB/WAVE Cloud',
+              title: 'DJ Brain',
+              body: 'We run the model, and on Brain Studio the studio voice too. One key, nothing to install, from $6 a month.',
+            },
+          ]}
+        />
+        {isDjBrain && (
+          <CloudSignIn
+            adminFetch={w.auth.adminFetch}
+            onKey={(key) => {
+              form.setValue('apiKey', key, { shouldValidate: true, shouldDirty: true });
+              setBrainCheck(null);
+            }}
+          />
+        )}
         {/* ProviderPicker labels its radiogroup. A wrapping label would hijack clicks. */}
-        <div className="flex flex-col gap-1">
+        <div className={cn('flex flex-col gap-1', isDjBrain && 'hidden')}>
           <span className={WIZARD_LABEL_CLASS}>Provider</span>
           <ProviderPicker
             value={providerField.field.value}
@@ -466,12 +550,12 @@ export function LlmStep({ w }: { w: WizardController }) {
             description="Reachable from the controller container"
           />
         )}
-        {isCustom && (
+        {isCustom && !isDjBrain && (
           <TextField
             control={control}
             name="baseUrl"
             label="Base URL"
-            description={isDjBrain ? 'The hosted DJ Brain proxy' : 'e.g. http://localhost:8080/v1 (llama.cpp / vLLM / LM Studio)'}
+            description="e.g. http://localhost:8080/v1 (llama.cpp / vLLM / LM Studio)"
           />
         )}
         {isLocca && (
@@ -487,17 +571,17 @@ export function LlmStep({ w }: { w: WizardController }) {
           <TextField
             control={control}
             name="apiKey"
-            label="API key"
+            label={isDjBrain ? 'DJ Brain key' : 'API key'}
             type="password"
             autoComplete="off"
             description={isDjBrain
-              ? 'Your DJ Brain key from my.getsubwave.com/brain. On Brain Studio it wires the studio voice too. Stored in settings.json'
+              ? 'Filled in when you sign in above, or paste one from my.getsubwave.com/brain. On Brain Studio it wires the studio voice too. Stored in settings.json'
               : isCustom
                 ? 'Optional for most self-hosted servers — stored in settings.json'
                 : 'Stored in state/secrets.env (mode 0600), not in settings.json'}
           />
         )}
-        <div className="flex flex-col gap-1">
+        <div className={cn('flex flex-col gap-1', isDjBrain && 'hidden')}>
           <span className={WIZARD_LABEL_CLASS}>Model</span>
           <div className="flex items-stretch gap-2">
             {discovery.models.length > 0 ? (
@@ -546,14 +630,28 @@ export function LlmStep({ w }: { w: WizardController }) {
         </div>
         <div>
           <Button variant="solid" type="button" onClick={onTest} disabled={busy || !form.formState.isValid}>
-            {busy ? 'Asking…' : 'Send a test prompt'}
+            {busy ? 'Asking…' : 'Hear from the DJ'}
           </Button>
-          <TestPill result={stale ? { ok: null } : w.data.llmTest} />
+          <span className="ml-3 text-xs text-muted">Asks this model for the DJ&apos;s first line on {station}.</span>
+          {!stale && w.data.llmTest.ok === false && <div><TestPill result={w.data.llmTest} /></div>}
         </div>
+        {!stale && w.data.llmTest.ok && (
+          w.data.djLine
+            ? <OnTheMic line={w.data.djLine} note={w.hosted ? undefined : 'Written by this model just now. The next step lets you hear it spoken.'} />
+            : <TestPill result={w.data.llmTest} />
+        )}
         {isDjBrain && brainCheck && !brainCheck.ok && (
           <p role="alert" className="text-sm text-destructive">{brainCheck.msg}</p>
         )}
-        <NextButton disabled={busy || !form.formState.isValid} />
+        {held && !w.data.llmTest.ok && (
+          <p role="alert" className="text-sm text-destructive">
+            The station couldn&apos;t get an answer from this model, so the DJ would stay quiet. Fix it above, or continue and set it later in Settings.
+          </p>
+        )}
+        <NextButton
+          disabled={busy || !form.formState.isValid}
+          label={busy ? 'Testing…' : held ? 'Continue anyway →' : 'Next →'}
+        />
       </div>
     </form>
   );
@@ -571,14 +669,78 @@ const ttsStepSchema = z.object({
   }),
 });
 
-const TTS_ENGINE_OPTIONS = [
-  { value: 'piper', label: 'Piper (fast, local)' },
-  { value: 'kokoro', label: 'Kokoro (natural, local)' },
-  { value: 'cloud', label: 'Cloud (OpenAI / ElevenLabs / Fish Audio)' },
-  { value: 'chatterbox', label: 'Chatterbox (voice cloning, sidecar)' },
-  { value: 'pocket-tts', label: 'PocketTTS (multilingual, sidecar)' },
-  { value: 'remote', label: 'Remote (your own server)' },
+type WizardEngine = 'piper' | 'kokoro' | 'cloud' | 'chatterbox' | 'pocket-tts' | 'remote';
+
+// The two voices every station has, which the step can play before anything
+// is saved, then the ones that need a key, an add-on or a server.
+const BUILT_IN_ENGINES: { value: WizardEngine; kicker: string; title: string; body: string }[] = [
+  { value: 'piper', kicker: 'Built in', title: 'Piper', body: 'Fast and light. Speaks the moment the words are written.' },
+  { value: 'kokoro', kicker: 'Built in', title: 'Kokoro', body: 'Warmer and more natural, a little slower to render.' },
 ];
+const OTHER_ENGINES: { value: WizardEngine; kicker: string; title: string; body: string }[] = [
+  { value: 'cloud', kicker: 'Your key', title: 'Cloud voice', body: 'OpenAI, ElevenLabs or Fish Audio, with your own key.' },
+  { value: 'chatterbox', kicker: 'Add-on', title: 'Chatterbox', body: 'Clones a voice from a short recording. Needs the heavy voice add-on.' },
+  { value: 'pocket-tts', kicker: 'Add-on', title: 'PocketTTS', body: 'Many languages. Needs the heavy voice add-on.' },
+  { value: 'remote', kicker: 'Your server', title: 'Remote', body: 'A voice server of your own, set in Admin → Settings.' },
+];
+
+// Plays one voice saying the line. One sample at a time: a second press
+// stops the first, and a press on the one playing stops it.
+function useAudition(w: WizardController, line: string) {
+  const [state, setState] = useState<{ engine: string; phase: 'loading' | 'playing' } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = useRef<{ abort: AbortController; audio: HTMLAudioElement | null; url: string | null } | null>(null);
+
+  const stop = () => {
+    const r = run.current;
+    run.current = null;
+    if (!r) return;
+    r.abort.abort();
+    r.audio?.pause();
+    if (r.url) URL.revokeObjectURL(r.url);
+  };
+  useEffect(() => stop, []);
+
+  const play = async (engine: string, voice = '') => {
+    const same = state?.engine === engine;
+    stop();
+    setState(null);
+    setError(null);
+    if (same) return;
+    const mine = { abort: new AbortController(), audio: null as HTMLAudioElement | null, url: null as string | null };
+    run.current = mine;
+    setState({ engine, phase: 'loading' });
+    try {
+      const r = await fetchPreviewSample(w.auth.adminFetch, { engine, voice, text: line }, mine.abort.signal);
+      if (run.current !== mine) return;
+      if (!r.ok) {
+        run.current = null;
+        setState(null);
+        setError(r.message);
+        return;
+      }
+      mine.url = URL.createObjectURL(r.blob);
+      mine.audio = new Audio(mine.url);
+      const done = () => {
+        if (run.current !== mine) return;
+        stop();
+        setState(null);
+      };
+      mine.audio.addEventListener('ended', done);
+      mine.audio.addEventListener('error', done);
+      setState({ engine, phase: 'playing' });
+      await mine.audio.play();
+    } catch {
+      // Stopped by a second press or by leaving the step, or the browser
+      // would not play: nothing to say either way.
+      if (run.current === mine) {
+        stop();
+        setState(null);
+      }
+    }
+  };
+  return { state, error, play };
+}
 
 // Only the three cloud providers the wizard collects credentials for.
 // TTS_CLOUD_PROVIDERS also lists 'openai-compatible', which has no base-URL
@@ -597,6 +759,44 @@ export function TtsStep({ w }: { w: WizardController }) {
   const heavyEnabled = form.watch('heavyEnabled');
   const cloudEnabled = form.watch('cloud.enabled');
   const heavyPicked = engine === 'chatterbox' || engine === 'pocket-tts';
+  const builtIn = engine === 'piper' || engine === 'kokoro';
+  // The engines past the two built in, and the cloud fallback: shown once
+  // asked for, or when the station's choice is already one of them.
+  const [moreAsked, setMoreAsked] = useState(false);
+  const more = moreAsked || !builtIn || heavyEnabled || cloudEnabled;
+  const line = auditionLine(w.data.djLine, w.data.dj.stationName);
+  const audition = useAudition(w, line);
+  // Picking an engine brings what it needs with it: the cloud engine its
+  // provider fields, a heavy engine the add-on's instructions.
+  const pickEngine = (next: WizardEngine) => {
+    form.setValue('defaultEngine', next, { shouldValidate: true, shouldDirty: true });
+    if (next === 'cloud') form.setValue('cloud.enabled', true, { shouldValidate: true, shouldDirty: true });
+    if (next === 'chatterbox' || next === 'pocket-tts') form.setValue('heavyEnabled', true, { shouldValidate: true, shouldDirty: true });
+  };
+  // Kokoro speaks in the chosen DJ's own voice, as it will on air; Piper has
+  // one voice here, whoever is on the mic.
+  const djVoice = kokoroVoiceOf(w.data.personaVoices[w.data.dj.personaId]);
+  const hearButton = (value: WizardEngine) => {
+    const mine = audition.state?.engine === value ? audition.state.phase : null;
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => void audition.play(value, value === 'kokoro' ? djVoice : '')}
+        aria-label={`Hear ${value === 'piper' ? 'Piper' : 'Kokoro'}`}
+      >
+        {mine === 'loading' ? 'Rendering…' : mine === 'playing' ? '■ Stop' : '▶ Hear it'}
+      </Button>
+    );
+  };
+  const builtInCards = BUILT_IN_ENGINES.map((o) => ({
+    ...o,
+    body: o.value === 'kokoro' && djVoice && w.data.dj.personaName
+      ? `${o.body} Heard here in ${w.data.dj.personaName}'s voice.`
+      : o.body,
+    aside: hearButton(o.value),
+  }));
 
   // Side-effecting onChange (clears the credential, pre-fills Fish Audio
   // defaults), so a raw useController rather than SelectField.
@@ -636,8 +836,8 @@ export function TtsStep({ w }: { w: WizardController }) {
   return (
     <form onSubmit={onNext} noValidate>
       <StepHeader
-        title="Choose a voice engine"
-        blurb="Piper is the default — fast, local, decent. Kokoro is slower but more natural. Cloud routes through OpenAI, ElevenLabs, or Fish Audio."
+        title="What does the DJ sound like?"
+        blurb="Two voices come with the station. Press one to hear it say the line below, then keep the one you like. You can change it, and give each persona a voice of its own, later in Admin."
       />
       <div className="grid gap-3">
         {brainLlm && (
@@ -646,17 +846,43 @@ export function TtsStep({ w }: { w: WizardController }) {
             the box. Brain Studio adds the studio voice from the same key.
           </V3Alert>
         )}
-        <SelectField
-          control={form.control}
-          name="defaultEngine"
-          label="Default engine"
-          options={TTS_ENGINE_OPTIONS}
+        <OnTheMic
+          line={line}
+          note={w.data.djLine ? 'The line your model wrote in the last step.' : undefined}
         />
-        <SwitchField
-          control={form.control}
-          name="heavyEnabled"
-          label="Enable Chatterbox + PocketTTS (tts-heavy sidecar, ~5–6 GB)"
+        <ChoiceCards
+          label="Voice"
+          value={engine as WizardEngine}
+          onChange={pickEngine}
+          options={builtInCards}
         />
+        {audition.error && (
+          <p role="alert" className="text-sm text-destructive">
+            That voice couldn&apos;t render a sample: {audition.error}
+          </p>
+        )}
+        {!more && (
+          <div>
+            <button type="button" onClick={() => setMoreAsked(true)} className="bs-link text-xs text-muted">
+              More voices: cloud, voice cloning, your own server
+            </button>
+          </div>
+        )}
+        {more && (
+          <>
+            <ChoiceCards label="More voices" value={engine as WizardEngine} onChange={pickEngine} options={OTHER_ENGINES} />
+            {!builtIn && (
+              <p className="text-xs text-muted">
+                This voice can be auditioned once setup is saved, in Admin → Settings → TTS voice.
+              </p>
+            )}
+            <SwitchField
+              control={form.control}
+              name="heavyEnabled"
+              label="Heavy voice add-on: Chatterbox + PocketTTS (about 5–6 GB)"
+            />
+          </>
+        )}
         {heavyEnabled && (
           <V3Alert title="Heavy TTS enabled">
             The sidecar isn&apos;t started by default. On the machine running
@@ -680,12 +906,14 @@ export function TtsStep({ w }: { w: WizardController }) {
             sidecar is started.
           </V3Alert>
         )}
-        <SwitchField
-          control={form.control}
-          name="cloud.enabled"
-          label="Enable cloud TTS as a fallback"
-        />
-        {cloudEnabled && (
+        {more && (
+          <SwitchField
+            control={form.control}
+            name="cloud.enabled"
+            label={engine === 'cloud' ? 'Cloud voice' : 'A cloud voice as the fallback'}
+          />
+        )}
+        {more && cloudEnabled && (
           <>
             <Field data-invalid={cloudProviderAria.invalid || undefined}>
               <FieldLabel {...cloudProviderAria.labelProps}>Cloud TTS provider</FieldLabel>
@@ -766,33 +994,131 @@ const djStepSchema = z.object({
   timezone: z.string(),
 });
 
+interface RosterPersona {
+  id: string;
+  name: string;
+  tagline: string;
+}
+
+/** The city a time zone is named for: "Europe/London" → "London". Empty for
+ * a zone with no city in it (UTC, Etc/GMT+1). */
+function zoneCity(zone: string): string {
+  if (!zone.includes('/') || zone.startsWith('Etc/')) return '';
+  return (zone.split('/').pop() ?? '').replace(/_/g, ' ');
+}
+
 export function DjStep({ w }: { w: WizardController }) {
-  const form = useZodForm(djStepSchema, {
+  const seed = () => ({
     stationName: w.data.dj.stationName,
     locationName: w.data.dj.locationName,
     lat: w.data.dj.lat,
     lng: w.data.dj.lng,
     timezone: w.data.dj.timezone,
   });
+  const form = useZodForm(djStepSchema, seed());
+  const stationName = form.watch('stationName');
   const locationName = form.watch('locationName');
   const lat = form.watch('lat');
   const lng = form.watch('lng');
   const timezone = form.watch('timezone');
+  const dirty = form.formState.isDirty;
+
+  const [roster, setRoster] = useState<RosterPersona[]>([]);
+  const [personaId, setPersonaId] = useState(w.data.dj.personaId);
+  const [guessed, setGuessed] = useState('');
+
+  // This is the first step, so it can mount before the saved station is read.
+  // When that lands, an untouched form takes it; a typed one is left alone.
+  const seededRef = useRef(w.stationRead);
+  useEffect(() => {
+    if (!w.stationRead || seededRef.current) return;
+    seededRef.current = true;
+    if (!dirty) form.reset(seed());
+    setPersonaId((p) => p || w.data.dj.personaId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the saved station arrives
+  }, [w.stationRead]);
+
+  // Who can be on the mic: the station's own roster.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const r = await w.auth.adminFetch('/personas', { signal: AbortSignal.timeout(15000) });
+        if (!r.ok) return;
+        const j = (await r.json()) as { personas?: RosterPersona[]; activePersonaId?: string };
+        if (!live) return;
+        setRoster((j.personas ?? []).filter((p) => p.id && p.name));
+        setPersonaId((p) => p || j.activePersonaId || '');
+      } catch {
+        // No roster: the step goes on without the choice, and the save leaves
+        // the persona as it is.
+      }
+    })();
+    return () => { live = false; };
+  }, [w.auth]);
+
+  // A new station opens on a place, not on the wizard's default: the city the
+  // browser's time zone is named for, when the geocoder knows a city of that
+  // name in that zone. Offered once, and only over the untouched default.
+  const guessRanRef = useRef(false);
+  useEffect(() => {
+    if (!w.fresh || !w.stationRead || w.data.locationGuessed || guessRanRef.current) return;
+    guessRanRef.current = true;
+    w.patch({ locationGuessed: true });
+    const untouched = () => form.getValues('lat') === DEFAULT_DATA.dj.lat && form.getValues('lng') === DEFAULT_DATA.dj.lng;
+    let zone = '';
+    try {
+      zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch {
+      return;
+    }
+    const city = zoneCity(zone);
+    if (!city || !untouched()) return;
+    (async () => {
+      try {
+        const r = await w.auth.adminFetch(`/geocode?q=${encodeURIComponent(city)}`, { signal: AbortSignal.timeout(10000) });
+        if (!r.ok) return;
+        const j = (await r.json()) as { results?: { name: string; lat: number; lng: number; timezone?: string; label?: string }[] };
+        const hit = (j.results ?? []).find((x) => x.timezone === zone);
+        if (!hit || !untouched()) return;
+        form.setValue('locationName', hit.label || hit.name, { shouldValidate: true, shouldDirty: true });
+        form.setValue('lat', String(hit.lat), { shouldValidate: true, shouldDirty: true });
+        form.setValue('lng', String(hit.lng), { shouldValidate: true, shouldDirty: true });
+        form.setValue('timezone', zone, { shouldValidate: true, shouldDirty: true });
+        setGuessed(hit.label || hit.name);
+      } catch {
+        // No guess: the default stays, and the picker is right there.
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the saved station is known
+  }, [w.fresh, w.stationRead]);
+
+  const persona = roster.find((p) => p.id === personaId);
 
   const onNext = form.handleSubmit(vals => {
     // `frequency` isn't part of this step's schema, so merge rather than
     // replace.
-    w.patch(d => ({ dj: { ...d.dj, ...vals } }));
+    w.patch(d => ({ dj: { ...d.dj, ...vals, personaId, personaName: persona?.name ?? '' } }));
     w.next();
   });
 
   return (
     <form onSubmit={onNext} noValidate>
       <StepHeader
-        title="DJ persona"
-        blurb="The DJ's voice on air. Name your station and set your location for weather. Personality tuning lives in /admin/settings — keep this step short."
+        title="Name your station"
+        blurb="What it is called, where it broadcasts from, and who is on the mic. The DJ says all three on air."
       />
-      <div className="grid gap-3">
+      <div className="grid gap-4">
+        {/* The station as it will be announced, redrawn as it is typed. */}
+        <div className="border border-ink bg-bg px-4 py-3" aria-hidden="true">
+          <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-vermilion uppercase">● On the dial</p>
+          <p className="mt-1 font-display text-3xl leading-tight font-black tracking-tight break-words text-ink">
+            {stationName.trim() || 'Your station'}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            {[locationName.trim() && `Broadcasting from ${locationName.trim()}`, persona && `${persona.name} on the mic`].filter(Boolean).join(' · ') || ' '}
+          </p>
+        </div>
         <TextField control={form.control} name="stationName" label="Station name" />
         {/* This picker has three fields and no single labelable control. */}
         <div className="flex flex-col gap-1">
@@ -801,6 +1127,7 @@ export function DjStep({ w }: { w: WizardController }) {
             variant="onboarding"
             value={{ locationName, lat, lng }}
             onChange={next => {
+              setGuessed('');
               form.setValue('locationName', next.locationName, { shouldValidate: true, shouldDirty: true });
               form.setValue('lat', next.lat, { shouldValidate: true, shouldDirty: true });
               form.setValue('lng', next.lng, { shouldValidate: true, shouldDirty: true });
@@ -810,22 +1137,40 @@ export function DjStep({ w }: { w: WizardController }) {
             }}
           />
           <span className="text-xs text-muted">
-            Search a city — coordinates and timezone fill in automatically. Used for weather +
-            “broadcasting from…” prompts.
+            {guessed
+              ? `Guessed from this browser's time zone: ${guessed}. Search to change it.`
+              : 'Search a city: coordinates and time zone fill in. Used for the weather, the clock and “broadcasting from…”.'}
           </span>
           {timezone ? (
             <span className="text-xs text-muted">
-              Timezone: {timezone} (from your location)
+              Time zone: {timezone}
             </span>
           ) : null}
         </div>
+        {roster.length > 1 && (
+          <div className="flex flex-col gap-1">
+            <span className={WIZARD_LABEL_CLASS}>On the mic</span>
+            <ChoiceCards
+              label="On the mic"
+              value={personaId}
+              onChange={setPersonaId}
+              columns={roster.length >= 3 ? 3 : 2}
+              options={roster.map((p) => ({ value: p.id, title: p.name, body: p.tagline }))}
+            />
+            <span className="text-xs text-muted">
+              The station&apos;s starting DJs. Rewrite them, or add your own, in Admin → Personas.
+            </span>
+          </div>
+        )}
         <NextButton disabled={!form.formState.isValid} />
       </div>
     </form>
   );
 }
 
-// REVIEW + SAVE. No fields of its own, so nothing to bind to react-hook-form.
+// THE SWITCH. No fields of its own, so nothing to bind to react-hook-form:
+// every stage of the chain in a line, each one a press away from being
+// changed, then the one button that saves it all and puts the station on air.
 export function ReviewStep({
   w,
   onDone,
@@ -846,41 +1191,73 @@ export function ReviewStep({
       setBusy(false);
     }
   };
-  const rows: Array<[string, string]> = [
-    w.data.music.mode === 'router'
-      ? ['Music', w.data.music.label || w.data.music.sources[0]?.plugin || '—']
-      : ['Navidrome', w.data.navidrome.url ? `${w.data.navidrome.user} @ ${w.data.navidrome.url}` : '— skipped —'],
+  const skipped = w.data.music.mode !== 'router' && !w.data.navidrome.url;
+  const rows: Array<[StepId, string]> = [
+    ['dj', [
+      w.data.dj.stationName,
+      w.data.dj.locationName && `from ${w.data.dj.locationName}`,
+      w.data.dj.personaName && `${w.data.dj.personaName} on the mic`,
+    ].filter(Boolean).join(' · ')],
+    ['navidrome', w.data.music.mode === 'router'
+      ? (w.data.music.label || w.data.music.sources[0]?.plugin || '—')
+      : skipped ? 'Not connected yet' : `Navidrome · ${w.data.navidrome.user} @ ${w.data.navidrome.url}`],
     ...(w.hosted
-      ? [['DJ & voice', 'Managed by SUB/WAVE Cloud'] as [string, string]]
+      ? []
       : [
-        ['LLM', `${w.data.llm.provider} · ${w.data.llm.model}`] as [string, string],
-        ['TTS', w.data.djBrainVoice && isDjBrainUrl(w.data.llm.baseUrl)
+        ['llm', isDjBrainUrl(w.data.llm.baseUrl) && w.data.llm.provider === 'openai-compatible'
+          ? 'SUB/WAVE DJ Brain'
+          : `${w.data.llm.provider} · ${w.data.llm.model}`] as [StepId, string],
+        ['tts', w.data.djBrainVoice && isDjBrainUrl(w.data.llm.baseUrl)
           ? 'DJ Brain studio voice'
-          : w.data.tts.defaultEngine + (w.data.tts.cloud.enabled ? ` (+ ${w.data.tts.cloud.provider})` : '')] as [string, string],
+          : w.data.tts.defaultEngine + (w.data.tts.cloud.enabled && w.data.tts.defaultEngine !== 'cloud' ? ` (+ ${w.data.tts.cloud.provider})` : '')] as [StepId, string],
       ]),
-    ['Station', `${w.data.dj.stationName} — ${w.data.dj.locationName}`],
   ];
   return (
     <div>
       <StepHeader
-        title="All set?"
-        blurb={w.hosted
-          ? 'Review and save. You can change all of this later in the admin panel.'
-          : 'Review and save. Settings land in state/settings.json + state/setup-config.json; API keys land in state/secrets.env (mode 0600).'}
+        title="Ready to go on air?"
+        blurb={`This is ${w.data.dj.stationName.trim() || 'the station'} as it will start. Everything here can be changed later in Admin.`}
       />
-      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-sm">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted">{k}</dt>
-            <dd className="text-ink">{v}</dd>
+      <dl className="grid grid-cols-[88px_1fr_auto] items-baseline gap-x-4 gap-y-2.5 text-sm">
+        {rows.map(([id, v]) => (
+          <div key={id} className="contents">
+            <dt className="font-mono text-[10px] font-bold tracking-[0.18em] text-ink-faint uppercase">{STEP_LABELS[id]}</dt>
+            <dd className="min-w-0 break-words text-ink">{v}</dd>
+            <dd>
+              <button type="button" onClick={() => w.goto(id)} className="bs-link text-xs text-muted" aria-label={`Change ${STEP_LABELS[id]}`}>
+                change
+              </button>
+            </dd>
           </div>
         ))}
+        {w.hosted && (
+          <div className="contents">
+            <dt className="font-mono text-[10px] font-bold tracking-[0.18em] text-ink-faint uppercase">Brain + voice</dt>
+            <dd className="text-ink">Run by SUB/WAVE Cloud</dd>
+            <dd />
+          </div>
+        )}
       </dl>
+      {skipped && (
+        <div className="mt-4">
+          <V3Alert title="No music connected">
+            The station can&apos;t play until it has a library. Go on anyway and connect one in Admin → Music source, or{' '}
+            <button type="button" onClick={() => w.goto('navidrome')} className="underline">pick the demo library</button> to hear it now.
+          </V3Alert>
+        </div>
+      )}
       {/* The onboarding endpoint returns no fieldErrors to map onto inputs. */}
       {err && <p role="alert" className="mt-3 text-sm text-destructive">{err}</p>}
-      <Button variant="solid" size="lg" className="mt-5" onClick={onSave} disabled={busy}>
-        {busy ? 'Saving…' : 'Save and finish'}
-      </Button>
+      <div className="mt-6 flex flex-wrap items-center gap-4">
+        <Button variant="solid" size="lg" onClick={onSave} disabled={busy}>
+          {busy ? 'Going on air…' : '● Go on air'}
+        </Button>
+        {!w.hosted && (
+          <span className="text-xs text-muted">
+            Saved to <code>state/settings.json</code>; keys to <code>state/secrets.env</code> (mode 0600).
+          </span>
+        )}
+      </div>
     </div>
   );
 }

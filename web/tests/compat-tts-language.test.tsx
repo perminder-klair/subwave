@@ -43,7 +43,7 @@ test('the switch shows for openai-compatible, with its help text, and reflects t
     assert.match(html, /id="tts-compat-language-label">Send each DJ’s language/);
     assert.match(html, /id="tts-compat-language-description"[^>]*>Adds the DJ’s on-air language as an ISO code/);
     assert.match(html, /A line mixing\s+languages sends none\./);
-    assert.match(html, /Your own <code>language<\/code> request parameter,\s+if set, wins\./);
+    assert.match(html, /Your own\s+<code>language<\/code> request parameter wins\./);
     const group = /<div[^>]*aria-labelledby="tts-compat-language-label"[^>]*>([\s\S]*?)<\/div>/.exec(html);
     assert.ok(group, 'the control must have an accessible name');
     assert.match(group[1] || '', new RegExp(`aria-checked="true"[^>]*>${compatSendLanguage ? 'On' : 'Off'}<`));

@@ -40,7 +40,7 @@ export interface SectionSpec {
 export const LLM_PROVIDER_FORM_KEYS = [
   'llm.provider', 'llm.model', 'llm.ollamaUrl', 'llm.numCtx', 'llm.repeatPenalty',
   'llm.providerBaseUrls', 'llm.headers', 'llm.bodyParams', 'llm.toolCallBodyParams', 'llm.compatibleMode', 'llm.reasoning',
-  'llm.reasoningEffort',
+  'llm.reasoningEffort', 'llm.callRouting', 'llm.callModels',
   'llm.toolChoice', 'llm.pauseWhenEmpty', 'llm.dailyTokenCap', 'llm.budgetSoftPct',
   'llm.exemptRequests', 'llm.maxOutputTokens', 'llm.geminiSafety', 'llm.fallback',
 ] as const;
@@ -49,8 +49,9 @@ export const LLM_PROVIDER_FORM_KEYS = [
 // stem cache under transitions; it saves to `audio.*`). One list, read by the
 // section's dirty check and its SaveBar's error scope.
 export const STEM_FORM_KEYS = [
-  'transitions.pairDrain', 'transitions.stemBlends', 'transitions.pickTimeStems',
-  'transitions.stemCache', 'transitions.stemCacheGb',
+  'transitions.stemsEnabled', 'transitions.pairDrain', 'transitions.stemsStyle', 'transitions.newStyleStemBlends', 'transitions.cacheNewStyleStems',
+  'transitions.newStyleStemBeats', 'transitions.stemBlends', 'transitions.pickTimeStems',
+  'transitions.stemCache', 'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
 ] as const;
 
 // `satisfies`, never a `readonly SectionSpec[]` annotation: the annotation
@@ -252,14 +253,14 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Publish persona souls', section: 'station', card: 'Public API', keywords: 'system prompt schedule personas public json' },
 
   // ── music source ───────────────────────────────────────────────────────────
-  // These open Settings → Music source, which forwards to the Music source page.
+  // These open Settings → Music source, which shows the Music source page's Source tab.
   { label: 'Navidrome connection', section: 'music', card: 'Music source page', keywords: 'navidrome subsonic host url server username password login' },
   { label: 'Music source', section: 'music', card: 'Music source page', keywords: 'navidrome jellyfin plex router plugin library backend switch' },
   { label: 'Combine libraries', section: 'music', card: 'Music source page', keywords: 'merge combine two libraries jellyfin plex' },
   { label: 'Source plugins', section: 'music', card: 'Music source page', keywords: 'plugin rescan emby third-party source install' },
 
   // ── skin & themes ──────────────────────────────────────────────────────────
-  { label: 'Station skin', section: 'theme', card: 'Player skin', keywords: 'classic unit platter drift subamp tty listen face' },
+  { label: 'Station skin', section: 'theme', card: 'Player skin', keywords: 'classic unit platter drift glass tty listen face' },
   { label: 'Active theme', section: 'theme', card: 'Themes', keywords: 'palette colours colors newsprint nightshift dark light' },
   { label: 'Show the tune-in overlay', section: 'theme', card: 'Tune-in overlay', keywords: 'gate tap to listen splash' },
   { label: 'Show the Booth Sprite', section: 'theme', card: 'Booth Buddy', keywords: 'mascot sprite request box' },
@@ -377,16 +378,19 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Archive bitrate', section: 'archives', card: 'Hourly archive', keywords: 'kbps encoder cpu restart' },
   { label: 'Keep recordings for', section: 'archives', card: 'Hourly archive', keywords: 'retention days disk cleanup' },
 
+  // ── backup ──────────────────────────────────────────────────────────────────
+  { label: 'Database maintenance', section: 'backup', card: 'Database maintenance', keywords: 'library db sqlite vacuum compact shrink free list unused pages rebuild without rowid rollback copy disk size report restart' },
+
   // ── broadcast & mixer ────────────────────────────────────────────────────────────
   { label: 'Stop stream', section: 'broadcast', card: 'Broadcast', keywords: 'off air disconnect icecast mount' },
   { label: 'Pause when the room is empty', section: 'broadcast', card: 'Idle pause', keywords: 'idle empty listeners resume' },
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },
-  { label: 'Pair-aware transitions', section: 'stems', card: 'Stem transitions', keywords: 'pair drain successor crossfade' },
-  { label: 'Stem cache', section: 'stems', card: 'Stem transitions', keywords: 'demucs drums bass vocals disk' },
-  { label: 'Stem cache budget', section: 'stems', card: 'Stem transitions', keywords: 'gb evict oldest' },
-  { label: 'Stem-blend seams', section: 'stems', card: 'Stem transitions', keywords: 'drums carry under intro blend' },
+  { label: 'Pair-aware transitions', section: 'stems', card: 'Stems', keywords: 'pair drain successor crossfade' },
+  { label: 'Stem cache', section: 'stems', card: 'Stems', keywords: 'demucs drums bass vocals disk' },
+  { label: 'Stem cache budget', section: 'stems', card: 'Stems', keywords: 'gb evict oldest' },
+  { label: 'Stem-blend seams', section: 'stems', card: 'Stems', keywords: 'drums carry under intro blend' },
   { label: 'Orphan stems cleanup', section: 'stems', card: 'Orphan stems cleanup', keywords: 'quarantine purge deleted tracks left library reclaim disk daily pass' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },
   { label: 'Cut fade endings at their audible end', section: 'broadcast', card: 'Crossfade', keywords: 'fade out ending tail silence quiet inaudible cue out exit overlap' },

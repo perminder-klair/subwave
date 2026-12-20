@@ -2,7 +2,7 @@
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
-import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getEmbeddingDim, requireDb } from './handle.js';
+import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb } from './handle.js';
 import {
   FACETS, FACET_VERSIONS, SQL_WHOLE_FILE_LOUDNESS, WHOLE_FILE_LOUDNESS_EXTRAS, clearFacetFailures, clearFacetRows,
   PLACED_TAIL_STAMP, SQL_PLACED_TAIL_STAMP, isPlacedTailStamp, isWholeFileLoudnessVersion, placedTailMovedBy,
@@ -11,7 +11,7 @@ import {
 import type { FileInfo, TagWrite, TrackEnrichment, TrackKeyRange, TrackMeta, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
 import { normaliseExplicitStatus, normaliseYear, rowToTrack, safeParseArray } from './rows.js';
 import { SQL_KEPT_YEAR_SOURCES, type OriginalYearOutcome, type YearSource } from '../original-year-policy.js';
-import { runDdl } from './schema.js';
+import { runDdl, stemBeatsCuesReady } from './schema.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { resolveEraYear } from '../era-year.js';
 import { ERA_ALBUM_KEY_SQL } from '../era-album-key.js';
@@ -479,6 +479,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
     d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    if (stemBeatsCuesReady(d)) d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?').run(id);
     // The analysis rows (and the unmeasurable answers they carry) described the
     // old file; the year row is not an audio measurement (a failed lookup's
     // attempt count lives only there).
@@ -510,6 +511,7 @@ export function acceptReplacedFiles(
 ): number {
   const d = requireDb();
   const setSize = d.prepare('UPDATE tracks SET file_size = ? WHERE id = ?');
+  const markTransitionRefresh = d.prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?');
   const clearStems = d.prepare('UPDATE tracks SET stems_at = NULL, stems_tail_misses = NULL WHERE id = ?');
   let resent = 0;
   d.transaction(() => {
@@ -517,6 +519,7 @@ export function acceptReplacedFiles(
       const size = positiveInt(fileSize);
       if (size != null) {
         setSize.run(size, id);
+        markTransitionRefresh.run(id);
         clearStems.run(id);
         resent++;
       }
@@ -525,6 +528,25 @@ export function acceptReplacedFiles(
     }
   })();
   return resent;
+}
+
+/** Accepted retag/container rewrites awaiting New Style transition refresh. */
+export function transitionRefreshDueIds(limit = 5000): string[] {
+  const db = getDb();
+  if (!db) return [];
+  const query = limit > 0
+    ? db.prepare('SELECT id FROM tracks WHERE transition_refresh_due = 1 ORDER BY rowid LIMIT ?').pluck().all(limit)
+    : db.prepare('SELECT id FROM tracks WHERE transition_refresh_due = 1 ORDER BY rowid').pluck().all();
+  return query as string[];
+}
+
+export function transitionRefreshDueCount(): number {
+  const db = getDb();
+  return db ? (db.prepare('SELECT COUNT(*) AS n FROM tracks WHERE transition_refresh_due = 1').get() as { n: number }).n : 0;
+}
+
+export function clearTransitionRefreshDue(id: string): void {
+  requireDb().prepare('UPDATE tracks SET transition_refresh_due = 0 WHERE id = ?').run(id);
 }
 
 // The file size the library records for a track: the size its analysis was

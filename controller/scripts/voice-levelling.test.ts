@@ -65,6 +65,9 @@ test.after(() => {
 });
 
 test('absent, malformed and false settings cold-load OFF', async () => {
+  // Each load below is a saved station (it stores a tts block), so an absent or
+  // malformed value keeps the pre-existing OFF; only a station that never saved
+  // reads the default ON (settings/defaults-upgrade.ts voiceLevellingUnset).
   for (const value of [undefined, 'true', 1, null, {}, false]) {
     await coldLoad(value);
     assert.equal(settings.get().tts.voiceLevelling, false, `stored ${JSON.stringify(value)}`);

@@ -1448,6 +1448,12 @@ SITE_URL=
 # semver (e.g. 0.35.0 or 0.35), plus \`latest\`.
 # SUBWAVE_VERSION=latest
 
+# \`subwave update\` leaves the images of each release it replaces on disk, and
+# they add up to many GB. Set this to remove, after every update that lands,
+# SubWave's images no container uses that are older than the release before the
+# running one (\`subwave update --prune\` does it once). Never another stack's.
+# SUBWAVE_PRUNE_ON_UPDATE=1
+
 # The CUDA analyzer's tag, read only by docker-compose.analyzer-gpu.yml. Unset
 # follows SUBWAVE_VERSION: the cu128 build, for Turing (RTX 20-series, GTX
 # 16-series) and newer. A Maxwell, Pascal (GTX 10-series) or Volta card needs
@@ -1602,6 +1608,12 @@ SITE_URL=
 # hands it state/router/config.json and state/router/data; change both together.
 # ROUTER_UID=1000
 # ROUTER_GID=1000
+# Admin → Music source can install a source plugin from a GitHub link: it is
+# fetched, shown for review, and installed only when you confirm. A plugin is
+# code that runs in the router, so the admin password is then enough to run
+# code there. Set this to take that away and keep installs to the CLI and a
+# root copy on the host. Compose reads it at recreate, not at restart.
+# MUSIC_PLUGIN_INSTALL=off
 # TTS_SPEED=0.85
 # Routine fallback refresh uses hourly minute-step cadence, rotated off :00/:02:
 # default 60 (and values >=60) runs hourly at :07, not every N elapsed minutes.
@@ -1730,14 +1742,19 @@ SITE_URL=
 #                        # both station and GPU hosts. Each worker can load its
 #                        # own models, increasing CPU/RAM/VRAM plus network and
 #                        # source-server demand; tune to the smaller host limit.
-# ANALYZE_WHOLE_FILE=1   # opt-in: every analysis run also measures the
-#                        # whole-file facets for tracks that need them —
+# ANALYZE_WHOLE_FILE=0   # on by default: every analysis run also measures
+#                        # the whole-file facets for tracks that need them —
 #                        # loudness v2 (integrated loudness + true peak over the
-#                        # WHOLE file at its own rate) and edges (silence at both
-#                        # ends + the decoded length, used by silence trim). One
-#                        # ffmpeg decode per track, streamed from the music
-#                        # server; the first library pass reads every file once.
-#                        # Unset = off. On demand instead:
+#                        # WHOLE file at its own rate, plus the loudness curve
+#                        # the waveform bars are drawn from) and edges (silence
+#                        # at both ends + the decoded length, used by silence
+#                        # trim). One ffmpeg decode per track, streamed from the
+#                        # music server; the first run after turning it on (or
+#                        # after upgrading) reads every file once. Unset, the
+#                        # Whole-file analysis toggle in the Library page's
+#                        # tagging panel decides; set either way, this wins and
+#                        # locks that toggle. Set 0 on a slow music server or a
+#                        # very large library. On demand instead:
 #                        #   npm run analyze -- --facets loudness,edges
 # ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
 #                        # re-measures once their edges can place the window
@@ -1946,4 +1963,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.35.0`; // x-release-please-version
+export const CLI_VERSION = `1.38.0`; // x-release-please-version

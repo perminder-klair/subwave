@@ -47,7 +47,12 @@ export default function ModelsAndTokens() {
             <strong>OpenAI-compatible</strong> — any server that speaks the OpenAI
             Chat Completions API. Local mode supports llama.cpp, vLLM and LM
             Studio. Hosted mode uses native structured output and leaves local
-            sampling extensions off the request.
+            sampling extensions off the request. Running Ollama? Pick the{' '}
+            <strong>Ollama</strong> provider instead: its <code>/v1</code> endpoint
+            ignores the local thinking switches, so on Auto-detect the DJ sends it
+            only <code>reasoning_effort</code> to turn Chain-of-thought off, and an
+            explicit Local mode can&rsquo;t turn it off at all unless you add{' '}
+            <code>reasoning_effort: none</code> as a Request parameter.
           </li>
         </ul>
         <p>

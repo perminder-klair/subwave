@@ -8,7 +8,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReason
 import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
   MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
-  openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
+  openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
 interface ThinkingArgs {
@@ -112,7 +112,10 @@ const NONE = (): ReasoningLevel | undefined => undefined;
 // "tool_choice: type "tool" and "any" are not supported for this model"). Fable
 // 5.0 still accepts tool_choice, but forced tools need thinking off, which it
 // cannot do — so one predicate covers both consequences: never send 'none',
-// never force a tool. Matched on the model id rather than the provider, because
+// never force a tool. One gateway is the exception to the first:
+// openaiModelsElseNone (Cheaper Inference) sends them 'none', because that
+// gateway answered it with a 200 on Sonnet and Opus 5.5 where 'minimal' was
+// never tried (#2564). Matched on the model id rather than the provider, because
 // these ids reach us through the native provider, OpenRouter/gateway
 // (`anthropic/claude-sonnet-5.5`) and OpenAI-compatible proxies alike.
 // Separators may be `-` or `.` (gateways spell versions with dots).
@@ -137,10 +140,34 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
     openaiReasoningModelId(modelId)
       ? (reasoning ? onLevel(effort, 'medium') : /^gpt-5\.\d/i.test(modelId) ? 'none' : 'minimal')
       : undefined,
-  // 'minimal' when reasoning is off or a tool is forced, for every model id;
-  // the gateway tolerates the field on all of its `vendor/model` ids. Requesty's.
-  minimalWhenOff: ({ reasoning, forceNoThink, effort }) =>
-    (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'minimal'),
+  // 'none' when reasoning is off or a tool is forced, for every model id.
+  // Requesty's. Its router validates the field before it routes: it takes
+  // none/min/low/medium/high/xhigh/max for every `vendor/model` id and maps
+  // 'none' to each vendor's off (or its floor on a model that must think,
+  // a 1,024-token budget on Claude), but answers 400 "Invalid request" to
+  // OpenAI's 'minimal', whatever the model.
+  noneWhenOff: ({ reasoning, forceNoThink, effort }) =>
+    (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'none'),
+  // A gateway serving many vendors' bare ids (Cheaper Inference's). OpenAI
+  // ids keep OpenAI's rule exactly. Every other id is sent 'none' when
+  // reasoning is off or a tool is forced, because a model that thinks by
+  // default (DeepSeek v4.1 Flash: up to ~7k thinking tokens, 70 s, on a
+  // one-line review) otherwise thinks with the switch off; probed: DeepSeek,
+  // Claude, GLM, Kimi, Qwen, Mistral, Grok, MiniMax, Llama and Gemini 2.x take
+  // it. Gemini 3+ cannot stop thinking (400 on 'none') and Gemma 400s on any
+  // reasoning field (#1044), so both keep no field. A Claude that cannot stop
+  // thinking (thinkingMandatoryModel) keeps 'none' too, not vendorRouted's
+  // 'minimal': that floor is for a proxy that turns 'none' into disabled
+  // thinking, which those models refuse, and Cheaper Inference answers 'none'
+  // on Sonnet 5.5 and Opus 5.5 with a 200 (probed, #2564), where 'minimal' was
+  // never tried.
+  openaiModelsElseNone: (args) => {
+    const { modelId, reasoning, forceNoThink, effort } = args;
+    if (openaiModelId(modelId)) return REASONING_RULES.openaiModels(args);
+    if (gemmaModelId(modelId)) return undefined;
+    if (reasoning && !forceNoThink) return onLevel(effort, undefined);
+    return cheaperInferenceGeminiRefusesNone(modelId) ? undefined : 'none';
+  },
   // A gateway that serializes the level to whatever vendor the `provider/model`
   // id resolves to. Gemma downstreams are the exception, same 400 as the google
   // entry (#1044), so omit the param for them. A thinking-mandatory Claude
@@ -355,6 +382,17 @@ export function thinkingMandatoryGeminiModel(modelId: string): boolean {
   return THINKING_MANDATORY_GEMINI_RE.test(String(modelId || ''));
 }
 
+// Cheaper Inference's own Gemini quirk, wider than the list above: it answers
+// 'none' with 400 "Gemini 3 thinking cannot be disabled" on every Gemini from
+// 3 on, Flash included, while 2.x takes it (probed, #2564). So
+// openaiModelsElseNone sends these ids no field with reasoning off. An id with
+// no generation number (gemini-exp-1206) counts too, which also sends nothing.
+const CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE = /(?:^|\/)gemini-(?![12][.-])/i;
+
+export function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
+  return CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE.test(String(modelId || ''));
+}
+
 // Body fields through which an operator already says how a hosted model
 // thinks (Request parameters, #2296), top level or inside `extra_body` (how
 // LiteLLM takes Gemini's thinking_config). The transport never overwrites a
@@ -407,6 +445,25 @@ export function isOllamaCloudLeg(model: string, serverUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+// Whether an openai-compatible leg on Auto-detect was detected as Ollama's /v1
+// (#2575). Ollama's OpenAI layer reads exactly one thinking switch,
+// `reasoning_effort` (or `reasoning.effort`), and reads `reasoning` FIRST: the
+// llama.cpp/OpenRouter `reasoning: {enabled:false}` the local injection sends
+// parses there as an empty effort, which means "the model's default", so a
+// thinking model thought with Chain-of-thought Off and an operator's own
+// `reasoning_effort: "none"` was cancelled. `chat_template_kwargs`,
+// `reasoning_format`, `thinking` and `think` are ignored on /v1. So this leg
+// gets `reasoning_effort: 'none'` instead of that set (registry.ts
+// openAICompatibleFetch). Auto only: an explicit Local choice keeps the
+// historical body, and `compatServer` is set only by resolveCompatibleMode.
+// `tool_choice` is not in Ollama's /v1 schema at all, so it is left as it is.
+export function ollamaBehindCompatible(cfg: any): boolean {
+  return cfg?.provider === 'openai-compatible'
+    && cfg?.compatibleModeSetting === 'auto'
+    && cfg?.compatibleMode === 'local'
+    && cfg?.compatServer === 'ollama';
 }
 
 // Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in

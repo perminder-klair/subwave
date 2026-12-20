@@ -25,10 +25,20 @@ export interface DraftSource {
   secretsFor?: string;
 }
 
+/** What the station played from before its current selection (plugin names; settings are on file). */
+export interface PreviousSelectionView {
+  mode: MusicMode;
+  merge: boolean;
+  plugins: string[];
+}
+
 export interface SavedSelectionView {
   mode: MusicMode;
   merge: boolean;
   sources: DraftSource[];
+  /** Settings kept for sources the station switched away from. */
+  remembered?: DraftSource[];
+  previous?: PreviousSelectionView | null;
 }
 
 export function blankSource(plugin: MusicPluginInfo | undefined): DraftSource {
@@ -149,15 +159,29 @@ export function changesTrackIds(
   return musicSelectionIdentity(saved, plugins, directNavidromeUrl) !== musicSelectionIdentity({ mode, sources }, plugins, directNavidromeUrl);
 }
 
+/**
+ * A source's settings as they are sent: a pasted link keeps no stray spaces.
+ * Only text the manifest calls a `url` or `string` is trimmed, never a secret
+ * (a password may end in a space), and nothing without the manifest.
+ */
+export function sentConfig(source: DraftSource, plugin: MusicPluginInfo | undefined): Record<string, ConfigValue> {
+  const text = new Set((plugin?.config ?? []).filter((f) => f.type === 'url' || f.type === 'string').map((f) => f.key));
+  return Object.fromEntries(
+    Object.entries(source.config)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => [k, typeof v === 'string' && text.has(k) ? v.trim() : v]),
+  );
+}
+
 /** The body for POST /settings/music-source (and the wizard's `music` block). */
-export function selectionPayload(mode: MusicMode, merge: boolean, sources: DraftSource[]) {
+export function selectionPayload(mode: MusicMode, merge: boolean, sources: DraftSource[], plugins: readonly MusicPluginInfo[] = []) {
   if (mode !== 'router') return { mode };
   return {
     mode,
     merge,
     sources: sources.map((s) => ({
       plugin: s.plugin,
-      config: Object.fromEntries(Object.entries(s.config).filter(([, v]) => v !== undefined)),
+      config: sentConfig(s, plugins.find((p) => p.name === s.plugin)),
       ...(s.rawIds !== undefined ? { rawIds: s.rawIds } : {}),
     })),
   };
@@ -167,11 +191,13 @@ export function selectionPayload(mode: MusicMode, merge: boolean, sources: Draft
 //
 // People choose where their music lives, not a "mode": Navidrome is one card
 // among Jellyfin, Plex and the rest, and the router behind the others is an
-// implementation detail. Navidrome's card is the direct connection; its router
-// plugin is reached only through Advanced (combining libraries), so the same
-// server never appears twice.
+// implementation detail. Navidrome is ONE card whether the station reaches it
+// directly or through the router's Navidrome plugin (the same server and the
+// same track ids): which of the two is a setting on that card, never a second
+// card that appears and disappears with what is on air. Several libraries
+// served as one station are the Combined card.
 
-/** A card's id: `navidrome` (direct), a router plugin's name, or `advanced`. */
+/** A card's id: `navidrome` (direct or routed alone), a router plugin's name, or `advanced` (combined). */
 export type SourceChoice = string;
 export const DIRECT_NAVIDROME = 'navidrome';
 export const ADVANCED = 'advanced';
@@ -188,7 +214,7 @@ export interface SourceOption {
 }
 
 const BLURBS: Record<string, string> = {
-  navidrome: 'Your Navidrome or any Subsonic server, connected directly.',
+  navidrome: 'Your Navidrome, or any Subsonic-compatible server.',
   jellyfin: 'A Jellyfin music library, with its favourites and playlists.',
   plex: 'A Plex Media Server music library.',
   mock: 'Generated tones, ready at once. Try SUB/WAVE now, connect your library later.',
@@ -220,14 +246,12 @@ export function sourceOptions(plugins: readonly MusicPluginInfo[] | null, router
 }
 
 /**
- * Which card a selection is. One router source other than Navidrome is its
- * own card; a merge, or Navidrome through the router, is Advanced.
+ * Which card a selection is. One router source is its own card, and the
+ * router's Navidrome plugin alone is the Navidrome card; a merge is Combined.
  */
 export function choiceOf(sel: { mode: MusicMode; merge: boolean; sources: readonly DraftSource[] }): SourceChoice {
   if (sel.mode !== 'router') return DIRECT_NAVIDROME;
-  if (!sel.merge && sel.sources.length === 1 && sel.sources[0]!.plugin && sel.sources[0]!.plugin !== DIRECT_NAVIDROME) {
-    return sel.sources[0]!.plugin;
-  }
+  if (!sel.merge && sel.sources.length === 1 && sel.sources[0]!.plugin) return sel.sources[0]!.plugin;
   return ADVANCED;
 }
 
@@ -247,4 +271,62 @@ export function selectionLabel(sel: { mode: MusicMode; sources: readonly DraftSo
   if (isRoutedNavidrome(sel)) return 'Navidrome via router';
   const names = sel.sources.map((s) => (s.plugin === DEMO ? 'Demo library' : plugins?.find((p) => p.name === s.plugin)?.label ?? s.plugin));
   return names.join(' + ') || 'nothing';
+}
+
+// ── Settings on file, the way back, and adding a library ──
+
+/** A source's settings on file: live, or kept from before a switch. */
+export function storedSource(view: SavedSelectionView, plugin: string): DraftSource | undefined {
+  return view.sources.find((s) => s.plugin === plugin) ?? view.remembered?.find((s) => s.plugin === plugin);
+}
+
+/**
+ * The library on air as router sources, which is what a combined set starts
+ * from: the router's own sources, or the direct Navidrome connection as the
+ * router's Navidrome plugin (same server, same ids). Empty when the station
+ * has neither yet.
+ */
+export function onAirSources(
+  view: SavedSelectionView,
+  plugins: readonly MusicPluginInfo[],
+  direct: DirectNavidrome | null | undefined,
+): DraftSource[] {
+  if (view.mode === 'router') return view.sources.filter((s) => s.plugin);
+  const navidrome = plugins.find((p) => p.name === DIRECT_NAVIDROME && !p.error);
+  return navidrome && direct?.url ? [navidromeFromDirect(navidrome, direct)] : [];
+}
+
+/** The library on air plus one more source, for "add to my library". */
+export function withAddedSource(onAir: readonly DraftSource[], added: DraftSource): DraftSource[] {
+  return [...onAir.filter((s) => s.plugin !== added.plugin), added];
+}
+
+export interface PreviousDraft {
+  mode: MusicMode;
+  merge: boolean;
+  sources: DraftSource[];
+  label: string;
+}
+
+/**
+ * The selection the station left, as a draft to switch back to, or null when
+ * there is none or it cannot be rebuilt: a plugin since uninstalled or broken,
+ * or settings no longer on file. Never offered when it is what is on air.
+ */
+export function previousDraft(view: SavedSelectionView, plugins: readonly MusicPluginInfo[] | null): PreviousDraft | null {
+  const prev = view.previous;
+  if (!prev) return null;
+  if (prev.mode !== 'router') {
+    return view.mode === 'navidrome' ? null : { mode: 'navidrome', merge: false, sources: view.sources, label: 'Navidrome' };
+  }
+  if (!plugins || !prev.plugins.length) return null;
+  const sources: DraftSource[] = [];
+  for (const name of prev.plugins) {
+    const stored = storedSource(view, name);
+    if (!stored || !plugins.some((p) => p.name === name && !p.error)) return null;
+    sources.push(stored);
+  }
+  const merge = prev.merge && sources.length > 1;
+  const same = view.mode === 'router' && view.merge === merge && view.sources.map((s) => s.plugin).join(',') === prev.plugins.join(',');
+  return same ? null : { mode: 'router', merge, sources, label: selectionLabel({ mode: 'router', sources }, plugins) };
 }

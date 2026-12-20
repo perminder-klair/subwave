@@ -35,7 +35,9 @@
 import { createHash } from 'node:crypto';
 import * as db from '../library-db.js';
 import { promptVocabHash } from '../embeddings.js';
-import { activeModelLabel, fallbackLeg } from '../../llm/provider.js';
+import { fallbackLeg } from '../../llm/provider.js';
+import { tagModelLabel } from './tag-model-label.js';
+import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
 import { TAGGER_CONTRACT_VERSION, type TaggableSong, type TagResult } from '../tagger-core.js';
 import { formatEvidence } from '../tagger-evidence.js';
 import { hasTaggerSoundWords, taggerAcoustics } from '../sound-line.js';
@@ -67,8 +69,8 @@ export function tagPromptStamp(): string {
 // probe finds the fallback unreachable, the run drops its label and asks
 // those rows again through the primary, so they are work this count misses.
 export function tagModelLabels(): string[] {
-  const labels = [activeModelLabel()];
-  const fb = fallbackLeg();
+  const labels = [tagModelLabel()];
+  const fb = fallbackLeg(TAG_CALL_KIND);
   if (fb && !labels.includes(fb.label)) labels.push(fb.label);
   return labels;
 }

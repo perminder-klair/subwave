@@ -204,6 +204,26 @@ export function listPlays(opts: { limit?: number; offset?: number } = {}): { tot
   return { total, rows };
 }
 
+// One track's latest airings, newest first, by id only (the dossier's list;
+// the counts beside it fold a duplicate's twin in, this list does not).
+// Read off idx_plays_track_played.
+export interface TrackAiring {
+  playedAt: string;
+  showName: string | null;
+  requestedBy: string | null;
+  source: string | null;
+  transition: string | null;
+}
+
+export function playsForTrack(id: string, limit = 12): TrackAiring[] {
+  const n = Math.min(Math.max(Math.floor(limit), 1), 100);
+  return (requireDb().prepare(`
+    SELECT played_at, show_name, requested_by, source, transition
+    FROM plays WHERE track_id = ? ORDER BY played_at DESC LIMIT ?
+  `).all(id, n) as Array<{ played_at: string; show_name: string | null; requested_by: string | null; source: string | null; transition: string | null }>)
+    .map((r) => ({ playedAt: r.played_at, showName: r.show_name, requestedBy: r.requested_by, source: r.source, transition: r.transition }));
+}
+
 // The plays since `sinceIso`, oldest first, carrying only what the Stats page's
 // weekly recap and most-played lists count. Two weeks is a few thousand rows.
 export interface PlayTally {

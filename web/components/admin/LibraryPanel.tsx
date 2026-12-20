@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { ListMusic, Telescope, ArrowRight } from 'lucide-react';
+import { ListMusic, Telescope, ArrowRight, AudioLines } from 'lucide-react';
 import { useAdminAuth } from '../../lib/adminAuth';
 import TaggingPanel from './LibraryTaggingPanel';
 import { LibraryProvider, useLibrary } from './library/LibraryContext';
@@ -10,6 +10,7 @@ import { useTaggerControls } from './library/useTaggerControls';
 import BrowseTab from './library/tabs/BrowseTab';
 import SearchTab from './library/tabs/SearchTab';
 import EraReviewSection from './library/EraReviewSection';
+import SceneVocabSection from './library/SceneVocabSection';
 import TracksTab from './library/tabs/TracksTab';
 import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
@@ -61,11 +62,25 @@ function LibraryBody() {
   // the provider because only the panel knows the tab changed.
   useEffect(() => { clearSelection(); }, [tab, clearSelection]);
 
+  // The figures the tab strip shows beside a name. Only what waits on the
+  // operator is an alert; the never-play total is just a size.
+  const overview = tag.coverage?.overview;
+  const tabCounts = {
+    tracks: { n: tag.remaining ?? 0, alert: true, label: 'need tags' },
+    era: { n: overview?.attention.eraAlbums ?? 0, alert: true, label: 'albums to review' },
+    blocked: { n: overview?.blocked.total ?? 0, label: 'tracks never play' },
+  };
+
   return (
     // grid-cols-1: the implicit `auto` track is sized by min-content, so a
     // doorway card's un-shrinkable copy blew the column past a phone viewport.
     <div className="grid grid-cols-1 gap-5">
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <a href="/admin/library/stems" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft">
+          <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white"><AudioLines size={18} /></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Stems</span><span className="block truncate font-mono text-[10px] text-muted">Stem Blend · Stem Beats · transition data</span></span>
+          <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
+        </a>
         <a
           href="/admin/playlists"
           // min-w-0: a grid item's automatic minimum is min-content, which the
@@ -129,6 +144,9 @@ function LibraryBody() {
         discogsTagsOn={tag.discogsTagsOn}
         onToggleVocal={tag.toggleVocal}
         onVocalBackfill={tag.vocalBackfill}
+        wholeFileEnabled={tag.wholeFileEnabled}
+        wholeFileLocked={tag.wholeFileLocked}
+        onToggleWholeFile={tag.toggleWholeFile}
         quietEnabled={tag.quietEnabled}
         quietMinutes={tag.quietMins}
         onToggleQuiet={tag.toggleQuiet}
@@ -141,8 +159,9 @@ function LibraryBody() {
         onClearFailures={tag.clearFailures}
       />
 
-      <Tabs tab={tab} setTab={setTab} />
+      <Tabs tab={tab} setTab={setTab} counts={tabCounts} />
 
+      <div className="lib-tabpanel" role="tabpanel" aria-label={tab}>
       {tab === 'browse' && (
         <BrowseTab
           moods={moods} setMoods={setMoods}
@@ -171,7 +190,9 @@ function LibraryBody() {
 
       {tab === 'era' && <EraReviewSection />}
 
-      {tab !== 'blocked' && tab !== 'history' && selected.size > 0 && (
+      {tab === 'genres' && <SceneVocabSection />}
+
+      {tab !== 'blocked' && tab !== 'history' && tab !== 'genres' && selected.size > 0 && (
         <AddToPlaylistBar
           count={selected.size}
           playlists={playlists}
@@ -195,6 +216,7 @@ function LibraryBody() {
           taggerBusy={tag.busy}
         />
       )}
+      </div>
 
     </div>
   );

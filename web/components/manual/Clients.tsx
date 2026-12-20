@@ -65,6 +65,13 @@ export default function Clients() {
           iPad, or Google Play on Android. Install it like any other app, and it
           auto-updates from then on.
         </p>
+        <p className="text-muted">
+          On Android you can also install the APK from the app&rsquo;s GitHub releases
+          instead of Play. It gets small fixes on its own, but a new version means
+          downloading the next release, and it can&rsquo;t update a copy installed from
+          Play: uninstall that first, which forgets your saved stations. The release
+          notes say how to show it in Android Auto.
+        </p>
         <table className="bs-doc-table">
           <thead>
             <tr>
@@ -83,6 +90,15 @@ export default function Clients() {
                   rel="noreferrer"
                 >
                   Google Play ↗
+                </a>
+                , or the{' '}
+                <a
+                  href="https://github.com/getsubwave/app/releases/latest"
+                  className="bs-link"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  APK from GitHub ↗
                 </a>
               </td>
             </tr>

@@ -113,6 +113,9 @@ const defaultOwnershipRegistry = [
     reads: [{ callee: 'adminJson', method: 'GET', path: '/playlists/${}', signal: 'signal' }],
     consumers: [
       { file: 'PlaylistBuilderPanel.tsx', owner: 'fetchQuery', property: 'queryFn', count: 2 },
+      { file: 'playlist-builder/Crate.tsx', owner: 'fetchQuery', property: 'queryFn', count: 1 },
+      { file: 'playlist-builder/queries.ts', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'StemBeatsCueReadyList.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {
@@ -220,13 +223,6 @@ const allowed = new Map([
       callee: 'adminResponse',
       method: 'GET',
       path: /^\/library\/tagger\/logs\/\$\{\}$/,
-    }],
-  ])],
-  ['personas/helpers.ts', new Map([
-    ['random-avatar-download', {
-      callee: 'nativeFetch',
-      method: 'GET',
-      path: /^https:\/\/api\.dicebear\.com\/9\.x\/\$\{\}\/png\?seed=\$\{\}&size=\$\{\}$/,
     }],
   ])],
   ['playlist-builder/generate.ts', new Map([

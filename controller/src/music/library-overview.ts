@@ -13,11 +13,11 @@
 
 import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
-import { config } from '../config.js';
 import { countEraToReview, csvField } from './era-review.js';
 import { sqlTailRetakeDue } from './acoustics-plan.js';
 import { tailLoudnessCurveAvailable, tailRetakeSupport, wholeFileAvailable } from './analyzer.js';
 import { servedFilter } from './held-rows.js';
+import { wholeFileWanted } from './whole-file-switch.js';
 import { effectiveMinTrackSec, effectiveTrackLengthLimits, resolveActiveShow } from '../settings.js';
 
 const MIN_RECOUNT_MS = 60_000;
@@ -128,24 +128,14 @@ function parseList(v: unknown): string[] | null {
   }
 }
 
-function hasColumn(cols: Set<string>, c: string): boolean {
-  return cols.has(c);
-}
-
 /** The one row pass's SQL (exported so a test can pin its plan). */
 export function overviewRowsSql(): string {
-  const d = db.requireDb();
-  const cols = new Set((d.prepare('PRAGMA table_info(tracks)').all() as Array<{ name: string }>).map(c => c.name));
-  // Loudness as this station measures it. With the whole-file lane on
-  // (ANALYZE_WHOLE_FILE) that is `loudness_version >= 2`, and a library
-  // without the column has no whole-file figure. With it off (the default)
-  // nothing ever reaches v2, so the window figure counts: requiring v2 there
-  // read every station as 0 % DJ-ready.
-  const loud = !config.analyzer.wholeFile
-    ? 'loudness_lufs IS NOT NULL'
-    : hasColumn(cols, 'loudness_version')
-      ? 'loudness_lufs IS NOT NULL AND COALESCE(loudness_version, 1) >= 2'
-      : '0';
+  // Any loudness figure, window or whole-file, whether the whole-file lane
+  // (ANALYZE_WHOLE_FILE) is on or not. Requiring v2 with the lane on read a
+  // station as 0 % DJ-ready until the lane's first read of the whole library
+  // finished, which is every existing station once the lane became the
+  // default (#2585); a window figure is a real measurement the station airs on.
+  const loud = 'loudness_lufs IS NOT NULL';
   // Exactly the columns of idx_tracks_overview, so SQLite walks that index
   // (SCAN … USING COVERING INDEX) and never the wide rows (#1937). `genre` is
   // a generated column the index cannot carry: it is genres[0], rebuilt below.
@@ -264,7 +254,7 @@ const unreadableSql = (p = '') =>
 // lane's choice. A row out of retries is the analysis-gave-up count's.
 // `p` is required: the placeable check is a correlated subquery.
 const remeasureSql = (p: string) => tailRetakeSupport() === false ? '0' : sqlTailRetakeDue(p, {
-  edgesFirst: config.analyzer.wholeFile && wholeFileAvailable() !== false,
+  edgesFirst: wholeFileWanted() && wholeFileAvailable() !== false,
   tailLoudnessCurve: tailLoudnessCurveAvailable(),
 });
 const remeasureManualSql = (p: string) =>

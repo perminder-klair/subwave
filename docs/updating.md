@@ -49,6 +49,13 @@ The tag database is the expensive thing in there. It represents every LLM
 enrichment pass over your library; rebuilding it costs hours and tokens, not
 just a rescan.
 
+The archive is written as it is built, one file at a time, so neither the
+export nor a scheduled backup needs memory in proportion to the database, and
+a `library.db` past 2 GiB backs up and restores like a small one. A restore
+unpacks and checks the database before it changes anything: a damaged copy
+refuses the restore, rather than failing after your media and settings were
+already replaced.
+
 ### Or let the station take them for you
 
 The export above is a button someone has to press. **Admin → Settings → Backup
@@ -84,6 +91,10 @@ A few things worth knowing before you turn it on:
   find nothing due — but with the cadence set to `off` no run happens at all, so
   an orphan from before you switched it off stays until you switch it back on.
   It is inert, and safe to delete by hand.
+- **A run stops before the disk is full.** The archive's size is only known
+  once it is written, so the run measures the free space as it writes and stops
+  (deleting what it wrote) if continuing would leave less than 64 MB on the
+  `state/` volume. The next hourly check tries again.
 
 ### 2. Write down the version you're on
 
@@ -140,6 +151,42 @@ instead of "update complete". Re-run once the registry is reachable.
 If `update` warns that your compose files are behind the CLI, `sync` was
 skipped: run it, then run `subwave update` again.
 
+### Old images
+
+A pull never deletes the image it replaces. Each release's images stay on disk,
+tagged with their version on a pinned install and untagged on one following
+`latest`, and with eight or so images a release they add up to tens of GB in a
+few months. That space is in Docker's image store, not `state/`, so it's easy to
+mistake for the stem cache or the archive growing.
+
+```bash
+subwave update --prune             # this update, then the cleanup
+SUBWAVE_PRUNE_ON_UPDATE=1          # in .env: the same after every update
+```
+
+`--prune` runs only after an update that landed: a failed pull, build or `up`
+removes nothing. It removes SubWave's own images (those labelled
+`org.opencontainers.image.source=https://github.com/perminder-klair/subwave`, or
+named `ghcr.io/perminder-klair/subwave-*`) that are older than the release before
+the running one, names each image it removes, then says how much space that
+freed in all. It keeps:
+
+- the running release, and the release before it, so a rollback one release back
+  needs no download;
+- any image a container uses, running or stopped, from any compose project;
+- any release newer than the running one (left by a rollback);
+- an image carrying any tag outside `ghcr.io/perminder-klair/subwave-*`, such as
+  a backup you made with `docker tag … subwave-controller:keep`.
+
+If Docker can't describe an image the station runs, the cleanup removes nothing,
+since the release it keeps is counted from the one running.
+
+A SubWave stack with no containers protects nothing, so a second install on the
+same host loses its older images too. `subwave doctor` reports how much
+`--prune` would free, as an upper bound, since releases share layers.
+
+Build cache (clone installs) is separate: `docker builder prune` clears it.
+
 ### Images, no CLI
 
 ```bash
@@ -150,6 +197,11 @@ docker compose up -d
 Pin `SUBWAVE_VERSION` in `.env` first if you want a repeatable version rather
 than whatever `latest` resolves to today. Same flow with
 `-f docker-compose.byo.yml`.
+
+Old images stay behind here too ([Old images](#old-images)). Without the CLI,
+`docker image prune -a --filter label=org.opencontainers.image.source=https://github.com/perminder-klair/subwave`
+removes every SubWave image no container uses, the previous release and your own
+backup tags included.
 
 `pull` only refreshes images for the services your compose file already lists.
 When a release adds a service (the music `router`, for one), download the
@@ -163,7 +215,10 @@ release's `docker-compose.yml` (or `.byo.yml`) over yours first, keeping your
 ```
 
 Which is `git pull --ff-only` → `docker compose pull --ignore-buildable` →
-`docker compose build --pull` → `up -d --remove-orphans` → image prune.
+`docker compose build --pull` → `up -d --remove-orphans` → a prune of this
+stack's own dangling images (the builds the rebuild replaced, found by their
+`com.docker.compose.project` label; never another stack's). `subwave update` on
+a clone does the same, and `--prune` adds the older releases.
 
 Remember that **prod images `COPY` source at build time**. `docker compose
 restart controller` reruns the same baked-in code; a source change needs
@@ -272,6 +327,22 @@ with them. Two consequences worth knowing before you do it:
   with your library's tags still on the other source's track ids. Switch back
   to Navidrome in Admin → Music source *before* rolling back past it, so the
   re-link runs while the newer version is still there to do it.
+- **Whole-track beat grids need converting back first.** A version with
+  compact beat-grid storage (format 2) writes every new whole-track grid that
+  way, and an older version cannot read it. It does not simply measure the
+  grids again: a track picked to play is measured again, but the backfill and
+  the coverage counts see the stored row and count it as covered, so the rest
+  lose their on-air grid timing and are never re-measured. *Before* rolling
+  back past it, while the newer version is still running, convert them back:
+
+  ```bash
+  docker compose exec controller npm run beat-grid-encoding -- --to 1   # image installs
+  cd controller && npm run beat-grid-encoding -- --to 1                 # clone installs
+  ```
+
+  Only the newer version has this command, so it cannot be run after the
+  rollback. Stations that never turned on whole-track beat grids have none
+  to convert.
 
 So: rolling back **one release** is routine. Rolling back **several**, or
 across a release whose notes mention a schema change, is the case where you

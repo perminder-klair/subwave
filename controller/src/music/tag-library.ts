@@ -41,7 +41,7 @@ import { selectSeeds } from './seed-selector.js';
 import { selectEnrichIds } from './enrich-scope.js';
 import { vote, fuseNeighbours } from './tag-propagator.js';
 import { summariseEval, formatEvalSummary } from './propagation-eval.js';
-import { activeModelLabel } from '../llm/provider.js';
+import { tagModelLabel } from './tag-library/tag-model-label.js';
 import { setRawDebugStderrMirror } from '../llm/log.js';
 import { runAnalysisPass } from './analyze.js';
 import { adoptAndPrune } from './id-rotation.js';
@@ -199,7 +199,7 @@ async function main() {
   };
 
   logEvent('info', `Starting up — ${db.allTaggedIds().length.toLocaleString('en-GB')} tracks already tagged`);
-  logEvent('info', `Tagging model — ${activeModelLabel()}`);
+  logEvent('info', `Tagging model — ${tagModelLabel()}`);
   logEvent('info', `Embedding model — ${embeddings.activeModelLabel()} (dim=${embeddingDim})`);
   console.log(
     `[tag] batch=${tagBatchSize} maxRounds=${maxRounds} knnK=${knnK} ` +
@@ -234,7 +234,9 @@ async function main() {
   }
 
   const promptHash = tagPromptStamp();
-  const modelLabel = activeModelLabel();
+  // The tagging row's model (context routing), else the primary's: the label
+  // every answer is stamped with, so the stale check and the stamps agree.
+  const modelLabel = tagModelLabel();
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner
   // prints once.

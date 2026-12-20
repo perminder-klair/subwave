@@ -871,6 +871,30 @@ export function loadFacetState(facets: readonly Facet[]): Map<string, Map<Facet,
   return out;
 }
 
+// One track's stored facet rows, for the Observatory dossier: what each pass
+// made of this track, in FACETS order. A facet with no row was never attempted.
+export interface TrackFacetRow extends FacetCell {
+  facet: Facet;
+  unmeasurableReason: string | null;
+}
+
+export function trackFacetRows(id: string): TrackFacetRow[] {
+  const rows = requireDb()
+    .prepare('SELECT facet, status, version, attempts, reason, unmeasurable_reason, at FROM track_facet_status WHERE track_id = ?')
+    .all(id) as Array<{ facet: Facet; status: FacetStatus; version: number; attempts: number; reason: string | null; unmeasurable_reason: string | null; at: string | null }>;
+  return rows
+    .map((r) => ({
+      facet: r.facet,
+      status: r.status,
+      version: r.version,
+      attempts: r.attempts,
+      reason: r.reason,
+      unmeasurableReason: r.unmeasurable_reason,
+      at: r.at,
+    }))
+    .sort((a, b) => FACETS.indexOf(a.facet) - FACETS.indexOf(b.facet));
+}
+
 // Every catalogued track id, in the stable order the passes resume in.
 export function allTrackIdsOrdered(): string[] {
   return (requireDb().prepare('SELECT id FROM tracks ORDER BY id').all() as Array<{ id: string }>).map(r => r.id);

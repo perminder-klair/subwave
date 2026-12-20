@@ -35,7 +35,11 @@ router.get('/stats', requireAdmin, (req, res) => {
     const agentTimeoutMs = settings.get().llm?.agentTimeoutMs ?? 45000;
     const llm: any = summarizeLlm(recentCalls, { agentTimeoutMs });
     llm.provider = llmProvider.providerName();
-    llm.activeModel = llmProvider.activeModelLabel();
+    // The model the picks run on; with per-call models it can differ from the
+    // leg's own, which then rides beside it as legModel.
+    llm.activeModel = llmProvider.pickModelLabel();
+    const legModel = llmProvider.activeModelLabel();
+    if (legModel !== llm.activeModel) llm.legModel = legModel;
     llm.agentTimeoutMs = agentTimeoutMs;
     // Durable per-UTC-day tally, unlike the rings above. enabled:false with no cap.
     llm.budget = budgetStatus();

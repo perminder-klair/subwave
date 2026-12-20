@@ -6,7 +6,7 @@ import { definePickerTool } from '../defs.js';
 export default definePickerTool({
   name: 'recentByArtist',
   build: ({ collect, candidateLimit, emptyResult }) => tool({
-    description: 'A named artist\'s NEWEST releases in the library, latest first. Use this (not topSongsByArtist, which ranks by popularity) for "latest"/"newest"/"most recent" asks. Returns [] when the artist isn\'t in the library. Note: "latest in the library" — bounded by what has been added, not the artist\'s globally-newest release, so never present a result on air as their newest song outright.',
+    description: 'A named artist\'s newest releases in the library, latest first; use for "latest"/"newest" asks (topSongsByArtist ranks by popularity). [] when the artist isn\'t in the library. Newest in the library, not necessarily their newest release: never call it their newest song on air.',
     inputSchema: z.object({ artist: z.string() }),
     // Strict locks need a wider shelf; collect keeps release order through the
     // filters and cap so older eligible releases cannot displace the newest.

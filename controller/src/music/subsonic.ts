@@ -256,15 +256,7 @@ async function pingWithOnce({
   client?: string;
 }): Promise<{ ok: boolean; serverVersion?: string; serverType?: string; serverSoftwareVersion?: string; error?: string }> {
   try {
-    const salt = crypto.randomBytes(8).toString('hex');
-    const token = crypto.createHash('md5').update(pass + salt).digest('hex');
-    const probeUrl = new URL(`${url.replace(/\/$/, '')}/rest/ping`);
-    probeUrl.searchParams.set('u', user);
-    probeUrl.searchParams.set('t', token);
-    probeUrl.searchParams.set('s', salt);
-    probeUrl.searchParams.set('v', '1.16.1');
-    probeUrl.searchParams.set('c', client);
-    probeUrl.searchParams.set('f', 'json');
+    const probeUrl = probeRestUrl({ url, user, pass, client }, 'ping');
 
     subLog.recordHttpAttempt('ping', 'connection-test');
     const res = await fetch(probeUrl.toString(), { signal: AbortSignal.timeout(5000) });
@@ -288,6 +280,40 @@ async function pingWithOnce({
       return { ok: false, error: 'Navidrome did not respond within 5s' };
     }
     return { ok: false, error: describeTransportError('ping', err, url).message };
+  }
+}
+
+// A one-off REST address for credentials that are not the station's own (the
+// connection tests): salted token auth, as `call()` builds for the live ones.
+function probeRestUrl(target: { url: string; user: string; pass: string; client: string }, endpoint: string): URL {
+  const salt = crypto.randomBytes(8).toString('hex');
+  const token = crypto.createHash('md5').update(target.pass + salt).digest('hex');
+  const u = new URL(`${target.url.replace(/\/$/, '')}/rest/${endpoint}`);
+  u.searchParams.set('u', target.user);
+  u.searchParams.set('t', token);
+  u.searchParams.set('s', salt);
+  u.searchParams.set('v', '1.16.1');
+  u.searchParams.set('c', target.client);
+  u.searchParams.set('f', 'json');
+  return u;
+}
+
+/** How many tracks the server at `target` holds, from its scan status, for
+ * the setup wizard to show after a connection test. Null when the server
+ * doesn't say (not every Subsonic server counts) or doesn't answer in 4 s:
+ * the count is a courtesy, never a reason for a test to fail. */
+export async function trackCountWith(target: { url: string; user: string; pass: string; client?: string }): Promise<number | null> {
+  try {
+    const res = await fetch(probeRestUrl({ ...target, client: target.client ?? 'sub-wave-admin' }, 'getScanStatus').toString(), {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const sub = body?.['subsonic-response'];
+    const count = sub?.status === 'ok' ? Number(sub.scanStatus?.count) : NaN;
+    return Number.isInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
   }
 }
 
@@ -939,6 +965,21 @@ export async function getPlaylist(id, { signal, includeBlocked = false }: { sign
   return includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 
+// A playlist as the builder edits it: its own name, comment and visibility
+// beside every song it holds. Never-play tracks stay in, because the editor
+// saves the list it was shown and a filtered read would delete them from
+// Navidrome on the next save; the caller flags them instead.
+export async function getPlaylistDetail(id: string, { signal }: { signal?: AbortSignal } = {}) {
+  const r = await call('getPlaylist', { id }, { ...RETRY_FAST_TRANSPORT, signal });
+  const p = r.playlist || {};
+  return {
+    name: typeof p.name === 'string' ? p.name : '',
+    comment: typeof p.comment === 'string' ? p.comment : '',
+    public: !!p.public,
+    songs: (p.entry || []).filter((s: any) => !isStationArchive(s)),
+  };
+}
+
 // Playlist mutations: song-id lists ride the query string, so they are chunked
 // to keep URLs under length limits.
 const PLAYLIST_CHUNK = 100;
@@ -1312,13 +1353,14 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
 // and the controller's lastSeenKey dedup swallows the identical second fire at
 // cue-in. `subwave_clip="1"` stops the telnet rid helpers
 // (liquidsoap-control.ts) mistaking the clip for the track itself.
-export function getClipUri(song, clipPath: string, crossSec: number) {
+export function getClipUri(song, clipPath: string, crossSec: number, leadIntoId?: string) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
     `album="${escAnnotate(song.album)}"`,
     `subsonic_id="${escAnnotate(song.id)}"`,
     'subwave_clip="1"',
+    ...(leadIntoId ? [`subwave_stem_lead_into="${escAnnotate(leadIntoId)}"`] : []),
     `liq_cross_duration="${escAnnotate(crossSec)}"`,
     // The cue lead both clip seams were cut with (broadcast/stem-seam.ts):
     // radio.liq aligns the clip on it rather than on what `cross` buffered.

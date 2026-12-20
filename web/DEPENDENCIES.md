@@ -55,5 +55,21 @@ reads `tsconfig.test.json` and maps `tui` to its ESM file. Before upgrading it,
 run `npm test -- skins/tty`. `tuiScreen.test.ts` pins the cell and colour
 encoding the skin reads from tui's internals. Then look at the skin in a browser.
 
+`@winkfold/avatars` is pinned exactly: it is a new, single-author package, and
+the persona editor's Generate button rasterises its SVG to a stored WebP
+(`components/admin/personas/helpers.ts` `generateWinkfoldAvatar`), so a new
+release can change the face a name draws. It is loaded with a dynamic import
+on the first press, because `core` carries every pack's artwork. Before
+upgrading it, run `npm test -- winkfold-avatar`, which checks each offered pack
+still draws a still, self-contained SVG, then press Generate in a browser.
+
 Run `npm run lint`, `npm test`, and `npm run build` after dependency changes.
 For Zod changes, run the controller's checks and regenerate the schema mirror too.
+
+`@ui-sdk/core` and `@ui-sdk/react` are pinned exactly (0.1.0-beta.13): they are a
+beta, and the vendored Liquid Glass controls (`components/liquid-glass/README.md`)
+take their behaviour (keyboard, focus, ARIA) from that exact release. Move them
+only together with a re-vendor of those files, to the versions the library's own
+`package.json` names, then look at the Glass skin with and without `?lite=1`.
+They serve only the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt); the admin forms
+stay on Radix.

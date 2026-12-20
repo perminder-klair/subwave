@@ -29,7 +29,6 @@ test('legacy hydration defaults to improvising and hides the line editor', () =>
   const { html, identMode } = renderBehavior(persona);
   assert.equal(identMode, 'improvise');
   assert.match(html, /Station ID mode/);
-  assert.match(html, /Choose how this persona delivers station IDs/);
   assert.doesNotMatch(html, /<textarea/);
 });
 
@@ -38,11 +37,10 @@ test('verbatim mode renders the operator lines and connects their description', 
   const { html, identMode } = renderBehavior(persona);
   assert.equal(identMode, 'verbatim');
   assert.match(html, /Station ID mode/);
-  assert.match(html, /Choose how this persona delivers station IDs/);
   assert.match(html, /Station ID lines/);
   assert.match(html, /<textarea[^>]*aria-describedby="[^"]+"[^>]*>First ID\.\nSecond ID\.\n<\/textarea>/);
-  assert.match(html, /One complete ID per line/);
-  assert.match(html, /With no lines, IDs remain improvised/);
+  assert.match(html, /One ID per line/);
+  assert.match(html, /With no lines, IDs stay improvised/);
 });
 
 test('Improvise keeps retained invalid lines and their validation error visible', () => {
@@ -57,13 +55,13 @@ test('Improvise keeps retained invalid lines and their validation error visible'
   assert.match(html, /<textarea[^>]*aria-invalid="true"/);
   assert.ok(html.includes(line));
   assert.ok(html.includes(error));
-  assert.match(html, /These lines are unused in Improvise mode/);
+  assert.match(html, /Not read while the mode is Improvise/);
 });
 
 test('Improvise keeps valid retained lines visible without an error', () => {
   const { html } = renderBehavior({ ...base(), identLines: ['Saved ID.'] });
   assert.match(html, /<textarea[^>]*>Saved ID\.<\/textarea>/);
-  assert.match(html, /These lines are unused in Improvise mode/);
+  assert.match(html, /Not read while the mode is Improvise/);
 });
 
 test('Improvise keeps an active lines error visible even with no retained lines', () => {

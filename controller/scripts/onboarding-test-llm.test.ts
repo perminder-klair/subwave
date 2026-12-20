@@ -120,3 +120,65 @@ test('a key with a control character is refused before any call, without echoing
   }
   assert.equal(outbound, 0, 'a malformed key reached a provider');
 });
+
+// Ollama on the host behind a firewall that drops Docker's connections: the
+// test says so, with the rule, instead of "fetch failed".
+test('an Ollama the station cannot reach is explained, not reported as fetch failed', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+    if (target.startsWith(base)) return realFetch(url, init);
+    throw new TypeError('fetch failed', {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    });
+  }) as typeof fetch);
+
+  const res = await fetch(`${base}/onboarding/test-llm`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'ollama', model: 'llama3.2', ollamaUrl: 'http://host.docker.internal:11434' }),
+  });
+  const body = await res.json() as { ok: boolean; error: string };
+  assert.equal(body.ok, false);
+  assert.match(body.error, /Can't reach Ollama at http:\/\/host\.docker\.internal:11434/);
+  assert.match(body.error, /sudo ufw allow proto tcp from 172\.16\.0\.0\/12 to any port 11434/);
+});
+
+// The web wizard sends the station's name, and the test then asks for the
+// DJ's first line on it (shown, and spoken by the Voice step). Without a name
+// the ask is the single word it always was, which the terminal wizard relies on.
+test('a station name turns the test into the DJ\'s first line; without one it asks for OK', async (t) => {
+  const realFetch = globalThis.fetch;
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+    if (target.startsWith(base)) return realFetch(url, init);
+    asked.push(typeof init?.body === 'string' ? init.body : '');
+    return new Response(JSON.stringify({
+      id: 'x', object: 'chat.completion', created: 0, model: 'm',
+      choices: [{ index: 0, message: { role: 'assistant', content: '  "Good evening,\nthis is Night Drive."  ' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch);
+
+  const ask = async (extra: Record<string, unknown>) => {
+    const res = await fetch(`${base}/onboarding/test-llm`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'openai-compatible', model: 'm', baseUrl: 'http://llm.test/v1', ...extra }),
+    });
+    return await res.json() as { ok: boolean; sample: string };
+  };
+
+  const plain = await ask({});
+  assert.equal(plain.ok, true);
+  assert.match(asked.at(-1)!, /Reply with the single word OK\./);
+
+  // A name with a quote and a line break goes into the prompt as one plain line.
+  const named = await ask({ station: 'Night "Drive"\nFM' });
+  assert.equal(named.ok, true);
+  assert.equal(named.sample, '"Good evening, this is Night Drive."');
+  const prompt = asked.at(-1)!;
+  assert.match(prompt, /radio station called \\"Night Drive FM\\"/);
+  assert.doesNotMatch(prompt, /single word OK/);
+});

@@ -65,8 +65,17 @@ const FADE = {
   outro: { startMs: 205_300, ending: 'fade' as const, loudnessCurve: curveOf(LEVELS) },
 };
 
-async function coldLoad(stored: Record<string, unknown>) {
-  await coldLoadSettings(stored);
+// A station past the recommended-defaults upgrade (settings/defaults-upgrade.ts)
+// with the trim and the audible end both stored off, so each case below turns
+// on exactly what it names. `bare` loads the stored object as written.
+async function coldLoad(stored: Record<string, unknown>, { bare = false } = {}) {
+  if (bare) {
+    await coldLoadSettings(stored);
+    return;
+  }
+  const transitions = { fadeAudibleEnd: false, ...(stored.transitions as object | undefined) };
+  const silenceTrim = { enabled: false, ...(stored.silenceTrim as object | undefined) };
+  await coldLoadSettings({ defaultsRevision: 1, ...stored, transitions, silenceTrim });
 }
 
 // ── E computation ────────────────────────────────────────────────────────────
@@ -125,10 +134,10 @@ test('outro_json keeps a valid curve and drops a malformed one', () => {
 // ── settings ─────────────────────────────────────────────────────────────────
 
 test('absent/malformed settings coerce to off and 20 dB', async () => {
-  await coldLoad({});
+  await coldLoad({}, { bare: true });
   assert.equal(settings.get().transitions.fadeAudibleEnd, false);
   assert.equal(settings.get().transitions.fadeAudibleEndDb, 20);
-  await coldLoad({ transitions: { fadeAudibleEnd: 'yes', fadeAudibleEndDb: 'loud' } });
+  await coldLoad({ transitions: { fadeAudibleEnd: 'yes', fadeAudibleEndDb: 'loud' } }, { bare: true });
   assert.equal(settings.get().transitions.fadeAudibleEnd, false);
   assert.equal(settings.get().transitions.fadeAudibleEndDb, 20);
   for (const db of [14.9, 35.1, -20, Number.NaN, null, '25']) {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { resolveActiveStationDir } from './stations/resolve.js';
 import { migrateNavidromeProfiles } from './stations/navidrome-migration.js';
-import { envBool, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
+import { envBoolOrUnset, envEnum, envFloat, envInt, envStr, envUrl } from './util/env.js';
 
 // Shared state ROOT. Compose passes STATE_DIR=/var/sub-wave; native dev falls
 // back to the repo-local state/ dir.
@@ -100,10 +100,11 @@ export const config = {
     // runs those in their own lane (no model, one CPU thread each), so they can
     // go wider than ANALYZE_CONCURRENCY. Capped by the sidecar's own figure.
     wholeFileConcurrency: envInt('ANALYZE_WHOLE_FILE_CONCURRENCY', 4, { min: 1, max: 32 }),
-    // Opt-in backfill of the whole-file facets on every regular analysis run
-    // (off = upgrade byte-identical). Without it they run only when asked for
-    // (`npm run analyze -- --facets loudness,edges`).
-    wholeFile: envBool('ANALYZE_WHOLE_FILE', false),
+    // ANALYZE_WHOLE_FILE as the env sets it: true/false when set, null when
+    // unset. Set, it wins over the admin toggle (settings.audio.wholeFile);
+    // unset, the toggle decides, and it is on by default (#2585). Read the
+    // lane through music/whole-file-switch.ts `wholeFileWanted()`, never here.
+    wholeFile: envBoolOrUnset('ANALYZE_WHOLE_FILE', 'the Library toggle'),
     // The most tails a regular run's automatic tail retake takes (#2482); the
     // rest go next run. A retake is one tail-window request, plus a Demucs
     // tail pass with vocal detection on, so the first run after an upgrade
@@ -200,6 +201,7 @@ export const config = {
     // On-demand SFX channel; radio.liq's sfx_queue mixes it UNDER the DJ voice.
     sfxFile: `${STATE_DIR}/sfx.txt`,
     autoPlaylist: `${STATE_DIR}/auto.m3u`,
+    streamClockFile: `${STATE_DIR}/stream-clock.json`,
     nowPlayingFile: `${STATE_DIR}/now-playing.json`,
     // Written by radio.liq when a jingle starts (#997). Jingles play outside the
     // voice serialiser, so airVoice reads this to hold spoken segments until the
@@ -263,8 +265,11 @@ export const config = {
     // Count-based hard no-repeat guard: neither pick path re-airs any of the last
     // N DISTINCT plays. Non-relaxable — it survives the filterPickerCandidates
     // starvation cascade. Clamped to library size at use (37.5% ceiling), so a
-    // small catalogue never fully blocks; 0 disables. Seeds the admin-tunable
-    // settings.llm.noRepeatWindow (env wins); listener requests stay exempt.
+    // small catalogue never fully blocks; 0 disables. NO_REPEAT_WINDOW only
+    // seeds the default of the admin-tunable settings.llm.noRepeatWindow
+    // (settings/defaults.ts): a value saved in Settings wins over it, and since
+    // every save writes the whole llm block, a station that has saved anything
+    // keeps its stored window whatever the env says. Listener requests stay exempt.
     noRepeatWindow: envInt('NO_REPEAT_WINDOW', 250, { min: 0 }),
   },
   curiosity: {

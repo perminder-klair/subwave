@@ -12,7 +12,7 @@ import RequestLine from './RequestLine';
 import StudioDesk from './StudioDesk';
 import ThemeCoats from './ThemeCoats';
 import styles from './landing.module.css';
-import { APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/appLinks';
+import { ANDROID_APK_URL, APP_STORE_URL, GOOGLE_PLAY_URL } from '@/lib/appLinks';
 
 // The landing page's sections, in reading order. Each is one headline, a
 // sentence or two, and one thing to look at; the detail lives in the manual.
@@ -332,6 +332,9 @@ export function TuneIn() {
               </a>
               <a href={GOOGLE_PLAY_URL} target="_blank" rel="noreferrer" className={styles.btnPaper}>
                 Google Play <span aria-hidden="true">↗</span>
+              </a>
+              <a href={ANDROID_APK_URL} target="_blank" rel="noreferrer" className={styles.textLink}>
+                Android APK <span aria-hidden="true">↗</span>
               </a>
             </span>
           </div>

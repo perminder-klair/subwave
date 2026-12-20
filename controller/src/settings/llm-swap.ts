@@ -42,6 +42,8 @@ export const LLM_LEG_FIELDS = [
   'compatibleMode',
   'reasoning',
   'reasoningEffort',
+  'callRouting',
+  'callModels',
   'toolChoice',
   'discoverySteps',
   'numCtx',

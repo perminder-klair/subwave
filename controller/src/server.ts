@@ -2,7 +2,7 @@ import { showPreparation } from './broadcast/show-preparation.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
-import { config } from './config.js';
+import { config, STATE_DIR } from './config.js';
 import { envIssues } from './util/env.js';
 import * as settings from './settings.js';
 import { logCompatDetection } from './routes/settings/core.js';
@@ -54,6 +54,7 @@ import { router as webhooksRoutes } from './routes/webhooks.js';
 import { router as scrobbleRoutes } from './routes/scrobble.js';
 import { router as likesRoutes } from './routes/likes.js';
 import { router as lyricsRoutes } from './routes/lyrics.js';
+import { router as nowPlayingPeaksRoutes } from './routes/now-playing-peaks.js';
 import { router as personasRoutes } from './routes/personas.js';
 import { router as showsRoutes } from './routes/shows.js';
 import { router as steerRoutes } from './routes/steer.js';
@@ -71,11 +72,13 @@ import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
 import { router as accessRoutes } from './routes/access.js';
 import { attachMicSocket, router as micRoutes } from './routes/mic.js';
+import { router as mixingDeskRoutes } from './routes/mixing-desk.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
 import { getSetupStatus } from './setup/firstRun.js';
 import * as library from './music/library.js';
+import { runPendingDbMaintenance } from './music/db-maintenance-state.js';
 
 // Fail fast in production if the admin gate isn't configured.
 assertAdminConfigured();
@@ -114,6 +117,12 @@ function shutdown(signal: string): void {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
+// "Vacuum on next restart" (Settings → Backup → Database maintenance).
+// Runs before anything opens the library for service, synchronously, and is
+// never fatal: a refusal or a failure is recorded and logged, and the boot
+// goes on with the database as it is (music/db-maintenance-state.ts).
+const dbMaintenanceRun = runPendingDbMaintenance({ stateDir: STATE_DIR });
+
 const app = express();
 
 configureHttp(app);
@@ -149,6 +158,7 @@ app.use(webhooksRoutes);
 app.use(scrobbleRoutes);
 app.use(likesRoutes);
 app.use(lyricsRoutes);
+app.use(nowPlayingPeaksRoutes);
 app.use(personasRoutes);
 app.use(showsRoutes);
 app.use(steerRoutes);
@@ -164,6 +174,7 @@ app.use(doctorRoutes);
 app.use(connectRoutes);
 app.use(mcpRoutes);
 app.use(nowPlayingFileRoutes);
+app.use(mixingDeskRoutes);
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(httpErrorHandler);
 
@@ -184,6 +195,13 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.log(`[hosted] SUB/WAVE Cloud station${ceiling ? `; streams capped at ${ceiling} kbps` : ''}`);
   }
 
+  // The boot's database maintenance run, if one was flagged, in the booth log.
+  if (dbMaintenanceRun) {
+    const r = dbMaintenanceRun;
+    queue.log(r.ok ? 'scheduler' : 'warn', r.ok
+      ? `[db-maintenance] boot run done: ${((r.beforeBytes ?? 0) / 1048576).toFixed(1)} MB → ${((r.afterBytes ?? 0) / 1048576).toFixed(1)} MB${r.rollbackCopy ? `; rollback copy ${r.rollbackCopy}` : ''}`
+      : `[db-maintenance] boot run ${r.refused ? 'refused' : 'failed'}: ${r.error}; started on the database as it is`);
+  }
   // Malformed env vars already fell back and warned on stdout; repeat them into
   // the booth log, which is the surface an operator actually reads.
   for (const issue of envIssues()) {
@@ -229,6 +247,18 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Layer persisted settings over the static config defaults
   try {
     await settings.load();
+    // Recommended defaults this upgrade turns on (settings/defaults-upgrade.ts),
+    // saved once before the mixer files are checked. A failed save leaves them
+    // on in memory and is tried again next boot; it never stops the boot.
+    try {
+      const upgraded = await settings.applyPendingDefaultsUpgrade();
+      if (upgraded) {
+        console.log(`[settings] ${upgraded}`);
+        queue.log('scheduler', upgraded);
+      }
+    } catch (err) {
+      console.warn(`[settings] could not save the recommended defaults: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const s = settings.get();
     const { rewroteMountFiles } = await settings.ensureLiquidsoapSettingsFile();
     // A ceiling change (or a hand edit) reached the mount files at boot; the
@@ -384,6 +414,15 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.error('[tagger] restart recovery failed:', err.message);
   }
 
+  // The first analysis after setup, still owed when the controller stopped
+  // (setup/first-analysis.ts). After the orphan recovery above, so the slot it
+  // reads is this process's own; not awaited, since a try can probe the analyzer.
+  void import('./setup/first-analysis.js')
+    .then(({ resumeFirstAnalysisAtBoot }) => resumeFirstAnalysisAtBoot())
+    .catch((err: unknown) => {
+      console.error('[first-analysis] boot resume failed:', err instanceof Error ? err.message : err);
+    });
+
   // So a restart doesn't re-air the same "on this day" fact (#577).
   try {
     const n = loadCuriosityLedger();
@@ -397,6 +436,12 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // every restart (#1256). Bounded internally, so never a boot hang.
   await startListenerMonitor();
   queue.startWatcher();
+  // Open the library off the boot path, then stamp the seam read's BPM/key on
+  // rows that lack it: recovered ones, and a play the watcher saw before the
+  // library was open (#2584). Never fatal, never awaited.
+  void library.load()
+    .then(() => { queue.backfillLibraryMix(); })
+    .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

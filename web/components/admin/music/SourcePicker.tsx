@@ -4,6 +4,7 @@
 // and the onboarding wizard. Utilities only (no admin-root helpers), because
 // the wizard renders outside .admin-root. The cards come from sourceOptions().
 
+import type { ReactNode } from 'react';
 import { cn } from '../../../lib/cn';
 import type { SourceChoice, SourceOption } from './sourceDraft';
 
@@ -18,9 +19,11 @@ interface SourcePickerProps {
   label?: string;
   /** Two columns at most: for a narrow container such as the wizard's. */
   narrow?: boolean;
+  /** A last tile that is not a source: the admin's "install a plugin". */
+  trailing?: ReactNode;
 }
 
-export function SourcePicker({ options, value, onChange, onAir, onAirProblem, label = 'Where is your music?', narrow }: SourcePickerProps) {
+export function SourcePicker({ options, value, onChange, onAir, onAirProblem, label = 'Where is your music?', narrow, trailing }: SourcePickerProps) {
   return (
     <div role="radiogroup" aria-label={label} className={cn('grid grid-cols-1 gap-2.5 sm:grid-cols-2', !narrow && 'xl:grid-cols-3')}>
       {options.map((o) => {
@@ -68,6 +71,7 @@ export function SourcePicker({ options, value, onChange, onAir, onAirProblem, la
           </button>
         );
       })}
+      {trailing}
     </div>
   );
 }

@@ -1,8 +1,5 @@
 'use client';
 
-import { eventTurnSummary, turnText } from '../../../lib/sessionFeed';
-import type { SessionTurn } from '../../../lib/types';
-import { Toggle } from '../ui';
 import { type LucideIcon } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import type { SortKey, SortState } from './types';
@@ -65,43 +62,6 @@ export function SegmentButton({ label, icon: Icon, busyHere, anyBusy, onFire }: 
       <span className="seg-cta">{busyHere ? 'on air' : 'fire'}</span>
     </button>
   );
-}
-
-interface ToggleRowProps {
-  label: string;
-  desc: string;
-  on: boolean;
-  disabled?: boolean;
-  onToggle: () => void;
-}
-
-export function ToggleRow({ label, desc, on, disabled, onToggle }: ToggleRowProps) {
-  return (
-    <div className="flex items-center gap-2.5">
-      <div className="flex-1">
-        <div className="text-[12px] font-bold">{label}</div>
-        <div className="text-[10px] text-muted">{desc}</div>
-      </div>
-      <Toggle on={on} disabled={disabled} onClick={onToggle} ariaLabel={label} />
-    </div>
-  );
-}
-
-export function classTone(cls: string): string {
-  switch (cls) {
-    case 'voice':
-    case 'track':
-      return 'accent';
-    default:
-      return 'muted';
-  }
-}
-
-// Long `event` turns render as a one-line summary; the raw pick prompt never shows
-// here (it lives in the session JSON).
-export function BoothTurnText({ turn }: { turn: SessionTurn }) {
-  // Deliberately not markdown-rendered — booth turns are speech scripts.
-  return <span className="break-words text-ink">{eventTurnSummary(turn) ?? turnText(turn)}</span>;
 }
 
 export function oneLine(s: unknown, n = 80): string {

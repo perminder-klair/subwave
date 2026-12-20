@@ -89,9 +89,13 @@ test('each kind of route needs its scope, and anything unknown needs admin', () 
   assert.equal(need('GET', '/schedule/next-change'), 'read');
   assert.equal(need('POST', '/restart-mixer'), 'stream');
   assert.equal(need('POST', '/stream-stop'), 'stream');
-  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export', '/listeners/connections'])
+  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export', '/listeners/connections', '/library/db-maintenance'])
     assert.equal(need('GET', sensitive), 'admin', sensitive);
   assert.equal(need('POST', '/settings'), 'admin');
+  // The maintenance card's writes need admin like any write; its read too.
+  for (const [method, path] of [['POST', '/library/db-maintenance/report'], ['POST', '/library/db-maintenance/vacuum-on-restart'], ['DELETE', '/library/db-maintenance/rollback/:name']])
+    assert.equal(need(method, path), 'admin', `${method} ${path}`);
+  assert.equal(need('GET', '/library/db-maintenanceX'), 'read', 'only the maintenance routes, not a name that starts the same');
   assert.equal(need('POST', '/a/route/added/later'), 'admin');
   assert.equal(need('GET', '/tokens/me'), 'token');
   assert.equal(scopesMeet(['admin'], 'stream'), true);

@@ -204,7 +204,9 @@ This runs:
    config actually changed get recreated. Listeners on `/stream.mp3` only
    notice a hiccup if the broadcast container restarts (rare — it's a
    pinned image version).
-5. `docker image prune -f`
+5. `docker image prune -f --filter label=com.docker.compose.project=<project>`
+   — this stack's own dangling images, the builds step 3 replaced. Never
+   another stack's.
 
 If a deploy goes wrong, roll back:
 
@@ -249,6 +251,10 @@ du -sh state/*
 Logs Liquidsoap writes go to `state/logs/radio.log`.
 Hourly stream archives go to `state/archive/YYYY-MM-DD/HH-00.mp3`
 — prune these on a cron if you don't want unbounded growth.
+Old SubWave images grow too, outside `state/`: `subwave update --prune` removes
+the releases older than the one before the running release
+([docs/updating.md](docs/updating.md#old-images)), and `docker builder prune`
+clears a clone's build cache.
 
 ## 9. Bring your own reverse proxy
 

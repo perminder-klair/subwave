@@ -224,5 +224,13 @@ export function resolveCompatibleMode<T extends { provider?: string; compatibleM
   if (!fresh(hit, Date.now()) && String((cfg as any).baseUrl || '').trim()) {
     void detectCompatibleMode(cfg);
   }
-  return { ...cfg, compatibleMode: hit?.mode ?? 'local', compatibleModeSetting: 'auto' };
+  // `compatServer` names what was detected, so a server-specific body rule
+  // (capabilities.ts ollamaBehindCompatible) can follow it. Absent until a
+  // probe has named one, so an undetected leg is driven exactly as before.
+  return {
+    ...cfg,
+    compatibleMode: hit?.mode ?? 'local',
+    compatibleModeSetting: 'auto',
+    ...(hit?.server ? { compatServer: hit.server } : {}),
+  };
 }

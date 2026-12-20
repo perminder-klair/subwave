@@ -34,7 +34,7 @@ const express = (await import('express')).default;
 const settings = await import('../src/settings.js');
 const { router: djRouter } = await import('../src/routes/dj.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { buildSeamRead, readSeamMarkers } = await import('../src/broadcast/seam-read.js');
+const { buildSeamRead, noteSpokenClip, readSeamMarkers, resetSpokenClips } = await import('../src/broadcast/seam-read.js');
 const { SEAM_EFFECTS, seamReadSchema, seamMarkersSchema, MIX_DROP_REASON_LABELS } = await import('../src/schemas/transitions.js');
 const { bedUri } = await import('../src/broadcast/beds.js');
 const RADIO_LIQ = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'liquidsoap', 'radio.liq');
@@ -210,6 +210,27 @@ test('markers: a spoken clip carries its measured length', () => {
   assert.equal(readSeamMarkers().voice?.durationSec, 2.5);
 });
 
+// The mixer's marker names its latest clip only, so an exchange's lines each
+// replace the one before: `voices` is every clip that aired lately, with who
+// spoke, from the queue's own record.
+test('markers: every line of an exchange is listed, oldest first, until it ages out', () => {
+  resetSpokenClips();
+  const at = 1_800_000_100_000;
+  assert.equal(readSeamMarkers(at).voices, undefined);
+  noteSpokenClip({ voiceId: 'b2', airedAt: at + 4000, channel: 'say', kind: 'banter', personaName: 'Mara', durationMs: 3120 });
+  noteSpokenClip({ voiceId: 'b1', airedAt: at, channel: 'say', kind: 'banter', personaName: null, durationMs: 3940 });
+  // Heard twice, listed once; an unmeasured air time is not a clip on the clock.
+  noteSpokenClip({ voiceId: 'b1', airedAt: at, channel: 'say', kind: 'banter', durationMs: 3940 });
+  noteSpokenClip({ voiceId: 'b3', airedAt: null, channel: 'say', kind: 'banter', durationMs: 2000 });
+  assert.deepEqual(readSeamMarkers(at + 8000).voices, [
+    { startedAt: at, voiceId: 'b1', channel: 'say', kind: 'banter', durationSec: 3.9 },
+    { startedAt: at + 4000, voiceId: 'b2', channel: 'say', kind: 'banter', personaName: 'Mara', durationSec: 3.1 },
+  ]);
+  // Aged by its end: the first line goes two minutes after it stopped.
+  assert.deepEqual(readSeamMarkers(at + 3900 + 120_500).voices?.map(v => v.voiceId), ['b2']);
+  assert.equal(readSeamMarkers(at + 4000 + 3100 + 120_500).voices, undefined);
+});
+
 test('markers: a bed carries the length the controller cut it to, and its two fades', () => {
   writeFileSync(config.liquidsoap.bedPlayingFile, JSON.stringify({
     filename: '/beds/b.mp3', startedAt: 1_800_000_040, durationSec: 31.5, crossSec: 6, entrySec: 8,
@@ -353,6 +374,79 @@ test('GET /dj/seam counts the forecast from the heard time after a jingle', asyn
     assert.ok(body.upcoming[0].airsAt && Math.abs(body.upcoming[0].airsAt - (heard + 192_000)) < 2_000);
   } finally {
     q.current = null;
+    q.upcoming = [];
+  }
+});
+
+// #2584: a queued item carries only id/title/artist, so the read takes BPM and
+// key from the stamp push() took off the library, in mixAnalysisFor's order:
+// the track's own analysis first.
+test('bpm and key come from the track, else the library stamp, never zero', () => {
+  const stamped = item({ title: 'Stamped' }, { sent: true, libraryMix: { bpm: 124, musicalKey: '8A' } });
+  const own = item({ title: 'Own', bpm: 98 }, { sent: true, libraryMix: { bpm: 124, musicalKey: '8A' } });
+  const partial = item({ title: 'Partial' }, { sent: true, libraryMix: { bpm: null, musicalKey: '5B' } });
+  const read = buildSeamRead(input({
+    current: stamped,
+    upcoming: [own, partial],
+    timing: [{ durationSec: null, airsInSec: null }, { durationSec: null, airsInSec: null }],
+  }));
+  seamReadSchema.parse(read);
+  assert.equal(read.current?.bpm, 124);
+  assert.equal(read.current?.musicalKey, '8A');
+  // The track's own analysis wins as a pair, as in mixAnalysisFor.
+  assert.equal(read.upcoming[0].bpm, 98);
+  assert.equal(read.upcoming[0].musicalKey, undefined);
+  const json = JSON.parse(JSON.stringify(read));
+  assert.equal('bpm' in json.upcoming[1], false);
+  assert.equal(json.upcoming[1].musicalKey, '5B');
+});
+
+test('push() stamps the library\'s bpm and key, and GET /dj/seam reads them', async () => {
+  const db = await import('../src/music/library-db.js');
+  const library = await import('../src/music/library.js');
+  await library.load();
+  // A queued track's lyric lookup would reach LRCLIB; this test stays offline.
+  await settings.update({ lyrics: { enabled: false } } as never);
+  db.upsertTrackMeta('seam-bpm', { title: 'Seam BPM', artist: 'A', album: 'B', albumId: 'b', artistId: 'a', duration: 200 });
+  db.getDb()!.prepare(`UPDATE tracks SET bpm = 126, musical_key = '9A' WHERE id = 'seam-bpm'`).run();
+  const before = q.drainToLiquidsoap;
+  q.drainToLiquidsoap = async () => {};
+  try {
+    const pos = await queue.push({ track: { id: 'seam-bpm', title: 'Seam BPM', artist: 'A' } as any, allowDuplicate: true });
+    assert.ok(pos >= 0, `queued (${pos})`);
+    assert.deepEqual(q.upcoming.at(-1).libraryMix, { bpm: 126, musicalKey: '9A' });
+    const body = seamReadSchema.parse(await (await fetch(`${base}/dj/seam`, { headers: auth })).json());
+    const row = body.upcoming.find(r => r.id === 'seam-bpm');
+    assert.equal(row?.bpm, 126);
+    assert.equal(row?.musicalKey, '9A');
+  } finally {
+    q.drainToLiquidsoap = before;
+    q.upcoming = [];
+  }
+});
+
+// A row recovered from an older queue.json, or a play seen before the library
+// opened, has no stamp: boot backfills it once the library is open (#2584).
+test('backfillLibraryMix stamps unstamped rows and keeps existing stamps', async () => {
+  const db = await import('../src/music/library-db.js');
+  const library = await import('../src/music/library.js');
+  await library.load();
+  db.upsertTrackMeta('seam-backfill', { title: 'Backfill', artist: 'A', album: 'B', albumId: 'b', artistId: 'a', duration: 200 });
+  db.getDb()!.prepare(`UPDATE tracks SET bpm = 110, musical_key = '3B' WHERE id = 'seam-backfill'`).run();
+  const beforeCurrent = q.current;
+  const kept = { bpm: 99, musicalKey: '1A' };
+  q.current = { track: { id: 'seam-backfill', title: 'Backfill', artist: 'A' }, requestedBy: null, source: 'auto' };
+  q.upcoming = [
+    { track: { id: 'seam-backfill', title: 'Backfill', artist: 'A' }, libraryMix: kept },
+    { track: { id: 'not-in-library', title: 'Nope', artist: 'A' } },
+  ];
+  try {
+    assert.equal(queue.backfillLibraryMix(), 1);
+    assert.deepEqual(q.current.libraryMix, { bpm: 110, musicalKey: '3B' });
+    assert.equal(q.upcoming[0].libraryMix, kept);
+    assert.equal(q.upcoming[1].libraryMix, undefined);
+  } finally {
+    q.current = beforeCurrent;
     q.upcoming = [];
   }
 });

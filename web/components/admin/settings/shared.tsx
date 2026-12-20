@@ -149,6 +149,10 @@ export interface LlmFallbackForm {
   reasoning: boolean;
   // The level On asks for, per leg (#2296); read only where the leg can express one.
   reasoningEffort: 'default' | 'low' | 'medium' | 'high';
+  // Per-call models (CallModelsTable), read while callRouting is on; a
+  // swap moves both between the legs.
+  callRouting: boolean;
+  callModels: Record<string, string>;
   // Per-leg, like the primary's: a swap moves it between the legs.
   toolChoice: string;
   discoverySteps: number;
@@ -175,6 +179,9 @@ export interface LlmForm {
   reasoning: boolean;
   // The level On asks for, per leg (#2296); read only where the leg can express one.
   reasoningEffort: 'default' | 'low' | 'medium' | 'high';
+  // Per-call models, read while callRouting is on.
+  callRouting: boolean;
+  callModels: Record<string, string>;
   toolChoice: string;
   pickerAgent: boolean;
   trackSelection: 'agentic' | 'shortlist';
@@ -217,7 +224,7 @@ export interface EmbeddingEnrichmentForm {
   lyrics: boolean;
 }
 
-/** Energy from the measured audio (music/propagated-energy.ts); both opt-in. */
+/** Energy from the measured audio (music/propagated-energy.ts); fillEmpty is on by default, overruleLlm opt-in. */
 export interface AudioEnergyForm {
   fillEmpty: boolean;
   overruleLlm: boolean;
@@ -326,14 +333,20 @@ export interface LoudnessForm {
 }
 
 export interface TransitionsForm {
-  pairDrain: boolean;   // hold picks until the successor is known (#749 fix)
-  stemBlends: boolean;  // pre-rendered stem-blend seams (needs pairDrain + stem cache)
+  stemsEnabled: boolean;
+  pairDrain: boolean;   // hold picks until the successor is known (#749 fix); every stem transition needs it
+  stemsStyle: 'legacy' | 'new-style';
+  cacheNewStyleStems: boolean;
+  newStyleStemBlends: boolean;
+  newStyleStemBeats: boolean;
+  stemBlends: boolean;  // pre-rendered Legacy stem-blend seams (uses the stem cache)
   pickTimeStems: boolean;  // separate a held pick's missing stems while it waits (#2197)
   equalPowerCrossfade: boolean;  // plain crossfade curve: false = linear, true = equal-power (mixer restart)
   fadeAudibleEnd: boolean;  // cut a fade ending at its audible end (controller cue point, no restart)
   fadeAudibleEndDb: string; // dB under the track's loudness where a fade stops being audible (15..35)
   tailFromCurve: boolean;   // read the ending's levels off the whole-file loudness curve (no restart)
   stemCache: boolean;   // settings.audio.stemCache — persist Demucs stems during analysis
+  beatGridPickTimeDevice: 'cpu' | 'gpu';
   stemCacheGb: string;  // settings.audio.stemCacheGb — byte budget the LRU sweep enforces
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
    *  fully populated in the form; an absent stored field loads as `true`. */
@@ -486,7 +499,12 @@ export interface SettingsData {
      *  posted as `{ tagger: { auto } }`. Absent on an older controller. */
     tagger?: { auto?: TaggerAutoSettings };
     transitions?: {
+      stemsEnabled?: boolean;
       pairDrain?: boolean;
+      stemsStyle?: 'legacy' | 'new-style';
+      cacheNewStyleStems?: boolean;
+      newStyleStemBlends?: boolean;
+      newStyleStemBeats?: boolean;
       stemBlends?: boolean;
       pickTimeStems?: boolean;
       equalPowerCrossfade?: boolean;
@@ -496,10 +514,12 @@ export interface SettingsData {
       effects?: Partial<Record<TransitionEffect, boolean>>;
     };
     audio?: {
+      wholeTrackBeatGrids?: boolean;
       embeddings?: boolean;
       vocalActivity?: boolean;
       stemCache?: boolean;
       stemCacheGb?: number;
+      beatGridPickTimeDevice?: 'cpu' | 'gpu';
       analyzeQuietOnly?: boolean;
     };
     stream?: {

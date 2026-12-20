@@ -253,13 +253,42 @@ Then start an analysis run from the admin Library page. To clear and measure in
 one go, send the same body to `/api/tag-library` instead, for a full tagger run.
 That run needs embeddings on, and stops before the walk without them.
 
-Both answers cover every file the walk finds that time, not just a held batch.
-Only one run happens at a time, and a request made during another answers 409.
-The same answers work from inside the controller container, as flags:
+**Some of each.** The hold message says how the files were found, for example
+`67 by size, 222 by change time`. A file whose size stayed the same but whose
+change time moved is almost always a tag write in place: Lidarr's "keep in sync
+with MusicBrainz", or a tagger "save all" that fits the existing padding. A file
+whose size changed is often a real replacement, such as a quality upgrade at the
+same path or a re-rip. To clear the files whose size changed and keep the
+analysis of the rest:
+
+```bash
+curl -u "$ADMIN_USER:$ADMIN_PASS" -X POST https://radio.example.com/api/library/reconcile \
+  -H 'Content-Type: application/json' -d '{"confirmReplaced": "size"}'
+```
+
+`{"acceptReplaced": "time"}` is the same answer. `{"confirmReplaced": "time"}`
+is the other way round: it clears the change-time files and keeps the files
+whose size changed. A file found both ways counts as a size change. If two
+answers disagree about one kind of file, it is accepted, since that loses
+nothing: naming both (`--confirm-replaced=size --confirm-replaced=time`) accepts
+everything, not clears it, so use the bare `--confirm-replaced` to clear all.
+Any other value is no answer: a held walk stays held, and below the threshold
+the files clear as they would with no answer at all. On the command line the
+value may follow a space too (`--confirm-replaced size`). While a run
+is held, `GET /api/library/tagger` has the split as `tagger.replacedHold`
+(`{"bySize": 67, "byChangeTime": 222}`), until the next run starts.
+
+These answers cover every file the walk finds that time, not just a held batch.
+A named answer counts even when nothing is held: below the threshold, files
+nobody answered for are cleared, as they always were, while
+`{"acceptReplaced": "time"}` keeps the change-time ones. Only one run happens
+at a time, and a request made during another answers 409. The same answers
+work from inside the controller container, as flags:
 
 ```bash
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --accept-replaced
 docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced
+docker compose exec controller npx tsx src/music/tag-library.ts --reconcile-only --confirm-replaced=size
 ```
 
 ### What it can miss
@@ -305,6 +334,14 @@ Everything that survives `docker compose down` lives in `state/`:
 Back up `state/` to back up everything. Don't `git clean -dffx` without
 checking — `state/` lives inside the repo by default (`STATE_DIR=./state`)
 and contains all of the above.
+
+Docker's images are outside `state/`, and they grow too: an update never deletes
+the release it replaced, so old SubWave images can outweigh everything above (one
+station had 167 GB of them). `subwave doctor` reports how much there is, and
+`subwave update --prune` (or `SUBWAVE_PRUNE_ON_UPDATE=1` in `.env`) removes the
+releases older than the one before the running release
+([Old images](updating.md#old-images)). On a clone, `docker builder prune` clears
+the build cache, which nothing here touches.
 
 ### Putting the stem cache or the archive on another disk
 

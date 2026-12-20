@@ -11,9 +11,11 @@ import { adminResponse } from '../../../lib/admin-query';
 import { notify } from '../../../lib/notify';
 import { Btn } from '../ui';
 import { useLibrary } from './LibraryContext';
+import { StatusList, StatusRow } from './StatusRow';
 
 // The Library page's counts line: six equal tiles, each its own theme colour,
-// each explained on hover (or keyboard focus). The figures come from the
+// each explained on hover (or keyboard focus), then a status list: one row per
+// fact that is fine, automatic or waiting on the operator (StatusRow.tsx). The figures come from the
 // controller's `coverage.overview` (music/library-overview.ts) and the music
 // server's last count (`coverage.total`). Words stay backend-neutral: SUB/WAVE
 // runs on any Subsonic-compatible server, so it is "the music server" here.
@@ -97,7 +99,7 @@ function Tile({ tone, icon, label, value, sub, tip, onOpen, openLabel, href }: {
   );
 }
 
-export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, onOpenTab, musicServerUrl }: {
+export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, onOpenTab, musicServerUrl, children }: {
   overview: LibraryOverview | null;
   serverTotal: number | null;
   countedAt: string | null;
@@ -105,6 +107,9 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
   onOpenTab?: (tab: Tab) => void;
   // Already checked by music-server-link.ts: an http(s) address or null.
   musicServerUrl?: string | null;
+  // More rows for the status list under the tiles (`StatusRow`s): the tagging
+  // and similarity state the panel owns.
+  children?: ReactNode;
 }) {
   const { adminFetch } = useLibrary();
   const [downloading, setDownloading] = useState(false);
@@ -163,6 +168,20 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
   const remeasureAll = a ? a.remeasure + (a.remeasureManual ?? 0) : 0;
   const remeasureNote = remeasureAll ? `${plural(remeasureAll, 'track')} to re-measure (not counted)` : null;
   const gap = o && serverTotal != null ? serverTotal - o.library : null;
+  // The tracks only the operator can settle: Needs you less the Era albums,
+  // which have the Era tab.
+  const byHand = a ? a.total - a.eraAlbums : 0;
+  const sum = o && <>
+    <span className="mono-num">{num(o.library)}</span> in the library ={' '}
+    <span className="mono-num">{num(o.canAir)}</span> can air +{' '}
+    <span className="mono-num">{num(o.blocked.total)}</span> never play.
+  </>;
+  const csvButton = (
+    <Btn sm onClick={downloadAttention} disabled={downloading}
+      title="Every one of these tracks, what went wrong and where its file lives, as CSV (the Era albums are in the Era tab's own CSV)">
+      <Download size={11} aria-hidden /> {downloading ? 'Preparing…' : 'Download CSV'}
+    </Btn>
+  );
 
   return (
     <TooltipProvider delayDuration={250}>
@@ -271,7 +290,7 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
             Your music server&apos;s own track count, from the last full count (one request per album,
             so it is not live). Never-play tracks are on the server too, so they are counted; only
             the station archive is left out. It should match Library.
-            <br />The Recount button next to &ldquo;Your library&rdquo; refreshes it.
+            <br />The count button at the top of this card refreshes it.
             {musicServerUrl && <><br />Click to open your music server ({musicServerUrl}) in a new tab.</>}
           </>}
         />
@@ -288,45 +307,55 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
         <span><i className="seg-never" />never play <b className="mono-num">{num(o?.blocked.total)}</b></span>
       </div>
 
-      {o && (
-        <div className="lib-counts-check">
-          <b className="mono-num">Library {num(o.library)}</b> = <b className="mono-num">can air {num(o.canAir)}</b>
-          {' '}+ <b className="mono-num">never play {num(o.blocked.total)}</b>.{' '}
-          {gap == null
-            ? 'Recount to compare with the music server.'
-            : gap === 0
-              ? 'The music server agrees.'
-              : gap > 0
-                // Good news, so it reads in the same green as a finished run
-                // (LibraryTaggingPanel's success line).
-                ? <span className="text-emerald-500">The music server has <b className="mono-num">{num(gap)}</b> new {gap === 1 ? 'track' : 'tracks'} ready to import: the next tagging run walks {gap === 1 ? 'it' : 'them'} in.</span>
-                : <>The music server has <b className="mono-num">{num(-gap)}</b> fewer: tracks gone from it since they were mirrored, which Reconcile removes{countedAt ? `, or tracks mirrored after its last count (${relTime(countedAt)} ago)` : ''}.</>}
-        </div>
-      )}
+      <StatusList>
+        {o && (gap == null ? (
+          <StatusRow tone="auto" title="Not compared with the music server yet">
+            {sum} Recount to compare.
+          </StatusRow>
+        ) : gap === 0 ? (
+          <StatusRow tone="ok" title="In step with the music server">{sum}</StatusRow>
+        ) : gap > 0 ? (
+          <StatusRow tone="auto"
+            title={<><span className="mono-num">{num(gap)}</span> new {gap === 1 ? 'track' : 'tracks'} on the music server</>}>
+            The next tagging run walks {gap === 1 ? 'it' : 'them'} in. {sum}
+          </StatusRow>
+        ) : (
+          <StatusRow tone="auto"
+            title={<>The music server has <span className="mono-num">{num(-gap)}</span> fewer {gap === -1 ? 'track' : 'tracks'}</>}>
+            Tracks gone from it since they were mirrored, which Reconcile removes
+            {countedAt ? `, or tracks mirrored after its last count (${relTime(countedAt)} ago)` : ''}. {sum}
+          </StatusRow>
+        ))}
 
-      {a && (a.total - a.eraAlbums > 0 || remeasureAll > 0) && (
-        <div className="lib-counts-check flex flex-wrap items-center gap-2">
-          <span>
-            Needs you: <b className="mono-num">{plural(a.total - a.eraAlbums, 'track')}</b> to look at by hand
-            {a.total - a.eraAlbums > 0 && <>{' '}({[
+        {a && byHand > 0 && (
+          <StatusRow tone="todo"
+            title={<><span className="mono-num">{plural(byHand, 'track')}</span> to look at by hand</>}
+            action={csvButton}>
+            {[
               a.unmeasurable ? `${num(a.unmeasurable)} unreadable` : null,
               a.yearFailed ? `${num(a.yearFailed)} year lookup failed` : null,
               a.analysisFailed ? `${num(a.analysisFailed)} analysis gave up` : null,
               a.damaged ? `${num(a.damaged)} damaged (corrupt frames)` : null,
-            ].filter(Boolean).join(', ')})</>}.
-            {a.remeasure > 0 && <> Also {plural(a.remeasure, 'track')} to re-measure, which analysis runs take by themselves, a batch each run.</>}
-            {(a.remeasureManual ?? 0) > 0 && <>
-              {' '}{plural(a.remeasureManual ?? 0, 'track')} to re-measure that no run takes by itself. The CSV names
-              each track&rsquo;s measure, and <code>npm run analyze -- --facets &lt;measure&gt;</code> takes it. A tail
-              first needs its edges measured (<code>--facets edges</code>); after that, the runs take it.
-            </>}
-          </span>
-          <Btn sm onClick={downloadAttention} disabled={downloading}
-            title="Every one of these tracks, what went wrong and where its file lives, as CSV (the Era albums are in the Era tab's own CSV)">
-            <Download size={11} aria-hidden /> {downloading ? 'Preparing…' : 'Download CSV'}
-          </Btn>
-        </div>
-      )}
+            ].filter(Boolean).join(' · ')}. The CSV lists each one, what went wrong and where its file lives.
+          </StatusRow>
+        )}
+        {a && (a.remeasureManual ?? 0) > 0 && (
+          <StatusRow tone="todo"
+            title={<><span className="mono-num">{plural(a.remeasureManual ?? 0, 'track')}</span> to re-measure that no run takes by itself</>}
+            action={byHand > 0 ? undefined : csvButton}>
+            The CSV names each track&rsquo;s measure, and <code>npm run analyze -- --facets &lt;measure&gt;</code> takes
+            it. A tail first needs its edges measured (<code>--facets edges</code>); after that, the runs take it.
+          </StatusRow>
+        )}
+        {a && a.remeasure > 0 && (
+          <StatusRow tone="auto"
+            title={<><span className="mono-num">{plural(a.remeasure, 'track')}</span> will be re-measured automatically</>}
+            action={byHand > 0 || (a.remeasureManual ?? 0) > 0 ? undefined : csvButton}>
+            Analysis runs take them, a batch each run. Nothing for you to do.
+          </StatusRow>
+        )}
+        {children}
+      </StatusList>
     </TooltipProvider>
   );
 }
