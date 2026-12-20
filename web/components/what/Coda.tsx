@@ -41,6 +41,15 @@ export default function Coda() {
         </a>
         <span aria-hidden>·</span>
         <a
+          href="https://github.com/getsubwave/app/releases/latest"
+          target="_blank"
+          rel="noreferrer"
+          className="bs-link font-semibold tracking-[inherit] text-ink"
+        >
+          Android APK <span aria-hidden="true">↗</span>
+        </a>
+        <span aria-hidden>·</span>
+        <a
           href="https://github.com/getsubwave/subwave-desktop/releases/latest"
           target="_blank"
           rel="noreferrer"
