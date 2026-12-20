@@ -37,7 +37,10 @@ test('no pages yet: nothing', () => {
 });
 
 test('the added date reads as a day, and nothing when unknown', () => {
-  assert.equal(addedLabel('2026-11-29T21:14:03Z'), 'added 29 Nov 2026');
+  // Keep the instant at local noon so the fixture represents Nov 29 in every
+  // test timezone; addedLabel intentionally formats in the viewer's timezone.
+  const localNoon = new Date(2026, 10, 29, 12).toISOString();
+  assert.equal(addedLabel(localNoon), 'added 29 Nov 2026');
   assert.equal(addedLabel(null), '');
   assert.equal(addedLabel('not a date'), '');
 });
