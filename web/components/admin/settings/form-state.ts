@@ -161,7 +161,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       },
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },
-      pocketTts: { voice: v.tts?.pocketTts?.voice ?? 'alba' },
+      pocketTts: {
+        voice: v.tts?.pocketTts?.voice ?? 'alba',
+        lang: v.tts?.pocketTts?.lang ?? '',
+      },
       // Absent block = the engine's own defaults, matching the controller's
       // coercion: an empty model means "walk the fallback chain".
       gemini: {

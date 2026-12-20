@@ -47,6 +47,11 @@ import {
   LoudnessSource,
   MOOD_PERIODS,
   PERIOD_MOOD_DEFAULTS,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_RE,
+  POCKET_TTS_LANGUAGE_LABELS,
+  POCKET_TTS_VOICE_LANGUAGES,
+  resolvePocketTtsLanguage,
   POCKET_TTS_VOICE_RE,
   SEARCH_PROVIDERS,
   TTS_CLOUD_PROVIDERS,
@@ -212,6 +217,10 @@ export {
   PERIOD_MOOD_DEFAULTS,
   PERSONA_LIMIT,
   POCKET_TTS_VOICES,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_LABELS,
+  POCKET_TTS_VOICE_LANGUAGES,
+  resolvePocketTtsLanguage,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -941,6 +950,14 @@ export async function load() {
             || CHATTERBOX_VOICE_RE.test(stored.tts.pocketTts.voice))
             ? stored.tts.pocketTts.voice
             : DEFAULTS.tts.pocketTts.voice,
+        // Empty follows the built-in voice's language; custom reference WAVs
+        // fall back to the English model because their language is unknown.
+        lang:
+          typeof stored.tts?.pocketTts?.lang === 'string' &&
+          (!stored.tts.pocketTts.lang.trim() ||
+            POCKET_TTS_LANGUAGE_RE.test(stored.tts.pocketTts.lang.trim().toLowerCase()))
+            ? stored.tts.pocketTts.lang.trim().toLowerCase()
+            : DEFAULTS.tts.pocketTts.lang,
       },
       gemini: {
         model:
@@ -2075,6 +2092,13 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
           );
         }
         next.tts.pocketTts.voice = v;
+      }
+      if (pt.lang !== undefined) {
+        const v = String(pt.lang).trim().toLowerCase();
+        if (v && !POCKET_TTS_LANGUAGE_RE.test(v)) {
+          throw new Error(`tts.pocketTts.lang must be empty or one of: ${POCKET_TTS_LANGUAGES.join(', ')}`);
+        }
+        next.tts.pocketTts.lang = v;
       }
     }
     if (t.gemini !== undefined) {

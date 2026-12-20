@@ -804,6 +804,42 @@ export const POCKET_TTS_VOICES = [
   { id: 'lola', label: 'Lola (ES, F)' },
   { id: 'rafael', label: 'Rafael (PT, M)' },
 ];
+// PocketTTS 4.0.1 model configs. These are the language identifiers accepted
+// by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
+// aligned with the worker's validation in pocket_tts_runtime.py.
+export const POCKET_TTS_LANGUAGES = [
+  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
+] as const;
+export const POCKET_TTS_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_LANGUAGES)[number], string> = {
+  english: 'English',
+  french: 'French',
+  german: 'German',
+  italian: 'Italian',
+  spanish: 'Spanish',
+  portuguese: 'Portuguese',
+  dutch: 'Dutch',
+};
+export const POCKET_TTS_LANGUAGE_RE = new RegExp(`^(${POCKET_TTS_LANGUAGES.join('|')})$`);
+// The bundled speaker prompts have a natural-language association. An empty
+// model-language override follows this map; custom reference WAVs use English
+// because their language cannot be inferred reliably from a filename.
+export const POCKET_TTS_VOICE_LANGUAGES: Record<string, (typeof POCKET_TTS_LANGUAGES)[number]> = {
+  alba: 'english',
+  anna: 'english',
+  charles: 'english',
+  estelle: 'french',
+  giovanni: 'italian',
+  juergen: 'german',
+  lola: 'spanish',
+  rafael: 'portuguese',
+};
+
+export function resolvePocketTtsLanguage(override: unknown, voice: unknown): string {
+  const forced = typeof override === 'string' ? override.trim().toLowerCase() : '';
+  if (POCKET_TTS_LANGUAGE_RE.test(forced)) return forced;
+  const selectedVoice = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
+  return POCKET_TTS_VOICE_LANGUAGES[selectedVoice] || 'english';
+}
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
 // Empty is valid (use the built-in default voice). Used by chatterbox and

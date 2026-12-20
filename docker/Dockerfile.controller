@@ -143,10 +143,10 @@ RUN if [ "$WITH_POCKETTTS" = "1" ]; then \
       /opt/pocket-tts/venv/bin/pip install --no-cache-dir \
         --index-url https://download.pytorch.org/whl/cpu \
         --extra-index-url https://pypi.org/simple \
-        torch scipy pocket-tts && \
+        torch scipy pocket-tts==4.0.1 && \
       HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN" \
         /opt/pocket-tts/venv/bin/python -c \
-        "from pocket_tts import TTSModel; m = TTSModel.load_model(); print('voice_cloning=' + str(getattr(m, 'has_voice_cloning', None)))" && \
+        "from pocket_tts import TTSModel; m = TTSModel.load_model(language='english'); print('voice_cloning=' + str(getattr(m, 'has_voice_cloning', None)))" && \
       find /opt/pocket-tts/venv -depth -type d -name __pycache__ -exec rm -rf {} + && \
       SP=/opt/pocket-tts/venv/lib/python3.11/site-packages && \
       rm -rf "$SP/torch/include" "$SP/torch/test" ; \

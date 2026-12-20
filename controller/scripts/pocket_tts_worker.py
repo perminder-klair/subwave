@@ -9,6 +9,7 @@ per line. Protocol mirrors kokoro_worker.py and chatterbox_worker.py — one
 JSON object per line over stdin/stdout.
 
 Request:  {"id": "...", "text": "...", "voice": "alba",
+           "model_language": "english",  # optional, defaults to English
            "reference_wav": "/path/to/ref.wav",  # optional, empty = built-in
            "out": "/path/to.wav"}
 Response: {"id": "...", "ok": true,  "path": "/path/to.wav", "duration_s": 3.4}
@@ -30,6 +31,8 @@ import json
 import os
 import sys
 import traceback
+
+from pocket_tts_runtime import LanguageModelCache, SUPPORTED_LANGUAGES
 
 DEFAULT_VOICE = os.environ.get("POCKET_TTS_VOICE", "alba")
 
@@ -54,9 +57,21 @@ def main():
         emit({"id": None, "ok": False, "fatal": True, "error": f"import failed: {e}"})
         sys.exit(1)
 
-    log("loading TTSModel")
+    voice_states = {}
+
+    def clear_voice_states(language):
+        stale = [key for key in voice_states if key[0] == language]
+        for key in stale:
+            del voice_states[key]
+
+    def load_model(language):
+        log(f"loading TTSModel language={language}")
+        return TTSModel.load_model(language=language)
+
+    model_cache = LanguageModelCache(load_model, on_evict=clear_voice_states)
+
     try:
-        model = TTSModel.load_model()
+        default_model = model_cache.get("english")
     except Exception as e:
         emit({"id": None, "ok": False, "fatal": True, "error": f"model load failed: {e}"})
         sys.exit(1)
@@ -70,8 +85,8 @@ def main():
     # silently reverts to a built-in voice. Detect the capability once up front
     # so we can (a) advertise it in the ready message and (b) short-circuit
     # clone requests with a precise reason instead of a generic stack trace.
-    has_voice_cloning = bool(getattr(model, "has_voice_cloning", True))
-    if has_voice_cloning:
+    default_voice_cloning = bool(getattr(default_model, "has_voice_cloning", True))
+    if default_voice_cloning:
         log("voice cloning available")
     else:
         log(
@@ -81,21 +96,20 @@ def main():
             "Face) to enable cloning."
         )
 
-    # get_state_for_audio_prompt() does meaningful work (loads the speaker
-    # embedding) — cache per voice id so repeat lines don't pay it again.
-    # Reference-WAV clones cache under their absolute path; built-in ids
-    # cache under their id, so the two namespaces never collide.
-    voice_states = {}
-
-    def voice_state(key):
-        st = voice_states.get(key)
+    # get_state_for_audio_prompt() loads the speaker embedding. Cache it by
+    # both model language and voice so a state created for one model is never
+    # reused with another. Reference paths and built-in ids are separate keys.
+    def voice_state(language, key):
+        state_key = (language, key)
+        st = voice_states.get(state_key)
         if st is None:
+            model = model_cache.get(language)
             st = model.get_state_for_audio_prompt(key)
-            voice_states[key] = st
+            voice_states[state_key] = st
         return st
 
     log("ready")
-    emit({"id": None, "ready": True, "voice_cloning": has_voice_cloning})
+    emit({"id": None, "ready": True, "voice_cloning": default_voice_cloning})
 
     for line in sys.stdin:
         line = line.strip()
@@ -109,6 +123,14 @@ def main():
             if not text:
                 raise ValueError("empty text")
             voice = req.get("voice") or DEFAULT_VOICE
+            model_language = (req.get("model_language") or "english").strip().lower()
+            if model_language not in SUPPORTED_LANGUAGES:
+                raise ValueError(
+                    f"unsupported PocketTTS model language {model_language!r}; "
+                    f"choose one of: {', '.join(SUPPORTED_LANGUAGES)}"
+                )
+            model = model_cache.get(model_language)
+            has_voice_cloning = bool(getattr(model, "has_voice_cloning", True))
             ref = (req.get("reference_wav") or "").strip()
             out = req.get("out")
             if not out:
@@ -141,7 +163,7 @@ def main():
                     log(f"{fell_back_reason}; falling back to {voice!r}")
                 else:
                     try:
-                        state = voice_state(ref)
+                        state = voice_state(model_language, ref)
                         voice_used = ref
                     except Exception as e:
                         fell_back = True
@@ -149,7 +171,7 @@ def main():
                         log(f"reference_wav {ref!r} failed ({e}); falling back to {voice!r}")
             if state is None:
                 try:
-                    state = voice_state(voice)
+                    state = voice_state(model_language, voice)
                     voice_used = voice
                 except Exception as e:
                     # Unknown / unfetchable voice id — fall back to the default
@@ -161,7 +183,7 @@ def main():
                         fell_back_reason = f"voice {voice!r} failed: {e}"
                     log(f"voice {voice!r} failed ({e}); using default {DEFAULT_VOICE!r}")
                     voice = DEFAULT_VOICE
-                    state = voice_state(voice)
+                    state = voice_state(model_language, voice)
                     voice_used = voice
 
             audio = model.generate_audio(state, text)

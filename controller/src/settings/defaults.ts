@@ -372,7 +372,9 @@ export const DEFAULTS = {
     chatterbox: { referenceVoice: '' },
     // Built-in voice id used when the engine resolves to pocket-tts with no
     // persona-level voice.
-    pocketTts: { voice: 'alba' },
+    // `lang: ''` follows the selected built-in voice's native-language model.
+    // A non-empty value forces one PocketTTS model language for every voice.
+    pocketTts: { voice: 'alba', lang: '' },
     // Station-level Gemini choice, used when a persona leaves its own voice (or
     // follows the station default). `model: ''` means "walk the engine's own
     // fallback chain", which is what an install that never picked one wants —

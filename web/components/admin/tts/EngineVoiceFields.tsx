@@ -92,6 +92,8 @@ export interface EngineVoiceData {
     piperVoices?: string[];
     chatterboxVoices?: string[];
     pocketTtsVoices?: VoiceOption[];
+    pocketTtsLanguages?: Array<{ id: string; label: string }>;
+    pocketTtsVoiceLanguages?: Record<string, string>;
     pocketTtsCustomVoices?: string[];
     available?: EngineAvailability;
     cloudProviders?: string[];
@@ -386,6 +388,17 @@ export function EngineVoiceFields({
         const ptAvailable = data?.tts?.available?.['pocket-tts'] !== false;
         const customVoices: string[] = data?.tts?.pocketTtsCustomVoices || [];
         const selected = value.voice || 'alba';
+        const voiceLanguages = data?.tts?.pocketTtsVoiceLanguages || {};
+        const languageLabels = new Map(
+          (data?.tts?.pocketTtsLanguages || []).map(({ id, label }) => [id, label]),
+        );
+        const voiceLanguage = voiceLanguages[selected] || 'english';
+        const voiceLanguageIds = Object.keys(voiceLanguages).length
+          ? [...new Set(Object.values(voiceLanguages))]
+          : ['english'];
+        const builtInVoices = Object.keys(voiceLanguages).length
+          ? pocketTtsVoices.filter(v => voiceLanguages[v.id] === voiceLanguage)
+          : pocketTtsVoices;
         const isBuiltin = pocketTtsVoices.some(v => v.id === selected);
         const isCustom = customVoices.includes(selected);
         // null/undefined = not yet known (sidecar still booting). Only false
@@ -404,12 +417,31 @@ export function EngineVoiceFields({
                 and restart <code>tts-heavy</code>. Built-in voices below work without a token.
               </div>
             )}
+            <div className="field mb-3">
+              <Label>PocketTTS voice language</Label>
+              <Select
+                value={voiceLanguage}
+                onValueChange={lang => {
+                  const first = pocketTtsVoices.find(v => voiceLanguages[v.id] === lang);
+                  if (first) onChange({ voice: first.id });
+                }}
+              >
+                <SelectTrigger aria-label="PocketTTS voice language"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {voiceLanguageIds.map(id => (
+                      <SelectItem key={id} value={id}>{languageLabels.get(id) || id}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
             <Label>PocketTTS voice</Label>
             <VoicePicker
               value={selected}
               onChange={val => onChange({ voice: val })}
               groups={[
-                { label: 'Built-in', voices: pocketTtsVoices.map(v => ({ id: v.id, label: v.label })) },
+                { label: 'Built-in', voices: builtInVoices.map(v => ({ id: v.id, label: v.label })) },
                 ...(customVoices.length > 0
                   ? [{
                     label: `Custom (cloned)${ptCloning === false ? ', cloning unavailable' : ''}`,
@@ -429,8 +461,8 @@ export function EngineVoiceFields({
               preview={{ engine: 'pocket-tts', speed: previewSpeed, language: previewLanguage, adminFetch }}
             />
             <div className="field-hint">
-              CPU-only, ~6× real-time. Built-in voices cover English, French, German,
-              Italian, Spanish and Portuguese. To clone one,{' '}
+              CPU-only, ~6× real-time. Choose a language to filter the built-in voices.
+              The model-language override is configured in Settings → Voice. To clone one,{' '}
               <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
               {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>;
               see above).

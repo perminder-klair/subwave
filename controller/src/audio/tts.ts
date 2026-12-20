@@ -270,11 +270,17 @@ async function speakWith(engine: string, text: string, opts: any, personaTts: an
   }
   if (engine === 'pocket-tts') {
     // PocketTTS voice is a built-in id (alba, anna, …); persona override wins.
-    // The worker falls back to its default on an unknown id, never silence.
+    // The selected model follows that voice unless the station forces one.
+    // Custom reference WAVs have no trustworthy language signal, so Natural
+    // resolves them to the model's English default.
     const voice = (personaTts && personaTts.engine === 'pocket-tts' && personaTts.voice)
       ? personaTts.voice
       : settings.get().tts?.pocketTts?.voice;
-    return pocketTts.speak(text, { ...opts, voice });
+    const languageOverride = typeof opts.lang === 'string'
+      ? opts.lang
+      : settings.get().tts?.pocketTts?.lang;
+    const modelLanguage = settings.resolvePocketTtsLanguage(languageOverride, voice);
+    return pocketTts.speak(text, { ...opts, voice, modelLanguage });
   }
   if (engine === 'cloud') {
     // Persona picks provider + voice; the shared tts.cloud holds key + model.
