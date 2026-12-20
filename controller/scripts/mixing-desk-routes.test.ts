@@ -1,0 +1,65 @@
+// Admin desk reads must be scoped to the live desk and use stored waveforms.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import test, { after } from 'node:test';
+
+process.env.ADMIN_USER = 'desk-test';
+process.env.ADMIN_PASS = 'desk-test-password';
+const express = (await import('express')).default;
+const library = await import('../src/music/library.js');
+const db = await import('../src/music/library-db.js');
+await library.load();
+const { queue } = await import('../src/broadcast/queue.js');
+const { router } = await import('../src/routes/mixing-desk.js');
+const app = express();
+app.use(router);
+const server = createServer(app);
+await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/now-playing`;
+const auth = { Authorization: 'Basic ' + Buffer.from('desk-test:desk-test-password').toString('base64') };
+const routes = ['waveform-peaks?id=a', 'visual-events?id=a', 'stem-mix-peaks?clip=x',
+  ...['stem-beats-preview', 'stem-beats-preview-peaks', 'stem-blend-preview', 'stem-blend-preview-peaks']
+    .map(r => r + '?outgoingId=a&incomingId=b&role=outgoing&stem=drums')];
+const get = (route: string, authorized = true) => fetch(base + '/' + route, { headers: authorized ? auth : {} });
+after(async () => {
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  db.close();
+});
+
+test('every desk route requires admin authentication', async () => {
+  for (const route of routes) assert.equal((await get(route, false)).status, 401, route);
+});
+
+test('absent tracks and unprepared pairs cannot expose audio', async () => {
+  for (const route of routes) assert.equal((await get(route)).status, 404, route);
+  for (const route of routes.slice(3)) {
+    assert.equal((await get(route.replace('role=outgoing', 'role=invalid'))).status, 400);
+  }
+});
+
+test('waveforms use the stored curve and report missing measurements', async () => {
+  db.upsertTrackMeta('a', { title: 'A' });
+  db.upsertTrackMeta('b', { title: 'B' });
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  try {
+    queue.current = { track: { id: 'a' } } as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' } }] as typeof queue.upcoming;
+    let response = await get('waveform-peaks?id=a');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { peaks: null, reason: 'not-measured' });
+    const curve = JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: [-300, -240, -200] } });
+    db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ? WHERE id = ?').run(curve, 'a');
+    response = await get('waveform-peaks?id=a');
+    const result = await response.json() as { peaks: number[]; scale: string };
+    assert.equal(result.scale, 'loudness');
+    assert.ok(result.peaks.length > 0);
+    assert.ok(result.peaks.every(n => Number.isFinite(n)));
+    for (const route of routes.slice(3)) assert.equal((await get(route)).status, 404);
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
