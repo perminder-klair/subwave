@@ -14,13 +14,30 @@
 // changes; while the type drifts the lens asks for one every frame (`live`),
 // so it asks only while the drift really runs: playing, motion allowed.
 //
+// The music moves the room (useGlassPulse.ts): a kick swells the lens and
+// splits its colours, flashes the porthole, parts the two rows and thumps the
+// ring, and a loud passage thins the fog. In a track's last seconds the lens
+// looks ahead: the next sleeve comes up in the porthole.
+//
+// Lyrics are read through the lens (GlassLyrics.tsx): the line being sung
+// takes the title's row and is pulled through the glass a word at a time.
+//
+// The dive (F, or the header's aperture, remembered as `subwave:glass-dive`)
+// is this skin's focus mode. Everything but the room goes: the wall grows to
+// fill it, the sleeves just played and coming up hang in the fog, and the lens
+// leaves its post. It follows the pointer; left alone it reads the lyrics,
+// travelling from word to word, or walks the room to the music. Whatever it
+// passes over is clear and magnified. A press anywhere, or Escape, comes back.
+// It runs only while sound is coming out, so the lens is always there to tune
+// in with.
+//
 // Lite mode stops all of it (hooks/useGlassOn.ts): the lens is a plain ring
 // over the same porthole, the type stands still, and a Pi kiosk pays nothing
 // for the engine. Geometry and the drift are in Glass.module.css.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useReducedMotion } from 'motion/react';
-import { Heart, LoaderCircle, Play, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { Aperture, Captions, CaptionsOff, Heart, LoaderCircle, Play, Send, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { GlassBadge } from '@/components/liquid-glass/glass-badge';
 import { GlassLayer, type GlassOptics } from '@/components/liquid-glass/glass-layer';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
@@ -52,8 +69,13 @@ import {
   trackMeta,
   turnClock,
 } from '../shared';
-import { useRequestSlip, useTrackLike, useVolumeNudge } from '../sharedHooks';
+import { useLyricsPreference, useTrackLyrics } from '../lyrics';
+import LyricsSettings, { usePopoverDismiss } from '../LyricsSettings';
+import { useRequestSlip, useSkinCalm, useTrackLike, useVolumeNudge } from '../sharedHooks';
 import type { SkinProps } from '../types';
+import GlassLyrics from './GlassLyrics';
+import { sleeveIds, type Point } from './motion';
+import { useGlassPulse } from './useGlassPulse';
 import styles from './Glass.module.css';
 
 /** The theme accent as `rgb()`: RangeSlider draws its fill in WebGL and takes
@@ -142,6 +164,63 @@ const LENS_OPTICS: GlassOptics = {
   shadow: 1.3,
 };
 
+/* The lens shows the next sleeve for this long before the track ends. */
+const PEEK_S = 12;
+
+/** The lens looking ahead: the next track's cover, over the porthole's own,
+ *  through a track's last seconds. Keyed by its picture, so at the change it
+ *  is simply gone: the porthole beneath already shows the same sleeve. */
+function Peek({ src, startedAt, duration }: { src: string; startedAt: number | null; duration: number | undefined }) {
+  const elapsed = useElapsed(startedAt);
+  const near = !!duration && elapsed > 0 && duration - elapsed <= PEEK_S;
+  return <img key={src} src={src} alt="" className={cn(styles.fill, styles.peek, near && styles.peekOn)} />;
+}
+
+/** One sleeve hung in a dive's fog. Nothing where the track has no art. */
+function Sleeve({ id, className }: { id: string; className: string | undefined }) {
+  const src = useCoverSrc(id);
+  if (!src) return null;
+  return (
+    <div className={cn(styles.sleeve, className)}>
+      <img src={src} alt="" />
+    </div>
+  );
+}
+
+/** The dive is a listener's own preference, remembered per browser. */
+const DIVE_KEY = 'subwave:glass-dive';
+
+/** A small control in the header, beside the theme switcher. */
+function HeaderItem({ label, title, pressed, expanded, disabled, onClick, buttonRef, children }: {
+  label: string;
+  title: string;
+  pressed?: boolean;
+  expanded?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={label}
+      title={title}
+      aria-pressed={pressed}
+      aria-expanded={expanded}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'v3-focus grid size-9 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-[var(--overlay)] disabled:cursor-default disabled:opacity-40',
+        pressed || expanded ? 'text-ink' : 'text-muted hover:text-ink',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 function Clock({ timezone, locale }: { timezone: string | null; locale: ReturnType<typeof normalizeStationLocale> }) {
   const clock = useClock();
   return clock ? turnClock(clock.getTime(), timezone, locale) : null;
@@ -180,7 +259,13 @@ export default function GlassSkin(_props: SkinProps) {
   const { showTuneIn, handleTune } = useTuneInGate();
   const glass = useGlassOn();
   const reducedMotion = useReducedMotion();
+  const calm = useSkinCalm();
   const accent = useAccentRgb();
+  const roomRef = useRef<HTMLDivElement | null>(null);
+  // The lens's optics, one object for good: the pulse writes a kick into it
+  // and the engine reads it on every frame, with no render between.
+  const [optics] = useState<GlassOptics>(() => ({ ...LENS_OPTICS }));
+  const wordRef = useRef<Point | null>(null);
 
   const stationLocale = normalizeStationLocale(locale);
   const listenerCount = listenerCountOf(listeners);
@@ -208,13 +293,43 @@ export default function GlassSkin(_props: SkinProps) {
     requestAnimationFrame(() => reqInputRef.current?.focus());
   };
 
+  // The dive. Hydrated after mount, so the server render and the first client
+  // render agree on the face.
+  const [divePref, setDivePref] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(DIVE_KEY) === '1') setDivePref(true);
+    } catch {}
+  }, []);
+  const setDive = (next: boolean) => {
+    setDivePref(next);
+    try { localStorage.setItem(DIVE_KEY, next ? '1' : '0'); } catch {}
+  };
+  const dive = divePref && playing;
+
+  // Lyrics. One answer for the track, shared by the wall and the settings.
+  const lyricsOn = state.lyrics?.enabled === true;
+  const lyricsPref = useLyricsPreference();
+  const showLyrics = lyricsOn && lyricsPref.shown && onAir;
+  const lyricsTrack = useTrackLyrics(showLyrics ? nowPlaying?.subsonic_id : null);
+  const [singing, setSinging] = useState(false);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const lyricsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lyricsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const closeLyrics = useCallback(() => setLyricsOpen(false), []);
+  usePopoverDismiss(lyricsOpen, closeLyrics, lyricsPopoverRef, lyricsButtonRef);
+
   useKeyboardShortcuts({
     space: handleTune,
     k: handleTune,
     arrowup: () => adjustVolume(0.05),
     arrowdown: () => adjustVolume(-0.05),
     m: toggleMute,
-    r: openRequest,
+    r: dive ? undefined : openRequest,
+    f: playing ? () => setDive(!divePref) : undefined,
+    // Only in a dive, so Escape still reaches the request form otherwise.
+    escape: dive ? () => setDive(false) : undefined,
+    ...(lyricsOn ? { l: () => void lyricsPref.toggle() } : {}),
   });
 
   const host = showName ? `${showName} with ${djName}` : `with ${djName}`;
@@ -230,6 +345,18 @@ export default function GlassSkin(_props: SkinProps) {
   const bpm = foldBpm(nowPlaying?.bpm, 70, 140);
   // The lens repaints every frame only while the type really moves.
   const live = glass && playing && !reducedMotion;
+  useGlassPulse({ roomRef, on: playing && !calm, dive, bpm, base: LENS_OPTICS, optics, wordRef });
+
+  const nextCover = useCoverSrc(onAir ? upNext?.subsonic_id : null);
+  const sleeves = dive ? sleeveIds(nowPlaying?.subsonic_id, state.history ?? [], state.upcoming ?? []) : null;
+  const sleeveLayer = sleeves && (
+    <div className={cn(styles.fill, styles.sleeves)}>
+      {sleeves.played.map((id, i) => <Sleeve key={id} id={id} className={styles[`played${i}`]} />)}
+      {sleeves.next.map((id, i) => <Sleeve key={id} id={id} className={cn(styles.coming, styles[`next${i}`])} />)}
+    </div>
+  );
+  // A dive's wall: the room's own words, row over row.
+  const wall = [wallTop, wallBottom, nowPlaying?.album || stationName, showName || djName, wallTop, wallBottom];
 
   const scenePicture = (
     coverSrc
@@ -258,19 +385,55 @@ export default function GlassSkin(_props: SkinProps) {
   );
 
   return (
-    <div data-glass-room="" className={cn(styles.room, 'absolute inset-0 overflow-hidden bg-bg text-ink')}>
+    <div ref={roomRef} data-glass-room="" className={cn(styles.room, dive && styles.dive, 'absolute inset-0 overflow-hidden bg-bg text-ink')}>
       <div className={styles.scene} aria-hidden="true">
         {scenePicture}
         <div className={styles.fog} />
+        {sleeveLayer}
         <div className={cn(styles.lensBox, styles.porthole)}>
           {scenePicture}
+          {nextCover && !dive && <Peek src={nextCover} startedAt={trackStartedAt} duration={nowPlaying?.duration} />}
           <div className={styles.veil} />
+          {sleeveLayer}
         </div>
-        <TypeRow key={`t:${wallTop}`} text={wallTop} bpm={bpm} moving={playing} className={styles.rowTitle ?? ''} />
-        <TypeRow key={`a:${wallBottom}`} text={wallBottom} bpm={bpm} moving={playing} className={styles.rowArtist ?? ''} />
+        {dive ? (
+          wall.map((text, i) => (
+            <TypeRow
+              key={`w${i}:${text}`}
+              text={text}
+              bpm={bpm}
+              moving={playing}
+              className={cn(styles.wall, styles[`wall${i}`], i % 2 === 1 && styles.back, singing && styles.hush)}
+            />
+          ))
+        ) : (
+          <>
+            {!singing && (
+              <TypeRow key={`t:${wallTop}`} text={wallTop} bpm={bpm} moving={playing} className={styles.rowTitle ?? ''} />
+            )}
+            <TypeRow key={`a:${wallBottom}`} text={wallBottom} bpm={bpm} moving={playing} className={cn(styles.rowArtist, styles.back)} />
+          </>
+        )}
+        {showLyrics && (
+          <GlassLyrics
+            track={lyricsTrack}
+            trackStartedAt={trackStartedAt}
+            dive={dive}
+            calm={calm}
+            roomRef={roomRef}
+            wordRef={wordRef}
+            onSinging={setSinging}
+          />
+        )}
       </div>
 
-      <header className="absolute inset-x-0 top-0 z-10 flex items-center gap-3 px-[max(1.25rem,env(safe-area-inset-left))] pt-[calc(env(safe-area-inset-top)+1rem)] text-sm">
+      <header
+        inert={dive}
+        className={cn(
+          'absolute inset-x-0 top-0 z-10 flex items-center gap-3 px-[max(1.25rem,env(safe-area-inset-left))] pt-[calc(env(safe-area-inset-top)+1rem)] text-sm',
+          styles.chrome, dive && styles.away,
+        )}
+      >
         {glass ? (
           <GlassBadge className="shrink-0 bg-[var(--accent)] text-[var(--on-accent)]">
             {offline ? 'Off' : 'Live'}
@@ -287,16 +450,48 @@ export default function GlassSkin(_props: SkinProps) {
         <span className="hidden text-muted tabular-nums sm:inline">
           <Clock timezone={timezone} locale={stationLocale} />
         </span>
+        {lyricsOn && (
+          <HeaderItem
+            buttonRef={lyricsButtonRef}
+            label="Lyrics settings"
+            title="Lyrics (L shows or hides them)"
+            expanded={lyricsOpen}
+            onClick={() => setLyricsOpen(open => !open)}
+          >
+            {lyricsPref.shown ? <Captions className="size-4" /> : <CaptionsOff className="size-4" />}
+          </HeaderItem>
+        )}
+        <HeaderItem
+          label="Dive"
+          title={playing ? 'Dive into the room (F)' : 'Tune in to dive'}
+          pressed={divePref}
+          disabled={!playing}
+          onClick={() => setDive(!divePref)}
+        >
+          <Aperture className="size-4" />
+        </HeaderItem>
         <ThemeSwitcher />
       </header>
 
-      {onAir && <ProgressRing startedAt={trackStartedAt} duration={nowPlaying?.duration} />}
+      {lyricsOn && lyricsOpen && !dive && (
+        <div
+          ref={lyricsPopoverRef}
+          role="dialog"
+          aria-label="Lyrics settings"
+          className="absolute top-[calc(env(safe-area-inset-top)+3.75rem)] right-[max(1.25rem,env(safe-area-inset-right))] z-30 w-[min(340px,calc(100cqw-2.5rem))] rounded-3xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--bg)_94%,transparent)] p-4"
+        >
+          <LyricsSettings shown={lyricsPref.shown} onToggle={lyricsPref.toggle} track={lyricsTrack} />
+        </div>
+      )}
+
+      {onAir && !dive && <ProgressRing startedAt={trackStartedAt} duration={nowPlaying?.duration} />}
 
       <button
         type="button"
         data-glass-host=""
         aria-label={tuneLabel}
         onClick={handleTune}
+        inert={dive}
         className={cn(styles.lensBox, styles.lens, 'v3-focus group grid place-items-center')}
       >
         {glass && (
@@ -306,7 +501,7 @@ export default function GlassSkin(_props: SkinProps) {
             tint={0}
             live={live}
             pulse={nowPlaying?.subsonic_id ?? ''}
-            optics={LENS_OPTICS}
+            optics={optics}
           />
         )}
         {/* The one mark on the glass. It steps back while the music plays, so
@@ -315,6 +510,7 @@ export default function GlassSkin(_props: SkinProps) {
           className={cn(
             'grid size-16 place-items-center rounded-full bg-[color-mix(in_oklab,var(--bg)_82%,transparent)] text-ink shadow-lg transition-opacity duration-300',
             playing && 'opacity-45 group-hover:opacity-100 group-focus-visible:opacity-100',
+            dive && 'hidden',
           )}
         >
           {phase === 'connecting'
@@ -325,7 +521,25 @@ export default function GlassSkin(_props: SkinProps) {
         </span>
       </button>
 
-      <main className={cn(styles.below, 'flex flex-col items-center gap-4 overflow-hidden px-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]')}>
+      {dive && (
+        /* The way back: the whole room is one button, under a lens that has
+           the pointer's place. */
+        <button
+          type="button"
+          autoFocus
+          onClick={() => setDive(false)}
+          className={cn(styles.leave, !calm && styles.follow, 'group absolute inset-0 z-20 border-0 bg-transparent p-0 outline-none')}
+        >
+          <span className={cn(styles.hint, 'absolute bottom-[calc(env(safe-area-inset-bottom)+1.5rem)] left-1/2 -translate-x-1/2 rounded-full bg-[color-mix(in_oklab,var(--bg)_82%,transparent)] px-4 py-1.5 text-xs text-ink group-focus-visible:opacity-100 group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]')}>
+            Press anywhere, or Esc, to come back
+          </span>
+        </button>
+      )}
+
+      <main
+        inert={dive}
+        className={cn(styles.below, styles.chrome, dive && styles.away, 'flex flex-col items-center gap-4 overflow-hidden px-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]')}
+      >
         <div className="flex w-full max-w-[520px] flex-col items-center gap-1 text-center">
           <h1 className="m-0 line-clamp-2 max-w-full text-xl leading-tight font-semibold tracking-tight text-balance">{title}</h1>
           {subtitle && <p className="m-0 max-w-full truncate text-sm text-ink/75">{subtitle}</p>}
