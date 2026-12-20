@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import SetupPage from './SetupPage';
+import { BrainNote } from './CloudNote';
 
 export default function Prerequisites() {
   return (
@@ -59,8 +60,9 @@ export default function Prerequisites() {
               (<code>gemma4:12b</code> works well; so do qwen3.5 and qwen3.6).
               Note the URL and model name.
               Prefer a hosted model? Anthropic, OpenAI, Google, OpenRouter, and
-              DeepSeek all work. You pick the provider and supply its key
-              in the admin Settings UI after install, not during setup.{' '}
+              DeepSeek all work with your own key. The wizard asks for the
+              provider and its key, and you can change both later in
+              Admin → Settings.{' '}
               <a
                 href="https://ollama.com/"
                 target="_blank"
@@ -70,6 +72,7 @@ export default function Prerequisites() {
                 ollama.com ↗
               </a>
             </p>
+            <BrainNote lead="No GPU, and no key to manage?" />
           </li>
         </ul>
       </section>
