@@ -16,7 +16,7 @@ import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
 import { Textarea } from '../../ui/textarea';
 import {
-  Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup,
+  Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel,
 } from '../../ui/select';
 import { Card, Btn, Pill, Seg } from '../ui';
 import { Advanced } from './section-chrome';
@@ -1228,6 +1228,9 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <>
                   {(() => {
                     const voices = data.tts?.pocketTtsVoices || [];
+                    const customVoices = pocketTtsCommunityProfile
+                      ? (data.tts?.pocketTtsCustomVoices || []).filter(id => !voices.some(voice => voice.id === id))
+                      : [];
                     const voiceLanguages = data.tts?.pocketTtsVoiceLanguages || {};
                     const selected = form.tts.pocketTts?.voice ?? 'alba';
                     const voiceLanguage = voiceLanguages[selected] || 'english';
@@ -1278,13 +1281,21 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                             <SelectTrigger aria-label="PocketTTS voice"><SelectValue /></SelectTrigger>
                             <SelectContent>
                               <SelectGroup>
-                                {!filtered.some(v => v.id === selected) && (
+                                {!filtered.some(v => v.id === selected) && !customVoices.includes(selected) && (
                                   <SelectItem value={selected}>{selected}</SelectItem>
                                 )}
                                 {filtered.map(v => (
                                   <SelectItem key={v.id} value={v.id}>{v.label} — {v.id}</SelectItem>
                                 ))}
                               </SelectGroup>
+                              {customVoices.length > 0 && (
+                                <SelectGroup>
+                                  <SelectLabel>Custom (cloned)</SelectLabel>
+                                  {customVoices.map(id => (
+                                    <SelectItem key={id} value={id}>{id}</SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              )}
                             </SelectContent>
                           </Select>
                         </div>
@@ -1295,11 +1306,11 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     {pocketTtsCommunityProfile ? (
                       <>The community model uses these speaker presets across its supported text languages. The text script determines speech language. To clone a voice,{' '}
                         <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
-                        {' '}and select it on the Personas page.</>
+                        {' '}and select it in a PocketTTS voice picker.</>
                     ) : (
                       <>100M-param CPU-only model from kyutai-labs. To clone a voice,{' '}
                         <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
-                        {' '}and select it on the Personas page. The official Dutch model is
+                        {' '}and select it in a PocketTTS voice picker. The official Dutch model is
                         available in the override below, but Subwave has no Dutch voice preset.</>
                     )}
                   </div>
