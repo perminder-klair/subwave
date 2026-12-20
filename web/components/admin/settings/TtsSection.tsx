@@ -617,7 +617,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   const available = data.tts?.available || {};
   const pocketTtsCommunityProfile = form.tts.pocketTts?.profile === 'community-multilingual';
   const pocketTtsLanguageField = (
-    <div className="field mt-3 max-w-[360px]">
+    <div className="field mt-3 w-full max-w-[360px]">
       {pocketTtsCommunityProfile
         ? <Label>PocketTTS language</Label>
         : <Label>Model language override</Label>}
@@ -642,11 +642,11 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
           </SelectGroup>
         </SelectContent>
       </Select>
-      <div className="field-hint">
-        {pocketTtsCommunityProfile
-          ? 'Play sample uses this language and your selected voice. For on-air speech, write the script in this language; the community model follows the text and does not translate it.'
-          : 'Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.'}
-      </div>
+      {!pocketTtsCommunityProfile && (
+        <div className="field-hint">
+          Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.
+        </div>
+      )}
     </div>
   );
   const providerCloudReady = isCompat
@@ -1194,7 +1194,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
 
         {!hosted && form.tts.defaultEngine === 'pocket-tts' && (
           <>
-            <div className="field mt-4 max-w-[420px]">
+            <div className="field mt-4 w-full max-w-[420px]">
               <Label>PocketTTS model</Label>
               <Select
                 value={form.tts.pocketTts?.profile || 'official'}
@@ -1206,7 +1206,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <SelectTrigger aria-label="PocketTTS model"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="official">Kyutai PocketTTS</SelectItem>
+                    <SelectItem value="official">Kyutai PocketTTS (Official)</SelectItem>
                     <SelectItem value="community-multilingual" disabled={!data.tts?.pocketTtsMultilingualEnabled}>
                       Community multilingual (Hindi + 5 Indic languages)
                     </SelectItem>

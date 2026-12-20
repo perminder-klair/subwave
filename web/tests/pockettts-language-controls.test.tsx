@@ -41,7 +41,8 @@ test('community selection shows one language control before voice even before sa
   assert.ok(language >= 0 && voice > language);
   assert.equal(html.match(/aria-label="PocketTTS language"/g)?.length, 1);
   assert.doesNotMatch(html, /Play sample language|PocketTTS voice language|Default engine now|saved, running config/);
-  assert.match(html, /Play sample uses this language and your selected voice/);
+  assert.doesNotMatch(html, /Play sample uses this language/);
+  assert.match(html, /class="field mt-3 w-full max-w-\[360px\]"/);
 });
 
 test('official selection retains its voice language and model override controls', () => {
@@ -49,4 +50,5 @@ test('official selection retains its voice language and model override controls'
   assert.match(html, /aria-label="PocketTTS voice language"/);
   assert.match(html, /aria-label="PocketTTS model language override"/);
   assert.doesNotMatch(html, /aria-label="PocketTTS language"|Default engine now/);
+  assert.match(html, /class="field mt-3 w-full max-w-\[360px\]"/);
 });
