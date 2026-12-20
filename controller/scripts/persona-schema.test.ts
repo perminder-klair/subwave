@@ -43,6 +43,9 @@ const {
   TAGS_PER_PERSONA_LIMIT,
   TTS_CLOUD_PROVIDERS,
   TTS_ENGINES,
+  TTS_POCKET_PROFILE_VALUES,
+  TTS_POCKET_LANGUAGE_VALUES,
+  TTS_POCKET_COMMUNITY_LANGUAGE_VALUES,
   clampPersonaDial,
   clampTtsGain,
   clampTtsSpeed,
@@ -112,6 +115,9 @@ test('settings/vocab.ts ALIASES the schema constants rather than restating them'
   assert.deepEqual([...vocab.SCRIPT_LENGTHS], [...PERSONA_SCRIPT_LENGTHS]);
   assert.deepEqual([...vocab.TTS_ENGINES], [...TTS_ENGINES]);
   assert.deepEqual([...vocab.TTS_CLOUD_PROVIDERS], [...TTS_CLOUD_PROVIDERS]);
+  assert.equal(vocab.POCKET_TTS_PROFILES, TTS_POCKET_PROFILE_VALUES);
+  assert.equal(vocab.POCKET_TTS_LANGUAGES, TTS_POCKET_LANGUAGE_VALUES);
+  assert.equal(vocab.POCKET_TTS_COMMUNITY_LANGUAGES, TTS_POCKET_COMMUNITY_LANGUAGE_VALUES);
 });
 
 // ── persona: the fields ──────────────────────────────────────────────────────
@@ -317,6 +323,31 @@ test('per-engine voice rules are unchanged', () => {
   assert.equal(ok(slot({ engine: 'piper', voice: 'whatever' })), false);
 });
 
+test('PocketTTS model and output language are part of a voice slot and preserve explicit natural mode', () => {
+  const slot = ttsVoiceSlotSchema('tts').parse({
+    engine: 'pocket-tts',
+    voice: 'giovanni',
+    cloudProvider: 'openai',
+    pocketTtsProfile: 'official',
+    pocketTtsLang: '',
+  });
+  assert.equal(slot.pocketTtsProfile, 'official');
+  assert.equal(slot.pocketTtsLang, '', 'empty explicitly means follow the selected voice');
+  const repaired = repairTtsVoiceSlot(slot);
+  assert.equal(repaired.pocketTtsProfile, 'official');
+  assert.equal(repaired.pocketTtsLang, '', 'load repair must not restore the station language override');
+
+  const community = ttsVoiceSlotSchema('tts').parse({
+    engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'hindi',
+  });
+  assert.equal(community.pocketTtsLang, 'hindi');
+  assert.equal(ttsVoiceSlotSchema('tts').safeParse({
+    engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'italian',
+  }).success, false, 'community language list is validated against the chosen model');
+});
+
 test('gain and speed clamp rather than refuse, and treat unset differently', () => {
   const p = ttsVoiceSlotSchema('tts').parse({
     engine: 'piper',
@@ -468,6 +499,17 @@ test('normalizeTtsFallback keeps enabled and drops the level trims', () => {
   });
   assert.equal(normalize.normalizeTtsFallback({ enabled: true }).enabled, true);
   assert.equal(normalize.normalizeTtsFallback(undefined).enabled, false);
+  assert.deepEqual(normalize.normalizeTtsFallback({
+    enabled: true, engine: 'pocket-tts', voice: 'alba', cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'hindi', gainDb: 6,
+  }), {
+    enabled: true,
+    engine: 'pocket-tts',
+    voice: 'alba',
+    cloudProvider: 'openai',
+    pocketTtsProfile: 'community-multilingual',
+    pocketTtsLang: 'hindi',
+  });
 });
 
 test('validateTtsBlock takes the message VERBATIM (no doubled path)', () => {
@@ -707,12 +749,19 @@ test('fallbackVoice: absent or null reads as none, and persists right after tts'
   assert.equal(keys[keys.indexOf('tts') + 1], 'fallbackVoice');
 });
 
-test('fallbackVoice is engine + provider + voice, with no level trims', () => {
+test('fallbackVoice preserves its PocketTTS model and language without level trims', () => {
   const p = personaSchema.parse({
     ...base(),
-    fallbackVoice: { engine: 'kokoro', cloudProvider: 'openai', voice: ' af_bella ', gainDb: 6, speed: 1.5 },
+    fallbackVoice: {
+      engine: 'pocket-tts', cloudProvider: 'openai', voice: 'alba',
+      pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'marathi',
+      gainDb: 6, speed: 1.5,
+    },
   });
-  assert.deepEqual(p.fallbackVoice, { engine: 'kokoro', cloudProvider: 'openai', voice: 'af_bella' });
+  assert.deepEqual(p.fallbackVoice, {
+    engine: 'pocket-tts', cloudProvider: 'openai', voice: 'alba',
+    pocketTtsProfile: 'community-multilingual', pocketTtsLang: 'marathi',
+  });
   // An absent provider reads as openai, the station slot's default.
   assert.deepEqual(
     personaSchema.parse({ ...base(), fallbackVoice: { engine: 'gemini', voice: 'Kore' } }).fallbackVoice,

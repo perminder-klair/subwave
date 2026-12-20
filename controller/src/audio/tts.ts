@@ -277,14 +277,19 @@ async function speakWith(engine: string, text: string, opts: any, personaTts: an
     const voice = (personaTts && personaTts.engine === 'pocket-tts' && personaTts.voice)
       ? personaTts.voice
       : settings.get().tts?.pocketTts?.voice;
-    const languageOverride = typeof opts.lang === 'string'
-      ? opts.lang
-      : settings.get().tts?.pocketTts?.lang;
-    const profile = typeof opts.modelProfile === 'string'
-      ? opts.modelProfile
-      : settings.get().tts?.pocketTts?.profile;
-    const modelLanguage = settings.resolvePocketTtsLanguage(profile, languageOverride, voice);
-    return pocketTts.speak(text, { ...opts, voice, profile, modelLanguage });
+    const selection = settings.resolvePocketTtsSelection({
+      profile: typeof opts.modelProfile === 'string'
+        ? opts.modelProfile
+        : personaTts?.engine === 'pocket-tts' ? personaTts.pocketTtsProfile : undefined,
+      language: typeof opts.lang === 'string'
+        ? opts.lang
+        : personaTts?.engine === 'pocket-tts' ? personaTts.pocketTtsLang : undefined,
+      voice,
+      stationProfile: settings.get().tts?.pocketTts?.profile,
+      stationLanguage: settings.get().tts?.pocketTts?.lang,
+      stationVoice: settings.get().tts?.pocketTts?.voice,
+    });
+    return pocketTts.speak(text, { ...opts, voice, profile: selection.profile, modelLanguage: selection.language });
   }
   if (engine === 'cloud') {
     // Persona picks provider + voice; the shared tts.cloud holds key + model.
@@ -370,16 +375,18 @@ export async function synthesizeSample(
   },
 ): Promise<string> {
   if (!ENGINES.includes(engine)) throw new Error(`Unknown engine: ${engine}`);
-  const pocketProfile = engine === 'pocket-tts'
-    ? (modelProfile || settings.get().tts?.pocketTts?.profile || 'official')
+  const pocketSelection = engine === 'pocket-tts'
+    ? settings.resolvePocketTtsSelection({
+      profile: modelProfile,
+      language: lang,
+      voice,
+      stationProfile: settings.get().tts?.pocketTts?.profile,
+      stationLanguage: settings.get().tts?.pocketTts?.lang,
+      stationVoice: settings.get().tts?.pocketTts?.voice,
+    })
     : undefined;
-  const pocketModelLanguage = engine === 'pocket-tts'
-    ? settings.resolvePocketTtsLanguage(
-      pocketProfile,
-      lang ?? settings.get().tts?.pocketTts?.lang,
-      voice || settings.get().tts?.pocketTts?.voice,
-    )
-    : undefined;
+  const pocketProfile = pocketSelection?.profile;
+  const pocketModelLanguage = pocketSelection?.language;
   const localized = engine === 'pocket-tts'
     ? localizedPreviewText(pocketModelLanguage)
     : localizedPreviewText(language);

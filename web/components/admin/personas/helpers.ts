@@ -55,6 +55,8 @@ export function personaFromSettings(p: Partial<Persona> | undefined, allSkills: 
       engine: p?.tts?.engine ?? 'piper',
       cloudProvider: p?.tts?.cloudProvider ?? 'openai',
       voice: p?.tts?.voice ?? 'bf_isabella',
+      ...(p?.tts?.pocketTtsProfile !== undefined ? { pocketTtsProfile: p.tts.pocketTtsProfile } : {}),
+      ...(p?.tts?.pocketTtsLang !== undefined ? { pocketTtsLang: p.tts.pocketTtsLang } : {}),
       gainDb: typeof p?.tts?.gainDb === 'number' ? p.tts.gainDb : 0,
       speed: typeof p?.tts?.speed === 'number' ? p.tts.speed : 1,
     },
@@ -63,6 +65,12 @@ export function personaFromSettings(p: Partial<Persona> | undefined, allSkills: 
           engine: p.fallbackVoice.engine,
           cloudProvider: typeof p.fallbackVoice.cloudProvider === 'string' ? p.fallbackVoice.cloudProvider : 'openai',
           voice: typeof p.fallbackVoice.voice === 'string' ? p.fallbackVoice.voice : '',
+          ...(p.fallbackVoice.pocketTtsProfile !== undefined
+            ? { pocketTtsProfile: p.fallbackVoice.pocketTtsProfile }
+            : {}),
+          ...(p.fallbackVoice.pocketTtsLang !== undefined
+            ? { pocketTtsLang: p.fallbackVoice.pocketTtsLang }
+            : {}),
         }
       : null,
     skills: Array.isArray(p?.skills) ? p.skills : allSkills,

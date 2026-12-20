@@ -53,6 +53,27 @@ test('cold hydration preserves defaults and independent primary/fallback fields'
   assert.equal(shortlist.llm.segmentRuntime, 'direct');
 });
 
+test('station fallback PocketTTS model and language hydrate independently from the station default', () => {
+  const form = settingsForm({
+    tts: {
+      pocketTts: { profile: 'official', lang: 'hindi', voice: 'alba' },
+      fallback: {
+        enabled: true,
+        engine: 'pocket-tts',
+        voice: 'alba',
+        cloudProvider: 'openai',
+        pocketTtsProfile: 'community-multilingual',
+        pocketTtsLang: 'marathi',
+      },
+    },
+  });
+  assert.deepEqual(
+    [form.tts.fallback.pocketTtsProfile, form.tts.fallback.pocketTtsLang],
+    ['community-multilingual', 'marathi'],
+  );
+  assert.equal(form.tts.pocketTts.lang, 'hindi', 'the station default remains separate');
+});
+
 test('Alexa settings hydrate with safe defaults and preserve saved values', () => {
   assert.deepEqual(settingsForm({}).alexa, { enabled: false, skillId: '' });
   assert.deepEqual(settingsForm({ alexa: { enabled: true, skillId: 'amzn1.ask.skill.test' } }).alexa, {

@@ -214,8 +214,15 @@ export const normalizeTts = repairTtsVoiceSlot;
 // rescue slot would be a level surprise nobody configured.
 export function normalizeTtsFallback(raw: unknown) {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const { engine, voice, cloudProvider } = normalizeTts(r);
-  return { enabled: typeof r.enabled === 'boolean' ? r.enabled : false, engine, voice, cloudProvider };
+  const { engine, voice, cloudProvider, pocketTtsProfile, pocketTtsLang } = normalizeTts(r);
+  return {
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : false,
+    engine,
+    voice,
+    cloudProvider,
+    ...(pocketTtsProfile !== undefined ? { pocketTtsProfile } : {}),
+    ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
+  };
 }
 
 /**

@@ -226,6 +226,7 @@ export {
   POCKET_TTS_PROFILES,
   POCKET_TTS_VOICE_LANGUAGES,
   resolvePocketTtsLanguage,
+  resolvePocketTtsSelection,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -2055,6 +2056,8 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         engine: slot.engine,
         voice: slot.voice,
         cloudProvider: slot.cloudProvider,
+        ...(slot.pocketTtsProfile !== undefined ? { pocketTtsProfile: slot.pocketTtsProfile } : {}),
+        ...(slot.pocketTtsLang !== undefined ? { pocketTtsLang: slot.pocketTtsLang } : {}),
       };
     }
     if (t.heavyEnabled !== undefined) {

@@ -158,6 +158,12 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         engine: v.tts?.fallback?.engine ?? 'piper',
         voice: v.tts?.fallback?.voice ?? '',
         cloudProvider: v.tts?.fallback?.cloudProvider ?? 'openai',
+        ...(v.tts?.fallback?.pocketTtsProfile !== undefined
+          ? { pocketTtsProfile: v.tts.fallback.pocketTtsProfile }
+          : {}),
+        ...(v.tts?.fallback?.pocketTtsLang !== undefined
+          ? { pocketTtsLang: v.tts.fallback.pocketTtsLang }
+          : {}),
       },
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },

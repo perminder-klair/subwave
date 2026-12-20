@@ -178,6 +178,14 @@ export const TTS_KOKORO_VOICE_RE = /^[a-z]{2}_[a-z0-9]+$/;
 export const TTS_CHATTERBOX_VOICE_RE = /^[A-Za-z0-9_.-]{1,80}\.wav$/;
 // PocketTTS built-in voice ids (alba, anna, charles, …).
 export const TTS_POCKET_VOICE_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+export const TTS_POCKET_PROFILE_VALUES = ['official', 'community-multilingual'] as const;
+export const TTS_POCKET_COMMUNITY_PROFILE = 'community-multilingual' as const;
+export const TTS_POCKET_LANGUAGE_VALUES = [
+  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
+] as const;
+export const TTS_POCKET_COMMUNITY_LANGUAGE_VALUES = [
+  'english', 'hindi', 'marathi', 'kannada', 'tamil', 'malayalam', 'telugu',
+] as const;
 // Piper voices are `.onnx` filenames in the shared voice folder.
 export const TTS_PIPER_VOICE_RE = /^[A-Za-z0-9_.-]{1,100}\.onnx$/;
 
@@ -226,6 +234,8 @@ export interface TtsVoiceSlot {
   engine: string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
   gainDb: number;
   speed: number;
 }
@@ -328,10 +338,37 @@ export function ttsVoiceSlotSchema(where: string, opts?: { allowInherit?: boolea
       }
     }
 
+    const pocketTtsProfileRaw = t.pocketTtsProfile;
+    const pocketTtsProfile = pocketTtsProfileRaw === undefined
+      ? undefined
+      : String(pocketTtsProfileRaw).trim();
+    if (
+      pocketTtsProfile !== undefined
+      && !(TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(pocketTtsProfile)
+    ) {
+      return fail(`${where}.pocketTtsProfile must be one of: ${TTS_POCKET_PROFILE_VALUES.join(', ')}`);
+    }
+    const pocketTtsLangRaw = t.pocketTtsLang;
+    const pocketTtsLang = pocketTtsLangRaw === undefined
+      ? undefined
+      : String(pocketTtsLangRaw).trim().toLowerCase();
+    const pocketLanguageValues = pocketTtsProfile === TTS_POCKET_COMMUNITY_PROFILE
+      ? TTS_POCKET_COMMUNITY_LANGUAGE_VALUES
+      : TTS_POCKET_LANGUAGE_VALUES;
+    if (
+      pocketTtsLang !== undefined
+      && pocketTtsLang !== ''
+      && !(pocketLanguageValues as readonly string[]).includes(pocketTtsLang)
+    ) {
+      return fail(`${where}.pocketTtsLang must be empty or one of: ${pocketLanguageValues.join(', ')}`);
+    }
+
     return {
       engine,
       cloudProvider,
       voice,
+      ...(pocketTtsProfile !== undefined ? { pocketTtsProfile } : {}),
+      ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
       gainDb: clampTtsGain(t.gainDb),
       speed: clampTtsSpeed(t.speed),
     };
@@ -368,6 +405,20 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
   ) {
     voice = 'alba';
   }
+  const pocketTtsProfile = (TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(
+    r.pocketTtsProfile as string,
+  ) ? r.pocketTtsProfile as string : undefined;
+  const pocketLanguageValues = pocketTtsProfile === TTS_POCKET_COMMUNITY_PROFILE
+    ? TTS_POCKET_COMMUNITY_LANGUAGE_VALUES
+    : TTS_POCKET_LANGUAGE_VALUES;
+  const pocketTtsLangRaw = typeof r.pocketTtsLang === 'string'
+    ? r.pocketTtsLang.trim().toLowerCase()
+    : '';
+  const pocketTtsLang = typeof r.pocketTtsLang !== 'string'
+    ? undefined
+    : pocketTtsLangRaw === '' || pocketLanguageValues.includes(pocketTtsLangRaw as never)
+      ? pocketTtsLangRaw
+      : undefined;
   // A Kokoro-shaped id under piper is PRESERVED, not wiped — see the schema.
   if (
     engine === 'piper' &&
@@ -398,6 +449,8 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
     engine,
     cloudProvider,
     voice,
+    ...(pocketTtsProfile ? { pocketTtsProfile } : {}),
+    ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
     gainDb: clampTtsGain(r.gainDb),
     speed: clampTtsSpeed(r.speed),
   };
@@ -417,6 +470,8 @@ export interface PersonaFallbackVoice {
   engine: string;
   cloudProvider: string;
   voice: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 /** Strict `fallbackVoice`: absent/null → null, else the shared voice-slot rules
@@ -441,8 +496,14 @@ const personaFallbackVoice = z
       }
       return z.NEVER;
     }
-    const { engine, cloudProvider, voice } = parsed.data;
-    return { engine, cloudProvider, voice };
+    const { engine, cloudProvider, voice, pocketTtsProfile, pocketTtsLang } = parsed.data;
+    return {
+      engine,
+      cloudProvider,
+      voice,
+      ...(pocketTtsProfile !== undefined ? { pocketTtsProfile } : {}),
+      ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
+    };
   });
 
 /** The lenient LOAD-path twin: anything the strict field refuses becomes null.
@@ -950,6 +1011,8 @@ export function resolvePersonaVoiceSlot(
       // provider, and its own voice belongs to another id-space.
       cloudProvider: typeof cloud.provider === 'string' && cloud.provider ? cloud.provider : 'openai',
       voice: typeof cloud.voice === 'string' ? cloud.voice : '',
+      ...(slot.pocketTtsProfile !== undefined ? { pocketTtsProfile: slot.pocketTtsProfile } : {}),
+      ...(slot.pocketTtsLang !== undefined ? { pocketTtsLang: slot.pocketTtsLang } : {}),
       gainDb,
       speed,
     };
@@ -964,6 +1027,8 @@ export function resolvePersonaVoiceSlot(
     // Only piper/kokoro share the seed roster's id-space; elsewhere '' is the
     // engine's own default.
     voice: CARRIES_VOICE.includes(engine) && typeof slot.voice === 'string' ? slot.voice : '',
+    ...(slot.pocketTtsProfile !== undefined ? { pocketTtsProfile: slot.pocketTtsProfile } : {}),
+    ...(slot.pocketTtsLang !== undefined ? { pocketTtsLang: slot.pocketTtsLang } : {}),
     gainDb,
     speed,
   };

@@ -1823,8 +1823,6 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               }))}
               data={data}
               adminFetch={adminFetch}
-              pocketTtsPreviewProfile={form.tts.pocketTts?.profile || 'official'}
-              pocketTtsPreviewLang={form.tts.pocketTts?.lang || ''}
               engineHint={<>
                 Pick something that’s reliably up — a local engine is the safest
                 rescue, since the usual reason to need one is a sidecar or cloud

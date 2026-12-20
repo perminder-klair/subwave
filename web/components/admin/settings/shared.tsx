@@ -73,6 +73,8 @@ export interface TtsFallbackForm {
   engine: string;
   voice: string;
   cloudProvider: string;
+  pocketTtsProfile?: string;
+  pocketTtsLang?: string;
 }
 
 export interface TtsForm {

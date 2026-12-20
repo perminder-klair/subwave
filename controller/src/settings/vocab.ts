@@ -38,6 +38,10 @@ import {
   TTS_GAIN_CLAMP_DB as TTS_GAIN_CLAMP_DB_VALUE,
   TTS_KOKORO_VOICE_RE,
   TTS_POCKET_VOICE_RE,
+  TTS_POCKET_PROFILE_VALUES,
+  TTS_POCKET_COMMUNITY_PROFILE,
+  TTS_POCKET_LANGUAGE_VALUES,
+  TTS_POCKET_COMMUNITY_LANGUAGE_VALUES,
   GEMINI_TTS_MODELS as GEMINI_TTS_MODEL_VALUES,
   GEMINI_TTS_VOICES as GEMINI_TTS_VOICE_VALUES,
   TTS_SPEED_DEFAULT as TTS_SPEED_DEFAULT_VALUE,
@@ -794,17 +798,13 @@ export function canonicalKokoroLang(lang: string): string {
 // PocketTTS 4.0.1 model configs. These are the language identifiers accepted
 // by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
 // aligned with the worker's validation in pocket_tts_runtime.py.
-export const POCKET_TTS_LANGUAGES = [
-  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
-] as const;
+export const POCKET_TTS_LANGUAGES = TTS_POCKET_LANGUAGE_VALUES;
 // The community multilingual checkpoint uses one shared tokenizer and model
 // config, with language chosen by the text itself. Keep its advertised preview
 // languages separate from Kyutai's bundled language-model IDs.
-export const POCKET_TTS_COMMUNITY_PROFILE = 'community-multilingual' as const;
-export const POCKET_TTS_PROFILES = ['official', POCKET_TTS_COMMUNITY_PROFILE] as const;
-export const POCKET_TTS_COMMUNITY_LANGUAGES = [
-  'english', 'hindi', 'marathi', 'kannada', 'tamil', 'malayalam', 'telugu',
-] as const;
+export const POCKET_TTS_PROFILES = TTS_POCKET_PROFILE_VALUES;
+export const POCKET_TTS_COMMUNITY_PROFILE = TTS_POCKET_COMMUNITY_PROFILE;
+export const POCKET_TTS_COMMUNITY_LANGUAGES = TTS_POCKET_COMMUNITY_LANGUAGE_VALUES;
 export const POCKET_TTS_COMMUNITY_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_COMMUNITY_LANGUAGES)[number], string> = {
   english: 'English',
   hindi: 'Hindi',
@@ -882,6 +882,33 @@ export function resolvePocketTtsLanguage(profile: unknown, override: unknown, vo
   if (POCKET_TTS_LANGUAGE_RE.test(forced)) return forced;
   const selectedVoice = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
   return POCKET_TTS_VOICE_LANGUAGES[selectedVoice] || 'english';
+}
+
+/** Resolve a slot's PocketTTS model/language against station defaults. An
+ * explicit empty language means natural/voice-default for the official model
+ * (or English for the community profile), so it must not inherit the station's
+ * forced language. */
+export function resolvePocketTtsSelection(input: {
+  profile?: unknown;
+  language?: unknown;
+  voice?: unknown;
+  stationProfile?: unknown;
+  stationLanguage?: unknown;
+  stationVoice?: unknown;
+}): { profile: string; language: string } {
+  const profile = typeof input.profile === 'string'
+    ? input.profile
+    : typeof input.stationProfile === 'string' && input.stationProfile
+      ? input.stationProfile
+      : 'official';
+  const languageOverride = input.language !== undefined ? input.language : input.stationLanguage;
+  const voice = typeof input.voice === 'string' && input.voice
+    ? input.voice
+    : input.stationVoice;
+  return {
+    profile,
+    language: resolvePocketTtsLanguage(profile, languageOverride, voice),
+  };
 }
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
