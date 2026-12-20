@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import SetupPage from './SetupPage';
 import CodeBlock from "@/components/CodeBlock";
+import { CloudCallout } from './CloudNote';
 
 const PLATFORMS = [
   {
@@ -95,6 +96,7 @@ export default function SetupOverview() {
             covers that path.
           </p>
         </div>
+        <CloudCallout />
       </section>
 
       <section className="bs-section">
