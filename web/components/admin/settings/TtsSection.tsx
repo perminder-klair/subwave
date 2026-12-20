@@ -617,7 +617,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   const available = data.tts?.available || {};
   const pocketTtsCommunityProfile = form.tts.pocketTts?.profile === 'community-multilingual';
   const pocketTtsLanguageField = (
-    <div className="field mt-3 w-full max-w-[360px]">
+    <div className="field mt-3 w-full">
       {pocketTtsCommunityProfile
         ? <Label>PocketTTS language</Label>
         : <Label>Model language override</Label>}
@@ -1243,7 +1243,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     return (
                       <>
                         {!pocketTtsCommunityProfile && (
-                          <div className="field mt-3">
+                          <div className="field mt-3 w-full">
                             <Label>PocketTTS voice language</Label>
                             <Select
                               value={voiceLanguage}
@@ -1293,7 +1293,9 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   })()}
                   <div className="field-hint">
                     {pocketTtsCommunityProfile ? (
-                      <>The community model uses these speaker presets across its supported text languages. The text script determines speech language.</>
+                      <>The community model uses these speaker presets across its supported text languages. The text script determines speech language. To clone a voice,{' '}
+                        <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
+                        {' '}and select it on the Personas page.</>
                     ) : (
                       <>100M-param CPU-only model from kyutai-labs. To clone a voice,{' '}
                         <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>

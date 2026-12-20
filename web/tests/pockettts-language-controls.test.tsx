@@ -43,7 +43,8 @@ test('community selection shows one language control before voice even before sa
   assert.doesNotMatch(html, /Play sample language|PocketTTS voice language|Default engine now|saved, running config/);
   assert.doesNotMatch(html, /Play sample uses this language/);
   assert.doesNotMatch(html, /community checkpoint downloads once|Punjabi, Bengali, Gujarati and Odia are not supported/);
-  assert.match(html, /class="field mt-3 w-full max-w-\[360px\]"/);
+  assert.match(html, /class="field mt-3 w-full"/);
+  assert.match(html, /import a ~5-second clip on the Voices page/);
 });
 
 test('official selection retains its voice language and model override controls', () => {
@@ -51,5 +52,5 @@ test('official selection retains its voice language and model override controls'
   assert.match(html, /aria-label="PocketTTS voice language"/);
   assert.match(html, /aria-label="PocketTTS model language override"/);
   assert.doesNotMatch(html, /aria-label="PocketTTS language"|Default engine now/);
-  assert.match(html, /class="field mt-3 w-full max-w-\[360px\]"/);
+  assert.match(html, /class="field mt-3 w-full"/);
 });
