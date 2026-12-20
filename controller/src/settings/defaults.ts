@@ -374,7 +374,7 @@ export const DEFAULTS = {
     // persona-level voice.
     // `lang: ''` follows the selected built-in voice's native-language model.
     // A non-empty value forces one PocketTTS model language for every voice.
-    pocketTts: { voice: 'alba', lang: '' },
+    pocketTts: { voice: 'alba', lang: '', profile: 'official' },
     // Station-level Gemini choice, used when a persona leaves its own voice (or
     // follows the station default). `model: ''` means "walk the engine's own
     // fallback chain", which is what an install that never picked one wants —

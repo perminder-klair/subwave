@@ -797,6 +797,24 @@ export function canonicalKokoroLang(lang: string): string {
 export const POCKET_TTS_LANGUAGES = [
   'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
 ] as const;
+// The community multilingual checkpoint uses one shared tokenizer and model
+// config, with language chosen by the text itself. Keep its advertised preview
+// languages separate from Kyutai's bundled language-model IDs.
+export const POCKET_TTS_COMMUNITY_PROFILE = 'community-multilingual' as const;
+export const POCKET_TTS_PROFILES = ['official', POCKET_TTS_COMMUNITY_PROFILE] as const;
+export const POCKET_TTS_COMMUNITY_LANGUAGES = [
+  'english', 'hindi', 'marathi', 'kannada', 'tamil', 'malayalam', 'telugu',
+] as const;
+export const POCKET_TTS_COMMUNITY_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_COMMUNITY_LANGUAGES)[number], string> = {
+  english: 'English',
+  hindi: 'Hindi',
+  marathi: 'Marathi',
+  kannada: 'Kannada',
+  tamil: 'Tamil',
+  malayalam: 'Malayalam',
+  telugu: 'Telugu',
+};
+export const POCKET_TTS_COMMUNITY_LANGUAGE_RE = new RegExp(`^(${POCKET_TTS_COMMUNITY_LANGUAGES.join('|')})$`);
 export const POCKET_TTS_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_LANGUAGES)[number], string> = {
   english: 'English',
   french: 'French',
@@ -852,8 +870,15 @@ export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
   POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
 ) as Record<string, PocketTtsLanguage>;
 
-export function resolvePocketTtsLanguage(override: unknown, voice: unknown): string {
+export function resolvePocketTtsLanguage(profile: unknown, override: unknown, voice: unknown): string {
   const forced = typeof override === 'string' ? override.trim().toLowerCase() : '';
+  if (profile === POCKET_TTS_COMMUNITY_PROFILE) {
+    if (!forced) return 'english';
+    // Preserve an invalid explicit value for the worker to reject. Turning an
+    // unsupported language into English would make an operator's selection
+    // appear to work while speaking the wrong language.
+    return forced;
+  }
   if (POCKET_TTS_LANGUAGE_RE.test(forced)) return forced;
   const selectedVoice = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
   return POCKET_TTS_VOICE_LANGUAGES[selectedVoice] || 'english';

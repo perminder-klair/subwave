@@ -15,6 +15,8 @@ export interface PreviewParams {
   speed?: number;
   // Kokoro phonemizer language override (e.g. "en-gb", "ja").
   lang?: string;
+  // PocketTTS settings can audition an unsaved model profile.
+  modelProfile?: string;
   // Free-text on-air language ("Turkish", "Türkçe"); the server renders the sample
   // sentence in it, falling back to English when it doesn't recognize it.
   language?: string;

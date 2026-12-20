@@ -93,8 +93,12 @@ export interface EngineVoiceData {
     chatterboxVoices?: string[];
     pocketTtsVoices?: VoiceOption[];
     pocketTtsLanguages?: Array<{ id: string; label: string }>;
+    pocketTtsCommunityLanguages?: Array<{ id: string; label: string }>;
     pocketTtsVoiceLanguages?: Record<string, string>;
     pocketTtsCustomVoices?: string[];
+    pocketTtsMultilingualEnabled?: boolean;
+    pocketTtsProfile?: string;
+    pocketTtsLang?: string;
     available?: EngineAvailability;
     cloudProviders?: string[];
   };
@@ -113,6 +117,8 @@ interface EngineVoiceFieldsProps {
   previewSpeed?: number;
   previewLanguage?: string;
   previewVoiceStyle?: string;
+  pocketTtsPreviewProfile?: string;
+  pocketTtsPreviewLang?: string;
   // Body of the red notice when `engine` can't speak; wording is caller-supplied.
   unavailableNote: (engine: string) => ReactNode;
   // Cloud-specific "this won't play" notice (missing key, disabled engine).
@@ -134,7 +140,7 @@ interface EngineVoiceFieldsProps {
 
 export function EngineVoiceFields({
   value, onChange, data, adminFetch,
-  previewSpeed, previewLanguage, previewVoiceStyle,
+  previewSpeed, previewLanguage, previewVoiceStyle, pocketTtsPreviewProfile, pocketTtsPreviewLang,
   unavailableNote, cloudIssue, engineHint, previewHint,
   allowInherit = false, inheritNote, inheritResolvesTo,
 }: EngineVoiceFieldsProps) {
@@ -388,6 +394,8 @@ export function EngineVoiceFields({
         const ptAvailable = data?.tts?.available?.['pocket-tts'] !== false;
         const customVoices: string[] = data?.tts?.pocketTtsCustomVoices || [];
         const selected = value.voice || 'alba';
+        const modelProfile = pocketTtsPreviewProfile || data?.tts?.pocketTtsProfile || 'official';
+        const modelLang = pocketTtsPreviewLang ?? data?.tts?.pocketTtsLang ?? '';
         const voiceLanguages = data?.tts?.pocketTtsVoiceLanguages || {};
         const languageLabels = new Map(
           (data?.tts?.pocketTtsLanguages || []).map(({ id, label }) => [id, label]),
@@ -403,7 +411,10 @@ export function EngineVoiceFields({
         const isCustom = customVoices.includes(selected);
         // null/undefined = not yet known (sidecar still booting). Only false
         // means the engine confirmed it can't clone (issue #238).
-        const ptCloning = data?.tts?.available?.pocketTtsCloning;
+        const ptCloning = modelProfile === 'community-multilingual'
+          && data?.tts?.pocketTtsMultilingualEnabled
+          ? true
+          : data?.tts?.available?.pocketTtsCloning;
         const usingClone = isCustom || /\.wav$/i.test(selected);
         return (
           <div className="field max-w-[360px]">
@@ -458,11 +469,12 @@ export function EngineVoiceFields({
                   : []),
               ]}
               title="PocketTTS voice"
-              preview={{ engine: 'pocket-tts', speed: previewSpeed, language: previewLanguage, adminFetch }}
+              preview={{ engine: 'pocket-tts', speed: previewSpeed, lang: modelLang, modelProfile, language: previewLanguage, adminFetch }}
             />
             <div className="field-hint">
               CPU-only, ~6× real-time. Choose a language to filter the built-in voices.
-              The model-language override is configured in Settings → Voice. To clone one,{' '}
+              The model profile and output language are set in Settings → Voice and are used for this sample.
+              To clone one,{' '}
               <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
               {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>;
               see above).

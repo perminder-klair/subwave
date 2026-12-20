@@ -781,7 +781,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     defaultEngine?: string;
     kokoro?: { voice?: string; lang?: string };
     chatterbox?: { referenceVoice?: string };
-    pocketTts?: { voice?: string; lang?: string };
+    pocketTts?: { voice?: string; lang?: string; profile?: string };
     // The Gemini block, absent from this hand-written shape until now — which is
     // why no Gemini field appeared in `ttsDirty`. Kept in step with the save
     // payload in geminiSavePayload.ts.
@@ -834,6 +834,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     || (form.tts.chatterbox?.referenceVoice || '') !== savedChatterboxVoice
     || (form.tts.pocketTts?.voice || '') !== savedPocketTtsVoice
     || (form.tts.pocketTts?.lang || '') !== (savedTts.pocketTts?.lang || '')
+    || (form.tts.pocketTts?.profile || 'official') !== (savedTts.pocketTts?.profile || 'official')
     || form.tts.cloud.provider !== (savedCloud.provider || '')
     || (form.tts.cloud.model || '').trim() !== (savedCloud.model || '').trim()
     || (form.tts.cloud.voice || '').trim() !== (savedCloud.voice || '').trim()
@@ -869,7 +870,10 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     </>;
   } else if (savedEngine === 'pocket-tts') {
     activeDetail = <>
-      Voice <code>{savedPocketTtsVoice || 'alba'}</code> · model <code>{savedTts.pocketTts?.lang || 'voice language'}</code>.
+      Voice <code>{savedPocketTtsVoice || 'alba'}</code> · profile <code>{savedTts.pocketTts?.profile || 'official'}</code>
+      {savedTts.pocketTts?.profile === 'community-multilingual'
+        ? <> · preview language <code>{savedTts.pocketTts?.lang || 'English'}</code>.</>
+        : <> · model language <code>{savedTts.pocketTts?.lang || 'voice default'}</code>.</>}
       CPU-only; falls back to Piper if the worker isn’t installed.
     </>;
   } else if (savedEngine === 'cloud') {
@@ -1153,6 +1157,38 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
 
         {!hosted && form.tts.defaultEngine === 'pocket-tts' && (
           <>
+            <div className="field mt-4 max-w-[420px]">
+              <Label>PocketTTS model</Label>
+              <Select
+                value={form.tts.pocketTts?.profile || 'official'}
+                onValueChange={profile => setForm(f => ({
+                  ...f,
+                  tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, profile, lang: '' } },
+                }))}
+              >
+                <SelectTrigger aria-label="PocketTTS model"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="official">Kyutai PocketTTS</SelectItem>
+                    <SelectItem value="community-multilingual" disabled={!data.tts?.pocketTtsMultilingualEnabled}>
+                      Community multilingual (Hindi + 5 Indic languages)
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {data.tts?.pocketTtsMultilingualEnabled ? (
+                <div className="field-hint">
+                  The community checkpoint downloads once on first use and stays in the PocketTTS cache.
+                  It supports English, Hindi, Marathi, Kannada, Tamil, Malayalam and Telugu. Punjabi,
+                  Bengali, Gujarati and Odia are not supported.
+                </div>
+              ) : (
+                <div className="field-hint">
+                  Community model downloads are off by default. Set <code>POCKET_TTS_MULTILINGUAL=1</code>
+                  {' '}and restart the controller and tts-heavy service to enable it.
+                </div>
+              )}
+            </div>
             <div className="field mt-4">
               <Label>PocketTTS voice</Label>
               {available['pocket-tts'] === false ? (
@@ -1234,7 +1270,11 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               )}
             </div>
             <div className="field mt-3 max-w-[360px]">
-              <Label>Model language override</Label>
+              <Label>
+                {form.tts.pocketTts?.profile === 'community-multilingual'
+                  ? 'Play sample language'
+                  : 'Model language override'}
+              </Label>
               <Select
                 value={form.tts.pocketTts?.lang || '__auto__'}
                 onValueChange={val => setForm(f => ({
@@ -1242,20 +1282,26 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, lang: val === '__auto__' ? '' : val } },
                 }))}
               >
-                <SelectTrigger aria-label="PocketTTS model language override"><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label={form.tts.pocketTts?.profile === 'community-multilingual'
+                  ? 'PocketTTS Play sample language'
+                  : 'PocketTTS model language override'}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="__auto__">Natural, voice default</SelectItem>
-                    {(data.tts?.pocketTtsLanguages || []).map(({ id, label }) => (
+                    <SelectItem value="__auto__">
+                      {form.tts.pocketTts?.profile === 'community-multilingual' ? 'English sample' : 'Natural, voice default'}
+                    </SelectItem>
+                    {(form.tts.pocketTts?.profile === 'community-multilingual'
+                      ? (data.tts?.pocketTtsCommunityLanguages || [])
+                      : (data.tts?.pocketTtsLanguages || [])).map(({ id, label }) => (
                       <SelectItem key={id} value={id}>{label}</SelectItem>
                     ))}
                   </SelectGroup>
                 </SelectContent>
               </Select>
               <div className="field-hint">
-                Natural uses the selected built-in voice&apos;s language model; custom voices use English.
-                Choose a language to force that model for every PocketTTS voice. A voice from another
-                language can sound accented. The first use of a model downloads its weights.
+                {form.tts.pocketTts?.profile === 'community-multilingual'
+                  ? 'The community model follows the language and script in each text. This choice sets the Play sample language only; it does not translate or force on-air speech. The selected voice is conditioned from its source WAV.'
+                  : 'Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.'}
               </div>
             </div>
             <TtsGainField engineId="pocket-tts" form={form} setForm={setForm} />
@@ -1693,6 +1739,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     : e === 'pocket-tts'
                       ? (form.tts.pocketTts?.lang ?? '')
                       : undefined}
+                  modelProfile={e === 'pocket-tts' ? (form.tts.pocketTts?.profile || 'official') : undefined}
                   // Unsaved ElevenLabs sliders ride along so "Play sample"
                   // auditions the current knob positions, not the last save.
                   voiceSettings={e === 'cloud' && form.tts.cloud.provider === 'elevenlabs'
@@ -1771,6 +1818,8 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               }))}
               data={data}
               adminFetch={adminFetch}
+              pocketTtsPreviewProfile={form.tts.pocketTts?.profile || 'official'}
+              pocketTtsPreviewLang={form.tts.pocketTts?.lang || ''}
               engineHint={<>
                 Pick something that’s reliably up — a local engine is the safest
                 rescue, since the usual reason to need one is a sidecar or cloud

@@ -485,6 +485,34 @@ alongside `engines: [...]` (what it can speak with right now), so you can
 confirm the selection took. An empty or all-typo value falls back to loading
 both, so a bad entry never silently disables all heavy TTS.
 
+### Optional community multilingual PocketTTS
+
+The default Kyutai PocketTTS profile is unchanged. To enable the pinned
+community multilingual checkpoint, add this to the root `.env`:
+
+```ini
+POCKET_TTS_MULTILINGUAL=1
+```
+
+Restart the controller and `tts-heavy` services. The model snapshot downloads
+on the first multilingual render into persistent station state at
+`cache/pocket-tts-community`; turning the flag off hides the option but does
+not delete the cached files. In Settings → Voice, choose **Community
+multilingual**, then choose the language for **Play sample**. The community
+model has no separate language override: it follows the language and script in
+the text it receives. The selected language controls the localized preview and
+does not translate or force on-air speech. Existing uploaded WAV voices continue through the normal
+PocketTTS voice-conditioning path, and built-in voice names are conditioned from
+their source WAVs instead of reusing embeddings made for Kyutai's weights.
+
+The selected checkpoint is the community finetune
+`Thanushttk/pocket-tts-multilingual`, pinned to a model revision and licensed
+CC BY 4.0. It supports English, Hindi, Marathi, Kannada, Tamil, Malayalam and
+Telugu. Punjabi, Bengali, Gujarati and Odia are not supported by this model.
+This profile is optional and does not alter the official PocketTTS voices or
+language selection. The first sample can take longer while the approximately
+418 MB snapshot downloads.
+
 ### A house Chatterbox voice for personas that have none
 
 Chatterbox clones a voice from a reference WAV, and normally each persona

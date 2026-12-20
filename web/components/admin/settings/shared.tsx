@@ -87,7 +87,7 @@ export interface TtsForm {
   fallback: TtsFallbackForm;
   kokoro: { voice: string };
   chatterbox: { referenceVoice: string };
-  pocketTts: { voice: string; lang: string };
+  pocketTts: { voice: string; lang: string; profile: string };
   // libraryLanguage is the voice-library BROWSER default, not a voice constraint
   // and never sent to the engine — see the Gemini panel's hint.
   gemini: { model: string; voice: string; pronunciation: string; libraryLanguage: string };
@@ -576,7 +576,7 @@ export interface SettingsData {
       fallback?: Partial<TtsFallbackForm>;
       kokoro?: { voice?: string; lang?: string };
       chatterbox?: { referenceVoice?: string };
-      pocketTts?: { voice?: string; lang?: string };
+      pocketTts?: { voice?: string; lang?: string; profile?: string };
       gemini?: { model?: string; voice?: string; pronunciation?: string; libraryLanguage?: string };
       // The saved shape also carries the redacted key sentinels ('set' when a
       // key is on file, '' otherwise) — GET /settings never returns raw keys.
@@ -669,8 +669,12 @@ export interface SettingsData {
     chatterboxVoiceDir?: string;
     pocketTtsVoices?: Array<{ id: string; label: string }>;
     pocketTtsLanguages?: Array<{ id: string; label: string }>;
+    pocketTtsCommunityLanguages?: Array<{ id: string; label: string }>;
     pocketTtsVoiceLanguages?: Record<string, string>;
     pocketTtsCustomVoices?: string[];
+    pocketTtsMultilingualEnabled?: boolean;
+    pocketTtsProfile?: string;
+    pocketTtsLang?: string;
     cloudProviders?: string[];
   };
   llm?: {

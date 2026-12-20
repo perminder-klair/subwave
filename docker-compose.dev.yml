@@ -122,6 +122,8 @@ services:
       # Optional Chatterbox/PocketTTS sidecar (--profile tts-heavy);
       # unreachable URL → fall back to Piper.
       - TTS_HEAVY_URL=${TTS_HEAVY_URL:-http://tts-heavy:8080}
+      - POCKET_TTS_MULTILINGUAL=${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
       - ANALYZE_URL=${ANALYZE_URL:-http://analyzer:8080}
       - ANALYZE_DOWNBEATS=${ANALYZE_DOWNBEATS:-}
@@ -251,6 +253,8 @@ services:
     environment:
       - TTS_HEAVY_DEVICE=${TTS_HEAVY_DEVICE:-cpu}
       - POCKET_TTS_VOICE=${POCKET_TTS_VOICE:-alba}
+      - POCKET_TTS_MULTILINGUAL=${POCKET_TTS_MULTILINGUAL:-0}
+      - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated); each costs RAM + weights.
       - TTS_HEAVY_ENGINES=${TTS_HEAVY_ENGINES:-chatterbox,pocket-tts}
       # Idle seconds before an engine's worker is stopped and its memory

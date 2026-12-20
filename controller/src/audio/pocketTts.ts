@@ -17,6 +17,17 @@ const READY_TIMEOUT_MS = 60_000;
 // ~6x real-time on a modern CPU, so a DJ line finishes well under 10s. The 120s
 // ceiling is the first-call-after-cold-boot, slow-disk budget.
 const REQUEST_TIMEOUT_MS = parseInt(process.env.POCKET_TTS_REQUEST_TIMEOUT_MS || '120000', 10);
+// First use may download and load the optional community snapshot. Keep this
+// wait separate so a slow HF connection never turns it into an English render.
+const COMMUNITY_REQUEST_TIMEOUT_MS = parseInt(
+  process.env.POCKET_TTS_MULTILINGUAL_TIMEOUT_MS || '600000',
+  10,
+);
+const COMMUNITY_PROFILE = 'community-multilingual';
+
+export function multilingualEnabled(): boolean {
+  return /^(1|true|yes|on)$/i.test(String(process.env.POCKET_TTS_MULTILINGUAL || '').trim());
+}
 
 type PendingRequest = {
   resolve: (msg: any) => void;
@@ -143,12 +154,12 @@ class PocketTtsWorker {
     if (worker === this) worker = null;
   }
 
-  send(id: string, payload: Record<string, unknown>): Promise<any> {
+  send(id: string, payload: Record<string, unknown>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<any> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.requests.delete(id);
         reject(new Error(`pocket-tts request ${id} timed out`));
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       this.requests.set(id, { resolve, reject, timer });
       this.proc?.stdin.write(JSON.stringify({ id, ...payload }) + '\n');
     });
@@ -210,12 +221,17 @@ function resolveVoice(value?: string): { voice: string; referenceWav: string } {
 
 export async function speak(
   text: string,
-  { outPath: customPath, voice, modelLanguage }: {
+  { outPath: customPath, voice, modelLanguage, profile }: {
     outPath?: string;
     voice?: string;
     modelLanguage?: string;
+    profile?: string;
   } = {},
 ): Promise<string> {
+  const selectedProfile = profile || 'official';
+  if (selectedProfile === COMMUNITY_PROFILE && !multilingualEnabled()) {
+    throw new Error('PocketTTS community multilingual model is disabled; set POCKET_TTS_MULTILINGUAL=1 and restart');
+  }
   const { id, outPath } = await resolveTtsOutPath(text, customPath);
 
   const { voice: resolvedVoice, referenceWav } = resolveVoice(voice);
@@ -228,6 +244,7 @@ export async function speak(
       voice: resolvedVoice,
       referenceWav,
       modelLanguage,
+      modelProfile: selectedProfile,
     });
   }
 
@@ -236,9 +253,10 @@ export async function speak(
     text: text.trim(),
     voice: resolvedVoice,
     model_language: modelLanguage || 'english',
+    model_profile: selectedProfile,
     reference_wav: referenceWav,
     out: outPath,
-  });
+  }, selectedProfile === COMMUNITY_PROFILE ? COMMUNITY_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
   // Make a silent voice substitution visible (#238), like speakRemote() does.
   if (msg.fell_back) {
     console.warn(

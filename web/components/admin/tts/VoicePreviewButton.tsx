@@ -28,6 +28,7 @@ interface VoicePreviewButtonProps {
   speed?: number;
   // Kokoro phonemizer language override (e.g. "en-gb", "ja").
   lang?: string;
+  modelProfile?: string;
   // Persona's free-text on-air language ("Turkish", "Türkçe") — the server
   // renders the sample sentence in this language when it recognizes it.
   language?: string;
@@ -57,7 +58,7 @@ interface VoicePreviewButtonProps {
 type PreviewState = 'idle' | 'loading' | 'error';
 
 export function VoicePreviewButton({
-  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings, adminFetch, disabled, className,
+  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, modelProfile, language, voiceStyle, text, corrections, voiceSettings, fishSettings, adminFetch, disabled, className,
 }: VoicePreviewButtonProps) {
   const [state, setState] = useState<PreviewState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export function VoicePreviewButton({
     setError(null);
   }, [
     engine, voice, cloudProvider, cloudModel, geminiModel, voiceStyle,
-    speed, lang, language, text, correctionsKey,
+    speed, lang, modelProfile, language, text, correctionsKey,
     voiceSettings?.voiceStability, voiceSettings?.voiceStyle,
     voiceSettings?.voiceSimilarityBoost, voiceSettings?.voiceUseSpeakerBoost,
     fishSettings?.temperature, fishSettings?.topP, fishSettings?.latency,
@@ -104,7 +105,7 @@ export function VoicePreviewButton({
     try {
       const res = await fetchPreviewSample(
         adminFetch,
-        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings },
+        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, modelProfile, language, voiceStyle, text, corrections, voiceSettings, fishSettings },
         ac.signal,
       );
       if (ac.signal.aborted) return;

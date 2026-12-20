@@ -164,6 +164,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       pocketTts: {
         voice: v.tts?.pocketTts?.voice ?? 'alba',
         lang: v.tts?.pocketTts?.lang ?? '',
+        profile: v.tts?.pocketTts?.profile ?? 'official',
       },
       // Absent block = the engine's own defaults, matching the controller's
       // coercion: an empty model means "walk the fallback chain".

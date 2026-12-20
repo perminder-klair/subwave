@@ -204,6 +204,13 @@ router.get('/settings', requireAdmin, async (req, res) => {
           id,
           label: settings.POCKET_TTS_LANGUAGE_LABELS[id],
         })),
+        pocketTtsCommunityLanguages: settings.POCKET_TTS_COMMUNITY_LANGUAGES.map(id => ({
+          id,
+          label: settings.POCKET_TTS_COMMUNITY_LANGUAGE_LABELS[id],
+        })),
+        pocketTtsMultilingualEnabled: tts.pocketTtsMultilingualEnabled(),
+        pocketTtsProfile: settings.get().tts?.pocketTts?.profile || 'official',
+        pocketTtsLang: settings.get().tts?.pocketTts?.lang || '',
         pocketTtsVoiceLanguages: settings.POCKET_TTS_VOICE_LANGUAGES,
         pocketTtsCustomVoices: customVoices,
         cloudProviders: settings.TTS_CLOUD_PROVIDERS,

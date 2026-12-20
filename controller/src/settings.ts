@@ -49,6 +49,10 @@ import {
   PERIOD_MOOD_DEFAULTS,
   POCKET_TTS_LANGUAGES,
   POCKET_TTS_LANGUAGE_RE,
+  POCKET_TTS_COMMUNITY_PROFILE,
+  POCKET_TTS_COMMUNITY_LANGUAGES,
+  POCKET_TTS_COMMUNITY_LANGUAGE_RE,
+  POCKET_TTS_PROFILES,
   POCKET_TTS_VOICE_RE,
   SEARCH_PROVIDERS,
   TTS_CLOUD_PROVIDERS,
@@ -216,6 +220,10 @@ export {
   POCKET_TTS_VOICES,
   POCKET_TTS_LANGUAGES,
   POCKET_TTS_LANGUAGE_LABELS,
+  POCKET_TTS_COMMUNITY_PROFILE,
+  POCKET_TTS_COMMUNITY_LANGUAGES,
+  POCKET_TTS_COMMUNITY_LANGUAGE_LABELS,
+  POCKET_TTS_PROFILES,
   POCKET_TTS_VOICE_LANGUAGES,
   resolvePocketTtsLanguage,
   SCRIPT_LENGTHS,
@@ -439,6 +447,18 @@ export async function load() {
 
   candidatePoolMigrated = stored.llm?.pickerAgent === false
     && storedTrackSelection(stored.llm?.trackSelection) === undefined;
+
+  const pocketTtsProfile = (POCKET_TTS_PROFILES as readonly string[]).includes(stored.tts?.pocketTts?.profile)
+    ? stored.tts.pocketTts.profile
+    : DEFAULTS.tts.pocketTts.profile;
+  const pocketTtsLanguageRe = pocketTtsProfile === POCKET_TTS_COMMUNITY_PROFILE
+    ? POCKET_TTS_COMMUNITY_LANGUAGE_RE
+    : POCKET_TTS_LANGUAGE_RE;
+  const pocketTtsLanguage = typeof stored.tts?.pocketTts?.lang === 'string'
+    && (!stored.tts.pocketTts.lang.trim()
+      || pocketTtsLanguageRe.test(stored.tts.pocketTts.lang.trim().toLowerCase()))
+    ? stored.tts.pocketTts.lang.trim().toLowerCase()
+    : DEFAULTS.tts.pocketTts.lang;
 
   // ── personas ──────────────────────────────────────────────────────────────
   // No valid persona roster in settings.json (fresh install) → ship the seed
@@ -941,6 +961,7 @@ export async function load() {
             : DEFAULTS.tts.chatterbox.referenceVoice,
       },
       pocketTts: {
+        profile: pocketTtsProfile,
         voice:
           typeof stored.tts?.pocketTts?.voice === 'string'
           && (POCKET_TTS_VOICE_RE.test(stored.tts.pocketTts.voice)
@@ -949,12 +970,7 @@ export async function load() {
             : DEFAULTS.tts.pocketTts.voice,
         // Empty follows the built-in voice's language; custom reference WAVs
         // fall back to the English model because their language is unknown.
-        lang:
-          typeof stored.tts?.pocketTts?.lang === 'string' &&
-          (!stored.tts.pocketTts.lang.trim() ||
-            POCKET_TTS_LANGUAGE_RE.test(stored.tts.pocketTts.lang.trim().toLowerCase()))
-            ? stored.tts.pocketTts.lang.trim().toLowerCase()
-            : DEFAULTS.tts.pocketTts.lang,
+        lang: pocketTtsLanguage,
       },
       gemini: {
         model:
@@ -2080,6 +2096,13 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     }
     if (t.pocketTts !== undefined) {
       const pt = t.pocketTts || {};
+      if (pt.profile !== undefined) {
+        const v = String(pt.profile).trim();
+        if (!(POCKET_TTS_PROFILES as readonly string[]).includes(v)) {
+          throw new Error(`tts.pocketTts.profile must be one of: ${POCKET_TTS_PROFILES.join(', ')}`);
+        }
+        next.tts.pocketTts.profile = v;
+      }
       if (pt.voice !== undefined) {
         const v = String(pt.voice).trim();
         // Built-in id OR shared-folder .wav filename (issue #213).
@@ -2092,8 +2115,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (pt.lang !== undefined) {
         const v = String(pt.lang).trim().toLowerCase();
-        if (v && !POCKET_TTS_LANGUAGE_RE.test(v)) {
-          throw new Error(`tts.pocketTts.lang must be empty or one of: ${POCKET_TTS_LANGUAGES.join(', ')}`);
+        const languageRe = next.tts.pocketTts.profile === POCKET_TTS_COMMUNITY_PROFILE
+          ? POCKET_TTS_COMMUNITY_LANGUAGE_RE
+          : POCKET_TTS_LANGUAGE_RE;
+        const languageChoices = next.tts.pocketTts.profile === POCKET_TTS_COMMUNITY_PROFILE
+          ? POCKET_TTS_COMMUNITY_LANGUAGES
+          : POCKET_TTS_LANGUAGES;
+        if (v && !languageRe.test(v)) {
+          throw new Error(`tts.pocketTts.lang must be empty or one of: ${languageChoices.join(', ')}`);
         }
         next.tts.pocketTts.lang = v;
       }
