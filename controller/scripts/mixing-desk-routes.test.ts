@@ -49,7 +49,7 @@ test('waveforms use the stored curve and report missing measurements', async () 
     queue.upcoming = [{ track: { id: 'b' } }] as typeof queue.upcoming;
     let response = await get('waveform-peaks?id=a');
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { peaks: null, reason: 'not-measured' });
+    assert.deepEqual(await response.json(), { peaks: null, reason: 'not-measured', beatsMs: [], downbeatsMs: [] });
     const curve = JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: [-300, -240, -200] } });
     db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ? WHERE id = ?').run(curve, 'a');
     response = await get('waveform-peaks?id=a');

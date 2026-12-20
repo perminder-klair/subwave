@@ -635,7 +635,7 @@ router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {
     }
     // The desk can request a bounded audio waveform when a track has no
     // whole-file reading. Ordinary reads remain inexpensive.
-    if (req.query.decode !== '1') return res.json(answer);
+    if (req.query.decode !== '1') return res.json({ ...answer, ...beats });
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableEnded) abort.abort(); });
     const waveform = await loadPeaks(id, abort.signal);

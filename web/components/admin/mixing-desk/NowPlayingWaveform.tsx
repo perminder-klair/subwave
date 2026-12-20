@@ -12,7 +12,7 @@ import { finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWind
   trackLayoutSpan, waveformSnapPosition } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel } from './MixingDeskStatusIcon';
-import { stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
+import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
 
 const HISTORY_SECONDS = 30;
 const PLAYHEAD_START_SECONDS = 15;
@@ -118,7 +118,7 @@ function cssRgb([r, g, b]: readonly number[]): string {
 }
 
 function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, playedSeconds, onDuration, onError,
-  sourceIn = 0, mixClip, clipRole }: {
+  sourceIn = 0, mixClip, clipRole, mix }: {
   id: string;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
   color: string;
@@ -126,6 +126,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   expectedDuration: number;
   sourceIn?: number;
   mixClip?: string;
+  mix?: StemTransition;
   clipRole?: 'entry' | 'lead';
   playedSeconds?: number;
   onDuration: (id: string, seconds: number) => void;
@@ -232,7 +233,23 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
     {beatGrid?.beatsMs.length ? <svg className={styles.beatOverlay}
       viewBox={`0 0 ${Math.max(1, visibleWidth)} 59`} preserveAspectRatio="none" aria-hidden="true">
       {beatGrid.beatsMs.map((at, index) => {
-        const x = (at / 1000 - gridStart) * pxPerSec;
+        let seconds = at / 1000 - gridStart;
+        if (mix?.timing && clipRole && !mix.timing.loop) {
+          const side = clipRole === 'entry' ? 'incoming' : 'outgoing';
+          const offset = side === 'incoming' ? mix.incomingAtSec : 0;
+          const sourceAt = (t: number) => stemSourceSeconds(mix, side, offset + t);
+          let low = 0, high = Math.min(expectedDuration, mix.durationSec - offset) - 1e-6;
+          const first = sourceAt(low), last = sourceAt(high);
+          if (first == null || last == null || at / 1000 < first || at / 1000 > last) return null;
+          // Invert the renderer's tempo ramp for this source beat.
+          for (let step = 0; step < 20; step++) {
+            const mid = (low + high) / 2;
+            if ((sourceAt(mid) ?? Infinity) < at / 1000) low = mid;
+            else high = mid;
+          }
+          seconds = high;
+        }
+        const x = seconds * pxPerSec;
         if (x < 0 || x > visibleWidth) return null;
         const downbeat = downbeats.has(at);
         return <line key={`${at}-${index}`} className={downbeat ? styles.downbeatTick : styles.beatTick}
@@ -618,7 +635,10 @@ export default function NowPlayingWaveform({ children }: {
 
   const onError = useMemo(() => () => setMessage('Could not load one of the current queue recordings.'), [setMessage]);
   let trackOffsetSeconds = 0;
+  // A queue promotion and history expiry both change the array index.
+  // Keep the most recent occurrence mounted through both changes.
   const trackSegments = deckTracks.flatMap((track, trackIndex) => {
+    const repeat = deckTracks.slice(trackIndex + 1).filter(other => other.id === track.id).length;
     const audio = audioFor(track.id);
     const clip = audio?.clip;
     const color = colors[track.colorRole === 'accent' ? 'current' : 'next'];
@@ -633,6 +653,7 @@ export default function NowPlayingWaveform({ children }: {
     const segmentWidth = Math.max(0, clipSpan + sourceSeconds + leadSpan) * pxPerSec;
     const segments = [
       ...(clip && clipSpan > 0 ? [<DeckSegment key={clip.file} id={track.id} mixClip={clip.file} clipRole="entry"
+        mix={stemTransition?.incomingId === track.id ? stemTransition : undefined}
         adminFetch={adminFetch} color={color} pxPerSec={pxPerSec} expectedDuration={clip.seconds}
         playedSeconds={clipSpan} sourceIn={audio?.sourceIn}
         onDuration={updateTrackDuration} onError={onError} />] : []),
@@ -640,11 +661,11 @@ export default function NowPlayingWaveform({ children }: {
         expectedDuration={track.duration} playedSeconds={sourceSeconds}
         sourceIn={audio?.sourceIn} onDuration={updateTrackDuration} onError={onError} />,
       ...(audio?.lead && leadSpan > 0 ? [<DeckSegment key={audio.lead.file} id={track.id}
-        mixClip={audio.lead.file} clipRole="lead" adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
+        mixClip={audio.lead.file} clipRole="lead" mix={stemTransition?.outgoingId === track.id ? stemTransition : undefined} adminFetch={adminFetch} color={color} pxPerSec={pxPerSec}
         expectedDuration={audio.lead.seconds} playedSeconds={leadSpan} sourceIn={audio.sourceIn + nativeSpan}
         onDuration={updateTrackDuration} onError={onError} />] : []),
     ];
-    return [<div key={`${track.id}-${track.startedAt}-${trackIndex}`} className={styles.trackSegments}
+    return [<div key={`${track.id}-${repeat}`} className={styles.trackSegments}
       ref={element => {
         if (!element) return;
         element.style.left = `${left}px`;

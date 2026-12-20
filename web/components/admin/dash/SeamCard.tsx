@@ -289,7 +289,7 @@ export function SeamCard({
           <Rail node={<span className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-pulse')} />} />
           <div className="min-w-0 pb-2">
             {onAir}
-            {activePreview && <div className="my-1 border border-ink/40 bg-[var(--ink-soft)] px-2.5 py-1.5">
+            {(activePreview || previewOpen) && <div className="my-1 border border-ink/40 bg-[var(--ink-soft)] px-2.5 py-1.5">
               {renderStemPreview(true)}
             </div>}
           </div>
@@ -341,7 +341,6 @@ export function SeamCard({
                 locale={locale}
               >
                 {asksFor(asks)}
-                {previewAvailable && renderStemPreview(rowOpen)}
               </Joint>}
               <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
                 <Rail node={<span className={cn('size-2', track.sent ? 'bg-ink' : 'border border-ink/50')} />}

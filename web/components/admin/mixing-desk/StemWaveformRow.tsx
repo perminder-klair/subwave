@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { adminResponse, useAdminQuery, type AdminFetch } from '../../../lib/admin-query';
-import { stemVolumes, waveformKeys, type StemName, type StemTransition } from './stem-preview';
+import { stemSourceSeconds, stemVolumes, waveformKeys, type StemName, type StemTransition } from './stem-preview';
 
 type Props = {
   stem: StemName; transition: StemTransition; adminFetch: AdminFetch;
@@ -52,11 +52,20 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, styles 
     const pitch = 1000 / count;
     return <g className={side === 'outgoing' ? styles.outgoingWave : styles.incomingWave}>
       {Array.from({ length: count }, (_, bar) => {
-        const start = Math.floor(bar * values.length / count);
-        const end = Math.floor((bar + 1) * values.length / count);
+        const region = transition.sources?.[side];
+        // Source peaks are 100 ms apart. Sample on the render clock so
+        // the incoming head starts at entry and follows the tempo ramp.
+        const samples = Math.ceil(duration * 20 / count);
         let amplitude = 0;
-        for (let index = start; index < end; index++) {
-          const volume = stemVolumes(transition, stem, (index + .5) / values.length * duration)[side];
+        for (let n = 0; n < samples; n++) {
+          const fraction = (bar + (n + .5) / samples) / count;
+          const seconds = fraction * duration;
+          const source = region ? stemSourceSeconds(transition, side, seconds, stem) : null;
+          if (region && source == null) continue;
+          const index = region && source != null
+            ? Math.floor((source - region.startSec) * 10)
+            : Math.floor(fraction * values.length);
+          const volume = stemVolumes(transition, stem, seconds)[side];
           // All stems use the same full-scale reference. Keep the predicted
           // fader gain linear so quieter sources remain visibly quieter.
           const peak = Math.max(0, values[index] ?? 0);
