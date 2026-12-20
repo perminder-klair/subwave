@@ -254,6 +254,27 @@
   stroke-width: 1;
 }
 
+.handoverLabel {
+  color: var(--ink);
+  border-bottom: 2px solid var(--accent);
+}
+
+.handoverMarker {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.waveformRetry {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  margin: 0;
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 10px;
+}
+
 .trackTime {
   margin-left: auto;
   color: var(--ink);

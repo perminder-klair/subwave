@@ -6,7 +6,7 @@ import { stemSourceSeconds, stemVolumes, waveformKeys, type StemName, type StemT
 
 type Props = {
   stem: StemName; transition: StemTransition; adminFetch: AdminFetch;
-  markers: { at: number; label: string }[]; styles: Record<string, string>;
+  markers: { at: number; label: string }[]; handovers: { at: number; label: string }[]; styles: Record<string, string>;
 };
 
 function useSourceWaveform(transition: StemTransition, stem: StemName,
@@ -29,7 +29,7 @@ function useSourceWaveform(transition: StemTransition, stem: StemName,
 }
 
 /** Each source owns its timeout/cache: one slow stem cannot hide the other seven. */
-export function StemWaveformRow({ stem, transition, adminFetch, markers, styles }: Props) {
+export function StemWaveformRow({ stem, transition, adminFetch, markers, handovers, styles }: Props) {
   const chart = useRef<HTMLDivElement>(null);
   const [barCount, setBarCount] = useState(160);
   useEffect(() => {
@@ -87,14 +87,17 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, styles 
         <line x1="0" x2="1000" y1="57" y2="57" className={styles.chartRule} />
         {waveform(outgoing.data, 19, 'outgoing')}
         {waveform(incoming.data, 57, 'incoming')}
-        {markers.filter(stage => stage.at > 0 && stage.at < duration).map((stage, index) =>
+        {handovers.map(marker => <line key={marker.label} x1={marker.at / duration * 1000}
+          x2={marker.at / duration * 1000} y1="0" y2="76" className={styles.handoverMarker} />)}
+        {markers.filter(stage => stage.at > 0 && stage.at < duration && !handovers.some(marker => Math.abs(marker.at - stage.at) < .01)).map((stage, index) =>
           <line key={`${stage.at}-${index}`} x1={stage.at / duration * 1000} x2={stage.at / duration * 1000}
             y1="0" y2="76" className={styles.chartMarker} />)}
       </svg>
       <div className={styles.stemLivePlayhead} aria-hidden="true" />
-      {(outgoing.isPending || incoming.isPending || outgoing.isFetching || incoming.isFetching) &&
+      {((!outgoing.data && (outgoing.isPending || outgoing.isFetching))
+        || (!incoming.data && (incoming.isPending || incoming.isFetching))) &&
         <p className={styles.expandedStatus} role="status">Loading {stem} waveforms…</p>}
-      {failed && <p className={styles.expandedStatus} role="status">Could not load {failed} {stem} waveform.{' '}
+      {failed && <p className={outgoing.data || incoming.data ? styles.waveformRetry : styles.expandedStatus} role="status">Could not load {failed} {stem} waveform.{' '}
         <button type="button" disabled={outgoing.isFetching || incoming.isFetching} onClick={() => {
           if (outgoing.isError) void outgoing.refetch();
           if (incoming.isError) void incoming.refetch();
