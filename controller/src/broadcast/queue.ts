@@ -659,6 +659,13 @@ class Queue {
   _renderBlend = stemBlend.maybeRenderBlend;
   _renderStemBeats = stemBeats.maybeRenderStemBeats;
   _pickStems = pickStems.maybeSeparateAtPick;
+  // A render may run while the drain prepares speech and other handoff data.
+  // Queue items identify occurrences, including repeated tracks.
+  private _backgroundBeats = new WeakMap<QueueItem, {
+    successor: QueueItem;
+    result: Promise<Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>>>;
+    abandoned: boolean;
+  }>();
   _preparedBlends = new WeakMap<QueueItem, { successor: QueueItem; track: NonNullable<QueueItem['stemBlend']>['originalExit'] }>();
   _introRenders = new IntroRenderTracker<QueueItem>(); // timed-out pre-renders stay reusable by airIntro
   private _introPublications = new WeakMap<QueueItem, Promise<void>>();
@@ -1397,6 +1404,8 @@ class Queue {
       confirmedInLiquidsoap: false,
     };
     this.upcoming.push(item);
+    const predecessor = this.upcoming[this.upcoming.length - 2];
+    if (predecessor && this.upcoming.find(queued => !queued.sent) === predecessor) this.startBackgroundBeats(predecessor, item);
     // A block's members are deliberately SILENT here and the route logs one
     // summary line instead (#1622 FR 4). The booth log is a 200-entry ring the
     // operator reads back through, and thirty consecutive "queued" lines off a
@@ -2603,6 +2612,67 @@ class Queue {
       || this.closedShowHolding(item, preparing) != null;
   }
 
+  private startBackgroundBeats(item: QueueItem, successor: QueueItem) {
+    if (!stemBeatsEnabled() || !this.pairDrainActive() || item.sent || successor.sent
+      || !item.track.id || !successor.track.id
+      || this._backgroundBeats.has(item) || this.drainIneligible(successor)) return;
+    const trim = silenceTrim.resolveSilenceTrim(item.track);
+    const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
+    const remaining = this.remainingUntilItemAirs(item);
+    const limits = settings.effectiveTrackLengthLimits();
+    if (remaining == null || remaining < HARD_DEADLINE_SEC + 25 || inTrim.cueInSec != null
+      || (!item.requestedBy && limits.playbackMaxSec && knownDurationSec(item.track) > limits.playbackMaxSec)
+      || this.resolveBoundaryCut(item, knownDurationSec(item.track), trim,
+        item.requestedBy ? null : limits.playbackMaxSec) != null) return;
+    const adjacent = () => {
+      const index = this.upcoming.indexOf(item);
+      return this._backgroundBeats.get(item)?.successor === successor
+        && index >= 0 && !item.sent && this.upcoming[index + 1] === successor;
+    };
+    const job = {
+      successor,
+      abandoned: false,
+      result: (async () => {
+        // Resolve gains on a copy. The drain remains responsible for stamping
+        // the actual track and deciding whether the seam can be published.
+        const outgoing = { ...item.track };
+        await this.applyLoudnessGain(outgoing);
+        const budget = Math.min(20_000, Math.floor((remaining - HARD_DEADLINE_SEC - 35) * 1000));
+        if (budget > 0 && adjacent()) {
+          await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
+            (kind, message) => this.log(kind, message));
+        }
+        if (!adjacent()) return null;
+        return this._renderStemBeats(outgoing, successor.track, this.remainingUntilItemAirs(item),
+          (kind, message) => this.log(kind, message), {
+            occurrence: JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt]),
+            pairStillAdjacent: adjacent, outTrimEndSec: trim.cueOutSec,
+            outCueInSec: Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, trim.cueInSec ?? 0),
+          });
+      })(),
+    };
+    this._backgroundBeats.set(item, job);
+    // Handle failures immediately, even if the drain never consumes the job.
+    job.result = job.result.catch(error => {
+      this.log('warn', `Background Stem Beats preparation failed: ${String(error)}`);
+      return null;
+    }).then(async result => {
+      if (result && (job.abandoned || !adjacent())) {
+        await this.removeStemRenderFiles(result);
+        return null;
+      }
+      return result;
+    });
+  }
+
+  private abandonBackgroundBeats(item: QueueItem) {
+    const job = this._backgroundBeats.get(item);
+    if (!job) return;
+    job.abandoned = true;
+    this._backgroundBeats.delete(item);
+    void job.result.then(result => result && this.removeStemRenderFiles(result));
+  }
+
   private async removeStemRenderFiles(blend: NonNullable<QueueItem['stemBlend']>) {
     for (const file of [blend.clipPath, blend.entryPath, blend.leadPath]) {
       if (file) await unlink(file).catch(() => {});
@@ -2613,6 +2683,9 @@ class Queue {
   // successor has heard none of that head yet, so cancellation must restore it
   // without asking the mixer to remove a clip it has never received.
   async discardUnpublishedBlend(item: QueueItem): Promise<void> {
+    this.abandonBackgroundBeats(item);
+    const index = this.upcoming.indexOf(item);
+    if (index > 0) this.abandonBackgroundBeats(this.upcoming[index - 1]);
     // Cancelling the incoming half must also undo its unsent predecessor.
     const idx = this.upcoming.indexOf(item);
     const predecessor = idx > 0 ? this.upcoming[idx - 1] : null;
@@ -2880,19 +2953,48 @@ class Queue {
               // This is the ahead-of-air pair drain. Bound evidence prep
               // separately so the render keeps its own runway.
               const prepBudgetMs = Math.min(20_000, Math.floor(((remainingSec ?? 0) - HARD_DEADLINE_SEC - 35) * 1000));
-              if (canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
+              const background = this._backgroundBeats.get(item);
+              const reusable = background?.successor === successor && !background.abandoned;
+              if (background && (!reusable || !canRenderStemBeats)) this.abandonBackgroundBeats(item);
+              if (!reusable && canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
                 await prepareStemPairEvidence([item.track, successor.track], Date.now() + prepBudgetMs,
                   pairStillAdjacent, (kind, message) => this.log(kind, message));
               }
-              const beats = canRenderStemBeats && pairStillAdjacent()
-                ? await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
+              let beats: Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>> = null;
+              if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
+                beats = await background.result;
+                this._backgroundBeats.delete(item);
+                // Settings and evidence may have changed while the render ran.
+                const currentPlan = beats && item.track.id && successor.track.id
+                  ? planStemBeatsPair(item.track.id, successor.track.id,
+                    JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt])) : null;
+                const incomingGain = beats ? await loudness.resolveGainDb(successor.track) ?? 0 : 0;
+                const currentTrim = silenceTrim.resolveSilenceTrim(successor.track);
+                const currentOutTrim = silenceTrim.resolveSilenceTrim(item.track);
+                if (beats && (!stemBeatsEnabled() || !this.pairDrainActive() || !pairStillAdjacent()
+                  || !currentPlan || currentPlan.outcome !== 'ready'
+                  || JSON.stringify(currentPlan.timing) !== JSON.stringify(beats.beatsPlayback.timing)
+                  || currentPlan.style !== beats.beatsPlayback.style || currentPlan.brightness !== beats.beatsPlayback.brightness
+                  || currentPlan.outgoing.source.sha256 !== beats.preview.outgoing.source.sha256
+                  || currentPlan.outgoing.source.bytes !== beats.preview.outgoing.source.bytes
+                  || currentPlan.incoming.source.sha256 !== beats.preview.incoming.source.sha256
+                  || currentPlan.incoming.source.bytes !== beats.preview.incoming.source.bytes
+                  || currentTrim.cueInSec != null || beats.outCueSec > (currentOutTrim.cueOutSec ?? Infinity)
+                  || beats.outCueSec <= Math.max(10, Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, currentOutTrim.cueInSec ?? 0) + 1)
+                  || beats.beatsPlayback.gainsDb[0] !== (item.track.gainDb ?? 0)
+                  || beats.beatsPlayback.gainsDb[1] !== incomingGain)) {
+                  await this.removeStemRenderFiles(beats);
+                  beats = null;
+                }
+              } else if (canRenderStemBeats && pairStillAdjacent()) {
+                beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
                   (kind, message) => this.log(kind, message), {
                     occurrence: JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt]),
                     pairStillAdjacent,
                     outTrimEndSec: trim.cueOutSec,
                     outCueInSec: Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, trim.cueInSec ?? 0),
-                  })
-                : null;
+                  });
+              }
               // Stem Beats is the first New Style attempt; Regular Stem Blend
               // keeps its own eligibility and runs independently on a miss.
               const blend = beats ?? (pairStillAdjacent() ? await this._renderBlend(
