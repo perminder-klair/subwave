@@ -548,7 +548,69 @@ def t_flat_route_hashes_only_a_learned_grid():
 def t_model_registry_accepts_both_pinned_exports():
     assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
     assert grid.model_name_for_sha256(grid.FINAL0_SHA256) == "final0"
+    assert grid.model_name_for_sha256(grid.FINAL0_RELEASE_SHA256) == "final0"
     assert grid.model_name_for_sha256("0" * 64) is None
+    for sha in (grid.SMALL0_SHA256, grid.FINAL0_SHA256, grid.FINAL0_RELEASE_SHA256):
+        assert grid.model_may_measure(sha), sha
+    assert not grid.model_may_measure("0" * 64)
+    assert grid.PREPROCESSING_VERSION == 1
+
+
+# A register as a release after an upgrade would ship it: small0 superseded,
+# the first final0 export found faulty, the release export current.
+_UPGRADED = (
+    ("small0", grid.SMALL0_SHA256, "older"),
+    ("final0", grid.FINAL0_SHA256, "revoked"),
+    ("final0", grid.FINAL0_RELEASE_SHA256, "current"),
+)
+
+
+def t_register_states_split_measuring_from_reading():
+    with patch.object(grid, "MODEL_REGISTER", _UPGRADED):
+        assert grid.model_may_measure(grid.FINAL0_RELEASE_SHA256)
+        assert not grid.model_may_measure(grid.SMALL0_SHA256), "older measured"
+        assert not grid.model_may_measure(grid.FINAL0_SHA256), "revoked measured"
+        assert not grid.model_may_measure("0" * 64), "unregistered measured"
+        # An older file still names its grids; a revoked one names nothing.
+        assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
+        assert grid.model_name_for_sha256(grid.FINAL0_SHA256) is None
+        assert grid.grid_model_readable("small0", grid.SMALL0_SHA256), "older grid dropped"
+        assert not grid.grid_model_readable("final0", grid.FINAL0_SHA256), "revoked grid read"
+        assert grid.grid_model_readable("final0", grid.FINAL0_RELEASE_SHA256)
+        assert not grid.grid_model_readable("final0", grid.SMALL0_SHA256), "model name ignored"
+        assert not grid.grid_model_readable("small0", "0" * 64)
+    with patch.object(grid, "PREPROCESSING_REGISTER", ((1, "older"), (2, "current"), (3, "revoked"))):
+        assert grid.preprocessing_readable(1), "older preprocessing dropped"
+        assert grid.preprocessing_readable(2)
+        assert not grid.preprocessing_readable(3), "revoked preprocessing read"
+        assert not grid.preprocessing_readable(4)
+        assert not grid.preprocessing_readable(True)
+        assert not grid.preprocessing_readable("1")
+
+
+def t_whole_grid_measure_gate_takes_only_a_current_model():
+    """analyze_worker measures a whole-track grid only with a current file."""
+    import struct
+    import wave
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "tone.wav")
+        with wave.open(path, "wb") as handle:
+            handle.setparams((1, 2, 22050, 2205, "NONE", "not compressed"))
+            handle.writeframes(struct.pack("<2205h", *([1000] * 2205)))
+
+        def facet(sha):
+            tracker = types.SimpleNamespace(model_sha256=sha)
+            request = {"path": path, "complete": True, "whole_beat_grid_opt_in": True}
+            with patch.object(grid, "MODEL_REGISTER", _UPGRADED), \
+                    patch.object(aw, "get_downbeat_tracker", return_value=tracker), \
+                    patch.object(aw.subprocess, "run", side_effect=RuntimeError("past the gate")):
+                return aw.whole_beat_grid_facet(_FakeLibrosa(), request, "beat_grid")
+
+        assert facet(grid.FINAL0_RELEASE_SHA256) == {"status": "failed", "reason": "past the gate"}
+        for sha in (grid.SMALL0_SHA256, grid.FINAL0_SHA256, "0" * 64):
+            got = facet(sha)
+            assert got == {"status": "unavailable", "reason": "A supported Beat This model is unavailable"}, (sha, got)
 
 
 test("flag values: unset/empty/off are off, beat-this is on, silently", t_flag_values)
@@ -570,6 +632,8 @@ test("facet windows share one source fingerprint and preserve unknown/capped ide
 test("source fingerprint is captured before an owned download is deleted", t_source_fingerprint_survives_owned_cleanup)
 test("the flat route hashes the source only for a learned grid, and still cleans up", t_flat_route_hashes_only_a_learned_grid)
 test("pinned Beat This model hashes retain their model identity", t_model_registry_accepts_both_pinned_exports)
+test("register states: only current measures, older still reads, revoked never", t_register_states_split_measuring_from_reading)
+test("the whole-track measure gate takes only a current model", t_whole_grid_measure_gate_takes_only_a_current_model)
 test("real model: bars land on a synthetic band's downbeats", t_real_model_finds_band_downbeats)
 
 if failures:

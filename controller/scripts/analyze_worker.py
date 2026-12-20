@@ -56,7 +56,8 @@ import urllib.request
 import warnings
 
 from beat_this_grid import (
-    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_name_for_sha256,
+    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_may_measure,
+    model_name_for_sha256,
 )
 
 # 40s is enough for stable BPM (beat_track) / key (chroma); intro detection
@@ -4799,7 +4800,10 @@ def whole_beat_grid_facet(librosa, req, name):
             model = None
         if name == "beat_grid":
             tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
-            model = model_name_for_sha256(tracker.model_sha256) if tracker else None
+            # Only a current register entry measures (beat_this_grid.MODEL_REGISTER):
+            # an older or revoked file, or an unregistered one, never writes a grid.
+            model = (model_name_for_sha256(tracker.model_sha256)
+                     if tracker and model_may_measure(tracker.model_sha256) else None)
             if tracker is None or model is None:
                 return _unavailable("A supported Beat This model is unavailable")
         import numpy as np

@@ -121,7 +121,11 @@ test('whole-track grids accept registered final0 exports and reject mismatched p
     source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
   };
   assert.equal(wholeTrackBeatGridSchema.safeParse(grid).success, true);
+  // The published release asset is a second final0 file of the same checkpoint.
+  assert.equal(beatThisModelSha256.final0.length, 2);
+  assert.equal(wholeTrackBeatGridSchema.safeParse({ ...grid, modelSha256: beatThisModelSha256.final0[1] }).success, true);
   assert.equal(wholeTrackBeatGridSchema.safeParse({ ...grid, modelSha256: beatThisModelSha256.small0[0] }).success, false);
+  assert.equal(wholeTrackBeatGridSchema.safeParse({ ...grid, modelSha256: 'f'.repeat(64) }).success, false);
 });
 
 test('whole-track preparation respects the opt-in and persists only verified recordings', async () => {

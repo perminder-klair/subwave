@@ -8,14 +8,79 @@ import hashlib
 import math
 import os
 
-PREPROCESSING_VERSION = 1
+# The Beat This model register: the same entries and states as
+# controller/src/schemas/beat-grid.ts, whose header carries the reasoning.
+#   current  the analyzer may measure with the file, and its grids are read;
+#   older    superseded: never measured with, its stored grids still read;
+#   revoked  found faulty: never measured with, its stored grids refused.
+# An unregistered file is refused at both ends. A model upgrade moves the
+# previous file to "older", never out of the register, so no stored grid
+# becomes unreadable at a restart (tools/beat-this/README.md).
+#
+# scripts/beat-this-model-register.test.ts reads this block as text and fails
+# unless it equals the TypeScript register. Keep it plain: each digest a
+# `NAME = "<64 hex>"` line, each entry one `("model", NAME, "state"),` line,
+# each preprocessing entry one `(version, "state"),` line.
 SMALL0_SHA256 = "5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf"
 FINAL0_SHA256 = "6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965"
-MODEL_SHA256 = {"small0": (SMALL0_SHA256,), "final0": (FINAL0_SHA256,)}
+# The final0 export published as the release asset beat-this-final0-v1. An
+# ONNX export is not byte-identical across machines, so it is a second file of
+# the same checkpoint beside the first, not a replacement.
+FINAL0_RELEASE_SHA256 = "32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed"
+
+MODEL_REGISTER = (
+    ("small0", SMALL0_SHA256, "current"),
+    ("final0", FINAL0_SHA256, "current"),
+    ("final0", FINAL0_RELEASE_SHA256, "current"),
+)
+
+PREPROCESSING_REGISTER = (
+    (1, "current"),
+)
+# End of the register block.
+
+READABLE_STATES = ("current", "older")
+
+# The version the analyzer writes into every grid and window provenance.
+PREPROCESSING_VERSION = next(version for version, state in PREPROCESSING_REGISTER if state == "current")
 
 
-def model_name_for_sha256(sha256):
-    return next((name for name, digests in MODEL_SHA256.items() if sha256 in digests), None)
+# Each helper reads the module's register at call time (register=None), so a
+# test can stand a different register in for an upgrade with patch.object.
+def model_state(sha256, register=None):
+    """The register's (model, state) for this file, or None when unregistered."""
+    entries = MODEL_REGISTER if register is None else register
+    return next(((name, state) for name, digest, state in entries if digest == sha256), None)
+
+
+def model_name_for_sha256(sha256, register=None):
+    """The model name of a registered, non-revoked file (labels and
+    provenance), else None."""
+    found = model_state(sha256, register)
+    return found[0] if found and found[1] in READABLE_STATES else None
+
+
+def model_may_measure(sha256, register=None):
+    """Only a current file measures a whole-track grid."""
+    found = model_state(sha256, register)
+    return bool(found) and found[1] == "current"
+
+
+def grid_model_readable(model, sha256, register=None):
+    """A stored grid from this model file is read: registered under that
+    model name and not revoked."""
+    entries = MODEL_REGISTER if register is None else register
+    return any(name == model and digest == sha256 and state in READABLE_STATES
+               for name, digest, state in entries)
+
+
+def preprocessing_readable(version, register=None):
+    """A stored grid from this preprocessing version is read: registered and
+    not revoked. A bool is not a version."""
+    entries = PREPROCESSING_REGISTER if register is None else register
+    return type(version) is int and any(
+        v == version and state in READABLE_STATES for v, state in entries)
+
 
 BT_SR = 22050
 BT_N_FFT = 1024
