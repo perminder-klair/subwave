@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { adminResponse, useAdminQuery, type AdminFetch } from '../../../lib/admin-query';
 import { stemVolumes, waveformKeys, type StemName, type StemTransition } from './stem-preview';
 
@@ -29,24 +30,46 @@ function useSourceWaveform(transition: StemTransition, stem: StemName,
 
 /** Each source owns its timeout/cache: one slow stem cannot hide the other seven. */
 export function StemWaveformRow({ stem, transition, adminFetch, markers, styles }: Props) {
+  const chart = useRef<HTMLDivElement>(null);
+  const [barCount, setBarCount] = useState(160);
+  useEffect(() => {
+    const element = chart.current;
+    if (!element) return;
+    const resize = () => setBarCount(Math.max(24, Math.min(240, Math.floor(element.clientWidth / 5))));
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const outgoing = useSourceWaveform(transition, stem, 'outgoing', adminFetch);
   const incoming = useSourceWaveform(transition, stem, 'incoming', adminFetch);
   const maximum = Math.max(...(outgoing.data ?? []), ...(incoming.data ?? []), 0);
   const duration = transition.durationSec;
   const headroom = Math.max(1, 10 ** ((transition.gainsDb?.[0] ?? transition.outgoingGainDb ?? 0) / 20),
     10 ** ((transition.gainsDb?.[1] ?? transition.incomingGainDb ?? 0) / 20));
-  const waveform = (values: number[] | undefined, y: number, side: 'outgoing' | 'incoming') => values && <path
-    className={side === 'outgoing' ? styles.outgoingWave : styles.incomingWave}
-    d={values.map((value, index) => {
-      const x = (index + .5) / values.length * 1000;
-      const volume = stemVolumes(transition, stem, (index + .5) / values.length * duration)[side];
-      const amplitude = maximum > 0 ? Math.sqrt(value / maximum) * 15 * volume / headroom : 0;
-      return amplitude > 0 ? `M${x},${y - amplitude}v${2 * amplitude}` : '';
-    }).join(' ')} fill="none" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />;
+  const waveform = (values: number[] | undefined, y: number, side: 'outgoing' | 'incoming') => {
+    if (!values?.length || maximum <= 0) return null;
+    const count = Math.min(barCount, values.length);
+    const pitch = 1000 / count;
+    return <g className={side === 'outgoing' ? styles.outgoingWave : styles.incomingWave}>
+      {Array.from({ length: count }, (_, bar) => {
+        const start = Math.floor(bar * values.length / count);
+        const end = Math.floor((bar + 1) * values.length / count);
+        let amplitude = 0;
+        for (let index = start; index < end; index++) {
+          const volume = stemVolumes(transition, stem, (index + .5) / values.length * duration)[side];
+          amplitude = Math.max(amplitude, Math.sqrt(Math.max(0, values[index] ?? 0) / maximum) * 15 * volume / headroom);
+        }
+        if (amplitude <= 0) return null;
+        return <rect key={bar} x={(bar + .2) * pitch} y={y - amplitude}
+          width={pitch * .6} height={amplitude * 2} rx={Math.min(pitch * .3, amplitude)} />;
+      })}
+    </g>;
+  };
   const failed = [outgoing.isError && 'outgoing', incoming.isError && 'incoming'].filter(Boolean).join(' and ');
   return <div className={styles.stemDetailRow}>
     <div className={styles.stemDetailName}>{stem}</div>
-    <div className={styles.stemDetailChart}>
+    <div ref={chart} className={styles.stemDetailChart}>
       <svg viewBox="0 0 1000 76" preserveAspectRatio="none" role="img"
         aria-label={`${stem}: outgoing above, incoming below; height follows predicted volume, not a live meter`}>
         <line x1="0" x2="1000" y1="19" y2="19" className={styles.chartRule} />

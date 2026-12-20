@@ -226,13 +226,8 @@
   text-align: center;
 }
 
-.outgoingWave { stroke: var(--outgoing-color); }
-.incomingWave { stroke: var(--incoming-color); stroke-dasharray: 2 1; }
-
-@media (max-width: 640px) {
-  .outgoingWave,
-  .incomingWave { stroke-width: 1; }
-}
+.outgoingWave { fill: var(--outgoing-color); }
+.incomingWave { fill: var(--incoming-color); }
 
 .stemLivePlayhead {
   display: none;
