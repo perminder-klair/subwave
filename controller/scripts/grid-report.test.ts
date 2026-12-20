@@ -1,0 +1,142 @@
+// `npm run grid-report` (scripts/grid-report.ts) and the on-read fit it uses
+// (src/music/fitted-grid.ts), on a temp library seeded with whole-track grids.
+//
+// Pinned here:
+//   - every `ready` grid is decoded through the shared decoder (format 2 blob
+//     and format 0 JSON alike), fitted and judged; a `sparse` grid is skipped;
+//     an unreadable row is counted, never thrown;
+//   - the half-bar case comes out with its bars held (no drop on a stored
+//     grid), a drifting tempo as no-steady-grid;
+//   - the report never writes: the database file is byte-identical after;
+//   - --limit, --json, and a refused bad argument;
+//   - the memo: keyed on (track id, revision), bounded.
+// Run: npm test -- grid-report
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+
+const state = createTempDir(join(tmpdir(), 'subwave-grid-report-'));
+process.env.STATE_DIR = state;
+
+const db = await import('../src/music/library-db.js');
+const { encodeWholeBeatGrid } = await import('../src/music/beat-grid-codec.js');
+const { beatThisModelSha256 } = await import('../src/schemas/beat-grid.js');
+const { main, gridReport, parseGridReportArgs } = await import('./grid-report.js');
+const fitted = await import('../src/music/fitted-grid.js');
+
+await db.open({ embeddingDim: 8 });
+const dbPath = join(state, 'library.db');
+
+const grid = (beatsMs: number[], downbeatsMs: number[], durationMs: number) => ({
+  status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'final0',
+  modelSha256: beatThisModelSha256.final0[0], preprocessingVersion: 1,
+  durationMs, beatsMs, downbeatsMs, source: { sha256: 'a'.repeat(64), bytes: 1000, complete: true },
+});
+
+// A steady 125 BPM 4/4 track, bars on every fourth beat.
+const steadyBeats = Array.from({ length: 600 }, (_, i) => 200 + i * 480);
+const steady = grid(steadyBeats, steadyBeats.filter((_, i) => i % 4 === 0), 290_000);
+// The half-bar case: 120 BPM, downbeats on phase 0 in five bars of eight and
+// on phase 2 in the rest.
+const halfBeats = Array.from({ length: 256 }, (_, i) => i * 500);
+const half = grid(halfBeats, Array.from({ length: 64 }, (_, j) => (j * 4 + (j % 8 < 5 ? 0 : 2)) * 500), 128_000);
+// No steady pulse: beats spreading apart.
+const scatteredBeats = Array.from({ length: 60 }, (_, i) => Math.round(1000 * Math.sqrt(i) * 7.3));
+const scattered = grid(scatteredBeats, [scatteredBeats[0], scatteredBeats[4]], 60_000);
+
+const sql = db.requireDb();
+const putTrack = sql.prepare('INSERT INTO tracks (id, title, artist, bpm) VALUES (?, ?, ?, ?)');
+const putGrid = sql.prepare(`INSERT INTO whole_track_beat_grids
+  (track_id, revision, grid_json, grid_blob, encoding_version, status, source_bytes, model, model_sha256, measured_at)
+  VALUES (?, 'r1', ?, ?, ?, ?, 1000, 'final0', ?, '2026-12-01T00:00:00Z')`);
+const sha = beatThisModelSha256.final0[0];
+putTrack.run('t1-steady', 'Steady', 'Artist A', 123.05);
+const blob = encodeWholeBeatGrid(steady);
+assert.equal(blob.encoding, 2);
+putGrid.run('t1-steady', '{}', blob.blob, 2, 'ready', sha);
+putTrack.run('t2-half', 'Half', 'Artist B', 120);
+putGrid.run('t2-half', JSON.stringify(half), null, 0, 'ready', sha);
+putTrack.run('t3-scattered', 'Scattered', 'Artist C', null);
+putGrid.run('t3-scattered', JSON.stringify(scattered), null, 0, 'ready', sha);
+putTrack.run('t4-broken', 'Broken', 'Artist D', 100);
+putGrid.run('t4-broken', 'not json', null, 0, 'ready', sha);
+putTrack.run('t5-sparse', 'Sparse', 'Artist E', 100);
+putGrid.run('t5-sparse', JSON.stringify(grid([0, 500], [0], 2000)), null, 0, 'sparse', sha);
+db.close();
+
+const fileHash = () => createHash('sha256').update(readFileSync(dbPath)).digest('hex');
+
+test.after(async () => {
+  await removeTempDir(state);
+});
+
+test('every ready grid is fitted and judged; sparse skipped, unreadable counted', () => {
+  fitted.clearFittedGridMemo();
+  const before = fileHash();
+  const { summary, tracks } = gridReport(dbPath, null);
+  assert.deepEqual(tracks.map((t) => t.trackId), ['t1-steady', 't2-half', 't3-scattered', 't4-broken']);
+  const [a, b, c, d] = tracks;
+  assert.equal(a.fittedBpm, 125);
+  assert.equal(a.storedBpm, 123.05);
+  assert.equal(a.coverage, 1);
+  assert.equal(a.beatsPerBar, 4);
+  assert.ok(a.residualMs != null && a.residualMs < 1);
+  assert.ok(a.mainShare! > 0.98);
+  assert.equal(a.tempoTrusted, true);
+  assert.equal(a.barsTrusted, true);
+  assert.deepEqual(a.held, []);
+  assert.equal(b.fittedBpm, 120);
+  assert.equal(b.tempoTrusted, true);
+  assert.equal(b.barsTrusted, false, 'the half-bar case with no drop: bars held');
+  assert.match(b.held.join('; '), /half-bar 1\.00, no clear drop/);
+  assert.equal(c.miss, 'no-steady-grid');
+  assert.equal(c.storedBpm, null);
+  assert.equal(c.tempoTrusted, false);
+  assert.equal(d.miss, 'unreadable');
+  assert.deepEqual(summary, {
+    grids: 4, fitted: 2, missNoBeat: 0, missNoSteadyGrid: 1, unreadable: 1,
+    tempoTrusted: 2, tempoRefined: 0, barsTrusted: 1, barsHeldHalfBar: 1, tempoDiffers: 1,
+  });
+  assert.equal(fileHash(), before, 'the report wrote nothing');
+});
+
+test('the CLI: text and JSON, --limit, refusals', async () => {
+  const before = fileHash();
+  const text: string[] = [];
+  assert.equal(await main(['--db', dbPath], (l) => text.push(l)), 0);
+  assert.match(text[0], /^track\tstored bpm\tfitted bpm/);
+  assert.ok(text.some((l) => l.startsWith('Artist A - Steady\t123.05\t125.00\t')), text.join('\n'));
+  assert.ok(text.some((l) => l.includes('(no-steady-grid)')));
+  assert.ok(text.includes('grids read: 4'));
+  assert.ok(text.some((l) => l === 'bars trusted: 1 (25.0 %); held in the half-bar case with no drop measured: 1'), text.join('\n'));
+  const json: string[] = [];
+  assert.equal(await main(['--db', dbPath, '--json', '--limit', '2'], (l) => json.push(l)), 0);
+  const parsed = JSON.parse(json.join('\n'));
+  assert.equal(parsed.summary.grids, 2);
+  assert.deepEqual(parsed.tracks.map((t: { trackId: string }) => t.trackId), ['t1-steady', 't2-half']);
+  assert.throws(() => parseGridReportArgs(['--limit', '0']), /positive whole number/);
+  assert.throws(() => parseGridReportArgs(['--db']), /needs a path/);
+  const err: string[] = [];
+  assert.equal(await main(['--db', join(state, 'absent.db')], (l) => err.push(l)), 1);
+  assert.match(err[0], /no database at/);
+  assert.equal(fileHash(), before, 'the CLI wrote nothing');
+});
+
+test('the memo: one fit per (track, revision), bounded', () => {
+  fitted.clearFittedGridMemo();
+  const row = { trackId: 'm', revision: 'r1', gridJson: JSON.stringify(steady), gridBlob: null, encodingVersion: 0 };
+  const first = fitted.fittedGridForRow(row);
+  assert.equal(first.ok, true);
+  assert.equal(fitted.fittedGridForRow(row), first, 'the same revision reads the memo');
+  const remeasured = fitted.fittedGridForRow({ ...row, revision: 'r2', gridJson: JSON.stringify(half) });
+  assert.notEqual(remeasured, first, 'a new revision is fitted again');
+  assert.equal(remeasured.ok && remeasured.grid.bpm, 120);
+  for (let i = 0; i < fitted.MEMO_MAX + 10; i++) fitted.fittedGridForRow({ ...row, trackId: `x${i}`, gridJson: 'x' });
+  assert.equal(fitted.fittedGridMemoSize(), fitted.MEMO_MAX);
+  assert.notEqual(fitted.fittedGridForRow(row), first, 'the oldest entry was evicted');
+});
