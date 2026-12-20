@@ -253,6 +253,12 @@ async function main() {
     assert.equal(isConnectionRefused({ code: 'ETIMEDOUT' }), false);
     assert.equal(isConnectionRefused({ code: 'ECONNRESET' }), false);
   });
+  await test('a connect timeout counts as a refusal (each retry re-pays undici\'s 10 s)', () => {
+    assert.equal(isConnectionRefused({ code: 'UND_ERR_CONNECT_TIMEOUT' }), true);
+    assert.equal(isConnectionRefused({ message: 'fetch failed', cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }), true);
+    assert.equal(isConnectionRefused(new Error('Cannot connect to API: Connect Timeout Error (attempted address: api.example.com:443, timeout: 10000ms)') as any), true);
+    assert.equal(isConnectionRefused({ lastError: { code: 'UND_ERR_CONNECT_TIMEOUT' } }), true);
+  });
   await test('a refused host is still transient+unreachable for the failover gate', () => {
     const e: any = { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 127.0.0.1:11434' };
     assert.equal(isTransient(e), true);

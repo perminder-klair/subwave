@@ -283,6 +283,39 @@ export async function streamStatus() {
   return streamStatusCache.get();
 }
 
+// DJ Hot Mix capabilities of the running mixer (radio.liq HOT MIX SEAMS,
+// HOT MIX BASS MOVE, DESK BASS POT, HOT MIX SAFE OUT). Each one fails closed:
+// an older mixer answers "unknown command" and an unreachable one throws, and
+// both mean the seam keeps the plain crossfade it would have had. Cached for a
+// minute and dropped on every restart, the only time an answer changes (the
+// stretch is built or not from liquidsoap_hotmix.txt, read once at startup).
+function hotMixCapability(command: string) {
+  const cache = cachedAsync(
+    async () => (await sendCommand(command, 2000)).trim().split(/\s+/)[0] === 'true',
+    { ttlMs: 60_000 },
+  );
+  onMixerRestart(() => cache.invalidate());
+  return async (): Promise<boolean> => {
+    try {
+      return await cache.get();
+    } catch {
+      return false;
+    }
+  };
+}
+
+// The tempo stretch: true only while liquidsoap_hotmix.txt said "true" at
+// startup. Without it a planned seam would overlap at two tempos.
+export const hotMixStretchBuilt = hotMixCapability('hotmix_status');
+// The bass move at a beat-mixed seam (built with the stretch).
+export const hotMixBassBuilt = hotMixCapability('hotmix_bass');
+// The per-track bass pots, which let every beat-mixed seam tame the outgoing
+// bass (built with the stretch).
+export const hotMixPotsBuilt = hotMixCapability('hotmix_pots');
+// The safe transition for a seam that cannot be beat-matched (built with the
+// stretch).
+export const hotMixSafeBuilt = hotMixCapability('hotmix_safe');
+
 // Guaranteed real telnet round-trip: invalidating first drops any in-flight
 // take too. Operator-triggered surfaces only (Doctor) — putting this on a poll
 // reinstates the per-request connection the cache exists to remove.
@@ -327,6 +360,7 @@ interface DjQueueSnapshot {
   // clip's rid and a cancel would remove the clip, not the track. Kept here
   // instead and excluded from ids/ridBySubsonicId.
   clipRidBySubsonicId: Map<string, string>;
+  stemLeadRidByIncomingId: Map<string, string>;
   // Request ids in FIFO push order, so the entry immediately ahead of a track
   // (where a bed rides) can be found. dj_queue.queue lists oldest-first.
   orderedRids: string[];
@@ -348,6 +382,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
   const ridBySubsonicId = new Map<string, string>();
   const ridsBySubsonicId = new Map<string, string[]>();
   const clipRidBySubsonicId = new Map<string, string>();
+  const stemLeadRidByIncomingId = new Map<string, string>();
   const bedRids = new Set<string>();
 
   for (const rid of rids) {
@@ -360,7 +395,9 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
       if (match && match[1]) {
         // Clips masquerade as their incoming track; route to the clip map.
         if (/subwave_clip=\\?"1/.test(meta)) {
-          if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
+          const lead = /subwave_stem_lead_into=\\?"([^"\\]+)/.exec(meta)?.[1];
+          if (lead) stemLeadRidByIncomingId.set(lead, rid);
+          else if (!clipRidBySubsonicId.has(match[1])) clipRidBySubsonicId.set(match[1], rid);
         } else {
           ids.add(match[1]);
           if (!ridBySubsonicId.has(match[1])) ridBySubsonicId.set(match[1], rid);
@@ -375,7 +412,7 @@ async function fetchDjQueue(): Promise<DjQueueSnapshot> {
     }
   }
 
-  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, orderedRids: rids, bedRids };
+  return { ids, ridBySubsonicId, ridsBySubsonicId, clipRidBySubsonicId, stemLeadRidByIncomingId, orderedRids: rids, bedRids };
 }
 
 // Returns a Set of subsonic_ids currently in the queue (cached ~4s).
@@ -429,6 +466,24 @@ export async function resolveClipRid(subsonicId: string): Promise<string | null>
   const snap = await fetchDjQueue();
   _djQueueCache = { timestamp: Date.now(), ...snap };
   return snap.clipRidBySubsonicId.get(subsonicId) ?? null;
+}
+
+export async function hasPendingStemPart(file: string): Promise<boolean> {
+  const ids = (await sendCommand('dj_queue.queue', 2000)).trim().split(/\s+/).filter(Boolean);
+  for (const id of ids) {
+    const metadata = await sendCommand(`request.metadata ${id}`, 2000);
+    if (metadata.includes(file)) return true;
+  }
+  return false;
+}
+
+export async function removePendingStemClip(incomingId: string): Promise<boolean> {
+  const pending = await fetchDjQueue();
+  const entry = pending.clipRidBySubsonicId.get(incomingId);
+  if (!entry || !await removeFromDjQueue(entry)) return false;
+  const lead = pending.stemLeadRidByIncomingId.get(incomingId);
+  if (lead) await removeFromDjQueue(lead);
+  return true;
 }
 
 // False when Liquidsoap replies NOT_FOUND: the request already left the queue

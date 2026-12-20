@@ -108,6 +108,7 @@ import {
   type SettingPath,
 } from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
+import { normalizeCallModels } from './schemas/llm-call-models.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -1107,6 +1108,9 @@ export async function load() {
         typeof stored.llm?.reasoning === 'boolean' ? stored.llm.reasoning : DEFAULTS.llm.reasoning,
       // Absent or unknown → 'default', today's "On" (#2296).
       reasoningEffort: normalizeReasoningEffort(stored.llm?.reasoningEffort),
+      // Per-call models; malformed reads as none.
+      callRouting: stored.llm?.callRouting === true,
+      callModels: normalizeCallModels(stored.llm?.callModels),
       // Only 'auto' downgrades the forced tool_choice; anything else (incl. a
       // pre-field settings.json) lands on the 'required' default. See issue #570.
       toolChoice: stored.llm?.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.toolChoice,
@@ -1219,6 +1223,8 @@ export async function load() {
           reasoning:
             typeof fb.reasoning === 'boolean' ? fb.reasoning : DEFAULTS.llm.fallback.reasoning,
           reasoningEffort: normalizeReasoningEffort(fb.reasoningEffort),
+          callRouting: fb.callRouting === true,
+          callModels: normalizeCallModels(fb.callModels),
           toolChoice: fb.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.fallback.toolChoice,
           numCtx: clampNumCtx(fb.numCtx, DEFAULTS.llm.fallback.numCtx),
           repeatPenalty: clampRepeatPenalty(fb.repeatPenalty, DEFAULTS.llm.fallback.repeatPenalty),
@@ -1360,8 +1366,13 @@ export async function load() {
         : DEFAULTS.audio.analyzeQuietMinutes,
     },
     transitions: {
+      stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
+      stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
+      newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
       pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
       fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
@@ -2676,7 +2687,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),

@@ -37,6 +37,7 @@ import { getWeatherOutlook } from '../context.js';
 import { isWeatherNews, recordWeatherAired, weatherMention, type WeatherMention } from './weather-policy.js';
 import type { WeatherCondition } from '../weather-codes.js';
 import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
+import { journaledState } from './segment-state-journal.js';
 
 // dataBlock lives in llm/segment-tools.js so the co-hosted pool path can share
 // it without an import cycle; re-exported here for llm-bench's existing path.
@@ -196,6 +197,15 @@ const segmentState: SegmentState = {
   lastSearchedArtist: null,
   lastAnySegment: 0,
 };
+
+// Each failover leg's tools write the shared segment state through their own
+// journaled view, so a backup rerun of the director finds none of a timed-out
+// primary's lookups stamped or feed items burned, and a segment that aired
+// meanwhile keeps what it wrote (segment-state-journal.ts).
+function segmentStateLeg<A extends Record<string, any>>(args: A): { args: A; undo: () => void } {
+  const leg = journaledState(args.segmentState as SegmentState);
+  return { args: { ...args, segmentState: leg.view }, undo: leg.undo };
+}
 
 // Whether the weather is news this tick: the sky or its outlook changed since
 // the last aired weather segment. Both gates below ask this, and the weather
@@ -408,6 +418,7 @@ export const directorAgent = defineAgent({
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
   // deadline turns that into a clean throw, handled as silence below.
   timeoutMs: segmentDeadline,
+  legToolState: segmentStateLeg,
   buildSystem: ({ persona, caps, freq, sfxCatalog }) =>
     directorSystem(persona, caps, freq, sfxCatalog),
   buildTools: ({ ctx, segmentState, caps, onData }) => ({
@@ -817,6 +828,7 @@ function defineForcedAgent(mayAbstain: boolean) {
     schema: () => forcedSchema({ mayAbstain }),
     // Same wall-clock ceiling as the autonomous director (#555).
     timeoutMs: segmentDeadline,
+    legToolState: segmentStateLeg,
     buildSystem: ({ persona, cap, sfxCatalog }) =>
       forcedSystem(persona, cap, sfxCatalog, { mayAbstain }),
     buildTools: ({ ctx, segmentState, cap, onData }) => ({

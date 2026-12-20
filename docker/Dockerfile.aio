@@ -45,9 +45,20 @@ FROM node:22-bookworm-slim AS nodebin
 # v2.4.6 minimum — same reasons as Dockerfile.broadcast (2.4.4's O(n) clock
 # scan stalled the stream at every DJ-effect crossfade; 2.4.5's unbounded
 # unifier growth and lost partial frame after a `cross`).
-# Stock upstream release, pinned by manifest digest. Keep this stage identical
-# in both Dockerfiles (CI compares the two executables); see docker/liquidsoap/.
+# Rebuild the same release with the partial frame fix in docker/liquidsoap.
+# Keep this stage identical in both Dockerfiles. CI compares the executables.
+FROM ghcr.io/savonet/liquidsoap:ci-debian_trixie-4.14.2@sha256:c4050605ce61b27d7d2e289c7bb6e74e235d70cb77d2c4db3fba20a5bcfbf67d AS liquidsoap-build
+USER opam
+COPY --chown=opam:opam docker/liquidsoap/compile.sh docker/liquidsoap/cross.patch /patch/
+RUN sh /patch/compile.sh
+RUN strip --strip-debug -o /tmp/liquidsoap-release /tmp/liquidsoap-bin
+
 FROM savonet/liquidsoap:v2.4.6@sha256:1d4ecfc1b53851c5f018d1ada430302a0678f789a6e96f6de5264255f679689c AS liquidsoap
+COPY --from=liquidsoap-build /tmp/liquidsoap-release /usr/bin/liquidsoap
+USER root
+RUN rm -rf /var/cache/liquidsoap/*
+USER liquidsoap
+RUN liquidsoap --cache-stdlib
 
 FROM liquidsoap AS runtime
 
@@ -86,7 +97,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
         icecast2 sudo openssl curl ca-certificates \
         iputils-ping \
-        espeak-ng libsndfile1 ffmpeg \
+        espeak-ng libsndfile1 ffmpeg rubberband-cli \
         python3 python3-venv \
         wget tar xz-utils \
  && icecast2 -v 2>&1 | grep -q -- '-kh' \
@@ -121,11 +132,28 @@ RUN cd /tmp && \
     tar -xzf piper_linux_${piper_arch}.tar.gz -C /opt && \
     ln -s /opt/piper/piper /usr/local/bin/piper && \
     rm piper_linux_${piper_arch}.tar.gz
+# The voice is pinned to one piper-voices revision, never `main`: upstream
+# retrains voices in place, and the retrained en_GB-alan-medium (2026-12-01)
+# needs Piper 1.5, so the binary above aborts on its phoneme map before it
+# reads a word (#2623). The model and its config change together, so both are
+# pinned and checksummed, and one line is spoken here so a voice this binary
+# cannot load fails the build, not a station on air. Keep this block identical
+# in Dockerfile.controller and Dockerfile.aio (piper-voice-pin.test.ts).
+ARG PIPER_VOICES_REV=a2a2ad2739cb8a08e4fca97d6d08cd635d8333b7
+ARG PIPER_VOICE_SHA256=0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330
+ARG PIPER_VOICE_CONFIG_SHA256=c0f0d124e5895c00e7c03b35dcc8287f319a6998a365b182deb5c8e752ee8c1e
 RUN mkdir -p /opt/piper/voices && \
     wget -q ${WGET_RETRY} -O /opt/piper/voices/en_GB-alan-medium.onnx \
-      https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx && \
+      https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REV}/en/en_GB/alan/medium/en_GB-alan-medium.onnx && \
     wget -q ${WGET_RETRY} -O /opt/piper/voices/en_GB-alan-medium.onnx.json \
-      https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json
+      https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REV}/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json && \
+    echo "${PIPER_VOICE_SHA256}  /opt/piper/voices/en_GB-alan-medium.onnx" | sha256sum -c - && \
+    echo "${PIPER_VOICE_CONFIG_SHA256}  /opt/piper/voices/en_GB-alan-medium.onnx.json" | sha256sum -c - && \
+    echo "What time is it" | piper \
+      --model /opt/piper/voices/en_GB-alan-medium.onnx \
+      --config /opt/piper/voices/en_GB-alan-medium.onnx.json \
+      --output_file /tmp/piper-smoke.wav && \
+    test -s /tmp/piper-smoke.wav && rm /tmp/piper-smoke.wav
 
 # --- Kokoro (optional second TTS, more natural) ----------------------------
 # misaki 0.9.4 (kokoro-onnx 0.5.0's validated pair) requires Python <3.13, but

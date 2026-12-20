@@ -17,6 +17,8 @@ export const DEFAULT_SKIN_ID = 'classic';
 export const LEGACY_SKIN_ALIASES: Record<string, string> = {
   terminal: 'tty',
   spool: 'unit',
+  // Subamp was retired for Glass.
+  subamp: 'glass',
 };
 
 export function canonicalSkinId(id: string | null | undefined): string | null {

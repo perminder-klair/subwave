@@ -21,7 +21,7 @@ import { fitSvgTexts } from './svgTextFit';
  *
  *  Reduced motion is not this hook's job: MotionConfig's reducedMotion="user"
  *  drops transforms app-wide. It preserves opacity-only transitions, so those
- *  must also call useReducedMotion() (see subamp's LCD latch). */
+ *  must also call useReducedMotion() (Subamp's LCD latch did, before Glass replaced it). */
 export function useSkinMotion(): boolean {
   const { lite } = useLiteMode();
   return !lite;

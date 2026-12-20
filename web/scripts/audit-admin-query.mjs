@@ -115,6 +115,7 @@ const defaultOwnershipRegistry = [
       { file: 'PlaylistBuilderPanel.tsx', owner: 'fetchQuery', property: 'queryFn', count: 2 },
       { file: 'playlist-builder/Crate.tsx', owner: 'fetchQuery', property: 'queryFn', count: 1 },
       { file: 'playlist-builder/queries.ts', owner: 'useAdminQuery', property: 'request', count: 1 },
+      { file: 'StemBeatsCueReadyList.tsx', owner: 'useAdminQuery', property: 'request', count: 1 },
     ],
   },
   {

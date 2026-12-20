@@ -447,6 +447,25 @@ export function isOllamaCloudLeg(model: string, serverUrl: string): boolean {
   }
 }
 
+// Whether an openai-compatible leg on Auto-detect was detected as Ollama's /v1
+// (#2575). Ollama's OpenAI layer reads exactly one thinking switch,
+// `reasoning_effort` (or `reasoning.effort`), and reads `reasoning` FIRST: the
+// llama.cpp/OpenRouter `reasoning: {enabled:false}` the local injection sends
+// parses there as an empty effort, which means "the model's default", so a
+// thinking model thought with Chain-of-thought Off and an operator's own
+// `reasoning_effort: "none"` was cancelled. `chat_template_kwargs`,
+// `reasoning_format`, `thinking` and `think` are ignored on /v1. So this leg
+// gets `reasoning_effort: 'none'` instead of that set (registry.ts
+// openAICompatibleFetch). Auto only: an explicit Local choice keeps the
+// historical body, and `compatServer` is set only by resolveCompatibleMode.
+// `tool_choice` is not in Ollama's /v1 schema at all, so it is left as it is.
+export function ollamaBehindCompatible(cfg: any): boolean {
+  return cfg?.provider === 'openai-compatible'
+    && cfg?.compatibleModeSetting === 'auto'
+    && cfg?.compatibleMode === 'local'
+    && cfg?.compatServer === 'ollama';
+}
+
 // Whether this leg's done-tool runs declare a stable tool list (#2483). Pure in
 // the leg's cfg, so the primary and the fallback decide independently.
 export function declaresStableToolList(cfg: any): boolean {

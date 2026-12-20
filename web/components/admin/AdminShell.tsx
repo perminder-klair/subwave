@@ -166,6 +166,7 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Library',
         icon: Disc3,
         children: [
+          { href: '/admin/library/stems', id: 'library-stems', label: 'Stems', icon: AudioLines },
           { href: '/admin/playlists', id: 'playlists', label: 'Playlists', icon: ListMusic },
           { href: '/observatory', id: 'observatory', label: 'Observatory', icon: Telescope },
         ],
@@ -232,8 +233,8 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Music source',
         icon: Music2,
         children: [
-          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source', defaultTab: true },
-          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels' },
+          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels', defaultTab: true },
+          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source' },
           { href: '/admin/music?tab=signal', id: 'music-signal', label: 'Signal path', icon: Activity, tab: 'signal' },
           { href: '/admin/music?tab=matrix', id: 'music-matrix', label: 'Service matrix', icon: Grid3x3, tab: 'matrix' },
         ],

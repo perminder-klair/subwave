@@ -3,11 +3,13 @@
 // Python venv running scripts/analyze_worker.py over stdio. Neither available
 // → isAvailable() is false and every analysis column stays NULL.
 
+import { stemCacheGatePath } from './stem-cache-gate.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, createWriteStream, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
+import { get as getSettings } from '../settings/store.js';
 import * as subsonic from './subsonic.js';
 import { recordHttpAttempt } from './subsonic-log.js';
 import { warnLimiter } from '../util/warn-limiter.js';
@@ -16,7 +18,8 @@ import { envInt } from '../util/env.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
-import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource } from '../schemas/beat-grid.js';
+import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
+import { clipQaFromWire, type ClipQa } from '../schemas/transitions.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
 // window; the first is the intro/leading section.
@@ -309,6 +312,9 @@ interface WorkerMessage {
   // Facet-shape answer.
   facets?: Record<string, WorkerFacetAnswer>;
   whole_beat_grid?: unknown;
+  stem_beats_cues?: unknown;
+  stem_beats_window?: unknown;
+  stem_beats_audition?: unknown;
   beat_grid_source?: unknown;
   beat_grid_device?: 'cpu' | 'gpu';
   beat_grid_fallback_reason?: string | null;
@@ -343,6 +349,13 @@ interface WorkerMessage {
   blend_start_sec?: number;
   in_cue_sec?: number;
   clip_sec?: number;
+  outgoing_drums_fade_start_sec?: number;
+  incoming_drums_at_sec?: number;
+  outgoing_drum_loop_start_sec?: number;
+  outgoing_drum_loop_end_sec?: number;
+  gains_db?: unknown;
+  // The clip verifier's reading (clip_qa.py), parsed by clipQaFromWire.
+  qa?: unknown;
 }
 
 type Pending = { resolve: (m: WorkerMessage) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
@@ -472,6 +485,7 @@ export interface AnalyzeRequestOpts {
   // Stem-cache target dir on the shared volume; implies the Demucs separation
   // even without `vocal`.
   stems_dir?: string;
+  stem_cache_gate?: string;
   // Write stems only if the stems root (the parent of stems_dir) carries the
   // `.subwave-stems` marker (music/stem-cache.ts). Lets an analyzer on another
   // machine refuse to write into its own unmounted share; an older backend
@@ -1053,12 +1067,20 @@ export interface RenderTransitionPayload {
   in: {
     stems_dir: string;
     bars: number[];
+    // The incoming grid's metre (music/bar-metre.ts), for the clip verifier's
+    // kick readings only; absent, they are absent.
+    beats_per_bar?: number | null;
     gain_db?: number | null;
     lufs?: number | null;
   };
   out_dir: string;
   clip_name: string;
   target_lufs?: number | null;
+  stem_cache_gate?: string;
+  // This request's own timeout: the worker's clip verifier spends only what
+  // is left of it, so it can never make a render answer late. Set by
+  // renderTransition.
+  answer_within_ms?: number;
 }
 
 export interface RenderTransitionResult {
@@ -1068,6 +1090,17 @@ export interface RenderTransitionResult {
   // (the stamped liq_cue_out / liq_cue_in sit one seam overlap outside these:
   // broadcast/stem-seam.ts)
   clipSec: number;
+  legacyTiming?: {
+    outgoingDrumsFadeStartSec: number;
+    incomingDrumsAtSec: number;
+    outgoingDrumLoopStartSec: number;
+    outgoingDrumLoopEndSec: number;
+    gainsDb: [number, number];
+  };
+  // The clip verifier's reading (#2636 step 1, log only). Absent: not
+  // measured (an older analyzer image, a verifier that failed or ran out of
+  // time), never a failure.
+  qa?: ClipQa;
 }
 
 // Mix a pre-rendered transition WAV from two tracks' cached stems. Returns null
@@ -1079,6 +1112,7 @@ export async function renderTransition(
   opts: { timeoutMs?: number } = {},
 ): Promise<RenderTransitionResult | null> {
   const timeoutMs = opts.timeoutMs ?? config.analyzer.renderTimeoutMs;
+  payload = { ...payload, stem_cache_gate: stemCacheGatePath, answer_within_ms: timeoutMs };
   const backend = await resolveBackend();
   if (!backend) return null;
   if (backend === 'sidecar') {
@@ -1112,7 +1146,19 @@ function coerceRenderResult(msg: WorkerMessage & { ok?: boolean }): RenderTransi
   const inCueSec = parseFinite(msg.in_cue_sec);
   const clipSec = parseFinite(msg.clip_sec);
   if (blendStartSec == null || inCueSec == null || clipSec == null) return null;
-  return { path: msg.path, blendStartSec, inCueSec, clipSec };
+  const outgoingDrumsFadeStartSec = parseFinite(msg.outgoing_drums_fade_start_sec);
+  const incomingDrumsAtSec = parseFinite(msg.incoming_drums_at_sec);
+  const outgoingDrumLoopStartSec = parseFinite(msg.outgoing_drum_loop_start_sec);
+  const outgoingDrumLoopEndSec = parseFinite(msg.outgoing_drum_loop_end_sec);
+  const gainsDb = Array.isArray(msg.gains_db) ? msg.gains_db.map(parseFinite) : [];
+  const legacyTiming = outgoingDrumsFadeStartSec != null && incomingDrumsAtSec != null
+    && outgoingDrumLoopStartSec != null && outgoingDrumLoopEndSec != null
+    && gainsDb.length === 2 && gainsDb[0] != null && gainsDb[1] != null
+    ? { outgoingDrumsFadeStartSec, incomingDrumsAtSec, outgoingDrumLoopStartSec, outgoingDrumLoopEndSec,
+      gainsDb: [gainsDb[0], gainsDb[1]] as [number, number] }
+    : undefined;
+  const qa = clipQaFromWire(msg.qa);
+  return { path: msg.path, blendStartSec, inCueSec, clipSec, ...(legacyTiming ? { legacyTiming } : {}), ...(qa ? { qa } : {}) };
 }
 
 function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: number): Promise<RenderTransitionResult | null> {
@@ -1142,10 +1188,10 @@ function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: numb
 // row size, no library open) sends nothing, and the worker falls back to what
 // it can prove.
 // One place, keyed on the song id, so no request path can leave it out.
-function withStemSource<T extends { stems_dir?: string }>(songId: string, opts: T): T & { source_size?: number } {
+function withStemSource<T extends { stems_dir?: string }>(songId: string, opts: T): T & { source_size?: number; stem_cache_gate?: string } {
   if (!opts.stems_dir) return opts;
   const size = getDb() ? trackFileSize(songId) : null;
-  return size != null ? { ...opts, source_size: size } : opts;
+  return { ...opts, ...(size != null ? { source_size: size } : {}), stem_cache_gate: stemCacheGatePath };
 }
 
 export async function analyze(songId: string, opts: AnalyzeRequestOpts = {}): Promise<AnalysisResult> {
@@ -1309,7 +1355,7 @@ const readsWholeFile = (body: Record<string, unknown>) =>
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
 // reach it), so it needs the URL and the whole-file timeout too.
 const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
-  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source'));
+  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1320,10 +1366,10 @@ const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || b
 // request keeps the caller's deadline as given, shorter than the pass's
 // included (a pick-time separation's own budget, and the tests that shorten
 // it), else the pass's.
-export function analyzeRequestTimeoutMs(body: object, callerDeadlineMs?: number): number {
+export function analyzeRequestTimeoutMs(body: object, callerTimeoutMs?: number): number {
   return readsStream(body as Record<string, unknown>)
-    ? Math.max(config.analyzer.requestTimeoutMs, config.analyzer.wholeFileTimeoutMs, callerDeadlineMs ?? 0)
-    : callerDeadlineMs ?? config.analyzer.requestTimeoutMs;
+    ? Math.max(config.analyzer.requestTimeoutMs, config.analyzer.wholeFileTimeoutMs, callerTimeoutMs ?? 0)
+    : callerTimeoutMs ?? config.analyzer.requestTimeoutMs;
 }
 export type FacetAnswerStatus = 'ok' | 'unmeasurable' | 'unavailable' | 'failed';
 
@@ -1374,6 +1420,12 @@ export function tailWindowFor(t: { edgeTailMs?: number | null; decodedDurationMs
   return endMs > 0 && endMs <= dur ? { endMs, durationMs: Math.round(dur) } : null;
 }
 
+// A CPU pick bypasses the worker's global CUDA preference. GPU picks use
+// the analyzer's configured device and its existing CPU fallback.
+export function pickTimeStemDevice(): 'cpu' | undefined {
+  return getSettings().audio.beatGridPickTimeDevice === 'cpu' ? 'cpu' : undefined;
+}
+
 export type StemWindow = 'head' | 'tail';
 
 export interface FacetRequestOpts {
@@ -1387,6 +1439,7 @@ export interface FacetRequestOpts {
   // stems_dir. A worker that predates it separates both (pick-stems-policy.ts
   // stemsWindowsFor).
   stems_windows?: StemWindow[];
+  stems_device?: 'cpu';
   complete?: boolean;
   // The request's deadline. Omitted, the pass's ANALYZE_REQUEST_TIMEOUT_MS. A
   // pick-time separation passes its own longer one (pick-stems-policy.ts).
@@ -1436,33 +1489,62 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
 
 async function rawFacetRequest(
   body: Record<string, unknown>,
-  deadlineMs?: number,
+  { timeoutMs, deadlineMs }: { timeoutMs?: number; deadlineMs?: number } = {},
 ): Promise<WorkerMessage> {
-  const backend = await resolveBackend();
-  if (!backend) throw new Error('no analysis backend available');
-  const timeoutMs = analyzeRequestTimeoutMs(body, deadlineMs);
+  const remainingMs = () => {
+    const remaining = deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
+    if (remaining < 1) throw new Error('analyze request timed out');
+    return remaining;
+  };
+  const readyBackend = async () => {
+    const backend = await resolveBackend();
+    remainingMs();
+    if (!backend) throw new Error('no analysis backend available');
+    if (backend === 'local' && !ready) await startWorker();
+    return backend;
+  };
+  let backend: 'sidecar' | 'local';
+  if (deadlineMs === undefined) {
+    backend = await readyBackend();
+  } else {
+    const startupBudget = remainingMs();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      backend = await Promise.race([
+        readyBackend(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('analyze request timed out')), startupBudget);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // A pair deadline also covers backend startup and must beat the stream floor.
+  const requestTimeoutMs = deadlineMs === undefined
+    ? analyzeRequestTimeoutMs(body, timeoutMs)
+    : Math.min(timeoutMs ?? Infinity, remainingMs());
   let msg: WorkerMessage;
   if (backend === 'sidecar') {
     const res = await fetchWithTimeout(`${_sidecarBase}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      timeoutMs,
+      timeoutMs: requestTimeoutMs,
       bodyDeadline: true,
       retryStaleSocket: true,
     });
     if (!res.ok) return sidecarFailure(res);
     msg = (await res.json()) as WorkerMessage;
   } else {
-    if (!ready) await startWorker();
-    msg = await localRequestRaw(body, timeoutMs);
+    msg = await localRequestRaw(body, requestTimeoutMs);
   }
   if (!msg.ok) throw new Error(msg.error || 'analysis failed');
   return msg;
 }
 
-async function facetRequest(body: Record<string, unknown>, deadlineMs?: number): Promise<FacetAnalysis> {
-  return parseFacetAnswer(await rawFacetRequest(body, deadlineMs));
+async function facetRequest(body: Record<string, unknown>, timeoutMs?: number): Promise<FacetAnalysis> {
+  return parseFacetAnswer(await rawFacetRequest(body, { timeoutMs }));
 }
 
 export type BeatGridDevice = 'auto' | 'cpu' | 'gpu';
@@ -1473,8 +1555,9 @@ export async function requestWholeBeatGrid(
   cachedSource?: BeatGridSource,
   device: BeatGridDevice = 'cpu',
   localPath?: string,
+  deadlineMs?: number,
 ): Promise<WorkerFacetAnswer | undefined> {
-  if (!await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
+  if (deadlineMs === undefined && !await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
   const body = {
     ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
     facets: [facet],
@@ -1484,12 +1567,52 @@ export async function requestWholeBeatGrid(
   };
   let result: WorkerMessage;
   try {
-    result = await rawFacetRequest(body);
+    result = await rawFacetRequest(body, { deadlineMs });
   } catch (err) {
     if (!localPath || !(err instanceof AnalyzerPathUnavailableError)) throw err;
-    result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) });
+    result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) }, { deadlineMs });
   }
   return result.facets?.[facet];
+}
+
+export async function requestStemBeatsCues(songId: string, grid: WholeTrackBeatGrid, deadlineMs?: number): Promise<WorkerFacetAnswer | undefined> {
+  const result = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), facets: ['stem_beats_cues'],
+    whole_beat_grid_opt_in: true, stem_beats_grid: grid,
+  }, { deadlineMs });
+  return result.facets?.stem_beats_cues;
+}
+
+export interface StemBeatsWindowRequest {
+  side: 'head' | 'tail';
+  startSample: number;
+  endSample: number;
+  source: BeatGridSource;
+  destination: string;
+  originalEdgeSamples?: number;
+  cacheKey?: string;
+}
+
+export async function requestStemBeatsWindow(songId: string, window: StemBeatsWindowRequest, deadlineMs: number) {
+  const result = await rawFacetRequest({
+    url: subsonic.getRawStreamUrl(songId), facets: ['stem_beats_window'], stem_beats_window: window,
+    stems_device: pickTimeStemDevice(), stem_cache_gate: stemCacheGatePath,
+  }, { deadlineMs });
+  return result.facets?.stem_beats_window;
+}
+
+const STEM_BEATS_AUDITION_TIMEOUT_MS = 120_000;
+
+// A Stem Beats or New Style render. `answer_within_ms` is this request's own
+// time limit (the timeout or the deadline, whichever is nearer), so the
+// worker's clip verifier spends only what is left of it.
+export async function requestStemBeatsAudition(request: Record<string, unknown>, deadlineMs: number) {
+  const answerWithinMs = Math.max(0, Math.min(STEM_BEATS_AUDITION_TIMEOUT_MS, deadlineMs - Date.now()));
+  const result = await rawFacetRequest(
+    { facets: ['stem_beats_audition'], stem_beats_audition: { ...request, answer_within_ms: answerWithinMs } },
+    { deadlineMs, timeoutMs: STEM_BEATS_AUDITION_TIMEOUT_MS },
+  );
+  return result.facets?.stem_beats_audition;
 }
 
 // Facet request for one track. A pre-fetched `localPath` is preferred, with
@@ -1511,6 +1634,7 @@ export async function analyzeFacets(
     ? withStemSource(songId, {
         stems_dir: opts.stems_dir,
         stems_require_marker: true,
+        ...(opts.stems_device ? { stems_device: opts.stems_device } : {}),
         ...(opts.stems_windows?.length ? { stems_windows: opts.stems_windows } : {}),
       })
     : {};

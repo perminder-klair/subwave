@@ -792,7 +792,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             )}
           </span>
         </div>
-        <BeatGridRow openAdvanced={() => openModal('beat-grids')} busy={p.busy || running} analysisOff={analysisOff} />
+        <BeatGridRow openAdvanced={() => openModal('beat-grids')}
+          busy={p.busy || running} analysisOff={analysisOff} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Audio fingerprint · sounds-like

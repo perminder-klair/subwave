@@ -348,16 +348,8 @@ export async function checkTuning(s: StationSettings | null): Promise<Finding[]>
         });
       }
     }
-    // Stem blends ride the pair-drain scheduling — without it no seam is ever
-    // pair-annotated and a blend can never be inserted.
-    if (s?.transitions?.stemBlends && s?.transitions?.pairDrain === false) {
-      out.push({
-        label: 'stem transitions',
-        status: 'warn',
-        detail: 'stem blends are on but pair-drain scheduling is off',
-        hint: 'Stem-blend seams requires Pair-aware transitions — a blend can only be inserted at a pair-aware drain. Re-enable Pair-aware transitions or turn Stem-blend seams off in Settings → Stems → Stem transitions.',
-      });
-    }
+    const pairDrainFinding = stemPairDrainFinding(s);
+    if (pairDrainFinding) out.push(pairDrainFinding);
   } catch { /* analyzer unavailable — skip */ }
 
   // --- Broadcast encoder load vs host CPU ---
@@ -395,3 +387,19 @@ export async function checkTuning(s: StationSettings | null): Promise<Finding[]>
 }
 
 
+
+// Stem blends, legacy or New Style, ride the pair-drain scheduling: without it
+// no seam is ever pair-annotated and a blend can never be inserted.
+export function stemPairDrainFinding(s: StationSettings | null): Finding | null {
+  const tr = s?.transitions;
+  if (tr?.pairDrain !== false || tr?.stemsEnabled === false) return null;
+  const newStyle = tr?.stemsStyle === 'new-style' && (tr?.newStyleStemBlends === true || tr?.newStyleStemBeats === true);
+  const legacy = tr?.stemsStyle !== 'new-style' && tr?.stemBlends === true;
+  if (!newStyle && !legacy) return null;
+  return {
+    label: 'stem transitions',
+    status: 'warn',
+    detail: `${newStyle ? 'New Style Stems are' : 'stem blends are'} on but pair-drain scheduling is off`,
+    hint: 'Stem transitions require Pair-aware transitions — a blend can only be inserted at a pair-aware drain. Re-enable Pair-aware transitions or turn stem transitions off in Settings → Stems.',
+  };
+}

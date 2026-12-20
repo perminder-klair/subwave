@@ -65,3 +65,11 @@ still draws a still, self-contained SVG, then press Generate in a browser.
 
 Run `npm run lint`, `npm test`, and `npm run build` after dependency changes.
 For Zod changes, run the controller's checks and regenerate the schema mirror too.
+
+`@ui-sdk/core` and `@ui-sdk/react` are pinned exactly (0.1.0-beta.13): they are a
+beta, and the vendored Liquid Glass controls (`components/liquid-glass/README.md`)
+take their behaviour (keyboard, focus, ARIA) from that exact release. Move them
+only together with a re-vendor of those files, to the versions the library's own
+`package.json` names, then look at the Glass skin with and without `?lite=1`.
+They serve only the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt); the admin forms
+stay on Radix.

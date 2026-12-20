@@ -715,6 +715,7 @@ export default function StationsPanel() {
         }
         confirmLabel={confirm?.type === 'live' ? 'Make live' : 'Delete forever'}
         danger
+        slideToConfirm
         onConfirm={() => {
           if (confirm?.type === 'live') void activate(confirm.s);
           else if (confirm) void remove(confirm.s);

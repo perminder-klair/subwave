@@ -118,6 +118,8 @@ const REQUEST_TTL_MS = 10 * 60 * 1000;
 // raised it is not cut off here, and the fallback that deadline promises runs
 // after it: the interpreter, then the library lookup, which needs no model. The
 // ceiling is therefore the agent's deadline plus a reserve for that fallback.
+// A backup rerun of the agent (a primary that timed out) never eats into the
+// catalogue's part of it (requestAgentTimeLeftMs).
 // `llm.requestTimeoutMs` bounds one generation, never the whole request.
 const REQUEST_FALLBACK_RESERVE_MS = 45_000;
 // Held back from the interpreter, so a slow one still leaves the literal parse
@@ -144,10 +146,18 @@ function requestIntroTimeoutMs(entry: ListenerRequestEntry): number {
   return Math.max(0, Math.min(requestTimeLeftMs(entry) - REQUEST_QUEUE_RESERVE_MS, requestGenerationTimeoutMs()));
 }
 
+// The time left before the catalogue's reserve. The request agent gets it as
+// its cap, read as each failover leg starts: the primary keeps its own
+// deadline (well inside it), and a backup rerun gets only what is left, so the
+// ceiling never cancels a backup run in place of the fallback.
+function requestAgentTimeLeftMs(entry: ListenerRequestEntry): number {
+  return Math.max(0, requestTimeLeftMs(entry) - REQUEST_CATALOGUE_RESERVE_MS);
+}
+
 // What a model may spend with no track in hand and still leave the catalogue its
 // reserve: the interpreter, and a re-pick, which needs the library if it fails.
 function requestReadingTimeoutMs(entry: ListenerRequestEntry): number {
-  return Math.max(0, Math.min(requestTimeLeftMs(entry) - REQUEST_CATALOGUE_RESERVE_MS, requestGenerationTimeoutMs()));
+  return Math.min(requestAgentTimeLeftMs(entry), requestGenerationTimeoutMs());
 }
 
 function throwIfRequestResolutionAborted(signal?: AbortSignal): void {
@@ -650,6 +660,10 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       // otherwise re-resolve the speaker off the wall clock.
       introPersona: generatedIntro.introPersona,
       introHostSpeech: generatedIntro.introHostSpeech,
+      // The rows ahead when the intro's prompt was built, not when it lands
+      // (#2607, #2610).
+      linkPrev: generatedIntro.linkPrev,
+      linkSeen: generatedIntro.linkSeen,
       onIntroDropped: () => { introDropped = true; },
     });
     if (cancelled()) return;
@@ -734,6 +748,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         signal,
         introBudgetMs: () => requestIntroTimeoutMs(entry),
         repickBudgetMs: () => requestReadingTimeoutMs(entry),
+        agentBudgetMs: () => requestAgentTimeLeftMs(entry),
         onEvidenceRun: noteEvidenceRun,
         onQueueCommit: () => { entry.committed = true; },
       });
@@ -775,6 +790,17 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         entry.pick = agentRes.track;
         entry.candidateCount = agentRes.candidateCount || 1;
         entry.confidence = agentRes.confidence ?? 1;
+        // The agent's own verdict on its pick (#2614): a stand-in it owned on
+        // air is a substitution in the record too, with the artist it could
+        // not meet, as on the cascade below.
+        if (agentRes.standIn) {
+          entry.outcome = 'substituted';
+          const askedArtist = literal.artist || agentRes.askedArtist;
+          if (askedArtist && !requestArtistMatches(askedArtist, agentRes.track)) {
+            entry.artistMiss = askedArtist;
+            entry.missedArtist = cleanMissedArtist(askedArtist);
+          }
+        }
         entry.introScript = agentRes.introScript || null;
         return resolved({
           ack: withWaitNotice(agentRes.ack, agentRes.track.id),
@@ -798,10 +824,16 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
         entry.providerFailure = err.reason;
         return failed('The configured search provider could not resolve that request. Try again shortly.');
       }
-      // Provider, tool, timeout, and malformed-response failures retain the
-      // stateless cascade. They are infrastructure failures, not evidence
-      // misses, and should not be hidden behind a no-match response.
-      queue.log('error', `DJ agent request failed — using stateless fallback: ${err.message}`);
+      // A miss on a name the listener asked for (#2552) is no failure: the
+      // cascade below holds it to that name or takes the honest alternative.
+      if (err instanceof RequestIdentificationMiss) {
+        queue.log('request', `agent found no match (${err.message}) — the direct lane answers`);
+      } else {
+        // Provider, tool, timeout, and malformed-response failures retain the
+        // stateless cascade. They are infrastructure failures, not evidence
+        // misses, and should not be hidden behind a no-match response.
+        queue.log('error', `DJ agent request failed — using stateless fallback: ${err.message}`);
+      }
     }
   }
 
@@ -1262,6 +1294,10 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     introKind: 'dj-speak',
     introPersona: generatedIntro.introPersona,
     introHostSpeech: generatedIntro.introHostSpeech,
+    // The rows ahead when the intro's prompt was built, not when it lands
+    // (#2607, #2610).
+    linkPrev: generatedIntro.linkPrev,
+    linkSeen: generatedIntro.linkSeen,
     onIntroDropped: () => { introDropped = true; },
   });
   if (cancelled()) return;

@@ -679,6 +679,9 @@ async function withNetwork<T>(script: Scripted, fn: (calls: Calls) => Promise<T>
 
 const realRequestRun = requestAgent.run;
 
+// The stand-in tests below ask for "some Michael Jackson": an ask for a kind
+// of music keeps its stand-in, while a name asked for outright is never queued
+// as one and goes to the direct lane (#2552, request-named-miss.test.ts).
 function agentAnswers(object: Record<string, unknown>, seen: any[], toolCalls: any[] = [{ name: 'tracksLikeThis', args: {}, result: [], round: 1 }]) {
   requestAgent.run = (async () => ({
     object, steps: 1, toolCalls, extras: { seen: new Map(seen.map((s) => [s.id, s])) },
@@ -747,7 +750,7 @@ test('a late corrective re-pick keeps the found track when no request budget rem
   }, async (calls) => {
     const out = await runRequest(queue, {
       requester: 'Michael',
-      text: 'Michael Jackson please',
+      text: 'some Michael Jackson please',
       introBudgetMs: () => 0,
     });
     assert.equal(calls.llm.length, 0, 'an exhausted request deadline must not attempt the corrective model call');
@@ -830,7 +833,7 @@ test('a re-pick that still misnames its track airs plain copy for that track', a
   const result = await withNetwork({
     search: [],
     llm: [{ id: HOLIDAY.id, ack: 'Got you, Michael — this one is fine.', intro: "Here's Michael Jackson, Michael!" }],
-  }, () => runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' }));
+  }, () => runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' }));
   assert.equal(result?.track?.id, HOLIDAY.id, 'the corrected choice is kept');
   assert.equal(result?.guard, 'claim-plain');
   assert.equal(queue.upcoming[0].introScript, "Here's Holiday by Madonna, for Michael.");
@@ -840,7 +843,7 @@ test('a re-pick that still misnames its track airs plain copy for that track', a
 test('when the corrective call fails, the original pick airs with plain copy', async () => {
   agentAnswers({ kind: 'track', id: ISLA.id, ack: INCIDENT_ACK, intro: INCIDENT_INTRO }, [ISLA, HOLIDAY]);
   const result = await withNetwork({ search: [], llm: [new Error('down')] },
-    () => runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' }));
+    () => runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' }));
   assert.equal(result?.track?.id, ISLA.id);
   assert.equal(result?.guard, 'claim-plain');
   assert.equal(queue.upcoming[0].track.id, ISLA.id);
@@ -855,7 +858,7 @@ test('a persona that speaks another language never airs the English plain copy',
     agentAnswers({ kind: 'track', id: ISLA.id, ack: INCIDENT_ACK, intro: INCIDENT_INTRO }, [ISLA, HOLIDAY]);
     const spanish = 'Para Michael, aquí está Madonna con La Isla Bonita.';
     const result = await withNetwork({ search: [], llm: [new Error('down')], text: spanish },
-      () => runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' }));
+      () => runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' }));
     assert.equal(result?.guard, 'claim-plain');
     assert.equal(queue.upcoming[0].track.id, ISLA.id);
     assert.equal(queue.upcoming[0].introScript, spanish, 'the metadata-only intro, in the persona\'s language');
@@ -868,7 +871,7 @@ test('a run that already searched gets no second lookup', async () => {
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Coming up.', intro: INCIDENT_INTRO }, [ISLA, HOLIDAY],
     [{ name: 'searchLibrary', args: { query: 'Michael Jackson' }, result: [], round: 1 }]);
   await withNetwork({ search: [BILLIE], llm: [new Error('down')] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.deepEqual(calls.search, []);
     assert.equal(result?.ack, 'Coming up.', 'only the misnamed line is replaced');
     assert.equal(queue.upcoming[0].introScript, "Here's La Isla Bonita by Madonna, for Michael.");
@@ -879,7 +882,7 @@ test('honest lines cost nothing: no lookup, no extra model call, words untouched
   const intro = "No Michael Jackson in the crates, Michael — here's Madonna with 'La Isla Bonita' instead.";
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro }, [ISLA, HOLIDAY, GIRLS]);
   await withNetwork({ search: [BILLIE], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.deepEqual(calls.search, []);
     assert.equal(result?.guard, null);
@@ -891,7 +894,7 @@ test('an ack-only misname is replaced in place: no corrective call, no lookup', 
   const intro = "Here's Madonna with La Isla Bonita, Michael.";
   agentAnswers({ kind: 'track', id: ISLA.id, ack: INCIDENT_ACK, intro }, [ISLA, HOLIDAY, GIRLS]);
   await withNetwork({ search: [BILLIE], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.deepEqual(calls.search, []);
     assert.equal(result?.guard, 'claim-plain');
@@ -905,7 +908,7 @@ test('with the station voice off the ack is the whole answer: a misname gets the
   await settings.update({ tts: { enabled: false } } as never);
   agentAnswers({ kind: 'track', id: ISLA.id, ack: INCIDENT_ACK }, [ISLA, HOLIDAY, GIRLS]);
   await withNetwork({ search: [BILLIE], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.deepEqual(calls.search, []);
     assert.equal(result?.guard, 'claim-plain');
@@ -918,7 +921,7 @@ test('an honest substitution that names no stand-in keeps its words', async () =
   const intro = 'No Michael Jackson in the crates tonight, Michael — but this one is in the same spirit.';
   agentAnswers({ kind: 'track', id: ISLA.id, ack: "Couldn't find Michael Jackson, Michael — closest I have!", intro }, [ISLA, HOLIDAY, GIRLS]);
   await withNetwork({ search: [BILLIE], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.deepEqual(calls.search, []);
     assert.equal(result?.guard, null);
@@ -960,7 +963,7 @@ test('an unknown-id salvage already spent the one corrective call: straight to p
     search: [BILLIE],
     llm: [{ id: ISLA.id, ack: INCIDENT_ACK, intro: INCIDENT_INTRO }],
   }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 1, 'the salvage call only');
     assert.deepEqual(calls.search, []);
     return out;
@@ -993,7 +996,7 @@ test('#1979: an honest stand-in by the on-air artist is re-picked to a fresh art
   queue.current = { track: DANCETERIA } as any;
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro: HONEST_INTRO }, [ISLA, HOLIDAY, GIRLS]);
   const result = await withNetwork({ search: [BILLIE], llm: [CYNDI] }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 1, 'exactly one corrective call');
     assert.deepEqual(calls.search, [], 'spacing never searches');
     assert.deepEqual(offeredIds(calls.llm[0]), [GIRLS.id], 'no Madonna is offered');
@@ -1011,7 +1014,7 @@ test('#1979: the incident with no Michael Jackson in the library — the one cor
   queue.current = { track: DANCETERIA } as any;
   agentAnswers({ kind: 'track', id: ISLA.id, ack: INCIDENT_ACK, intro: INCIDENT_INTRO }, [ISLA, HOLIDAY, GIRLS]);
   const result = await withNetwork({ search: [], llm: [CYNDI, CYNDI] }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 1, 'the claim re-pick is the only call');
     assert.deepEqual(offeredIds(calls.llm[0]), [GIRLS.id]);
     return out;
@@ -1061,7 +1064,7 @@ test('#1979: a stand-in with no fresher artist in the run stays, at no cost', as
   queue.current = { track: DANCETERIA } as any;
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro: HONEST_INTRO }, [ISLA, HOLIDAY]);
   await withNetwork({ search: [], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.equal(result?.guard, null);
     assert.equal(queue.upcoming[0].track.id, ISLA.id);
@@ -1079,7 +1082,7 @@ test('#1979: a stand-in whose only alternative is also recent keeps its own line
   queue.upcoming = [{ track: DANCETERIA }] as any;
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro: HONEST_INTRO }, [ISLA, GIRLS]);
   await withNetwork({ search: [], llm: [] }, async (calls) => {
-    const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 0);
     assert.equal(result?.guard, null);
     assert.equal(result?.track?.id, ISLA.id);
@@ -1096,7 +1099,7 @@ test('#1979: a spent corrective call is never spent again for spacing', async ()
   // Every reply fails. djObject may try the one call more than once over HTTP,
   // so the prompts tell the calls apart: all of them are the claim re-pick's.
   const result = await withNetwork({ search: [], llm: [new Error('down')] }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.ok(calls.llm.length >= 1);
     for (const body of calls.llm) {
       const prompt = JSON.stringify(body.messages);
@@ -1116,7 +1119,7 @@ test('#1979: a spacing re-pick that misnames its track gets plain copy, not anot
   agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro: HONEST_INTRO }, [ISLA, HOLIDAY, GIRLS]);
   const lie = { id: GIRLS.id, ack: 'Here you go, Michael!', intro: "Here's Michael Jackson, Michael!" };
   const result = await withNetwork({ search: [BILLIE], llm: [lie, CYNDI] }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 1);
     assert.deepEqual(calls.search, []);
     return out;
@@ -1133,7 +1136,7 @@ test('#1979: a spacing window of 0 turns stand-in spacing off, as it does for pi
     queue.current = { track: DANCETERIA } as any;
     agentAnswers({ kind: 'track', id: ISLA.id, ack: 'Closest I have, Michael!', intro: HONEST_INTRO }, [ISLA, HOLIDAY, GIRLS]);
     await withNetwork({ search: [], llm: [CYNDI] }, async (calls) => {
-      const result = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+      const result = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
       assert.equal(calls.llm.length, 0);
       assert.equal(result?.guard, null);
       assert.equal(queue.upcoming[0].track.id, ISLA.id);
@@ -1280,7 +1283,7 @@ test("#1979: the incident's lookup that found only vibe neighbours still spaces 
     { name: 'searchLibrary', args: { query: 'Michael Jackson' }, result: { tracks: [ISLA, HOLIDAY], via: 'vibe' }, round: 1 },
   ]);
   const result = await withNetwork({ search: [], llm: [CYNDI] }, async (calls) => {
-    const out = await runRequest(queue, { requester: 'Michael', text: 'Michael Jackson please' });
+    const out = await runRequest(queue, { requester: 'Michael', text: 'some Michael Jackson please' });
     assert.equal(calls.llm.length, 1, 'exactly one corrective call');
     assert.deepEqual(offeredIds(calls.llm[0]), [GIRLS.id], 'no Madonna is offered');
     return out;

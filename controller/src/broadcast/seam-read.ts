@@ -20,7 +20,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
-import { MIX_DROP_REASON_LABELS, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
+import { MIX_DROP_REASON_LABELS, parseClipQa, type FadeState, type SeamItem, type SeamMarkers, type SeamRead } from '../schemas/transitions.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import { nextTransitionLabel } from './queue/pure.js';
 import { measuredClipDurationMs } from './queue/voice-io.js';
@@ -105,7 +105,10 @@ function projectItem(item: QueueItem, durationSec: number | null, prev?: QueueIt
     crossSec: num(t.crossSec),
     showFade: yes(t.showFade),
     stemSeam: yes(item.stemSeam),
-    stemBlend: item.stemBlend ? true : undefined,
+    stemBlend: item.stemBlend && item.stemBlend.kind !== 'stem-beats' ? true : undefined,
+    stemBeats: item.stemBlend?.kind === 'stem-beats' ? true : undefined,
+    // Re-read leniently: a saved queue can carry anything here.
+    clipQa: item.stemBlend ? parseClipQa(item.stemBlend.qa) : undefined,
     transitionAsk: ask,
     // Per side: an operator ask outranks the DJ's on its own side only
     // (seam-ask-policy.ts askedBySide). applyMixTransition records the DJ's

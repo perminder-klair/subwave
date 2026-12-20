@@ -43,6 +43,10 @@ import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
 import { SteerCard } from './dash/SteerCard';
+import { SegmentsCard, skillPad, type FirePad } from './dash/SegmentsCard';
+import { firableSkills } from './dash/fire-pads';
+import { skillRunToast, type SkillRunToast } from './skills/skill-run';
+import { useInstalledSkillsQuery } from './skills/queries';
 import { SeamCard } from './dash/SeamCard';
 import { BoothLogCard } from './dash/BoothLogCard';
 import { BroadcastCard } from './dash/BroadcastCard';
@@ -64,7 +68,6 @@ import { SkipChoices } from './dash/SkipChoices';
 import { deleteBlockEntry, reconcileBlockCaches } from './library/block-actions';
 import type { BlockEntry, BlockType } from './library/types';
 import { deadlineFallbacks, djLatencyMs, failedCallsNote } from './dash/latency-gauge';
-import { SegmentButton } from './dash/bits';
 import type {
   ActResponse,
   ConnectionsState,
@@ -107,6 +110,7 @@ import {
   type QueueEditAnswer,
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
+import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
 
 // QueueItemAction reveals on the row's hover, as the remove button does. A
 // disabled arrow stays hidden until then too, and only dims once shown.
@@ -165,6 +169,9 @@ export default function DashPanel() {
     key: dashKeys.suggestions(), adminFetch, enabled: ready,
     request: fetchSuggestions,
   });
+  // The station's skills, for their fire pads (shared with the Skills page's
+  // cache: one read).
+  const skillsQuery = useInstalledSkillsQuery(adminFetch, ready);
 
   const status = statusQuery.data ?? null;
   // The public /state carries the mode alone. Who changed it and when, and the
@@ -230,11 +237,16 @@ export default function DashPanel() {
     path: string,
     body: Record<string, unknown> | null,
     label: string,
+    // How the answer reads, when the route has its own shapes: a skill's is
+    // `skillRunToast`, the Skills page's own reading (skills/skill-run.ts).
+    describe?: (j: ActResponse) => SkillRunToast,
   ): Promise<ActResponse | null> => {
     setBusy(key);
     try {
       const j = await actionMutation.mutateAsync({ path, body });
-      notify.ok(j.spoken ? `on air: “${j.spoken}”` : `${label} done`);
+      const t = describe?.(j);
+      if (t) notify[t.tone](t.message);
+      else notify.ok(j.spoken ? `on air: “${j.spoken}”` : `${label} done`);
       return j;
     } catch (e) {
       notify.err(`${label}: ${errorMessage(e)}`);
@@ -243,6 +255,20 @@ export default function DashPanel() {
       setBusy(null);
     }
   };
+
+  // The fire pads: the built-in segments (banter only while a show has guest
+  // co-hosts: a one-person exchange is a 400), then the enabled skills.
+  const segmentPads: FirePad[] = [...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])]
+    .map((seg) => ({
+      key: `seg:${seg.type}`,
+      label: seg.label,
+      icon: seg.icon,
+      onFire: () => void act(`seg:${seg.type}`, '/dj/segment', { type: seg.type }, seg.label),
+    }));
+  const skillPads: FirePad[] = firableSkills(skillsQuery.data).map((sk) => {
+    const label = sk.label || sk.name;
+    return skillPad(sk, () => void act(`skill:${sk.name}`, '/dj/skill', { name: sk.name }, label, (j) => skillRunToast(label, j)));
+  });
 
   const sendVoice = async (text: string) => {
     setSayStatus('submitted');
@@ -626,11 +652,13 @@ export default function DashPanel() {
 
       {err && <ErrorState error={err} />}
 
-      {/* Bands, each cut to what it holds, so no two columns line up down the
-          page. A band stacks to one column on a phone. */}
+      <Card title="Mixing Desk" right={<MixingDeskStatus />}>
+        <NowPlayingWaveform />
+      </Card>
 
-      {/* What plays next, and the microphone. */}
-      <div className="stack-mobile grid grid-cols-[1.55fr_1fr] gap-4">
+      {/* What plays next, and the microphone. The one exception to the bands'
+          own widths: the same split as the joins below, so the gutters meet. */}
+      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
         <Card
           title="Queue"
           sub={`${upcoming.length} upcoming`}
@@ -897,28 +925,11 @@ export default function DashPanel() {
 
       {/* The operator's hand on the music and the talk: steer it, fire a
           segment, or pin a show. */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] items-start gap-4">
+      <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
+      {/* Side by side at one height (the row stretches both). */}
+      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
         <SteerCard tz={tz} locale={locale} />
-        <div className="grid gap-4">
-          <Card title="DJ segments" sub="fire on demand">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {[...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])].map(s => {
-                const k = `seg:${s.type}`;
-                return (
-                  <SegmentButton
-                    key={s.type}
-                    label={s.label}
-                    icon={s.icon}
-                    busyHere={busy === k}
-                    anyBusy={!!busy}
-                    onFire={() => act(k, '/dj/segment', { type: s.type }, s.label)}
-                  />
-                );
-              })}
-            </div>
-          </Card>
-          <TakeoverCard tz={tz} locale={locale} />
-        </div>
+        <TakeoverCard tz={tz} locale={locale} />
       </div>
 
       {/* The audience, each across the page: what they asked for, then who

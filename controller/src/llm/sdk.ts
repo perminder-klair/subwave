@@ -7,4 +7,8 @@ export { djText } from './internal/strategy/text.js';
 export { djObject } from './internal/strategy/object.js';
 export { djAgent } from './internal/strategy/agent.js';
 export { withDeadline } from './internal/core/retry.js';
+// A model or cloud voice paused after a refusal or repeated failures
+// (core/hold.ts): its error, and the scope an operator press runs in to go
+// through it anyway.
+export { isHoldError, withHoldBypass } from './internal/core/hold.js';
 export { isUnreachable, isQuotaOrAuthError, errReason, nearestId, stripThinking, modelTolerant } from './internal/core/pure.js';

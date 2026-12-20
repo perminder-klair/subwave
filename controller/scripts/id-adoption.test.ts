@@ -104,6 +104,7 @@ const putBeatGrid = sql.prepare('INSERT INTO whole_track_beat_grids (track_id, r
 putBeatGrid.run(OLD_HEX, 'old-hex', '{}');
 putBeatGrid.run(OLD_NANO, 'old-nano', '{}');
 putBeatGrid.run(GONE, 'gone', '{}');
+sql.prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(OLD_HEX);
 
 // Two tracks that had failed analysis three times — out of every scope via
 // analysisFailureExclusion (#1315).
@@ -119,6 +120,7 @@ for (const id of [OLD_FAIL, OLD_REDONE]) {
 db.upsertTrackMeta(NEW_HEX, { title: 'Fresh Title', artist: 'A', album: 'B', year: 1999, originalYear: 1999, duration: 200 });
 db.upsertTrackMeta(NEW_NANO, { title: 'Nano', artist: 'C', album: 'D', duration: 100 });
 putBeatGrid.run(NEW_NANO, 'new-nano', '{}');
+sql.prepare('UPDATE tracks SET transition_refresh_due = 1 WHERE id = ?').run(NEW_NANO);
 db.upsertTrackMeta(KEEP, { title: 'Keeper', artist: 'E', album: 'F', duration: 90 });
 // The new NANO row was already re-tagged (re-run / race shape) — its own
 // tags must survive adoption untouched.
@@ -159,6 +161,15 @@ await test('adoption and pruning leave no orphaned beat grids', () => {
   for (const id of [OLD_HEX, OLD_NANO, GONE]) {
     assert.equal(revision(id), undefined, `no grid row remains for removed track ${id}`);
   }
+});
+
+await test('pending transition refresh follows either row through ID adoption', () => {
+  const rows = sql.prepare('SELECT id, transition_refresh_due FROM tracks WHERE id IN (?, ?)')
+    .all(NEW_HEX, NEW_NANO) as Array<{ id: string; transition_refresh_due: number }>;
+  assert.deepEqual(Object.fromEntries(rows.map(row => [row.id, row.transition_refresh_due])), {
+    [NEW_HEX]: 1,
+    [NEW_NANO]: 1,
+  });
 });
 
 await test('derived data rides onto the new row; walk metadata wins', () => {

@@ -2,10 +2,11 @@
 // auto-discovery, so they actually run with the rest of the suite instead of
 // only when someone remembers `python3 scripts/<file>.py`. Each suite is
 // lightweight and isolated from the analyzer runtime (no torch / demucs /
-// librosa / audio), with two exceptions that skip here: vocal_gate_test.py's
+// librosa / audio), with three exceptions that skip here: vocal_gate_test.py's
 // case 7 needs torch and runs only inside the subwave-analyzer-heavy image,
-// and analyzer_downbeat_test.py's real-model case needs onnxruntime, librosa
-// and the Beat This model (included in analyzer images). The numerical suites
+// analyzer_downbeat_test.py's real-model case needs onnxruntime, librosa and
+// the Beat This model (included in analyzer images), and every case of
+// stem_beats_cues_test.py needs librosa and soundfile. The numerical suites
 // use NumPy; when it is unavailable,
 // this shim installs the pinned test-only wheel into a temporary directory, so
 // a clean checkout's `npm test` is reproducible without modifying the user's
@@ -30,6 +31,9 @@ const SUITES = [
   'tts_heavy_idle_test.py', // tts-heavy idle unload + cold-engine health (#1579)
   'analyzer_noise_test.py', // decode-noise filter + capability loss (#1300)
   'analyzer_silence_test.py', // edge dead-air measurement (silence trim)
+  'stem_beats_peak_test.py', // sample ceiling and source-aligned seam guards
+  'clip_qa_test.py', // clip verifier core: one defect per synthetic clip, absent is not zero (#2636)
+  'clip_qa_wiring_test.py', // the verifier in the three stem renders, log only, bytes unchanged (#2640 step 5); skips without soundfile
   'analyzer_beat_test.py', // main beat tracking is best-effort (#1647)
   'analyzer_downbeat_test.py', // ANALYZE_DOWNBEATS: off is today's grid, every fallback too; the real-model case skips here
   'analyzer_facets_test.py', // facet functions are pure; path wrappers = decode + facet
@@ -40,6 +44,8 @@ const SUITES = [
   'analyzer_shared_modes_test.py', // shared stems/transitions written 777/666 whatever the umask
   'analyzer_device_test.py', // cuda self-test + cpu fallback (#2280)
   'analyzer_stem_provenance_test.py', // a stem window rewrite never leaves another recording's window (#2238)
+  'pick_window_cache_test.py', // retained window identity and pick-time CPU selection
+  'stem_beats_cues_test.py', // Stem Beats cue fitting, window extraction and renders; skips without librosa/soundfile
 ];
 
 const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });

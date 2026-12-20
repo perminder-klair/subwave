@@ -27,7 +27,7 @@ import {
   type SectionProps,
 } from './shared';
 import { useHosted } from '../HostedContext';
-import { BeatGridAdvanced } from '../library/BeatGridControls';
+import { BeatGridOptIn } from '../library/BeatGridControls';
 
 const LLM_BATCH_SIZES = [5, 10, 25] as const;
 
@@ -650,7 +650,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
 
       <Advanced note="beat grids, seed count, propagation thresholds and enrichment">
       <Card title="Beat grids">
-        <BeatGridAdvanced adminFetch={adminFetch} busy={busy} chooseMode />
+        <BeatGridOptIn adminFetch={adminFetch} />
       </Card>
       <Card title="Seed phase" sub="how many tracks to LLM-tag">
         <div className="grid gap-[18px]">
@@ -860,6 +860,11 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                 With a Last.fm API key (Listeners → Last.fm), crowd tags come from the Last.fm API. Auto
                 fetches them when a key is set. On without a key falls back to Navidrome&apos;s{' '}
                 <code>getArtistInfo2</code>, which only works on a custom Navidrome, so leave it on Auto.
+              </div>
+              <div className="mt-1 max-w-[480px] text-[14px] leading-[1.5] text-muted">
+                Since 1 December 2026 Last.fm answers tag lookups only for a key whose owner has Last.fm
+                Pro (scrobbling still works without it). Without Pro, set this Off and turn on Tags from
+                Discogs below: genres and styles per album, from a free Discogs token.
               </div>
               {e.enrichment.lastfmTags === null && (
                 <div className="mt-1 max-w-[480px] text-[13px] leading-[1.5] text-ink">

@@ -500,6 +500,10 @@ export const DEFAULTS = {
     // (schemas/reasoning.ts). 'default' is the provider's own "on", exactly as
     // before the field existed (#2296).
     reasoningEffort: 'default' as ReasoningEffort,
+    // Per-call models (schemas/llm-call-models.ts), read only while
+    // callRouting is on; off, every call runs on the leg's model.
+    callRouting: false,
+    callModels: {} as Record<string, string>,
     // How the structured-output paths force a tool call. 'required' is the
     // reliable path for local models that ignore JSON mode. Switch to 'auto' ONLY
     // if your server crashes on tool_choice:"required" — recent vLLM implements it
@@ -589,7 +593,9 @@ export const DEFAULTS = {
     // Hard wall-clock ceiling on a single DJ-agent generation, enforced by
     // withDeadline. Main, recovery and terminal runs share one budget per
     // provider leg; tool work is included. Reasoning-heavy cloud models
-    // routinely need 20-40s.
+    // routinely need 20-40s. With a backup leg, a primary silent for half of
+    // it, or one that runs out of it, hands the call to the backup, which gets
+    // a fresh budget (core/failover-policy.ts).
     agentTimeoutMs: 45000,
     // Per provider generation, independent of the whole agent/tool cascade.
     requestTimeoutMs: 300000,
@@ -644,6 +650,8 @@ export const DEFAULTS = {
       compatibleMode: 'auto' as 'local' | 'hosted' | 'auto',
       reasoning: false,
       reasoningEffort: 'default' as ReasoningEffort,
+      callRouting: false,
+      callModels: {} as Record<string, string>,
       toolChoice: 'required',
       numCtx: 16384,
       repeatPenalty: 1.15,
@@ -788,13 +796,20 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
+    // Umbrella switch and path selector. Existing installs stay on the
+    // upstream path; the defaults preserve existing stem settings behavior.
+    stemsEnabled: true,
+    stemsStyle: 'legacy' as 'legacy' | 'new-style',
+    newStyleStemBlends: false,
+    cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
     // stem-blend clips — can be sized for the actual pair (#749). Kill-switch: off
     // reverts to the eager drain.
-    pairDrain: true,
-    // Needs pairDrain plus the heavy analyzer with a warmed stem cache.
+    pairDrain: true, // retained for older settings clients
+    // Needs the heavy analyzer with a warmed legacy stem cache.
     stemBlends: false,
+    newStyleStemBeats: false,
     // Separate a picked track's missing stem windows while it is held behind
     // the on-air one (broadcast/pick-stems.ts, #2197), so the cache fills with
     // what the station plays instead of waiting for the bulk backfill. Off

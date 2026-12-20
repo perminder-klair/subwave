@@ -35,6 +35,7 @@ const { config } = await import('../src/config.js');
 await settings.load();
 await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
+  // This scenario requires the pair to be held until its render is planned.
   transitions: { pairDrain: true, stemBlends: true, pickTimeStems: true },
 });
 
@@ -131,4 +132,26 @@ test('a successor already past the hard deadline drains without a pair, so it is
   await queue.drainToLiquidsoap();
   const picks = events.filter(e => e.kind === 'pick');
   assert.deepEqual(picks.map(e => e.kind === 'pick' && [e.id, e.held]), [['Y', false]]);
+});
+
+test('a rejected Stem Beats pair still tries Regular Stem Blend', async () => {
+  const previous = settings.get().transitions;
+  const originalBeats = q._renderStemBeats;
+  const order: string[] = [];
+  await settings.update({ transitions: {
+    stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: true,
+  } });
+  q._renderStemBeats = async () => { order.push('beats'); return null; };
+  q._renderBlend = async () => { order.push('blend'); return null; };
+  try {
+    q.upcoming = [item('X', 'b'), item('Y', 'c')];
+    await queue.drainToLiquidsoap();
+    assert.deepEqual(order, ['beats', 'blend']);
+  } finally {
+    q._renderStemBeats = originalBeats;
+    await settings.update({ transitions: {
+      stemsEnabled: previous.stemsEnabled, stemsStyle: previous.stemsStyle,
+      newStyleStemBeats: previous.newStyleStemBeats, newStyleStemBlends: previous.newStyleStemBlends,
+    } });
+  }
 });
