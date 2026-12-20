@@ -101,11 +101,16 @@ docker compose up -d`}</CodeBlock>
         <p>
           Once the sidecar is up, both engines show as available under{' '}
           <strong>Admin &rarr; TTS voice</strong>. For voice cloning (Chatterbox or
-          PocketTTS), drop a short reference WAV into{' '}
+          PocketTTS), import a short reference WAV from the Voices tab in Admin &rarr;{' '}
+          Imaging, or place it in{' '}
           <code className="bs-code-inline">state/voices/</code>{' '}
           (legacy <code className="bs-code-inline">state/chatterbox-voices/</code> is
-          still read) and pick it on the Personas page. Without one, both engines use
-          their built-in default voice. PocketTTS also exposes a curated set of built-in
+          still read). Chatterbox reference voices are available in its voice selector,
+          including persona voice settings. PocketTTS custom voices appear in the main
+          voice picker when the community multilingual profile is selected, as well as in
+          persona and fallback PocketTTS pickers. Without a custom voice, each engine uses
+          its built-in default.
+          PocketTTS also exposes a curated set of built-in
           voice ids (<code className="bs-code-inline">alba</code>,{' '}
           <code className="bs-code-inline">anna</code>,{' '}
           <code className="bs-code-inline">azelma</code>,{' '}
@@ -115,6 +120,23 @@ docker compose up -d`}</CodeBlock>
           voices.
           Until the sidecar is started, selecting either engine silently falls back to
           Piper.
+        </p>
+        <p>
+          <strong>Optional community multilingual PocketTTS.</strong>{' '}
+          The community profile adds Hindi, Marathi, Kannada, Tamil, Malayalam and Telugu
+          alongside English. To enable it, add{' '}
+          <code className="bs-code-inline">POCKET_TTS_MULTILINGUAL=1</code> to the root{' '}
+          <code className="bs-code-inline">.env</code>, then recreate the controller and
+          sidecar so they read the setting:
+        </p>
+        <CodeBlock>{`POCKET_TTS_MULTILINGUAL=1
+docker compose --profile tts-heavy up -d --force-recreate controller tts-heavy`}</CodeBlock>
+        <p>
+          In Admin &rarr; TTS voice, choose <strong>Community multilingual</strong>, then
+          select the language and a built-in or cloned voice. The language choice sets the
+          sample preview language; on-air speech follows the language of its script and is
+          not translated. The pinned model downloads on first use to persistent station
+          state, so the first sample can take longer.
         </p>
         <p>
           Both engines load when the sidecar starts, but each is a separate PyTorch
