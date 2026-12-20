@@ -676,6 +676,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
         pocketTts: {
           voice: form.tts.pocketTts?.voice ?? 'alba',
           lang: form.tts.pocketTts?.lang ?? '',
+          profile: form.tts.pocketTts?.profile ?? 'official',
         },
         gemini: buildGeminiSaveBlock(form.tts.gemini),
         cloud: {
