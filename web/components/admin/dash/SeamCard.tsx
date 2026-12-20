@@ -13,17 +13,24 @@
 // station's own reason (it names the drain's strip code in words).
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeftToLine, ArrowRightToLine, AudioLines, ChevronDown, ChevronUp, ChevronsUp, Disc3, X } from 'lucide-react';
 import { useAdminAuth } from '../../../lib/adminAuth';
-import { useAdminMutation, useAdminQuery } from '../../../lib/admin-query';
+import { adminJson, useAdminMutation, useAdminQuery } from '../../../lib/admin-query';
 import { notify, errorMessage } from '../../../lib/notify';
-import { fmtClockMinute, fmtTime } from '../../../lib/format';
-import type { SeamAskSide, SeamItem, SeamRead } from '../../../lib/schemas.generated';
-import type { StationLocale } from '../../../lib/types';
+import { fmtClock, fmtClockMinute, fmtTime } from '../../../lib/format';
+import type { QueueMoveStep, SeamAskSide, SeamItem, SeamRead } from '../../../lib/schemas.generated';
+import type { QueueEntry, StationLocale } from '../../../lib/types';
 import { cn } from '../../../lib/cn';
-import { Card } from '../ui';
 import { dashKeys, fetchSeam } from './queries';
-import { Bar } from './Bar';
 import { SeamGlyph } from './SeamGlyph';
+import {
+  cueStatusLabel,
+  gridStatusLabel,
+  MixingDeskStatusIcon,
+  pairStatusLabel,
+  type MixingDeskStatus,
+} from '../mixing-desk/MixingDeskStatusIcon';
+import type { RowControls } from './queue-edit';
 import {
   askBody,
   choiceWord,
@@ -35,7 +42,6 @@ import {
   jointCrossSec,
   jointShape,
   lapsedText,
-  onAirProgress,
   seamLabel,
   sideChoices,
   tempoText,
@@ -46,14 +52,48 @@ import {
 } from './seam';
 
 const ROWS = 4;
+const MAX_QUEUE_ROWS = 8;
 const SIDE_WORD: Record<SeamAskSide, string> = { entry: 'In', exit: 'Out' };
+const ROW_ACTION = 'inline-flex size-6 items-center justify-center rounded-none border border-ink/25 text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 focus-visible:opacity-100';
+const ROW_SIDE = 'w-[6.5rem] shrink-0';
+type QueueTrackStatus = {
+  id: string;
+  outgoingId: string | null;
+  headGrid: MixingDeskStatus;
+  tailGrid: MixingDeskStatus;
+  cueIn: MixingDeskStatus;
+  cueOut: MixingDeskStatus;
+  blend: MixingDeskStatus;
+  stemBeats: MixingDeskStatus;
+};
 
 type UpcomingRow = SeamRead['upcoming'][number];
 
-export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }) {
+export function SeamCard({
+  tz, locale, onAir, stemPreviewForId, renderStemPreview, queueUpcoming, history,
+  controls, queueBusy, busy, nextTransition, canClear, onClear, onMove, onRemove, onCancelBlock, steerQueued,
+}: {
+  tz?: string;
+  locale?: StationLocale;
+  onAir: ReactNode;
+  stemPreviewForId?: string;
+  renderStemPreview: (open: boolean) => ReactNode;
+  queueUpcoming: QueueEntry[];
+  history: QueueEntry[];
+  controls: RowControls[];
+  queueBusy: boolean;
+  busy: string | null;
+  nextTransition?: string;
+  canClear: boolean;
+  onClear: () => void;
+  onMove: (track: QueueEntry, to: QueueMoveStep) => void;
+  onRemove: (track: QueueEntry) => void;
+  onCancelBlock: (block: { id: string; label: string }) => void;
+  steerQueued: ReadonlySet<string>;
+}) {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
   const ready = hydrated && !needsAuth;
-  const [busy, setBusy] = useState<string | null>(null);
+  const [seamBusy, setSeamBusy] = useState<string | null>(null);
   // The joint whose asks are open. Null follows the first joint that takes one.
   const [openJoint, setOpenJoint] = useState<number | 'none' | null>(null);
   // The browser's clock, ticking, for the countdown and the on-air block.
@@ -63,6 +103,11 @@ export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }
     key: dashKeys.seam(), adminFetch, enabled: ready, staleTime: 0,
     refetchInterval: () => 3_000,
     request: fetchSeam,
+  });
+  const queueStatusQuery = useAdminQuery<QueueTrackStatus[]>({
+    key: dashKeys.queueStatus(), adminFetch, enabled: ready, staleTime: 0,
+    refetchInterval: 10_000,
+    request: (fetcher, signal) => adminJson<QueueTrackStatus[]>(fetcher, '/now-playing/queue-status', undefined, signal),
   });
 
   useEffect(() => {
@@ -89,12 +134,26 @@ export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }
   });
 
   const read = seamQuery.data;
-  if (!read) return null;
+  if (!read) return <div className="px-3.5 py-2">
+    {onAir}
+    <p className="text-xs text-muted">Transition details are loading or unavailable.</p>
+    <ol className="grid gap-2">
+      {queueUpcoming.map((track, index) => <li key={track.qid ?? index} className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 truncate">{track.title} · {track.artist}</span>
+        {controls[index]?.movable && <button type="button" disabled={queueBusy || !controls[index]?.next}
+          onClick={() => onMove(track, 'next')}>Play next</button>}
+        {controls[index]?.editable && <button type="button" disabled={queueBusy}
+          onClick={() => onRemove(track)}>Remove</button>}
+        {track.block && <button type="button" onClick={() => onCancelBlock(track.block!)}>Cancel block</button>}
+      </li>)}
+    </ol>
+    {canClear && <button type="button" onClick={onClear} disabled={queueBusy}>Clear queue</button>}
+  </div>;
 
   const ask = async (row: SeamItem, side: SeamAskSide, choice: SeamChoice) => {
     if (!row.id) return;
     const key = `${row.id}:${side}`;
-    setBusy(key);
+    setSeamBusy(key);
     try {
       await askMutation.mutateAsync(askBody(row.id, side, choice));
       notify.ok(choice === 'dj'
@@ -103,28 +162,32 @@ export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }
     } catch (e) {
       notify.err(`transition: ${errorMessage(e)}`);
     } finally {
-      setBusy(null);
+      setSeamBusy(null);
     }
   };
 
   // The station's now: when it answered, plus the time since that answer landed.
   const now = read.asOf + Math.max(0, clock - seamQuery.dataUpdatedAt);
   const current = read.current;
-  const rows = read.upcoming.slice(0, ROWS);
-  const more = read.upcoming.length - rows.length;
-  const progress = onAirProgress(current, now);
+  const rows = read.upcoming.slice(0, Math.max(ROWS, queueUpcoming.length));
+  const queueRows = queueUpcoming.slice(0, MAX_QUEUE_ROWS);
+  const queueStatuses = queueStatusQuery.data ?? [];
   const fadeLeft = read.fade
     ? Math.max(0, Math.ceil((read.fade.startedAt + read.fade.durationSec * 1000 - now) / 1000))
     : null;
 
   // One joint per shown row, and one more out of the last of them when it
   // still takes an exit ask.
-  const tailAsks = rows.length ? jointAsks({ ...read, upcoming: rows }, rows.length) : [];
-  const joints = rows.map((_, i) => jointAsks(read, i));
-  const firstOpen = [...joints, tailAsks].findIndex(a => a.length > 0);
+  const visibleSeamRows = rows.slice(0, ROWS);
+  const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
+  const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
+  const previewJoin = visibleSeamRows.findIndex(row => row.id === stemPreviewForId);
+  // Once a queued incoming track becomes on air, its active transition no
+  // longer belongs to an upcoming row. Keep the same preview visible under
+  // On Air until the controller expires that transition.
+  const activePreview = !!current?.id && current.id === stemPreviewForId;
+  const firstOpen = [...joints, tailAsks].findIndex((asks, index) => asks.length > 0 || index === previewJoin);
   const shownOpen = openJoint === 'none' ? -1 : openJoint ?? firstOpen;
-  const askable = joints.filter(a => a.length).length + (tailAsks.length ? 1 : 0);
-
   const asksFor = (asks: JointAsk[]) => (
     <div className="grid gap-1.5 pt-1.5">
       {asks.map(({ index, side }) => {
@@ -141,7 +204,7 @@ export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }
                   side={side}
                   choice={choice}
                   on={value === choice}
-                  disabled={busy === `${row.id}:${side}`}
+                  disabled={seamBusy === `${row.id}:${side}`}
                   onPick={() => { if (value !== choice) void ask(row, side, choice); }}
                 />
               ))}
@@ -152,129 +215,180 @@ export function SeamCard({ tz, locale }: { tz?: string; locale?: StationLocale }
     </div>
   );
 
-  return (
-    <Card
-      title="Seams"
-      sub="how each track joins the next"
-      right={askable > 0 ? (
-        <span className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase">
-          {askable === 1 ? '1 join still open' : `${askable} joins still open`}
+  const queueTrack = (track: QueueEntry, index: number, compact = false) => {
+    const rowControls = controls[index];
+    const outgoingId = index === 0 ? current?.id : queueUpcoming[index - 1]?.subsonic_id;
+    const status = queueStatuses.find(item => item.id === track.subsonic_id && item.outgoingId === outgoingId);
+    const useBeatsCues = status?.stemBeats === 'verified'
+      || (status?.blend !== 'verified' && status?.stemBeats === 'suitable');
+    const queueTime = [
+      track.airsAt ? fmtClockMinute(track.airsAt, tz, locale) : '',
+      typeof track.duration === 'number' ? fmtTime(track.duration) : '',
+    ].filter(Boolean).join(' · ');
+    return (
+      <div className={cn('group grid min-w-0 grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-x-2 gap-y-2 py-1', compact ? 'text-[11px]' : 'text-[12px]')}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className={cn('size-2 shrink-0 border', track.requestedBy ? 'border-vermilion bg-vermilion' : 'border-ink/40')} />
+          <span className="mono-num shrink-0 text-[10px] text-muted">{String(index + 1).padStart(2, '0')}</span>
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-ink">{track.title || '—'}</span>
+            {track.artist ? <span className="text-muted"> — {track.artist}</span> : null}
+          </span>
+        </div>
+        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-0.5')}>
+          {track.subsonic_id && <>
+            {rowControls?.movable && <>
+              <button type="button" onClick={() => onMove(track, 'next')} disabled={!rowControls.next || queueBusy}
+                title="Play next" aria-label={`Play ${track.title || 'track'} next`} className={ROW_ACTION}><ChevronsUp size={13} /></button>
+              <button type="button" onClick={() => onMove(track, 'up')} disabled={!rowControls.up || queueBusy}
+                title="Move up" aria-label={`Move ${track.title || 'track'} up`} className={ROW_ACTION}><ChevronUp size={13} /></button>
+              <button type="button" onClick={() => onMove(track, 'down')} disabled={!rowControls.down || queueBusy}
+                title="Move down" aria-label={`Move ${track.title || 'track'} down`} className={ROW_ACTION}><ChevronDown size={13} /></button>
+            </>}
+            <button type="button" onClick={() => onRemove(track)} disabled={queueBusy || !!track.locked}
+              title="Remove from queue" aria-label={`Remove ${track.title || 'track'} from queue`} className={ROW_ACTION}><X size={13} /></button>
+          </>}
         </span>
-      ) : undefined}
-      bodyClass="@container px-3.5 py-3"
-    >
+
+        <div className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px]', compact && 'text-[8px]')}>
+          {queueTime && <span className="mono-num shrink-0 text-muted">{queueTime}</span>}
+          {track.stemSeam && <span className="shrink-0 font-bold text-muted uppercase" title="Rendered Stem Blend">Blend</span>}
+          {track.stemBeatsIn && <span className="shrink-0 font-bold text-muted uppercase" title="Rendered Stem Beats">Beats</span>}
+          {track.block && queueUpcoming.findIndex(item => item.block?.id === track.block?.id) === index && (
+            <button type="button" onClick={() => onCancelBlock({ id: track.block!.id, label: track.block!.label })}
+              disabled={busy === `block:${track.block.id}`} title="Cancel the rest of this block"
+              className="inline-flex shrink-0 items-center justify-center border border-ink/25 px-1 py-0.5 font-bold text-muted uppercase hover:text-vermilion disabled:opacity-50">
+              {track.block.label} · cancel rest
+            </button>
+          )}
+          {track.subsonic_id && steerQueued.has(track.subsonic_id) && <span className="shrink-0 font-bold text-muted uppercase" title="Opening track in the station steer">Steer</span>}
+          {!track.sent && <span className="shrink-0 border border-ink/25 px-1 font-bold text-muted uppercase" title="Not handed to the mixer yet">Held</span>}
+          {track.requestedBy && <span className="min-w-0 truncate text-vermilion" title={`Requested by ${track.requestedBy}`}>↳ {track.requestedBy}</span>}
+        </div>
+        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-1')}>
+          {track.subsonic_id && index < ROWS && !compact ? <span className="flex w-full items-center justify-end gap-0.5" role="group" aria-label={`Transition readiness for ${track.title || 'queued track'}`}>
+          <MixingDeskStatusIcon grid={!useBeatsCues} cue={useBeatsCues} icon={ArrowLeftToLine}
+            state={useBeatsCues ? status?.cueIn ?? 'unknown' : status?.headGrid ?? 'unknown'}
+            label={useBeatsCues ? cueStatusLabel('Incoming', status?.cueIn ?? 'unknown') : gridStatusLabel('Incoming head', status?.headGrid ?? 'unknown')} />
+          <MixingDeskStatusIcon grid={!useBeatsCues} cue={useBeatsCues} icon={ArrowRightToLine}
+            state={useBeatsCues ? status?.cueOut ?? 'unknown' : status?.tailGrid ?? 'unknown'}
+            label={useBeatsCues ? cueStatusLabel('Outgoing', status?.cueOut ?? 'unknown') : gridStatusLabel('Outgoing tail', status?.tailGrid ?? 'unknown')} />
+          <MixingDeskStatusIcon icon={AudioLines} state={status?.blend ?? 'unknown'} label={pairStatusLabel('Stem Blend', status?.blend ?? 'unknown')} />
+          <MixingDeskStatusIcon icon={Disc3} state={status?.stemBeats ?? 'unknown'} label={pairStatusLabel('Stem Beats', status?.stemBeats ?? 'unknown')} />
+          </span> : null}
+        </span>
+      </div>
+    );
+  };
+
+  const previewOpen = previewJoin >= 0 && shownOpen === previewJoin;
+  const tape = (
+    <div className="@container">
       <ol className="grid">
-        {/* On air: the tape that is running, played out toward its join. */}
-        <li className="grid grid-cols-[18px_1fr] gap-x-2.5">
-          <Rail node={<span className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-pulse')} />} last={rows.length === 0} />
-          <div className="min-w-0 pb-1">
-            {current ? (
-              <>
-                <div className="flex items-baseline gap-2">
-                  <span className="shrink-0 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">On air</span>
-                  <span className="min-w-0 flex-1 truncate text-[12px]">
-                    <span className="font-bold text-ink">{current.title || '—'}</span>
-                    {current.artist ? <span className="text-muted"> — {current.artist}</span> : null}
-                  </span>
-                  <TrackFacts item={current} />
-                </div>
-                <div
-                  className="relative mt-1.5 border border-ink/50"
-                  title={progress == null ? undefined : 'How far the track on air is toward its join'}
-                >
-                  <Bar value={progress ?? 0} className="h-[4px] w-full" fillClass="fill-ink/70" />
-                  {read.fade && <span className="absolute inset-0 bg-vermilion/60 motion-safe:animate-pulse" />}
-                </div>
-                <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-muted">
-                  {current.seamIn.label ? <span>came in on <span className="text-ink">{current.seamIn.label}</span></span> : null}
-                  {read.fade ? (
-                    <span className="font-bold tracking-[0.14em] text-vermilion uppercase">
-                      Fading out{fadeLeft ? ` · ${fadeLeft} s left` : ''}
-                    </span>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <div className="text-[11px] text-muted italic">nothing on air</div>
-            )}
+        <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
+          <Rail node={<span className={cn('size-2.5 rounded-full bg-vermilion', current && 'motion-safe:animate-pulse')} />} />
+          <div className="min-w-0 pb-2">
+            {onAir}
+            {activePreview && <div className="my-1 border border-ink/40 bg-[var(--ink-soft)] px-2.5 py-1.5">
+              {renderStemPreview(true)}
+            </div>}
           </div>
         </li>
-
-        {rows.length === 0 ? (
-          <li className="grid grid-cols-[18px_1fr] gap-x-2.5">
+        {read.fade && <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
+          <Rail node={<span className="size-2 border border-vermilion bg-vermilion/40" />} />
+          <div className="pb-1 text-[9px] font-bold tracking-[0.14em] text-vermilion uppercase">
+            Fading out{fadeLeft ? ` · ${fadeLeft} s left` : ''}
+          </div>
+        </li>}
+        <li className="mb-1 grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
+          <Rail node={null} />
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y border-separator-strong py-1.5 text-[9px] font-bold tracking-[0.16em] uppercase">
+            <span className="text-muted">{queueUpcoming.length} upcoming</span>
+            <span className="text-muted">Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
+            {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
+              title="Remove every upcoming track the mixer can give back"
+              className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
+          </div>
+        </li>
+        {queueRows.length === 0 ? (
+          <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
             <Rail node={<span className="size-2 border border-dashed border-muted" />} last dashed />
-            <div className="pt-2 text-[11px] text-muted italic">nothing queued: the fallback playlist follows</div>
+            <div className="py-1 text-[11px] text-muted italic">nothing queued: the fallback playlist follows</div>
           </li>
-        ) : rows.map((row, i) => {
-          const from = i === 0 ? current : rows[i - 1]!;
+        ) : queueRows.map((track, index) => {
+          const row = visibleSeamRows[index];
+          const aligned = !!row && (!track.subsonic_id || !row.id || row.id === track.subsonic_id);
+          const seamRow = index < ROWS && aligned ? row : undefined;
+          const from = index === 0 ? current : visibleSeamRows[index - 1];
+          const asks = seamRow ? joints[index] ?? [] : [];
+          const previewAvailable = !!seamRow && seamRow.id === stemPreviewForId;
+          const rowOpen = shownOpen === index;
+          const compact = previewOpen && index >= 2 && index < ROWS;
           return (
-            <li key={`${row.id ?? ''}:${i}`} className="grid">
-              <Joint
+            <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`} className="grid">
+              {seamRow && <Joint
                 read={read}
-                from={from}
-                to={row}
-                asks={joints[i]!}
-                open={shownOpen === i}
-                onToggle={() => setOpenJoint(shownOpen === i ? 'none' : i)}
-                when={row.airsAt}
-                countdown={i === 0 ? countdownText(row.airsAt, now) : null}
+                from={from ?? null}
+                to={seamRow}
+                asks={asks}
+                open={rowOpen}
+                compact={compact}
+                hasPreview={previewAvailable}
+                onToggle={() => setOpenJoint(rowOpen ? 'none' : index)}
+                when={seamRow.airsAt}
+                countdown={index === 0 ? countdownText(seamRow.airsAt, now) : null}
                 tz={tz}
                 locale={locale}
               >
-                {asksFor(joints[i]!)}
-              </Joint>
-              <div className="grid grid-cols-[18px_1fr] gap-x-2.5">
-                <Rail
-                  node={<span className={cn('size-2', row.sent ? 'bg-ink' : 'border border-ink/50')} />}
-                  last={i === rows.length - 1 && tailAsks.length === 0 && more <= 0}
-                  dashed={!row.sent}
-                />
-                <div className="flex min-w-0 items-baseline gap-2 py-1">
-                  <span className="mono-num shrink-0 text-[10px] text-muted">{(i + 1).toString().padStart(2, '0')}</span>
-                  <span className="min-w-0 flex-1 truncate text-[12px]">
-                    <span className="text-ink">{row.title || '—'}</span>
-                    {row.artist ? <span className="text-muted"> — {row.artist}</span> : null}
-                  </span>
-                  <TrackFacts item={row} />
-                  <span
-                    className={cn('shrink-0 text-[8px] font-bold tracking-[0.14em] uppercase', row.sent ? 'text-ink/70' : 'text-muted')}
-                    title={row.sent ? 'Handed to the mixer: its join in is settled' : 'Not handed over yet: its joins can still change'}
-                  >
-                    {row.sent ? 'sent' : 'held'}
-                  </span>
+                {asksFor(asks)}
+                {previewAvailable && renderStemPreview(rowOpen)}
+              </Joint>}
+              <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
+                <Rail node={<span className={cn('size-2', track.sent ? 'bg-ink' : 'border border-ink/50')} />}
+                  last={index === queueRows.length - 1 && tailAsks.length === 0} dashed={!track.sent} />
+                <div className={cn('min-w-0 border-b border-dashed border-separator-strong', compact ? 'py-0' : 'py-0.5')}>
+                  {queueTrack(track, index, compact)}
                 </div>
               </div>
             </li>
           );
         })}
-
-        {rows.length > 0 && tailAsks.length > 0 ? (
+        {queueRows.length > 0 && tailAsks.length > 0 && (
           <li className="grid">
-            <Joint
-              read={read}
-              from={rows[rows.length - 1]!}
-              to={null}
-              asks={tailAsks}
-              open={shownOpen === rows.length}
-              onToggle={() => setOpenJoint(shownOpen === rows.length ? 'none' : rows.length)}
-              tz={tz}
-              locale={locale}
-              last={more <= 0}
-            >
+            <Joint read={read} from={visibleSeamRows[visibleSeamRows.length - 1]!} to={null}
+              asks={tailAsks} open={shownOpen === ROWS} onToggle={() => setOpenJoint(shownOpen === ROWS ? 'none' : ROWS)}
+              tz={tz} locale={locale} last={queueRows.length <= ROWS}>
               {asksFor(tailAsks)}
             </Joint>
           </li>
-        ) : null}
-
-        {more > 0 ? (
-          <li className="grid grid-cols-[18px_1fr] gap-x-2.5">
-            <Rail node={<span className="size-1 rounded-full bg-muted" />} last dashed />
-            <div className="py-1 text-[10px] text-muted">{more} more queued behind these</div>
-          </li>
-        ) : null}
+        )}
       </ol>
-    </Card>
+      {queueUpcoming.length > MAX_QUEUE_ROWS && <details className="mt-2 border-t border-separator-strong">
+        <summary className="cursor-pointer py-2 text-xs text-muted">More queued tracks ({queueUpcoming.length - MAX_QUEUE_ROWS})</summary>
+        <ol className="grid gap-1">
+          {queueUpcoming.slice(MAX_QUEUE_ROWS).map((track, offset) => <li key={track.qid ?? offset} className="min-w-0">
+            {queueTrack(track, offset + MAX_QUEUE_ROWS)}
+          </li>)}
+        </ol>
+      </details>}
+      {history.length > 0 && <details className="group mt-2 border-t border-separator-strong pt-1.5">
+        <summary className="flex cursor-pointer list-none items-center justify-between py-1 text-[9px] font-bold tracking-[0.18em] text-muted uppercase [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-1.5">Recently played<ChevronDown className="size-3 transition-transform group-open:rotate-180" aria-hidden="true" /></span>
+          <span>{history.length}</span>
+        </summary>
+        <ol className="grid border-t border-dashed border-separator-strong pt-1">
+          {history.slice(0, 8).map((track, index) => <li key={`${track.subsonic_id ?? ''}:${track.t ?? ''}:${index}`}
+            className="flex min-w-0 items-center gap-2 py-1 text-[11px]">
+            <span aria-hidden="true" className="size-2 shrink-0 border border-ink/30" />
+            <span className="min-w-0 flex-1 truncate">{track.title || '—'}{track.artist ? <span className="text-muted"> — {track.artist}</span> : null}</span>
+            <time className="mono-num shrink-0 text-[10px] text-muted">{fmtClock(track.t, tz, locale)}</time>
+          </li>)}
+        </ol>
+      </details>}
+    </div>
   );
+
+  return <div className="px-3.5 py-2">{tape}</div>;
 }
 
 /** The rail down the left of the tape: a line with one node on it. */
@@ -289,26 +403,8 @@ function Rail({ node, last, dashed }: { node: ReactNode; last?: boolean; dashed?
           )}
         />
       )}
-      <span className="relative mt-[7px] flex size-3 items-center justify-center bg-[var(--card-bg)]">{node}</span>
+      {node != null && <span className="relative mt-[7px] flex size-3 items-center justify-center bg-[var(--card-bg)]">{node}</span>}
     </div>
-  );
-}
-
-/** Tempo, key and length, where the station measured them. */
-function TrackFacts({ item }: { item: SeamItem }) {
-  const facts = [
-    item.bpm ? `${Math.round(item.bpm)}` : null,
-    item.musicalKey || null,
-    item.durationSec ? fmtTime(item.durationSec) : null,
-  ].filter(Boolean);
-  if (!facts.length) return null;
-  return (
-    <span
-      className="mono-num hidden shrink-0 text-[10px] whitespace-nowrap text-muted @min-[420px]:inline"
-      title="Tempo (BPM) · key · playable length"
-    >
-      {facts.join(' · ')}
-    </span>
   );
 }
 
@@ -318,6 +414,8 @@ function Joint({
   to,
   asks,
   open,
+  compact = false,
+  hasPreview = false,
   onToggle,
   when,
   countdown,
@@ -332,6 +430,8 @@ function Joint({
   to: UpcomingRow | null;
   asks: JointAsk[];
   open: boolean;
+  compact?: boolean;
+  hasPreview?: boolean;
   onToggle: () => void;
   when?: number;
   countdown?: string | null;
@@ -349,6 +449,16 @@ function Joint({
   const drops = to ? dropLines(to) : [];
   const lapsed = to ? lapsedText(to) : null;
   const label = to ? seamLabel(to) : `Out of ${from?.title || 'the last track'}`;
+  const canOpen = asks.length > 0 || hasPreview;
+  const metadata = (
+    <div className="mono-num flex flex-wrap gap-x-2 text-[10px] text-muted">
+      {countdown ? <span className="text-ink" title="Until the fade in starts, by the station's forecast">in {countdown}</span> : null}
+      {when ? <span title="Forecast start of the fade in">{fmtClockMinute(when, tz, locale)}</span> : null}
+      {cross != null ? <span title="How long the two tracks overlap">{Number(cross.toFixed(1))} s cross</span> : null}
+      {tempo ? <span>{tempo}</span> : null}
+      {who ? <span>{who}</span> : null}
+    </div>
+  );
   return (
     <div className="grid grid-cols-[18px_1fr] gap-x-2.5">
       <Rail
@@ -358,42 +468,36 @@ function Joint({
       />
       <div
         className={cn(
-          'my-1 min-w-0 border px-2.5 py-1.5',
+          'my-1 min-w-0 border px-2.5', compact ? 'py-0.5' : 'py-1.5',
           shape.inked ? 'border-separator-strong' : 'border-dashed border-separator-strong',
-          open && asks.length > 0 && 'border-ink/40 bg-[var(--ink-soft)]',
+          open && canOpen && 'border-ink/40 bg-[var(--ink-soft)]',
         )}
       >
         <div className="flex items-center gap-2.5">
-          <SeamGlyph exit={shape.exit} entry={shape.entry} inked={shape.inked} className="h-6 w-[72px]" />
+          {!compact && <SeamGlyph exit={shape.exit} entry={shape.entry} inked={shape.inked} className="h-6 w-[72px]" />}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className={cn('text-[10px] font-bold tracking-[0.14em] uppercase', shape.inked ? 'text-ink' : 'text-muted')}>
                 {label}
               </span>
-              {to?.stemSeam ? <span className="text-[10px] text-vermilion/80">rendered stem transition</span> : null}
+              {to?.stemSeam ? <span className="text-[10px] text-vermilion/80">rendered stem blend</span> : null}
               {from?.showFade ? <span className="text-[10px] text-muted">show change: plain fade out</span> : null}
             </div>
-            <div className="mono-num flex flex-wrap gap-x-2 text-[10px] text-muted">
-              {countdown ? (
-                <span className="text-ink" title="Until the fade in starts, by the station's forecast">in {countdown}</span>
-              ) : null}
-              {when ? <span title="Forecast start of the fade in">{fmtClockMinute(when, tz, locale)}</span> : null}
-              {cross != null ? <span title="How long the two tracks overlap">{Number(cross.toFixed(1))} s cross</span> : null}
-              {tempo ? <span>{tempo}</span> : null}
-              {who ? <span>{who}</span> : null}
-            </div>
+            {metadata}
           </div>
-          {asks.length > 0 ? (
+          {canOpen ? (
             <button
               type="button"
               onClick={onToggle}
               aria-expanded={open}
+              aria-label={`${open ? 'Hide' : 'Show'} transition controls for ${label}`}
+              title="Choose how this join is handled"
               className={cn(
                 'shrink-0 border px-2 py-1 text-[9px] font-bold tracking-[0.18em] uppercase transition-colors',
                 open ? 'border-ink bg-ink text-bg' : 'border-ink/60 text-ink hover:bg-[var(--ink-soft)]',
               )}
             >
-              Shape
+              Transition
             </button>
           ) : null}
         </div>
@@ -403,7 +507,7 @@ function Joint({
             {lapsed ? <li className="text-vermilion/80">{lapsed}</li> : null}
           </ul>
         ) : null}
-        {open && asks.length > 0 ? children : null}
+        {open && canOpen ? children : null}
       </div>
     </div>
   );

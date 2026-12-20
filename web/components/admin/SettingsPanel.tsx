@@ -162,7 +162,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   // a read that reflects it (see the hydration effect).
   const [pendingSwapRead, setPendingSwapRead] = useState<PendingCommittedRead | null>(null);
   const [pendingRestart, setPendingRestart] = useState(false);
-  const [confirmNewStyleCache, setConfirmNewStyleCache] = useState(false);
+  const [confirmStemCache, setConfirmStemCache] = useState(false);
   const [gridOptIn, setGridOptIn] = useState<'style' | 'enable' | 'save' | null>(null);
   const [gridOptedIn, setGridOptedIn] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -930,22 +930,33 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                   )}
 
-                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
-                    <div className="field">
-                      <Label>Cache New Style Stems</Label>
-                      <Seg
-                        options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
-                        value={form.transitions.cacheNewStyleStems ? 'on' : 'off'}
-                        onChange={id => {
-                          if (id === 'on' && !form.transitions.cacheNewStyleStems) setConfirmNewStyleCache(true);
-                          if (id === 'off') setForm(f => f ? {
-                            ...f,
-                            transitions: { ...f.transitions, cacheNewStyleStems: false },
-                          } : f);
-                        }}
-                      />
+                  <div className="field">
+                    <Label>Stem cache</Label>
+                    <Seg
+                      aria-label="Stem cache"
+                      options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
+                      value={form.transitions.stemCache === form.transitions.cacheNewStyleStems
+                        ? form.transitions.stemCache ? 'on' : 'off'
+                        : ''}
+                      onChange={id => {
+                        if (id === 'on') setConfirmStemCache(true);
+                        if (id === 'off') setForm(f => f ? {
+                          ...f,
+                          transitions: { ...f.transitions, stemCache: false, cacheNewStyleStems: false },
+                        } : f);
+                      }}
+                    />
+                    <div className="field-hint">
+                      Applies to both styles. Legacy uses the cache for Stem Blend and needs it on to separate missing stems at pick time.
+                      New Style can separate stems for the current transition with the cache off.
                     </div>
-                  )}
+                    {form.transitions.stemCache !== form.transitions.cacheNewStyleStems && (
+                      <div className="field-hint">
+                        Current settings are Legacy {form.transitions.stemCache ? 'on' : 'off'} and New Style {form.transitions.cacheNewStyleStems ? 'on' : 'off'}.
+                        Choose On or Off to apply one setting to both.
+                      </div>
+                    )}
+                  </div>
 
                   {form.transitions.stemsEnabled && (
                     <div className="field">
@@ -1013,29 +1024,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   )}
 
                   {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'legacy' && <>
-                  <div className="field">
-                    <Label>Stem cache</Label>
-                    <div className="flex items-center gap-2">
-                      <Seg
-                        options={[
-                          { id: 'on', label: 'On' },
-                          { id: 'off', label: 'Off' },
-                        ]}
-                        value={form.transitions.stemCache ? 'on' : 'off'}
-                        onChange={id =>
-                          setForm(f =>
-                            f ? { ...f, transitions: { ...f.transitions, stemCache: id === 'on' } } : f,
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="field-hint">
-                      Keeps the drum, bass, vocal and other stems the heavy analyzer separates (13&ndash;25&nbsp;MB
-                      a track, oldest evicted past the budget). Needs the heavy analyzer image (Demucs). Turning it
-                      on also backfills: later analysis runs separate tracks that have no stems yet.
-                    </div>
-                  </div>
-
                   <div className="field">
                     <Label>Stem-blend seams</Label>
                     <div className="flex items-center gap-2">
@@ -2087,15 +2075,15 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         onConfirm={() => { void confirmStemGridOptIn(); }}
       />
       <V3AlertDialog
-        open={confirmNewStyleCache}
-        onOpenChange={setConfirmNewStyleCache}
-        title="Cache New Style Stems?"
-        description="New Style Stems works with the cache off. Turning it on saves extracted stems for reuse, which can speed up future transitions and uses disk space."
+        open={confirmStemCache}
+        onOpenChange={setConfirmStemCache}
+        title="Enable the stem cache?"
+        description="This enables caching for both styles. Legacy can save stems during analysis and at pick time. New Style works with the cache off. With caching on, it saves windows for future transitions."
         confirmLabel="Enable cache"
-        cancelLabel="Keep cache off"
+        cancelLabel="Cancel"
         onConfirm={() => setForm(f => f ? {
           ...f,
-          transitions: { ...f.transitions, cacheNewStyleStems: true },
+          transitions: { ...f.transitions, stemCache: true, cacheNewStyleStems: true },
         } : f)}
       />
       <V3AlertDialog

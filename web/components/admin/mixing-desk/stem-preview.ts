@@ -12,6 +12,7 @@ export type StemTransition = {
   kind: 'stem-blend' | 'stem-beats'; durationSec: number; incomingAtSec: number;
   clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number; outgoingUntilSec: number; outgoingId?: string; incomingId?: string;
   mixStyle?: 'long-blend' | 'short-exchange' | 'bass-swap' | 'drums-first';
+  drumRampBeats?: 8;
   brightness?: boolean;
   vocalSpacing?: { startSec: number; endSec: number };
   gainsDb?: [number, number]; outgoingGainDb?: number; incomingGainDb?: number;
@@ -114,7 +115,8 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
       const release = timing.releaseEndFrame-timing.releaseStartFrame;
       const releaseBeats = transition.version === 2 ? 16 : 8;
       const period = timing.tempoPeriodSeconds ?? (release > 0 ? release/sr/releaseBeats : (timing.clipFrames-timing.releaseEndFrame)/sr/4);
-      let rhythmStart = Math.max(transition.incomingAtSec,arrival-(transition.mixStyle === 'drums-first' ? 32 : 4)*period);
+      const drumRamp = transition.drumRampBeats ?? (transition.mixStyle === 'drums-first' ? 32 : 4);
+      let rhythmStart = Math.max(transition.incomingAtSec,arrival-drumRamp*period);
       if (timing.loop) rhythmStart = Math.min(rhythmStart,
         transition.incomingAtSec+timing.loop.startSample/sr/timing.incomingRate);
       const rhythm = clamp((seconds-rhythmStart)/Math.max(1/sr,arrival-rhythmStart));

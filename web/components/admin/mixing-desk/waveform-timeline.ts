@@ -16,7 +16,18 @@ export function waveformSnapPosition(elapsedSeconds: number) {
   return { snappedSeconds, playheadPercent: 25 + (elapsed - snappedSeconds) / 30 * 50 };
 }
 
-/** Stem transition metadata changes at incoming entry, inside the rendered clip. */
+/** Keep the outgoing source visible through the crossfade after the next item is stamped. */
+export function finishedTrackSpan(startedAt: number, nextStartedAt: number, sourceSpan: number, overlapSec = 0) {
+  if (!(startedAt > 0) || !(nextStartedAt > startedAt) || !(sourceSpan > 0)) return Math.max(0, sourceSpan);
+  return Math.min(sourceSpan, (nextStartedAt - startedAt) / 1000 + Math.max(0, overlapSec));
+}
+
+/** Track rows overlap by their outgoing crossfade so the next marker stays on its air time. */
+export function trackLayoutSpan(span: number, overlapSec = 0) {
+  return Math.max(0, span - Math.max(0, overlapSec));
+}
+
+/** Sub/Beats metadata changes at incoming entry, inside the rendered clip. */
 export function stemTransitionWindow(
   stem: { kind: 'stem-beats' | 'stem-blend'; durationSec: number; incomingAtSec: number; clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number },
   forecastAt: number | undefined,

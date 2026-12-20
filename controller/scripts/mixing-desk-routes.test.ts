@@ -29,7 +29,7 @@ after(async () => {
 });
 
 test('every desk route requires admin authentication', async () => {
-  for (const route of routes) assert.equal((await get(route, false)).status, 401, route);
+  for (const route of [...routes, 'queue-status']) assert.equal((await get(route, false)).status, 401, route);
 });
 
 test('absent tracks and unprepared pairs cannot expose audio', async () => {

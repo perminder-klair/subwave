@@ -13,7 +13,7 @@ import { trackPeaks, DEFAULT_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
-import { cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
+import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
@@ -89,7 +89,14 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
   return 60_000 / (intervals.length % 2 ? intervals[middle] : (intervals[middle - 1] + intervals[middle]) / 2);
 }
 
-function stemReadiness(currentId: string, nextId: string | undefined, transition: ReturnType<typeof transitionTimingFor>) {
+function stemReadiness(currentId: string, nextId: string | undefined, transition: { outgoingId: string; incomingId: string; kind: string } | null) {
+  const cueStatus = (id: string | undefined, side: 'incoming' | 'outgoing') => {
+    const cues = id ? cachedStemBeatsCues(id)?.cues : null;
+    return cues ? cues[side].some(cue => cue.timingValidated !== false)
+      ? 'suitable' as const : 'unavailable' as const : 'unknown' as const;
+  };
+  const incomingCue = cueStatus(nextId, 'incoming');
+  const outgoingCue = cueStatus(currentId, 'outgoing');
   const currentGrid = cachedWholeBeatGrid(currentId);
   const currentTrack = libraryDb.getTrack(currentId);
   const outro = currentTrack ? library.get(currentId)?.outro ?? currentTrack.outro : null;
@@ -99,7 +106,7 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
     ? !!currentGrid && !!outro && medianGridBpm(currentGrid.beatsMs, outro.startMs, 'tail') != null
     : !!outro?.bars?.length;
   if (!nextId || !currentTrack) return {
-    currentHeadGrid, currentTailGrid, regular: 'unknown' as const, stemBeats: 'unknown' as const,
+    currentHeadGrid, currentTailGrid, incomingCue, outgoingCue, regular: 'unknown' as const, stemBeats: 'unknown' as const,
   };
 
   const incomingGrid = cachedWholeBeatGrid(nextId);
@@ -119,12 +126,84 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
     beatsSuitable = planStemBeatsPair(currentId, nextId).outcome === 'ready';
   }
   return {
-    currentHeadGrid, currentTailGrid,
+    currentHeadGrid, currentTailGrid, incomingCue, outgoingCue,
     regular: matched && transition?.kind === 'stem-blend' ? 'verified' as const
       : regularSuitable ? 'suitable' as const : 'unavailable' as const,
     stemBeats: matched && transition?.kind === 'stem-beats' ? 'verified' as const
       : beatsSuitable ? 'suitable' as const : 'unavailable' as const,
   };
+}
+
+function queueTrackReadiness(id: string) {
+  const grid = cachedWholeBeatGrid(id);
+  const track = libraryDb.getTrack(id);
+  const outro = track ? library.get(id)?.outro ?? track.outro : null;
+  const newStyle = regularStemWorkingMode();
+  const headGrid = newStyle ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
+  const tailGrid = newStyle
+    ? !!grid && !!outro && medianGridBpm(grid.beatsMs, outro.startMs, 'tail') != null
+    : !!outro?.bars?.length;
+  const cues = cachedStemBeatsCues(id)?.cues;
+  const cueState = (direction: 'incoming' | 'outgoing') => cues
+    ? cues[direction].some(cue => cue.timingValidated !== false) ? 'suitable' as const : 'unavailable' as const
+    : 'unknown' as const;
+  return {
+    headGrid: grid || track ? headGrid ? 'suitable' as const : 'unavailable' as const : 'unknown' as const,
+    tailGrid: grid || track ? tailGrid ? 'suitable' as const : 'unavailable' as const : 'unknown' as const,
+    cueIn: cueState('incoming'),
+    cueOut: cueState('outgoing'),
+  };
+}
+
+type QueueTrackReadiness = ReturnType<typeof queueTrackReadiness>;
+type QueuePairStatus = {
+  id: string;
+  outgoingId: string | null;
+  headGrid: QueueTrackReadiness['headGrid'];
+  tailGrid: QueueTrackReadiness['tailGrid'];
+  cueIn: QueueTrackReadiness['cueIn'];
+  cueOut: QueueTrackReadiness['cueOut'];
+  blend: 'unavailable' | 'suitable' | 'verified' | 'unknown';
+  stemBeats: 'unavailable' | 'suitable' | 'verified' | 'unknown';
+};
+let queueStatusSnapshot: QueuePairStatus[] = [];
+let queueStatusRefreshAt = 0;
+let queueStatusRefreshing = false;
+
+async function refreshQueueStatusSnapshot() {
+  if (queueStatusRefreshing) return;
+  queueStatusRefreshing = true;
+  try {
+    const items = queue.upcoming.slice(0, 8);
+    const rows: QueuePairStatus[] = [];
+    for (let index = 0; index < items.length; index++) {
+      // Let audio events, queue operations and other HTTP requests run between
+      // pairs. A queue status refresh is advisory and must never monopolize the
+      // controller's event loop.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const incoming = items[index]!;
+      const incomingId = incoming.track?.id;
+      if (!incomingId) continue;
+      const outgoing = index === 0 ? queue.current : items[index - 1];
+      const outgoingId = outgoing?.track?.id;
+      const blend = outgoing?.stemBlend;
+      const armedId = blend?.incomingTrackId ?? blend?.preview?.incomingTrackId;
+      const armed = !!outgoingId && armedId === incomingId && incoming.stemSeam;
+      const kind = blend?.kind ?? 'stem-blend';
+      const pair = outgoingId ? stemReadiness(outgoingId, incomingId,
+        armed ? { outgoingId, incomingId, kind } : null) : null;
+      const incomingReadiness = queueTrackReadiness(incomingId);
+      rows.push({ id: incomingId, outgoingId: outgoingId ?? null, headGrid: incomingReadiness.headGrid,
+        tailGrid: incomingReadiness.tailGrid,
+        cueIn: incomingReadiness.cueIn, cueOut: incomingReadiness.cueOut,
+        blend: pair?.regular ?? 'unknown', stemBeats: pair?.stemBeats ?? 'unknown' });
+    }
+    queueStatusSnapshot = rows;
+  } catch (error) {
+    console.warn('[mixing-desk] queue readiness refresh failed:', error);
+  } finally {
+    queueStatusRefreshing = false;
+  }
 }
 
 function visibleTrack(id: string): boolean {
@@ -332,7 +411,7 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     const lead = item.stemBlend?.leadPath && item.stemBlend.entryPath
       ? { file: path.basename(item.stemBlend.leadPath), seconds: stemOutgoingLeadSec(item) } : undefined;
     return [{ id: item.track.id, lead, startedAt: item.startedAt, sourceIn: item.cueInSec ?? item.stemCueInSec ?? 0,
-      sourceOut: item.cueOutSec, clip }];
+      sourceOut: item.cueOutSec, crossSec: item.gridCrossSec ?? item.track.crossSec ?? settings.get().crossfadeDuration, clip }];
   });
   res.set('Cache-Control', 'no-store').json({
     jingle: Number.isFinite(jingleStartedAt) && jingleStartedAt > 0 && jingleDuration > 0
@@ -347,6 +426,38 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     deckAudio,
     ...queue.deskSpeechStatus(),
   });
+});
+
+router.get('/now-playing/queue-status', requireAdmin, (_req, res) => {
+  if (Date.now() - queueStatusRefreshAt >= 15_000 && !queueStatusRefreshing) {
+    queueStatusRefreshAt = Date.now();
+    void refreshQueueStatusSnapshot();
+  }
+  // A cached result can outlive a queue edit or an armed render. Only
+  // publish rows for the current adjacency, and recheck verification.
+  const rows = queueStatusSnapshot.filter(row => {
+    const index = queue.upcoming.findIndex(item => item.track?.id === row.id
+      && (indexOfPredecessor(item) ?? null) === row.outgoingId);
+    return index >= 0;
+  });
+  function indexOfPredecessor(item: (typeof queue.upcoming)[number]) {
+    const index = queue.upcoming.indexOf(item);
+    return (index === 0 ? queue.current : queue.upcoming[index - 1])?.track?.id;
+  }
+  const safe = rows.map(row => {
+    const index = queue.upcoming.findIndex(item => item.track?.id === row.id
+      && (indexOfPredecessor(item) ?? null) === row.outgoingId);
+    const incoming = queue.upcoming[index];
+    const outgoing = index === 0 ? queue.current : queue.upcoming[index - 1];
+    const blend = outgoing?.stemBlend;
+    const armed = incoming?.stemSeam && (blend?.incomingTrackId ?? blend?.preview?.incomingTrackId) === row.id;
+    const kind = blend?.kind ?? 'stem-blend';
+    return { ...row,
+      blend: row.blend === 'verified' && (!armed || kind !== 'stem-blend') ? 'unknown' : row.blend,
+      stemBeats: row.stemBeats === 'verified' && (!armed || kind !== 'stem-beats') ? 'unknown' : row.stemBeats,
+    };
+  });
+  res.set('Cache-Control', 'no-store').json(safe);
 });
 
 router.get('/now-playing/stem-beats-preview', requireAdmin, async (req, res) => {

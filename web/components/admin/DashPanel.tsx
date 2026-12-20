@@ -592,19 +592,11 @@ export default function DashPanel() {
   const nextTransition = q.nextTransition ?? '—';
   // Which edits each row offers (dash/queue-edit.ts); the station still
   // decides, and a refusal says why.
-  const controls = upcoming.slice(0, 8).map((_, i) => rowControls(upcoming, i, {
+  const controls = upcoming.map((_, i) => rowControls(upcoming, i, {
     queueRev: q.queueRev, runsAs: q.mode?.runsAs, steerQueued,
   }));
   // One edit at a time: each names the revision the last one answered with.
   const queueBusy = !!busy && /^(move:|clear$|cancel:)/.test(busy);
-  // Under pair-aware drain the first upcoming item is held unsent for most of
-  // each track, so the em dash is the NORMAL reading rather than a fault. The
-  // armed tooltip names the pair the label describes: the seam out of the on-air
-  // track, not out of the queue row it sits above.
-  const nextTransitionHint = q.nextTransition
-    ? 'How the on-air track hands over to the first queued track'
-    : 'Not armed yet — the seam is decided when the next track is handed to the mixer';
-
   const showName = status?.activeShow?.name || ctx?.time?.show || '—';
   const weatherText = ctx?.weather?.condition
     ? `${ctx.weather.condition}${ctx.weather.temp != null ? ` ${Math.round(ctx.weather.temp)}°` : ''}`
@@ -653,200 +645,28 @@ export default function DashPanel() {
       {err && <ErrorState error={err} />}
 
       <Card title="Mixing Desk" right={<MixingDeskStatus />}>
-        <NowPlayingWaveform />
+        <NowPlayingWaveform>
+          {desk => <SeamCard
+            {...desk}
+            tz={tz}
+            locale={locale}
+            queueUpcoming={upcoming}
+            history={history}
+            controls={controls}
+            queueBusy={queueBusy}
+            busy={busy}
+            nextTransition={nextTransition}
+            canClear={!!q.queueRev && upcoming.length > 0}
+            onClear={() => setConfirmClear(true)}
+            onMove={moveQueued}
+            onRemove={track => { void cancelQueued(track); }}
+            onCancelBlock={cancelBlock}
+            steerQueued={steerQueued}
+          />}
+        </NowPlayingWaveform>
       </Card>
 
-      {/* What plays next, and the microphone. The one exception to the bands'
-          own widths: the same split as the joins below, so the gutters meet. */}
       <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <Card
-          title="Queue"
-          sub={`${upcoming.length} upcoming`}
-          right={
-            <span className="flex items-center gap-3">
-              <span
-                title={nextTransitionHint}
-                className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
-              >
-                Next transition: <span className="text-ink">{nextTransition}</span>
-              </span>
-              {q.queueRev && upcoming.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  disabled={queueBusy}
-                  title="Remove every upcoming track the mixer can give back"
-                  className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase hover:text-vermilion disabled:opacity-50"
-                >
-                  Clear
-                </button>
-              ) : null}
-            </span>
-          }
-          bodyClass="px-3.5 py-1.5"
-        >
-          <Queue className="rounded-none border-0 bg-transparent p-0 shadow-none">
-            {upcoming.length === 0 ? (
-              <div className="py-1 text-muted italic">queue empty, auto-playlist fallback</div>
-            ) : (
-              // --queue-max-h lifts the vendored max-h-40 so all 8 rows show.
-              <QueueList className="mt-0 -mb-0 [--queue-max-h:26rem]">
-                {upcoming.slice(0, 8).map((t, i) => (
-                  <QueueItem
-                    key={`${t.subsonic_id ?? ''}:${i}`}
-                    className="rounded-none border-b border-dashed border-separator-strong px-1.5 py-1.5 last:border-b-0 hover:bg-[var(--overlay)]"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <QueueItemIndicator
-                        className={cn(
-                          'mt-0 rounded-none',
-                          t.requestedBy
-                            ? 'border-vermilion bg-vermilion'
-                            : 'border-ink/40 bg-transparent',
-                        )}
-                      />
-                      <span className="mono-num text-[10px] text-muted">
-                        {(i + 1).toString().padStart(2, '0')}
-                      </span>
-                      <QueueItemContent className="text-[12px] text-ink">
-                        {t.title} <span className="text-muted">— {t.artist}</span>
-                      </QueueItemContent>
-                      {/* stemSeam belongs to the successor track. */}
-                      {t.stemSeam ? (
-                        <span
-                          title="Arrives via a rendered blend mixed from cached stems"
-                          className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-vermilion/80 uppercase"
-                        >
-                          Stem blend
-                        </span>
-                      ) : null}
-                      {t.block && upcoming.findIndex(u => u.block?.id === t.block!.id) === i ? (
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span
-                            title={`Queued as one block: ${t.block.label}`}
-                            className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                          >
-                            {t.block.label} · {t.block.index}/{t.block.size}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => cancelBlock({ id: t.block!.id, label: t.block!.label })}
-                            disabled={busy === `block:${t.block.id}`}
-                            title="Cancel the rest of this block"
-                            className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-muted uppercase hover:text-vermilion disabled:opacity-50"
-                          >
-                            cancel the rest
-                          </button>
-                        </span>
-                      ) : null}
-                      {typeof t.subsonic_id === 'string' && steerQueued.has(t.subsonic_id) ? (
-                        <span
-                          title="One of the steer's opening tracks. Only you see this; listeners see an ordinary pick."
-                          className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                        >
-                          steer
-                        </span>
-                      ) : null}
-                      <QueueHeldBadge sent={t.sent} />
-                      <span
-                        title={t.airsAt ? 'Forecast start, from the lengths queued ahead' : undefined}
-                        className="mono-num text-[10px] whitespace-nowrap text-muted"
-                      >
-                        {[
-                          t.airsAt ? fmtClockMinute(t.airsAt, tz, locale) : '',
-                          typeof t.duration === 'number' ? fmtTime(t.duration) : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                      {typeof t.subsonic_id === 'string' && t.subsonic_id ? (
-                        <QueueItemActions className="opacity-100" title={controls[i]?.why}>
-                          {controls[i]?.movable ? (
-                            <>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'next')}
-                                disabled={!controls[i].next || queueBusy}
-                                title="Play next"
-                                aria-label={`Play ${t.title || 'track'} next`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronsUp className="h-3 w-3" />
-                              </QueueItemAction>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'up')}
-                                disabled={!controls[i].up || queueBusy}
-                                title="Move up"
-                                aria-label={`Move ${t.title || 'track'} up`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronUp className="h-3 w-3" />
-                              </QueueItemAction>
-                              <QueueItemAction
-                                onClick={() => moveQueued(t, 'down')}
-                                disabled={!controls[i].down || queueBusy}
-                                title="Move down"
-                                aria-label={`Move ${t.title || 'track'} down`}
-                                className={QUEUE_ACTION}
-                              >
-                                <ChevronDown className="h-3 w-3" />
-                              </QueueItemAction>
-                            </>
-                          ) : null}
-                          <QueueItemAction
-                            onClick={() => cancelQueued(t)}
-                            disabled={busy === `cancel:${t.subsonic_id}` || queueBusy || !!t.locked}
-                            title="Remove from queue"
-                            aria-label={`Remove ${t.title || 'track'} from queue`}
-                            className="size-5 rounded-none text-muted hover:bg-vermilion/10 hover:text-vermilion"
-                          >
-                            <X className="h-3 w-3" />
-                          </QueueItemAction>
-                        </QueueItemActions>
-                      ) : null}
-                    </div>
-                    {t.requestedBy ? (
-                      <QueueItemDescription className="ml-10 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">
-                        ↳ {t.requestedBy}
-                      </QueueItemDescription>
-                    ) : null}
-                  </QueueItem>
-                ))}
-              </QueueList>
-            )}
-
-            {history.length > 0 && (
-              <QueueSection defaultOpen={false} className="border-t border-separator-strong">
-                <QueueSectionTrigger className="min-h-9 rounded-none bg-transparent px-1.5 py-2 text-[9px] font-bold tracking-[0.2em] text-muted uppercase hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0">
-                  <QueueSectionLabel
-                    count={history.length}
-                    label="recently played"
-                    className="[&_svg]:size-3"
-                  />
-                </QueueSectionTrigger>
-                <QueueSectionContent>
-                  <QueueList className="mt-0">
-                    {history.slice(0, 8).map((t, i) => (
-                      <QueueItem
-                        key={`${t.subsonic_id ?? ''}:${t.t ?? ''}:${i}`}
-                        className="rounded-none px-1.5 py-1 hover:bg-[var(--overlay)]"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <QueueItemIndicator completed className="mt-0 rounded-none" />
-                          <QueueItemContent completed className="text-[12px] no-underline">
-                            {t.title} <span className="text-muted">— {t.artist}</span>
-                          </QueueItemContent>
-                          <span className="mono-num text-[10px] whitespace-nowrap text-muted">
-                            {fmtClock(t.t, tz, locale)}
-                          </span>
-                        </div>
-                      </QueueItem>
-                    ))}
-                  </QueueList>
-                </QueueSectionContent>
-              </QueueSection>
-            )}
-          </Queue>
-        </Card>
         <Card title="Manual voice DJ" sub="speak now">
           <div className="mb-2.5 flex items-center gap-1.5">
             <div className="min-w-0 flex-1">
@@ -915,13 +735,7 @@ export default function DashPanel() {
         </Card>
       </div>
 
-      {/* The joins, and the booth's own account beside them: the log takes the
-          tape's height and scrolls inside it, so it never leaves a gap. With
-          no seam read (an older station) the log has the band to itself. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4 [&:has(>:only-child)]:grid-cols-1">
-        <SeamCard tz={tz} locale={locale} />
-        <BoothLogCard turns={booth} tz={tz} locale={locale} />
-      </div>
+      <BoothLogCard turns={booth} tz={tz} locale={locale} />
 
       {/* The operator's hand on the music and the talk: steer it, fire a
           segment, or pin a show. */}

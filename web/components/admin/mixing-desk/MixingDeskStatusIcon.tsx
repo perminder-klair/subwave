@@ -1,1 +1,7 @@
-export { MixingDeskStatusIcon, type MixingDeskStatus } from '../stems/MixingDeskStatusIcon';
+export {
+  cueStatusLabel,
+  gridStatusLabel,
+  MixingDeskStatusIcon,
+  pairStatusLabel,
+  type MixingDeskStatus,
+} from '../stems/MixingDeskStatusIcon';

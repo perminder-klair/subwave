@@ -41,8 +41,6 @@ export function LiveStemPreview({transition, startAt, nowMs, syncOffsetMs, admin
       <span className={styles.expandedDuration}>{position == null ? '' : position < 0 ? 'Prepared · '
         : position >= duration ? 'Completed · ' : `${position.toFixed(0)}s / `}{duration.toFixed(1)}s</span>
     </div>
-    <p className={styles.sourceNote}>Waveform height follows predicted mix volume and track gain. Detail boosted per stem · not a live level meter.
-      {!transition.timing && !transition.regular && !transition.legacyTiming && ' Regular blend timing is estimated.'}</p>
     <div className={styles.stageLegend}>
       {markers.map(stage => <span key={stage.label}>{stage.at.toFixed(1)}s {stage.label}</span>)}
     </div>
