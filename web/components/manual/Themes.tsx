@@ -36,7 +36,7 @@ const SKINS = [
   },
   {
     name: 'Glass',
-    blurb: 'The title and artist drift across the room as a wall of very large type, fogged over the cover. One big glass lens in the middle clears the fog and bends the type passing behind it, and pressing it tunes you in. Lite mode swaps the glass for a plain ring and stills the type.',
+    blurb: 'The title and artist drift across the room as a wall of very large type, fogged over the cover. One big glass lens in the middle clears the fog and bends the type passing behind it, and pressing it tunes you in. The lens kicks with the track, and a song\u2019s lyrics are pulled through it a word at a time. Press F to dive: the type fills the room, the sleeves just played and coming up hang in the fog, and the lens follows your pointer, or reads the lyrics by itself. Lite mode swaps the glass for a plain ring and stills the type.',
   },
   {
     name: 'TTY',

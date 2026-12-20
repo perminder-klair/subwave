@@ -11,6 +11,20 @@
   --d: min(64cqw, 42cqh, 440px);
 }
 
+/* The music, written on the room every frame by useGlassPulse.ts while sound
+   is coming out and motion is allowed: --kick (0..1, a kick just landed) and
+   --level (0..1, how loud the passage is). Every rule that reads them falls
+   back to 0, which is the finished still frame. --lx and --ly are the lens's
+   offset from its post, in a dive. */
+
+/* The dive: the lens is smaller, starts from the middle of the room and goes
+   where --lx/--ly take it. motion.ts `diveLens` is the same --d in JS. */
+.dive {
+  --cy: 50cqh;
+  --d: min(46cqw, 46cqh, 380px);
+  touch-action: none;
+}
+
 /* Everything the lens bends lives here, drawn only with what the glass engine
    can see (components/liquid-glass/README.md): images, flat colour, radial
    gradients, text, a box that clips its children. */
@@ -40,7 +54,11 @@
   position: absolute;
   inset: 0;
   background: var(--bg);
-  opacity: 0.8;
+  /* A loud passage thins the fog. */
+  opacity: calc(0.8 - var(--level, 0) * 0.12);
+}
+.dive .fog {
+  opacity: calc(0.86 - var(--level, 0) * 0.1);
 }
 
 /* The lens's box, shared by the porthole behind it, the button and its ring. */
@@ -50,6 +68,15 @@
   top: calc(var(--cy) - var(--d) / 2);
   width: var(--d);
   height: var(--d);
+  translate: var(--lx, 0px) var(--ly, 0px);
+}
+/* Back from a dive, the lens returns to its post rather than jumping there.
+   Never while it is being moved: a transition would trail every frame. */
+@media (prefers-reduced-motion: no-preference) {
+  .room:not(.dive) .lensBox,
+  .room:not(.dive) .porthole > .fill {
+    transition: translate 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
 }
 
 /* The hole in the fog: the same picture, exactly where the lens sits, under a
@@ -63,11 +90,68 @@
   position: absolute;
   inset: 0;
   background: var(--bg);
-  opacity: 0.38;
+  /* A kick flashes the porthole clear. */
+  opacity: calc(0.38 - var(--kick, 0) * 0.22);
 }
-.porthole .fill {
+/* What the porthole holds stays where the room has it, wherever the lens is. */
+.porthole > .fill {
   left: calc(var(--d) / 2 - 50cqw);
   top: calc(var(--d) / 2 - var(--cy));
+  translate: calc(var(--lx, 0px) * -1) calc(var(--ly, 0px) * -1);
+}
+
+/* The lens looking ahead: the next sleeve, through a track's last seconds. */
+.peek {
+  opacity: 0;
+  transition: opacity 2.5s ease-in-out;
+}
+.peekOn {
+  opacity: 1;
+}
+
+/* A dive's sleeves: the tracks just played down the left, the ones coming up
+   down the right. The layer is in the scene twice, faint in the fog and whole
+   in the porthole, so the lens clears whichever it passes over. */
+.sleeves {
+  left: 0;
+  top: 0;
+  opacity: 0.45;
+}
+.porthole > .sleeves {
+  opacity: 1;
+}
+.sleeve {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 9999px;
+  overflow: hidden;
+  scale: calc(1 + var(--kick, 0) * 0.05);
+}
+.sleeve img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+.coming {
+  border: 2px solid var(--accent);
+}
+.played0 { left: 6cqw; top: 14cqh; --s: 19cqmin; --bob: 11s; }
+.played1 { left: 15cqw; top: 60cqh; --s: 13cqmin; --bob: 14s; }
+.played2 { left: 3cqw; top: 84cqh; --s: 9cqmin; --bob: 9s; }
+.next0 { right: 6cqw; top: 56cqh; --s: 21cqmin; --bob: 12s; }
+.next1 { right: 16cqw; top: 12cqh; --s: 12cqmin; --bob: 15s; }
+@keyframes bob {
+  50% { transform: translateY(-2.4cqh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sleeve {
+    animation: bob var(--bob, 12s) ease-in-out infinite;
+  }
+}
+:global(html.lite) .sleeve {
+  animation: none;
 }
 
 /* The wall of type. Two rows cross the lens, one through each half, and drift
@@ -84,13 +168,93 @@
   letter-spacing: -0.045em;
   white-space: pre;
 }
+/* A kick parts the two rows about the lens's centre line. (`translate`, so
+   the drift keeps `transform`. Never a scale: the glass draws type at its own
+   size.) */
 .rowTitle {
   top: calc(var(--cy) - var(--d) * 0.43);
   color: var(--ink);
+  translate: 0 calc(var(--kick, 0) * -0.04em);
 }
 .rowArtist {
   top: calc(var(--cy) + var(--d) * 0.04);
   color: var(--accent);
+  translate: 0 calc(var(--kick, 0) * 0.04em);
+}
+
+/* A dive's wall: six rows, floor to ceiling, drifting turn and turn about. */
+.wall {
+  font-size: min(15cqh, 30cqw);
+  color: var(--ink);
+  /* Part of the fog, so the sleeves behind it still show. */
+  opacity: 0.6;
+  transition: opacity 0.8s ease-out;
+}
+.wall.back {
+  color: var(--accent);
+}
+/* While a line is being sung the page is the lyric's. */
+.hush {
+  opacity: 0.07;
+}
+.wall0 { top: 1cqh; }
+.wall1 { top: 17.5cqh; }
+.wall2 { top: 34cqh; }
+.wall3 { top: 50.5cqh; }
+.wall4 { top: 67cqh; }
+.wall5 { top: 83.5cqh; }
+
+/* Lyrics (GlassLyrics.tsx). On the face the line is a tape: the title's row,
+   started at the lens's centre line and pulled left by --tape until the word
+   being sung is under the glass. */
+.tape {
+  left: 50cqw;
+  translate: var(--tape, 0px) 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tape {
+    transition: translate 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}
+/* In a dive it is a page across the room, and the lens does the travelling. */
+.page {
+  position: absolute;
+  left: 6cqw;
+  right: 6cqw;
+  top: 50cqh;
+  translate: 0 -50%;
+  text-align: center;
+}
+.pageLine {
+  margin: 0;
+  font-size: calc(min(12cqw, 17cqh) * var(--fit, 1));
+  line-height: 1.02;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.pageNext {
+  margin: 0.9em 0 0;
+  font-size: max(13px, min(2.6cqw, 3cqh));
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.4;
+}
+.word {
+  transition: opacity 0.45s ease-out, color 0.3s ease-out;
+}
+.unsung {
+  opacity: 0.26;
+}
+.now {
+  color: var(--accent);
+}
+@keyframes arrive {
+  from { opacity: 0; }
+}
+.arrive {
+  animation: arrive 0.4s ease-out;
 }
 
 @keyframes drift {
@@ -102,7 +266,7 @@
   .drift {
     animation: drift var(--glass-drift, 30s) linear infinite;
   }
-  .rowArtist.drift {
+  .back.drift {
     animation-direction: reverse;
   }
   .held {
@@ -131,7 +295,35 @@
   width: calc(var(--d) + 24px);
   height: calc(var(--d) + 24px);
   transform: rotate(-90deg);
+  /* A kick thumps it. */
+  scale: calc(1 + var(--kick, 0) * 0.03);
   pointer-events: none;
+}
+
+/* The face's controls leave for a dive and come back after it. */
+.chrome {
+  transition: opacity 0.5s ease-out;
+}
+.away {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A dive's way back, the room as one button. While the lens follows the
+   pointer it is the pointer. */
+.leave {
+  cursor: pointer;
+}
+.follow {
+  cursor: none;
+}
+/* Says how to leave, then steps back. */
+@keyframes hint {
+  0%, 75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.hint {
+  animation: hint 5s ease-out forwards;
 }
 
 /* Everything under the lens: the caption, then the dock pushed to the floor. */
