@@ -616,6 +616,39 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   const engines = (data.tts?.engines || ['piper']).filter(e => e !== GEMINI_CLOUD_PROVIDER);
   const available = data.tts?.available || {};
   const pocketTtsCommunityProfile = form.tts.pocketTts?.profile === 'community-multilingual';
+  const pocketTtsLanguageField = (
+    <div className="field mt-3 max-w-[360px]">
+      {pocketTtsCommunityProfile
+        ? <Label>PocketTTS language</Label>
+        : <Label>Model language override</Label>}
+      <Select
+        value={form.tts.pocketTts?.lang || (pocketTtsCommunityProfile ? 'english' : '__auto__')}
+        onValueChange={val => setForm(f => ({
+          ...f,
+          tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, lang: val === '__auto__' ? '' : val } },
+        }))}
+      >
+        <SelectTrigger aria-label={pocketTtsCommunityProfile
+          ? 'PocketTTS language'
+          : 'PocketTTS model language override'}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {!pocketTtsCommunityProfile && <SelectItem value="__auto__">Natural, voice default</SelectItem>}
+            {(pocketTtsCommunityProfile
+              ? (data.tts?.pocketTtsCommunityLanguages || [])
+              : (data.tts?.pocketTtsLanguages || [])).map(({ id, label }) => (
+              <SelectItem key={id} value={id}>{label}</SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <div className="field-hint">
+        {pocketTtsCommunityProfile
+          ? 'Play sample uses this language and your selected voice. For on-air speech, write the script in this language; the community model follows the text and does not translate it.'
+          : 'Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.'}
+      </div>
+    </div>
+  );
   const providerCloudReady = isCompat
     ? !!(form.tts.cloud.baseUrl.trim() && form.tts.cloud.model.trim())
     : available.cloudByProvider?.[form.tts.cloud.provider];
@@ -957,12 +990,14 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               and can’t be changed here.
             </NowBanner>
           ) : (<>
-          <NowBanner label={<>Default engine now · {savedEngineLabel}</>}>
-            {activeDetail} {ttsDirty ? 'Your edits below aren’t live until you Save.' : 'This is the saved, running config.'}
-            {savedEngineMissing && (
-              <span className="text-[var(--danger)]"> This engine isn’t installed in this build, so segments fall back to Piper. See the setup steps below.</span>
-            )}
-          </NowBanner>
+          {form.tts.defaultEngine !== 'pocket-tts' && (
+            <NowBanner label={<>Default engine now · {savedEngineLabel}</>}>
+              {activeDetail} {ttsDirty ? 'Your edits below aren’t live until you Save.' : 'This is the saved, running config.'}
+              {savedEngineMissing && (
+                <span className="text-[var(--danger)]"> This engine isn’t installed in this build, so segments fall back to Piper. See the setup steps below.</span>
+              )}
+            </NowBanner>
+          )}
 
           <DjBrainVoiceNote data={data} busy={busy} saveSettings={saveSettings} refresh={refresh} />
 
@@ -1191,6 +1226,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 </div>
               )}
             </div>
+            {pocketTtsCommunityProfile && pocketTtsLanguageField}
             <div className="field mt-4">
               {available['pocket-tts'] === false ? (
                 <HeavyEngineSetupGuide engine="PocketTTS" buildArg="WITH_POCKETTTS=1" />
@@ -1276,37 +1312,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <div className="field-hint">This build reports no PocketTTS voices.</div>
               )}
             </div>
-            <div className="field mt-3 max-w-[360px]">
-              {pocketTtsCommunityProfile
-                ? <Label>Play sample language</Label>
-                : <Label>Model language override</Label>}
-              <Select
-                value={form.tts.pocketTts?.lang || (pocketTtsCommunityProfile ? 'english' : '__auto__')}
-                onValueChange={val => setForm(f => ({
-                  ...f,
-                  tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, lang: val === '__auto__' ? '' : val } },
-                }))}
-              >
-                <SelectTrigger aria-label={pocketTtsCommunityProfile
-                  ? 'PocketTTS Play sample language'
-                  : 'PocketTTS model language override'}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {!pocketTtsCommunityProfile && <SelectItem value="__auto__">Natural, voice default</SelectItem>}
-                    {(pocketTtsCommunityProfile
-                      ? (data.tts?.pocketTtsCommunityLanguages || [])
-                      : (data.tts?.pocketTtsLanguages || [])).map(({ id, label }) => (
-                      <SelectItem key={id} value={id}>{label}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <div className="field-hint">
-                {pocketTtsCommunityProfile
-                  ? 'The community model follows the language and script in each text. This choice sets the Play sample language only; it does not translate or force on-air speech. The selected voice is conditioned from its source WAV.'
-                  : 'Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.'}
-              </div>
-            </div>
+            {!pocketTtsCommunityProfile && pocketTtsLanguageField}
             <TtsGainField engineId="pocket-tts" form={form} setForm={setForm} />
             <TtsSpeedField engineId="pocket-tts" form={form} setForm={setForm} />
           </>
