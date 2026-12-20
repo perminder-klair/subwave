@@ -5,27 +5,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { useAdminMutation, useAdminQuery } from '../../lib/admin-query';
 import { notify, errorMessage } from '../../lib/notify';
-import { fmtClock, fmtClockMinute, fmtTime } from '../../lib/format';
 import { formatFileFormat } from '../../lib/fileFormat';
 import { FILE_FORMAT_RETRY_MS } from '../../lib/schemas.generated';
 import type { QueueEntry } from '../../lib/types';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Card, Seg } from './ui';
-import {
-  Queue,
-  QueueItem,
-  QueueItemAction,
-  QueueItemActions,
-  QueueItemContent,
-  QueueItemDescription,
-  QueueItemIndicator,
-  QueueList,
-  QueueSection,
-  QueueSectionContent,
-  QueueSectionLabel,
-  QueueSectionTrigger,
-} from '../ai-elements/queue';
 import {
   PromptInput,
   PromptInputBody,
@@ -37,7 +22,7 @@ import {
 } from '../ai-elements/prompt-input';
 import { Suggestion, Suggestions } from '../ai-elements/suggestion';
 import type { ChatStatus } from 'ai';
-import { ChevronDown, ChevronUp, ChevronsUp, RefreshCw, X } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
@@ -51,7 +36,6 @@ import { SeamCard } from './dash/SeamCard';
 import { BoothLogCard } from './dash/BoothLogCard';
 import { BroadcastCard } from './dash/BroadcastCard';
 import { ListenersCard } from './dash/ListenersCard';
-import QueueHeldBadge from './dash/QueueHeldBadge';
 import {
   blockPlayingTrack,
   neverPlayToast,
@@ -111,10 +95,6 @@ import {
 } from './dash/queue-edit';
 import type { QueueMoveStep } from '../../lib/schemas.generated';
 import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
-
-// QueueItemAction reveals on the row's hover, as the remove button does. A
-// disabled arrow stays hidden until then too, and only dims once shown.
-const QUEUE_ACTION = 'size-5 rounded-none text-muted hover:bg-[var(--overlay)] hover:text-ink disabled:opacity-0 group-hover:disabled:opacity-30 focus-visible:opacity-100';
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
