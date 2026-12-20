@@ -615,6 +615,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   // need the real engine id.
   const engines = (data.tts?.engines || ['piper']).filter(e => e !== GEMINI_CLOUD_PROVIDER);
   const available = data.tts?.available || {};
+  const pocketTtsCommunityProfile = form.tts.pocketTts?.profile === 'community-multilingual';
   const providerCloudReady = isCompat
     ? !!(form.tts.cloud.baseUrl.trim() && form.tts.cloud.model.trim())
     : available.cloudByProvider?.[form.tts.cloud.provider];
@@ -1190,7 +1191,6 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               )}
             </div>
             <div className="field mt-4">
-              <Label>PocketTTS voice</Label>
               {available['pocket-tts'] === false ? (
                 <HeavyEngineSetupGuide engine="PocketTTS" buildArg="WITH_POCKETTTS=1" />
               ) : (data.tts?.pocketTtsVoices?.length || 0) > 0 ? (
@@ -1206,33 +1206,35 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     const voiceLanguageIds = Object.keys(voiceLanguages).length
                       ? [...new Set(Object.values(voiceLanguages))]
                       : ['english'];
-                    const filtered = Object.keys(voiceLanguages).length
-                      ? voices.filter(v => voiceLanguages[v.id] === voiceLanguage)
-                      : voices;
+                    const filtered = pocketTtsCommunityProfile || !Object.keys(voiceLanguages).length
+                      ? voices
+                      : voices.filter(v => voiceLanguages[v.id] === voiceLanguage);
                     return (
                       <>
-                        <div className="field mt-3">
-                          <Label>PocketTTS voice language</Label>
-                          <Select
-                            value={voiceLanguage}
-                            onValueChange={lang => {
-                              const first = voices.find(v => voiceLanguages[v.id] === lang);
-                              if (first) setForm(f => ({
-                                ...f,
-                                tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, voice: first.id } },
-                              }));
-                            }}
-                          >
-                            <SelectTrigger aria-label="PocketTTS voice language"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                {voiceLanguageIds.map(id => (
-                                  <SelectItem key={id} value={id}>{languageLabels.get(id) || id}</SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </div>
+                        {!pocketTtsCommunityProfile && (
+                          <div className="field mt-3">
+                            <Label>PocketTTS voice language</Label>
+                            <Select
+                              value={voiceLanguage}
+                              onValueChange={lang => {
+                                const first = voices.find(v => voiceLanguages[v.id] === lang);
+                                if (first) setForm(f => ({
+                                  ...f,
+                                  tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, voice: first.id } },
+                                }));
+                              }}
+                            >
+                              <SelectTrigger aria-label="PocketTTS voice language"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectGroup>
+                                  {voiceLanguageIds.map(id => (
+                                    <SelectItem key={id} value={id}>{languageLabels.get(id) || id}</SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
                         <div className="field mt-3">
                           <Label>PocketTTS voice</Label>
                           <Select
@@ -1259,10 +1261,14 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                     );
                   })()}
                   <div className="field-hint">
-                    100M-param CPU-only model from kyutai-labs. To clone a voice,{' '}
-                    <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
-                    {' '}and select it on the Personas page. The official Dutch model is
-                    available in the override below, but Subwave has no Dutch voice preset.
+                    {pocketTtsCommunityProfile ? (
+                      <>The community model uses these speaker presets across its supported text languages. The text script determines speech language.</>
+                    ) : (
+                      <>100M-param CPU-only model from kyutai-labs. To clone a voice,{' '}
+                        <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
+                        {' '}and select it on the Personas page. The official Dutch model is
+                        available in the override below, but Subwave has no Dutch voice preset.</>
+                    )}
                   </div>
                 </>
               ) : (
@@ -1270,27 +1276,23 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               )}
             </div>
             <div className="field mt-3 max-w-[360px]">
-              <Label>
-                {form.tts.pocketTts?.profile === 'community-multilingual'
-                  ? 'Play sample language'
-                  : 'Model language override'}
-              </Label>
+              {pocketTtsCommunityProfile
+                ? <Label>Play sample language</Label>
+                : <Label>Model language override</Label>}
               <Select
-                value={form.tts.pocketTts?.lang || '__auto__'}
+                value={form.tts.pocketTts?.lang || (pocketTtsCommunityProfile ? 'english' : '__auto__')}
                 onValueChange={val => setForm(f => ({
                   ...f,
                   tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, lang: val === '__auto__' ? '' : val } },
                 }))}
               >
-                <SelectTrigger aria-label={form.tts.pocketTts?.profile === 'community-multilingual'
+                <SelectTrigger aria-label={pocketTtsCommunityProfile
                   ? 'PocketTTS Play sample language'
                   : 'PocketTTS model language override'}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="__auto__">
-                      {form.tts.pocketTts?.profile === 'community-multilingual' ? 'English sample' : 'Natural, voice default'}
-                    </SelectItem>
-                    {(form.tts.pocketTts?.profile === 'community-multilingual'
+                    {!pocketTtsCommunityProfile && <SelectItem value="__auto__">Natural, voice default</SelectItem>}
+                    {(pocketTtsCommunityProfile
                       ? (data.tts?.pocketTtsCommunityLanguages || [])
                       : (data.tts?.pocketTtsLanguages || [])).map(({ id, label }) => (
                       <SelectItem key={id} value={id}>{label}</SelectItem>
@@ -1299,7 +1301,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 </SelectContent>
               </Select>
               <div className="field-hint">
-                {form.tts.pocketTts?.profile === 'community-multilingual'
+                {pocketTtsCommunityProfile
                   ? 'The community model follows the language and script in each text. This choice sets the Play sample language only; it does not translate or force on-air speech. The selected voice is conditioned from its source WAV.'
                   : 'Natural follows the selected built-in voice’s model; custom WAV voices use English. Choose a language to force one model for every voice.'}
               </div>
