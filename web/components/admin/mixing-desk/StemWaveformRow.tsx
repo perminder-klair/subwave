@@ -43,12 +43,11 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, styles 
   }, []);
   const outgoing = useSourceWaveform(transition, stem, 'outgoing', adminFetch);
   const incoming = useSourceWaveform(transition, stem, 'incoming', adminFetch);
-  const maximum = Math.max(...(outgoing.data ?? []), ...(incoming.data ?? []), 0);
   const duration = transition.durationSec;
   const headroom = Math.max(1, 10 ** ((transition.gainsDb?.[0] ?? transition.outgoingGainDb ?? 0) / 20),
     10 ** ((transition.gainsDb?.[1] ?? transition.incomingGainDb ?? 0) / 20));
   const waveform = (values: number[] | undefined, y: number, side: 'outgoing' | 'incoming') => {
-    if (!values?.length || maximum <= 0) return null;
+    if (!values?.length) return null;
     const count = Math.min(barCount, values.length);
     const pitch = 1000 / count;
     return <g className={side === 'outgoing' ? styles.outgoingWave : styles.incomingWave}>
@@ -58,7 +57,10 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, styles 
         let amplitude = 0;
         for (let index = start; index < end; index++) {
           const volume = stemVolumes(transition, stem, (index + .5) / values.length * duration)[side];
-          amplitude = Math.max(amplitude, Math.sqrt(Math.max(0, values[index] ?? 0) / maximum) * 15 * volume / headroom);
+          // All stems use the same full-scale reference. Keep the predicted
+          // fader gain linear so quieter sources remain visibly quieter.
+          const peak = Math.max(0, values[index] ?? 0);
+          amplitude = Math.max(amplitude, Math.min(1, peak * volume / headroom) * 15);
         }
         if (amplitude <= 0) return null;
         return <rect key={bar} x={(bar + .2) * pitch} y={y - amplitude}
