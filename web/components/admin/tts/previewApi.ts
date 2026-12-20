@@ -24,7 +24,10 @@ export interface PreviewParams {
   text?: string;
   // Unsaved corrections override (admin "Test corrections" button, Moods →
   // Speech tab) — tests the tab's CURRENT rows, saved or not.
-  corrections?: { from: string; to: string }[];
+  corrections?: { from: string; to: string; language?: string }[];
+  // The line language that picks which corrections apply (a code, 'el'), apart
+  // from `language`, which the voice reads in. Absent: the voice's own.
+  correctionLanguage?: string;
   // Unsaved ElevenLabs sliders (issue #696), so the sample auditions the CURRENT
   // positions rather than the last-saved values.
   voiceSettings?: {

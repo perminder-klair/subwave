@@ -5,11 +5,16 @@
 // Preserve artist/title punctuation and validate structural performance cues.
 // Pure helpers; see scripts/speech-text.test.ts.
 
+import { correctionApplies, correctionLanguageOf } from './correction-language.js';
+
 // Apply operator from/to corrections from settings.tts.corrections.
 // Pass them explicitly so the normalizer remains pure.
+// A rule with a `language` applies only to lines spoken in it
+// (audio/correction-language.ts); without one, to every line.
 export interface SpeechCorrection {
   from: string;
   to: string;
+  language?: string;
 }
 
 // Use case-insensitive matches and add word boundaries only at word-character
@@ -26,9 +31,11 @@ function correctionPattern(from: string): RegExp {
   return new RegExp(`${lead}${escaped}${trail}`, 'gi');
 }
 
-function applyCorrections(text: string, corrections: readonly SpeechCorrection[]): string {
+function applyCorrections(text: string, corrections: readonly SpeechCorrection[], language: string): string {
   let t = text;
+  const lineKey = correctionLanguageOf(language);
   for (const c of corrections) {
+    if (!correctionApplies(c, lineKey)) continue;
     const from = typeof c?.from === 'string' ? c.from.trim() : '';
     if (!from) continue;
     const to = typeof c?.to === 'string' ? c.to : '';
@@ -434,7 +441,8 @@ export function normalizeForSpeech(
   // After markdown/entity cleanup so a rule matches the readable text the
   // operator sees ("**Hozier**" still matches a "Hozier" rule), and BEFORE
   // the year/decade and symbol rules so a correction can pre-empt an expansion.
-  if (corrections?.length) t = applyCorrections(t, corrections);
+  // A rule naming a language applies only to a line in that language.
+  if (corrections?.length) t = applyCorrections(t, corrections, language);
 
   // --- English years, decades, clock and catalogue abbreviations ---
   // (every engine, operator rules first). Before currency/unit expansion:

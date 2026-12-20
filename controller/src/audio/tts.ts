@@ -11,6 +11,7 @@ import { heavyColdEngines, heavyEnabledEngines } from './ttsHeavyClient.js';
 import * as remoteTts from './remoteTts.js';
 import * as gemini from './gemini.js';
 import { normalizeForSpeech } from './speech-text.js';
+import { correctionsForLine } from './correction-language.js';
 import { scrubCjkForSpeech } from './spoken-script-policy.js';
 import {
   configuredSlot, fallbackTextFor, orderedFallbacks, personaRescueSlot, sameTtsTarget,
@@ -320,7 +321,7 @@ const PREVIEW_TEXT_MAX = 200;
 const DEFAULT_PREVIEW_TEXT = "You're listening to SUB/WAVE. This is a voice preview.";
 
 export async function synthesizeSample(
-  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, voiceSettings, fishSettings: requestedFishSettings, signal }: {
+  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings: requestedFishSettings, signal }: {
     engine: string;
     voice?: string;
     cloudProvider?: string;
@@ -340,6 +341,10 @@ export async function synthesizeSample(
     // settings.tts.corrections for this call. Sanitized through the same
     // normalizeTtsCorrections the persisted settings use, so preview can't drift.
     corrections?: unknown;
+    // The admin "Test corrections" line language, when it is not the voice's
+    // own: it alone picks which corrections apply (audio/correction-language.ts),
+    // while `language` still drives the voice and the English-only rewrites.
+    correctionLanguage?: string;
     // Unsaved provider controls to audition; same field names as
     // settings.tts.cloud so they merge straight into cloudOverride.
     voiceSettings?: {
@@ -360,9 +365,12 @@ export async function synthesizeSample(
   const raw = (typeof text === 'string' && text.trim())
     ? text.trim()
     : (localizedPreviewText(language) ?? DEFAULT_PREVIEW_TEXT);
-  const activeCorrections = corrections !== undefined
+  const savedOrSent = corrections !== undefined
     ? settings.normalizeTtsCorrections(corrections)
     : settings.get().tts?.corrections;
+  const activeCorrections = correctionLanguage !== undefined && savedOrSent
+    ? correctionsForLine(savedOrSent, correctionLanguage)
+    : savedOrSent;
   const sample = normalizeForSpeech(raw.slice(0, PREVIEW_TEXT_MAX), activeCorrections, language, engine);
   // `speed` is already the final preview multiplier. A persona preview can
   // compose two saved 0.05-grid controls into a non-grid rate (0.90 x 1.15 =
