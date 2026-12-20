@@ -9,6 +9,9 @@ import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { queue } from '../broadcast/queue.js';
+import { Readable } from 'node:stream';
+import * as subsonic from '../music/subsonic.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { trackPeaks, DEFAULT_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
@@ -24,6 +27,7 @@ import { planRegularStemBlend } from '../broadcast/regular-stem-plan.js';
 const RATE = 8_000;
 const BIN_SAMPLES = 800;
 const FRAME_BYTES = 4;
+const MAX_INPUT_BYTES = 256 * 1024 * 1024;
 const MAX_PCM_BYTES = 64 * 1024 * 1024;
 const MAX_CACHE = 128;
 type Peaks = { durationSec: number; peaks: number[]; beatsMs?: number[]; downbeatsMs?: number[] };
@@ -224,6 +228,79 @@ function waveformPeaksFromPcm(pcm: Buffer): Peaks {
     peaks.push(peak);
   }
   return { durationSec: frames / RATE, peaks };
+}
+
+async function decodePeaks(id: string, signal: AbortSignal): Promise<Peaks> {
+  const source = await fetchWithTimeout(subsonic.getRawStreamUrl(id), {
+    timeoutMs: 5 * 60_000, bodyDeadline: true, signal,
+  });
+  const contentType = source.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!source.ok || !source.body || contentType.includes('json') || contentType.includes('xml') || contentType.startsWith('text/')) {
+    throw new Error('The track audio could not be loaded.');
+  }
+  if (Number(source.headers.get('content-length')) > MAX_INPUT_BYTES) throw new Error('The track is too large to visualize.');
+
+  const decoder = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-map', '0:a:0', '-vn',
+    '-ac', '2', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { signal });
+  const chunks: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let inputBytes = 0;
+  let outputBytes = 0;
+  let stderrBytes = 0;
+  decoder.stderr.on('data', (chunk: Buffer) => {
+    if (stderrBytes < 16_384) {
+      const kept = chunk.subarray(0, 16_384 - stderrBytes);
+      stderr.push(kept);
+      stderrBytes += kept.length;
+    }
+  });
+  const output = (async () => {
+    for await (const chunk of decoder.stdout) {
+      outputBytes += chunk.length;
+      if (outputBytes > MAX_PCM_BYTES) throw new Error('The track is too long to visualize.');
+      chunks.push(Buffer.from(chunk));
+    }
+  })();
+  const closed = new Promise<void>((resolve, reject) => {
+    decoder.once('error', reject);
+    decoder.once('close', code => code === 0 ? resolve() : reject(new Error(
+      Buffer.concat(stderr).toString('utf8').trim() || `Audio decoder exited with ${code}`,
+    )));
+  });
+  const input = pipeline(Readable.from((async function* () {
+    for await (const chunk of source.body as unknown as AsyncIterable<Uint8Array>) {
+      inputBytes += chunk.byteLength;
+      if (inputBytes > MAX_INPUT_BYTES) throw new Error('The track is too large to visualize.');
+      yield chunk;
+    }
+  })()), decoder.stdin);
+  try {
+    await Promise.all([output, input, closed]);
+    const result = waveformPeaksFromPcm(Buffer.concat(chunks));
+    if (!(result.durationSec > 0)) throw new Error('The track has no usable audio.');
+    return result;
+  } catch (error) {
+    decoder.kill('SIGKILL');
+    throw error;
+  }
+}
+
+function loadPeaks(id: string, signal: AbortSignal): Promise<Peaks> {
+  const saved = cache.get(id);
+  if (saved) {
+    cache.delete(id);
+    cache.set(id, saved);
+    return Promise.resolve(saved);
+  }
+  const existing = pending.get(id);
+  if (existing) return existing;
+  const work = decodePeaks(id, signal).then(value => {
+    cache.set(id, value);
+    if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!);
+    return value;
+  }).finally(() => pending.delete(id));
+  pending.set(id, work);
+  return work;
 }
 
 type PreviewRole = 'outgoing' | 'incoming';
@@ -546,19 +623,24 @@ router.get('/now-playing/stem-blend-preview-peaks', requireAdmin, async (req, re
 
 router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {
   const id = typeof req.query.id === 'string' ? req.query.id : '';
-  if (!id || !visibleTrack(id)) return res.status(404).json({ error: 'Track is not in the current desk history or queue.' });
+  if (!id || !visibleTrack(id)) return res.status(404).json({ peaks: null, reason: 'not-on-desk' });
+  res.set('Cache-Control', 'no-store');
   try {
     const src = libraryDb.trackPeaksSource(id);
-    if (!src) return res.status(404).json({ peaks: null, reason: 'not-in-library' });
-    const answer = trackPeaks(src, DEFAULT_BARS);
+    const answer = src ? trackPeaks(src, DEFAULT_BARS) : { peaks: null, reason: 'not-in-library' };
     const grid = cachedWholeBeatGrid(id);
-    res.set('Cache-Control', 'no-store');
-    if (answer.peaks === null) return res.json(answer);
-    return res.json({
-      durationSec: answer.durationMs / 1000, peaks: answer.peaks, scale: answer.scale,
-      beatsMs: grid?.beatsMs ?? [], downbeatsMs: grid?.downbeatsMs ?? [],
-    });
+    const beats = { beatsMs: grid?.beatsMs ?? [], downbeatsMs: grid?.downbeatsMs ?? [] };
+    if (answer.peaks !== null) {
+      return res.json({ durationSec: answer.durationMs / 1000, peaks: answer.peaks, scale: answer.scale, ...beats });
+    }
+    // The desk can request a bounded audio waveform when a track has no
+    // whole-file reading. Ordinary reads remain inexpensive.
+    if (req.query.decode !== '1') return res.json(answer);
+    const abort = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+    const waveform = await loadPeaks(id, abort.signal);
+    if (!abort.signal.aborted) return res.json({ ...waveform, scale: 'sample-peak', ...beats });
   } catch {
-    return res.status(503).json({ peaks: null, reason: 'read-failed' });
+    if (!res.destroyed) return res.status(503).json({ peaks: null, reason: 'waveform-unavailable' });
   }
 });

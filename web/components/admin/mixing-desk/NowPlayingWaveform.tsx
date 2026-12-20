@@ -162,7 +162,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
       try {
         // admin-query-imperative: now-playing-waveform-peaks
         const endpoint = mixClip ? `/now-playing/stem-mix-peaks?clip=${encodeURIComponent(mixClip)}`
-          : `/now-playing/waveform-peaks?id=${encodeURIComponent(id)}`;
+          : `/now-playing/waveform-peaks?decode=1&id=${encodeURIComponent(id)}`;
         const [response, gridResponse] = await Promise.all([
           adminResponse(adminFetch, endpoint, { signal: abort.signal }),
           mixClip
@@ -171,6 +171,10 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
             : Promise.resolve(null),
         ]);
         const waveform = await response.json() as WaveformPeakResponse;
+        if (!Array.isArray(waveform.peaks) || !(waveform.durationSec > 0)) {
+          setBeatGrid({ beatsMs: [], downbeatsMs: [] });
+          return;
+        }
         if (abort.signal.aborted || !host.current) return;
         const grid = mixClip ? gridResponse : waveform;
         if (grid) setBeatGrid({ beatsMs: grid.beatsMs ?? [], downbeatsMs: grid.downbeatsMs ?? [] });
