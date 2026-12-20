@@ -1,0 +1,427 @@
+/* /news, set as a newspaper's front page: a nameplate between rules, a lead
+   story running in justified columns, a rail of the next stories, a second
+   front in ruled columns, and the back pages as a dense index by month.
+
+   Two faces carry it. Headlines that shout are the site's condensed display
+   face (--font-display, Anton inside .bs-paper); the nameplate, the quieter
+   headlines and all running text are the serif (Fraunces). Fraunces is loaded
+   upright only, so nothing here asks for italic. Every rule is ink on paper
+   from the theme tokens, so a dark theme prints as a negative. Resting CSS is
+   the finished page; the only motion is a hover colour. */
+
+.page {
+  --serif: var(--font-fraunces), Georgia, 'Times New Roman', serif;
+  --hair: color-mix(in oklab, var(--ink) 30%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  padding-top: clamp(10px, 1.6vw, 22px);
+  font-family: var(--serif);
+  font-optical-sizing: auto;
+  font-synthesis: none;
+}
+.page a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ── Nameplate ───────────────────────────────────────────────────────────── */
+.ears,
+.folio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 24px;
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.ears {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
+}
+.nameplate {
+  margin: 0;
+  padding: clamp(10px, 1.6vw, 22px) 0 clamp(8px, 1.2vw, 16px);
+  font-size: clamp(22px, 7.3vw, 128px);
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+  text-align: center;
+  white-space: nowrap;
+}
+.nameplate i {
+  color: var(--accent);
+  font-style: normal;
+}
+.motto {
+  margin: 0;
+  padding-bottom: clamp(10px, 1.4vw, 18px);
+  font-size: clamp(15px, 1.4vw, 19px);
+  line-height: 1.35;
+  text-align: center;
+}
+/* The thick-and-thin rule under a nameplate, with the folio line inside it. */
+.folio {
+  padding: 8px 0;
+  border-top: 4px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  box-shadow: inset 0 1px 0 var(--bg), inset 0 2px 0 var(--ink);
+}
+.folio b {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* ── Shared story parts ──────────────────────────────────────────────────── */
+.kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.kicker b {
+  color: var(--accent);
+  font-weight: 700;
+}
+.kicker span {
+  color: var(--muted);
+}
+.shout {
+  margin: 0;
+  font-family: var(--font-display), var(--font-anton), sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.quiet {
+  margin: 0;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.page h2 a:hover,
+.page h3 a:hover,
+.page h2 a:focus-visible,
+.page h3 a:focus-visible {
+  color: var(--accent);
+}
+.sum {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.jump {
+  align-self: flex-start;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-bottom: 2px solid var(--accent);
+}
+.jump:hover,
+.jump:focus-visible {
+  color: var(--accent);
+}
+
+/* ── The front: lead story and rail ──────────────────────────────────────── */
+.front {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);
+  padding: clamp(18px, 2.4vw, 32px) 0;
+  border-bottom: 1px solid var(--ink);
+}
+.lead {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 1.4vw, 18px);
+  min-width: 0;
+  padding-right: clamp(18px, 2.4vw, 36px);
+}
+.lead .shout {
+  font-size: clamp(46px, 7.4vw, 124px);
+  line-height: 0.9;
+}
+.deck {
+  max-width: 34ch;
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 30px);
+  font-weight: 500;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+.byline {
+  margin: 0;
+  padding: 7px 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+/* Running text, set the way a paper sets it: narrow justified columns with a
+   hairline between them and a drop cap to start. */
+.copy {
+  columns: 3;
+  column-gap: clamp(18px, 2vw, 30px);
+  column-rule: 1px solid var(--hair);
+  font-size: 17px;
+  line-height: 1.52;
+  text-align: justify;
+  hyphens: auto;
+}
+.copy p {
+  margin: 0;
+}
+.copy p + p {
+  text-indent: 1.4em;
+}
+.copy > p:first-child::first-letter {
+  float: left;
+  padding: 0.07em 0.1em 0 0;
+  font-size: 3.5em;
+  font-weight: 900;
+  line-height: 0.76;
+}
+.copy a {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 2px;
+}
+.copy code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.86em;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-left: clamp(18px, 2.4vw, 36px);
+  border-left: 1px solid var(--ink);
+}
+.slug {
+  margin: 0 0 4px;
+  padding: 5px 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.rail ol,
+.second,
+.months,
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rail li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.rail li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.rail .quiet {
+  font-size: clamp(21px, 1.9vw, 27px);
+  line-height: 1.1;
+}
+.rail .sum {
+  font-size: 15px;
+}
+
+/* ── The second front: six stories in three ruled columns ────────────────── */
+.second {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: clamp(6px, 1vw, 12px) 0;
+  border-bottom: 4px double var(--ink);
+}
+.second li {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: clamp(16px, 2vw, 26px) clamp(18px, 2.4vw, 36px);
+  border-left: 1px solid var(--ink);
+}
+.second li:nth-child(3n + 1) {
+  padding-left: 0;
+  border-left: 0;
+}
+.second li:nth-child(3n) {
+  padding-right: 0;
+}
+.second li:nth-child(n + 4) {
+  border-top: 1px solid var(--hair);
+}
+.second .shout {
+  font-size: clamp(30px, 3.3vw, 50px);
+  line-height: 0.96;
+}
+.second .quiet {
+  font-size: clamp(24px, 2.4vw, 34px);
+  line-height: 1.08;
+}
+
+/* ── The back pages: every older dispatch, by month ──────────────────────── */
+.back {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(14px, 1.8vw, 22px);
+  padding-top: clamp(20px, 2.6vw, 36px);
+}
+.backHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 24px;
+}
+.backHead .shout {
+  font-size: clamp(36px, 4.6vw, 64px);
+  line-height: 0.95;
+}
+.backHead p {
+  margin: 0;
+  font-size: 16px;
+}
+.months {
+  columns: 3;
+  column-gap: clamp(36px, 4.8vw, 72px);
+  column-rule: 1px solid var(--ink);
+}
+.month {
+  padding-bottom: 20px;
+}
+.monthName {
+  margin: 0;
+  padding: 5px 0;
+  border-top: 4px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  break-after: avoid;
+}
+.entries li {
+  break-inside: avoid;
+  border-bottom: 1px solid var(--hair);
+}
+.entry {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 10px 0;
+}
+.entry time {
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.entry b {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.18;
+}
+.entry span {
+  grid-column: 2;
+  color: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.entry:hover b,
+.entry:focus-visible b {
+  color: var(--accent);
+}
+.empty {
+  margin: 0;
+  padding: 48px 0;
+  font-size: 20px;
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .copy,
+  .months {
+    columns: 2;
+  }
+}
+@media (max-width: 820px) {
+  .front {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lead {
+    padding-right: 0;
+  }
+  .rail {
+    margin-top: 22px;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .second {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .second li,
+  .second li:nth-child(3n + 1),
+  .second li:nth-child(3n) {
+    padding-right: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .second li + li {
+    border-top: 1px solid var(--hair);
+  }
+  .motto {
+    text-wrap: balance;
+  }
+}
+@media (max-width: 620px) {
+  .copy,
+  .months {
+    columns: 1;
+  }
+  .copy {
+    text-align: left;
+    hyphens: manual;
+  }
+  .ears span:nth-child(2) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page a {
+    transition: color 120ms ease;
+  }
+}

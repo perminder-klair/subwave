@@ -32,6 +32,11 @@ const PATHS = [
     blurb: 'The standalone CLI. Install once, then init / setup / start.',
   },
   {
+    href: '/setup/desktop',
+    label: 'Desktop App',
+    blurb: 'No terminal: the desktop app installs the station for you, on macOS or Linux.',
+  },
+  {
     href: '/setup/manual',
     label: 'Manual Install',
     blurb: 'No CLI on your host: plain docker compose, same result.',
@@ -93,6 +98,11 @@ export default function SetupOverview() {
             needed. Prefer plain <code className="bs-code-inline">docker compose</code>?{' '}
             <Link href="/setup/manual" className="bs-link">Manual Install</Link>{' '}
             covers that path.
+          </p>
+          <p>
+            Rather not use a terminal?{' '}
+            <Link href="/setup/desktop" className="bs-link">The desktop app</Link>{' '}
+            can install the station for you, on macOS or Linux.
           </p>
         </div>
       </section>

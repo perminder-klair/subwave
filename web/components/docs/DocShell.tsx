@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 import DocNav, { type DocNavProps } from './DocNav';
 
 // Shared chrome for the /setup/* and /manual/* doc pages: the broadsheet
@@ -22,8 +22,8 @@ export default function DocShell({
           <DocNav pages={pages} eyebrow={eyebrow} ariaLabel={ariaLabel} />
           <div className="bs-manual-content">{children}</div>
         </div>
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }
