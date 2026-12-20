@@ -1213,13 +1213,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              {data.tts?.pocketTtsMultilingualEnabled ? (
-                <div className="field-hint">
-                  The community checkpoint downloads once on first use and stays in the PocketTTS cache.
-                  It supports English, Hindi, Marathi, Kannada, Tamil, Malayalam and Telugu. Punjabi,
-                  Bengali, Gujarati and Odia are not supported.
-                </div>
-              ) : (
+              {!data.tts?.pocketTtsMultilingualEnabled && (
                 <div className="field-hint">
                   Community model downloads are off by default. Set <code>POCKET_TTS_MULTILINGUAL=1</code>
                   {' '}and restart the controller and tts-heavy service to enable it.

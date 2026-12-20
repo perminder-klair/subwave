@@ -42,6 +42,7 @@ test('community selection shows one language control before voice even before sa
   assert.equal(html.match(/aria-label="PocketTTS language"/g)?.length, 1);
   assert.doesNotMatch(html, /Play sample language|PocketTTS voice language|Default engine now|saved, running config/);
   assert.doesNotMatch(html, /Play sample uses this language/);
+  assert.doesNotMatch(html, /community checkpoint downloads once|Punjabi, Bengali, Gujarati and Odia are not supported/);
   assert.match(html, /class="field mt-3 w-full max-w-\[360px\]"/);
 });
 
