@@ -127,6 +127,7 @@ import {
   DEADLINE_PICK_COOLDOWN_SEC,
   HARD_DEADLINE_SEC,
   STEM_BEATS_PICK_LEAD_SEC,
+  STEM_BLEND_PICK_LEAD_SEC,
 } from './drain-policy.js';
 import {
   commitSatisfied,
@@ -6101,8 +6102,8 @@ class Queue {
     if (!this.pairDrainActive()) return;
     const rem = this.remainingSecOnAir();
     const leadSec = this.upcoming.length > 0
-      && (stemBeatsEnabled() || regularStemBlendsEnabled())
-      ? STEM_BEATS_PICK_LEAD_SEC
+      ? stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC
+        : regularStemBlendsEnabled() ? STEM_BLEND_PICK_LEAD_SEC : undefined
       : undefined;
     if (!shouldDeadlinePick(rem, leadSec)) return;
     // Attempt cooldown: the watcher tick re-enters every 1.5s for the whole

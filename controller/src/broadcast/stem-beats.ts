@@ -90,10 +90,12 @@ export async function maybeRenderStemBeats(
     return null;
   }
   const started = performance.now();
+  let stage = 'source extraction';
   try {
     log?.('mix', `Stem Beats: extracting and rendering ${pairLabel}`);
     const result = await withStemBeatsWindows(plan, deadlineMs, async ({ outgoing: outWindow, incoming: inWindow }, evidenceCurrent) => {
       const output = path.join(path.dirname(outWindow.directory), 'audition.wav');
+      stage = 'audition rendering';
       const renderStarted = performance.now();
       // The incoming window is the recording from 0 to where it resumes.
       const incomingGrid = verifierGrid(cachedStemBeatsCues(incoming.id!)?.grid, 0,
@@ -115,6 +117,7 @@ export async function maybeRenderStemBeats(
           || clip.clip_sec !== plan.timing.clipFrames / plan.timing.sampleRate || clip.clip_sec <= 2) {
         throw new Error(answer?.reason ?? 'Stem Beats audition render failed.');
       }
+      stage = 'publishing render files';
       await copyFile(output, stagedPath);
       await copyFile(path.join(path.dirname(output), 'lead.wav'), leadPath);
       await copyFile(path.join(path.dirname(output), 'entry.wav'), entryPath);
@@ -140,7 +143,7 @@ export async function maybeRenderStemBeats(
   } catch (error) {
     await rm(stagedPath, { force: true }).catch(() => {});
     await Promise.all([finalPath, leadPath, entryPath].map(file => rm(file, { force: true }).catch(() => {})));
-    log?.('warn', `Stem Beats fallback: render failed for ${pairLabel}: ${error instanceof Error ? error.message : String(error)}`);
+    log?.('warn', `Stem Beats fallback: render failed for ${pairLabel} during ${stage} after ${((performance.now() - started) / 1000).toFixed(1)}s of ${(budgetMs / 1000).toFixed(1)}s: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   } finally {
     releaseAnalyzerJob('pick-time-stems');
