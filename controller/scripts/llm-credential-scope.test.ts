@@ -20,7 +20,7 @@ import test from 'node:test';
 
 const stateRoot = createTempDir(path.join(tmpdir(), 'subwave-credential-scope-'));
 process.env.STATE_DIR = stateRoot;
-for (const k of ['EMBEDDING_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'REQUESTY_API_KEY', 'CHEAPER_INFERENCE_API_KEY', 'OPENAI_BASE_URL']) {
+for (const k of ['EMBEDDING_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'REQUESTY_API_KEY', 'CHEAPER_INFERENCE_API_KEY', 'HOPSCOTCH_API_KEY', 'OPENAI_BASE_URL']) {
   delete process.env[k];
 }
 
@@ -67,7 +67,7 @@ test('the sharing rule: same provider, and for a configured server the same serv
     assert.equal(share({ provider: p }, { provider: p }), true, p);
   }
   // Anthropic embeds through OpenAI; ollama takes no key; chat-only providers.
-  for (const p of ['anthropic', 'ollama', 'deepseek', 'gateway']) {
+  for (const p of ['anthropic', 'ollama', 'deepseek', 'gateway', 'hopscotch']) {
     assert.equal(share({ provider: p }, { provider: p }), false, p);
   }
   assert.equal(share({ provider: 'anthropic' }, { provider: 'openai' }), false);
@@ -166,6 +166,11 @@ const GATEWAY_WIRE = [
     chat: 'https://api.cheaperinference.com/v1/chat/completions',
     embed: 'https://api.cheaperinference.com/v1/embeddings', embedModel: 'text-embedding-3-small',
   },
+  // Chat only: no embed leg.
+  {
+    id: 'hopscotch', env: 'HOPSCOTCH_API_KEY', model: 'z-ai/glm-5.3',
+    chat: 'https://api.hopscotchlabs.ai/v1/chat/completions',
+  },
 ] as const;
 
 test('every fixed-endpoint gateway has a wire row', () => {
@@ -193,7 +198,7 @@ test('a gateway chat key saved after the client was built takes effect, at its o
 test('openrouter and gateway embedding clients pick up a rotated env key', async () => {
   const legs = [
     { provider: 'openrouter', env: 'OPENROUTER_API_KEY', url: undefined, model: undefined },
-    ...GATEWAY_WIRE.map(gw => ({ provider: gw.id, env: gw.env, url: gw.embed, model: gw.embedModel })),
+    ...GATEWAY_WIRE.flatMap(gw => ('embed' in gw ? [{ provider: gw.id, env: gw.env, url: gw.embed, model: gw.embedModel }] : [])),
   ];
   for (const { provider, env, url, model } of legs) {
     await coldLoad({ provider: 'ollama' }, { provider });
