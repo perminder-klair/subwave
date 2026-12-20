@@ -18,7 +18,7 @@ import {
   prioritizeAnalyzerJob,
   releaseAnalyzerJob,
 } from './analyzer-job-slot.js';
-import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
+import { encodeWholeBeatGrid, parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { getDb, getDbNonce, getTrackLite, requireDb, stemBeatsCuesReady } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
@@ -81,19 +81,6 @@ function sameSnapshot(a: TrackSnapshot, b: TrackSnapshot | undefined): boolean {
     && a.title === b.title && a.revision === b.revision;
 }
 
-// The stored grid through the one decoder (beat-grid-codec.ts: formats 0, 1
-// and 2), then the schema.
-function parseSavedGrid(gridJson: string | null, gridBlob: Buffer | null, encodingVersion: number | null): WholeTrackBeatGrid | null {
-  try {
-    const raw = decodeWholeBeatGrid(gridJson, gridBlob, encodingVersion);
-    if (raw == null) return null;
-    const parsed = wholeTrackBeatGridSchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
 // Whole-track grids (preparation and on-air timing) are the operator's own
 // switch, off unless audio.wholeTrackBeatGrids is set on. ANALYZE_DOWNBEATS
 // opts the analyzer's head and tail window grids in to Beat This and never
@@ -120,7 +107,7 @@ function localAudioPath(row: TrackSnapshot | undefined, trackId: string): string
 function savedGridFor(
   row: Pick<TrackSnapshot, 'gridJson' | 'gridBlob' | 'encodingVersion' | 'bytes' | 'sourceBytes'> | undefined,
 ): WholeTrackBeatGrid | null {
-  const grid = row && parseSavedGrid(row.gridJson, row.gridBlob, row.encodingVersion);
+  const grid = row && parseStoredWholeBeatGrid(row.gridJson, row.gridBlob, row.encodingVersion);
   return grid && (row?.bytes == null || row.bytes === grid.source.bytes)
     && (row?.sourceBytes == null || row.sourceBytes === grid.source.bytes) ? grid : null;
 }
