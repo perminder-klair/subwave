@@ -791,19 +791,6 @@ export function canonicalKokoroLang(lang: string): string {
   return KOKORO_LANG_ALIASES[lang] || lang;
 }
 
-// PocketTTS built-in voices. `tts.voice` for pocket-tts may be one of these (or
-// any id passing POCKET_TTS_VOICE_RE) OR a `.wav` filename in the shared voice
-// folder (#213).
-export const POCKET_TTS_VOICES = [
-  { id: 'alba', label: 'Alba (EN, F)' },
-  { id: 'anna', label: 'Anna (EN, F)' },
-  { id: 'charles', label: 'Charles (EN, M)' },
-  { id: 'estelle', label: 'Estelle (FR, F)' },
-  { id: 'giovanni', label: 'Giovanni (IT, M)' },
-  { id: 'juergen', label: 'Juergen (DE, M)' },
-  { id: 'lola', label: 'Lola (ES, F)' },
-  { id: 'rafael', label: 'Rafael (PT, M)' },
-];
 // PocketTTS 4.0.1 model configs. These are the language identifiers accepted
 // by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
 // aligned with the worker's validation in pocket_tts_runtime.py.
@@ -820,19 +807,50 @@ export const POCKET_TTS_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_LANGUAGES)[nu
   dutch: 'Dutch',
 };
 export const POCKET_TTS_LANGUAGE_RE = new RegExp(`^(${POCKET_TTS_LANGUAGES.join('|')})$`);
-// The bundled speaker prompts have a natural-language association. An empty
-// model-language override follows this map; custom reference WAVs use English
-// because their language cannot be inferred reliably from a filename.
-export const POCKET_TTS_VOICE_LANGUAGES: Record<string, (typeof POCKET_TTS_LANGUAGES)[number]> = {
-  alba: 'english',
-  anna: 'english',
-  charles: 'english',
-  estelle: 'french',
-  giovanni: 'italian',
-  juergen: 'german',
-  lola: 'spanish',
-  rafael: 'portuguese',
-};
+type PocketTtsLanguage = (typeof POCKET_TTS_LANGUAGES)[number];
+
+// PocketTTS 4.0.1 predefined voices. The UI has a separate language selector,
+// so labels show only the speaker name and gender. Keep this catalog aligned
+// with pocket_tts.utils.utils._ORIGINS_OF_PREDEFINED_VOICES. Keep entries in
+// POCKET_TTS_LANGUAGES order so the derived language selector stays stable.
+// `tts.voice` may also be another id passing POCKET_TTS_VOICE_RE or a `.wav`
+// filename (#213).
+const POCKET_TTS_VOICE_CATALOG = [
+  { id: 'alba', label: 'Alba (F)', language: 'english' },
+  { id: 'anna', label: 'Anna (F)', language: 'english' },
+  { id: 'azelma', label: 'Azelma (F)', language: 'english' },
+  { id: 'bill_boerst', label: 'Bill Boerst (M)', language: 'english' },
+  { id: 'caro_davy', label: 'Caro Davy (F)', language: 'english' },
+  { id: 'charles', label: 'Charles (M)', language: 'english' },
+  { id: 'cosette', label: 'Cosette (F)', language: 'english' },
+  { id: 'eponine', label: 'Eponine (F)', language: 'english' },
+  { id: 'eve', label: 'Eve (F)', language: 'english' },
+  { id: 'fantine', label: 'Fantine (F)', language: 'english' },
+  { id: 'george', label: 'George (M)', language: 'english' },
+  { id: 'jane', label: 'Jane (F)', language: 'english' },
+  { id: 'javert', label: 'Javert (M)', language: 'english' },
+  { id: 'jean', label: 'Jean (M)', language: 'english' },
+  { id: 'marius', label: 'Marius (M)', language: 'english' },
+  { id: 'mary', label: 'Mary (F)', language: 'english' },
+  { id: 'michael', label: 'Michael (M)', language: 'english' },
+  { id: 'paul', label: 'Paul (M)', language: 'english' },
+  { id: 'peter_yearsley', label: 'Peter Yearsley (M)', language: 'english' },
+  { id: 'stuart_bell', label: 'Stuart Bell (M)', language: 'english' },
+  { id: 'vera', label: 'Vera (F)', language: 'english' },
+  { id: 'estelle', label: 'Estelle (F)', language: 'french' },
+  { id: 'juergen', label: 'Juergen (M)', language: 'german' },
+  { id: 'giovanni', label: 'Giovanni (M)', language: 'italian' },
+  { id: 'lola', label: 'Lola (F)', language: 'spanish' },
+  { id: 'rafael', label: 'Rafael (M)', language: 'portuguese' },
+  { id: 'daan', label: 'Daan (M)', language: 'dutch' },
+] as const satisfies readonly { id: string; label: string; language: PocketTtsLanguage }[];
+
+export const POCKET_TTS_VOICES = POCKET_TTS_VOICE_CATALOG.map(({ id, label }) => ({ id, label }));
+// Empty model-language override follows the selected voice; custom reference
+// WAVs use English because their language cannot be inferred from a filename.
+export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
+  POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
+) as Record<string, PocketTtsLanguage>;
 
 export function resolvePocketTtsLanguage(override: unknown, voice: unknown): string {
   const forced = typeof override === 'string' ? override.trim().toLowerCase() : '';

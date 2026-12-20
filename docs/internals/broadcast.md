@@ -115,6 +115,9 @@ TTS engine routing, personas, guests, programmes and the policy switches
   override forces the official PocketTTS model language, independently of the
   voice prompt, so a mismatched voice may carry an accent. PocketTTS 4.0.1
   supports English, French, German, Italian, Spanish, Portuguese and Dutch.
+  The picker lists all 27 predefined voices shipped by PocketTTS 4.0.1, including
+  Daan for Dutch and the full English voice set. Language is selected separately,
+  so voice labels show the name and gender without repeating a language code.
   Existing `settings.json` files without this field load as an empty override,
   preserving their saved voice and selecting that built-in voice's mapped model
   language; the field is written on the next normal settings save. No manual
