@@ -5676,15 +5676,22 @@ class Queue {
   // Fire-and-forget; pickerBusy is the reentry guard.
   runPickCycle({ isAutonomous, pickAnchorItem = null }: { isAutonomous: boolean; pickAnchorItem?: QueueItem | null }) {
     let wantLink = false;
+    // djBehaviour.trackLinkEvery pins the interval per queued track,
+    // decoupled from the persona frequency ladder (0 keeps pickLinkInterval's
+    // ladder): a show-arc station asks for a link on nearly every track
+    // without turning the director chatty — chatty once opened the :50
+    // banter slot and cost the show its outro.
+    const every = settings.get().djBehaviour?.trackLinkEvery || 0;
     if (this.autoLink && isAutonomous && this.history[0]) {
+      // A counter left over from the boot-time legacy draw (line above the
+      // constructor's neighbors) must not delay the pinned cadence: clamp it,
+      // or the first show after a restart spends its first picks working off
+      // an interval nobody asked for (seen live 21.12: five picks of the 23:00
+      // show ran on the residual before the first link, then every pick
+      // linked).
+      if (every > 0 && this.tracksUntilLink > every) this.tracksUntilLink = every;
       this.tracksUntilLink--;
       if (this.tracksUntilLink <= 0) {
-        // djBehaviour.trackLinkEvery pins the interval per queued track,
-        // decoupled from the persona frequency ladder (0 keeps pickLinkInterval's
-        // ladder): a show-arc station asks for a link on nearly every track
-        // without turning the director chatty — chatty once opened the :50
-        // banter slot and cost the show its outro.
-        const every = settings.get().djBehaviour?.trackLinkEvery || 0;
         this.tracksUntilLink = every > 0 ? every : pickLinkInterval();
         wantLink = true;
       }
