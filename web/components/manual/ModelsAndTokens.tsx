@@ -288,8 +288,9 @@ export default function ModelsAndTokens() {
           </li>
           <li>
             <strong>Some providers do chat only</strong> — the <code>deepseek</code> and
-            Vercel AI <code>gateway</code> <em>providers</em>, and <code>hopscotch</code>, have no embeddings endpoint at
-            all. A DJ on one of those works fine, but the tagger can&rsquo;t follow it, so the
+            Vercel AI <code>gateway</code> <em>providers</em> have no embeddings endpoint at
+            all. <code>hopscotch</code> serves embeddings, but subwave does not route the tagger
+            to them yet. A DJ on one of those works fine, but the tagger can&rsquo;t follow it, so the
             console only lists <em>embedding-capable</em> providers in the tagger dropdown
             (Ollama, OpenAI, Google, OpenRouter, Requesty, Cheaper Inference, locca,
             OpenAI-compatible). If you don&rsquo;t see

@@ -124,10 +124,11 @@ export const LLM_PROVIDER_CATALOG: readonly LlmProviderEntry[] = [
   },
   {
     // Pinned `provider/model` ids (z-ai/glm-5.3); a bare id is a 400
-    // model_id_not_pinned. Chat only: no /embeddings endpoint, so no embedding
-    // entry. GLM-5.3 400s on reasoning_effort 'none' and 'minimal', so the
-    // field goes to OpenAI reasoning ids only. GET /models answers a bad or
-    // missing bearer with 401 invalid_api_key.
+    // model_id_not_pinned. Chat only here: Hopscotch also serves /embeddings
+    // (for example cohere/embed-english-v3.0), but this entry does not wire it
+    // up yet, so no embedding entry. GLM-5.3 400s on reasoning_effort 'none'
+    // and 'minimal', so the field goes to OpenAI reasoning ids only. GET
+    // /models answers a bad or missing bearer with 401 invalid_api_key.
     id: 'hopscotch', label: 'Hopscotch', longLabel: 'Hopscotch (multi-vendor router)',
     blurb: 'Multi-vendor router',
     group: 'gateway', kind: 'cloud', envVar: 'HOPSCOTCH_API_KEY', keyPlaceholder: 'ub_live_...',
