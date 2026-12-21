@@ -14,6 +14,7 @@ import {
   buildWebRouterArgs, parseWebRouterResponse, webrouterEnv, webrouterFailure, webrouterSearch,
 } from '../src/skills/webrouter-search.js';
 import { searchProviderEntry } from '../src/schemas/settings.js';
+import { extractLyricTrackHints } from '../src/llm/internal/tools/picker/tools/identify-requested-track.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const dir = createTempDir(join(tmpdir(), 'webrouter-test-'));
@@ -95,8 +96,38 @@ test('parse: description first, content as fallback, cleanup, 300-char cap, five
   assert.equal(parseWebRouterResponse(many).results.length, 5);
 });
 
+test('parse: http(s) links are passed on; any other link is dropped and the row kept', () => {
+  const links = [
+    ' https://www.azlyrics.com/lyrics/drake/hotlinebling.html ', 'http://example.org/b',
+    'javascript:alert(1)', '/relative/path', 'ftp://files.example.com/a.txt', 'https://', 'not a url', 42,
+  ];
+  const out = parseWebRouterResponse({ results: links.map((url, i) => ({ title: `T${i}`, url, description: 'd' })) });
+  assert.deepEqual(out.results.map((r) => r.url), ['https://www.azlyrics.com/lyrics/drake/hotlinebling.html', 'http://example.org/b', undefined, undefined, undefined]);
+  assert.equal(out.results.length, 5, 'a row without a usable link is still a result');
+  assert.ok(out.results.slice(2).every((r) => !('url' in r)));
+});
+
+test('lyric requests: a WebRouter hit on a trusted lyric host outranks one without a link', () => {
+  const web = parseWebRouterResponse({ results: [
+    { title: 'Someone Else - Other Song Lyrics', url: 'javascript:void(0)', description: 'Other Song lyrics.' },
+    {
+      title: 'Drake - Hotline Bling Lyrics | AZLyrics.com',
+      url: 'https://www.azlyrics.com/lyrics/drake/hotlinebling.html',
+      description: '"Hotline Bling" lyrics. You used to call me on my cell phone.',
+    },
+  ] });
+  assert.deepEqual(extractLyricTrackHints(web).slice(0, 2), [
+    { title: 'Hotline Bling', artist: 'Drake' },
+    { title: 'Other Song', artist: 'Someone Else' },
+  ]);
+});
+
 test('failure messages: WebRouter errors keep their type, a deadline reads as a timeout', () => {
   assert.equal(webrouterFailure(JSON.stringify({ error: { type: 'DeadlineExceededError', message: 'x' } }), '').message, 'WebRouter timed out');
+  assert.equal(webrouterFailure(JSON.stringify({ error: { type: 'BudgetExceededError', message: "Nothing fits the call's budget: nimble: no time left" } }), '').message,
+    'WebRouter timed out', 'out of time before the next backend starts');
+  assert.match(webrouterFailure(JSON.stringify({ error: { type: 'BudgetExceededError', message: 'tavily: over max_cost' } }), '').message,
+    /^WebRouter BudgetExceededError: tavily: over max_cost$/);
   assert.match(webrouterFailure(JSON.stringify({ error: { type: 'AllProvidersFailedError', message: 'rate limit' } }), '').message,
     /^WebRouter AllProvidersFailedError: rate limit$/);
   assert.match(webrouterFailure('Traceback …', 'Command failed').message, /^WebRouter Command failed$/);
@@ -126,8 +157,8 @@ test('search: results map onto the shared shape; failures, deadlines and bad out
   assert.deepEqual(out, {
     answer: '',
     results: [
-      { title: 'Radiohead announce tour', content: 'The band will tour & play new songs.' },
-      { title: 'Second', content: 'Falls back to content.' },
+      { title: 'Radiohead announce tour', content: 'The band will tour & play new songs.', url: 'https://example.org/a' },
+      { title: 'Second', content: 'Falls back to content.', url: 'https://example.org/b' },
     ],
   });
   assert.deepEqual(await webrouterSearch('empty'), { answer: '', results: [] });

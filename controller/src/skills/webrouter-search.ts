@@ -44,10 +44,25 @@ export function webrouterEnv(): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin' };
 }
 
+// A result's link, kept only when it is an absolute http(s) URL; anything
+// else (javascript:, relative, malformed) is dropped and the row stays
+// without a link.
+function httpUrl(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const raw = v.trim();
+  try {
+    const u = new URL(raw);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
 // Pure parser for WebRouter's search JSON (results[] of title / url /
 // description / content). Snippets get the shared cleanup, then whitespace is
-// collapsed before the 300-char cap. Any shape mismatch yields
-// { answer: '', results: [] }.
+// collapsed before the 300-char cap; the link is passed on like Tavily's, so
+// callers that rank by it (identify-requested-track) see it. Any shape
+// mismatch yields { answer: '', results: [] }.
 export function parseWebRouterResponse(data: unknown): SearchResponse {
   if (!data || typeof data !== 'object') return { answer: '', results: [] };
   const rec = data as Record<string, unknown>;
@@ -60,7 +75,8 @@ export function parseWebRouterResponse(data: unknown): SearchResponse {
     const title = text(row.title);
     const content = (text(row.description) || text(row.content)).slice(0, 300);
     if (!title || !content) continue;
-    results.push({ title, content });
+    const url = httpUrl(row.url);
+    results.push({ title, content, ...(url ? { url } : {}) });
     if (results.length >= 5) break;
   }
   return { answer, results };
@@ -68,7 +84,9 @@ export function parseWebRouterResponse(data: unknown): SearchResponse {
 
 // On failure WebRouter prints {"error": {"type", "message"}} on stderr and
 // exits non-zero. The message is kept short and worded so web-search.ts's
-// failure reasons (timeout, rate limit) still read it.
+// failure reasons (timeout, rate limit) still read it. Running out of time
+// shows up two ways: DeadlineExceededError mid-call, or BudgetExceededError
+// ("no time left") when too little is left to start the next backend.
 export function webrouterFailure(stderr: string, fallback: string): Error {
   let type = '';
   let message = '';
@@ -77,7 +95,9 @@ export function webrouterFailure(stderr: string, fallback: string): Error {
     type = typeof err?.type === 'string' ? err.type : '';
     message = typeof err?.message === 'string' ? err.message : '';
   } catch { /* not JSON: use the fallback */ }
-  if (/Deadline/i.test(type)) return new Error('WebRouter timed out');
+  if (/Deadline/i.test(type) || (/BudgetExceeded/i.test(type) && /no time left/i.test(message))) {
+    return new Error('WebRouter timed out');
+  }
   const detail = (message || fallback || 'search failed').replace(/\s+/g, ' ').trim().slice(0, 200);
   return new Error(`WebRouter ${type ? `${type}: ` : ''}${detail}`);
 }
