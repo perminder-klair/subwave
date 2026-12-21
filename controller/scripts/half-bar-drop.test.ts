@@ -14,6 +14,9 @@
 //     (Stem Beats cues keyed on it stay current), the fit now placing the bar
 //     line; pausable like any Backfill run; an analyzer that does not know the
 //     request stops the run;
+//   - a 2-beat fit of 4/4 material is read in the half-bar case (grid-fit.ts,
+//     THE TWO-BEAT FOLD), so the drop-only run takes it too; a 2/4 reading
+//     is left alone;
 //   - a weak drop is stored and leaves the bars held;
 //   - the admin route takes the run alone, with a limit.
 // Run: npm test -- half-bar-drop
@@ -224,6 +227,31 @@ test('the drop-only run measures stored grids in the case, keeps beats and revis
   requests.length = 0;
   assert.equal((await runDrops()).total, 0);
   assert.equal(requests.length, 0);
+});
+
+test('the drop-only run also takes a 2-beat fit of 4/4 material (the two-beat fold), never a 2/4 reading', async () => {
+  // Downbeats on beats 0, 2 and 4 of every 8: the fit settles on 2 beats a
+  // bar; read in fours it is the half-bar case. A downbeat every 2 beats is a
+  // 2/4 reading and stays one.
+  const pattern = (ks: number[], unit: number) => beatsMs.filter((_, i) => ks.includes(i % unit));
+  storeOld('old-two', gridOf(pattern([0, 2, 4], 8)));
+  storeOld('old-twofour', gridOf(pattern([0], 2)));
+  const before = fitOf('old-two');
+  assert.equal(before.twoBeatFolded, true);
+  assert.equal(before.beatsPerBar, 4);
+  assert.equal(fittedGridDecision(before).halfBarHeld, true);
+  assert.equal(fitOf('old-twofour').beatsPerBar, 2);
+  requests.length = 0;
+  const job = await runDrops();
+  assert.equal(job.status, 'complete', JSON.stringify(job));
+  assert.equal(job.total, 1, 'the folded grid only');
+  assert.deepEqual(requests.map(r => r.facet), ['half_bar_drop']);
+  assert.equal(requests[0].line!.lastK, 255);
+  const after = fitOf('old-two');
+  assert.equal(after.downbeatPhase, 'drop');
+  assert.equal(phaseOf(after), 2, 'drop one beat after the majority: the bar line moves two beats');
+  assert.equal(fittedGridDecision(after).bars, true);
+  assert.equal('halfBarDrop' in rawOf('old-twofour'), false);
 });
 
 test('a weak drop is stored and leaves the bars held', async () => {

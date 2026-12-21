@@ -43,6 +43,9 @@ export interface GridReportTrack {
   coverage: number | null;
   mainShare: number | null;
   beatsPerBar: number | null;
+  // A 2-beat fit re-read as 4/4 in the half-bar case (grid-fit.ts, THE
+  // TWO-BEAT FOLD).
+  twoBeatFolded: boolean;
   miss: string | null;
   tempoTrusted: boolean;
   barsTrusted: boolean;
@@ -62,6 +65,10 @@ export interface GridReportSummary {
   // this run decided with it: off, these are held on coverage.
   barsOnMainSegment: number;
   barsHeldHalfBar: number;
+  // 2-beat fits read as 4/4 in the half-bar case, and how many of them a
+  // clear drop placed (bars trusted).
+  twoBeatFolded: number;
+  twoBeatFoldedPlaced: number;
   // Tempo trusted and the stored tempo more than 1 % away from the fitted one.
   tempoDiffers: number;
 }
@@ -86,7 +93,7 @@ function entryOf(row: { trackId: string; artist: string | null; title: string | 
     trackId: row.trackId, artist: row.artist, title: row.title,
     storedBpm: row.bpm != null && Number.isFinite(row.bpm) && row.bpm > 0 ? row.bpm : null,
     fittedBpm: g?.bpm ?? null, residualMs: g?.residualMs ?? null, coverage: g?.coverage ?? null,
-    mainShare: g?.mainShare ?? null, beatsPerBar: g?.beatsPerBar ?? null,
+    mainShare: g?.mainShare ?? null, beatsPerBar: g?.beatsPerBar ?? null, twoBeatFolded: g?.twoBeatFolded === true,
     miss: fit.ok ? null : fit.reason,
     tempoTrusted: d.bpm, barsTrusted: d.bars, held: d.held,
   };
@@ -113,7 +120,8 @@ export function gridReport(
       }>;
     const summary: GridReportSummary = {
       grids: 0, fitted: 0, missNoBeat: 0, missNoSteadyGrid: 0, unreadable: 0,
-      tempoTrusted: 0, tempoRefined: 0, barsTrusted: 0, barsOnMainSegment: 0, barsHeldHalfBar: 0, tempoDiffers: 0,
+      tempoTrusted: 0, tempoRefined: 0, barsTrusted: 0, barsOnMainSegment: 0, barsHeldHalfBar: 0,
+      twoBeatFolded: 0, twoBeatFoldedPlaced: 0, tempoDiffers: 0,
     };
     const tracks: GridReportTrack[] = [];
     for (const row of rows) {
@@ -134,6 +142,8 @@ export function gridReport(
       if (decision.bars) summary.barsTrusted++;
       if (onMain) summary.barsOnMainSegment++;
       if (decision.halfBarHeld) summary.barsHeldHalfBar++;
+      if (e.twoBeatFolded) summary.twoBeatFolded++;
+      if (e.twoBeatFolded && decision.bars) summary.twoBeatFoldedPlaced++;
       if (decision.bpm && e.storedBpm != null && e.fittedBpm != null && Math.abs(e.fittedBpm / e.storedBpm - 1) > 0.01) summary.tempoDiffers++;
     }
     return { summary, tracks };
@@ -165,6 +175,7 @@ export function formatGridReport(
     `tempo trusted: ${s.tempoTrusted} (${pct(s.tempoTrusted, s.grids)}), ${s.tempoRefined} of them by refining the stored tempo`,
     `tempo trusted and more than 1 % from the stored tempo: ${s.tempoDiffers}`,
     `bars trusted: ${s.barsTrusted} (${pct(s.barsTrusted, s.grids)}); held in the half-bar case with no drop measured: ${s.barsHeldHalfBar}`,
+    `2-beat fits read as 4/4 in the half-bar case: ${s.twoBeatFolded}, ${s.twoBeatFoldedPlaced} of them placed by a clear drop`,
     policy.barsOnMainSegment === true
       ? `bars on the main segment (--bars-on-main-segment): ${s.barsOnMainSegment} of those trusted; without it, ${s.barsTrusted - s.barsOnMainSegment}`
       : `bars on the main segment (--bars-on-main-segment, off): ${s.barsOnMainSegment} more would be trusted with it, ${s.barsTrusted + s.barsOnMainSegment} in all`,
