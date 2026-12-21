@@ -1,0 +1,286 @@
+// The half-bar drop on whole-track grids (whole-beat-grid.ts, THE HALF-BAR
+// DROP): a grid whose downbeats split between beat 1 and beat 3 places its
+// bar line from where the track's biggest low-end change lands, which the
+// analyzer measures on the audio.
+//
+// Pinned here:
+//   - a new grid in the half-bar case gets its drop in the same preparation,
+//     asked over the line the controller's fit gives (grid-fit.ts
+//     halfBarDropLine), and stores it; a grid outside the case never asks;
+//     a failed drop request still saves the grid, without a drop;
+//   - the drop-only Backfill (`halfBarDropsOnly`) measures grids already
+//     stored: only the rows in the case without a drop, no Beat This request,
+//     the beats and every other stored field unchanged, the revision kept
+//     (Stem Beats cues keyed on it stay current), the fit now placing the bar
+//     line; pausable like any Backfill run; an analyzer that does not know the
+//     request stops the run;
+//   - a weak drop is stored and leaves the bars held;
+//   - the admin route takes the run alone, with a limit.
+// Run: npm test -- half-bar-drop
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { failingMusicServer } from './test-utils/http.js';
+import { decodeWholeBeatGrid, encodeWholeBeatGrid } from '../src/music/beat-grid-codec.js';
+import { fittedGridDecision } from '../src/music/fitted-grid-policy.js';
+import { beatGridBackfillBodySchema, beatThisModelSha256 } from '../src/schemas/beat-grid.js';
+
+const state = createTempDir(join(tmpdir(), 'subwave-half-bar-drop-'));
+process.env.STATE_DIR = state;
+process.env.NAVIDROME_URL = await failingMusicServer();
+process.env.NAVIDROME_USER = 'fixture';
+process.env.NAVIDROME_PASS = 'fixture';
+process.env.LIQUIDSOAP_HOST = '127.0.0.1';
+process.env.LIQUIDSOAP_PORT = '1';
+delete process.env.ANALYZE_DOWNBEATS;
+
+const BYTES = 123;
+const source = { sha256: 'a'.repeat(64), bytes: BYTES, complete: true as const };
+// 120 BPM, 256 beats; downbeats on phase 0 in five bars of eight, phase 2 in
+// the rest: the half-bar case, majority on phase 0.
+const beatsMs = Array.from({ length: 256 }, (_, i) => i * 500);
+const halfBarDownbeats = Array.from({ length: 64 }, (_, j) => (j * 4 + (j % 8 < 5 ? 0 : 2)) * 500);
+const agreeingDownbeats = Array.from({ length: 64 }, (_, j) => (j * 4 + 1) * 500);
+const gridOf = (downbeatsMs: number[]) => ({
+  status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+  modelSha256: beatThisModelSha256.small0[0], preprocessingVersion: 1,
+  durationMs: 128_000, beatsMs, downbeatsMs, source,
+});
+
+let measureGrid = gridOf(halfBarDownbeats);
+let dropAnswer: object = { status: 'ok', data: { half_bar_drop: { beatMs: 129 * 500, jumpDb: 20.25 } } };
+let unknownFacet = false;
+let blockDrop: Promise<void> | null = null;
+let dropEntered: (() => void) | null = null;
+const requests: Array<{ facet: string; line?: Record<string, unknown> }> = [];
+const sidecar = createServer(async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  const send = (value: object) => res.end(JSON.stringify(value));
+  if (req.url === '/health') return send({ ok: true, engines: ['analyze'] });
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const payload = JSON.parse(Buffer.concat(chunks).toString());
+  const facet = payload.facets[0] as string;
+  requests.push({ facet, line: payload.half_bar_drop_line });
+  if (facet === 'half_bar_drop') {
+    if (unknownFacet) return send({ ok: false, error: "unknown facet 'half_bar_drop' (known: head, loudness)" });
+    dropEntered?.();
+    if (blockDrop) await blockDrop;
+    return send({ ok: true, facets: { half_bar_drop: dropAnswer } });
+  }
+  if (facet === 'beat_grid') {
+    return send({ ok: true, facets: { beat_grid: { status: 'ok', data: { whole_beat_grid: measureGrid, beat_grid_device: 'cpu' } } } });
+  }
+  return send({ ok: true, facets: { [facet]: { status: 'ok', data: { beat_grid_source: source } } } });
+});
+await new Promise<void>(resolve => sidecar.listen(0, '127.0.0.1', resolve));
+process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo).port}`;
+
+const db = await import('../src/music/library-db.js');
+const settings = await import('../src/settings.js');
+const { cachedWholeBeatGrid, prepareWholeBeatGrid } = await import('../src/music/whole-beat-grid.js');
+const fitted = await import('../src/music/fitted-grid.js');
+const backfill = await import('../src/music/beat-grid-backfill.js');
+await db.open({ embeddingDim: 8 });
+await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false } });
+backfill._setBackfillPacingForTests({ waitMs: 10, yieldMs: 10 });
+
+test.after(async () => {
+  backfill._setBackfillPacingForTests(null);
+  db.close();
+  sidecar.closeAllConnections();
+  await new Promise<void>(resolve => sidecar.close(() => resolve()));
+  await removeTempDir(state);
+});
+
+const sql = () => db.requireDb();
+const rowOf = (id: string) => sql().prepare(
+  'SELECT revision, grid_json AS gridJson, grid_blob AS gridBlob, encoding_version AS encodingVersion FROM whole_track_beat_grids WHERE track_id = ?',
+).get(id) as { revision: string; gridJson: string | null; gridBlob: Buffer | null; encodingVersion: number | null };
+const rawOf = (id: string) => {
+  const r = rowOf(id);
+  return decodeWholeBeatGrid(r.gridJson, r.gridBlob, r.encodingVersion) as Record<string, unknown>;
+};
+const fitOf = (id: string) => {
+  const result = fitted.fittedGridForRow({ trackId: id, ...rowOf(id) });
+  assert.ok(result.ok);
+  return result.grid;
+};
+const phaseOf = (g: ReturnType<typeof fitOf>) => {
+  const m = g.segments[0];
+  return Math.round((m.downbeatMs! - m.anchorMs) / (m.periodUs / 1000)) % 4;
+};
+// A grid stored as an earlier version stored it: no drop, format 1 here so
+// the rewrite's format change is seen too, plus a field this version does not
+// know, which must survive the rewrite.
+function storeOld(id: string, grid: { beatsMs: number[]; downbeatsMs: number[] } & Record<string, unknown>, encoding: 1 | 2 = 1) {
+  db.upsertTrackMeta(id, { title: id, artist: 'Fixture', fileSize: BYTES });
+  const { blob, encoding: enc } = encodeWholeBeatGrid({ ...grid, futureField: 'kept' }, encoding);
+  sql().prepare(`INSERT OR REPLACE INTO whole_track_beat_grids
+    (track_id, revision, grid_json, grid_blob, encoding_version, status, source_bytes, model, model_sha256, measured_at)
+    VALUES (?, ?, '{}', ?, ?, 'ready', ?, 'small0', ?, '2026-01-01T00:00:00.000Z')`)
+    .run(id, `rev-${id}`, blob, enc, BYTES, beatThisModelSha256.small0[0]);
+}
+async function runDrops(limit = 0) {
+  assert.equal(backfill.startBeatGridBackfill(limit, false, () => false, undefined, false, undefined, false, false, true), true);
+  for (let i = 0; i < 300 && backfill.beatGridStatus().job?.status === 'running'; i++) await delay(10);
+  return backfill.beatGridStatus().job!;
+}
+
+test('a new grid in the half-bar case gets its drop in the same preparation; outside the case none is asked', async () => {
+  db.upsertTrackMeta('fresh-half', { title: 'Fresh', artist: 'Fixture', fileSize: BYTES });
+  requests.length = 0;
+  const half = await prepareWholeBeatGrid('fresh-half', 'cpu');
+  assert.equal(half.outcome, 'measured');
+  assert.deepEqual(requests.map(r => r.facet), ['beat_grid', 'half_bar_drop']);
+  // The line the analyzer walks: the fitted main segment, with the grid's source.
+  const line = requests[1].line!;
+  assert.deepEqual(line.source, source);
+  assert.ok(Math.abs((line.anchorS as number) - 0) < 1e-9 && Math.abs((line.periodS as number) - 0.5) < 1e-9, JSON.stringify(line));
+  assert.equal(line.lastK, 255);
+  assert.deepEqual(cachedWholeBeatGrid('fresh-half')?.halfBarDrop, { beatMs: 129 * 500, jumpDb: 20.25 });
+  const g = fitOf('fresh-half');
+  assert.equal(g.downbeatPhase, 'drop');
+  assert.equal(phaseOf(g), 2, 'drop one beat after the majority: the bar line moves two beats');
+  assert.equal(fittedGridDecision(g).bars, true);
+
+  measureGrid = gridOf(agreeingDownbeats);
+  db.upsertTrackMeta('fresh-agree', { title: 'Agree', artist: 'Fixture', fileSize: BYTES });
+  requests.length = 0;
+  try {
+    assert.equal((await prepareWholeBeatGrid('fresh-agree', 'cpu')).outcome, 'measured');
+  } finally {
+    measureGrid = gridOf(halfBarDownbeats);
+  }
+  assert.deepEqual(requests.map(r => r.facet), ['beat_grid'], 'outside the half-bar case no drop is measured');
+  assert.equal('halfBarDrop' in rawOf('fresh-agree'), false);
+});
+
+test('a failed drop request still saves the grid, without a drop: its bars stay held', async () => {
+  db.upsertTrackMeta('fresh-fail', { title: 'Fail', artist: 'Fixture', fileSize: BYTES });
+  const saved = dropAnswer;
+  dropAnswer = { status: 'failed', reason: 'decode failed' };
+  try {
+    assert.equal((await prepareWholeBeatGrid('fresh-fail', 'cpu')).outcome, 'measured');
+  } finally {
+    dropAnswer = saved;
+  }
+  assert.equal('halfBarDrop' in rawOf('fresh-fail'), false);
+  const g = fitOf('fresh-fail');
+  assert.equal(g.downbeatPhase, null);
+  assert.equal(fittedGridDecision(g).bars, false);
+});
+
+test('the drop-only run measures stored grids in the case, keeps beats and revision, and the fit moves', async () => {
+  sql().prepare('DELETE FROM tracks').run();
+  sql().prepare('DELETE FROM whole_track_beat_grids').run();
+  storeOld('old-half', gridOf(halfBarDownbeats));
+  storeOld('old-agree', gridOf(agreeingDownbeats));
+  storeOld('old-done', { ...gridOf(halfBarDownbeats), halfBarDrop: { beatMs: 64_000, jumpDb: 18 } }, 2);
+  const before = rowOf('old-half');
+  const rawBefore = rawOf('old-half');
+  const fitBefore = fitOf('old-half');
+  assert.equal(fitBefore.downbeatPhase, null, 'a stored grid without a drop: bars held');
+  assert.equal(fittedGridDecision(fitBefore).bars, false);
+  // A Stem Beats cue row keyed on the revision stays current.
+  if (db.stemBeatsCuesReady()) {
+    sql().prepare('INSERT OR REPLACE INTO stem_beats_cues (track_id, grid_revision, cues_json) VALUES (?, ?, ?)')
+      .run('old-half', before.revision, '{}');
+  }
+  const doneBefore = rowOf('old-done');
+
+  requests.length = 0;
+  const job = await runDrops();
+  assert.equal(job.status, 'complete', JSON.stringify(job));
+  assert.equal(job.kind, 'half-bar-drops');
+  assert.equal(job.total, 1, 'only the grid in the case without a drop');
+  assert.equal(job.ready, 1);
+  assert.equal(job.clearDrops, 1);
+  assert.deepEqual(requests.map(r => r.facet), ['half_bar_drop'], 'no Beat This request');
+
+  const after = rowOf('old-half');
+  assert.equal(after.revision, before.revision, 'the revision stays: the beats did not change');
+  assert.equal(after.encodingVersion, 2);
+  const rawAfter = rawOf('old-half');
+  assert.deepEqual(rawAfter, { ...rawBefore, halfBarDrop: { beatMs: 129 * 500, jumpDb: 20.25 } },
+    'every stored field and beat as before, the drop added');
+  if (db.stemBeatsCuesReady()) {
+    assert.equal(sql().prepare('SELECT grid_revision FROM stem_beats_cues WHERE track_id = ?').pluck().get('old-half'), before.revision);
+  }
+  const fitAfter = fitOf('old-half');
+  assert.equal(fitAfter.downbeatPhase, 'drop', 'the memo missed: the stored bytes moved');
+  assert.equal(phaseOf(fitAfter), 2);
+  assert.equal(fittedGridDecision(fitAfter).bars, true);
+  assert.equal(fitAfter.bpm, fitBefore.bpm, 'the tempo never moves');
+  assert.deepEqual(rowOf('old-done'), doneBefore, 'a grid with its drop is left alone');
+  assert.equal('halfBarDrop' in rawOf('old-agree'), false, 'a grid outside the case is left alone');
+
+  // Nothing left: a second run finds no work.
+  requests.length = 0;
+  assert.equal((await runDrops()).total, 0);
+  assert.equal(requests.length, 0);
+});
+
+test('a weak drop is stored and leaves the bars held', async () => {
+  storeOld('weak-half', gridOf(halfBarDownbeats));
+  const saved = dropAnswer;
+  dropAnswer = { status: 'ok', data: { half_bar_drop: { beatMs: 129 * 500, jumpDb: 14.99 } } };
+  try {
+    const job = await runDrops();
+    assert.equal(job.ready, 1);
+    assert.equal(job.clearDrops, 0);
+  } finally {
+    dropAnswer = saved;
+  }
+  assert.deepEqual(rawOf('weak-half').halfBarDrop, { beatMs: 129 * 500, jumpDb: 14.99 });
+  const g = fitOf('weak-half');
+  assert.equal(g.downbeatPhase, 'majority');
+  assert.equal(phaseOf(g), 0);
+  assert.equal(fittedGridDecision(g).bars, false);
+});
+
+test('the drop-only run pauses between tracks, and an analyzer without the request stops it', async () => {
+  storeOld('pause-a', gridOf(halfBarDownbeats));
+  storeOld('pause-b', gridOf(halfBarDownbeats));
+  let release!: () => void;
+  blockDrop = new Promise<void>(resolve => { release = resolve; });
+  const entered = new Promise<void>(resolve => { dropEntered = resolve; });
+  try {
+    assert.equal(backfill.startBeatGridBackfill(0, false, () => false, undefined, false, undefined, false, false, true), true);
+    await entered;
+    assert.equal(backfill.pauseBeatGridBackfill(true), true);
+  } finally {
+    dropEntered = null;
+    blockDrop = null;
+    release();
+  }
+  for (let i = 0; i < 150 && !backfill.beatGridStatus().job?.waiting; i++) await delay(10);
+  const paused = backfill.beatGridStatus().job!;
+  assert.equal(paused.waiting, true);
+  assert.equal(paused.ready, 1, 'the track in flight finished, the next waits');
+  assert.equal(backfill.pauseBeatGridBackfill(false), true);
+  for (let i = 0; i < 300 && backfill.beatGridStatus().job?.status === 'running'; i++) await delay(10);
+  assert.equal(backfill.beatGridStatus().job?.ready, 2);
+
+  storeOld('old-analyzer', gridOf(halfBarDownbeats));
+  unknownFacet = true;
+  try {
+    const job = await runDrops();
+    assert.equal(job.status, 'failed');
+    assert.match(job.error ?? '', /update the analyzer/);
+  } finally {
+    unknownFacet = false;
+  }
+  assert.equal('halfBarDrop' in rawOf('old-analyzer'), false);
+});
+
+test('the admin body: the drop-only run is a flag beside the limit', () => {
+  assert.deepEqual(beatGridBackfillBodySchema.parse({ halfBarDropsOnly: true, limit: 0 }),
+    { halfBarDropsOnly: true, limit: 0, refresh: false });
+  assert.equal(beatGridBackfillBodySchema.safeParse({ halfBarDropsOnly: 'yes' }).success, false);
+});

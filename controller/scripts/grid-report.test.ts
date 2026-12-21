@@ -9,7 +9,8 @@
 //     grid), a drifting tempo as no-steady-grid;
 //   - the report never writes: the database file is byte-identical after;
 //   - --limit, --json, and a refused bad argument;
-//   - the memo: keyed on (track id, revision), bounded.
+//   - the memo: keyed on (track id, revision), bounded, and missed when the
+//     row's stored bytes move under the same revision (a half-bar drop added).
 // Run: npm test -- grid-report
 
 import assert from 'node:assert/strict';
@@ -136,6 +137,15 @@ test('the memo: one fit per (track, revision), bounded', () => {
   const remeasured = fitted.fittedGridForRow({ ...row, revision: 'r2', gridJson: JSON.stringify(half) });
   assert.notEqual(remeasured, first, 'a new revision is fitted again');
   assert.equal(remeasured.ok && remeasured.grid.bpm, 120);
+  // The same revision gaining its half-bar drop: the stored bytes moved, the
+  // fit is taken again and places the bar line.
+  const halfRow = { ...row, revision: 'r3', gridJson: JSON.stringify(half) };
+  const held = fitted.fittedGridForRow(halfRow);
+  assert.equal(held.ok && held.grid.downbeatPhase, null);
+  const dropRow = { ...halfRow, gridJson: JSON.stringify({ ...half, halfBarDrop: { beatMs: 64_500, jumpDb: 20 } }) };
+  const placed = fitted.fittedGridForRow(dropRow);
+  assert.equal(placed.ok && placed.grid.downbeatPhase, 'drop');
+  assert.equal(fitted.fittedGridForRow(dropRow), placed, 'the new bytes read the memo');
   for (let i = 0; i < fitted.MEMO_MAX + 10; i++) fitted.fittedGridForRow({ ...row, trackId: `x${i}`, gridJson: 'x' });
   assert.equal(fitted.fittedGridMemoSize(), fitted.MEMO_MAX);
   assert.notEqual(fitted.fittedGridForRow(row), first, 'the oldest entry was evicted');

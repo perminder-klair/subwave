@@ -12,7 +12,10 @@
 //   - the whole-track grid's shape (integer ms) goes in as it is;
 //   - Python's rounding: half to even;
 //   - the half-bar choice, once a drop is measured (placeHalfBar), and its
-//     absence on a stored grid: downbeatPhase null, bars held.
+//     absence on a stored grid: downbeatPhase null, bars held;
+//   - the line the drop is measured over (halfBarDropLine): the main
+//     segment, only in the half-bar case, on the same answer placeHalfBar
+//     reads.
 // Run: npm test -- grid-fit
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -184,4 +187,32 @@ test('a whole-track grid in the half-bar case: the drop places the bar line, no 
   assert.deepEqual(a, fitWholeTrackGrid(agreeing));
   assert.equal(placeHalfBar({ segments: [], beatsPerBar: 3, coverage: 1, residualS: 0, downbeatAgreement: 0.5, downbeatHalfbar: 1, mainSegment: 0 },
     { beatMs: 0, jumpDb: 30 }), null, 'not 4/4');
+});
+
+test('the drop is asked for only in the half-bar case, over the main segment\'s line', async () => {
+  const { halfBarDropClear, halfBarDropLine } = await import('../src/music/grid-fit.js');
+  const beatsMs = Array.from({ length: 256 }, (_, i) => 1000 + i * 500);
+  const half = { beatsMs, downbeatsMs: Array.from({ length: 64 }, (_, j) => 1000 + (j * 4 + (j % 8 < 5 ? 0 : 2)) * 500) };
+  const line = halfBarDropLine(half)!;
+  assert.ok(line, 'in the case: a line');
+  assert.ok(Math.abs(line.anchorS - 1) < 1e-9 && Math.abs(line.periodS - 0.5) < 1e-9, JSON.stringify(line));
+  assert.equal(line.lastK, 255);
+  // Every grid placeHalfBar would leave alone gets no line.
+  const agreeing = { beatsMs, downbeatsMs: Array.from({ length: 64 }, (_, j) => 1000 + (j * 4 + 1) * 500) };
+  assert.equal(halfBarDropLine(agreeing), null, 'the downbeats agree');
+  const offBeat = { beatsMs, downbeatsMs: Array.from({ length: 64 }, (_, j) => 1000 + (j * 4 + [0, 2, 1, 2][(j >> 2) % 4]) * 500) };
+  assert.equal(halfBarDropLine(offBeat), null, 'a quarter of the bars a beat off: half-bar share under 0.9');
+  const threeFour = { beatsMs: beatsMs.slice(0, 255), downbeatsMs: Array.from({ length: 85 }, (_, j) => 1000 + j * 3 * 500) };
+  assert.equal(halfBarDropLine(threeFour), null, 'not 4/4');
+  assert.equal(halfBarDropLine({ beatsMs: beatsMs.slice(0, 8), downbeatsMs: [1000] }), null, 'no grid');
+  // The line and the choice read the same answer: a drop on it places the bar.
+  for (const g of [half, agreeing, offBeat, threeFour]) {
+    const withDrop = fitWholeTrackGrid({ ...g, durationMs: 130_000, halfBarDrop: { beatMs: 1000 + 129 * 500, jumpDb: 20 } })!;
+    assert.equal(withDrop.downbeatPhase === 'drop', halfBarDropLine(g) !== null);
+  }
+  // Clear: found, and a jump of at least 15 dB.
+  assert.equal(halfBarDropClear({ beatMs: 1000, jumpDb: 15 }), true);
+  assert.equal(halfBarDropClear({ beatMs: 1000, jumpDb: 14.99 }), false);
+  assert.equal(halfBarDropClear({ beatMs: null, jumpDb: 30 }), false);
+  assert.equal(halfBarDropClear({ beatMs: 1000, jumpDb: null }), false);
 });
