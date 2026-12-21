@@ -8,12 +8,17 @@
 // nothing does: the only reader is the read-only report
 // (scripts/grid-report.ts); the trust rules are fitted-grid-policy.ts.
 //
-// The memo. A fit belongs to one grid measurement: the row's `revision`
-// changes whenever the grid is measured again, so (track id, revision) is the
-// key, and a re-measured grid misses the memo instead of reading a stale fit.
-// The map is bounded (MEMO_MAX, oldest evicted first) so a whole-library walk
-// cannot grow it without limit.
+// The memo. A fit belongs to one stored grid: the row's `revision` changes
+// whenever the grid is measured again, so (track id, revision) is the key, and
+// a re-measured grid misses the memo instead of reading a stale fit. A row can
+// also gain its half-bar drop without being measured again (whole-beat-grid.ts
+// prepareHalfBarDrop): the beats are the same, so the revision stays, and the
+// Stem Beats cues and stem windows keyed on it stay valid. The fit does
+// change, so each entry also keeps a digest of the stored bytes and a row
+// whose bytes moved misses. The map is bounded (MEMO_MAX, oldest evicted
+// first) so a whole-library walk cannot grow it without limit.
 
+import { createHash } from 'node:crypto';
 import { parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 import { fitWholeTrackGrid, gridMissReason, type FittedGrid, type GridMissReason } from './grid-fit.js';
 import type { WholeTrackBeatGrid } from '../schemas/beat-grid.js';
@@ -24,13 +29,26 @@ export type FittedGridResult =
   | { ok: false; reason: GridMissReason | 'unreadable' };
 
 export const MEMO_MAX = 2000;
-const memo = new Map<string, FittedGridResult>();
+const memo = new Map<string, { bytes: string; result: FittedGridResult }>();
 
-// The fit of a decoded grid, unmemoised. The stored grid carries no half-bar
-// drop measurement, so a grid in the half-bar case keeps `downbeatPhase` null
-// (grid-fit.ts header) and its bars are held by the policy.
-export function fitStoredGrid(grid: Pick<WholeTrackBeatGrid, 'beatsMs' | 'downbeatsMs' | 'durationMs'>): FittedGridResult {
-  const fitted = fitWholeTrackGrid({ beatsMs: grid.beatsMs, downbeatsMs: grid.downbeatsMs, durationMs: grid.durationMs });
+// What the row stores, as a digest: its encoding and payload.
+function storedBytes(row: StoredGridRow): string {
+  const h = createHash('sha256');
+  h.update(String(row.encodingVersion ?? '')).update('\u0000').update(row.gridJson ?? '').update('\u0000');
+  if (row.gridBlob) h.update(row.gridBlob);
+  return h.digest('base64');
+}
+
+// The fit of a decoded grid, unmemoised. A grid in the half-bar case places
+// its bar line with the drop it stores (`halfBarDrop`); without one it keeps
+// `downbeatPhase` null (grid-fit.ts header) and its bars are held by the
+// policy.
+export function fitStoredGrid(
+  grid: Pick<WholeTrackBeatGrid, 'beatsMs' | 'downbeatsMs' | 'durationMs' | 'halfBarDrop'>,
+): FittedGridResult {
+  const fitted = fitWholeTrackGrid({
+    beatsMs: grid.beatsMs, downbeatsMs: grid.downbeatsMs, durationMs: grid.durationMs, halfBarDrop: grid.halfBarDrop,
+  });
   return fitted ? { ok: true, grid: fitted } : { ok: false, reason: gridMissReason(grid.beatsMs) };
 }
 
@@ -43,19 +61,21 @@ export interface StoredGridRow {
   encodingVersion: number | null;
 }
 
-// The fit of one stored row, memoised on (track id, revision).
+// The fit of one stored row, memoised on (track id, revision) and checked
+// against the stored bytes.
 export function fittedGridForRow(row: StoredGridRow): FittedGridResult {
   const key = `${row.trackId}\u0000${row.revision}`;
+  const bytes = storedBytes(row);
   const hit = memo.get(key);
-  if (hit) {
+  memo.delete(key);
+  if (hit && hit.bytes === bytes) {
     // Refresh its place: the oldest unused entry goes first.
-    memo.delete(key);
     memo.set(key, hit);
-    return hit;
+    return hit.result;
   }
   const grid = parseStoredWholeBeatGrid(row.gridJson, row.gridBlob, row.encodingVersion);
   const result: FittedGridResult = grid ? fitStoredGrid(grid) : { ok: false, reason: 'unreadable' };
-  memo.set(key, result);
+  memo.set(key, { bytes, result });
   if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value!);
   return result;
 }

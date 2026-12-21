@@ -324,6 +324,7 @@ interface WorkerMessage {
   facets?: Record<string, WorkerFacetAnswer>;
   whole_beat_grid?: unknown;
   stem_beats_cues?: unknown;
+  half_bar_drop?: unknown;
   stem_beats_window?: unknown;
   stem_beats_audition?: unknown;
   beat_grid_source?: unknown;
@@ -1438,7 +1439,8 @@ const readsWholeFile = (body: Record<string, unknown>) =>
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
 // reach it), so it needs the URL and the whole-file timeout too.
 const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
-  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues'));
+  || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues'
+    || f === 'half_bar_drop'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1664,6 +1666,35 @@ export async function requestStemBeatsCues(songId: string, grid: WholeTrackBeatG
     whole_beat_grid_opt_in: true, stem_beats_grid: grid,
   }, { deadlineMs });
   return result.facets?.stem_beats_cues;
+}
+
+// The half-bar drop of a stored whole-track grid (analyze_worker.py
+// half_bar_drop): the audio is read again and measured on `line`, the grid
+// line the controller fitted (grid-fit.ts halfBarDropLine); Beat This does not
+// run and no beat comes back. `source` is the stored grid's fingerprint: the
+// worker refuses another recording.
+export async function requestHalfBarDrop(
+  songId: string,
+  source: BeatGridSource,
+  line: { anchorS: number; periodS: number; lastK: number },
+  localPath?: string,
+  deadlineMs?: number,
+): Promise<WorkerFacetAnswer | undefined> {
+  if (deadlineMs === undefined && !await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
+  const body = {
+    ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    facets: ['half_bar_drop'],
+    whole_beat_grid_opt_in: true,
+    half_bar_drop_line: { source, ...line },
+  };
+  let result: WorkerMessage;
+  try {
+    result = await rawFacetRequest(body, { deadlineMs });
+  } catch (err) {
+    if (!localPath || !(err instanceof AnalyzerPathUnavailableError)) throw err;
+    result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) }, { deadlineMs });
+  }
+  return result.facets?.half_bar_drop;
 }
 
 export interface StemBeatsWindowRequest {
