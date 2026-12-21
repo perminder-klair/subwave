@@ -42,12 +42,14 @@ function storedBytes(row: StoredGridRow): string {
 // The fit of a decoded grid, unmemoised. A grid in the half-bar case places
 // its bar line with the drop it stores (`halfBarDrop`); without one it keeps
 // `downbeatPhase` null (grid-fit.ts header) and its bars are held by the
-// policy.
+// policy. The kicks it stores (`kickBeats`) ride along while they are on the
+// fit's main segment.
 export function fitStoredGrid(
-  grid: Pick<WholeTrackBeatGrid, 'beatsMs' | 'downbeatsMs' | 'durationMs' | 'halfBarDrop'>,
+  grid: Pick<WholeTrackBeatGrid, 'beatsMs' | 'downbeatsMs' | 'durationMs' | 'halfBarDrop' | 'kickBeats'>,
 ): FittedGridResult {
   const fitted = fitWholeTrackGrid({
     beatsMs: grid.beatsMs, downbeatsMs: grid.downbeatsMs, durationMs: grid.durationMs, halfBarDrop: grid.halfBarDrop,
+    kickBeats: grid.kickBeats,
   });
   return fitted ? { ok: true, grid: fitted } : { ok: false, reason: gridMissReason(grid.beatsMs) };
 }

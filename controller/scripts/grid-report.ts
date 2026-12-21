@@ -13,7 +13,10 @@
 //   --bars-on-main-segment
 //                  decide with the policy's main-segment case on (its
 //                  `barsOnMainSegment` option, off by default). The counts
-//                  name what the case adds either way.
+//                  name what the case adds either way;
+//   --bars-from-kicks
+//                  decide with the kick case on (`barsFromKicks`, off by
+//                  default). The kick verdicts are counted either way.
 //
 // Per track: the stored tempo (tracks.bpm, the head analysis), the fitted
 // tempo, the fit's residual, coverage and main-segment share, whether the
@@ -46,6 +49,10 @@ export interface GridReportTrack {
   // A 2-beat fit re-read as 4/4 in the half-bar case (grid-fit.ts, THE
   // TWO-BEAT FOLD).
   twoBeatFolded: boolean;
+  // The kick case's verdict (with `barsFromKicks` on, whether or not this run
+  // decided with it), and the accepted move in beats; null outside the case.
+  kickVerdict: string | null;
+  kickShift: number | null;
   miss: string | null;
   tempoTrusted: boolean;
   barsTrusted: boolean;
@@ -69,6 +76,8 @@ export interface GridReportSummary {
   // clear drop placed (bars trusted).
   twoBeatFolded: number;
   twoBeatFoldedPlaced: number;
+  // The kick case's verdicts (with `barsFromKicks` on, either way).
+  kicks: { accepted: number; moved: number; held: number; unconfirmed: number; unmeasured: number };
   // Tempo trusted and the stored tempo more than 1 % away from the fitted one.
   tempoDiffers: number;
 }
@@ -83,17 +92,21 @@ export function parseGridReportArgs(args: readonly string[]): GridReportOptions 
   if (limit != null && (!Number.isInteger(limit) || limit < 1)) throw new Error('--limit must be a positive whole number');
   const db = value('--db');
   if (args.includes('--db') && !db) throw new Error('--db needs a path');
-  return { limit, json: args.includes('--json'), db: db ?? null, policy: { barsOnMainSegment: args.includes('--bars-on-main-segment') } };
+  return {
+    limit, json: args.includes('--json'), db: db ?? null,
+    policy: { barsOnMainSegment: args.includes('--bars-on-main-segment'), barsFromKicks: args.includes('--bars-from-kicks') },
+  };
 }
 
 function entryOf(row: { trackId: string; artist: string | null; title: string | null; bpm: number | null },
-  fit: FittedGridResult, d: FittedGridDecision): GridReportTrack {
+  fit: FittedGridResult, d: FittedGridDecision, kick: FittedGridDecision['kick']): GridReportTrack {
   const g = fit.ok ? fit.grid : null;
   return {
     trackId: row.trackId, artist: row.artist, title: row.title,
     storedBpm: row.bpm != null && Number.isFinite(row.bpm) && row.bpm > 0 ? row.bpm : null,
     fittedBpm: g?.bpm ?? null, residualMs: g?.residualMs ?? null, coverage: g?.coverage ?? null,
     mainShare: g?.mainShare ?? null, beatsPerBar: g?.beatsPerBar ?? null, twoBeatFolded: g?.twoBeatFolded === true,
+    kickVerdict: kick?.verdict ?? null, kickShift: kick?.shift ?? null,
     miss: fit.ok ? null : fit.reason,
     tempoTrusted: d.bpm, barsTrusted: d.bars, held: d.held,
   };
@@ -121,7 +134,7 @@ export function gridReport(
     const summary: GridReportSummary = {
       grids: 0, fitted: 0, missNoBeat: 0, missNoSteadyGrid: 0, unreadable: 0,
       tempoTrusted: 0, tempoRefined: 0, barsTrusted: 0, barsOnMainSegment: 0, barsHeldHalfBar: 0,
-      twoBeatFolded: 0, twoBeatFoldedPlaced: 0, tempoDiffers: 0,
+      twoBeatFolded: 0, twoBeatFoldedPlaced: 0, kicks: { accepted: 0, moved: 0, held: 0, unconfirmed: 0, unmeasured: 0 }, tempoDiffers: 0,
     };
     const tracks: GridReportTrack[] = [];
     for (const row of rows) {
@@ -130,7 +143,14 @@ export function gridReport(
       const onMain = policy.barsOnMainSegment === true
         ? decision.mainSegment
         : fittedGridDecision(fit.ok ? fit.grid : null, row.bpm, { ...policy, barsOnMainSegment: true }).mainSegment;
-      const e = entryOf(row, fit, decision);
+      const kick = policy.barsFromKicks === true
+        ? decision.kick
+        : fittedGridDecision(fit.ok ? fit.grid : null, row.bpm, { ...policy, barsFromKicks: true }).kick;
+      const e = entryOf(row, fit, decision, kick);
+      if (kick) {
+        summary.kicks[kick.verdict]++;
+        if (kick.shift) summary.kicks.moved++;
+      }
       tracks.push(e);
       summary.grids++;
       if (fit.ok) summary.fitted++;
@@ -176,6 +196,8 @@ export function formatGridReport(
     `tempo trusted and more than 1 % from the stored tempo: ${s.tempoDiffers}`,
     `bars trusted: ${s.barsTrusted} (${pct(s.barsTrusted, s.grids)}); held in the half-bar case with no drop measured: ${s.barsHeldHalfBar}`,
     `2-beat fits read as 4/4 in the half-bar case: ${s.twoBeatFolded}, ${s.twoBeatFoldedPlaced} of them placed by a clear drop`,
+    `bars from the kicks (--bars-from-kicks${policy.barsFromKicks === true ? '' : ', off'}): ${s.kicks.accepted} accepted (${s.kicks.moved} moved two beats), ` +
+      `${s.kicks.held} held, ${s.kicks.unconfirmed} unconfirmed, ${s.kicks.unmeasured} with no kicks measured`,
     policy.barsOnMainSegment === true
       ? `bars on the main segment (--bars-on-main-segment): ${s.barsOnMainSegment} of those trusted; without it, ${s.barsTrusted - s.barsOnMainSegment}`
       : `bars on the main segment (--bars-on-main-segment, off): ${s.barsOnMainSegment} more would be trusted with it, ${s.barsTrusted + s.barsOnMainSegment} in all`,

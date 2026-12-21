@@ -1669,9 +1669,10 @@ export async function requestStemBeatsCues(songId: string, grid: WholeTrackBeatG
 }
 
 // The half-bar drop of a stored whole-track grid (analyze_worker.py
-// half_bar_drop): the audio is read again and measured on `line`, the grid
-// line the controller fitted (grid-fit.ts halfBarDropLine); Beat This does not
-// run and no beat comes back. `source` is the stored grid's fingerprint: the
+// half_bar_drop), and with `kicks` the kicks on the same line: the audio is
+// read again and measured on `line`, the grid line the controller fitted
+// (grid-fit.ts mainSegmentLine); Beat This does not run and no beat comes
+// back. `source` is the stored grid's fingerprint: the
 // worker refuses another recording.
 export async function requestHalfBarDrop(
   songId: string,
@@ -1679,6 +1680,7 @@ export async function requestHalfBarDrop(
   line: { anchorS: number; periodS: number; lastK: number },
   localPath?: string,
   deadlineMs?: number,
+  kicks = false,
 ): Promise<WorkerFacetAnswer | undefined> {
   if (deadlineMs === undefined && !await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
   const body = {
@@ -1686,6 +1688,9 @@ export async function requestHalfBarDrop(
     facets: ['half_bar_drop'],
     whole_beat_grid_opt_in: true,
     half_bar_drop_line: { source, ...line },
+    // The kicks on the same line too (analyze_worker.py beat_kicks); an
+    // analyzer from before them answers without.
+    ...(kicks ? { half_bar_drop_kicks: true } : {}),
   };
   let result: WorkerMessage;
   try {

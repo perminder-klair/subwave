@@ -18,6 +18,12 @@
 //     THE TWO-BEAT FOLD), so the drop-only run takes it too; a 2/4 reading
 //     is left alone;
 //   - a weak drop is stored and leaves the bars held;
+//   - the kicks on the same line (THE KICKS): asked in the same request for
+//     every grid whose bars are held only for their downbeat phase (a new
+//     grid too), stored with the line as `kickBeats`, read by the trust rules'
+//     kick case; a grid held for its phase outside the half-bar case gets its
+//     kicks and no drop; an analyzer that answers without them stops a run
+//     that wants only the kicks;
 //   - the admin route takes the run alone, with a limit.
 // Run: npm test -- half-bar-drop
 import assert from 'node:assert/strict';
@@ -58,9 +64,12 @@ const gridOf = (downbeatsMs: number[]) => ({
 let measureGrid = gridOf(halfBarDownbeats);
 let dropAnswer: object = { status: 'ok', data: { half_bar_drop: { beatMs: 129 * 500, jumpDb: 20.25 } } };
 let unknownFacet = false;
+// The kicks the sidecar answers when asked, per beat of the line it was sent
+// (null: an analyzer from before the kicks, answering the drop alone).
+let kicksFor: ((beats: number) => string) | null = (beats) => '0'.repeat(beats);
 let blockDrop: Promise<void> | null = null;
 let dropEntered: (() => void) | null = null;
-const requests: Array<{ facet: string; line?: Record<string, unknown> }> = [];
+const requests: Array<{ facet: string; line?: Record<string, unknown>; kicks?: unknown }> = [];
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const send = (value: object) => res.end(JSON.stringify(value));
@@ -69,12 +78,15 @@ const sidecar = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
   const facet = payload.facets[0] as string;
-  requests.push({ facet, line: payload.half_bar_drop_line });
+  requests.push({ facet, line: payload.half_bar_drop_line, kicks: payload.half_bar_drop_kicks });
   if (facet === 'half_bar_drop') {
     if (unknownFacet) return send({ ok: false, error: "unknown facet 'half_bar_drop' (known: head, loudness)" });
     dropEntered?.();
     if (blockDrop) await blockDrop;
-    return send({ ok: true, facets: { half_bar_drop: dropAnswer } });
+    const answer = dropAnswer as { status: string; data?: { half_bar_drop?: object } };
+    const kicks = payload.half_bar_drop_kicks === true && kicksFor && answer.data?.half_bar_drop
+      ? kicksFor(payload.half_bar_drop_line.lastK + 1) : null;
+    return send({ ok: true, facets: { half_bar_drop: kicks ? { ...answer, data: { half_bar_drop: { ...answer.data!.half_bar_drop, kicks } } } : answer } });
   }
   if (facet === 'beat_grid') {
     return send({ ok: true, facets: { beat_grid: { status: 'ok', data: { whole_beat_grid: measureGrid, beat_grid_device: 'cpu' } } } });
@@ -147,6 +159,11 @@ test('a new grid in the half-bar case gets its drop in the same preparation; out
   assert.ok(Math.abs((line.anchorS as number) - 0) < 1e-9 && Math.abs((line.periodS as number) - 0.5) < 1e-9, JSON.stringify(line));
   assert.equal(line.lastK, 255);
   assert.deepEqual(cachedWholeBeatGrid('fresh-half')?.halfBarDrop, { beatMs: 129 * 500, jumpDb: 20.25 });
+  // Its bars are held only for their downbeat phase until the drop is read:
+  // the kicks are asked on the same line, in the same request, and stored
+  // with it.
+  assert.equal(requests[1].kicks, true);
+  assert.deepEqual(cachedWholeBeatGrid('fresh-half')?.kickBeats, { anchorMs: 0, periodUs: 500_000, hits: '0'.repeat(256) });
   const g = fitOf('fresh-half');
   assert.equal(g.downbeatPhase, 'drop');
   assert.equal(phaseOf(g), 2, 'drop one beat after the majority: the bar line moves two beats');
@@ -210,8 +227,9 @@ test('the drop-only run measures stored grids in the case, keeps beats and revis
   assert.equal(after.revision, before.revision, 'the revision stays: the beats did not change');
   assert.equal(after.encodingVersion, 2);
   const rawAfter = rawOf('old-half');
-  assert.deepEqual(rawAfter, { ...rawBefore, halfBarDrop: { beatMs: 129 * 500, jumpDb: 20.25 } },
-    'every stored field and beat as before, the drop added');
+  assert.deepEqual(rawAfter, {
+    ...rawBefore, halfBarDrop: { beatMs: 129 * 500, jumpDb: 20.25 }, kickBeats: { anchorMs: 0, periodUs: 500_000, hits: '0'.repeat(256) },
+  }, 'every stored field and beat as before, the drop and the kicks added');
   if (db.stemBeatsCuesReady()) {
     assert.equal(sql().prepare('SELECT grid_revision FROM stem_beats_cues WHERE track_id = ?').pluck().get('old-half'), before.revision);
   }
@@ -270,6 +288,65 @@ test('a weak drop is stored and leaves the bars held', async () => {
   assert.equal(g.downbeatPhase, 'majority');
   assert.equal(phaseOf(g), 0);
   assert.equal(fittedGridDecision(g).bars, false);
+});
+
+// Downbeats on three phases (agreement 0.5, half-bar share 0.75): bars held
+// for their downbeat phase, outside the half-bar case.
+const splitDownbeats = Array.from({ length: 64 }, (_, j) => (j * 4 + [0, 2, 1, 2][(j >> 2) % 4]) * 500);
+// The kick back after each break on beat 0 (6 quiet bars, the entry, 8 full
+// bars, per cycle): two beats from the fitted line, which sits on beat 2.
+const kicksTwoOn = (beats: number) => Array.from({ length: beats }, (_, b) => (b % 60 >= 24 && b % 60 < 56 ? '1' : '0')).join('');
+
+test('the drop-only run also measures the kicks of a grid held for its downbeat phase, without a drop', async () => {
+  sql().prepare('DELETE FROM tracks').run();
+  sql().prepare('DELETE FROM whole_track_beat_grids').run();
+  storeOld('split', gridOf(splitDownbeats));
+  storeOld('split-done', { ...gridOf(splitDownbeats), kickBeats: { anchorMs: 0, periodUs: 500_000, hits: '0'.repeat(256) } }, 2);
+  const before = fitOf('split');
+  assert.ok(before.downbeatAgreement! < 0.75 && before.downbeatHalfbar! < 0.9, JSON.stringify(before));
+  assert.equal(fittedGridDecision(before, null, { barsFromKicks: true }).kick?.verdict, 'unmeasured');
+  const doneBefore = rowOf('split-done');
+  const saved = kicksFor;
+  kicksFor = kicksTwoOn;
+  requests.length = 0;
+  try {
+    const job = await runDrops();
+    assert.equal(job.status, 'complete', JSON.stringify(job));
+    assert.equal(job.total, 1, 'the grid with kicks measured is left alone');
+    assert.equal(job.kicksMeasured, 1);
+    assert.equal(job.clearDrops, 0);
+  } finally {
+    kicksFor = saved;
+  }
+  assert.deepEqual(requests.map(r => [r.facet, r.kicks]), [['half_bar_drop', true]]);
+  assert.equal(requests[0].line!.lastK, 255);
+  const raw = rawOf('split');
+  assert.equal('halfBarDrop' in raw, false, 'outside the half-bar case no drop is stored');
+  assert.deepEqual(raw.kickBeats, { anchorMs: 0, periodUs: 500_000, hits: kicksTwoOn(256) });
+  assert.equal(rowOf('split').revision, `rev-split`);
+  assert.deepEqual(rowOf('split-done'), doneBefore);
+  // The trust rules read them: with the kick case on, the line moves two beats.
+  const after = fitOf('split');
+  assert.equal(after.kickBeats?.hits, kicksTwoOn(256));
+  const d = fittedGridDecision(after, null, { barsFromKicks: true });
+  assert.deepEqual([d.bars, d.kick?.verdict, d.kick?.shift], [true, 'accepted', 2]);
+  assert.equal(fittedGridDecision(after).bars, false, 'off: held as before');
+  assert.equal((await runDrops()).total, 0, 'nothing left');
+});
+
+test('kicks wanted alone from an analyzer that does not measure them: the run stops with a reason', async () => {
+  storeOld('split-old', gridOf(splitDownbeats));
+  const saved = kicksFor;
+  kicksFor = null;
+  try {
+    const job = await runDrops();
+    assert.equal(job.status, 'failed', JSON.stringify(job));
+    assert.match(job.error ?? '', /does not measure the kicks/);
+  } finally {
+    kicksFor = saved;
+  }
+  assert.equal('kickBeats' in rawOf('split-old'), false);
+  assert.equal((await runDrops()).ready, 1, 'a current analyzer measures it');
 });
 
 test('the drop-only run pauses between tracks, and an analyzer without the request stops it', async () => {

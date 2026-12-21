@@ -4857,19 +4857,92 @@ def half_bar_drop_line(line):
     return float(anchor), float(period), last_k
 
 
-def half_bar_drop(audio, sr, anchor_s, period_s, last_k):
+def half_bar_drop(audio, sr, anchor_s, period_s, last_k, kicks=False):
     """The drop over a fitted grid line (anchor_s + period_s * k, k = 0 ..
     last_k): {"beatMs": the drop beat's time in ms or None, "jumpDb": the jump
     in dB, 2 places, or None}. None, None when the line is too short or too
-    close to the ends for a drop; the controller then keeps the bars held."""
+    close to the ends for a drop; the controller then keeps the bars held.
+    With `kicks`, also "kicks": which of the line's beats carry a kick
+    (beat_kicks), one "1" or "0" per beat."""
     import numpy as np
 
     beats = anchor_s + period_s * np.arange(int(last_k) + 1)
     drop_k, jump = drop_beat(audio, sr, beats)
-    return {
+    out = {
         "beatMs": None if drop_k is None else round(float(beats[drop_k]) * 1000),
         "jumpDb": None if jump is None else round(float(jump), 2),
     }
+    if kicks:
+        out["kicks"] = "".join("1" if k else "0" for k in beat_kicks(audio, sr, beats))
+    return out
+
+
+# The kicks on a grid line (bars from the kicks). Where the bar line is held
+# only for its downbeat phase (the half-bar case without a clear drop, or
+# downbeats that agree on no phase), the beat the kick comes back on after a
+# break tells beat 1 apart: the controller regroups these per-beat kicks into
+# bars of every phase and scores them (src/music/bar-phase-policy.ts). The
+# measure is the one those rules were calibrated on: per beat, the largest
+# rise of the < KICK_LOWPASS_HZ envelope (4th-order Butterworth low-pass,
+# causal; |x| averaged over KICK_ENVELOPE_S) within KICK_WINDOW_S either side
+# of the beat; a beat carries a kick when that rise reaches KICK_HIT_SHARE of
+# the line's KICK_REF_PERCENTILE-th percentile rise, so the test reads the
+# same on any master. Filtered in HALF_BAR_DROP_BLOCK_S blocks with
+# HALF_BAR_DROP_MARGIN_S of audio before each (the causal filter's start-up).
+KICK_LOWPASS_HZ = 150.0
+KICK_ENVELOPE_S = 0.002
+KICK_WINDOW_S = 0.05
+KICK_HIT_SHARE = 0.3
+KICK_REF_PERCENTILE = 90
+
+
+def beat_kick_rises(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Per beat, the largest rise of the low-passed envelope within
+    KICK_WINDOW_S of it (0.0 when the window runs past the audio). Pure:
+    numpy + scipy."""
+    import numpy as np
+    import scipy.signal as ss
+
+    t = np.asarray(beat_times, dtype=float)
+    n = len(t)
+    out = np.zeros(n)
+    if n == 0:
+        return out
+    sos = ss.butter(4, KICK_LOWPASS_HZ, "lowpass", fs=sr, output="sos")
+    margin = int(HALF_BAR_DROP_MARGIN_S * sr)
+    w = int(KICK_WINDOW_S * sr)
+    n2 = max(1, int(round(KICK_ENVELOPE_S * sr)))
+    centres = [int(v * sr) for v in t]
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and centres[j] - centres[i] <= block_s * sr:
+            j += 1
+        lo = max(0, centres[i] - w - margin)
+        hi = min(len(y), centres[j - 1] + w + margin)
+        if hi > lo:
+            x = ss.sosfilt(sos, np.asarray(y[lo:hi], dtype=np.float64))
+            np.abs(x, out=x)
+            env = ss.oaconvolve(x, np.ones(n2) / n2, mode="same")
+            rise = np.diff(env, prepend=env[0])
+            np.maximum(rise, 0, out=rise)
+            for q in range(i, j):
+                c = centres[q]
+                if c + w < len(y):
+                    out[q] = float(rise[max(0, c - w) - lo:c + w - lo].max())
+        i = j
+    return out
+
+
+def beat_kicks(y, sr, beat_times, block_s=HALF_BAR_DROP_BLOCK_S):
+    """Which beats carry a kick (header): a list of booleans, one per beat."""
+    import numpy as np
+
+    rises = beat_kick_rises(y, sr, beat_times, block_s)
+    if len(rises) == 0:
+        return []
+    ref = float(np.percentile(rises, KICK_REF_PERCENTILE))
+    return [bool(h > 0 and h >= KICK_HIT_SHARE * ref) for h in rises]
 
 
 def track_whole_grid(cpu_tracker, audio, librosa, device):
@@ -4981,7 +5054,7 @@ def whole_beat_grid_facet(librosa, req, name):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
         if name == "half_bar_drop":
-            drop = half_bar_drop(audio, BT_SR, *line)
+            drop = half_bar_drop(audio, BT_SR, *line, kicks=req.get("half_bar_drop_kicks") is True)
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during the drop measurement")
             return _ok({"half_bar_drop": drop})
