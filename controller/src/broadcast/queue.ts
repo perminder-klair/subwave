@@ -2192,8 +2192,8 @@ class Queue {
     // Uncapped: after a jingle seam the track is first heard in the future,
     // and the whole wait is still ahead of its end (#2519).
     const startedMs = effectiveStartedAtMs(cur, nowMs, { uncapped: true });
-    let durSec = Number(cur.track?.duration) || 0;
-    if (!durSec && cur.track?.id) durSec = Number(library.get(cur.track.id)?.durationSec) || 0;
+    // The same ladder as playableSecOf, so the walk's base and its rows agree.
+    const durSec = cur.track ? knownDurationSec(cur.track) : 0;
     const remaining = remainingSec(
       nowMs,
       startedMs,
@@ -2271,13 +2271,14 @@ class Queue {
   }
 
   // The seconds ITEM will air, or null when its length is unknown: the track's
-  // own duration, else its library row's (agent picks carry no length), after
-  // any cue already stamped. An unsent item has no cap or trim-tail cue yet,
-  // since the drain stamps those, so its span is the tagged length until then.
-  // The one duration ladder every queue clock uses.
+  // own duration, else its library row's (agent picks carry no length), the
+  // decoded length when the source overstates it (music/track-duration.ts, the
+  // ladder the cap and the drain read too), after any cue already stamped. An
+  // unsent item has no cap or trim-tail cue yet, since the drain stamps those,
+  // so its span is that length until then. The one duration ladder every
+  // queue clock uses.
   playableSecOf(item: QueueItem): number | null {
-    let d = Number(item.track?.duration) || 0;
-    if (!d && item.track?.id) d = Number(library.get(item.track.id)?.durationSec) || 0;
+    const d = item.track ? knownDurationSec(item.track) : 0;
     if (!d) return null;
     return playableDurationSec(d, item.cueOutSec ?? null, item.cueInSec ?? null);
   }
