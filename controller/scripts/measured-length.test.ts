@@ -7,12 +7,13 @@
 // more than SOURCE_OVERSTATES_SEC shorter, every length reader takes it. These
 // tests go through the DB, because the ladder reads the decoded length there.
 import assert from 'node:assert/strict';
-import { createTempDir } from './test-utils/temp-dir.js';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-process.env.STATE_DIR = createTempDir(path.join(tmpdir(), 'subwave-measured-length-'));
+const stateDir = createTempDir(path.join(tmpdir(), 'subwave-measured-length-'));
+process.env.STATE_DIR = stateDir;
 
 const settings = await import('../src/settings.js');
 await settings.load();
@@ -67,6 +68,16 @@ test('the length cap judges the decoded length', () => {
   assert.equal(aboveKnownTrackCeiling({ id: 'unmeasured', duration: 1901 }, 600), true);
 });
 
+test('the coast pool judges the cap on the decoded length', async () => {
+  const { createPoolBuilder } = await import('../src/broadcast/auto-pool.js');
+  const b = createPoolBuilder({ recentIds: new Set(), recentKeys: new Set(), targetPool: 10, maxPerArtist: 10, selectionMaxSec: 600 } as any);
+  b.take('test', [
+    { id: 'overstated', title: 'o', artist: 'O', duration: 1901 },
+    { id: 'unmeasured', title: 'u', artist: 'U', duration: 1901 },
+  ], 10);
+  assert.deepEqual(b.pool.map(t => t.id), ['overstated']);
+});
+
 test('queue clocks: a row ahead and the track on air run on the decoded length', () => {
   const item = { track: { id: 'overstated', title: 'o', artist: 'A', duration: 1901 }, sent: true } as any;
   assert.equal(queue.playableSecOf(item), 319);
@@ -82,4 +93,9 @@ test('queue clocks: a row ahead and the track on air run on the decoded length',
   } finally {
     queue.current = savedCurrent;
   }
+});
+
+test.after(async () => {
+  db.close();
+  await removeTempDir(stateDir);
 });
