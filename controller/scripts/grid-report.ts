@@ -9,7 +9,11 @@
 //   --json         one JSON document (summary + one entry per track) instead
 //                  of the text table;
 //   --db <path>    another library database (default: library.db in the
-//                  active station's state dir).
+//                  active station's state dir);
+//   --bars-on-main-segment
+//                  decide with the policy's main-segment case on (its
+//                  `barsOnMainSegment` option, off by default). The counts
+//                  name what the case adds either way.
 //
 // Per track: the stored tempo (tracks.bpm, the head analysis), the fitted
 // tempo, the fit's residual, coverage and main-segment share, whether the
@@ -20,12 +24,13 @@
 import Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import { fittedGridForRow, type FittedGridResult } from '../src/music/fitted-grid.js';
-import { fittedGridDecision, type FittedGridDecision } from '../src/music/fitted-grid-policy.js';
+import { fittedGridDecision, type FittedGridDecision, type FittedGridPolicyOptions } from '../src/music/fitted-grid-policy.js';
 
 export interface GridReportOptions {
   limit: number | null;
   json: boolean;
   db: string | null;
+  policy: FittedGridPolicyOptions;
 }
 
 export interface GridReportTrack {
@@ -53,6 +58,9 @@ export interface GridReportSummary {
   tempoTrusted: number;
   tempoRefined: number;
   barsTrusted: number;
+  // Bars the main-segment case trusts (with its option on), whether or not
+  // this run decided with it: off, these are held on coverage.
+  barsOnMainSegment: number;
   barsHeldHalfBar: number;
   // Tempo trusted and the stored tempo more than 1 % away from the fitted one.
   tempoDiffers: number;
@@ -68,7 +76,7 @@ export function parseGridReportArgs(args: readonly string[]): GridReportOptions 
   if (limit != null && (!Number.isInteger(limit) || limit < 1)) throw new Error('--limit must be a positive whole number');
   const db = value('--db');
   if (args.includes('--db') && !db) throw new Error('--db needs a path');
-  return { limit, json: args.includes('--json'), db: db ?? null };
+  return { limit, json: args.includes('--json'), db: db ?? null, policy: { barsOnMainSegment: args.includes('--bars-on-main-segment') } };
 }
 
 function entryOf(row: { trackId: string; artist: string | null; title: string | null; bpm: number | null },
@@ -86,7 +94,11 @@ function entryOf(row: { trackId: string; artist: string | null; title: string | 
 
 // Reads every `ready` grid (up to the limit) from the database at `path`,
 // opened read-only. Throws when the file or the grid table is missing.
-export function gridReport(path: string, limit: number | null): { summary: GridReportSummary; tracks: GridReportTrack[] } {
+export function gridReport(
+  path: string,
+  limit: number | null,
+  policy: FittedGridPolicyOptions = {},
+): { summary: GridReportSummary; tracks: GridReportTrack[] } {
   if (!existsSync(path)) throw new Error(`no database at ${path}`);
   const d = new Database(path, { readonly: true, fileMustExist: true });
   try {
@@ -101,12 +113,15 @@ export function gridReport(path: string, limit: number | null): { summary: GridR
       }>;
     const summary: GridReportSummary = {
       grids: 0, fitted: 0, missNoBeat: 0, missNoSteadyGrid: 0, unreadable: 0,
-      tempoTrusted: 0, tempoRefined: 0, barsTrusted: 0, barsHeldHalfBar: 0, tempoDiffers: 0,
+      tempoTrusted: 0, tempoRefined: 0, barsTrusted: 0, barsOnMainSegment: 0, barsHeldHalfBar: 0, tempoDiffers: 0,
     };
     const tracks: GridReportTrack[] = [];
     for (const row of rows) {
       const fit = fittedGridForRow(row);
-      const decision = fittedGridDecision(fit.ok ? fit.grid : null, row.bpm);
+      const decision = fittedGridDecision(fit.ok ? fit.grid : null, row.bpm, policy);
+      const onMain = policy.barsOnMainSegment === true
+        ? decision.mainSegment
+        : fittedGridDecision(fit.ok ? fit.grid : null, row.bpm, { ...policy, barsOnMainSegment: true }).mainSegment;
       const e = entryOf(row, fit, decision);
       tracks.push(e);
       summary.grids++;
@@ -117,6 +132,7 @@ export function gridReport(path: string, limit: number | null): { summary: GridR
       if (decision.bpm) summary.tempoTrusted++;
       if (decision.refined) summary.tempoRefined++;
       if (decision.bars) summary.barsTrusted++;
+      if (onMain) summary.barsOnMainSegment++;
       if (decision.halfBarHeld) summary.barsHeldHalfBar++;
       if (decision.bpm && e.storedBpm != null && e.fittedBpm != null && Math.abs(e.fittedBpm / e.storedBpm - 1) > 0.01) summary.tempoDiffers++;
     }
@@ -129,7 +145,10 @@ export function gridReport(path: string, limit: number | null): { summary: GridR
 const num = (v: number | null, digits: number) => (v == null ? '-' : v.toFixed(digits));
 const pct = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(1)} %` : '-');
 
-export function formatGridReport(r: { summary: GridReportSummary; tracks: GridReportTrack[] }): string[] {
+export function formatGridReport(
+  r: { summary: GridReportSummary; tracks: GridReportTrack[] },
+  policy: FittedGridPolicyOptions = {},
+): string[] {
   const lines = ['track\tstored bpm\tfitted bpm\tresidual ms\tcoverage\tmain share\ttempo\tbars\twhy held'];
   for (const t of r.tracks) {
     const name = [t.artist, t.title].filter(Boolean).join(' - ') || t.trackId;
@@ -146,6 +165,9 @@ export function formatGridReport(r: { summary: GridReportSummary; tracks: GridRe
     `tempo trusted: ${s.tempoTrusted} (${pct(s.tempoTrusted, s.grids)}), ${s.tempoRefined} of them by refining the stored tempo`,
     `tempo trusted and more than 1 % from the stored tempo: ${s.tempoDiffers}`,
     `bars trusted: ${s.barsTrusted} (${pct(s.barsTrusted, s.grids)}); held in the half-bar case with no drop measured: ${s.barsHeldHalfBar}`,
+    policy.barsOnMainSegment === true
+      ? `bars on the main segment (--bars-on-main-segment): ${s.barsOnMainSegment} of those trusted; without it, ${s.barsTrusted - s.barsOnMainSegment}`
+      : `bars on the main segment (--bars-on-main-segment, off): ${s.barsOnMainSegment} more would be trusted with it, ${s.barsTrusted + s.barsOnMainSegment} in all`,
   );
   return lines;
 }
@@ -158,9 +180,9 @@ export async function main(argv: readonly string[], log: (line: string) => void 
       const { STATE_DIR } = await import('../src/config.js');
       path = `${STATE_DIR}/library.db`;
     }
-    const report = gridReport(path, opts.limit);
+    const report = gridReport(path, opts.limit, opts.policy);
     if (opts.json) log(JSON.stringify(report, null, 2));
-    else for (const line of formatGridReport(report)) log(line);
+    else for (const line of formatGridReport(report, opts.policy)) log(line);
     return 0;
   } catch (err) {
     log(`[grid-report] ${(err as Error).message}`);

@@ -17,8 +17,13 @@
 //     and a metrical disagreement (x2, x0.5, 3:2, x1.26) still needs the
 //     coverage. No head tempo (null/0/NaN/absent): the coverage rule alone.
 //   - The 200 BPM ceiling and the steady share hold whatever else passes.
-//   - The fit's residual and main share gate nothing (the rescue they fed is
-//     not part of these rules).
+//   - The fit's residual and main share gate nothing while the main-segment
+//     case's option is off (the default).
+//   - With `barsOnMainSegment` on, a grid held on coverage whose tempo passed
+//     by the refinement may stand its bar line on the main segment: coverage
+//     >= 0.6, main share >= 0.8, residual <= 8 ms, steady >= 0.9, 4 beats a
+//     bar, each an inclusive edge, a missing figure never rescued, and the
+//     downbeat test unchanged (agreement, or a drop-placed half-bar).
 // Run: npm test -- fitted-grid-policy
 
 import test from 'node:test';
@@ -35,6 +40,7 @@ test('the thresholds', () => {
   assert.deepEqual(FITTED_GRID_TRUST, {
     minCoverage: 0.8, minSteadyShare: 0.6, maxBpm: 200, refineBand: 0.1,
     minDownbeatAgreement: 0.75, minHalfbar: 0.9, minDropDb: 15,
+    mainSegment: { minCoverage: 0.6, minMainShare: 0.8, maxResidualMs: 8, minSteadyShare: 0.9, beatsPerBar: 4 },
   });
 });
 
@@ -208,4 +214,81 @@ test('the residual and the main share gate nothing; a main segment never rescues
   assert.equal(d.bpm, true);
   assert.equal(d.bars, false);
   assert.deepEqual(d.held, ['bars: coverage 0.7']);
+  assert.equal(d.mainSegment, false);
+  assert.deepEqual(fittedGridDecision({ ...refine, coverage: 0.7, residualMs: 3, mainShare: 0.95 }, 123.05, { barsOnMainSegment: false }), d);
+});
+
+// The main-segment case. A clean main body under the coverage gate: coverage
+// 0.7, residual 3 ms, main share 0.95, steady ~0.92 (refine's segment), the
+// tempo refining a head of 123.05.
+const ON = { barsOnMainSegment: true };
+const clean = { ...refine, coverage: 0.7, residualMs: 3, mainShare: 0.95 };
+
+test('the main-segment case: on, a clean main body stands the bar line on its own', () => {
+  const d = fittedGridDecision(clean, 123.05, ON);
+  assert.equal(d.bpm, true);
+  assert.equal(d.bars, true);
+  assert.equal(d.mainSegment, true);
+  assert.equal(d.refined, true);
+  assert.deepEqual(d.held, []);
+  // A covered grid never needs it: mainSegment stays false.
+  const covered = fittedGridDecision(base, 123.05, ON);
+  assert.equal(covered.bars, true);
+  assert.equal(covered.mainSegment, false);
+  assert.deepEqual(covered, { ...fittedGridDecision(base, 123.05), mainSegment: false });
+});
+
+test('the main-segment case: every threshold is an inclusive edge', () => {
+  const bars = (over: object) => fittedGridDecision({ ...clean, ...over }, 123.05, ON).bars;
+  assert.equal(bars({ coverage: 0.6 }), true);
+  assert.equal(bars({ coverage: 0.599 }), false);
+  assert.equal(bars({ mainShare: 0.8 }), true);
+  assert.equal(bars({ mainShare: 0.799 }), false);
+  assert.equal(bars({ residualMs: 8 }), true);
+  assert.equal(bars({ residualMs: 8.1 }), false);
+  assert.equal(bars({ beatsPerBar: 3 }), false);
+  assert.equal(bars({ beatsPerBar: 2 }), false, 'a 2-beat reading is never rescued');
+  // The steady share at 0.9 exactly (1,000 s decoded, 900 s on the main tempo).
+  const steadyAt = (beats: number) => ({ ...clean, bpm: 120, decodedMs: 1_000_000, segments: [{ anchorMs: 0, periodUs: 500_000, beats, downbeatMs: 0 }] });
+  assert.equal(steadyShare(steadyAt(1801)), 0.9);
+  assert.equal(fittedGridDecision(steadyAt(1801), 118, ON).bars, true);
+  assert.equal(fittedGridDecision(steadyAt(1800), 118, ON).bars, false);
+});
+
+test('the main-segment case: a missing figure is never rescued, and the held message names the misses', () => {
+  for (const missing of [{ mainShare: null }, { residualMs: null }, { mainShare: undefined }, { residualMs: Number.NaN }]) {
+    assert.equal(fittedGridDecision({ ...clean, ...missing }, 123.05, ON).bars, false, JSON.stringify(missing));
+  }
+  const d = fittedGridDecision({ ...clean, coverage: 0.55, residualMs: 11, beatsPerBar: 2 }, 123.05, ON);
+  assert.equal(d.bpm, true);
+  assert.deepEqual(d.held, ['bars: coverage 0.55 (main segment: coverage 0.55, residual 11 ms, 2 beats a bar)']);
+});
+
+test('the main-segment case: only for a tempo the refinement passed', () => {
+  // No head, or one on another metrical level: the tempo is held, no rescue.
+  assert.equal(fittedGridDecision(clean, null, ON).bars, false);
+  assert.equal(fittedGridDecision(clean, 62, ON).bpm, false);
+  assert.equal(fittedGridDecision(clean, 62, ON).mainSegment, false);
+  // The steady share and the ceiling still hold the tempo first.
+  const unsteady = fittedGridDecision({ ...clean, segments: [{ anchorMs: 480, periodUs: 483871, beats: 300, downbeatMs: 480 }] }, 123.05, ON);
+  assert.equal(unsteady.bpm, false);
+  assert.equal(unsteady.bars, false);
+});
+
+test('the main-segment case: the downbeat test still applies unchanged', () => {
+  const split = fittedGridDecision({ ...clean, downbeatAgreement: 0.53 }, 123.05, ON);
+  assert.equal(split.bars, false);
+  assert.equal(split.mainSegment, false);
+  assert.deepEqual(split.held, ['bars: downbeat agreement 0.53']);
+  // The half-bar case on a main segment: held without a drop (halfBarHeld),
+  // trusted with a clear one.
+  const half = { ...clean, downbeatAgreement: 0.53, downbeatHalfbar: 0.98 };
+  const held = fittedGridDecision(half, 123.05, ON);
+  assert.equal(held.bars, false);
+  assert.equal(held.halfBarHeld, true);
+  assert.equal(fittedGridDecision(half, 123.05).halfBarHeld, false, 'off: held on coverage, not the half-bar case');
+  const placed = fittedGridDecision({ ...half, downbeatPhase: 'drop', downbeatDropDb: 18 }, 123.05, ON);
+  assert.equal(placed.bars, true);
+  assert.equal(placed.mainSegment, true);
+  assert.equal(fittedGridDecision({ ...clean, segments: [{ ...clean.segments[0], downbeatMs: null }] }, 123.05, ON).bars, false);
 });

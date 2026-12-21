@@ -5,8 +5,9 @@
 //
 // Only what the timestamps alone can decide. The inputs are the fit's own
 // figures plus, optionally, the track's stored tempo (tracks.bpm, the head
-// analysis's librosa reading). No setting changes the decision, and no
-// measurement beyond the stored beat and downbeat times is assumed.
+// analysis's librosa reading). No setting changes the decision: its options
+// (FittedGridPolicyOptions, each off when absent) are the caller's arguments,
+// and with every one off no measurement beyond the stored grid is assumed.
 //
 // The thresholds were set on a 300-track dry run of real whole-track grids,
 // checked track by track, and are kept as they were there.
@@ -59,13 +60,24 @@
 //   bpm  = (covered || refines) && steady >= 0.6 && bpm <= 200
 //   bars = bpm && covered && phased && (agreement >= 0.75 || halfbarTrusted)
 //
-// Left out on purpose: the fit's residual and main-segment share are reported
-// with the decision but gate nothing. Their one use in these rules was a
-// rescue: standing the bar line on a main segment clean enough on its own
-// (residual <= 8 ms, main share >= 0.8) when whole-track coverage misses,
-// kept behind an operator switch that is off by default. With it off the
-// decision above is the whole rule, so the conservative default is what is
-// here; a rescue would come with its own change.
+// Or, the main-segment case (`barsOnMainSegment`, a policy option, off by
+// default: off, the decision above is the whole rule and the fit's residual
+// and main share gate nothing). Coverage is hits over EVERY detected beat, so
+// extra off-beat detections and the lost beats of a breakdown pull it under
+// the gate on a grid whose main body is as clean as any covered one. When the
+// tempo already passed by the refinement (it agrees with the head on the
+// metrical level), the bar line may stand on the main segment instead of
+// whole-track coverage: coverage >= mainSegment.minCoverage (0.6), the main
+// segment on >= minMainShare (0.8) of the track, a fit residual <=
+// maxResidualMs (8 ms), the main tempo on >= minSteadyShare (0.9) of the
+// track, and 4 beats a bar (a 2-beat reading leaves beat 1 against beat 3
+// open: never rescued). The downbeat test below still applies unchanged, and
+// a missing main share or residual is never rescued. The values are those of
+// the same rule as a running station applies it to its own grids, unchanged.
+// So, with the option on:
+//   bars = bpm && (covered || (refines && coverage >= 0.6 && mainShare >= 0.8
+//          && residualMs <= 8 && steady >= 0.9 && beatsPerBar === 4))
+//          && phased && (agreement >= 0.75 || halfbarTrusted)
 
 import type { FittedGrid } from './grid-fit.js';
 
@@ -81,7 +93,21 @@ export const FITTED_GRID_TRUST = {
   // The half-bar case (header); grid-fit.ts placeHalfBar uses the same edges.
   minHalfbar: 0.9,            // downbeats on the dominant phase or two beats away
   minDropDb: 15,              // the drop that placed a half-bar grid's bar line
+  // The main-segment case (header), only with `barsOnMainSegment` on.
+  mainSegment: {
+    minCoverage: 0.6,
+    minMainShare: 0.8,
+    maxResidualMs: 8,
+    minSteadyShare: 0.9,
+    beatsPerBar: 4,
+  },
 } as const;
+
+// The policy's options. Absent = off: the decision before the option existed.
+// No setting reads them yet: a caller passes them.
+export interface FittedGridPolicyOptions {
+  barsOnMainSegment?: boolean;
+}
 
 // The fit's figures the decision reads. The half-bar and quality fields are
 // optional: absent reads as null.
@@ -97,9 +123,11 @@ export interface FittedGridDecision {
   // The tempo passed by the refinement alone (coverage under the gate).
   refined: boolean;
   // The bars are held only because the grid is in the half-bar case and no
-  // drop placed its bar line (header; a stored grid never carries one): the
-  // case a later drop measurement would decide.
+  // drop placed its bar line (header): the case a drop measurement decides.
   halfBarHeld: boolean;
+  // The bar line stands on the main segment, not on whole-track coverage (the
+  // main-segment case; only with `barsOnMainSegment` on).
+  mainSegment: boolean;
 }
 
 // The share of the track on the main tempo: every segment within
@@ -131,9 +159,27 @@ export function halfbarTrusted(g: Pick<FittedGridShape, 'downbeatHalfbar' | 'dow
 const r2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100);
 const f2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? 'n/a' : v.toFixed(2));
 
-export function fittedGridDecision(g: FittedGridShape | null | undefined, headBpm?: number | null): FittedGridDecision {
+// The main-segment case's own figures (header), each threshold an inclusive
+// edge; the inputs that miss, for the held message (empty: it passes).
+function mainSegmentMisses(g: FittedGridShape, steady: number | null): string[] {
+  const m = FITTED_GRID_TRUST.mainSegment;
+  const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+  const out: string[] = [];
+  if (!ok(g.coverage) || g.coverage < m.minCoverage) out.push(`coverage ${r2(g.coverage)}`);
+  if (!ok(g.mainShare) || g.mainShare < m.minMainShare) out.push(`main segment on ${r2(g.mainShare)}`);
+  if (!ok(g.residualMs) || g.residualMs > m.maxResidualMs) out.push(`residual ${r2(g.residualMs)} ms`);
+  if (!ok(steady) || steady < m.minSteadyShare) out.push(`steady ${r2(steady)}`);
+  if (g.beatsPerBar !== m.beatsPerBar) out.push(`${g.beatsPerBar ?? 'n/a'} beats a bar`);
+  return out;
+}
+
+export function fittedGridDecision(
+  g: FittedGridShape | null | undefined,
+  headBpm?: number | null,
+  opts: FittedGridPolicyOptions = {},
+): FittedGridDecision {
   if (!g || g.bpm == null || !Number.isFinite(g.bpm) || !g.segments.length) {
-    return { bpm: false, bars: false, steadyShare: null, held: ['no fitted grid'], refined: false, halfBarHeld: false };
+    return { bpm: false, bars: false, steadyShare: null, held: ['no fitted grid'], refined: false, halfBarHeld: false, mainSegment: false };
   }
   const steady = steadyShare(g);
   const held: string[] = [];
@@ -148,18 +194,23 @@ export function fittedGridDecision(g: FittedGridShape | null | undefined, headBp
   if ((steady ?? 0) < FITTED_GRID_TRUST.minSteadyShare) held.push(`steady tempo on ${r2(steady)} of the track`);
   if (g.bpm > FITTED_GRID_TRUST.maxBpm) held.push(`${g.bpm} BPM, above ${FITTED_GRID_TRUST.maxBpm}: possibly double time`);
   const bpm = held.length === 0;
+  // The main-segment case (header): only with the option on, only for a tempo
+  // the refinement passed (trusted without coverage: refined).
+  const misses = opts.barsOnMainSegment === true && bpm && !covered ? mainSegmentMisses(g, steady) : null;
+  const mainSegment = misses != null && misses.length === 0;
+  const barLine = covered || mainSegment;
   const phased = !!g.beatsPerBar && g.segments.some((s) => s.downbeatMs != null);
-  const bars = bpm && covered && phased &&
+  const bars = bpm && barLine && phased &&
     ((g.downbeatAgreement ?? 0) >= FITTED_GRID_TRUST.minDownbeatAgreement || halfbarTrusted(g));
-  if (bpm && !covered) {
-    held.push(`bars: coverage ${r2(g.coverage)}`);
+  if (bpm && !barLine) {
+    held.push(`bars: coverage ${r2(g.coverage)}` + (misses ? ` (main segment: ${misses.join(', ')})` : ''));
   } else if (bpm && !bars) {
     held.push(`bars: downbeat agreement ${r2(g.downbeatAgreement)}` +
       (g.downbeatHalfbar != null
         ? `, half-bar ${f2(g.downbeatHalfbar)}, ${g.downbeatPhase === 'drop' ? `drop ${g.downbeatDropDb} dB` : 'no clear drop'}`
         : ''));
   }
-  const halfBarHeld = bpm && covered && phased && !bars && g.beatsPerBar === 4 &&
+  const halfBarHeld = bpm && barLine && phased && !bars && g.beatsPerBar === 4 &&
     g.downbeatHalfbar != null && g.downbeatHalfbar >= FITTED_GRID_TRUST.minHalfbar && g.downbeatPhase !== 'drop';
-  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, halfBarHeld };
+  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, halfBarHeld, mainSegment: bars && mainSegment };
 }
