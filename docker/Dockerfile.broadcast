@@ -60,7 +60,10 @@ RUN dpkg-deb --fsys-tarfile /tmp/deb-multimedia-keyring.deb \
 # sudo: drop privileges to icecast2/liquidsoap. openssl: first-boot secret
 # generation. curl: liquidsoap's HTTPS Subsonic fetch + the entrypoint's
 # "icecast up yet" probe.
+# upgrade: the base image is pinned by digest, so Debian's security fixes since
+# it was built only arrive here. The pins above keep DMO out of it.
 RUN apt-get update -qq \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
         icecast2 \
         sudo \
