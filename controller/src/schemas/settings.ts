@@ -1188,6 +1188,13 @@ export const DJ_RECAP_LIMIT_BOUNDS: SettingsNumericBound = { min: 1, max: 50 };
 export const DJ_RECAP_MINUTES_BOUNDS: SettingsNumericBound = { min: 1, max: 240 };
 export const DJ_RECAP_CHARS_BOUNDS: SettingsNumericBound = { min: 40, max: 1000 };
 
+// Autonomous track-link cadence, decoupled from the persona frequency rungs:
+// 0 keeps the legacy ladder (queue/pure.ts pickLinkInterval), N >= 1 asks for a
+// link on every Nth queued track. Exists because a show-arc station wants a
+// link on nearly every track WITHOUT turning the director chatty — chatty also
+// opened the :50 banter slot and once cost a show its outro.
+export const TRACK_LINK_EVERY_BOUNDS: SettingsNumericBound = { min: 0, max: 12 };
+
 // DJ policy controls are grouped so future speaking/transition behaviour has
 // one stable home in Settings. A missing block remains the pre-existing off.
 export const djBehaviourPatchSchema = settingsBlockOf({
@@ -1210,6 +1217,10 @@ export const djBehaviourPatchSchema = settingsBlockOf({
   recapChars: settingsIntLike(
     DJ_RECAP_CHARS_BOUNDS,
     'djBehaviour.recapChars must be a whole number between 40 and 1000',
+  ),
+  trackLinkEvery: settingsIntLike(
+    TRACK_LINK_EVERY_BOUNDS,
+    'djBehaviour.trackLinkEvery must be a whole number between 0 and 12',
   ),
 });
 

@@ -396,7 +396,11 @@ export async function runIntro(
       try {
         const lines = await generateProgrammeExchange({ beat: 'intro', host: roster.host, guests: roster.guests, ...common });
         const castNames = [roster.host, ...roster.guests].map(p => p.name);
-        if (lines && await queue.announceExchange(lines, 'programme-intro', { castNames })) {
+        // streamLines: the show opens on the host's first line as soon as it is
+        // rendered, the rest of the dialog pipelining behind it — the atomic
+        // render of a five-line exchange put the first word minutes into the
+        // hour (queue.ts deliverExchangeStreaming).
+        if (lines && await queue.announceExchange(lines, 'programme-intro', { castNames, streamLines: true })) {
           return exchangeText(lines, castNames);
         }
       } catch (err) {

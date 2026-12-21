@@ -935,9 +935,13 @@ test('the last-minute release is NOT taken when the switch is on — it would de
   );
 });
 
-test('a programme beat held by a waiting clip is reported as lost, not as retrying', () => {
-  // The beat row samples `dueBeat` once, so a beat that cannot take its minute has
-  // no second chance; the log must say so rather than promise a retry.
+test('a programme beat fires past a waiting generic ident — the beat replaces it at the queue', () => {
+  // The beat row samples `dueBeat` once, so a beat held behind a waiting clip
+  // would have no second chance. A generic ident is replaceable by a beat
+  // (mayReplacePendingTalk), so the planner no longer holds the beat — it
+  // fires in its own minute and takes the one pending slot from the ident
+  // (which re-fires at its next slot). A clip the beat may NOT replace (an
+  // hourly check, banter) still holds it — see the no-gap test above.
   const r = makeReplay({
     betweenTracksOnly: true,
     pendingTalk: { kind: 'station-id', queuedAt: clockAt(33) },
@@ -945,11 +949,8 @@ test('a programme beat held by a waiting clip is reported as lost, not as retryi
     externalSlot: kind => (kind === 'programme' ? 'feature' : null),
   });
   r.tick(at(35));
-  assert.deepEqual(r.minutesOf('programme'), []);
-  assert.match(
-    r.logs[0],
-    /^\[programme\] slot feature missed — a station-id is rendered and waiting for the next track boundary; and it has no second chance$/,
-  );
+  assert.deepEqual(r.minutesOf('programme'), [35]);
+  assert.deepEqual(r.logs, []);
 });
 
 test('one talker per minute survives the switch — the loser waits, it does not also defer', () => {

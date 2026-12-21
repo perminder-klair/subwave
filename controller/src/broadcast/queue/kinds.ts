@@ -33,9 +33,15 @@ export function pendingVoiceValidForMs(queuedAt: number, nowMs: number): number 
 // paid for in tokens and TTS: only a handoff takes the boundary from a waiting
 // segment (it names the show, and a sign-off or greeting in front of an ident
 // is the exchange the mic-pass exists for), and a clip past its age limit is
-// dead anyway.
+// dead anyway. One more exception keeps the show's arc intact: a programme
+// beat (programme-intro/feature/outro) is a one-shot row with no second
+// chance, while the ident it displaces is generic and re-fires at its next
+// slot — so the beat takes the one pending slot from a waiting ident. The
+// displaced clip is logged where the slot changes hands (holdForNextTrack).
 export function mayReplacePendingTalk(incomingKind: string, pending: PendingTalk, nowMs: number): boolean {
-  return incomingKind === 'handoff' || pendingVoiceStale(pending.queuedAt, nowMs);
+  if (incomingKind === 'handoff') return true;
+  if (pendingVoiceStale(pending.queuedAt, nowMs)) return true;
+  return incomingKind.startsWith('programme-') && pending.kind === 'station-id';
 }
 // Kinds whose recap entries are de-duped. Skills are added at load time too.
 // 'handoff' is deliberately NOT deduped — its two lines (sign-off + greeting)

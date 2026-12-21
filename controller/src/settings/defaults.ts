@@ -304,6 +304,12 @@ export const DEFAULTS = {
     recapLimit: 10,
     recapMinutes: 120,
     recapChars: 140,
+    // 0 keeps the persona frequency ladder (queue/pure.ts pickLinkInterval);
+    // N >= 1 asks a track link on every Nth queued pick. The ladder conflated
+    // link cadence with the director's chattiness, so a show-arc station could
+    // not ask for a link on nearly every track without also opening the :50
+    // banter slot (which once cost a show its outro).
+    trackLinkEvery: 0,
   },
   // Show handover timing (#1576). How many station-clock minutes BEFORE a show
   // boundary the outgoing host signs off — the programme outro beat's window.

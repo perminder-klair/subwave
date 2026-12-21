@@ -61,7 +61,9 @@ import { optionalSegmentsAllowed } from './dj-budget.js';
 import { agenticTick, skillCatalog, runCapability } from '../skills/_agent.js';
 import { loadedCapabilities } from '../skills/loader.js';
 import { skillEligible } from '../skills/eligibility.js';
-import { getStationTimezone, onStationTimezoneChange, stationHourKey, stationHourStartProcessMinute, stationUtcOffsetMinutes } from '../time.js';
+import { getStationTimezone, onStationTimezoneChange, stationHourKey, stationHourStartProcessMinute, stationUtcOffsetMinutes, zonedParts } from '../time.js';
+import { handoverOffsetMinutes } from './handover-policy.js';
+import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
 import { sessionRollDue, stationPosition, type StationPosition } from './session-roll-policy.js';
 import { withTrace, pruneOldEvents } from '../observability/events.js';
 import * as archives from './archives.js';
@@ -915,6 +917,12 @@ function banterEligible(now: Date): boolean {
   const { show, guests } = settings.getOnAirRoster();
   if (!show?.banter || !guests.length) return false;  // solo show, or not opted in
   if (!shouldFire('banter', now)) return false;
+  // The second window (:50) runs into the sign-off's approach: a conversation
+  // held across the outro minute has cost a show its goodbye before (the
+  // boundary the farewell needs went to the exchange). Inside the outro zone
+  // (the outro opens at 60 − handover.offsetMinutes, :55 by default) the
+  // goodbye outranks banter outright, so the late window never fires.
+  if (zonedParts(now).minute >= 60 - handoverOffsetMinutes() - HANDOVER_OFFSET_STEP_MINUTES) return false;
   if (!djCallsAllowed()) return false;  // nobody listening — save the tokens and the breath
   if (!optionalSegmentsAllowed()) return false;  // over the daily token budget
   return true;

@@ -72,6 +72,10 @@ import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
 import { trackLineVoiceAllowed } from './voice-policy.js';
+import { zonedParts } from '../time.js';
+import { handoverOffsetMinutes } from './handover-policy.js';
+import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
+import { markerFilePresent } from './queue/voice-marker.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
 import { foldLabels, scriptLeakVerdict } from '../util/script-leak-policy.js';
@@ -3390,6 +3394,13 @@ class Queue {
     try {
       const safeText = normalizeForDisplay(text);
       const safeLogText = logText == null ? safeText : normalizeForDisplay(logText);
+      // The one signal a handoff never reached the stream: a mixer known to
+      // write voice markers writes one for every clip it plays, so a wait that
+      // expired with no marker is an unaired segment — the words-into-a-
+      // restarting-Liquidsoap case this log exists to catch.
+      if (airedAt == null && markerFilePresent()) {
+        this.log('error', `${kind}: handoff written but no air marker came back — the clip likely never reached the stream (mixer busy or restarting): ${safeText}`);
+      }
       this.log(kind, safeLogText);
       // A handoff remains merely QUEUED until Liquidsoap's live-edge marker
       // confirms that it reached listeners. A multi-line handoff settles on
@@ -3469,7 +3480,7 @@ class Queue {
   //
   // Each line is booth-logged speaker-prefixed and appended to the session
   // tagged with its speaker, so windowMessages names a guest's words as theirs.
-  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {}): Promise<boolean> {
+  async announceExchange(lines: { persona: Persona; text: string }[], kind = 'banter', opts: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean } = {}): Promise<boolean> {
     return (await this.deliverExchange(lines, kind, opts)).accepted;
   }
 
@@ -3487,11 +3498,22 @@ class Queue {
   async deliverExchange(
     lines: { persona: Persona; text: string }[],
     kind = 'banter',
-    { castNames = [], pauseTalkEligible = false }: { castNames?: readonly string[]; pauseTalkEligible?: boolean } = {},
+    { castNames = [], pauseTalkEligible = false, streamLines = false }: { castNames?: readonly string[]; pauseTalkEligible?: boolean; streamLines?: boolean } = {},
   ): Promise<ExchangeOutcome> {
     if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
       this.log('scheduler', `Dropped ${kind} exchange — the show handoff has already claimed this boundary`);
       return { accepted: false, reason: 'boundary-taken' };
+    }
+    // The programme intro cannot pay the atomic render's wall clock: every
+    // line rendered through a serializing TTS engine before the first one
+    // aired put the show's opening minutes into the hour. streamLines
+    // pipelines instead — line 1 airs the moment it is rendered, line N+1
+    // renders while line N plays. The cost is the atomic render itself: a
+    // mid-exchange engine failure strands the lines after it, logged at the
+    // line, never on air. Only an immediate-talk context takes it; a
+    // boundary-deferred intro keeps the atomic path.
+    if (streamLines && currentTalkAir() === 'immediate') {
+      return this.deliverExchangeStreaming(lines, kind, { castNames });
     }
     const rendered: { persona: Persona; text: string; wavPath: string }[] = [];
     // The whole cast, not just the line's own speaker: a model that prefixes a
@@ -3634,6 +3656,60 @@ class Queue {
     // separate segments to a Discord pipe.
     webhooks.notify('dj.say', {
       text: rendered.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
+      kind,
+    });
+    return { accepted: true };
+  }
+
+  // Pipelined exchange delivery (deliverExchange's streamLines): render line
+  // N+1 while line N plays. Mirrors the atomic path's per-line loop — same
+  // handoff-suppression check, same per-line bookkeeping — except the render
+  // is on demand, so the first word goes out after ONE engine call instead of
+  // the whole conversation's worth.
+  async deliverExchangeStreaming(
+    lines: { persona: Persona; text: string }[],
+    kind: string,
+    { castNames = [] }: { castNames?: readonly string[] } = {},
+  ): Promise<ExchangeOutcome> {
+    if (!lines.length) return { accepted: false };
+    const knownNames = [...castNames, ...lines.map(l => l.persona?.name).filter(Boolean) as string[]];
+    const renderLine = (l: { persona: Persona; text: string }): Promise<{ text: string; wavPath: string }> => {
+      const text = this.speakable(stripSpeakerLabel(l.text || '', knownNames), kind, { persona: l.persona, cast: lines.map(c => c.persona) });
+      if (!text) return Promise.reject(new Error('nothing speakable in the line'));
+      return this._speak(text, { kind, persona: l.persona }).then(wavPath => ({ text, wavPath }));
+    };
+    // Line 1's render is already running; each aired line kicks the next one
+    // off first, so the engine works through the conversation while the booth
+    // plays it.
+    let next = renderLine(lines[0]);
+    const aired: { persona: Persona; text: string }[] = [];
+    for (const [index, l] of lines.entries()) {
+      let clip: { text: string; wavPath: string };
+      try {
+        clip = await next;
+      } catch (err) {
+        this.log('error', `Exchange line ${index + 1}/${lines.length} failed to render — earlier lines stay aired, the rest of the dialog is cut: ${(err as Error).message}`);
+        break;
+      }
+      if (index + 1 < lines.length) next = renderLine(lines[index + 1]);
+      if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
+        this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
+        return { accepted: false, reason: 'boundary-taken' };
+      }
+      const seg: SegmentDesc = exchangeSegment({ ...l, text: clip.text }, kind);
+      try {
+        const handoff = await this._airVoice(config.liquidsoap.sayFile, clip.wavPath, clip.text, voiceGainDb(kind, l.persona), {
+          onQueued: q => this.onQueued(q, seg),
+        });
+        this.onSpoken(handoff, seg);
+        aired.push({ persona: l.persona, text: clip.text });
+      } catch (err) {
+        this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
+      }
+    }
+    if (!aired.length) return { accepted: false };
+    webhooks.notify('dj.say', {
+      text: aired.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
       kind,
     });
     return { accepted: true };
@@ -3882,6 +3958,18 @@ class Queue {
   pendingVoiceTalk(): PendingTalk | null {
     const p = this._pendingVoice;
     return p ? { kind: p.kind, queuedAt: p.t } : null;
+  }
+
+  // The final HANDOVER_OFFSET_STEP_MINUTES of a programme hour — the run-up to
+  // the sign-off (the outro opens at 60 − handover.offsetMinutes, :55 by
+  // default, so the zone is :50 on). Boundaries there belong to the outro, so
+  // a pick made now attaches no track link (see runPickCycle). Background
+  // hours keep their links: there is no sign-off to feed.
+  outroZoneNow(now = new Date()): boolean {
+    if (!settings.resolveActiveShow(now)?.programme) return false;
+    const minute = zonedParts(now).minute;
+    const outroOpens = 60 - handoverOffsetMinutes();
+    return minute >= outroOpens - HANDOVER_OFFSET_STEP_MINUTES;
   }
 
   // Discard a scheduled-but-unaired deferred segment. A mic-pass supersedes an
@@ -5591,9 +5679,24 @@ class Queue {
     if (this.autoLink && isAutonomous && this.history[0]) {
       this.tracksUntilLink--;
       if (this.tracksUntilLink <= 0) {
-        this.tracksUntilLink = pickLinkInterval();
+        // djBehaviour.trackLinkEvery pins the interval per queued track,
+        // decoupled from the persona frequency ladder (0 keeps pickLinkInterval's
+        // ladder): a show-arc station asks for a link on nearly every track
+        // without turning the director chatty — chatty once opened the :50
+        // banter slot and cost the show its outro.
+        const every = settings.get().djBehaviour?.trackLinkEvery || 0;
+        this.tracksUntilLink = every > 0 ? every : pickLinkInterval();
         wantLink = true;
       }
+    }
+    // A boundary that carries the track's own line cannot carry boundary-
+    // deferred speech too (airPendingVoice holds for any boundary with a track
+    // line), so the boundary this link would take belongs to whoever is
+    // already waiting: an ident, banter, a feature or the sign-off. And in the
+    // run-up to the outro minute it belongs to the sign-off itself. Skip the
+    // link in both cases; the cadence re-arms on the next pick.
+    if (wantLink && (this.pendingVoiceTalk() || this.outroZoneNow())) {
+      wantLink = false;
     }
     this.pickerBusy = true;
     (async () => {

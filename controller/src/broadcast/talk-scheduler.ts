@@ -6,7 +6,7 @@ import {
   BANTER_SLOTS, BANTER_WINDOW_MINUTES, BANTER_MIN_GAP_MS,
 } from './banter-policy.js';
 import { HANDOVER_OFFSET_STEP_MINUTES } from '../schemas/settings.js';
-import { pendingVoiceValidForMs } from './queue/kinds.js';
+import { mayReplacePendingTalk, pendingVoiceValidForMs } from './queue/kinds.js';
 import type { PendingTalk } from './queue/kinds.js';
 import { zonedParts } from '../time.js';
 
@@ -350,7 +350,19 @@ function pendingOutlivesWindow(row: TalkSlot, slot: string, pending: PendingTalk
 function pendingHolds(
   row: TalkSlot, slot: string, minute: number, pending: PendingTalk, p: TalkTickInput,
 ): boolean {
-  if (p.betweenTracksOnly) return pendingVoiceValidForMs(pending.queuedAt, p.now.getTime()) > 0;
+  if (p.betweenTracksOnly) {
+    // The programme beats are external one-shot rows: held behind a waiting
+    // clip they would miss their only fire minute (no retry — see canRetry).
+    // When the waiting clip is one a beat may replace (mayReplacePendingTalk:
+    // a generic ident), the hold protected nothing — it only starved the beat
+    // (seen live: a feature at :35 missed on a station-id waiting for its
+    // boundary). A clip the beat may NOT replace (an hourly check, banter)
+    // still holds the row: firing would render into a declined slot.
+    if (row.opens === 'external' && (!pending || mayReplacePendingTalk('programme-feature', pending, p.now.getTime()))) {
+      return false;
+    }
+    return pendingVoiceValidForMs(pending.queuedAt, p.now.getTime()) > 0;
+  }
   if (row.minGapMs === 0) return false;
   // Rows opening every minute cannot lose a finite chance, so pending speech holds them until it
   // airs. Finite-window retry bounds would never hold these rows. #1539, #1619.

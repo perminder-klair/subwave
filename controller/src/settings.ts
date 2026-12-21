@@ -124,6 +124,7 @@ import {
   PICKER_ALBUM_HOURS_BOUNDS,
   SHORTLIST_PASSES_BOUNDS,
   STREAM_BUFFER_SECONDS_BOUNDS,
+  TRACK_LINK_EVERY_BOUNDS,
   STREAM_COUNTRY_HEADER_RE,
   STREAM_GEOIP_DB_PATH_MAX,
   STREAM_MAX_LISTENERS_BOUNDS,
@@ -734,6 +735,11 @@ export async function load() {
         stored.djBehaviour?.recapChars,
         DEFAULTS.djBehaviour.recapChars,
         DJ_RECAP_CHARS_BOUNDS,
+      ),
+      trackLinkEvery: parsedIntIn(
+        stored.djBehaviour?.trackLinkEvery,
+        DEFAULTS.djBehaviour.trackLinkEvery,
+        TRACK_LINK_EVERY_BOUNDS,
       ),
     },
     // Repaired rather than refused, like ducking above: an offset the talk
