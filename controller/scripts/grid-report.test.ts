@@ -9,6 +9,8 @@
 //     grid), a drifting tempo as no-steady-grid;
 //   - the report never writes: the database file is byte-identical after;
 //   - --limit, --json, and a refused bad argument;
+//   - --bars-on-main-segment: a clean main body held on coverage has its bars
+//     trusted with it, and the counts name that grid either way;
 //   - the memo: keyed on (track id, revision), bounded, and missed when the
 //     row's stored bytes move under the same revision (a half-bar drop added).
 // Run: npm test -- grid-report
@@ -49,6 +51,12 @@ const half = grid(halfBeats, Array.from({ length: 64 }, (_, j) => (j * 4 + (j % 
 // No steady pulse: beats spreading apart.
 const scatteredBeats = Array.from({ length: 60 }, (_, i) => Math.round(1000 * Math.sqrt(i) * 7.3));
 const scattered = grid(scatteredBeats, [scatteredBeats[0], scatteredBeats[4]], 60_000);
+// A clean 120 BPM main body with an extra off-beat detection after every third
+// beat from beat 16: coverage under 0.8, residual 0, the body on the whole
+// track. Its tempo refines the stored 118.
+const mainBeats = Array.from({ length: 400 }, (_, i) => i * 500);
+const mainExtras = mainBeats.filter((_, i) => i >= 16 && i % 3 === 0).map((t) => t + 250);
+const mainBody = grid([...mainBeats, ...mainExtras].sort((x, y) => x - y), mainBeats.filter((_, i) => i % 4 === 0), 200_000);
 
 const sql = db.requireDb();
 const putTrack = sql.prepare('INSERT INTO tracks (id, title, artist, bpm) VALUES (?, ?, ?, ?)');
@@ -68,6 +76,8 @@ putTrack.run('t4-broken', 'Broken', 'Artist D', 100);
 putGrid.run('t4-broken', 'not json', null, 0, 'ready', sha);
 putTrack.run('t5-sparse', 'Sparse', 'Artist E', 100);
 putGrid.run('t5-sparse', JSON.stringify(grid([0, 500], [0], 2000)), null, 0, 'sparse', sha);
+putTrack.run('t6-main', 'Main', 'Artist F', 118);
+putGrid.run('t6-main', JSON.stringify(mainBody), null, 0, 'ready', sha);
 db.close();
 
 const fileHash = () => createHash('sha256').update(readFileSync(dbPath)).digest('hex');
@@ -80,8 +90,8 @@ test('every ready grid is fitted and judged; sparse skipped, unreadable counted'
   fitted.clearFittedGridMemo();
   const before = fileHash();
   const { summary, tracks } = gridReport(dbPath, null);
-  assert.deepEqual(tracks.map((t) => t.trackId), ['t1-steady', 't2-half', 't3-scattered', 't4-broken']);
-  const [a, b, c, d] = tracks;
+  assert.deepEqual(tracks.map((t) => t.trackId), ['t1-steady', 't2-half', 't3-scattered', 't4-broken', 't6-main']);
+  const [a, b, c, d, e] = tracks;
   assert.equal(a.fittedBpm, 125);
   assert.equal(a.storedBpm, 123.05);
   assert.equal(a.coverage, 1);
@@ -99,10 +109,33 @@ test('every ready grid is fitted and judged; sparse skipped, unreadable counted'
   assert.equal(c.storedBpm, null);
   assert.equal(c.tempoTrusted, false);
   assert.equal(d.miss, 'unreadable');
+  assert.ok(e.coverage! > 0.6 && e.coverage! < 0.8, String(e.coverage));
+  assert.equal(e.tempoTrusted, true, 'refines the stored 118');
+  assert.equal(e.barsTrusted, false, 'off: held on coverage');
   assert.deepEqual(summary, {
-    grids: 4, fitted: 2, missNoBeat: 0, missNoSteadyGrid: 1, unreadable: 1,
-    tempoTrusted: 2, tempoRefined: 0, barsTrusted: 1, barsHeldHalfBar: 1, tempoDiffers: 1,
+    grids: 5, fitted: 3, missNoBeat: 0, missNoSteadyGrid: 1, unreadable: 1,
+    tempoTrusted: 3, tempoRefined: 1, barsTrusted: 1, barsOnMainSegment: 1, barsHeldHalfBar: 1, tempoDiffers: 2,
   });
+  assert.equal(fileHash(), before, 'the report wrote nothing');
+});
+
+test('--bars-on-main-segment: the main-segment case decides, counted both ways', async () => {
+  fitted.clearFittedGridMemo();
+  const before = fileHash();
+  const on = gridReport(dbPath, null, { barsOnMainSegment: true });
+  assert.equal(on.tracks.find((t) => t.trackId === 't6-main')!.barsTrusted, true);
+  assert.deepEqual(on.tracks.filter((t) => t.trackId !== 't6-main'), gridReport(dbPath, null).tracks.filter((t) => t.trackId !== 't6-main'));
+  assert.equal(on.summary.barsTrusted, 2);
+  assert.equal(on.summary.barsOnMainSegment, 1);
+  assert.deepEqual(parseGridReportArgs(['--bars-on-main-segment']).policy, { barsOnMainSegment: true });
+  assert.deepEqual(parseGridReportArgs([]).policy, { barsOnMainSegment: false });
+  const offText: string[] = [];
+  assert.equal(await main(['--db', dbPath], (l) => offText.push(l)), 0);
+  assert.ok(offText.includes('bars on the main segment (--bars-on-main-segment, off): 1 more would be trusted with it, 2 in all'), offText.join('\n'));
+  const onText: string[] = [];
+  assert.equal(await main(['--db', dbPath, '--bars-on-main-segment'], (l) => onText.push(l)), 0);
+  assert.ok(onText.includes('bars trusted: 2 (40.0 %); held in the half-bar case with no drop measured: 1'), onText.join('\n'));
+  assert.ok(onText.includes('bars on the main segment (--bars-on-main-segment): 1 of those trusted; without it, 1'), onText.join('\n'));
   assert.equal(fileHash(), before, 'the report wrote nothing');
 });
 
@@ -113,8 +146,8 @@ test('the CLI: text and JSON, --limit, refusals', async () => {
   assert.match(text[0], /^track\tstored bpm\tfitted bpm/);
   assert.ok(text.some((l) => l.startsWith('Artist A - Steady\t123.05\t125.00\t')), text.join('\n'));
   assert.ok(text.some((l) => l.includes('(no-steady-grid)')));
-  assert.ok(text.includes('grids read: 4'));
-  assert.ok(text.some((l) => l === 'bars trusted: 1 (25.0 %); held in the half-bar case with no drop measured: 1'), text.join('\n'));
+  assert.ok(text.includes('grids read: 5'));
+  assert.ok(text.some((l) => l === 'bars trusted: 1 (20.0 %); held in the half-bar case with no drop measured: 1'), text.join('\n'));
   const json: string[] = [];
   assert.equal(await main(['--db', dbPath, '--json', '--limit', '2'], (l) => json.push(l)), 0);
   const parsed = JSON.parse(json.join('\n'));
