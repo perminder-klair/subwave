@@ -5195,7 +5195,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(

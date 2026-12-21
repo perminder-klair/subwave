@@ -118,10 +118,6 @@ export const DEFAULTS = {
     // stream.bufferSeconds, and players subtract that to line titles up with the
     // audio in someone's ears (#1114).
     bufferSeconds: 22,
-    // Legacy ICY (out-of-band) title compatibility for the Opus mount. FLAC
-    // always uses native chained Ogg tags; MP3/AAC behavior is unaffected. Keep
-    // this key and its default for stored-settings and Opus compatibility.
-    oggIcyMetadata: true,
     // Idle pause (broadcast/stream-idle.ts): after idleAfterMinutes with zero
     // listeners the mounts keep serving silence but the music chain stops being
     // pulled — no decode, no Navidrome downloads — resuming mid-track on connect.
