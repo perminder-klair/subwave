@@ -118,15 +118,20 @@ RUN TORCH_INDEX="${CHATTERBOX_TORCH_INDEX_URL}" && \
 # Voice cloning (#238) is a pure RUNTIME concern: the gated kyutai/pocket-tts
 # weights download lazily on first /speak once HF_TOKEN is set in the compose
 # env (no ARG here — the build bakes no weights).
+#
+# tokenizers is held below 1.0 (#2683): pocket-tts asks for tokenizers>=0.21
+# with no ceiling, and 1.0.0 dropped Tokenizer.get_vocab_size/encode/decode,
+# which pocket-tts's text conditioner calls at model load. The import below
+# still passes on 1.0, so the smoke test also checks those methods are there.
 ENV POCKET_HF_HOME=/opt/pocket-tts/hf-cache
 RUN python3 -m venv /opt/pocket-tts/venv && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir --upgrade pip && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir \
       --index-url https://download.pytorch.org/whl/cpu \
       --extra-index-url https://pypi.org/simple \
-      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 && \
+      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 "tokenizers<1" && \
     /opt/pocket-tts/venv/bin/python -c \
-      "from pocket_tts import TTSModel" && \
+      "from pocket_tts import TTSModel; from tokenizers import Tokenizer; missing = [m for m in ('get_vocab_size', 'encode', 'decode') if not hasattr(Tokenizer, m)]; assert not missing, missing" && \
     find /opt/pocket-tts/venv -depth -type d -name __pycache__ -exec rm -rf {} + && \
     SP=/opt/pocket-tts/venv/lib/python3.11/site-packages && \
     rm -rf "$SP/torch/include" "$SP/torch/test"
