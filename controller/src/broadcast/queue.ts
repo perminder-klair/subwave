@@ -61,7 +61,7 @@ import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
 import { micPublic } from './mic-state.js';
-import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS } from './mic-policy.js';
+import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS, micOverTakesChange } from './mic-policy.js';
 import { dropBoothText, PLACED_DIR } from './voice-drop.js';
 import { currentPlacement, placedLineStale, type PlaceRefusal, type PlacementScope } from './placed-line.js';
 import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
@@ -4687,6 +4687,19 @@ class Queue {
     if (outcome.ok && outcome.before) void this.drainToLiquidsoap();
     this.persist();
     return outcome;
+  }
+
+  /** A talk-over opens (routes/mic.ts): no hold, the DJ over the track on
+   *  air. Scheduled talk waiting for a gap goes, and so does the link into the
+   *  next track when that change may come while the mic is still open
+   *  (mic-policy.ts micOverTakesChange). Returns the track whose link went. */
+  micOverOpens(limitSec: number): QueueItem | null {
+    if (this._pendingVoice) this.dropPendingVoice('the operator\'s live mic is on air');
+    const next = this.upcoming[0] ?? null;
+    if (!next || !micOverTakesChange(this.remainingSecOnAir(), limitSec)) return null;
+    this.yieldLinkTo(next, 'mic');
+    this.persist();
+    return next;
   }
 
   // The hold's handoff to dj_queue.

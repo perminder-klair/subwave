@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterHoldCancel, micCloseDue, micHoldTurn, MIC_HOLD_FILE, MIC_TIMING, type MicWatch,
+  afterHoldCancel, micArmRequest, micCloseDue, micHoldTurn, MIC_HOLD_FILE, micOverDuck, micOverTakesChange, MIC_TIMING,
+  type MicWatch,
 } from '../src/broadcast/mic-policy.js';
 
 const T0 = 1_000_000;
@@ -66,4 +67,34 @@ test('a hold file sweep matches only the names the controller writes', () => {
   for (const name of ['0123456789abcdef.wav.tmp', 'notes.wav', '0123456789ABCDEF.wav', 'x0123456789abcdef.wav', '0123456789abcde.wav']) {
     assert.equal(MIC_HOLD_FILE.test(name), false, name);
   }
+});
+
+test('a talk-over closes at its limit; a break between tracks is its hold\'s to end', () => {
+  const limit = 30_000;
+  assert.equal(micCloseDue(open({ harborReady: true, lastAudioAt: T0 + limit - 1, lastPongAt: T0 + limit, overLimitMs: limit }), T0 + limit - 1), null);
+  assert.equal(micCloseDue(open({ harborReady: true, lastAudioAt: T0 + limit, lastPongAt: T0 + limit, overLimitMs: limit }), T0 + limit), 'limit');
+  assert.equal(micCloseDue(open({ harborReady: true, lastAudioAt: T0 + limit, lastPongAt: T0 + limit }), T0 + limit), null, 'no over limit: the hold ends it');
+  assert.equal(micCloseDue(armed({ overLimitMs: 1 }), T0 + 10), null, 'an armed mic has not opened');
+});
+
+test('an arm is a break between tracks unless it says over: true', () => {
+  assert.deepEqual(micArmRequest({}), { over: false, depth: 'normal' });
+  assert.deepEqual(micArmRequest({ over: 'yes' }), { over: false, depth: 'normal' });
+  assert.deepEqual(micArmRequest({ over: true, depth: 'deep' }), { over: true, depth: 'deep' });
+  assert.deepEqual(micArmRequest({ over: true, depth: 0.5 }), { over: true, depth: 'normal' });
+});
+
+test('a talk-over\'s depth comes from the station\'s two ducks', () => {
+  const ducks = { voice: 0.22, intro: 0.3 };
+  assert.equal(micOverDuck('normal', ducks), 0.22);
+  assert.equal(micOverDuck('light', ducks), 0.3);
+  assert.equal(micOverDuck('deep', ducks), 0.11);
+  assert.equal(micOverDuck('light', { voice: 0.4, intro: 0.3 }), 0.4, 'Light never ducks deeper than Normal');
+  assert.equal(micOverDuck('normal', { voice: 1.5, intro: 0.3 }), 1, 'bounded');
+});
+
+test('a talk-over takes the next link when the change may come while it is open', () => {
+  assert.equal(micOverTakesChange(null, 180), true, 'unknown is soon');
+  assert.equal(micOverTakesChange(180, 180), true);
+  assert.equal(micOverTakesChange(181, 180), false);
 });

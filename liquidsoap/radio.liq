@@ -95,6 +95,20 @@ mic_hold_cancelled = ref([])
 mic_hold_skip_id = ref("")
 mic_hold_skip = ref(fun () -> ())
 
+# TALK-OVER (S20 stage two, #2684): the live mic over a playing track, with no
+# hold. The controller opens it with `mic_over_open <p> <seconds>` BEFORE it
+# connects the harbor, so the mic layer's duck (smooth_add_track reads `p` as
+# the layer comes in) leaves p of the music up, and closes it with
+# `mic_over_close` after the harbor drops. Jingles stay off while it is open,
+# as they do for a hold. A deadline, not a flag: a controller that dies with
+# the mic open loses the relay (the voice stops with it), and the jingle gates
+# reopen by themselves at the mic's limit, never latched shut.
+mic_over_until = ref(0.)
+mic_over_duck = ref(0.22)
+def mic_over_on_air() =
+  time() < mic_over_until()
+end
+
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
 # other direction). Must stay a deadline, not a boolean:
@@ -2313,7 +2327,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
+      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -2347,7 +2361,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -2613,7 +2627,7 @@ intro_queue = request.queue(id="intro_queue")
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
   stream_on() and not idle_mode() and not music_starved() and
-  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
+  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
 
@@ -3153,9 +3167,11 @@ radio =
     )
     live_mic.on_connect(synchronous=false, fun (_) -> log("live mic: connected"))
     live_mic.on_disconnect(synchronous=false, fun () -> log("live mic: disconnected"))
+    # A talk-over leaves the depth the controller named; under a hold the
+    # music is silence, so the station's own voice duck is as good as any.
     smooth_add_track(
       duration=0.3,
-      p={duck_voice()},
+      p={if mic_over_on_air() then mic_over_duck() else duck_voice() end},
       clock=music_bus,
       normal=radio,
       special=mic_chain(live_mic)
@@ -4122,6 +4138,47 @@ server.register(
   fun(_) -> json.stringify(compact=true, {
     enabled = mic_enabled(),
     holdOnAir = mic_hold_on_air(),
-    holdId = mic_hold_id()
+    holdId = mic_hold_id(),
+    # This mixer takes a talk-over (`mic_over_open`). An older one says
+    # nothing here, which the controller reads as no.
+    over = true,
+    overOnAir = mic_over_on_air()
   })
+)
+
+# TALK-OVER (S20 stage two, #2684). `mic_over_open <p> <seconds>` sets the mic
+# layer's duck to p (the fraction of the music left up) and keeps the jingles
+# off for at most `seconds`, the mic's limit; the controller sends it before it
+# connects the harbor. `mic_over_close` ends it early. Out-of-range is refused,
+# not clamped: the controller bounds both.
+server.register(
+  "mic_over_open",
+  description="Live mic over the music: its duck depth and its limit",
+  usage="mic_over_open <p> <seconds>",
+  fun(arg) -> begin
+    parts = string.split(separator=" ", string.trim(arg))
+    p = float_of_string(default=-1., list.nth(default="", parts, 0))
+    secs = float_of_string(default=-1., list.nth(default="", parts, 1))
+    if not mic_enabled() then
+      "OFF"
+    elsif p < 0.0 or p > 1.0 or secs <= 0. or secs > 900. then
+      "BAD_ARGS"
+    else
+      mic_over_duck := p
+      mic_over_until := time() + secs
+      log("Live mic over the music: duck #{p}, up to #{secs}s")
+      "OK"
+    end
+  end
+)
+
+server.register(
+  "mic_over_close",
+  description="End the live mic over the music",
+  usage="mic_over_close",
+  fun(_) -> begin
+    if mic_over_on_air() then log("Live mic over the music closed") end
+    mic_over_until := 0.
+    "OK"
+  end
 )
