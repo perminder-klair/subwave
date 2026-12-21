@@ -3149,8 +3149,8 @@ radio = smooth_add_track(
 )
 # LIVE MIC (S20) on top: the DJ's own voice from input.harbor, through the
 # same mic_chain as the host's clips. The controller connects only while a
-# mic hold is on air, so between breaks the layer is silent and the music is
-# never ducked by it. Built only when the mic is enabled. A small buffer: the
+# mic hold is on air or a talk-over is open, so the rest of the time the layer
+# is silent and the music is never ducked by it. Built only when the mic is enabled. A small buffer: the
 # spike (getsubwave/desktop#25) measured no dropouts at 0.1 s locally, so
 # 0.25 s leaves room for a real network's jitter; a source that runs dry is
 # simply unready, so a stalled mic never stops the streaming thread.

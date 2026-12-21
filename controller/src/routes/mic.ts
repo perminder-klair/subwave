@@ -27,14 +27,16 @@
 //
 //   console {type:'arm', over:true, depth:'light'|'normal'|'deep'}
 //                             → the mixer ducks the mic layer to that depth and
-//                               keeps its jingles off (`mic_over_open`), the
-//                               link into the next change goes when the mic
-//                               may still be open then, and the answer is
-//                               `open` at once: no `armed` in between
+//                               keeps its jingles off (`mic_over_open`), and
+//                               the answer is `open` at once: no `armed` in
+//                               between. A link or a held segment gives way
+//                               only if the mic is still open at its change
 //   console {type:'close'}    → `mic_over_close`, and the music comes back up
 //
 // A mixer without it (`mic_status` saying no `over`) is refused as `mixer`, and
-// `GET /dj/mic` says whether this station has it (`talkOver`). The limit is
+// `GET /dj/mic` says whether this station has it (`talkOver`). It is refused
+// as `speech` while the station's own voice is on air and as `break` when a
+// pause-and-talk break is on air or may come under it. The limit is
 // the same `mic.maxSeconds`, kept here, since there is no hold to run out.
 //
 // The station closes a mic by itself, and says why: its limit (the hold ran
@@ -43,7 +45,7 @@
 // or the mixer refused it. The rules are broadcast/mic-policy.ts.
 //
 // One mic at a time. While a mic is armed or open no autonomous talk starts
-// (mic-state.ts, voice-policy.ts) and the track after the break has no link.
+// (mic-state.ts, voice-policy.ts), and the track after a hold has no link.
 
 import express from 'express';
 import net from 'node:net';
@@ -113,12 +115,12 @@ function micView() {
 }
 
 router.get('/dj/mic', requireAdmin, async (_req, res) => {
-  const view = micView();
   // Whether a console may offer talk-over here: the mic on, and a mixer that
   // takes it. Asked only when the mic is on, so a station without it costs no
   // telnet call per read.
-  const talkOver = view.enabled ? (await mixerMic())?.over === true : false;
-  res.json({ ...view, talkOver, depths: MIC_DEPTHS });
+  const talkOver = settings.get()?.mic?.enabled === true && (await mixerMic())?.over === true;
+  // Read after the wait, so the state is the one now.
+  res.json({ ...micView(), talkOver, depths: MIC_DEPTHS });
 });
 
 function send(ws: WebSocket, message: Record<string, unknown>) {
@@ -184,6 +186,8 @@ async function arm(ws: WebSocket, by: Session['by'], ask: MicArm) {
 // A talk-over opens at once: the mixer takes its depth and its limit first,
 // so the mic layer ducks to that depth as the harbor connects.
 async function openOver(s: Session) {
+  const refused = queue.micOverRefusal(s.limitSec);
+  if (refused) return finish(s, refused);
   const ducking = settings.get()?.ducking ?? DEFAULTS.ducking;
   const p = micOverDuck(s.depth, { voice: Number(ducking.voice), intro: Number(ducking.intro) });
   const answer = (await sendCommand(`mic_over_open ${p} ${s.limitSec}`, 1000).catch(() => '')).trim();
@@ -194,10 +198,13 @@ async function openOver(s: Session) {
     return;
   }
   if (!answer.startsWith('OK')) return finish(s, 'mixer');
-  const took = queue.micOverOpens(s.limitSec);
-  s.before = took?.track?.title ?? null;
-  queue.log('scheduler', `live mic over the music${s.by.name ? ` by "${s.by.name}"` : ''}: ${s.depth} duck (${p})${took ? `, the link into "${took.track?.title}" goes` : ''}`);
+  // Asked again: a line may have reached the mixer during that wait. From here
+  // to the open nothing awaits, so none can slip between.
+  const late = queue.micOverRefusal(s.limitSec);
+  if (late) return finish(s, late);
+  queue.log('scheduler', `live mic over the music${s.by.name ? ` by "${s.by.name}"` : ''}: ${s.depth} duck (${p})`);
   open(s);
+  queue.micOverOpens(s.limitSec);
 }
 
 function open(s: Session) {
@@ -272,8 +279,10 @@ async function finish(s: Session, reason: MicCloseReason) {
   setMicState('idle');
   s.harbor?.end();
   s.harbor?.destroy();
-  if (s.over) await sendCommand('mic_over_close', 1000).catch(() => '');
-  else await queue.endMicHold(s.holdId);
+  if (s.over) {
+    queue.micOverCloses();
+    await sendCommand('mic_over_close', 1000).catch(() => '');
+  } else await queue.endMicHold(s.holdId);
   const spoke = s.openedAt ? Math.round((Date.now() - s.openedAt) / 1000) : null;
   queue.log('scheduler', `live mic closed (${reason})${spoke !== null ? ` after ${spoke}s on air` : ''}`);
   send(s.ws, { type: 'state', ...micView(), state: 'closed', reason });

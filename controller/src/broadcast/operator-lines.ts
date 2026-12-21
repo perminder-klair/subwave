@@ -246,6 +246,12 @@ export function claimOperatorPress(): Record<string, unknown> {
   return { [OPERATOR_PRESS_META]: scope.press };
 }
 
+/** Whether this code runs inside an operator's spoken press, claimed or not:
+ *  its speech is exempt from the automatic gates. */
+export function inOperatorPress(): boolean {
+  return pressScope.getStore()?.open === true;
+}
+
 /** queue.onSpoken(), after the spoken turn: write the press that line carried,
  *  with the line's own airedAt (null when unmeasured, so the line shows at once
  *  rather than at an invented moment). */

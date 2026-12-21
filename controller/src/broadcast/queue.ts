@@ -59,9 +59,9 @@ import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
-import { claimOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
-import { micPublic } from './mic-state.js';
-import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS, micOverTakesChange } from './mic-policy.js';
+import { claimOperatorPress, inOperatorPress, OPERATOR_PRESS_META, recordSpokenPress } from './operator-lines.js';
+import { micOpen, micPublic } from './mic-state.js';
+import { afterHoldCancel, MIC_HOLD_FILE, MIC_HOLD_FILE_MAX_AGE_MS, micOverMeetsChange, micOverRefusal } from './mic-policy.js';
 import { dropBoothText, PLACED_DIR } from './voice-drop.js';
 import { currentPlacement, placedLineStale, type PlaceRefusal, type PlacementScope } from './placed-line.js';
 import { bedRefitNeeded, dropFates, placementRefusal, type DropRemovalCause } from './drop-placement-policy.js';
@@ -75,7 +75,7 @@ import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
-import { trackLineVoiceAllowed } from './voice-policy.js';
+import { micYields, trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
 import { foldLabels, scriptLeakVerdict } from '../util/script-leak-policy.js';
@@ -650,6 +650,8 @@ class Queue {
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   // The live mic's hold, while one is armed or on air (armMicHold).
   _micHold: { holdId: string; path: string; before: QueueItem | null; pushed: boolean } | null = null;
+  // When an open talk-over reaches its limit, epoch ms (micOverOpens).
+  _micOverUntil: number | null = null;
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
   _handoffGenerationTimer: NodeJS.Timeout | null = null;
   _lengthDropped = new WeakSet<QueueItem>();
@@ -1620,6 +1622,9 @@ class Queue {
       }
       if (!item.introWav || !item.introScript) return;
     }
+    // A change that may come under an open talk-over takes no bed for its link:
+    // the link yields to the DJ there, and the bed would air with no voice.
+    if (!drops && !item.introByOperator && this.micOverMayMeet(item)) return;
     const speechIdentity = drops ? null : introSpeechIdentity(item);
 
     // Whatever plays right before this item is what the bed crosses in under —
@@ -3425,6 +3430,7 @@ class Queue {
     // (onQueued). Speech held for the next boundary cannot meet a song-opening
     // ID, so only immediate speech counts.
     const inFlight = currentTalkAir() === 'immediate';
+    const operatorAsked = inOperatorPress();
     if (inFlight) this._talkInFlight++;
     try {
       const wavPath = clip ?? await this._speak(safeText, { kind, persona });
@@ -3474,6 +3480,15 @@ class Queue {
         if (accepted && placement === 'pause-talk') void this.drainToLiquidsoap();
         return { accepted, deferred: true, completed };
       }
+      // A DJ's mic opened while this was written or rendered. Asked before the
+      // press is claimed or a consumer hears of the clip, and again as it is
+      // written, since the wait for the voice chain is long enough for one.
+      const micAllows = () => !micYields(operatorAsked);
+      const micRefused = () => {
+        this.log('scheduler', `Dropped ${kind} — a DJ's live mic is on air`);
+        return { accepted: false, deferred: false, completed: Promise.resolve(false) };
+      };
+      if (!micAllows()) return micRefused();
       // No bed here by construction — announce() speaks without queueing a
       // track, so there is nothing for maybePushBed to have bedded.
       const channel = voiceChannelFor(kind);
@@ -3492,7 +3507,9 @@ class Queue {
       // unmeasured one trims 0, so it airs at the level it was imported at.
       const handoff = await this._airVoice(targetFile, wavPath, safeText, clip ? 0 : voiceGainDb(kind, persona), {
         onQueued: q => this.onQueued(q, seg),
+        beforeWrite: micAllows,
       });
+      if (!handoff) return micRefused();
       // Bookkeeping runs when the words reach the stream, not at handoff
       // (#1382). A mixer that writes no marker resolves immediately with a null
       // stamp, which is the old timing byte for byte.
@@ -3764,6 +3781,15 @@ class Queue {
       // already waiting, or a committed pause-and-talk break.
       return held ? { accepted: true } : { accepted: false, reason: 'boundary-taken' };
     }
+    // As announce(): a mic that opened meanwhile takes the air. Whatever line
+    // has not reached the mixer by then stays unsaid.
+    const operatorAsked = inOperatorPress();
+    const micAllows = () => !micYields(operatorAsked);
+    const micRefused = (): ExchangeOutcome => {
+      this.log('scheduler', `Dropped ${kind} exchange — a DJ's live mic is on air`);
+      return { accepted: false, reason: 'boundary-taken' };
+    };
+    if (!micAllows()) return micRefused();
     const segs: SegmentDesc[] = rendered.map((l, index) => ({
       ...exchangeSegment(l, kind),
       settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
@@ -3779,7 +3805,9 @@ class Queue {
         try {
           const handoff = await this._airVoice(config.liquidsoap.sayFile, l.wavPath, l.text, voiceGainDb(kind, l.persona), {
             onQueued: q => this.onQueued(q, segs[index]),
+            beforeWrite: micAllows,
           });
+          if (!handoff) return micRefused();
           this.onSpoken(handoff, segs[index]);
         } catch (err) {
           this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
@@ -3799,6 +3827,7 @@ class Queue {
       return { accepted: false, reason: 'boundary-taken' };
     }
     let droppedForHandoff = false;
+    let droppedForMic = false;
     let handoffs: (VoiceHandoff | null)[];
     try {
       handoffs = await this._airExchange(
@@ -3813,6 +3842,10 @@ class Queue {
           // The handoff can claim the boundary while the exchange is being
           // written out; the lines that already landed still air and log.
           beforeWrite: () => {
+            if (!micAllows()) {
+              droppedForMic = true;
+              return false;
+            }
             if (!suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) return true;
             if (!droppedForHandoff) {
               droppedForHandoff = true;
@@ -3830,6 +3863,7 @@ class Queue {
     for (const [index, handoff] of handoffs.entries()) {
       if (handoff) this.onSpoken(handoff, segs[index]);
     }
+    if (droppedForMic) return micRefused();
     if (droppedForHandoff) return { accepted: false, reason: 'boundary-taken' };
     // One webhook for the whole exchange — per-line events would read as five
     // separate segments to a Discord pipe.
@@ -3998,6 +4032,9 @@ class Queue {
       item.pauseDelaySec = p.pauseDelaySec ?? 0;
       return true;
     }
+    // Its silence can't be taken back, so none is armed for a change that may
+    // come under an open talk-over: the segment waits for the next push.
+    if (this.micOverMayMeet(item)) return false;
     // A listener request owns this seam, and a stem blend has already consumed
     // the next track's head. Both fall back to the existing boundary delivery.
     if (item.requestedBy || item.stemSeam) {
@@ -4215,6 +4252,13 @@ class Queue {
       this.dropPendingVoice(`daypart changed from "${p.daypart}" to "${liveDaypart}" before air`);
       return;
     }
+    // A DJ is on the mic: the segment keeps its slot for the next boundary,
+    // bounded by the staleness check above.
+    const operatorAsked = p.clips.some(c => !!c.meta?.[OPERATOR_PRESS_META]);
+    if (micYields(operatorAsked)) {
+      this.log('scheduler', `Holding ${p.kind} — a DJ's live mic is on air`);
+      return;
+    }
     // A wanted break with no silence armed (#2440). Breaks are armed only when
     // the next track is pushed (maybePushPauseTalk), so a segment held after
     // that track was already sent reaches its start unarmed; airing it here
@@ -4304,6 +4348,15 @@ class Queue {
       return;
     }
     const completions: Promise<boolean>[] = [];
+    // Asked again as each clip is written: the voice chain can hold one long
+    // enough for a mic to open.
+    let yieldedToMic = false;
+    const micAllows = () => {
+      if (!micYields(operatorAsked)) return true;
+      if (!yieldedToMic) this.log('scheduler', `Dropped ${p.kind} — a DJ's live mic is on air`);
+      yieldedToMic = true;
+      return false;
+    };
     let sfxHanded = false;
     const airSfxOnce = () => {
       if (sfxHanded || !p.sfx) return;
@@ -4343,6 +4396,7 @@ class Queue {
             onQueued: q => this.onQueued(q, segs[index]),
           })),
           {
+            beforeWrite: micAllows,
             onFirstWritten: airSfxOnce,
             onWriteError: err => this.log('error', `Air pending voice failed: ${(err as Error).message}`),
           },
@@ -4359,7 +4413,9 @@ class Queue {
           const seg = segFor(clip);
           const handoff = await this._airVoice(config.liquidsoap.introFile, clip.wavPath, clip.text, voiceGainDb(p.kind, clip.persona), {
             onQueued: q => this.onQueued(q, seg),
+            beforeWrite: micAllows,
           });
+          if (!handoff) break;
           completions.push(this.onSpoken(handoff, seg));
           await airSfxOnce();
         } catch (err) {
@@ -4367,11 +4423,14 @@ class Queue {
         }
       }
     }
+    // A handoff whose words were given up is settled, as dropPendingVoice does:
+    // left open, it would hold back every other segment.
+    if (yieldedToMic && p.kind === 'handoff') session.markHandoffAired();
     void Promise.all(completions).then(results => p.onCompleted?.(results.some(Boolean)));
     // One webhook for the whole exchange, at air time — the same single event
     // announceExchange fires, moved to where the words actually reached the
     // stream. A single-clip segment's event rides onSpoken like every other.
-    if (p.exchange) {
+    if (p.exchange && !yieldedToMic) {
       webhooks.notify('dj.say', {
         text: clips.map(c => `${c.persona?.name || 'DJ'}: ${c.text}`).join('\n'),
         kind: p.kind,
@@ -4419,6 +4478,17 @@ class Queue {
     // The operator's drops take this change in place of the link (placing one
     // cleared it). A manual press, so no automatic gate asks.
     if (item?.drops?.length && !item.introAired) return this.airPlacedDrops(item, { overBed });
+    // A DJ's mic is open at this change, so the host does not link over them.
+    // Decided here, not as the mic opened: one closed before the change costs
+    // nothing. Marked spent, or a link whose bed started under the mic would
+    // air over the song itself once the mic closed.
+    const micAllows = () => !micYields(!!item?.introByOperator);
+    const micTook = () => {
+      item.introAired = true;
+      this.log('link-skip', `Dropped the link before "${item.track?.title}" — a DJ's live mic is on air`);
+      this.persist();
+    };
+    if (item && !item.introAired && (item.introWav || item.introScript) && !micAllows()) return micTook();
     // Station voice off (settings.tts.enabled). The generation sites already
     // skip writing intros, so this only catches an item queued BEFORE the
     // switch was flipped — it must not air its script now. Backstop, not the
@@ -4533,7 +4603,9 @@ class Queue {
       };
       const handoff = await this._airVoice(targetFile, item.introWav, item.introScript || '', voiceGainDb(kind, item.introPersona || undefined), {
         onQueued: q => this.onQueued(q, seg),
+        beforeWrite: micAllows,
       });
+      if (!handoff) return micTook();
       // Not deferred: introAired is already set and the queue state has to reach
       // disk whether or not the words are audible yet.
       this.persist();
@@ -4689,17 +4761,47 @@ class Queue {
     return outcome;
   }
 
-  /** A talk-over opens (routes/mic.ts): no hold, the DJ over the track on
-   *  air. Scheduled talk waiting for a gap goes, and so does the link into the
-   *  next track when that change may come while the mic is still open
-   *  (mic-policy.ts micOverTakesChange). Returns the track whose link went. */
-  micOverOpens(limitSec: number): QueueItem | null {
-    if (this._pendingVoice) this.dropPendingVoice('the operator\'s live mic is on air');
-    const next = this.upcoming[0] ?? null;
-    if (!next || !micOverTakesChange(this.remainingSecOnAir(), limitSec)) return null;
-    this.yieldLinkTo(next, 'mic');
-    this.persist();
-    return next;
+  /** Why a talk-over may not open now (mic-policy.ts micOverRefusal), or null. */
+  micOverRefusal(limitSec: number): 'speech' | 'break' | null {
+    const p = this._pendingVoice;
+    const committed = !!p?.pauseId && !pauseTalkArmExpired(p.pauseArmedAt, Date.now());
+    return micOverRefusal({
+      voiceBusy: voiceBusy(),
+      breakCommitted: committed ? { releasing: p?.pauseReleasing === true } : null,
+      meetsChange: micOverMeetsChange(this.remainingSecOnAir(), limitSec),
+    });
+  }
+
+  /** A talk-over opens (routes/mic.ts): no hold, the DJ over the track on air.
+   *  Talk waiting for a boundary and the next link stay where they are, and
+   *  yield only if the mic is still open when their moment comes
+   *  (voice-policy.ts micYields). A bed already with the mixer can't yield like
+   *  that, so its row is taken back, to be sent again with none
+   *  (maybePushBed). The mic does not wait for it. */
+  micOverOpens(limitSec: number): void {
+    this._micOverUntil = Date.now() + limitSec * 1000;
+    const bedded = this.upcoming.find(i => i.bedded && i.sent && !i.introAired);
+    if (!bedded || bedded.drops?.length || bedded.introByOperator || !this.micOverMayMeet(bedded)) return;
+    void this.withSenderLock(async () => {
+      // The wait for the lock may have outlasted the mic or the row.
+      if (!this.micOverMayMeet(bedded) || bedded.drops?.length) return 'ok' as const;
+      return this.refitBedForDrops(bedded, [], 'a DJ is talking over the music, and its bed would air with no link');
+    }).then(result => {
+      if (result !== 'ok') this.log('beds', `the bed ahead of "${bedded.track?.title}" stays with the mixer (${result}): it may air with no link under the live mic`);
+      void this.drainToLiquidsoap();
+    }).catch(err => this.log('error', `Taking back a bed for the live mic failed: ${(err as Error).message}`));
+  }
+
+  micOverCloses(): void {
+    this._micOverUntil = null;
+  }
+
+  /** Whether the change into `item` may come while a talk-over is open. */
+  private micOverMayMeet(item: QueueItem): boolean {
+    if (this._micOverUntil === null || !micOpen()) return false;
+    const idx = this.upcoming.indexOf(item);
+    const airsInSec = idx > 0 ? this.upcomingTiming()[idx]?.airsInSec ?? null : this.remainingSecOnAir();
+    return micOverMeetsChange(airsInSec, (this._micOverUntil - Date.now()) / 1000);
   }
 
   // The hold's handoff to dj_queue.
@@ -4945,7 +5047,7 @@ class Queue {
   // would run on into the song, and a bed with nothing to carry airs bare.
   // Call under the sender lock. A row the mixer has already taken is past
   // helping (`airing`); the take-back reports any other refusal as it is.
-  private async refitBedForDrops(item: QueueItem, drops: readonly PlacedDrop[]): Promise<'ok' | 'airing' | 'break-armed' | 'mixer-busy'> {
+  private async refitBedForDrops(item: QueueItem, drops: readonly PlacedDrop[], why = 'the bed queued ahead of it no longer fits its voice drops'): Promise<'ok' | 'airing' | 'break-armed' | 'mixer-busy'> {
     if (!bedRefitNeeded(item, dropsVoiceMs(drops))) return 'ok';
     const at = this.upcoming.indexOf(item);
     if (at < 0) return 'ok';
@@ -4956,7 +5058,7 @@ class Queue {
         return result === 'committed' ? 'airing' : result;
       }
     }
-    this.log('beds', `took "${item.track?.title}" back from the mixer to send again: the bed queued ahead of it no longer fits its voice drops`);
+    this.log('beds', `took "${item.track?.title}" back from the mixer to send again: ${why}`);
     this.persist();
     return 'ok';
   }

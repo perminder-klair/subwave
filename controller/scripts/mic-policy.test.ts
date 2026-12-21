@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterHoldCancel, micArmRequest, micCloseDue, micHoldTurn, MIC_HOLD_FILE, micOverDuck, micOverTakesChange, MIC_TIMING,
+  afterHoldCancel, micArmRequest, micCloseDue, micHoldTurn, MIC_HOLD_FILE, micOverDuck, micOverMeetsChange, micOverRefusal, MIC_TIMING,
   type MicWatch,
 } from '../src/broadcast/mic-policy.js';
 
@@ -93,8 +93,17 @@ test('a talk-over\'s depth comes from the station\'s two ducks', () => {
   assert.equal(micOverDuck('normal', { voice: 1.5, intro: 0.3 }), 1, 'bounded');
 });
 
-test('a talk-over takes the next link when the change may come while it is open', () => {
-  assert.equal(micOverTakesChange(null, 180), true, 'unknown is soon');
-  assert.equal(micOverTakesChange(180, 180), true);
-  assert.equal(micOverTakesChange(181, 180), false);
+test('a change may come under a talk-over when it is due before the limit, or unknown', () => {
+  assert.equal(micOverMeetsChange(null, 180), true, 'unknown is soon');
+  assert.equal(micOverMeetsChange(180, 180), true);
+  assert.equal(micOverMeetsChange(181, 180), false);
+});
+
+test('a talk-over is refused over the station voice and a pause-and-talk break', () => {
+  const free = { voiceBusy: false, breakCommitted: null, meetsChange: true };
+  assert.equal(micOverRefusal(free), null);
+  assert.equal(micOverRefusal({ ...free, voiceBusy: true }), 'speech');
+  assert.equal(micOverRefusal({ ...free, breakCommitted: { releasing: false } }), 'break');
+  assert.equal(micOverRefusal({ ...free, breakCommitted: { releasing: false }, meetsChange: false }), null, 'the break is past the limit');
+  assert.equal(micOverRefusal({ ...free, breakCommitted: { releasing: true }, meetsChange: false }), 'break', 'on air now');
 });

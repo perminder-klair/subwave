@@ -6,7 +6,7 @@
 // A detector here fires at once, it never waits to be sure (CLAUDE.md,
 // Timing): a stalled mic is dead air under a held programme.
 
-export type MicCloseReason = 'closed' | 'limit' | 'audio-stopped' | 'no-audio' | 'disconnected' | 'mixer' | 'expired' | 'off';
+export type MicCloseReason = 'closed' | 'limit' | 'audio-stopped' | 'no-audio' | 'disconnected' | 'mixer' | 'expired' | 'off' | 'speech' | 'break';
 
 export interface MicTiming {
   /** How often an armed or open mic is checked, and the mixer polled. */
@@ -133,11 +133,27 @@ export function micOverDuck(depth: MicDepth, ducking: { voice: number; intro: nu
   return Math.round(Math.min(1, Math.max(0, p)) * 1000) / 1000;
 }
 
-/** Whether a talk-over opening now takes the next change's link: the change
- *  may come before the mic's limit, so the host would link over the DJ. An
- *  unknown end is taken as soon. A mic closed long before the change has
- *  still cost that link, as an armed break does (the host's links are
- *  written at the pick, never at the change). */
-export function micOverTakesChange(remainingSec: number | null, limitSec: number): boolean {
-  return remainingSec === null || remainingSec <= limitSec;
+/** Whether a change `airsInSec` from now may come while a talk-over with
+ *  `leftSec` to run is still open. An unknown time counts as soon. */
+export function micOverMeetsChange(airsInSec: number | null, leftSec: number): boolean {
+  return airsInSec === null || airsInSec <= leftSec;
+}
+
+/** Why a talk-over may not open now, or null when it may (#2684):
+ *   speech  the station's voice is on air or already with the mixer, and two
+ *           voices would talk at once. It clears by itself, so the DJ presses
+ *           again;
+ *   break   a pause-and-talk break is on air, or its silence is already with
+ *           the mixer and may come while the mic is open. It can't be taken
+ *           back without leaving dead air.
+ *  A jingle or a bed on air does not refuse it: the mic ducks either one, and
+ *  a bed is there to be talked over. */
+export function micOverRefusal(w: {
+  voiceBusy: boolean;
+  /** The committed break: `releasing` once its silence is on air. */
+  breakCommitted: { releasing: boolean } | null;
+  meetsChange: boolean;
+}): 'speech' | 'break' | null {
+  if (w.breakCommitted && (w.breakCommitted.releasing || w.meetsChange)) return 'break';
+  return w.voiceBusy ? 'speech' : null;
 }

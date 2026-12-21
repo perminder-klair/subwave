@@ -173,6 +173,9 @@ interface AirVoiceOptions {
 
 export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
   options: AirVoiceOptions & { skipIfBusy: true }): Promise<VoiceHandoff | null>;
+// `beforeWrite` can refuse the clip at the last moment: null, and nothing airs.
+export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
+  options: AirVoiceOptions & { beforeWrite: () => boolean }): Promise<VoiceHandoff | null>;
 export function airVoice(path: string, wavPath: string, text: string, gainDb?: number,
   options?: AirVoiceOptions & { skipIfBusy?: false }): Promise<VoiceHandoff>;
 export async function airVoice(
