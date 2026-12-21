@@ -68,3 +68,18 @@ export function segmentOffsets(sourceIn: number, clip?: 'entry' | 'lead', entryS
   if (clip === 'lead') return { fileStart: 0, gridStart: sourceIn };
   return { fileStart: sourceIn, gridStart: sourceIn };
 }
+
+// Stored loudness curves currently arrive as 200 track-wide bins. WaveSurfer
+// places one bar per supplied point when the timeline is wider than that, so
+// interpolate to the display's bar spacing. This adds no transient detail.
+export function displayWaveformPeaks(peaks: ArrayLike<number>, width: number): Float32Array {
+  const count = peaks.length;
+  const bars = Math.max(1, Math.ceil(width / 5));
+  if (count < 2 || bars <= count) return Float32Array.from(peaks);
+  return Float32Array.from({ length: bars }, (_, i) => {
+    const position = Math.max(0, Math.min(count - 1, (i + 0.5) * count / bars - 0.5));
+    const left = Math.floor(position);
+    const fraction = position - left;
+    return peaks[left]! + ((peaks[Math.min(left + 1, count - 1)] ?? 0) - peaks[left]!) * fraction;
+  });
+}

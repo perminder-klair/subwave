@@ -15,3 +15,12 @@ test('crossfades keep the outgoing tail while the next track starts on time', as
   assert.equal(trackLayoutSpan(100, 10), 90);
   assert.equal(trackLayoutSpan(5, 10), 0);
 });
+
+test('stored loudness bins fill the desk bar spacing as the timeline grows', async () => {
+  const { displayWaveformPeaks } = await import('./waveform-timeline');
+  const peaks = displayWaveformPeaks([0, 1], 20);
+  assert.equal(peaks.length, 4);
+  assert.deepEqual(Array.from(peaks), [0, 0.25, 0.75, 1]);
+  assert.deepEqual(Array.from(displayWaveformPeaks([0.5], 100)), [0.5]);
+  assert.deepEqual(Array.from(displayWaveformPeaks([0, 1], 5)), [0, 1]);
+});

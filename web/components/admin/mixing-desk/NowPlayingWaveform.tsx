@@ -9,7 +9,7 @@ import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import styles from './NowPlayingWaveform.module.css';
 import { finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
-  trackLayoutSpan, waveformSnapPosition } from './waveform-timeline';
+  trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel } from './MixingDeskStatusIcon';
 import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
@@ -47,6 +47,7 @@ type TransitionMarker = { airedAt: number; label: string };
 type WaveformPeakResponse = {
   durationSec: number;
   peaks: number[];
+  scale?: string;
   beatsMs?: number[];
   downbeatsMs?: number[];
 };
@@ -135,6 +136,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   const host = useRef<HTMLDivElement>(null);
   const segment = useRef<HTMLDivElement>(null);
   const player = useRef<WaveSurfer | null>(null);
+  const waveformData = useRef<WaveformPeakResponse | null>(null);
   const [missingMix, setMissingMix] = useState(false);
   const [decodedDuration, setDecodedDuration] = useState<number | null>(null);
   const [beatGrid, setBeatGrid] = useState<{ beatsMs: number[]; downbeatsMs: number[] } | null>(null);
@@ -152,7 +154,10 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
 
   useLayoutEffect(() => {
     renderOptions.current = { width, pxPerSec, color };
-    player.current?.setOptions({ width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color });
+    const data = waveformData.current;
+    player.current?.setOptions({ width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color,
+      ...(data?.scale === 'loudness' ? { peaks: [displayWaveformPeaks(data.peaks, width)], duration: data.durationSec } : {}),
+    });
   }, [width, pxPerSec, color]);
 
   useEffect(() => {
@@ -182,6 +187,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
         const { default: WaveSurfer } = await import('wavesurfer.js');
         if (abort.signal.aborted || !host.current) return;
         const options = renderOptions.current;
+        waveformData.current = waveform;
         instance = WaveSurfer.create({
           container: host.current,
           height: WAVEFORM_HEIGHT,
@@ -196,7 +202,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           barRadius: 2,
           interact: false,
           hideScrollbar: true,
-          peaks: [Float32Array.from(waveform.peaks)],
+          peaks: [waveform.scale === 'loudness' ? displayWaveformPeaks(waveform.peaks, options.width) : Float32Array.from(waveform.peaks)],
           duration: waveform.durationSec,
         });
         player.current = instance;
@@ -220,7 +226,10 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
     })();
     return () => {
       abort.abort();
-      if (player.current === instance) player.current = null;
+      if (player.current === instance) {
+        player.current = null;
+        waveformData.current = null;
+      }
       instance?.destroy();
     };
   }, [adminFetch, id, mixClip, onDuration, onError]);
