@@ -127,11 +127,12 @@ test('a read still running when the cache is dropped never writes its names back
   const file = join(dirs.logDir, 'events-2026-10-01.jsonl');
   bigLog(file, { id: ID_C, title: 'Stale' });
   await names.resolveOrphanNames([ID_C], { ...dirs, logBudgetMs: 15 }); // starts the read, leaves it running
+  const dropped = names.logReadSettled();
   names.invalidateLogNames(); // say the logs were truncated
   const { rmSync } = await import('node:fs');
   rmSync(file);
   assert.equal((await names.resolveOrphanNames([ID_C], dirs)).get(ID_C), undefined, 'a fresh read finds nothing');
-  await new Promise(r => setTimeout(r, 1500)); // the dropped read finishes meanwhile
+  await dropped; // the dropped read has finished, however slow the machine
   assert.equal((await names.resolveOrphanNames([ID_C], dirs)).get(ID_C), undefined, 'and does not overwrite the fresh cache');
 });
 

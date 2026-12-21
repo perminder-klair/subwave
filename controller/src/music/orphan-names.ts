@@ -75,6 +75,9 @@ let generation = 0;
 /** Drop the cached log-name map (tests; after anything that truncates logs). */
 export function invalidateLogNames(): void { logCache = null; scanning = null; generation++; }
 
+/** Tests: settles when the log read now running (if any) has finished. */
+export function logReadSettled(): Promise<void> { return scanning?.done ?? Promise.resolve(); }
+
 /** One `{id,title,artist}` triple as the navidrome event logger writes it.
  *  22-char ids only — the Subsonic id shape — so the regex never claims a
  *  random json field. */
