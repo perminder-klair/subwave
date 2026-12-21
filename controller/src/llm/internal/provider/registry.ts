@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { config } from '../../../config.js';
 import * as settings from '../../../settings.js';
 import { recordRawRequest, rawDebugEnabled } from '../telemetry/raw-debug.js';
-import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort, ollamaBehindCompatible } from './capabilities.js';
+import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort, ollamaBehindCompatible, DROPPED_TOP_P_HEADER } from './capabilities.js';
 import { openaiCompatibleGateway } from '../../../schemas/providers.js';
 import { resolveCompatibleMode } from './compat-detect.js';
 import { llmBodyParamsBody, llmToolCallOverrides } from '../../../settings/compat-params.js';
@@ -218,6 +218,17 @@ function logOnce(seen: Set<string>, model: string, line: string): void {
 // through untouched, and a successful response is never read. Nothing is
 // remembered, because the next request may land on a model that accepts the
 // original body, and the operator's settings should still reach it.
+// The answer to a request sent without the caller's top_p, marked so the call
+// record can leave that top_p out. A response whose headers cannot be copied is
+// returned as it came: the record then overstates, the call still succeeds.
+function markDroppedTopP(res: any): any {
+  try {
+    const headers = new Headers(res.headers);
+    headers.set(DROPPED_TOP_P_HEADER, '1');
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  } catch { return res; }
+}
+
 export function openRouterFetch(baseFetch: any = fetch) {
   return async (url: any, init: any) => {
     let res = await baseFetch(url, init);
@@ -227,7 +238,7 @@ export function openRouterFetch(baseFetch: any = fetch) {
     let floored = false;
     let droppedTopP = false;
     for (;;) {
-      if (res?.ok !== false) return res;
+      if (res?.ok !== false) return droppedTopP ? markDroppedTopP(res) : res;
       const canFloor = !floored && body?.reasoning?.enabled === false;
       const canDropTopP = !droppedTopP && body?.top_p != null;
       if (!canFloor && !canDropTopP) return res;

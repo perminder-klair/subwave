@@ -122,6 +122,12 @@ test('a request that did not ask for reasoning off is never re-sent', async () =
     assert.equal(sent.length, 1);
     assert.equal(res.status, 400);
   }
+  {
+    const { sent, base } = recorder(() => okReply());
+    const res = await openRouterFetch(base)(URL, request(WITH_TOP_P));
+    assert.equal(sent.length, 1);
+    assert.equal(res.headers.get('x-subwave-dropped-top-p'), null, 'an accepted top_p is not marked');
+  }
 });
 
 test('the retry happens once: a second rejection is returned as-is', async () => {
@@ -156,6 +162,7 @@ test('a top_p rejection is sent again once without top_p, nothing else changed',
   assert.equal(sent[1].init.signal, init.signal);
   const { top_p: _t, ...rest } = sent[0].body;
   assert.deepEqual(sent[1].body, rest);
+  assert.equal(res.headers.get('x-subwave-dropped-top-p'), '1', 'the answer says top_p was dropped');
 });
 
 test('reasoning off and top_p both refused: floor first, then top_p dropped, each once', async () => {
@@ -269,4 +276,32 @@ test('with reasoning on, the reasoning-disabled recovery instance is retried at 
   assert.equal(bodies[0].reasoning, undefined);
   assert.deepEqual(bodies[1].reasoning, { enabled: false });
   assert.deepEqual(bodies[2].reasoning, { effort: 'minimal' });
+});
+
+// The call record (strategy/text.ts) reads the mark off the SDK's response
+// headers, so it must survive the provider's transport.
+test('through the provider, a top_p dropped on retry reaches the result headers', async () => {
+  const { generateText } = await import('ai');
+  const { languageModel } = await import('../src/llm/internal/provider/registry.js');
+  const { topPDropped } = await import('../src/llm/internal/provider/capabilities.js');
+  await openRouterStation('mistralai/mistral-5-flash', true);
+  const real = globalThis.fetch;
+  const bodies: any[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    bodies.push(body);
+    return 'top_p' in body ? topPRejection() : okReply('hello');
+  }) as typeof fetch;
+  try {
+    const dropped = await generateText({ model: languageModel(), prompt: 'hi', topP: 0.9 });
+    assert.equal(dropped.text, 'hello');
+    assert.equal(bodies.length, 2);
+    assert.equal(topPDropped(dropped.response?.headers), true);
+    bodies.length = 0;
+    const plain = await generateText({ model: languageModel(), prompt: 'hi' });
+    assert.equal(bodies.length, 1);
+    assert.equal(topPDropped(plain.response?.headers), false);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
