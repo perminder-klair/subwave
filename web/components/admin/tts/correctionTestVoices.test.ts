@@ -35,7 +35,7 @@ test('personas come first, each in its own engine and voice, then the station de
   const voices = correctionTestVoices(station);
   assert.deepEqual(voices.map(v => v.id), ['p_gigi', 'p_max', STATION_DEFAULT_VOICE_ID]);
 
-  const gigi = voices[0];
+  const gigi = voices[0]!;
   assert.equal(gigi.label, 'Gigi (Kokoro)');
   assert.equal(gigi.preview.engine, 'kokoro');
   assert.equal(gigi.preview.voice, 'if_sara');
@@ -48,7 +48,7 @@ test('personas come first, each in its own engine and voice, then the station de
 });
 
 test('a persona following the station speaks with the station engine', () => {
-  const max = correctionTestVoices(station)[1];
+  const max = correctionTestVoices(station)[1]!;
   assert.equal(max.preview.engine, 'piper');
   assert.equal(max.label, 'Max (Piper)');
   assert.equal(max.preview.language, undefined);
