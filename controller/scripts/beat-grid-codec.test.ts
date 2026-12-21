@@ -6,6 +6,9 @@
 //     unknown ones included, and it is far smaller than format 1;
 //   - a grid format 2 cannot hold identically is stored in format 1;
 //   - formats 0 and 1 stay readable;
+//   - the half-bar drop a grid may carry travels in format 2's header and
+//     reads back through the schema; a grid stored without one reads as it
+//     always did, with no drop;
 //   - the conversion writes only rows that read back identical and are still
 //     the row read, honours --limit and --dry-run, and goes back with --to 1.
 // Run: npm test -- beat-grid-codec
@@ -21,6 +24,7 @@ const stateDir = createTempDir(join(tmpdir(), 'subwave-beat-grid-codec-'));
 process.env.STATE_DIR = stateDir;
 const db = await import('../src/music/library-db.js');
 const C = await import('../src/music/beat-grid-codec.js');
+const { beatThisModelSha256: beatThisSha } = await import('../src/schemas/beat-grid.js');
 const cli = await import('../src/music/beat-grid-encoding-cli.js');
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
 
@@ -57,6 +61,31 @@ test('format 2 reads back identical and is far smaller than format 1', () => {
   assert.equal(v1.encoding, 1);
   assert.deepEqual(C.decodeWholeBeatGrid(null, v1.blob, 1), g);
   assert.ok(v2.blob.length * 3 < v1.blob.length, `${v2.blob.length} vs ${v1.blob.length}`);
+});
+
+test('the half-bar drop round-trips in every format; a grid without one reads as before', () => {
+  const sha = beatThisSha.small0[0];
+  const base = { ...grid(3, 64), model: 'small0', modelSha256: sha, source: { bytes: 9_000_003, sha256: 'a'.repeat(64), complete: true } };
+  for (const drop of [{ beatMs: 30_000, jumpDb: 21.37 }, { beatMs: null, jumpDb: null }, { beatMs: 0, jumpDb: -3.5 }]) {
+    const g = { ...base, halfBarDrop: drop };
+    for (const enc of [2, 1] as const) {
+      const stored = C.encodeWholeBeatGrid(g, enc);
+      assert.equal(stored.encoding, enc);
+      assert.deepEqual(C.decodeWholeBeatGrid(null, stored.blob, enc), g);
+      assert.deepEqual(C.parseStoredWholeBeatGrid(null, stored.blob, enc)?.halfBarDrop, drop);
+    }
+    assert.deepEqual(C.parseStoredWholeBeatGrid(JSON.stringify(g), null, 0)?.halfBarDrop, drop);
+  }
+  // A row stored before the drop existed: no key, the rest exactly as before.
+  const old = C.encodeWholeBeatGrid(base);
+  const read = C.parseStoredWholeBeatGrid(null, old.blob, old.encoding)!;
+  assert.equal('halfBarDrop' in read, false);
+  assert.deepEqual(read.beatsMs, base.beatsMs);
+  assert.deepEqual(read.downbeatsMs, base.downbeatsMs);
+  assert.deepEqual(C.encodeWholeBeatGrid(base).blob, old.blob, 'the same grid encodes to the same bytes');
+  // A malformed drop makes the row unreadable, as any malformed field does.
+  assert.equal(C.parseStoredWholeBeatGrid(JSON.stringify({ ...base, halfBarDrop: { beatMs: 1.5, jumpDb: 20 } }), null, 0), null);
+  assert.equal(C.parseStoredWholeBeatGrid(JSON.stringify({ ...base, halfBarDrop: { beatMs: 100 } }), null, 0), null);
 });
 
 test('edge grids: no beats, one beat, the first downbeat on beat 0, large gaps', () => {

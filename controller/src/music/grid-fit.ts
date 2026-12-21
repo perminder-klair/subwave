@@ -27,12 +27,14 @@
 //
 // The half-bar case (Beat This! reading beat 1 and beat 3 alternately) needs
 // one more input the timestamps do not hold: where the track's biggest
-// low-end change (the drop) lands, a bass measurement on the audio.
-// `placeHalfBar` applies the choice once a caller has that measurement
-// (`halfBarDrop`); the stored grid carries none today, so a grid in that case
-// keeps the model's majority phase with `downbeatPhase: null`, and
-// fitted-grid-policy.ts holds its bars (the cautious direction). The parity
-// answers are taken before that step.
+// low-end change (the drop) lands, a bass measurement on the audio. The case
+// is decided here, once (`halfBarSegment`): `halfBarDropLine` names the grid
+// line the analyzer measures the drop over (analyze_worker.py half_bar_drop,
+// the `halfBarDrop` a grid stores), and `placeHalfBar` applies the choice to
+// it. A grid in that case without a drop (none measured yet) keeps the
+// model's majority phase with `downbeatPhase: null`, and fitted-grid-policy.ts
+// holds its bars (the cautious direction). The parity answers are taken
+// before that step.
 
 export const GRID_TOLERANCE_MS = 25;
 export const GRID_BREAK_AFTER = 4;
@@ -389,17 +391,45 @@ const HALF_BAR_MIN_DROP_DB = 15;
 // beats on 1 or 2 ('drop'); no clear drop keeps the majority ('majority').
 // Null outside the case, and the fit untouched.
 export function placeHalfBar(fit: GridFit, drop: HalfBarDrop): { phase: 'drop' | 'majority'; dropDb: number | null } | null {
+  const m = halfBarSegment(fit);
+  if (!m || m.downbeatS == null) return null;
+  const majority = ((roundHalfEven((m.downbeatS - m.anchorS) / m.periodS) % 4) + 4) % 4;
+  const dropDb = drop.jumpDb;
+  if (!halfBarDropClear(drop) || drop.beatMs == null) return { phase: 'majority', dropDb };
+  const dropK = roundHalfEven((drop.beatMs / 1000 - m.anchorS) / m.periodS);
+  const d = (((dropK - majority) % 4) + 4) % 4;
+  if (d === 1 || d === 2) m.downbeatS = m.anchorS + ((majority + 2) % 4) * m.periodS;
+  return { phase: 'drop', dropDb };
+}
+
+// A drop clear enough to place the bar line: found, with a jump of at least
+// 15 dB. A weaker one keeps the majority and the bars held: weak drops were
+// where the blind listening tests found the wrong bar lines.
+export function halfBarDropClear(drop: HalfBarDrop): boolean {
+  return drop.beatMs != null && drop.jumpDb != null && drop.jumpDb >= HALF_BAR_MIN_DROP_DB;
+}
+
+// The fit's main segment when the grid is in the half-bar case (4/4,
+// agreement under 0.75, half-bar at or over 0.9, on the 3-place values, a
+// placed downbeat), else null. The one place the case is decided: the drop is
+// asked for (halfBarDropLine) and applied (placeHalfBar) on the same answer.
+function halfBarSegment(fit: GridFit): GridFit['segments'][number] | null {
   const agreement = fit.downbeatAgreement;
   const halfbar = fit.downbeatHalfbar;
   if (fit.beatsPerBar !== 4 || agreement == null || halfbar == null
     || roundTo(agreement, 3) >= HALF_BAR_MAX_AGREEMENT || roundTo(halfbar, 3) < HALF_BAR_MIN_SHARE) return null;
   const m = fit.segments[fit.mainSegment];
-  if (!m || m.downbeatS == null) return null;
-  const majority = ((roundHalfEven((m.downbeatS - m.anchorS) / m.periodS) % 4) + 4) % 4;
-  const dropDb = drop.jumpDb;
-  if (drop.beatMs == null || dropDb == null || dropDb < HALF_BAR_MIN_DROP_DB) return { phase: 'majority', dropDb };
-  const dropK = roundHalfEven((drop.beatMs / 1000 - m.anchorS) / m.periodS);
-  const d = (((dropK - majority) % 4) + 4) % 4;
-  if (d === 1 || d === 2) m.downbeatS = m.anchorS + ((majority + 2) % 4) * m.periodS;
-  return { phase: 'drop', dropDb };
+  return m && m.downbeatS != null ? m : null;
+}
+
+// The grid line the drop is measured over, for a whole-track grid in the
+// half-bar case: the main segment's anchor and period in seconds and its last
+// beat index, so the analyzer walks anchorS + periodS * k, k = 0 .. lastK, the
+// beats placeHalfBar reads the drop against. Null outside the case (no drop
+// is ever measured there) and when the fit finds no grid.
+export interface HalfBarDropLine { anchorS: number; periodS: number; lastK: number }
+export function halfBarDropLine(g: { beatsMs: readonly number[]; downbeatsMs: readonly number[] }): HalfBarDropLine | null {
+  const fit = fitGrid(g.beatsMs.map((ms) => ms / 1000), g.downbeatsMs.map((ms) => ms / 1000));
+  const m = fit ? halfBarSegment(fit) : null;
+  return m ? { anchorS: m.anchorS, periodS: m.periodS, lastK: m.lastK } : null;
 }

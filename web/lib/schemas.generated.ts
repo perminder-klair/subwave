@@ -88,6 +88,16 @@ export function parseBeatGridProvenance(value: unknown): BeatGridProvenance | nu
   return result.success ? result.data : null;
 }
 
+// The half-bar drop a whole-track grid may carry: where the track's biggest
+// low-end change lands (ms, null when none was found) and its jump in dB,
+// measured by the analyzer on the grid line music/grid-fit.ts fitted
+// (halfBarDropLine), only for a grid in the half-bar case. Absent: none
+// measured (outside the case, or not yet), and the bars stay held.
+export const halfBarDropSchema = z.object({
+  beatMs: z.number().int().nonnegative().nullable(),
+  jumpDb: z.number().finite().nullable(),
+});
+
 export const beatGridSourceSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   bytes: z.number().int().positive(),
@@ -113,6 +123,7 @@ export const wholeTrackBeatGridSchema = z.object({
   beatsMs: z.array(z.number().int().nonnegative()),
   downbeatsMs: z.array(z.number().int().nonnegative()),
   source: beatGridSourceSchema,
+  halfBarDrop: halfBarDropSchema.optional(),
 }).refine(grid => {
   const beats = new Set(grid.beatsMs);
   const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
@@ -158,6 +169,9 @@ export const beatGridBackfillBodySchema = z.preprocess(
     refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    // Only the half-bar drop of grids already stored (whole-beat-grid.ts
+    // prepareHalfBarDrop): no grid is measured again.
+    halfBarDropsOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;

@@ -46,6 +46,7 @@ const SUITES = [
   'analyzer_stem_provenance_test.py', // a stem window rewrite never leaves another recording's window (#2238)
   'pick_window_cache_test.py', // retained window identity and pick-time CPU selection
   'stem_beats_cues_test.py', // Stem Beats cue fitting, window extraction and renders; skips without librosa/soundfile
+  'analyzer_half_bar_drop_test.py', // the half-bar drop on a whole-track grid's line, no inference; skips without scipy/ffmpeg
 ];
 
 const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });
