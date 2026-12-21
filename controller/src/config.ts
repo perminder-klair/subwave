@@ -297,6 +297,9 @@ export const config = {
   search: {
     // Tavily API key for the web-search skill. Blank → the skill stays inert.
     apiKey: envStr('SEARCH_API_KEY', ''),
+    // The WebRouter command line, for the keyless 'webrouter' provider. The
+    // images install it in its own venv; outside them, point this at an install.
+    webrouterBin: envStr('WEBROUTER_BIN', '/opt/webrouter/venv/bin/webrouter'),
   },
   // Community catalog (skills / personas / shows / stations), fetched live — see
   // community/registry.ts. Override to point at a fork, mirror or CDN.

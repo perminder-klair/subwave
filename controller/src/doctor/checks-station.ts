@@ -5,6 +5,7 @@
 
 import { recentCalls } from '../llm/log.js';
 import { searchKeyProblem, searchReady, searchWeb } from '../skills/web-search.js';
+import { webrouterBinary } from '../skills/webrouter-search.js';
 import * as system from '../system.js';
 import { budgetStatus } from '../broadcast/dj-budget.js';
 import * as analyzer from '../music/analyzer.js';
@@ -21,9 +22,10 @@ import {
 export async function checkCapabilities(s: StationSettings | null): Promise<Finding[]> {
   const out: Finding[] = [];
 
-  // Web search — backs the DJ's artist-news segments. DuckDuckGo, Keenable and
-  // Parallel are keyless; Tavily, Brave, Firecrawl, Outcrawl and SpecStream need a
-  // key; SearXNG needs its server URL.
+  // Web search — backs the DJ's artist-news segments. DuckDuckGo, Keenable,
+  // Parallel and WebRouter are keyless (WebRouter needs its command line);
+  // Tavily, Brave, Firecrawl, Outcrawl and SpecStream need a key; SearXNG needs
+  // its server URL.
   // Report config readiness, then do a short live probe so "is it actually
   // working?" is answered, not just "is it configured?".
   const provider = s?.search?.provider || 'duckduckgo';
@@ -38,8 +40,10 @@ export async function checkCapabilities(s: StationSettings | null): Promise<Find
       status: 'warn',
       detail: wrongKey
         ? `${provider} selected but ${wrongKey.charAt(0).toLowerCase()}${wrongKey.slice(1)}`
-        : `${provider} selected but no ${provider === 'searxng' ? 'server URL' : 'API key'}`,
-      hint: 'Artist-news segments can\'t fetch. Configure the selected provider in Settings → Web search: Tavily, Brave, Firecrawl, Outcrawl and SpecStream need an API key; SearXNG needs its server URL. Or switch to DuckDuckGo, Keenable or Parallel (all keyless).',
+        : provider === 'webrouter'
+          ? `webrouter selected but its command line is not installed at ${webrouterBinary()}`
+          : `${provider} selected but no ${provider === 'searxng' ? 'server URL' : 'API key'}`,
+      hint: 'Artist-news segments can\'t fetch. Configure the selected provider in Settings → Web search: Tavily, Brave, Firecrawl, Outcrawl and SpecStream need an API key; SearXNG needs its server URL; WebRouter needs its command line (in the Docker images, or set WEBROUTER_BIN). Or switch to DuckDuckGo, Keenable, Parallel or WebRouter (all keyless).',
     });
     return out;
   }

@@ -744,7 +744,8 @@ export const DEFAULTS = {
   // Web-search backend for the segment director's web-search capability.
   // `duckduckgo` needs no key; `tavily` and `brave` read SEARCH_API_KEY (or the
   // override here); `keenable` needs no key but uses a `keen_` one if set;
-  // `parallel` needs no key and never sends one;
+  // `parallel` needs no key and never sends one; `webrouter` runs its command
+  // line with no key in its environment;
   // `firecrawl`, `outcrawl` and `specstream` read SEARCH_API_KEY like Tavily and Brave.
   search: {
     provider: 'duckduckgo',
