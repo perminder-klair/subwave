@@ -66,10 +66,10 @@ export function StemWaveformRow({ stem, transition, adminFetch, markers, handove
             ? Math.floor((source - region.startSec) * 10)
             : Math.floor(fraction * values.length);
           const volume = stemVolumes(transition, stem, seconds)[side];
-          // All stems use the same full-scale reference. Keep the predicted
-          // fader gain linear so quieter sources remain visibly quieter.
+          // Lift quiet source peaks consistently across stems, then apply
+          // the predicted fader gain linearly to preserve fades.
           const peak = Math.max(0, values[index] ?? 0);
-          amplitude = Math.max(amplitude, Math.min(1, peak * volume / headroom) * 15);
+          amplitude = Math.max(amplitude, Math.min(1, Math.sqrt(peak) * volume / headroom) * 15);
         }
         if (amplitude <= 0) return null;
         return <rect key={bar} x={(bar + .2) * pitch} y={y - amplitude}

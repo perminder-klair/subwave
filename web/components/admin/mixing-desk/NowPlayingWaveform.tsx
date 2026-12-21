@@ -144,7 +144,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   const { fileStart, gridStart } = segmentOffsets(sourceIn, clipRole, expectedDuration);
   const width = Math.max(1, duration * pxPerSec);
   const visibleWidth = Math.max(1, (playedSeconds ?? Math.max(0, duration - fileStart)) * pxPerSec);
-  const renderOptions = useRef({ width, pxPerSec, color });
+  const renderOptions = useRef({ pxPerSec, color });
 
   useLayoutEffect(() => {
     segment.current?.style.setProperty('width', `${visibleWidth}px`);
@@ -153,12 +153,21 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   }, [width, visibleWidth, fileStart, pxPerSec]);
 
   useLayoutEffect(() => {
-    renderOptions.current = { width, pxPerSec, color };
+    renderOptions.current = { pxPerSec, color };
     const data = waveformData.current;
-    player.current?.setOptions({ width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color,
-      ...(data?.scale === 'loudness' ? { peaks: [displayWaveformPeaks(data.peaks, width)], duration: data.durationSec } : {}),
-    });
-  }, [width, pxPerSec, color]);
+    const instance = player.current;
+    if (!instance) return;
+    instance.setOptions({ width: data ? Math.max(1, data.durationSec * pxPerSec) : width, minPxPerSec: pxPerSec, waveColor: color, progressColor: color });
+    // setOptions redraws the previous buffer. Reload local peaks only if a
+    // wider layout has exhausted the samples available to the renderer.
+    const buffer = instance.getDecodedData();
+    if (data?.scale === 'loudness' && buffer && buffer.length < Math.ceil(data.durationSec * pxPerSec / 5)) {
+      const peaks = displayWaveformPeaks(data.peaks, data.durationSec, pxPerSec);
+      void instance.load('', [peaks], data.durationSec).catch(() => {
+        if (player.current === instance) onError();
+      });
+    }
+  }, [width, pxPerSec, color, onError]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -191,7 +200,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
         instance = WaveSurfer.create({
           container: host.current,
           height: WAVEFORM_HEIGHT,
-          width: options.width,
+          width: Math.max(1, waveform.durationSec * options.pxPerSec),
           minPxPerSec: options.pxPerSec,
           fillParent: false,
           waveColor: options.color,
@@ -202,7 +211,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           barRadius: 2,
           interact: false,
           hideScrollbar: true,
-          peaks: [waveform.scale === 'loudness' ? displayWaveformPeaks(waveform.peaks, options.width) : Float32Array.from(waveform.peaks)],
+          peaks: [waveform.scale === 'loudness' ? displayWaveformPeaks(waveform.peaks, waveform.durationSec, options.pxPerSec) : Float32Array.from(waveform.peaks)],
           duration: waveform.durationSec,
         });
         player.current = instance;
@@ -210,7 +219,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           // Keep normal canvas sampling; the timeline moves in physical pixels.
           instance?.getWrapper().querySelectorAll('canvas').forEach(canvas => { canvas.style.imageRendering = 'auto'; });
         });
-        instance.on('ready', () => {
+        instance.once('ready', () => {
           const actual = instance?.getDuration() ?? 0;
           if (actual > 0) {
             setDecodedDuration(actual);
