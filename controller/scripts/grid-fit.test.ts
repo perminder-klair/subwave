@@ -21,7 +21,9 @@
 //     half-bar case, so its bars are held until a drop places them and the
 //     drop's line is asked for it; a genuine 2/4 reading (no 4-beat spacing),
 //     a 3/4, and a 2-beat fit outside the half-bar case's edges stay as
-//     fitted. The parity fit itself is untouched.
+//     fitted. The parity fit itself is untouched;
+//   - the kicks a grid stores ride on the fit only while its main segment is
+//     still the line they were measured on (mainSegmentLine, kickLineOf).
 // Run: npm test -- grid-fit
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -318,4 +320,25 @@ test('the two-beat fold leaves a genuine 2/4, a 3/4 and the edges of the case al
   const ks3 = ks.map((k, j) => (j === 1 || j === 9 || j === 18 ? k + 1 : k) * 0.5);
   assert.equal(foldTwoBeatBars(handFit(), ks3), false, 'half-bar share 0.85');
   assert.equal(foldTwoBeatBars(handFit(), []), false, 'no downbeat placed');
+});
+
+test('stored kicks ride on the fit only on the line they were measured on', async () => {
+  const { kickLineOf, mainSegmentLine, sameKickLine } = await import('../src/music/grid-fit.js');
+  const beatsMs = Array.from({ length: 256 }, (_, i) => 1000 + i * 500);
+  const g = { beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0), durationMs: 130_000 };
+  const line = mainSegmentLine(g)!;
+  assert.ok(Math.abs(line.anchorS - 1) < 1e-9 && Math.abs(line.periodS - 0.5) < 1e-9 && line.lastK === 255, JSON.stringify(line));
+  assert.deepEqual(kickLineOf(line), { anchorMs: 1000, periodUs: 500_000, beats: 256 });
+  assert.equal(mainSegmentLine({ beatsMs: beatsMs.slice(0, 8), downbeatsMs: [] }), null, 'no grid, no line');
+  const hits = '1000'.repeat(64);
+  const kicked = fitWholeTrackGrid({ ...g, kickBeats: { anchorMs: 1000, periodUs: 500_000, hits } })!;
+  assert.deepEqual(kicked.kickBeats, { segment: 0, hits });
+  assert.deepEqual({ ...kicked, kickBeats: undefined }, { ...fitWholeTrackGrid(g)!, kickBeats: undefined }, 'nothing else moves');
+  assert.equal('kickBeats' in fitWholeTrackGrid(g)!, false);
+  // Another line (the anchor, the period, the length): not this fit's.
+  for (const other of [{ anchorMs: 1001, periodUs: 500_000, hits }, { anchorMs: 1000, periodUs: 500_001, hits }, { anchorMs: 1000, periodUs: 500_000, hits: hits.slice(1) }]) {
+    assert.equal(fitWholeTrackGrid({ ...g, kickBeats: other })!.kickBeats, undefined, JSON.stringify(other).slice(0, 50));
+    assert.equal(sameKickLine(other, line), false);
+  }
+  assert.equal(sameKickLine({ anchorMs: 1000, periodUs: 500_000, hits }, line), true);
 });

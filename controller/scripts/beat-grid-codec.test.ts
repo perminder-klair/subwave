@@ -88,6 +88,26 @@ test('the half-bar drop round-trips in every format; a grid without one reads as
   assert.equal(C.parseStoredWholeBeatGrid(JSON.stringify({ ...base, halfBarDrop: { beatMs: 100 } }), null, 0), null);
 });
 
+test('the kicks round-trip in every format; a grid without them reads and encodes as before', () => {
+  const sha = beatThisSha.small0[0];
+  const base = { ...grid(3, 64), model: 'small0', modelSha256: sha, source: { bytes: 9_000_003, sha256: 'a'.repeat(64), complete: true } };
+  const kickBeats = { anchorMs: -1, periodUs: 483_871, hits: '0110'.repeat(40) };
+  const g = { ...base, halfBarDrop: { beatMs: 30_000, jumpDb: 21.37 }, kickBeats };
+  for (const enc of [2, 1] as const) {
+    const stored = C.encodeWholeBeatGrid(g, enc);
+    assert.deepEqual(C.decodeWholeBeatGrid(null, stored.blob, enc), g);
+    assert.deepEqual(C.parseStoredWholeBeatGrid(null, stored.blob, enc)?.kickBeats, kickBeats);
+  }
+  assert.deepEqual(C.parseStoredWholeBeatGrid(JSON.stringify(g), null, 0)?.kickBeats, kickBeats);
+  const old = C.encodeWholeBeatGrid(base);
+  assert.equal('kickBeats' in C.parseStoredWholeBeatGrid(null, old.blob, old.encoding)!, false);
+  assert.deepEqual(C.encodeWholeBeatGrid(base).blob, old.blob, 'a grid without kicks encodes to the same bytes');
+  // Malformed kicks make the row unreadable, as any malformed field does.
+  for (const bad of [{ ...kickBeats, hits: '012' }, { ...kickBeats, hits: '' }, { ...kickBeats, periodUs: 0 }, { ...kickBeats, anchorMs: 0.5 }]) {
+    assert.equal(C.parseStoredWholeBeatGrid(JSON.stringify({ ...base, kickBeats: bad }), null, 0), null, JSON.stringify(bad).slice(0, 60));
+  }
+});
+
 test('edge grids: no beats, one beat, the first downbeat on beat 0, large gaps', () => {
   const base = grid();
   for (const [beatsMs, downbeatsMs] of [[[], []], [[0], [0]], [[0, 500, 1000], [0, 1000]], [[5, 2 ** 31, 2 ** 40], [2 ** 40]]] as Array<[number[], number[]]>) {
