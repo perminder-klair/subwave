@@ -12,6 +12,9 @@
 //   - --limit, --json, and a refused bad argument;
 //   - --bars-on-main-segment: a clean main body held on coverage has its bars
 //     trusted with it, and the counts name that grid either way;
+//   - --bars-from-kicks: a grid held for its downbeat phase whose stored
+//     kicks confirm its line has its bars trusted with it; the kick verdicts
+//     are counted either way;
 //   - the memo: keyed on (track id, revision), bounded, and missed when the
 //     row's stored bytes move under the same revision (a half-bar drop added).
 // Run: npm test -- grid-report
@@ -81,6 +84,14 @@ putTrack.run('t6-main', 'Main', 'Artist F', 118);
 putGrid.run('t6-main', JSON.stringify(mainBody), null, 0, 'ready', sha);
 // A 2-beat fit of 4/4 material (downbeats on beats 0, 2 and 4 of every 8):
 // read as 4/4 in the half-bar case, its bars held without a drop.
+// Downbeats on three phases (bars held for their phase; the fitted line on
+// beat 2), with kicks measured on the line that come back after every break
+// on that very line: the kick case confirms it.
+const splitDownbeats = Array.from({ length: 64 }, (_, j) => (j * 4 + [0, 2, 1, 2][(j >> 2) % 4]) * 500);
+const kickHits = Array.from({ length: 256 }, (_, b) => (b >= 2 && (b - 2) % 60 >= 24 && (b - 2) % 60 < 56 ? '1' : '0')).join('');
+putTrack.run('t8-kicks', 'Kicks', 'Artist H', 120);
+putGrid.run('t8-kicks', JSON.stringify({ ...grid(halfBeats, splitDownbeats, 128_000), kickBeats: { anchorMs: 0, periodUs: 500_000, hits: kickHits } }),
+  null, 0, 'ready', sha);
 putTrack.run('t7-two', 'Two', 'Artist G', 120);
 putGrid.run('t7-two', JSON.stringify(grid(halfBeats, halfBeats.filter((_, i) => [0, 2, 4].includes(i % 8)), 128_000)), null, 0, 'ready', sha);
 db.close();
@@ -95,8 +106,8 @@ test('every ready grid is fitted and judged; sparse skipped, unreadable counted'
   fitted.clearFittedGridMemo();
   const before = fileHash();
   const { summary, tracks } = gridReport(dbPath, null);
-  assert.deepEqual(tracks.map((t) => t.trackId), ['t1-steady', 't2-half', 't3-scattered', 't4-broken', 't6-main', 't7-two']);
-  const [a, b, c, d, e, f] = tracks;
+  assert.deepEqual(tracks.map((t) => t.trackId), ['t1-steady', 't2-half', 't3-scattered', 't4-broken', 't6-main', 't7-two', 't8-kicks']);
+  const [a, b, c, d, e, f, k] = tracks;
   assert.equal(a.fittedBpm, 125);
   assert.equal(a.storedBpm, 123.05);
   assert.equal(a.coverage, 1);
@@ -121,10 +132,14 @@ test('every ready grid is fitted and judged; sparse skipped, unreadable counted'
   assert.equal(f.beatsPerBar, 4);
   assert.equal(f.barsTrusted, false, 'read in the half-bar case: held without a drop');
   assert.equal(a.twoBeatFolded, false);
+  // The half-bar grids are held for their downbeat phase with no kicks
+  // measured: the kick case counts them, either way.
+  assert.deepEqual([b.kickVerdict, f.kickVerdict, a.kickVerdict], ['unmeasured', 'unmeasured', null]);
+  assert.deepEqual([k.kickVerdict, k.kickShift, k.barsTrusted], ['accepted', 0, false], 'off: counted, not trusted');
   assert.deepEqual(summary, {
-    grids: 6, fitted: 4, missNoBeat: 0, missNoSteadyGrid: 1, unreadable: 1,
-    tempoTrusted: 4, tempoRefined: 1, barsTrusted: 1, barsOnMainSegment: 1, barsHeldHalfBar: 2,
-    twoBeatFolded: 1, twoBeatFoldedPlaced: 0, tempoDiffers: 2,
+    grids: 7, fitted: 5, missNoBeat: 0, missNoSteadyGrid: 1, unreadable: 1,
+    tempoTrusted: 5, tempoRefined: 1, barsTrusted: 1, barsOnMainSegment: 1, barsHeldHalfBar: 2,
+    twoBeatFolded: 1, twoBeatFoldedPlaced: 0, kicks: { accepted: 1, moved: 0, held: 0, unconfirmed: 0, unmeasured: 2 }, tempoDiffers: 2,
   });
   assert.equal(fileHash(), before, 'the report wrote nothing');
 });
@@ -137,14 +152,19 @@ test('--bars-on-main-segment: the main-segment case decides, counted both ways',
   assert.deepEqual(on.tracks.filter((t) => t.trackId !== 't6-main'), gridReport(dbPath, null).tracks.filter((t) => t.trackId !== 't6-main'));
   assert.equal(on.summary.barsTrusted, 2);
   assert.equal(on.summary.barsOnMainSegment, 1);
-  assert.deepEqual(parseGridReportArgs(['--bars-on-main-segment']).policy, { barsOnMainSegment: true });
-  assert.deepEqual(parseGridReportArgs([]).policy, { barsOnMainSegment: false });
+  assert.deepEqual(parseGridReportArgs(['--bars-on-main-segment']).policy, { barsOnMainSegment: true, barsFromKicks: false });
+  assert.deepEqual(parseGridReportArgs([]).policy, { barsOnMainSegment: false, barsFromKicks: false });
+  assert.deepEqual(parseGridReportArgs(['--bars-from-kicks']).policy, { barsOnMainSegment: false, barsFromKicks: true });
   const offText: string[] = [];
   assert.equal(await main(['--db', dbPath], (l) => offText.push(l)), 0);
   assert.ok(offText.includes('bars on the main segment (--bars-on-main-segment, off): 1 more would be trusted with it, 2 in all'), offText.join('\n'));
   const onText: string[] = [];
   assert.equal(await main(['--db', dbPath, '--bars-on-main-segment'], (l) => onText.push(l)), 0);
-  assert.ok(onText.includes('bars trusted: 2 (33.3 %); held in the half-bar case with no drop measured: 2'), onText.join('\n'));
+  assert.ok(onText.includes('bars trusted: 2 (28.6 %); held in the half-bar case with no drop measured: 2'), onText.join('\n'));
+  const kickText: string[] = [];
+  assert.equal(await main(['--db', dbPath, '--bars-from-kicks'], (l) => kickText.push(l)), 0);
+  assert.ok(kickText.includes('bars trusted: 2 (28.6 %); held in the half-bar case with no drop measured: 2'), kickText.join('\n'));
+  assert.ok(kickText.includes('bars from the kicks (--bars-from-kicks): 1 accepted (0 moved two beats), 0 held, 0 unconfirmed, 2 with no kicks measured'));
   assert.ok(onText.includes('bars on the main segment (--bars-on-main-segment): 1 of those trusted; without it, 1'), onText.join('\n'));
   assert.equal(fileHash(), before, 'the report wrote nothing');
 });
@@ -156,8 +176,9 @@ test('the CLI: text and JSON, --limit, refusals', async () => {
   assert.match(text[0], /^track\tstored bpm\tfitted bpm/);
   assert.ok(text.some((l) => l.startsWith('Artist A - Steady\t123.05\t125.00\t')), text.join('\n'));
   assert.ok(text.some((l) => l.includes('(no-steady-grid)')));
-  assert.ok(text.includes('grids read: 6'));
-  assert.ok(text.some((l) => l === 'bars trusted: 1 (16.7 %); held in the half-bar case with no drop measured: 2'), text.join('\n'));
+  assert.ok(text.includes('grids read: 7'));
+  assert.ok(text.some((l) => l === 'bars trusted: 1 (14.3 %); held in the half-bar case with no drop measured: 2'), text.join('\n'));
+  assert.ok(text.includes('bars from the kicks (--bars-from-kicks, off): 1 accepted (0 moved two beats), 0 held, 0 unconfirmed, 2 with no kicks measured'), text.join('\n'));
   assert.ok(text.includes('2-beat fits read as 4/4 in the half-bar case: 1, 0 of them placed by a clear drop'), text.join('\n'));
   const json: string[] = [];
   assert.equal(await main(['--db', dbPath, '--json', '--limit', '2'], (l) => json.push(l)), 0);

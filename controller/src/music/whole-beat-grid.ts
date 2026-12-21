@@ -10,7 +10,9 @@ import {
   beatGridSourceSchema, halfBarDropSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid,
 } from '../schemas/beat-grid.js';
 import { requestHalfBarDrop, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
-import { halfBarDropLine, type HalfBarDrop } from './grid-fit.js';
+import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
+import { fitStoredGrid } from './fitted-grid.js';
+import { kickEvidenceDue } from './fitted-grid-policy.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
 import {
@@ -419,19 +421,20 @@ export async function prepareWholeBeatGrid(
   try {
     if (!claimAnalyzerJob(job)) return analyzerConflict();
     let answer;
-    let drop: HalfBarDrop | undefined;
+    let evidence: Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> = {};
     try {
       answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source, device, path ?? undefined, deadlineMs);
-      // A new grid in the half-bar case gets its drop before it is saved, in
-      // the same turn of the analyzer. A drop that could not be measured
-      // leaves the grid saved without one (its bars held); the drop-only
-      // Backfill measures it later.
+      // A new grid in the half-bar case gets its drop, and one whose bars
+      // are held only for their downbeat phase its kicks, before it is saved,
+      // in the same turn of the analyzer. What could not be measured leaves
+      // the grid saved without it (its bars held); the drop-only Backfill
+      // measures it later.
       const measured = answer?.status === 'ok' ? wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid).data : undefined;
       if (measured && (before.bytes == null || measured.source.bytes === before.bytes)) {
-        const line = halfBarDropLineFor(measured);
-        if (line) {
-          const m = await measureHalfBarDrop(trackId, measured.source, line, path, deadlineMs);
-          if (m.outcome === 'measured') drop = m.drop;
+        const due = evidenceDueFor(measured, headBpmOf(trackId));
+        if (due) {
+          const m = await measureHalfBarDrop(trackId, measured.source, due.line, path, deadlineMs, due.kicks);
+          if (m.outcome === 'measured') evidence = evidenceOf(due, m);
         }
       }
     } finally {
@@ -452,7 +455,7 @@ export async function prepareWholeBeatGrid(
 
     const parsed = wholeTrackBeatGridSchema.safeParse(answer.data?.whole_beat_grid);
     if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid whole-track beat grid.' };
-    const grid: WholeTrackBeatGrid = drop ? { ...parsed.data, halfBarDrop: drop } : parsed.data;
+    const grid: WholeTrackBeatGrid = { ...parsed.data, ...evidence };
     if (before.bytes != null && grid.source.bytes !== before.bytes) {
       return { outcome: 'conflict', code: 'size', reason: `The library records ${before.bytes} bytes and the current stream has ${grid.source.bytes} bytes.` };
     }
@@ -505,26 +508,64 @@ export async function prepareWholeBeatGrid(
 // Stem Beats cues and stem windows keyed on that revision stay valid
 // (fitted-grid.ts checks the stored bytes for that reason).
 
-// The line to measure the drop over, for a ready grid in the half-bar case
-// that has no drop yet; null for any other.
-function halfBarDropLineFor(grid: WholeTrackBeatGrid) {
-  return grid.status === 'ready' && !grid.halfBarDrop ? halfBarDropLine(grid) : null;
+//
+// THE KICKS rides the same request. A grid whose bars are held only for their
+// downbeat phase (fitted-grid-policy.ts, the kick case; kickEvidenceDue is the
+// one rule) gets the kicks on its main segment's line (`half_bar_drop_kicks`,
+// analyze_worker.py beat_kicks), stored as `kickBeats` with that line. The
+// same paths measure it: a new grid as it is measured, a stored one through
+// the drop-only Backfill, which takes every grid that wants either.
+
+// What a ready grid still wants measured on its main segment's line: the
+// drop (in the half-bar case, none yet) and the kicks (kickEvidenceDue), or
+// null when neither.
+interface EvidenceDue { line: HalfBarDropLine; drop: boolean; kicks: boolean }
+function evidenceDueFor(grid: WholeTrackBeatGrid, headBpm: number | null): EvidenceDue | null {
+  if (grid.status !== 'ready') return null;
+  const drop = !grid.halfBarDrop && halfBarDropLine(grid) !== null;
+  const fit = fitStoredGrid(grid);
+  const kicks = fit.ok && kickEvidenceDue(fit.grid, headBpm);
+  const line = drop || kicks ? mainSegmentLine(grid) : null;
+  return line ? { line, drop, kicks } : null;
+}
+
+// The track's head tempo (tracks.bpm), the trust rules' optional reference.
+function headBpmOf(trackId: string): number | null {
+  try {
+    return getTrackLite(trackId)?.bpm ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// What a measurement adds to the grid: only what was due.
+function evidenceOf(due: EvidenceDue, m: Extract<DropMeasurement, { outcome: 'measured' }>): Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> {
+  const out: Partial<Pick<WholeTrackBeatGrid, 'halfBarDrop' | 'kickBeats'>> = {};
+  if (due.drop) out.halfBarDrop = m.drop;
+  if (due.kicks && m.kicks) {
+    const { anchorMs, periodUs } = kickLineOf(due.line);
+    out.kickBeats = { anchorMs, periodUs, hits: m.kicks };
+  }
+  return out;
 }
 
 type DropMeasurement =
-  | { outcome: 'measured'; drop: HalfBarDrop }
+  | { outcome: 'measured'; drop: HalfBarDrop; kicks: string | null }
   | { outcome: 'unavailable' | 'failed'; reason: string };
+
+const kicksAnswerSchema = z.string().regex(/^[01]+$/);
 
 async function measureHalfBarDrop(
   trackId: string,
   source: BeatGridSource,
-  line: NonNullable<ReturnType<typeof halfBarDropLine>>,
+  line: HalfBarDropLine,
   path: string | null,
   deadlineMs?: number,
+  kicks = false,
 ): Promise<DropMeasurement> {
   let answer;
   try {
-    answer = await requestHalfBarDrop(trackId, source, line, path ?? undefined, deadlineMs);
+    answer = await requestHalfBarDrop(trackId, source, line, path ?? undefined, deadlineMs, kicks);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // An analyzer from before the drop measurement refuses the facet by name.
@@ -541,26 +582,30 @@ async function measureHalfBarDrop(
     return { outcome: 'failed', reason: `The analyzer could not measure the half-bar drop${why}.` };
   }
   const parsed = halfBarDropSchema.safeParse(answer.data?.half_bar_drop);
-  return parsed.success
-    ? { outcome: 'measured', drop: parsed.data }
-    : { outcome: 'failed', reason: 'The analyzer returned an invalid half-bar drop.' };
+  if (!parsed.success) return { outcome: 'failed', reason: 'The analyzer returned an invalid half-bar drop.' };
+  // Kicks only when asked, one per beat of the line; an analyzer from before
+  // them answers without (null).
+  const k = kicks ? kicksAnswerSchema.safeParse((answer.data?.half_bar_drop as { kicks?: unknown } | undefined)?.kicks) : null;
+  const hits = k?.success && k.data.length === line.lastK + 1 ? k.data : null;
+  return { outcome: 'measured', drop: parsed.data, kicks: hits };
 }
 
-/** Whether this track's stored grid is in the half-bar case and has no drop yet. */
-export function halfBarDropDue(trackId: string): boolean {
+/** Whether this track's stored grid wants its half-bar drop or its kicks measured. */
+export function gridEvidenceDue(trackId: string): boolean {
   if (!getDb()) return false;
   const grid = savedGridFor(snapshot(trackId));
-  return !!grid && halfBarDropLineFor(grid) !== null;
+  return !!grid && evidenceDueFor(grid, headBpmOf(trackId)) !== null;
 }
 
 export type HalfBarDropPreparation =
-  | { outcome: 'measured'; drop: HalfBarDrop }
+  | { outcome: 'measured'; drop: HalfBarDrop | null; kicks: KickBeats | null }
   | { outcome: 'skipped'; reason: string }
   | Extract<Preparation, { outcome: 'conflict' }>
   | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
 
-// The drop for a grid already stored: measured on its own (no Beat This, the
-// beats untouched) and written into the same row, same revision.
+// The drop and the kicks for a grid already stored, whichever it wants:
+// measured on their own (no Beat This, the beats untouched) and written into
+// the same row, same revision.
 export async function prepareHalfBarDrop(
   trackId: string,
   job: 'beat-grid' | 'pick-time-grid' = 'beat-grid',
@@ -574,9 +619,8 @@ export async function prepareHalfBarDrop(
   if (!before) return { outcome: 'missing', reason: 'This track is not in the library.' };
   const grid = savedGridFor(before);
   if (!grid || !before.revision) return { outcome: 'skipped', reason: 'No current whole-track grid.' };
-  if (grid.halfBarDrop) return { outcome: 'skipped', reason: 'The half-bar drop is already measured.' };
-  const line = halfBarDropLineFor(grid);
-  if (!line) return { outcome: 'skipped', reason: 'The grid is not in the half-bar case.' };
+  const due = evidenceDueFor(grid, headBpmOf(trackId));
+  if (!due) return { outcome: 'skipped', reason: 'Nothing to measure: no drop or kicks wanted, or already measured.' };
 
   const dbNonce = getDbNonce();
   const isCurrent = () => {
@@ -591,17 +635,23 @@ export async function prepareHalfBarDrop(
     return analyzerConflict();
   }
   try {
-    const measured = await measureHalfBarDrop(trackId, grid.source, line, localAudioPath(before, trackId));
+    const measured = await measureHalfBarDrop(trackId, grid.source, due.line, localAudioPath(before, trackId), undefined, due.kicks);
     if (measured.outcome !== 'measured') return measured;
-    // The stored grid as it was decoded, with the drop added: every other
-    // field and every beat goes back exactly as stored.
+    const added = evidenceOf(due, measured);
+    if (!added.halfBarDrop && !added.kickBeats) {
+      // Only the kicks were wanted and none came back.
+      return { outcome: 'unavailable', reason: 'This analyzer does not measure the kicks; update the analyzer image.' };
+    }
+    // The stored grid as it was decoded, with the drop and kicks added: every
+    // other field and every beat goes back exactly as stored.
     const raw = decodeWholeBeatGrid(before.gridJson, before.gridBlob, before.encodingVersion) as Parameters<typeof encodeWholeBeatGrid>[0];
-    const { blob, encoding } = encodeWholeBeatGrid({ ...raw, halfBarDrop: measured.drop });
+    const { blob, encoding } = encodeWholeBeatGrid({ ...raw, ...added });
     const back = parseStoredWholeBeatGrid(null, blob, encoding);
-    if (!back || back.halfBarDrop == null
+    if (!back || (added.halfBarDrop != null && back.halfBarDrop == null)
+      || (added.kickBeats != null && (back.kickBeats == null || !sameKickLine(back.kickBeats, due.line)))
       || back.beatsMs.length !== grid.beatsMs.length || back.beatsMs.some((t, i) => t !== grid.beatsMs[i])
       || back.downbeatsMs.length !== grid.downbeatsMs.length || back.downbeatsMs.some((t, i) => t !== grid.downbeatsMs[i])) {
-      return { outcome: 'failed', reason: 'The grid with its drop did not read back as stored.' };
+      return { outcome: 'failed', reason: 'The grid with its drop or kicks did not read back as stored.' };
     }
     const db = requireDb();
     const saved = db.transaction(() => {
@@ -609,7 +659,7 @@ export async function prepareHalfBarDrop(
       return db.prepare(`UPDATE whole_track_beat_grids SET grid_json = '{}', grid_blob = ?, encoding_version = ?
         WHERE track_id = ? AND revision = ?`).run(blob, encoding, trackId, before.revision).changes === 1;
     }).immediate();
-    return saved ? { outcome: 'measured', drop: measured.drop } : sourceChanged;
+    return saved ? { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null } : sourceChanged;
   } finally {
     preparing = false;
     releaseAnalyzerJob(job);

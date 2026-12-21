@@ -24,11 +24,19 @@
 //     >= 0.6, main share >= 0.8, residual <= 8 ms, steady >= 0.9, 4 beats a
 //     bar, each an inclusive edge, a missing figure never rescued, and the
 //     downbeat test unchanged (agreement, or a drop-placed half-bar).
+//   - With `barsFromKicks` on, a grid whose bars are held only for their
+//     downbeat phase reads the kicks measured on its line: the fitted line
+//     confirmed or a line two beats on (confirmed on the moved line) trusts
+//     the bars; a one-beat winner, no winner, a move the moved line does not
+//     confirm, and no kicks measured hold them; a line already trusted, a bar
+//     line held on coverage and any metre but 4/4 are never read. Off, the
+//     decision is the one before, kicks stored or not. kickEvidenceDue says
+//     which grids want them measured.
 // Run: npm test -- fitted-grid-policy
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FITTED_GRID_TRUST, fittedGridDecision, steadyShare } from '../src/music/fitted-grid-policy.js';
+import { FITTED_GRID_TRUST, fittedGridDecision, kickEvidenceDue, kickShiftedSegments, steadyShare } from '../src/music/fitted-grid-policy.js';
 
 const base = {
   bpm: 124, beatsPerBar: 4, decodedMs: 340_000, coverage: 0.97,
@@ -291,4 +299,112 @@ test('the main-segment case: the downbeat test still applies unchanged', () => {
   assert.equal(placed.bars, true);
   assert.equal(placed.mainSegment, true);
   assert.equal(fittedGridDecision({ ...clean, segments: [{ ...clean.segments[0], downbeatMs: null }] }, 123.05, ON).bars, false);
+});
+
+// The kick case. A kick coming back once per cycle (6 quiet bars, the entry,
+// 8 full bars) `shifts[i]` beats after the fitted bar line, as the analyzer's
+// per-beat string; `cut` beats dropped from the end.
+function hitsOf(shifts: readonly number[], cut = 0): string {
+  const beats: boolean[] = [];
+  for (const s of shifts) for (let b = 0; b < 15 * 4; b++) beats.push(b >= 24 + s && b < 56 + s);
+  for (let i = 0; i < 24; i++) beats.push(false);
+  return beats.slice(0, beats.length - cut).map((b) => (b ? '1' : '0')).join('');
+}
+const KICKS = { barsFromKicks: true };
+const kicked = (hits: string, over: object = {}) => ({
+  bpm: 120, beatsPerBar: 4, decodedMs: hits.length * 500 + 480, coverage: 0.97, downbeatAgreement: 0.53,
+  segments: [{ anchorMs: 480, periodUs: 500_000, beats: hits.length, downbeatMs: 480 }],
+  kickBeats: { segment: 0, hits }, ...over,
+});
+
+test('the kick case: off, nothing changes, kicks stored or not', () => {
+  const g = kicked(hitsOf([2, 2]));
+  const off = fittedGridDecision(g, 120);
+  assert.equal(off.bars, false);
+  assert.equal(off.kick, null);
+  assert.deepEqual(off, fittedGridDecision({ ...g, kickBeats: undefined }, 120));
+  assert.deepEqual(fittedGridDecision(g, 120, { barsFromKicks: false }), off);
+  assert.deepEqual(off.held, ['bars: downbeat agreement 0.53']);
+});
+
+test('the kick case: the kicks confirm the fitted line, or move it two beats once the moved line confirms it', () => {
+  const confirm = fittedGridDecision(kicked(hitsOf([0, 0])), 120, KICKS);
+  assert.equal(confirm.bars, true);
+  assert.deepEqual(confirm.held, []);
+  assert.deepEqual([confirm.kick?.group, confirm.kick?.verdict, confirm.kick?.shift], ['phase', 'accepted', 0]);
+  const moved = fittedGridDecision(kicked(hitsOf([2, 2])), 120, KICKS);
+  assert.equal(moved.bars, true);
+  assert.deepEqual([moved.kick?.verdict, moved.kick?.shift], ['accepted', 2]);
+  assert.match(moved.kick!.why, /confirmed on the moved line/);
+  // The decision moves nothing itself: kickShiftedSegments does, by two beats.
+  const g = kicked(hitsOf([2, 2]));
+  assert.deepEqual(kickShiftedSegments(g.segments, 2).map((s) => s.downbeatMs), [1480]);
+  assert.equal(kickShiftedSegments(g.segments, 0)[0], g.segments[0]);
+  assert.deepEqual(kickShiftedSegments([{ periodUs: 500_000, downbeatMs: null }], 2), [{ periodUs: 500_000, downbeatMs: null }]);
+});
+
+test('the kick case: never a one-beat move; no winner, an unconfirmed move, no kicks: held', () => {
+  for (const s of [1, 3]) {
+    const d = fittedGridDecision(kicked(hitsOf([s, s])), 120, KICKS);
+    assert.equal(d.bars, false, `one beat ${s}`);
+    assert.deepEqual([d.kick?.verdict, d.kick?.shift], ['held', null]);
+    assert.match(d.held.join('; '), /one-beat move is not trusted/);
+  }
+  const split = fittedGridDecision(kicked(hitsOf([0, 0, 2, 2])), 120, KICKS);
+  assert.deepEqual([split.bars, split.kick?.verdict], [false, 'held']);
+  assert.deepEqual(split.held, ['bars: downbeat agreement 0.53 (kicks: the kick entries do not agree on one line)']);
+  // Two beats on wins on the fitted grouping, but regrouped on the moved line
+  // the last entry (the bar the first grouping leaves out) breaks its margin.
+  const unconfirmed = fittedGridDecision(kicked(hitsOf([0, 2, 2, 0], 41)), 120, KICKS);
+  assert.deepEqual([unconfirmed.bars, unconfirmed.kick?.verdict, unconfirmed.kick?.shift], [false, 'unconfirmed', null]);
+  const none = fittedGridDecision(kicked(hitsOf([0, 0]), { kickBeats: undefined }), 120, KICKS);
+  assert.deepEqual([none.bars, none.kick?.verdict], [false, 'unmeasured']);
+  assert.match(none.held.join('; '), /no kicks measured on this line/);
+});
+
+test('the kick case: the half-bar group compares the fitted line and two beats on only', () => {
+  const half = { downbeatHalfbar: 0.98 };
+  const moved = fittedGridDecision(kicked(hitsOf([2, 2]), half), 120, KICKS);
+  assert.deepEqual([moved.bars, moved.kick?.group, moved.kick?.shift], [true, 'halfbar', 2]);
+  assert.equal(moved.halfBarHeld, false, 'placed by the kicks');
+  const oneOff = fittedGridDecision(kicked(hitsOf([1, 1]), half), 120, KICKS);
+  assert.deepEqual([oneOff.bars, oneOff.kick?.verdict], [false, 'held']);
+  assert.equal(oneOff.halfBarHeld, true);
+  assert.equal(oneOff.kick?.scores.length, 2);
+  // A clear drop already placed it: the kicks are not read.
+  const dropped = fittedGridDecision(kicked(hitsOf([2, 2]), { ...half, downbeatPhase: 'drop', downbeatDropDb: 20 }), 120, KICKS);
+  assert.deepEqual([dropped.bars, dropped.kick], [true, null]);
+});
+
+test('the kick case: a trusted line, a bar line held on coverage, another metre: never read', () => {
+  const trusted = fittedGridDecision(kicked(hitsOf([2, 2]), { downbeatAgreement: 0.84 }), 120, KICKS);
+  assert.deepEqual([trusted.bars, trusted.kick], [true, null], 'a trusted line is never moved');
+  const lowCoverage = fittedGridDecision(kicked(hitsOf([0, 0]), { coverage: 0.7, residualMs: 3, mainShare: 0.99 }), 120, KICKS);
+  assert.deepEqual([lowCoverage.bars, lowCoverage.kick], [false, null]);
+  // With the main-segment case on, that bar line stands, and the kicks read.
+  const both = fittedGridDecision(kicked(hitsOf([0, 0]), { coverage: 0.7, residualMs: 3, mainShare: 0.99 }), 120, { ...KICKS, barsOnMainSegment: true });
+  assert.deepEqual([both.bars, both.kick?.verdict, both.mainSegment], [true, 'accepted', true]);
+  assert.equal(fittedGridDecision(kicked(hitsOf([0, 0]), { beatsPerBar: 3 }), 120, KICKS).kick, null);
+  assert.equal(fittedGridDecision(kicked(hitsOf([0, 0]), { bpm: 240 }), 120, KICKS).kick, null, 'tempo held');
+  // A segment without a downbeat reads no kicks.
+  const noLine = kicked(hitsOf([0, 0]));
+  const unplaced = fittedGridDecision({ ...noLine, segments: [noLine.segments[0], { ...noLine.segments[0], downbeatMs: null }], kickBeats: { segment: 1, hits: noLine.kickBeats.hits } }, 120, KICKS);
+  assert.equal(unplaced.kick?.verdict, 'unmeasured');
+});
+
+test('kickEvidenceDue: grids held only for their downbeat phase, without kicks', () => {
+  const g = kicked(hitsOf([0, 0]));
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined }, 120), true);
+  assert.equal(kickEvidenceDue(g, 120), false, 'measured');
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, downbeatAgreement: 0.84 }, 120), false, 'trusted');
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, beatsPerBar: 3 }, 120), false, '3/4');
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, bpm: 240 }, 120), false, 'tempo held');
+  assert.equal(kickEvidenceDue(null, 120), false);
+  // A bar line only the main-segment case stands wants them too: the widest
+  // the options can read.
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, coverage: 0.7, residualMs: 3, mainShare: 0.99 }, 120), true);
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, coverage: 0.7, residualMs: 3, mainShare: 0.99 }, null), false, 'no refinement');
+  // The half-bar case without a drop wants them; with a clear drop it does not.
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, downbeatHalfbar: 0.98 }, 120), true);
+  assert.equal(kickEvidenceDue({ ...g, kickBeats: undefined, downbeatHalfbar: 0.98, downbeatPhase: 'drop', downbeatDropDb: 20 }, 120), false);
 });

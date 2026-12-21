@@ -94,6 +94,9 @@ export interface FittedGrid {
   // Present (true) only on a 2-beat fit re-read as 4/4 in the half-bar case
   // (foldTwoBeatBars).
   twoBeatFolded?: true;
+  // The kicks measured on one segment's line (THE KICKS ON THE LINE, below),
+  // present only when the stored measurement is on this fit's main segment.
+  kickBeats?: { segment: number; hits: string };
 }
 
 // Python's round(): half to even.
@@ -384,12 +387,16 @@ export function gridMissReason(beats: readonly unknown[]): GridMissReason {
 export function fitWholeTrackGrid(g: {
   beatsMs: readonly number[]; downbeatsMs: readonly number[]; durationMs: number;
   halfBarDrop?: HalfBarDrop | null;
+  kickBeats?: KickBeats | null;
 }): FittedGrid | null {
   const fit = fitForBars(g);
   if (!fit) return null;
   const placed = g.halfBarDrop ? placeHalfBar(fit, g.halfBarDrop) : null;
-  const ans = gridAnswer(fit, g.beatsMs.length, g.durationMs / 1000);
-  return placed ? { ...ans, downbeatDropDb: placed.dropDb, downbeatPhase: placed.phase } : ans;
+  let ans = gridAnswer(fit, g.beatsMs.length, g.durationMs / 1000);
+  if (placed) ans = { ...ans, downbeatDropDb: placed.dropDb, downbeatPhase: placed.phase };
+  const m = fit.segments[fit.mainSegment];
+  if (g.kickBeats && m && sameKickLine(g.kickBeats, lineOf(m))) ans = { ...ans, kickBeats: { segment: fit.mainSegment, hits: g.kickBeats.hits } };
+  return ans;
 }
 
 // The drop for a grid in the half-bar case, measured on the audio: the beat
@@ -520,4 +527,35 @@ function fitForBars(g: { beatsMs: readonly number[]; downbeatsMs: readonly numbe
   const fit = fitGrid(g.beatsMs.map((ms) => ms / 1000), downbeats);
   if (fit) foldTwoBeatBars(fit, downbeats);
   return fit;
+}
+
+// THE KICKS ON THE LINE. Where the bars are held only for their downbeat
+// phase, the beat the kick comes back on after a break can say which beat
+// starts the bar (bar-phase-policy.ts). The analyzer measures it with the
+// drop, on the same line (analyze_worker.py beat_kicks): the fit's main
+// segment, one "1" or "0" per beat k = 0 .. lastK. The grid stores it as
+// `kickBeats`, with the line it was measured on (anchor in ms and period in
+// µs, rounded as gridAnswer rounds them), and the fit carries it only while
+// its main segment is still that line: a fit that moved reads no kicks.
+export interface KickBeats { anchorMs: number; periodUs: number; hits: string }
+
+// The line any evidence is measured over: the fit's main segment, or null
+// when the fit finds no grid.
+export function mainSegmentLine(g: { beatsMs: readonly number[]; downbeatsMs: readonly number[] }): HalfBarDropLine | null {
+  const fit = fitForBars(g);
+  const m = fit ? fit.segments[fit.mainSegment] : null;
+  return m ? { anchorS: m.anchorS, periodS: m.periodS, lastK: m.lastK } : null;
+}
+
+// A line as the grid stores it with its kicks.
+export function kickLineOf(line: HalfBarDropLine): { anchorMs: number; periodUs: number; beats: number } {
+  return { anchorMs: roundHalfEven(line.anchorS * 1000), periodUs: roundHalfEven(line.periodS * 1_000_000), beats: line.lastK + 1 };
+}
+
+const lineOf = (m: GridFit['segments'][number]): HalfBarDropLine => ({ anchorS: m.anchorS, periodS: m.periodS, lastK: m.lastK });
+
+// Whether stored kicks were measured on this line.
+export function sameKickLine(kicks: KickBeats, line: HalfBarDropLine): boolean {
+  const l = kickLineOf(line);
+  return kicks.anchorMs === l.anchorMs && kicks.periodUs === l.periodUs && kicks.hits.length === l.beats;
 }

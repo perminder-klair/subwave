@@ -39,6 +39,18 @@ export const halfBarDropSchema = z.object({
   jumpDb: z.number().finite().nullable(),
 });
 
+// The kicks a whole-track grid may carry, measured by the analyzer on the
+// grid line music/grid-fit.ts fitted (the main segment: its anchor in ms and
+// period in µs, rounded as the fitted grid rounds them), one "1" (a kick) or
+// "0" per beat of that line, for a grid whose bars are held only for their
+// downbeat phase (music/fitted-grid-policy.ts, the kick case). Absent: none
+// measured.
+export const kickBeatsSchema = z.object({
+  anchorMs: z.number().int(),
+  periodUs: z.number().int().positive(),
+  hits: z.string().regex(/^[01]+$/).max(100_000),
+});
+
 export const beatGridSourceSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   bytes: z.number().int().positive(),
@@ -65,6 +77,7 @@ export const wholeTrackBeatGridSchema = z.object({
   downbeatsMs: z.array(z.number().int().nonnegative()),
   source: beatGridSourceSchema,
   halfBarDrop: halfBarDropSchema.optional(),
+  kickBeats: kickBeatsSchema.optional(),
 }).refine(grid => {
   const beats = new Set(grid.beatsMs);
   const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
