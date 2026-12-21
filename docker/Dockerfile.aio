@@ -191,8 +191,10 @@ ENV KOKORO_MODEL=/opt/kokoro/models/kokoro-v1.0.onnx \
 # the controller then runs this command line with PATH as its whole
 # environment, so no API key reaches it (controller/src/skills/webrouter-search.ts).
 ARG WEBROUTER_VERSION=0.19.0
-RUN python3 -m venv /opt/webrouter/venv && \
-    /opt/webrouter/venv/bin/pip install --no-cache-dir "webrouter==${WEBROUTER_VERSION}" && \
+# Built with uv on the same Python as Kokoro's venv: no pip in the venv, so
+# it is about half the size.
+RUN uv venv --python 3.12 /opt/webrouter/venv && \
+    uv pip install --python /opt/webrouter/venv/bin/python --no-cache "webrouter==${WEBROUTER_VERSION}" && \
     /opt/webrouter/venv/bin/webrouter --version
 ENV WEBROUTER_BIN=/opt/webrouter/venv/bin/webrouter
 
