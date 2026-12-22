@@ -11,19 +11,35 @@ import {
 } from '@/lib/schemas.generated';
 
 
-// The Hot Mix block as the controller stores it: sent while the switch is on,
-// or while it holds a step other than the default, so turning it back on finds
-// that step; otherwise left out, and a show that never used it saves the bytes
-// it always did (absent reads as off). A step typed as text goes as a number;
-// anything unreadable goes as it stands, for the schema to refuse.
-export function hotMixPayload(hm: Show['hotMix']): { hotMix?: { enabled: boolean; maxStepPct: number | string } } {
-  if (!hm) return {};
-  const raw = hm.maxStepPct;
+// A number typed as text goes as a number; anything unreadable goes as it
+// stands, for the schema to refuse. `fallback` stands in for an empty field.
+function typedNumber<F>(raw: unknown, fallback: F): number | F | unknown {
   const text = typeof raw === 'string' ? raw.trim() : null;
-  const step = raw == null || text === '' ? HOT_MIX_STEP_PCT_DEFAULT
-    : text != null && Number.isFinite(Number(text)) ? Number(text) : raw;
-  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT) return {};
-  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step } };
+  if (raw == null || text === '') return fallback;
+  return text != null && Number.isFinite(Number(text)) ? Number(text) : raw;
+}
+
+type HotMixPayload = {
+  enabled: boolean;
+  maxStepPct: number | string;
+  curve: Array<{ at: unknown; bpm: unknown }>;
+  closeRequests: boolean;
+};
+
+// The Hot Mix block as the controller stores it: sent while the switch is on,
+// or while it holds anything other than the defaults (a step, a curve, open
+// requests), so turning it back on finds them; otherwise left out, and a show
+// that never used it saves the bytes it always did (absent reads as off). The
+// curve goes ordered by position, each number typed as text sent as a number.
+export function hotMixPayload(hm: Show['hotMix']): { hotMix?: HotMixPayload } {
+  if (!hm) return {};
+  const step = typedNumber(hm.maxStepPct, HOT_MIX_STEP_PCT_DEFAULT) as number | string;
+  const curve = (Array.isArray(hm.curve) ? hm.curve : [])
+    .map(p => ({ at: typedNumber(p?.at, p?.at), bpm: typedNumber(p?.bpm, p?.bpm) }))
+    .sort((a, b) => (typeof a.at === 'number' && typeof b.at === 'number' ? a.at - b.at : 0));
+  const closeRequests = hm.closeRequests !== false;
+  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT && !curve.length && closeRequests) return {};
+  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests } };
 }
 
 export function clientMintId() {
@@ -207,8 +223,9 @@ export function showFacets(s: Show): ShowFacet[] {
   const nEx = s.excludedPlaylistIds?.length ?? 0;
   if (nEx) facets.push({ key: 'excluded', label: `${nEx} excluded` });
   if (s.excludeExplicit) facets.push({ key: 'clean', label: 'clean', accent: true });
-  if (s.closeRequests) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
-  if (s.hotMix?.enabled) facets.push({ key: 'hot-mix', label: `hot mix ±${s.hotMix.maxStepPct}%`, accent: true });
+  // A Hot Mix show that closes requests says so on its own facet.
+  if (s.closeRequests && !(s.hotMix?.enabled && s.hotMix.closeRequests !== false)) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
+  if (s.hotMix?.enabled) facets.push({ key: 'hot-mix', label: `hot mix ±${s.hotMix.maxStepPct}%${s.hotMix.curve?.length ? ' · curve' : ''}${s.hotMix.closeRequests !== false ? ' · no requests' : ''}`, accent: true });
   const nKinds = s.excludedAlbumKinds?.length ?? 0;
   if (nKinds) facets.push({ key: 'excluded-kinds', label: nKinds === 1 && s.excludedAlbumKinds[0] === 'dj-mix' ? 'no DJ mixes' : `${nKinds} album kind${nKinds > 1 ? 's' : ''} left out` });
   if (s.maxTrackSeconds != null) {

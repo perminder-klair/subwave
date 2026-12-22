@@ -127,16 +127,56 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
 export function cachedWholeBeatGridEvidence(trackId: string | null | undefined) {
   if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
-    const row = snapshot(trackId);
-    const grid = savedGridFor(row);
-    if (grid?.status !== 'ready' || !row) return null;
-    const stored: StoredGridRow | null = row.revision
-      ? { trackId, revision: row.revision, gridJson: row.gridJson, gridBlob: row.gridBlob, encodingVersion: row.encodingVersion }
-      : null;
-    return { grid, revision: row.revision ?? null, stored };
+    return gridEvidenceOf(trackId, snapshot(trackId));
   } catch {
     return null;
   }
+}
+
+// What cachedWholeBeatGridEvidence reads of a track's row: the grid as stored
+// and the two sizes it is checked against.
+export type GridEvidenceRow = Pick<TrackSnapshot, 'revision' | 'gridJson' | 'gridBlob' | 'encodingVersion' | 'bytes' | 'sourceBytes'>;
+export type WholeBeatGridEvidence = { grid: WholeTrackBeatGrid; revision: string | null; stored: StoredGridRow | null };
+
+// The evidence of one row, by the one rule every on-air reader shares: a ready
+// grid of this very recording. Null otherwise. Throws on an unreadable row.
+export function gridEvidenceOf(trackId: string, row: GridEvidenceRow | undefined): WholeBeatGridEvidence | null {
+  const grid = savedGridFor(row);
+  if (grid?.status !== 'ready' || !row) return null;
+  const stored: StoredGridRow | null = row.revision
+    ? { trackId, revision: row.revision, gridJson: row.gridJson, gridBlob: row.gridBlob, encodingVersion: row.encodingVersion }
+    : null;
+  return { grid, revision: row.revision ?? null, stored };
+}
+
+const EVIDENCE_COLUMNS = `t.file_size AS bytes, g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
+       g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes`;
+
+// One track's evidence row without the cue scan, or undefined for a track
+// outside the library: the read behind hot-mix-grid.ts hotMixTempoFor, which
+// runs per candidate. Null-safe like cachedWholeBeatGridEvidence: undefined
+// while the switch is off or the library is not open.
+export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined {
+  if (!wholeBeatGridEnabled() || !getDb()) return undefined;
+  return requireDb().prepare(`
+    SELECT ${EVIDENCE_COLUMNS}
+    FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
+  `).get(trackId) as GridEvidenceRow | undefined;
+}
+
+// One page of the library tracks holding a stored grid, in track id order
+// after `afterId`, with each evidence row and stored tempo (tracks.bpm), for a
+// whole-library count (hot-mix-grid.ts hotMixTempoCensus). Paged, never an
+// open iterator: the count yields between pages, and better-sqlite3 refuses
+// every other statement while an iterator is open. Empty while the switch is
+// off or the library is not open.
+export function storedGridEvidencePage(afterId: string, limit: number): Array<GridEvidenceRow & { trackId: string; headBpm: number | null }> {
+  if (!wholeBeatGridEnabled() || !getDb()) return [];
+  return requireDb().prepare(`
+    SELECT t.id AS trackId, t.bpm AS headBpm, ${EVIDENCE_COLUMNS}
+    FROM whole_track_beat_grids g JOIN tracks t ON t.id = g.track_id
+    WHERE g.track_id > ? ORDER BY g.track_id LIMIT ?
+  `).all(afterId, limit) as Array<GridEvidenceRow & { trackId: string; headBpm: number | null }>;
 }
 
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;

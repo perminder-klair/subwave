@@ -31,7 +31,7 @@ import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { hotMixGridFor, type HotMixGridSide } from '../music/hot-mix-grid.js';
+import { hotMixGridFor, hotMixHeadBpm, safeSideOf, type HotMixGridSide } from '../music/hot-mix-grid.js';
 import * as hotMixAirtime from './hot-mix-airtime.js';
 import * as cueLanding from '../music/cue-landing.js';
 import * as libraryMount from '../music/library-mount.js';
@@ -2647,10 +2647,9 @@ class Queue {
     if (!track.id) return { ok: false, reason: 'a track outside the library' };
     let head: number | null = null;
     try {
-      const rec = library.get(track.id);
-      head = Number(rec?.bpm ?? track.bpm) || null;
+      head = hotMixHeadBpm(library.get(track.id)?.bpm, track.bpm);
     } catch {
-      head = Number(track.bpm) || null;
+      head = hotMixHeadBpm(track.bpm);
     }
     try {
       return this._hotMixGridFor(track.id, head);
@@ -2823,7 +2822,7 @@ class Queue {
     endSec: number; aCueInSec: number;
   }): Promise<void> {
     // A side with no trusted tempo times its bar from the track's own tempo.
-    const sideOf = (g: HotMixGridSide, track: Track) => (g.ok ? g.side : { bpm: Number(track.bpm) || null });
+    const sideOf = (g: HotMixGridSide, track: Track) => safeSideOf(g, track.bpm);
     const plan = safeOutPolicy.planSafeOut({
       a: { ...sideOf(s.a, item.track), endSec: s.endSec, cueInSec: s.aCueInSec },
       b: { ...sideOf(s.b, successor.track), cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0 },

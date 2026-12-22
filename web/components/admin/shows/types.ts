@@ -100,11 +100,18 @@ export interface Show {
   closeRequests: boolean;
   /** Album kinds (Library → Era) never played on this show, e.g. 'dj-mix'. */
   excludedAlbumKinds: string[];
-  /** DJ Hot Mix: the controller beat-matches this show's transitions, the
-   *  incoming track synced by up to `maxStepPct` (twice it split between the
-   *  two), the safe transition elsewhere. Absent on a show that never had it,
-   *  which reads as off; the step is held as typed while editing. */
-  hotMix?: Omit<HotMixConfig, 'maxStepPct'> & { maxStepPct: number | string };
+  /** DJ Hot Mix: each pick stays within `maxStepPct` (octave-safe) of the
+   *  curve's tempo where it airs, or of the track before it with no curve; the
+   *  controller beat-matches the transitions, the incoming track synced by up
+   *  to the step (twice it split between the two), the safe transition
+   *  elsewhere; requests close unless `closeRequests` is false. Absent on a
+   *  show that never had it, which reads as off; numbers are held as typed
+   *  while editing. */
+  hotMix?: Omit<HotMixConfig, 'maxStepPct' | 'curve' | 'closeRequests'> & {
+    maxStepPct: number | string;
+    curve?: Array<{ at: number | string; bpm: number | string }>;
+    closeRequests?: boolean;
+  };
   /** The show airs as a produced episode: intro, feature segment, sign-off. */
   programme: boolean;
   /** Pin the feature segment to one skill. Empty = producer picks per episode.

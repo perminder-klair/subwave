@@ -990,7 +990,7 @@ export interface NormalizedShow {
   description: string;
   /** DJ Hot Mix (music/hot-mix-policy.ts). Absent on a show that never had
    *  the block; read through schemas/show.ts repairHotMix. */
-  hotMix?: { enabled: boolean; maxStepPct: number };
+  hotMix?: { enabled: boolean; maxStepPct: number; curve: Array<{ at: number; bpm: number }>; closeRequests: boolean };
 }
 
 // Dedup + cap over one already-plural list. The legacy singular fold lives ONLY

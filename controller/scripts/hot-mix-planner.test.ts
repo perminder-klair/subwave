@@ -131,7 +131,7 @@ test('turning Hot Mix on writes "true" in the ACTIVE station dir and asks for a 
   assert.equal(liq.LIQ_HOTMIX_PATH, HOTMIX_FILE);
   assert.equal(readFileSync(HOTMIX_FILE, 'utf8'), 'true');
   assert.equal(existsSync(join(root, 'liquidsoap_hotmix.txt')), false, 'never in the shared root');
-  assert.deepEqual(settings.get().shows[0].hotMix, { enabled: true, maxStepPct: 3 }, 'the step defaults to 3 %');
+  assert.deepEqual(settings.get().shows[0].hotMix, { enabled: true, maxStepPct: 3, curve: [], closeRequests: true }, 'the step defaults to 3 %');
   const again = await showsWith({ enabled: true, maxStepPct: 4 });
   assert.equal(again.requiresRestart, false, 'a step change needs no restart');
   const off = await showsWith({ enabled: false, maxStepPct: 4 });
@@ -152,7 +152,7 @@ test('a malformed block loads as off; a bad step is refused on save and repaired
   await assert.rejects(showsWith({ enabled: true, maxStepPct: 40 }), /step must be between 1 and 20/);
   const repaired = normalizeShows([{ id: 'x', name: 'X', topic: '', personaId: settings.get().personas[0].id,
     hotMix: { enabled: 'yes', maxStepPct: 99 } }], [settings.get().personas[0].id]);
-  assert.deepEqual(repaired[0].hotMix, { enabled: false, maxStepPct: 3 });
+  assert.deepEqual(repaired[0].hotMix, { enabled: false, maxStepPct: 3, curve: [], closeRequests: true });
 });
 
 // ── The planner at the pair drain ─────────────────────────────────────────────

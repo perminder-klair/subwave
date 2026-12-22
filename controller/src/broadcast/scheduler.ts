@@ -42,7 +42,10 @@ import { coastContents, coastRepeats, HANDOVER_REASON_TEXT, onCoastHandover, typ
 import { isIdle } from './stream-idle.js';
 import { noteCoastReloaded, noteCoastWritten } from './off-coast-policy.js';
 import { autoPlaylistRefreshCron, createAutoPlaylistRefreshRunner } from './auto-playlist-maintenance.js';
-import { reloadAutoPlaylist } from './liquidsoap-control.js';
+import { hotMixSafeBuilt, reloadAutoPlaylist } from './liquidsoap-control.js';
+import { hotMixOf } from '../music/hot-mix-policy.js';
+import { hotMixGridFor, hotMixHeadBpm, safeSideOf } from '../music/hot-mix-grid.js';
+import { planSafeOut } from '../music/safe-out-policy.js';
 import * as session from './session.js';
 import { withoutStandIns } from './stand-in-policy.js';
 import * as djAgent from './dj-agent.js';
@@ -690,13 +693,38 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   if (selectionMaxSec && !pool.length) queue.log('scheduler', 'Auto-playlist empty: no eligible tracks under the hard maximum; using existing dead-air safety');
   for (const t of pool) await queue.applyLoudnessGain(t);
 
+  // In a DJ Hot Mix show the coast ignores tempo (music/hot-mix-policy.ts), and
+  // a coast track's exit is never beat-matched (the controller plans no seam
+  // out of it), so each entry carries the safe transition (music/
+  // safe-out-policy.ts, radio.liq HOT MIX SAFE OUT): its bass pot cut at a bar
+  // line, the track cut a bar later, whatever follows entering at full there.
+  // Only for a mixer that built it; anything the policy cannot place keeps its
+  // plain crossfade.
+  const safeCoast = hotMixOf(show) != null && await hotMixSafeBuilt();
   const lines = ['#EXTM3U', ...pool.map((t: any) => {
     const trim = silenceTrim.resolveSilenceTrim(t);
+    const capCue = capCueOutSec(knownDurationSec(t), maxDurationSec);
+    let cueOutSec = trim.cueOutSec;
+    let safeOut: { barSec: number; leadSec: number } | null = null;
+    if (safeCoast) {
+      const ends = [knownDurationSec(t), trim.cueOutSec, capCue].filter((x): x is number => typeof x === 'number' && x > 0);
+      const side = t.id
+        ? hotMixGridFor(t.id, hotMixHeadBpm(library.get(t.id)?.bpm, t.bpm))
+        : { ok: false as const, reason: 'a track outside the library' };
+      const plan = ends.length
+        ? planSafeOut({ a: { ...safeSideOf(side, t.bpm), endSec: Math.min(...ends), cueInSec: trim.cueInSec } })
+        : null;
+      if (plan) {
+        safeOut = { barSec: plan.barSec, leadSec: plan.leadSec };
+        cueOutSec = Math.min(cueOutSec ?? Infinity, plan.outCueSec);
+      }
+    }
     return subsonic.getAnnotatedUri(t, {
       // Same rule as the drain: stamp the cap only past this track's length.
       maxDurationSec: capCueOutSec(knownDurationSec(t), maxDurationSec),
       cueInSec: trim.cueInSec,
-      cueOutSec: trim.cueOutSec,
+      cueOutSec,
+      safeOut,
     });
   })];
   // Atomic replace, so a reload never reads a half-written playlist.

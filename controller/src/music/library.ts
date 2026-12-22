@@ -20,6 +20,7 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { hotMixHeadBpm, hotMixTempoFor } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -214,6 +215,24 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
     keyStart: openingKeyFrom(rec?.keyRanges, key),
     keyEnd: endingKeyFrom(rec?.keyRanges, durMs, key),
   };
+}
+
+// The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
+// mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
+// Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
+// quick head estimate, a held grid or a file tag. Null for a track with no
+// library row, no id, or no trusted grid.
+export function mixTempoFor(track: any): number | null {
+  if (!loaded || !track?.id) return null;
+  return hotMixTempoFor(track.id, hotMixHeadBpm(get(track.id)?.bpm, track.bpm));
+}
+
+// bpmKeyFor for a pick: in a Hot Mix pick (`hotMix` true) the tempo is
+// mixTempoFor's, so no ranking, prompt or filter of that pick reads a tempo
+// the window calls unknown; otherwise bpmKeyFor exactly.
+export function pickAnalysisFor(track: any, hotMix: boolean): ReturnType<typeof bpmKeyFor> {
+  const a = bpmKeyFor(track);
+  return hotMix ? { ...a, bpm: mixTempoFor(track) } : a;
 }
 
 // The records for a page of ids, in the order asked, less what a pick may not

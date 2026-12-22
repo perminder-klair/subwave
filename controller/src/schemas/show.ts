@@ -59,11 +59,22 @@ export const SHOW_VOCALS = ['instrumental', 'vocal'] as const;
 // they cannot be. The step is the widest tempo gap, in %, the planner syncs
 // by moving the incoming track alone; up to twice it the gap is split between
 // the two tracks, past that the seam takes the safe transition. The default
-// is the gap a DJ closes by syncing the incoming track alone.
+// is the gap a DJ closes by syncing the incoming track alone. The same step
+// bounds the picks: each track the DJ picks for the show sits at most this far
+// (octave-safe) from its anchor, the curve's tempo where it airs, or the track
+// before it when the show has no curve.
 export const HOT_MIX_STEP_PCT_DEFAULT = 3;
 export const HOT_MIX_STEP_PCT_MIN = 1;
 export const HOT_MIX_STEP_PCT_MAX = 20;
-export type HotMixConfig = { enabled: boolean; maxStepPct: number };
+// The curve: a few (position % of the show's running time, BPM) points.
+export const HOT_MIX_CURVE_POINTS_MAX = 8;
+export const HOT_MIX_BPM_MIN = 40;
+export const HOT_MIX_BPM_MAX = 220;
+export type HotMixCurvePoint = { at: number; bpm: number };
+// `closeRequests` is the block's own toggle, on by default: a listener's ask is
+// a tempo jump or an unmixable pair by nature, so a mixed show starts closed
+// and the operator may open it (util/requests-open.ts).
+export type HotMixConfig = { enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean };
 
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
 // Era and pre-filled from the title (music/album-kind.ts). Declared here, not
@@ -260,10 +271,34 @@ const showTags = z
 // A number field the editor may send as a numeric string (<input type=number>).
 const numberLike = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
 
+// Curve points: ordered by position, one per position. A point outside the
+// bounds is REFUSED on save, like any other typed value; the load twin
+// (repairHotMix) drops it instead.
+const hotMixCurve = z.preprocess(
+  nullToUndefined,
+  z
+    .array(z.object({
+      at: z.preprocess(numberLike, z.number({ error: 'curve position must be a number' })
+        .min(0, 'curve position must be between 0 and 100 %').max(100, 'curve position must be between 0 and 100 %')),
+      bpm: z.preprocess(numberLike, z.number({ error: 'curve tempo must be a number' })
+        .min(HOT_MIX_BPM_MIN, `curve tempo must be between ${HOT_MIX_BPM_MIN} and ${HOT_MIX_BPM_MAX} BPM`)
+        .max(HOT_MIX_BPM_MAX, `curve tempo must be between ${HOT_MIX_BPM_MIN} and ${HOT_MIX_BPM_MAX} BPM`)),
+    }))
+    .max(HOT_MIX_CURVE_POINTS_MAX, `must have at most ${HOT_MIX_CURVE_POINTS_MAX} curve points`)
+    .default([])
+    .transform(orderCurve),
+);
+
+function orderCurve(points: HotMixCurvePoint[]): HotMixCurvePoint[] {
+  const byAt = new Map<number, number>();
+  for (const p of points) byAt.set(p.at, p.bpm);
+  return [...byAt.entries()].sort((a, b) => a[0] - b[0]).map(([at, bpm]) => ({ at, bpm }));
+}
+
 // Absent stays absent: a show saved before the field, or never switched on,
 // keeps its bytes. Present, the switch reads `=== true` like every show
-// boolean and an out-of-bounds step is REFUSED on save; the load twin
-// (repairHotMix) repairs it instead.
+// boolean and an out-of-bounds step or curve point is REFUSED on save; the
+// load twin (repairHotMix) repairs it instead.
 const hotMixField = z.preprocess(
   nullToUndefined,
   z
@@ -276,6 +311,10 @@ const hotMixField = z.preprocess(
           .max(HOT_MIX_STEP_PCT_MAX, `step must be between ${HOT_MIX_STEP_PCT_MIN} and ${HOT_MIX_STEP_PCT_MAX} %`)
           .default(HOT_MIX_STEP_PCT_DEFAULT),
       ),
+      curve: hotMixCurve,
+      // Tri-state on the wire, boolean once parsed: absent reads as the default
+      // (closed), only an explicit false opens requests.
+      closeRequests: z.unknown().optional().transform((v) => v !== false),
     })
     .optional(),
 );
@@ -614,13 +653,26 @@ export function repairShowTags(raw: unknown): string[] | undefined {
  *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
  *  disagree about what a saved show means. */
 export function repairHotMix(raw: unknown): HotMixConfig {
-  if (!raw || typeof raw !== 'object') return { enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT };
-  const rec = raw as { enabled?: unknown; maxStepPct?: unknown };
+  if (!raw || typeof raw !== 'object') return { enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT, curve: [], closeRequests: true };
+  const rec = raw as { enabled?: unknown; maxStepPct?: unknown; curve?: unknown; closeRequests?: unknown };
   const step = Number(numberLike(rec.maxStepPct));
+  // A curve point out of bounds is dropped, never fatal.
+  const points: HotMixCurvePoint[] = [];
+  if (Array.isArray(rec.curve)) {
+    for (const p of rec.curve) {
+      const at = Number(numberLike((p as { at?: unknown })?.at));
+      const bpm = Number(numberLike((p as { bpm?: unknown })?.bpm));
+      if (!Number.isFinite(at) || at < 0 || at > 100) continue;
+      if (!Number.isFinite(bpm) || bpm < HOT_MIX_BPM_MIN || bpm > HOT_MIX_BPM_MAX) continue;
+      points.push({ at, bpm });
+    }
+  }
   return {
     enabled: rec.enabled === true,
     maxStepPct: rec.maxStepPct != null && Number.isFinite(step) && step >= HOT_MIX_STEP_PCT_MIN && step <= HOT_MIX_STEP_PCT_MAX
       ? step : HOT_MIX_STEP_PCT_DEFAULT,
+    curve: orderCurve(points).slice(0, HOT_MIX_CURVE_POINTS_MAX),
+    closeRequests: rec.closeRequests !== false,
   };
 }
 

@@ -31,8 +31,9 @@ export type FittedGridResult =
 export const MEMO_MAX = 2000;
 const memo = new Map<string, { bytes: string; result: FittedGridResult }>();
 
-// What the row stores, as a digest: its encoding and payload.
-function storedBytes(row: StoredGridRow): string {
+// What the row stores, as a digest: its encoding and payload. Also the key of
+// hot-mix-grid.ts's tempo memo.
+export function storedBytes(row: Pick<StoredGridRow, 'encodingVersion' | 'gridJson' | 'gridBlob'>): string {
   const h = createHash('sha256');
   h.update(String(row.encodingVersion ?? '')).update('\u0000').update(row.gridJson ?? '').update('\u0000');
   if (row.gridBlob) h.update(row.gridBlob);
