@@ -35,3 +35,12 @@ test('stored curves cover the decoded track at both desk widths', async () => {
     }
   }
 });
+
+test('reduced motion steps the deck once a second; otherwise it glides', async () => {
+  const { deckElapsedSeconds, waveformSnapPosition } = await import('./waveform-timeline');
+  assert.equal(deckElapsedSeconds(12.7, true), 12);
+  assert.equal(deckElapsedSeconds(12.7, false), 12.7);
+  // Within one second the reduced playhead does not move.
+  assert.equal(waveformSnapPosition(deckElapsedSeconds(12.1, true)).playheadPercent,
+    waveformSnapPosition(deckElapsedSeconds(12.9, true)).playheadPercent);
+});

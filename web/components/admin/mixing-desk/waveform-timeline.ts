@@ -9,6 +9,12 @@ export function shouldAutoExpandStemPreview(nowMs: number, startAt: number | und
   return position >= -STEM_PREVIEW_LEAD_SECONDS && position < durationSec;
 }
 
+/** The elapsed time the deck draws: whole seconds for a viewer who asked for
+ *  reduced motion, so the playhead steps once a second instead of gliding. */
+export function deckElapsedSeconds(liveElapsedSeconds: number, reducedMotion: boolean) {
+  return reducedMotion ? Math.floor(liveElapsedSeconds) : liveElapsedSeconds;
+}
+
 /** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view. */
 export function waveformSnapPosition(elapsedSeconds: number) {
   const elapsed = Math.max(0, elapsedSeconds);

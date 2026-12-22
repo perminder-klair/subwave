@@ -9,7 +9,7 @@ import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-quer
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import styles from './NowPlayingWaveform.module.css';
-import { finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
+import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
 import { PlayheadLens } from './PlayheadLens';
@@ -548,10 +548,11 @@ export default function NowPlayingWaveform({ children }: {
     if (!element || !viewportWidth) return;
     let frame = 0;
     const maxScroll = Math.max(0, timelineWidth - viewportWidth);
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let lastTransform = '';
     const tick = () => {
       const liveElapsed = currentStartedAt ? Math.max(0, (Date.now() - currentStartedAt + syncOffsetMs) / 1000) : 0;
-      const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed);
+      const { snappedSeconds, playheadPercent } = waveformSnapPosition(deckElapsedSeconds(liveElapsed, motionPreference.matches));
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
       const transform = `translate3d(${-scrollLeft}px, 0, 0)`;
       if (lastTransform !== transform) {
