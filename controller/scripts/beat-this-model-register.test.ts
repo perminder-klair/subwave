@@ -17,7 +17,7 @@ import {
   beatThisPreprocessingState,
   parseBeatGridProvenance,
   wholeGridModelReadable,
-  wholeGridPreprocessingReadable,
+  beatThisPreprocessingReadable,
   wholeTrackBeatGridSchema,
   wholeTrackBeatGridSchemaFor,
   type BeatThisModelEntry,
@@ -138,8 +138,8 @@ test('a preprocessing upgrade keeps older grids readable; only a revoked version
   assert.equal(readStored({ ...base, preprocessingVersion: 2 }, undefined, after('older')), true);
   assert.equal(readStored(base, undefined, after('revoked')), false, 'revoked preprocessing still reads');
   assert.equal(readStored({ ...base, preprocessingVersion: 3 }, undefined, after('older')), false);
-  assert.equal(wholeGridPreprocessingReadable(1, after('older')), true);
-  assert.equal(wholeGridPreprocessingReadable(1, after('revoked')), false);
+  assert.equal(beatThisPreprocessingReadable(1, after('older')), true);
+  assert.equal(beatThisPreprocessingReadable(1, after('revoked')), false);
   assert.equal(readStored({ ...base, preprocessingVersion: 1.5 }), false);
 });
 

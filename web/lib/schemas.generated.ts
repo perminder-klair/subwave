@@ -155,8 +155,11 @@ export function wholeGridModelReadable(
   return readableState(beatThisModelState(model, sha256, register));
 }
 
-/** A stored grid from this preprocessing version is read: registered and not revoked. */
-export function wholeGridPreprocessingReadable(
+/**
+ * A grid from this preprocessing version is read, whole-track or a window's
+ * provenance: registered and not revoked.
+ */
+export function beatThisPreprocessingReadable(
   version: number, register: readonly BeatThisPreprocessingEntry[] = BEAT_THIS_PREPROCESSING_REGISTER,
 ): boolean {
   return readableState(beatThisPreprocessingState(version, register));
@@ -167,7 +170,7 @@ export const beatGridProvenanceSchema = z.object({
   backend: z.literal('beat-this-onnx'),
   model: z.enum(['small0', 'final0', 'custom']),
   modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  preprocessingVersion: z.number().int().refine(version => wholeGridPreprocessingReadable(version)),
+  preprocessingVersion: z.number().int().refine(version => beatThisPreprocessingReadable(version)),
   windowStartMs: z.number().int().nonnegative(),
   windowEndMs: z.number().int().positive(),
   evidence: z.object({
@@ -228,7 +231,7 @@ export function wholeTrackBeatGridSchemaFor(
     const beats = new Set(grid.beatsMs);
     const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
     return wholeGridModelReadable(grid.model, grid.modelSha256, models)
-      && wholeGridPreprocessingReadable(grid.preprocessingVersion, preprocessing)
+      && beatThisPreprocessingReadable(grid.preprocessingVersion, preprocessing)
       && ready === (grid.status === 'ready')
       && [grid.beatsMs, grid.downbeatsMs].every(times =>
         times.every((time, i) => time <= grid.durationMs && time > (times[i - 1] ?? -1)))
