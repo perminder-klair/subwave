@@ -534,11 +534,14 @@ function AdminSidebar({
           </SidebarMenuItem>
         </SidebarMenu>
 
-        {process.env.NEXT_PUBLIC_APP_VERSION ? (
-          <div className="border-t border-dashed border-[var(--separator-strong)] px-1 pt-1.5 text-[10px] tracking-[0.18em] text-muted uppercase group-data-[collapsible=icon]:hidden">
-            v{process.env.NEXT_PUBLIC_APP_VERSION}
-          </div>
-        ) : null}
+        <div className="flex items-baseline justify-between gap-2 border-t border-dashed border-[var(--separator-strong)] px-1 pt-1.5 text-[10px] tracking-[0.18em] text-muted uppercase group-data-[collapsible=icon]:hidden">
+          <span className="shrink-0 font-bold">SUB/WAVE</span>
+          {process.env.NEXT_PUBLIC_APP_VERSION ? (
+            <span className="truncate" title={`v${process.env.NEXT_PUBLIC_APP_VERSION}`}>
+              v{process.env.NEXT_PUBLIC_APP_VERSION}
+            </span>
+          ) : null}
+        </div>
       </SidebarFooter>
       <SidebarRail />
 
