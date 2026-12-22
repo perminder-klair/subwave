@@ -13,9 +13,9 @@ import { p, pc, accent, exitIfCancelled, header, ok, warn, muted } from './ui.ts
 function webDir(): string { return resolve(getSubwaveHome(), 'web'); }
 function logDir(): string { return resolve(getStateDir(), 'logs'); }
 export function getWebDevLog(): string { return resolve(logDir(), 'web-dev.log'); }
-export function getWebDevPid(): string { return resolve(logDir(), 'web-dev.pid'); }
+function getWebDevPid(): string { return resolve(logDir(), 'web-dev.pid'); }
 
-export interface PortHolder {
+interface PortHolder {
   pid: number;
   command: string;
 }
@@ -66,18 +66,18 @@ export function isWebDevCommand(command: string): boolean {
   return WEB_DEV_COMMANDS.has(command);
 }
 
-export function webDepsInstalled(): boolean {
+function webDepsInstalled(): boolean {
   return existsSync(resolve(webDir(), 'node_modules'));
 }
 
 // stdio inherited so the operator sees progress.
-export function installWebDeps(): Promise<number> {
+function installWebDeps(): Promise<number> {
   return runInherited('npm', ['install'], { cwd: webDir() });
 }
 
 // Returns the npm wrapper's pid. npm forwards SIGTERM to `next dev`, so killing
 // it stops the whole tree cleanly.
-export function spawnWebDevDetached(): { pid: number; logFile: string } {
+function spawnWebDevDetached(): { pid: number; logFile: string } {
   mkdirSync(logDir(), { recursive: true });
   // Append — repeated runs share one log, and rotation is the operator's call.
   const fd = openSync(getWebDevLog(), 'a');
@@ -99,7 +99,7 @@ export function spawnWebDevDetached(): { pid: number; logFile: string } {
   return { pid: child.pid, logFile: getWebDevLog() };
 }
 
-export async function waitForWebDev(
+async function waitForWebDev(
   timeoutMs: number,
   onTick?: (ms: number) => void,
 ): Promise<boolean> {
@@ -151,7 +151,7 @@ function cleanupPidFile(): void {
 }
 
 // 'running' covers reusing a server that was already up.
-export type WebDevState = 'running' | 'skipped';
+type WebDevState = 'running' | 'skipped';
 
 export async function maybeStartWebDev(opts: { askFirst?: boolean } = {}): Promise<WebDevState> {
   header('Web dev server');

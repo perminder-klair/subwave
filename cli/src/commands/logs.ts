@@ -11,7 +11,7 @@ import { getWebDevLog } from '../web-dev.ts';
 
 const WEB_DEV_SERVICE = 'web (dev)';
 
-export interface LogsOpts {
+interface LogsOpts {
   service?: string;
 }
 

@@ -21,7 +21,7 @@ export interface ComposeFile {
 
 // Order matters: detectCompose() takes the first file with running containers,
 // so prod leads and wins on ambiguity. Computed lazily because `subwave init`
-// imports this module for the env enum before a home exists to resolve.
+// loads this module before a home exists to resolve.
 let _composeFiles: ComposeFile[] | null = null;
 export function getComposeFiles(): ComposeFile[] {
   if (_composeFiles) return _composeFiles;

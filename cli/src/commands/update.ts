@@ -33,7 +33,7 @@ import { cliImageTag, movePinInEnv, pinAhead } from '../version.ts';
 import { banner, header, ok, warn, err, info, muted, pauseForEnter } from '../ui.ts';
 import { reportTunnelRepair } from './tunnel.ts';
 
-export interface UpdateOptions {
+interface UpdateOptions {
   prune?: boolean;
 }
 
@@ -55,7 +55,6 @@ export async function runUpdateCommand(opts: UpdateOptions = {}): Promise<void> 
   const cloneMode = isCloneMode(home);
   const prune = opts.prune === true || pruneOnUpdateEnabled(pruneSetting(home));
   const cleanup = requestFor({ clone: cloneMode, prune });
-  // Whether this run removes anything at all once it lands.
   const cleansUp = removesAnything(cleanup);
   info(`env: ${compose.env}   compose: ${compose.file.file}   home: ${home}`);
   console.log();

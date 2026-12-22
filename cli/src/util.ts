@@ -18,7 +18,7 @@ export function getSubwaveHome(): string {
 export function getRootEnv(): string { return resolve(getSubwaveHome(), '.env'); }
 export function getRootEnvExample(): string { return resolve(getSubwaveHome(), '.env.example'); }
 export function getStateDir(): string { return resolve(getSubwaveHome(), 'state'); }
-export function getSetupConfigPath(): string { return resolve(getStateDir(), 'setup-config.json'); }
+function getSetupConfigPath(): string { return resolve(getStateDir(), 'setup-config.json'); }
 export function getLegacyControllerEnv(): string { return resolve(getSubwaveHome(), 'controller', '.env'); }
 
 // An install is a home with a .env; the legacy controller/.env counts too.
@@ -124,7 +124,7 @@ export function parseEnvFile(path: string): Record<string, string> {
 //   unset `:?` anyway.)
 // `line` is the index of the assignment's first line and `lines` how many lines
 // it spans; `raw` is its text after `=`, before any of the above.
-export interface EnvAssignment {
+interface EnvAssignment {
   key: string;
   value: string;
   raw: string;
@@ -307,9 +307,8 @@ export function removeEnvKeys(path: string, keys: string[]): void {
 
 // Read the wizard overlay to pre-fill setup prompts. The controller owns writes.
 
-export interface SetupConfig {
+interface SetupConfig {
   navidrome?: { url?: string; user?: string; pass?: string };
-  setupCompletedAt?: string;
 }
 
 export function readSetupConfig(): SetupConfig {

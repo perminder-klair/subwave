@@ -42,13 +42,12 @@ function detectTimezone(): string {
 // macOS Bun delivers no stdin from a piped parent (oven-sh/bun#13374) and the
 // first Clack prompt would hang un-killably.
 // Without it, each option given answers its own prompt and the rest are asked.
-export interface InitOptions {
+interface InitOptions {
   yes?: boolean;
   mode?: Mode;
   adminUser?: string;
   adminPass?: string;
   siteUrl?: string;
-  tz?: string; // defaults to the detected host zone
   start?: boolean; // default true; the installer's `--no-start` maps to false
 }
 
@@ -76,7 +75,6 @@ export async function runInitCommand(opts: InitOptions = {}): Promise<void> {
     return;
   }
 
-  // scaffold() just persisted preferredEnv, so runStartCommand() won't re-ask.
   console.log();
   const startNow = exitIfCancelled(await p.confirm({
     message: 'Bring the stack up now?',
@@ -111,7 +109,7 @@ function defaultAnswers(opts: InitOptions): InitAnswers {
     adminUser: opts.adminUser ?? 'admin',
     adminPass: opts.adminPass ?? crypto.randomBytes(16).toString('hex'),
     siteUrl: opts.siteUrl ?? '',
-    tz: opts.tz?.trim() || detectTimezone(),
+    tz: detectTimezone(),
   };
 }
 
@@ -183,7 +181,7 @@ async function collectAnswers(opts: InitOptions): Promise<InitAnswers> {
   }), { backOnCancel: false });
 
   // TZ is detected, not prompted; `subwave setup` owns the editable prompt.
-  return { home: homeAbs, mode, adminUser, adminPass, siteUrl, tz: opts.tz?.trim() || detectTimezone() };
+  return { home: homeAbs, mode, adminUser, adminPass, siteUrl, tz: detectTimezone() };
 }
 
 async function scaffold(a: InitAnswers): Promise<void> {
@@ -249,7 +247,7 @@ async function scaffold(a: InitAnswers): Promise<void> {
   writeHomeConfig({ home: a.home });
   ok('recorded install path in ~/.config/subwave/config.json');
 
-  // preferredEnv is what makes future `subwave start` skip the env prompt.
+  // `subwave start` with no argument brings up preferredEnv.
   saveConfig({ ...loadConfig(), preferredEnv: a.mode });
 
   // A generated password is shown once and lives only in the .env just written.

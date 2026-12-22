@@ -157,8 +157,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // The legacy controller/.env counts too. `init` is exempt: it writes .env.
-  if (!haveEnvFile() && cmd !== 'init') {
+  // The legacy controller/.env counts too.
+  if (!haveEnvFile()) {
     process.stderr.write(
       `No .env found at ${resolved.home}.\n\n` +
       'Run `subwave init` to scaffold the install (compose files + admin creds + .env),\n' +

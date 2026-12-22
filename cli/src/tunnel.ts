@@ -37,7 +37,7 @@ import { configPath } from './config.ts';
 import { getRootEnv, readEnvValue, removeEnvKeys, writeEnvFile } from './util.ts';
 
 export const TUNNEL_CONTAINER = 'sub-wave-tunnel';
-export const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
+const TUNNEL_IMAGE = 'cloudflare/cloudflared:latest';
 // The bundled edge (docker-compose.yml `container_name`), the network the
 // tunnel shares with it (docker-compose.yml `networks.tunnel.name`), the name
 // it answers to there (its compose service), and its tunnel listener
@@ -46,14 +46,14 @@ export const CADDY_CONTAINER = 'sub-wave-caddy';
 export const TUNNEL_NETWORK = 'sub-wave-tunnel-net';
 export const TUNNEL_EDGE_HOST = 'caddy';
 export const TUNNEL_EDGE_PORT = 8080;
-export const TUNNEL_METRICS = '127.0.0.1:20241';
+const TUNNEL_METRICS = '127.0.0.1:20241';
 export const ENV_TUNNEL_TOKEN = 'SUBWAVE_TUNNEL_TOKEN';
-export const ENV_TUNNEL_URL = 'SUBWAVE_TUNNEL_URL';
+const ENV_TUNNEL_URL = 'SUBWAVE_TUNNEL_URL';
 
 const LABEL_MODE = 'com.getsubwave.tunnel.mode';
 const LABEL_URL = 'com.getsubwave.tunnel.url';
 
-export type TunnelMode = 'quick' | 'named';
+type TunnelMode = 'quick' | 'named';
 
 // How the tunnel container reaches the edge.
 //   attached  on the tunnel network: the tunnel works, whatever Caddy does.
@@ -62,7 +62,7 @@ export type TunnelMode = 'quick' | 'named';
 //   detached  in a namespace Caddy no longer has (Caddy was recreated or
 //             restarted after it), or Caddy is not running: it serves nothing.
 //   legacy    on the default bridge, through the host port (before #2462).
-export type TunnelLink = 'attached' | 'joined' | 'detached' | 'legacy';
+type TunnelLink = 'attached' | 'joined' | 'detached' | 'legacy';
 
 export interface TunnelStatus {
   mode: TunnelMode | null; // null when no tunnel container exists
@@ -431,7 +431,7 @@ function inspectTunnel(): Inspected | null {
   }
 }
 
-export function tunnelLogs(): string {
+function tunnelLogs(): string {
   const r = spawnSync('docker', ['logs', TUNNEL_CONTAINER], { encoding: 'utf8', timeout: 5000 });
   return `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
 }
@@ -490,7 +490,7 @@ export function pauseTunnel(): 'removed' | 'stopped' | null {
 //   failed      it needed recreating and docker refused (`error`), or the token
 //               it needs is no longer saved in .env, or `docker start` refused
 //               one it can't make again (the container is left as it is)
-export type TunnelRepair =
+type TunnelRepair =
   | { kind: 'resumed' | 'reattached' | 'moved'; url: string | null }
   | { kind: 'closed' }
   | { kind: 'failed'; error: string };
@@ -512,7 +512,7 @@ export type TunnelRepair =
 // nothing) leaves Caddy off the network, where `docker run` would refuse the
 // network after the old container was already removed. Unknown is no: the
 // tunnel is put back as it was.
-export type RepairPlan = 'start' | 'rejoin' | 'move' | 'close';
+type RepairPlan = 'start' | 'rejoin' | 'move' | 'close';
 
 export function repairPlan(
   t: { mode: TunnelMode | null; running: boolean; startFailed: boolean; link: TunnelLink },

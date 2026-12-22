@@ -20,9 +20,9 @@ import { getRootEnv, readEnvValue } from '../util.ts';
 import { ok, warn, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { maybeStartWebDev } from '../web-dev.ts';
 
-export type StartableEnv = Exclude<ComposeEnv, 'down'>;
+type StartableEnv = Exclude<ComposeEnv, 'down'>;
 
-export interface StartOpts {
+interface StartOpts {
   envArg?: StartableEnv;
 }
 

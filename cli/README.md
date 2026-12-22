@@ -93,7 +93,8 @@ scratch HOME. Set `SUBWAVE_TEST_BIN` to a compiled binary to run the same checks
 on it. CI runs neither these nor the typecheck for this package, so run both
 yourself before pushing. Two CI jobs do look at `cli/`: the embedded-asset check
 below, and `cli-smoke.yml`, which compiles the binary on a pull request and runs
-`scripts/smoke-update-pin.sh` and `scripts/smoke-tty-prompt.sh` against it.
+`scripts/smoke-update-pin.sh`, `scripts/smoke-update-exit.sh` and
+`scripts/smoke-tty-prompt.sh` against it.
 
 ### Embedded assets
 
@@ -223,8 +224,12 @@ src/
   docker.ts         docker compose wrappers
   api.ts            controller HTTP client (admin auth from .env)
   doctor.ts         diagnostics as pure data; commands/doctor.ts renders it
+  tunnel.ts         the Cloudflare tunnel container
+  sources.ts        music-source plugins, fetched and installed
+  image-cleanup.ts  removes old images; image-prune.ts decides which
   compose-sync.ts   drift detection + re-materialisation
   home.ts           SUBWAVE_HOME resolution
   probes.ts         Navidrome / LLM reachability checks for the wizard
+  version.ts        the release this CLI matches, and the .env pin
   ui.ts, tty.ts     Clack + colour, and the stdin workaround
 ```
