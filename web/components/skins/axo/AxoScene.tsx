@@ -15,7 +15,7 @@
 // the song's progress (TickCtx) re-render with it.
 
 import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { Heart } from 'lucide-react';
 import styles from './Axo.module.css';
 import { cn } from '@/lib/cn';
@@ -27,6 +27,7 @@ import { TOUCH_FRAME_MS, createWriter, frameGate } from './loop';
 import { ROW, SCREEN, SEGMENTS, screenLayout, type LidScreenInfo } from './screen';
 import { foldBpm, isPowered, type ListenPhase } from '../shared';
 import { useSvgTextFit } from '../sharedHooks';
+import { useVolumeDial } from '../useDial';
 
 export interface AxoSceneProps {
   variant: 'desk' | 'mobile';
@@ -354,22 +355,7 @@ const Stack = memo(function Stack(props: StackProps) {
   // The loop scrolls a long line; a still frame ends it with an ellipsis.
   const lcdStill = lcd.length > LCD_CHARS ? `${lcd.slice(0, LCD_CHARS - 1)}…` : lcd;
 
-  const drag = useRef<{ y: number; v: number } | null>(null);
-  const setVol = (v: number) => onVolume(Math.round(clamp01(v) * 100) / 100);
-  const knobDown = (e: PointerEvent<SVGCircleElement>) => {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { y: e.clientY, v: volume };
-  };
-  const knobMove = (e: PointerEvent<SVGCircleElement>) => {
-    if (drag.current) setVol(drag.current.v + (drag.current.y - e.clientY) / 160);
-  };
-  const knobUp = () => { drag.current = null; };
-  const knobKey = (e: KeyboardEvent<SVGCircleElement>) => {
-    const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[e.key];
-    if (step != null) { e.preventDefault(); setVol(volume + step); }
-    else if (e.key === 'Home') { e.preventDefault(); setVol(0); }
-    else if (e.key === 'End') { e.preventDefault(); setVol(1); }
-  };
+  const knob = useVolumeDial<SVGCircleElement>(volume, onVolume);
 
   // The KEEP legend: a heart and the count, centred as a pair on the key.
   const likeCount = like.available ? String(like.count) : '';
@@ -478,7 +464,7 @@ const Stack = memo(function Stack(props: StackProps) {
                 </g>
               </Boss>
               <text x="186" y="75" fontSize={5} fontWeight={700} letterSpacing="0.14em" textAnchor="middle" className={cn(styles.tx, styles.mono)}>
-                VOLUME
+                {knob.turning ? `VOL ${Math.round(volume * 100)}` : 'VOLUME'}
               </text>
             </Face>
             <path d={AXO.rcv.sil} strokeWidth={1.5} className={styles.solid} />
@@ -676,18 +662,7 @@ const Stack = memo(function Stack(props: StackProps) {
             cx="186"
             cy="38"
             r="34"
-            role="slider"
-            tabIndex={0}
-            aria-label="Volume"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(volume * 100)}
-            onPointerDown={knobDown}
-            onPointerMove={knobMove}
-            onPointerUp={knobUp}
-            onPointerCancel={knobUp}
-            onWheel={e => setVol(volume - Math.sign(e.deltaY) * 0.03)}
-            onKeyDown={knobKey}
+            {...knob.props}
             className={cn(styles.hit, styles.knob)}
           />
         </g>
