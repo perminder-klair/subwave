@@ -30,6 +30,7 @@ import * as hotMixSeam from '../music/hot-mix-seam.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
+import { STORED_MIN_SEC, seamPhaseOf } from '../music/percussion-phase-policy.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
 import { hotMixHeadBpm, hotMixStructureFor, safeSideOf, type HotMixGridSide, type HotMixTrack } from '../music/hot-mix-grid.js';
 import { planPhraseSeam, type PhraseSeam } from '../music/phrase-mix-policy.js';
@@ -2770,12 +2771,15 @@ class Queue {
     // so two grids aligned beat for beat can sound 15-20 ms off. Measure each
     // side's percussion against its own grid over the overlap's beats and move
     // B's cue-in by the drift (B - A). Anything unclear (no time, no source, no
-    // clear on-beat percussion on either side, past the cap) stays grid on grid.
+    // clear on-beat percussion on either side, past the cap) falls back to the
+    // phase stored with both tracks' bars (music/percussion-phase-policy.ts),
+    // and without one stays grid on grid.
     let phaseNote = 'beat phase unchecked: grid on grid';
     let driftMs: number | null = null;
     let waitSec = 0;
     const plannedInCueSec = plan.inCueSec;
     const budgetMs = beatPhaseBudgetMs(this.remainingUntilItemNeeded(item));
+    let live: percussionPhase.PhaseVerdict | null = null;
     if (budgetMs > 0) {
       const aSrc = this._hotMixSource(item.track);
       const bSrc = this._hotMixSource(successor.track);
@@ -2784,20 +2788,32 @@ class Queue {
           this._measureBeatOffset(aSrc, plan.aOverlapBeats, { timeoutMs: budgetMs }),
           this._measureBeatOffset(bSrc, plan.bOverlapBeats, { timeoutMs: budgetMs }),
         ]);
-        const v = percussionPhase.percussionPhase(oa.offset, ob.offset, plan.bStart.tempo, plan.aEnd?.tempo ?? 1);
-        if (v.ok) {
-          const moved = hotMixSeam.shiftInCue(plan.inCueSec, v.cueShiftSec);
-          plan.inCueSec = moved.inCueSec;
-          waitSec = moved.waitSec;
-          driftMs = Math.round(v.driftSec * 1000);
-          phaseNote = `drift ${driftMs >= 0 ? '+' : ''}${driftMs} ms (B - A) on the grids, ${waitSec
-            ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
-            : 'cue-in moved'}`;
-        } else {
-          const why = !oa.offset ? oa.reason : !ob.offset ? ob.reason : v.reason;
+        live = percussionPhase.percussionPhase(oa.offset, ob.offset, plan.bStart.tempo, plan.aEnd?.tempo ?? 1);
+        if (!live.ok) {
+          const why = !oa.offset ? oa.reason : !ob.offset ? ob.reason : live.reason;
           phaseNote = `beat phase unknown (${why}): grid on grid`;
         }
       }
+    }
+    const phase = seamPhaseOf({
+      live,
+      a: aBars.ok ? aBars.phase ?? null : null,
+      b: bBars.ok ? bBars.phase ?? null : null,
+      aBeats: plan.aOverlapBeats, bBeats: plan.bOverlapBeats, r: plan.bStart.tempo, q: plan.aEnd?.tempo ?? 1,
+    });
+    if (phase.source !== 'none') {
+      const moved = hotMixSeam.shiftInCue(plan.inCueSec, phase.cueShiftSec);
+      if (phase.cueShiftSec) plan.inCueSec = moved.inCueSec;
+      waitSec = moved.waitSec;
+      driftMs = Math.round(phase.driftSec * 1000);
+      const on = phase.source === 'live' ? 'on the grids' : `on the stored phases (${phase.windows.join(' → ')})`;
+      phaseNote = `drift ${driftMs >= 0 ? '+' : ''}${driftMs} ms (B - A) ${on}, ${phase.source === 'stored' && !phase.cueShiftSec
+        ? `under ${STORED_MIN_SEC * 1000} ms: grid on grid`
+        : waitSec
+          ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
+          : 'cue-in moved'}`;
+    } else if (phase.reason) {
+      phaseNote += `; ${phase.reason}`;
     }
     if (!this.upcoming.includes(item) || !this.upcoming.includes(successor) || successor.sent) return;
     const id = randomBytes(4).toString('hex');
@@ -2834,7 +2850,7 @@ class Queue {
       {
         seam: 'beat', outId: item.track.id, inId: successor.track.id, kind: plan.kind, gapPct: plan.gapPct,
         leadSec: plan.leadSec, outCueSec: plan.outCueSec, inCueSec: plan.inCueSec, driftMs,
-        safeFallback: fallback, bassBuildSec: pots?.buildSec ?? null, phraseBars: phrase?.window.bars ?? null,
+        safeFallback: fallback, bassBuildSec: pots?.buildSec ?? null, phraseBars: phrase?.window.bars ?? null, phaseSource: phase.source,
       },
     );
   }

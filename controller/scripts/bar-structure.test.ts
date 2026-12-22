@@ -18,6 +18,10 @@
 //     lines, and is never asked for a structure;
 //   - the row goes where its grid goes (prune, replaced file, ID adoption), on a
 //     connection with foreign_keys off too;
+//   - the percussion phase (percussion-phase-policy.ts) is measured with the
+//     bars, by the controller itself, in the same preparation or run, and for
+//     bars stored without it; it is cleared with its bars, and its own failures
+//     stop after three without touching them;
 //   - nothing is measured or read with whole-track grids off.
 // Run: npm test -- bar-structure
 import assert from 'node:assert/strict';
@@ -28,13 +32,23 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
-import { failingMusicServer } from './test-utils/http.js';
+import { hats, wavOf } from './test-utils/hats.js';
+import { listen } from './test-utils/http.js';
 import { encodeWholeBeatGrid } from '../src/music/beat-grid-codec.js';
 import { barStructureSchema, beatThisModelSha256, BAR_STRUCTURE_VERSION } from '../src/schemas/beat-grid.js';
 
 const state = createTempDir(join(tmpdir(), 'subwave-bar-structure-'));
 process.env.STATE_DIR = state;
-process.env.NAVIDROME_URL = await failingMusicServer();
+// The recordings: 128 s with hats 12 ms after every 120 BPM beat, or nothing.
+const recording = wavOf(hats(Array.from({ length: 256 }, (_, i) => i * 0.5 + 0.012), 128));
+let audible = true;
+const music = await listen((req, res) => {
+  if (!audible || !req.url?.includes('/stream')) { res.statusCode = 404; return void res.end(); }
+  res.setHeader('Content-Length', recording.length);
+  res.end(recording);
+});
+music.server.unref();
+process.env.NAVIDROME_URL = music.url;
 process.env.NAVIDROME_USER = 'fixture';
 process.env.NAVIDROME_PASS = 'fixture';
 process.env.LIQUIDSOAP_HOST = '127.0.0.1';
@@ -131,6 +145,7 @@ test.beforeEach(() => {
   capable = true;
   down = false;
   answer = measured;
+  audible = true;
   measureGrid = gridOf(agreeing);
 });
 
@@ -146,6 +161,7 @@ test('a new grid gets its structure in the same preparation, on the line its dro
   const { side, structure } = hotMixStructureFor('fresh', null);
   assert.ok(side.ok && side.bars && structure.ok, JSON.stringify(structure));
   assert.deepEqual(structure.bars, structureOf(1000));
+  assert.ok(structure.phase, 'its percussion phase with it');
 
   // A failure there never costs the grid.
   answer = 'die';
@@ -206,6 +222,37 @@ test('a structure is read only on the bar line it was measured on', async () => 
   assert.equal(db.writeBarStructure('again', 'rev-again', row), false, 'an answer for the replaced grid is not stored');
   assert.equal(db.writeBarStructure('again', 'new', row), true);
   assert.equal(hotMixStructureFor('again', 120).structure.ok, false, 'its stamp names the old revision');
+});
+
+test('the percussion phase: measured in the bars\' windows without the analyzer, cleared with the bars, its failures its own', async () => {
+  const phaseOf = (id: string) => {
+    const { structure } = hotMixStructureFor(id, 120);
+    assert.ok(structure.ok, JSON.stringify(structure));
+    return structure.phase;
+  };
+  store('perc', agreeing);
+  await run();
+  const phase = phaseOf('perc')!;
+  for (const w of [phase.open, phase.exit]) assert.ok(w && 'offsetMs' in w && Math.abs(w.offsetMs - 12) < 1.5, JSON.stringify(phase));
+  assert.equal(phase.entry, null, 'its first hard kick is on bar 1');
+
+  // Bars stored before without it: due, and the analyzer is not asked.
+  sql().prepare("UPDATE track_bar_structures SET phase = NULL WHERE track_id = 'perc'").run();
+  assert.equal(phaseOf('perc'), null);
+  const job = await run();
+  assert.deepEqual([job.total, job.ready, job.structuresMeasured, facets()], [1, 1, 0, []]);
+  assert.deepEqual(phaseOf('perc'), phase);
+  // Bars measured again clear it.
+  const row = db.barStructureRow('perc')!;
+  assert.equal(db.writeBarStructure('perc', 'rev-perc', row), true);
+  assert.equal(phaseOf('perc'), null);
+
+  // No audio: three attempts, and the bars stay read. Then it is left alone.
+  audible = false;
+  for (const failed of [1, 1, 1, 0]) assert.equal((await run()).failed, failed);
+  assert.equal(phaseOf('perc'), null);
+  // An answer for other bars is not stored.
+  assert.equal(db.writePercussionPhase('perc', 'another line', '{}'), false);
 });
 
 test('failures are counted on their line, three at most, and name no URL', async () => {

@@ -5,7 +5,10 @@
 // A table of its own because every reader of a grid row reads the whole row
 // (the tempo of each candidate of a pick), and because its attempts must never
 // touch the track's shared analysis failure count. The bars are deflated JSON,
-// about 1 KB a track against 5.3 KB plain.
+// about 1 KB a track against 5.3 KB plain. `phase` is the percussion phase
+// measured in those bars' windows (percussion-phase-policy.ts, JSON), with its
+// own failure count: it is written onto the row after its bars, and whatever
+// replaces the bars clears it.
 //
 // A row lives exactly as long as the grid row it was measured on, and triggers
 // on the grid table say so once for every path and every connection: a grid
@@ -24,6 +27,8 @@ export interface BarStructureRow {
   reason: string | null;
   attempts: number;
   bars: Buffer | null;
+  phase: string | null;
+  phaseAttempts: number;
 }
 
 const OBJECTS = ['track_bar_structures', 'track_bar_structures_grid_delete', 'track_bar_structures_grid_move', 'track_bar_structures_grid_remeasure'];
@@ -47,7 +52,9 @@ export function ensureBarStructures(d: Database.Database): void {
         reason      TEXT,
         attempts    INTEGER NOT NULL DEFAULT 0,
         bars        BLOB,
-        measured_at TEXT NOT NULL
+        measured_at TEXT NOT NULL,
+        phase       TEXT,
+        phase_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE TRIGGER IF NOT EXISTS track_bar_structures_grid_delete AFTER DELETE ON whole_track_beat_grids BEGIN
         DELETE FROM track_bar_structures WHERE track_id = OLD.track_id;
@@ -68,7 +75,7 @@ export function ensureBarStructures(d: Database.Database): void {
 }
 
 export function barStructureRow(trackId: string): BarStructureRow | undefined {
-  return requireDb().prepare('SELECT stamp, status, reason, attempts, bars FROM track_bar_structures WHERE track_id = ?')
+  return requireDb().prepare('SELECT stamp, status, reason, attempts, bars, phase, phase_attempts AS phaseAttempts FROM track_bar_structures WHERE track_id = ?')
     .get(trackId) as BarStructureRow | undefined;
 }
 
@@ -86,6 +93,14 @@ export function writeBarStructure(
     ON CONFLICT(track_id) DO UPDATE SET
       attempts = excluded.attempts + CASE WHEN excluded.attempts > 0 AND stamp = excluded.stamp THEN attempts ELSE 0 END,
       stamp = excluded.stamp, status = excluded.status, reason = excluded.reason, bars = excluded.bars,
-      measured_at = excluded.measured_at`)
+      measured_at = excluded.measured_at, phase = NULL, phase_attempts = 0`)
     .run({ ...row, trackId, gridRevision, at: new Date().toISOString() }).changes === 1;
+}
+
+// Store the percussion phase measured on the bars of `stamp`, or count one
+// failure (null), only while those are still the row's bars.
+export function writePercussionPhase(trackId: string, stamp: string, phase: string | null): boolean {
+  return requireDb().prepare(`UPDATE track_bar_structures
+    SET phase = @phase, phase_attempts = CASE WHEN @phase IS NULL THEN phase_attempts + 1 ELSE 0 END
+    WHERE track_id = @trackId AND stamp = @stamp AND status = 'ok'`).run({ trackId, stamp, phase }).changes === 1;
 }

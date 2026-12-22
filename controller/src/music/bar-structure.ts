@@ -19,7 +19,8 @@ import { BAR_STRUCTURE_VERSION, barStructureSchema, type BarStructure } from '..
 import { analysisRetryAllowed } from './analyze-capability.js';
 import type { HotMixGridSide } from './hot-mix-side.js';
 import type { SeamSide } from './hot-mix-seam.js';
-import { barStructureRow, writeBarStructure } from './library-db/bar-structure.js';
+import { barStructureRow, writeBarStructure, type BarStructureRow } from './library-db/bar-structure.js';
+import { parseStoredPhase, type StoredPhase } from './percussion-phase-policy.js';
 
 export interface TrustedBarLine { beatsPerBar: number; segments: SeamSide['segments']; stamp: string }
 
@@ -44,6 +45,25 @@ export function barStructureDue(trackId: string, gridRevision: string, side: Hot
   return row.status === 'failed' && analysisRetryAllowed(row.attempts) ? line : null;
 }
 
+// The bars of a trusted line that still want their percussion phase
+// (percussion-phase-policy.ts), or null: no bars on that line, already
+// measured, or failed as often as any analysis may.
+export function percussionPhaseDue(trackId: string, gridRevision: string, side: HotMixGridSide): { line: TrustedBarLine; bars: BarStructure } | null {
+  const line = trustedBarLine(gridRevision, side);
+  const row = line && barStructureRow(trackId);
+  if (!row || row.stamp !== line.stamp || row.status !== 'ok' || !row.bars) return null;
+  if (parseStoredPhase(row.phase) || (row.phaseAttempts > 0 && !analysisRetryAllowed(row.phaseAttempts))) return null;
+  try {
+    return { line, bars: barsOf(row.bars) };
+  } catch {
+    return null;
+  }
+}
+
+function barsOf(blob: NonNullable<BarStructureRow['bars']>): BarStructure {
+  return barStructureSchema.parse(JSON.parse(inflateRawSync(blob).toString('utf8')));
+}
+
 export type BarStructureOutcome =
   | { status: 'ok'; bars: BarStructure }
   | { status: 'unmeasurable' | 'failed'; reason: string };
@@ -57,9 +77,9 @@ export function storeBarStructure(trackId: string, gridRevision: string, stamp: 
 }
 
 // `stamp` names the exact bars, so it is a safe memo key for anything derived
-// from them.
+// from them. `phase` is the percussion phase measured in them, null until it is.
 export type BarStructureRead =
-  | { ok: true; stamp: string; bars: BarStructure }
+  | { ok: true; stamp: string; bars: BarStructure; phase?: StoredPhase | null }
   | { ok: false; reason: string };
 
 // The structure measured on this very side, or why there is none. Never throws.
@@ -71,7 +91,7 @@ export function readBarStructure(trackId: string, gridRevision: string, side: Ho
     if (!row) return { ok: false, reason: 'bar structure not measured' };
     if (row.stamp !== line.stamp) return { ok: false, reason: 'bar structure measured on another bar line' };
     if (row.status !== 'ok' || !row.bars) return { ok: false, reason: `bar structure ${row.status} (${row.reason})` };
-    return { ok: true, stamp: row.stamp, bars: barStructureSchema.parse(JSON.parse(inflateRawSync(row.bars).toString('utf8'))) };
+    return { ok: true, stamp: row.stamp, bars: barsOf(row.bars), phase: parseStoredPhase(row.phase) };
   } catch {
     return { ok: false, reason: 'bar structure unreadable' };
   }

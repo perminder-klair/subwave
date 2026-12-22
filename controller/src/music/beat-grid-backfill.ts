@@ -126,7 +126,7 @@ export function startBeatGridBackfill(
     : cueMissing) : '0';
   // The half-bar drop run (whole-beat-grid.ts, THE HALF-BAR DROP and THE
   // KICKS, THE BAR STRUCTURE) walks only current ready grids; which of them
-  // want a drop, their kicks or their bar structure is the controller's fit
+  // want a drop, their kicks, their bar structure or its percussion phase is the controller's fit
   // and trust rules, read per row (gridEvidenceDue). An analyzer that cannot
   // measure structures leaves the run to the drops and kicks.
   const eligible = halfBarDropsOnly ? `(${currentGrid}) AND g.status = 'ready'` : `(${gridEligible}) OR (${cueEligible})`;
@@ -226,7 +226,8 @@ export function startBeatGridBackfill(
               const kickText = result.kicks ? `kicks on ${result.kicks.hits.length} beats` : null;
               const structureText = result.structure == null ? null
                 : result.structure.status === 'ok' ? `structure of ${result.structure.bars.kick.length} bars` : `no bar structure (${result.structure.reason})`;
-              log?.('analyze', `Bar line for ${label}: ${[dropText, kickText, structureText].filter(Boolean).join('; ')}`);
+              const phaseText = result.phase == null ? null : result.phase.ok ? 'percussion phase' : `no percussion phase (${result.phase.reason})`;
+              log?.('analyze', `Bar line for ${label}: ${[dropText, kickText, structureText, phaseText].filter(Boolean).join('; ')}`);
             } else if (result.outcome === 'failed') {
               run.failed++;
               log?.('warn', `Bar line failed for ${label}: ${result.reason}`);
@@ -240,6 +241,7 @@ export function startBeatGridBackfill(
               jumpDb: 'drop' in result ? result.drop?.jumpDb ?? null : null,
               kickBeats: 'kicks' in result ? result.kicks?.hits.length ?? null : null,
               structure: 'structure' in result ? result.structure?.status ?? null : null,
+              percussionPhase: 'phase' in result ? result.phase?.ok ?? null : null,
               reason: 'reason' in result ? result.reason : null,
             });
             if (run.status === 'running') await delay(yieldMs);

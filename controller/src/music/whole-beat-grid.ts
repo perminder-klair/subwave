@@ -13,7 +13,10 @@ import { barStructureAvailable, requestBarStructure, requestHalfBarDrop, request
 import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
 import { fitStoredGrid, type StoredGridRow } from './fitted-grid.js';
 import { kickEvidenceDue } from './fitted-grid-policy.js';
-import { barStructureDue, storeBarStructure, type BarStructureOutcome, type TrustedBarLine } from './bar-structure.js';
+import { barStructureDue, percussionPhaseDue, storeBarStructure, type BarStructureOutcome, type TrustedBarLine } from './bar-structure.js';
+import { writePercussionPhase } from './library-db/bar-structure.js';
+import { measureStoredPhase, type PhaseMeasure } from './percussion-phase-measure.js';
+import { storedPhaseJson } from './percussion-phase-policy.js';
 import { hotMixSideOf } from './hot-mix-side.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
@@ -540,6 +543,7 @@ export async function prepareWholeBeatGrid(
           releaseAnalyzerJob(job);
         }
       }
+      await measurePercussionPhase(trackId, revision, grid, path);
     }
     const measuredDevice = answer.data?.beat_grid_device;
     const fallbackReason = answer.data?.beat_grid_fallback_reason;
@@ -698,7 +702,25 @@ async function measureBarStructure(
   return gone ? null : outcome;
 }
 
-/** Whether this track's stored grid wants its half-bar drop, its kicks or (with `structures`) its bar structure measured. */
+// The percussion phase of the bars just stored, or stored before without it
+// (percussion-phase-measure.ts): the controller's own ffmpeg, two decodes, so
+// it asks nothing of the analyzer. Null when the row wants none.
+async function measurePercussionPhase(
+  trackId: string, revision: string, grid: WholeTrackBeatGrid, path: string | null,
+): Promise<PhaseMeasure | null> {
+  const due = percussionPhaseDue(trackId, revision, hotMixSideOf(fitStoredGrid(grid), headBpmOf(trackId)));
+  if (!due) return null;
+  const started = performance.now();
+  const measured = await measureStoredPhase(path ?? subsonic.getRawStreamUrl(trackId), due.line.segments, due.bars);
+  writePercussionPhase(trackId, due.line.stamp, measured.ok ? storedPhaseJson(measured.phase) : null);
+  logEvent('beatGrid.percussionPhase', {
+    trackId, elapsedMs: Math.round(performance.now() - started), outcome: measured.ok ? 'ok' : 'failed',
+    ...(measured.ok ? measured.phase : { reason: measured.reason }),
+  });
+  return measured;
+}
+
+/** Whether this track's stored grid wants its half-bar drop, its kicks or (with `structures`) its bar structure or percussion phase measured. */
 export function gridEvidenceDue(trackId: string, structures = false): boolean {
   if (!getDb()) return false;
   const row = snapshot(trackId);
@@ -706,11 +728,12 @@ export function gridEvidenceDue(trackId: string, structures = false): boolean {
   if (!grid || !row?.revision) return false;
   const fit = fitStoredGrid(grid);
   return evidenceDueFor(grid, headBpmOf(trackId), fit) !== null
-    || (structures && structureLineDue(trackId, row.revision, grid, fit) !== null);
+    || (structures && (structureLineDue(trackId, row.revision, grid, fit) !== null
+      || percussionPhaseDue(trackId, row.revision, hotMixSideOf(fit, headBpmOf(trackId))) !== null));
 }
 
 export type HalfBarDropPreparation =
-  | { outcome: 'measured'; drop: HalfBarDrop | null; kicks: KickBeats | null; structure: BarStructureOutcome | null }
+  | { outcome: 'measured'; drop: HalfBarDrop | null; kicks: KickBeats | null; structure: BarStructureOutcome | null; phase: PhaseMeasure | null }
   | { outcome: 'skipped'; reason: string }
   | Extract<Preparation, { outcome: 'conflict' }>
   | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
@@ -718,7 +741,8 @@ export type HalfBarDropPreparation =
 // The drop and the kicks for a grid already stored, whichever it wants:
 // measured on their own (no Beat This, the beats untouched) and written into
 // the same row, same revision. Then, with `structures` (the caller asked
-// canMeasureBarStructures), the bar structure on the line they leave.
+// canMeasureBarStructures), the bar structure on the line they leave and the
+// percussion phase in its bars.
 export async function prepareHalfBarDrop(
   trackId: string,
   job: 'beat-grid' | 'pick-time-grid' = 'beat-grid',
@@ -735,8 +759,8 @@ export async function prepareHalfBarDrop(
   if (!grid || !before.revision) return { outcome: 'skipped', reason: 'No current whole-track grid.' };
   const revision = before.revision;
   const due = evidenceDueFor(grid, headBpmOf(trackId));
-  if (!due && !(structures && structureLineDue(trackId, revision, grid))) {
-    return { outcome: 'skipped', reason: 'Nothing to measure: no drop, kicks or bar structure wanted, or already measured.' };
+  if (!due && !gridEvidenceDue(trackId, structures)) {
+    return { outcome: 'skipped', reason: 'Nothing to measure: no drop, kicks, bar structure or percussion phase wanted, or already measured.' };
   }
 
   const dbNonce = getDbNonce();
@@ -788,7 +812,9 @@ export async function prepareHalfBarDrop(
     if (!due && structure && structure.status !== 'ok') {
       return { outcome: structure.status === 'failed' ? 'failed' : 'skipped', reason: `No bar structure: ${structure.reason}` };
     }
-    return { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null, structure };
+    const phase = structures ? await measurePercussionPhase(trackId, revision, placed, path) : null;
+    if (!due && !structure && phase && !phase.ok) return { outcome: 'failed', reason: `No percussion phase: ${phase.reason}` };
+    return { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null, structure, phase };
   } finally {
     preparing = false;
     releaseAnalyzerJob(job);

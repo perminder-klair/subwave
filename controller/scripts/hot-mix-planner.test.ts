@@ -314,6 +314,53 @@ test('the phrase mix places the seam on both tracks\' measured kicks, and says w
   assert.equal((await run()).out.outCueSec, 298.5);
 });
 
+test('where the live check refuses, the phase stored with both tracks\' bars moves the cue-in; a clear live check stands', async () => {
+  await showsWith({ enabled: true });
+  const a = track('perc-120', 120, 500);
+  const b = track('perc-121', 121, 200);
+  await storeBarsOf(a.id, 120, barsOf(120, 149, 20, 100, 500));
+  await storeBarsOf(b.id, 121, barsOf(121, 148, 33, 140, 200));
+  const win = (offsetMs: number) => ({ fromSec: 0, toSec: 300, offsetMs, spreadMs: 1, kept: 4, subs: 4 });
+  const phaseOn = (id: string, p: object) => assert.equal(
+    db.writePercussionPhase(id, db.barStructureRow(id)!.stamp, JSON.stringify({ v: 1, entry: null, open: null, exit: null, ...p })), true);
+  queue._hotMixPotsBuilt = async () => true;
+  const saved = { source: queue._hotMixSource, offset: queue._measureBeatOffset, needed: queue.remainingUntilItemNeeded };
+  queue._hotMixSource = (t) => t.id ?? null;
+  queue.remainingUntilItemNeeded = () => 600;
+  // A clear at 0, B clear at +4 ms or too smeared to trust.
+  let share = 0.1;
+  queue._measureBeatOffset = async (src: string) => ({ offset: { offsetSec: src === b.id ? 0.004 : 0, share: src === b.id ? share : 0.9, beats: 64 }, reason: 'ok' });
+  const run = async () => {
+    queue.djLog.length = 0;
+    const { item, successor } = pairOf(a, b);
+    await plan(item, successor);
+    assert.ok(item.mixOut && successor.mixIn, booth());
+    return successor.mixIn;
+  };
+  try {
+    const grid = await run();
+    assert.match(booth(), /beat phase unknown \(no clear on-beat percussion in the incoming track\): grid on grid/);
+    phaseOn(a.id, { exit: win(-10) });
+    phaseOn(b.id, { entry: win(11) });
+    const moved = await run();
+    assert.match(booth(), /drift \+21 ms \(B - A\) on the stored phases \(exit → entry\), cue-in moved/);
+    const shift = moved.inCueSec - grid.inCueSec;
+    assert.ok(Math.abs(shift - 0.021) < 0.001, `cue-in moved ${shift}`);
+    assert.ok(Math.abs(grid.punchSec! - moved.punchSec! - 0.021) < 0.001, 'the bass swap follows the kick');
+    phaseOn(b.id, { entry: win(-8) });
+    assert.equal((await run()).inCueSec, grid.inCueSec, 'under the noise floor');
+    assert.match(booth(), /drift \+2 ms .*under 5 ms: grid on grid/);
+    phaseOn(b.id, { entry: win(40) });
+    assert.equal((await run()).inCueSec, grid.inCueSec);
+    assert.match(booth(), /grid on grid; stored drift 50 ms, past the 45 ms cap/);
+    share = 0.9;
+    assert.ok(Math.abs((await run()).inCueSec - grid.inCueSec - 0.004) < 0.001);
+    assert.match(booth(), /drift \+4 ms \(B - A\) on the grids/);
+  } finally {
+    Object.assign(queue, { _hotMixSource: saved.source, _measureBeatOffset: saved.offset, remainingUntilItemNeeded: saved.needed });
+  }
+});
+
 test('a held bar line still times the safe transition: cut and entry on the fitted line, never a beat mix', async () => {
   await showsWith({ enabled: true });
   const held = JSON.parse(readFileSync(new URL('./fixtures/held-bar-grids.json', import.meta.url), 'utf8')) as Record<string, { headBpm: number; durationMs: number; encoding: number; blob: string }>;
