@@ -2,7 +2,7 @@
 // The write path every ingest pass (tagger, analyzer, enricher) goes through.
 
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
-import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb } from './handle.js';
+import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, getDb, getEmbeddingDim, requireDb, wideTrackColumns } from './handle.js';
 import {
   FACETS, FACET_VERSIONS, SQL_WHOLE_FILE_LOUDNESS, WHOLE_FILE_LOUDNESS_EXTRAS, clearFacetFailures, clearFacetRows,
   PLACED_TAIL_STAMP, SQL_PLACED_TAIL_STAMP, isPlacedTailStamp, isWholeFileLoudnessVersion, placedTailMovedBy,
@@ -22,13 +22,15 @@ import { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capa
 import { acceptedAt, fileReplaced } from '../replaced-file-policy.js';
 import { parseTailVocalRangesJson, parseVocalRangesJson } from '../lyric-vocal.js';
 import { soundWords, type SoundPart, type SoundWords } from '../sound-line.js';
+import { fineLevelsBlob, unavailableFineLevelsBlob, type FineLevels } from '../fine-levels.js';
 import { unavailableCurveJson, type WholeLoudnessCurve } from '../whole-loudness-curve.js';
 
 export { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capability.js';
 
 export function getTrack(id: string): TrackRecord | null {
-  const row = requireDb()
-    .prepare(`SELECT * FROM tracks WHERE id = ?`)
+  const d = requireDb();
+  const row = d
+    .prepare(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id = ?`)
     .get(id) as TrackRow | undefined;
   return row ? rowToTrack(row) : null;
 }
@@ -41,7 +43,7 @@ export function getTracksByIds(ids: readonly string[]): TrackRecord[] {
   const byId = new Map<string, TrackRow>();
   for (let i = 0; i < ids.length; i += 500) {
     const part = ids.slice(i, i + 500);
-    for (const row of d.prepare(`SELECT * FROM tracks WHERE id IN (${part.map(() => '?').join(', ')})`)
+    for (const row of d.prepare(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id IN (${part.map(() => '?').join(', ')})`)
       .all(...part) as TrackRow[]) byId.set(row.id, row);
   }
   return ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined).map(rowToTrack);
@@ -63,6 +65,15 @@ export function trackPeaksSource(id: string): { curveJson: string | null; decode
     .prepare(`SELECT loudness_curve_json, decoded_duration_ms FROM tracks WHERE id = ?`)
     .get(id) as { loudness_curve_json: string | null; decoded_duration_ms: number | null } | undefined;
   return row ? { curveJson: row.loudness_curve_json, decodedDurationMs: row.decoded_duration_ms } : null;
+}
+
+// The stored 25 ms levels column (music/fine-levels.ts reads it), or null. On
+// its own because it is the row's largest: only the admin's peaks read asks.
+export function getFineLevels(id: string): Buffer | null {
+  const row = requireDb()
+    .prepare(`SELECT fine_levels FROM tracks WHERE id = ?`)
+    .get(id) as { fine_levels: Buffer | null } | undefined;
+  return row?.fine_levels ?? null;
 }
 
 // Whether a row exists for this id, without reading the row itself.
@@ -1481,6 +1492,10 @@ export interface FacetWrite {
     // ...unless the analyzer ran and had none to give: stored as the
     // unavailable marker, which settles it (unavailableCurveJson).
     curveUnavailable?: string | null;
+    // The same pass's 25 ms levels, and why it had none, by the same rule
+    // (facets.ts `no-fine`, fine-levels.ts).
+    fineLevels?: FineLevels | null;
+    fineLevelsUnavailable?: string | null;
   } | { unmeasurable: string };
   // `version` 2 = the analyzer placed the window from the stored edges (3 with
   // the loudness curve, facets.placedTailVersion); absent = the end-of-file
@@ -1550,13 +1565,15 @@ export function writeFacetResults(id: string, w: FacetWrite): void {
         const l = w.loudness;
         const version = finite(l.version);
         if (isWholeFileLoudnessVersion(version)) {
-          // One measurement: the four figures (and the curve) written together.
+          // One measurement: the four figures (with the curve and the levels) written together.
           d.prepare(
             `UPDATE tracks SET loudness_lufs = ?, peak_db = ?, sample_peak_db = ?, loudness_range_lu = ?,
-               loudness_version = ?, loudness_curve_json = ? WHERE id = ?`,
+               loudness_version = ?, loudness_curve_json = ?, fine_levels = ? WHERE id = ?`,
           ).run(finite(l.loudnessLufs), finite(l.peakDb), finite(l.samplePeakDb), finite(l.loudnessRangeLu),
             Math.round(version),
-            l.curve ? JSON.stringify(l.curve) : l.curveUnavailable ? unavailableCurveJson(l.curveUnavailable) : null, id);
+            l.curve ? JSON.stringify(l.curve) : l.curveUnavailable ? unavailableCurveJson(l.curveUnavailable) : null,
+            l.fineLevels ? fineLevelsBlob(l.fineLevels)
+              : l.fineLevelsUnavailable ? unavailableFineLevelsBlob(l.fineLevelsUnavailable) : null, id);
           fresh.push('loudness');
         } else if (!hasWholeFileLoudness(id)) {
           d.prepare(`UPDATE tracks SET loudness_lufs = ?, peak_db = ?, ${CLEAR_WHOLE_FILE_EXTRAS} WHERE id = ?`)

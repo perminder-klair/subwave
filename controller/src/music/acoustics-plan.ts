@@ -56,6 +56,9 @@ export interface PlanCapabilities {
   // without one (`no-curve`) is re-planned only on `=== true`: an analyzer that
   // predates the curve would answer without it again, every run.
   loudnessCurve?: boolean | null;
+  // They carry the 25 ms levels too (loudness v3). A figure stored without
+  // them (`no-fine`) is re-planned only on `=== true`, the same rule.
+  fineLevels?: boolean | null;
   // Tail answers carry the tail's loudness curve (tail v3). A placed tail
   // stored without one (`no-curve`) is re-planned only on `=== true`, the
   // same rule as loudness.
@@ -95,7 +98,7 @@ export interface WorkItem {
 
 // 'year-known': the year needs no lookup (trusted, resolved or manual).
 // 'year-off': MusicBrainz lookups are switched off in the settings.
-export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'year-known' | 'year-off' | 'limit';
+export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-fine' | 'year-known' | 'year-off' | 'limit';
 
 export interface FacetPlanCount {
   facet: Facet;
@@ -285,6 +288,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     // (still due) and `edges` not at all: a guaranteed no-op.
     if (WHOLE_FILE_FACETS.includes(f) && input.capabilities.wholeFile === false) return 'no-whole-file';
     if (f === 'loudness' && cell?.reason === 'no-curve' && input.capabilities.loudnessCurve !== true) return 'no-curve';
+    if (f === 'loudness' && cell?.reason === 'no-fine' && input.capabilities.fineLevels !== true) return 'no-fine';
     if (f === 'tail' && tailCurveHeld(cell, input.capabilities)) return 'no-curve';
     if (f === 'year' && input.capabilities.yearLookups === false) return 'year-off';
     if (f === 'year' && cell?.status === 'ok') return 'year-known';

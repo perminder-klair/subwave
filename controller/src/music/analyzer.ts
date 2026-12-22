@@ -16,6 +16,7 @@ import { warnLimiter } from '../util/warn-limiter.js';
 import { describeFetchError, fetchWithTimeout } from '../util/fetch-timeout.js';
 import { envInt } from '../util/env.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
+import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
@@ -106,6 +107,10 @@ export interface AnalysisResult {
   // to give: its own reason, or 'rejected' for one this controller's parser
   // refuses. null for an analyzer that predates the curve (it says nothing).
   loudnessCurveUnavailable?: string | null;
+  // The same pass's 25 ms levels (fine-levels.ts, loudness v3), and why there
+  // are none, by the same rule as the curve's reason.
+  fineLevels?: FineLevels | null;
+  fineLevelsUnavailable?: string | null;
   edgeLeadMs?: number | null;
   edgeTailMs?: number | null;
   decodedDurationMs?: number | null;
@@ -296,11 +301,16 @@ interface WorkerMessage {
   // Whole-file loudness answers carry `loudness_curve`. Absent on workers
   // that predate it.
   loudness_curve_capable?: boolean;
+  // Whole-file loudness answers carry `fine_levels` (loudness v3). Absent on
+  // workers that predate them.
+  fine_levels_capable?: boolean;
   // Tail answers carry the tail's short-term loudness curve (tail v3). Absent
   // on workers that predate it.
   tail_loudness_curve_capable?: boolean;
   loudness_curve?: unknown;
   loudness_curve_unavailable?: unknown;
+  fine_levels?: unknown;
+  fine_levels_unavailable?: unknown;
   loudness_version?: unknown;
   sample_peak_db?: unknown;
   lra_lu?: unknown;
@@ -376,6 +386,7 @@ let _localTailVocalCapable: boolean | null = null;
 let _localFacetsCapable: boolean | null = null;
 let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
+let _localFineLevelsCapable: boolean | null = null;
 let _localTailCurveCapable: boolean | null = null;
 let _localTextCapable: boolean | null = null;
 // Local twins of _sidecarAudioError / _sidecarVocalError — see there.
@@ -439,6 +450,7 @@ function startWorker(): Promise<void> {
           _localFacetsCapable = msg.facets_capable === true;
           _localWholeFileCapable = typeof msg.whole_file_capable === 'boolean' ? msg.whole_file_capable : null;
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
+          _localFineLevelsCapable = typeof msg.fine_levels_capable === 'boolean' ? msg.fine_levels_capable : null;
           _localTailCurveCapable = typeof msg.tail_loudness_curve_capable === 'boolean' ? msg.tail_loudness_curve_capable : null;
         }
         // After the ready assignments, so a reported loss always wins.
@@ -515,6 +527,7 @@ export function flatTailOpts(songId: string, tw: TailWindow | null): Pick<Analyz
 // an AnalysisResult; absent fields read null.
 function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
   const curve = msg.loudness_curve == null ? null : parseWholeLoudnessCurve(msg.loudness_curve);
+  const fine = msg.fine_levels == null ? null : parseFineLevels(msg.fine_levels);
   const outro = parseOutro(msg.outro);
   return {
           bpm: msg.bpm ?? null,
@@ -544,6 +557,10 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
           loudnessCurveUnavailable: curve ? null
             : msg.loudness_curve != null ? 'rejected'
             : typeof msg.loudness_curve_unavailable === 'string' ? msg.loudness_curve_unavailable : null,
+          fineLevels: fine,
+          fineLevelsUnavailable: fine ? null
+            : msg.fine_levels != null ? 'rejected'
+            : typeof msg.fine_levels_unavailable === 'string' ? msg.fine_levels_unavailable : null,
           edgeLeadMs: parseSilenceMs(msg.edge_lead_ms),
           edgeTailMs: parseSilenceMs(msg.edge_tail_ms),
           decodedDurationMs: parseSilenceMs(msg.decoded_duration_ms),
@@ -574,7 +591,7 @@ function localRequestRaw(req: object, timeoutMs = config.analyzer.requestTimeout
 // module lists in sync with analyze_worker.py), in a throwaway `python -c` so
 // the doctor can answer without booting the resident worker. Fills only
 // still-null flags: a booted worker's ready line is authoritative.
-// `whole_file` and `loudness_curve` are the worker's own ffmpeg test: without
+// `whole_file`, `loudness_curve` and `fine_levels` are the worker's own ffmpeg test: without
 // them the whole-file slice planned before the regular pass started the worker
 // saw "unknown" and planned nothing, so a new track's tail was read before its
 // edges existed (#2482).
@@ -582,7 +599,7 @@ const LOCAL_CAPABILITY_PROBE = [
   'import importlib.util as u, json, shutil',
   'h = lambda *m: all(u.find_spec(x) is not None for x in m)',
   'f = shutil.which("ffmpeg") is not None',
-  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers"), "whole_file": f, "loudness_curve": f}))',
+  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers"), "whole_file": f, "loudness_curve": f, "fine_levels": f}))',
 ].join('\n');
 
 let _localProbe: Promise<void> | null = null;
@@ -599,7 +616,7 @@ function probeLocalCapabilities(): Promise<void> {
       clearTimeout(timer);
       try {
         const caps = JSON.parse(out.trim()) as {
-          audio?: boolean; vocal?: boolean; text?: boolean; whole_file?: boolean; loudness_curve?: boolean;
+          audio?: boolean; vocal?: boolean; text?: boolean; whole_file?: boolean; loudness_curve?: boolean; fine_levels?: boolean;
         };
         if (_localAudioCapable === null && typeof caps.audio === 'boolean') _localAudioCapable = caps.audio;
         if (_localVocalCapable === null && typeof caps.vocal === 'boolean') _localVocalCapable = caps.vocal;
@@ -609,6 +626,7 @@ function probeLocalCapabilities(): Promise<void> {
         if (_localTextCapable === null && typeof caps.text === 'boolean') _localTextCapable = caps.text;
         if (_localWholeFileCapable === null && typeof caps.whole_file === 'boolean') _localWholeFileCapable = caps.whole_file;
         if (_localLoudnessCurveCapable === null && typeof caps.loudness_curve === 'boolean') _localLoudnessCurveCapable = caps.loudness_curve;
+        if (_localFineLevelsCapable === null && typeof caps.fine_levels === 'boolean') _localFineLevelsCapable = caps.fine_levels;
       } catch {
         _localProbe = null; // bad/empty output — stay unknown, allow retry
       }
@@ -640,6 +658,7 @@ let _sidecarTailVocalCapable: boolean | null = null;
 let _sidecarFacetsCapable: boolean | null = null;
 let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
+let _sidecarFineLevelsCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
 let _sidecarWholeFileConcurrency: number | null = null;
 // The sidecar's analysis pool size (ANALYZE_CONCURRENCY); null on a sidecar
@@ -670,6 +689,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_facets_capable?: boolean | null;
       analyze_whole_file_capable?: boolean | null;
       analyze_loudness_curve_capable?: boolean | null;
+      analyze_fine_levels_capable?: boolean | null;
       analyze_tail_loudness_curve_capable?: boolean | null;
       analyze_whole_file_concurrency?: number | null;
       analyze_concurrency?: number | null;
@@ -685,6 +705,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarFacetsCapable = typeof body.analyze_facets_capable === 'boolean' ? body.analyze_facets_capable : null;
       _sidecarWholeFileCapable = typeof body.analyze_whole_file_capable === 'boolean' ? body.analyze_whole_file_capable : null;
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
+      _sidecarFineLevelsCapable = typeof body.analyze_fine_levels_capable === 'boolean' ? body.analyze_fine_levels_capable : null;
       _sidecarTailCurveCapable = typeof body.analyze_tail_loudness_curve_capable === 'boolean' ? body.analyze_tail_loudness_curve_capable : null;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
         ? (body.analyze_whole_file_concurrency as number) : null;
@@ -864,6 +885,14 @@ export function wholeFileAvailable(): boolean | null {
 export function loudnessCurveAvailable(): boolean | null {
   if (_backend === 'sidecar') return _sidecarLoudnessCurveCapable;
   if (_backend === 'local') return _localLoudnessCurveCapable;
+  return null;
+}
+
+// Whole-file loudness answers carry the 25 ms levels (loudness v3). The same
+// `=== true` rule as the curve, for a figure stored without them (`no-fine`).
+export function fineLevelsAvailable(): boolean | null {
+  if (_backend === 'sidecar') return _sidecarFineLevelsCapable;
+  if (_backend === 'local') return _localFineLevelsCapable;
   return null;
 }
 

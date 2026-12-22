@@ -1744,9 +1744,10 @@ SITE_URL=
 #                        # source-server demand; tune to the smaller host limit.
 # ANALYZE_WHOLE_FILE=0   # on by default: every analysis run also measures
 #                        # the whole-file facets for tracks that need them —
-#                        # loudness v2 (integrated loudness + true peak over the
+#                        # loudness v3 (integrated loudness + true peak over the
 #                        # WHOLE file at its own rate, plus the loudness curve
-#                        # the waveform bars are drawn from) and edges (silence
+#                        # the waveform bars are drawn from and the 25 ms
+#                        # levels a close view is) and edges (silence
 #                        # at both ends + the decoded length, used by silence
 #                        # trim). One ffmpeg decode per track, streamed from the
 #                        # music server; the first run after turning it on (or
