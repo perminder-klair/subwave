@@ -27,7 +27,8 @@
 //             every re-derive, like an explicit unmeasurable answer.
 //
 // Status: 'ok' = measured; 'unmeasurable' = attempted, and this version can't
-// measure it for this file (terminal until the version is bumped); 'failed' =
+// measure it for this file (terminal until the version is bumped, except a
+// year's, which expires: original-year-policy.yearDue); 'failed' =
 // the track's analysis failed without a retained measurement. On every status,
 // `attempts` mirrors analyze_fail_count. No row = never attempted.
 //
@@ -42,7 +43,7 @@
 import type Database from 'better-sqlite3';
 import { ANALYSIS_VERSION, requireDb } from './handle.js';
 import { MAX_ANALYSIS_FAILURES, analysisFailureExclusion } from '../analyze-capability.js';
-import { YEAR_MAX_ATTEMPTS, yearRetryDue } from '../original-year-policy.js';
+import { YEAR_DUE_ORDER, YEAR_MAX_ATTEMPTS, yearDue, type YearDue, type YearRowFacts } from '../original-year-policy.js';
 import { eraSuspectSql } from '../era-suspect.js';
 import { parseLoudnessCurve } from '../loudness-curve.js';
 
@@ -212,7 +213,7 @@ export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 
 // Where the analysed audio came from, as far as the controller knows; or, for
 // the year row, which lookup host gave the answer (original-year-policy.ts).
-export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs';
+export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs' | 'legacy';
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags
 // in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads.
@@ -520,8 +521,11 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     // a tail re-read it does not need.
     const promoted = r.measuredVersion &&
       (opts.rederive || (r.facet === 'tail' && (fresh.has('edges') || tried.has('edges'))));
+    // A year lookup that failed again was asked under the current version: kept
+    // at the older one, it would be due at once on every pass, with no backoff.
+    const failedNow = r.facet === 'year' && opts.yearFailed != null;
     const version =
-      isFresh || promoted || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
+      isFresh || promoted || failedNow || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
         ? r.version : Math.min(prev.version, r.version);
     // 'seed' is reserved for rows the seed wrote; a live write that creates a
     // row without measuring it (a failure, a re-derive) records what it knows.
@@ -759,7 +763,7 @@ export function clearFacetFailures(id?: string): void {
 // or failed fewer than FACET_MAX_ATTEMPTS times. Ordered for stable resumption.
 // The year facet has its own retry rule (yearLookupDueIds).
 export function facetNeedsIds(facet: Facet, limit?: number): string[] {
-  if (facet === 'year') return yearLookupDueIds(Date.now(), limit);
+  if (facet === 'year') return yearLookupDueIds(Date.now(), { limit });
   const sql =
     `SELECT t.id FROM tracks t
        LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = ?
@@ -773,30 +777,44 @@ export function facetNeedsIds(facet: Facet, limit?: number): string[] {
   ).map(r => r.id);
 }
 
-// Era-suspect tracks owed a MusicBrainz lookup at `now`: never asked (no row,
-// which the walk leaves for a track it has just found suspect), outdated, or
-// failed and past its retry delay (original-year-policy.yearRetryDue). A
-// not-found answer is settled; it is asked again only by an explicit run.
-// A manual year is resolved, so it never appears here.
-export function yearLookupDueIds(now: number, limit?: number): string[] {
-  const rows = requireDb()
-    .prepare(
-      `SELECT t.id, s.version, s.status, s.attempts, s.at FROM tracks t
-         LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = 'year'
-        WHERE ${eraSuspectSql('t.')}
-          AND t.original_year IS NULL
-          AND (s.track_id IS NULL OR s.version < ? OR s.status = 'failed')
-        ORDER BY t.id`,
-    )
-    .all(FACET_VERSIONS.year) as Array<{ id: string; version: number | null; status: string | null; attempts: number | null; at: string | null }>;
-  const out: string[] = [];
-  const cap = limit && limit > 0 ? Math.floor(limit) : Infinity;
+// Era-suspect tracks with no year and what they are owed at `now`
+// (original-year-policy.yearDue is the whole rule). A track just found suspect
+// has no row, which reads as never asked. A manual year is resolved, so it
+// never appears here.
+const YEAR_OWED_SQL =
+  `SELECT t.id, s.status, s.version, s.attempts, s.at, s.source, t.original_year_checked_at AS checkedAt
+     FROM tracks t LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = 'year'
+    WHERE ${eraSuspectSql('t.')} AND t.original_year IS NULL`;
+type YearOwedRow = Omit<YearRowFacts, 'status'> & { id: string; status: string | null };
+const dueOf = (r: YearOwedRow, now: number, retryDays: number): YearDue | null =>
+  yearDue(r.status == null ? null : { ...r, status: r.status }, { now, retryDays, version: FACET_VERSIONS.year });
+
+// The due tracks in the order they are asked: never asked, failed, then the
+// answers asked again, oldest first so a capped pass works through all of them.
+// `retryDays` is the operator's setting (0 or absent: nothing expires);
+// `reaskLimit` caps the last group, `limit` the whole list.
+export function yearLookupDueIds(
+  now: number,
+  opts: { retryDays?: number; reaskLimit?: number; limit?: number } = {},
+): string[] {
+  const rows = requireDb().prepare(`${YEAR_OWED_SQL} ORDER BY t.id`).all() as YearOwedRow[];
+  const groups: Record<YearDue, YearOwedRow[]> = { new: [], failed: [], reask: [] };
   for (const r of rows) {
-    if (out.length >= cap) break;
-    if (r.status === 'failed' && (r.version ?? 0) >= FACET_VERSIONS.year && !yearRetryDue(r.attempts ?? 0, r.at, now)) continue;
-    out.push(r.id);
+    const due = dueOf(r, now, opts.retryDays ?? 0);
+    if (due) groups[due].push(r);
   }
-  return out;
+  // Array.sort is stable, so equal stamps keep the id order.
+  const asked = (r: YearOwedRow) => Date.parse(r.checkedAt ?? r.at ?? '') || 0;
+  groups.reask.sort((x, y) => asked(x) - asked(y));
+  if (opts.reaskLimit != null) groups.reask = groups.reask.slice(0, Math.max(0, opts.reaskLimit));
+  const ids = YEAR_DUE_ORDER.flatMap(k => groups[k]).map(r => r.id);
+  return opts.limit && opts.limit > 0 ? ids.slice(0, Math.floor(opts.limit)) : ids;
+}
+
+// What one track is owed, by the same rule; null when nothing.
+export function yearDueFor(id: string, now: number, retryDays = 0): YearDue | null {
+  const r = requireDb().prepare(`${YEAR_OWED_SQL} AND t.id = ?`).get(id) as YearOwedRow | undefined;
+  return r ? dueOf(r, now, retryDays) : null;
 }
 
 export interface FacetCount {
@@ -850,6 +868,10 @@ export interface FacetCell {
   reason: string | null;
   // When the row last changed; the year facet's retry delay counts from it.
   at?: string | null;
+  // Year rows only (original-year-policy.yearDue): who answered, and the
+  // track's own checked stamp, which a miss's age counts from.
+  source?: string | null;
+  checkedAt?: string | null;
 }
 
 // Stored rows for `facets`, keyed by track then facet. Tracks with no row for
@@ -859,14 +881,20 @@ export function loadFacetState(facets: readonly Facet[]): Map<string, Map<Facet,
   if (facets.length === 0) return out;
   const rows = requireDb()
     .prepare(
-      `SELECT track_id, facet, status, version, attempts, reason, at FROM track_facet_status
+      `SELECT track_id, facet, status, version, attempts, reason, at, source,
+              CASE WHEN facet = 'year'
+                THEN (SELECT original_year_checked_at FROM tracks WHERE id = track_id) END AS checkedAt
+         FROM track_facet_status
         WHERE facet IN (${facets.map(() => '?').join(',')})`,
     )
     .all(...facets) as Array<FacetCell & { track_id: string; facet: Facet }>;
   for (const r of rows) {
     let m = out.get(r.track_id);
     if (!m) out.set(r.track_id, (m = new Map()));
-    m.set(r.facet, { status: r.status, version: r.version, attempts: r.attempts, reason: r.reason, at: r.at ?? null });
+    m.set(r.facet, {
+      status: r.status, version: r.version, attempts: r.attempts, reason: r.reason, at: r.at ?? null,
+      ...(r.facet === 'year' ? { source: r.source, checkedAt: r.checkedAt } : {}),
+    });
   }
   return out;
 }

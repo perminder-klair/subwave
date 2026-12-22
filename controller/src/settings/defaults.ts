@@ -11,6 +11,7 @@ import {
   SILENCE_TRIM_MIN_GAP_MS_BOUNDS,
   BACKUP_KEEP_BOUNDS,
   BACKUP_KEEP_DEFAULT,
+  ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
   BEDS_THRESHOLD_SEC_BOUNDS,
@@ -735,6 +736,9 @@ export const DEFAULTS = {
       // era-bounded shows both mis-include and miss its tracks until each song's
       // true year is known. Keyless API (throttled to 1 req/s), so default-on.
       originalYear: true,
+      // Days before a not-found year is asked again (#2681): MusicBrainz and
+      // Discogs gain releases daily. 0 = never on its own.
+      originalYearRetryDays: ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
     },
   },
   // Web-search backend for the segment director's web-search capability.

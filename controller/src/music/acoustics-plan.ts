@@ -18,7 +18,7 @@ import {
   type FacetCell,
 } from './library-db/facets.js';
 import { MAX_ANALYSIS_FAILURES, analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
-import { yearRetryDue } from './original-year-policy.js';
+import { yearDue } from './original-year-policy.js';
 
 export type { FacetCell };
 
@@ -63,6 +63,9 @@ export interface PlanCapabilities {
   // MusicBrainz year lookups (settings.embedding.enrichment.originalYear).
   // Absent = on, the setting's own default.
   yearLookups?: boolean;
+  // Days before a not-found year is due again (enrichment.originalYearRetryDays).
+  // Absent = nothing expires.
+  yearRetryDays?: number;
 }
 
 export interface PlanInput {
@@ -115,9 +118,9 @@ export interface AcousticsPlan {
   warnings: string[];
 }
 
-export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now()): boolean {
+export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now(), yearRetryDays = 0): boolean {
   const current = FACET_VERSIONS[facet];
-  if (facet === 'year') return yearMatchesWhere(cell, where, now);
+  if (facet === 'year') return yearMatchesWhere(cell, where, now, yearRetryDays);
   switch (where.kind) {
     case 'all':
       return true;
@@ -145,8 +148,9 @@ export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: W
 
 // The year facet's own selection: a lookup has no analysis failure count, and a
 // failed one is retried on the delays in original-year-policy.ts, not on the
-// next run. `--where failed` takes every failed lookup, exhausted or not.
-function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number): boolean {
+// next run. 'needs' is that module's yearDue, the rule the automatic passes ask.
+// `--where failed` takes every failed lookup, exhausted or not.
+function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number, retryDays: number): boolean {
   const current = FACET_VERSIONS.year;
   switch (where.kind) {
     case 'all':
@@ -162,8 +166,7 @@ function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number
         (!where.reason || (cell.reason ?? '').toLowerCase().includes(where.reason.toLowerCase()));
     case 'needs':
     default:
-      return !cell || cell.version < current ||
-        (cell.status === 'failed' && yearRetryDue(cell.attempts, cell.at, now));
+      return yearDue(cell, { now, retryDays, version: current }) != null;
   }
 }
 
@@ -297,7 +300,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     const state = input.state.get(id) ?? empty;
     const picked: Facet[] = [];
     for (const f of facets) {
-      if (!matchesWhere(state.get(f), f, input.where, now)) continue;
+      if (!matchesWhere(state.get(f), f, input.where, now, input.capabilities.yearRetryDays)) continue;
       counts.get(f)!.matched += 1;
       const why = unavailable(f, state.get(f));
       if (why) {

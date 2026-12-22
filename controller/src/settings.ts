@@ -137,6 +137,7 @@ import {
   type JingleRotateOwner,
   type TtsPatch,
   stripSecretControlChars,
+  ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
@@ -151,6 +152,7 @@ import {
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
   normalizeMicMaxSeconds,
+  normalizeYearRetryDays,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -1325,6 +1327,8 @@ export async function load() {
           typeof stored.embedding?.enrichment?.originalYear === 'boolean'
             ? stored.embedding.enrichment.originalYear
             : DEFAULTS.embedding.enrichment.originalYear,
+        originalYearRetryDays:
+          normalizeYearRetryDays(stored.embedding?.enrichment?.originalYearRetryDays),
       },
     },
     skills: {
@@ -2614,6 +2618,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.originalYear !== undefined) {
         next.embedding.enrichment.originalYear = !!en.originalYear;
+      }
+      if (en.originalYearRetryDays !== undefined) {
+        const { min, max } = ORIGINAL_YEAR_RETRY_DAYS_BOUNDS;
+        const v = Number(en.originalYearRetryDays);
+        if (en.originalYearRetryDays === null || en.originalYearRetryDays === '' || !Number.isInteger(v) || v < min || v > max) {
+          throw new Error(`embedding.enrichment.originalYearRetryDays must be an integer ${min}-${max} (0 = never)`);
+        }
+        next.embedding.enrichment.originalYearRetryDays = v;
       }
     }
   }

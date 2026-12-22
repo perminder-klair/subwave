@@ -57,13 +57,21 @@ export function isPidAlive(pid: number): boolean {
 
 // A bulk pass (the tagger child or a CLI run) holds the single-flight analyzer
 // worker for minutes, so a stem-blend render or a pick-time separation would
-// only queue behind it. The pidfile is that pass's own lock.
+// only queue behind it. The pidfile is that pass's own lock. The daily
+// original-year run ('years') holds the lock too, but never the analyzer.
 export function bulkPassRunning(): boolean {
+  const mode = libraryRunMode();
+  return mode != null && mode !== 'years';
+}
+
+// The mode of the live run holding the pidfile, whoever started it (the
+// controller, or `npm run tag` by hand, which tagger.running can't see).
+export function libraryRunMode(): string | null {
   try {
     const info = readPidfile();
-    return !!info && isPidAlive(info.pid);
+    return info && isPidAlive(info.pid) ? info.mode : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

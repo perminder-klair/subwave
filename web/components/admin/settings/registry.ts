@@ -342,6 +342,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Last.fm track tags', section: 'library', card: 'Enrichment', keywords: 'lastfm per song crowd tags backfill' },
   { label: 'Tags from Discogs (genres and styles, per album)', section: 'library', card: 'Enrichment', keywords: 'discogs styles genres album crowd tags lastfm replacement' },
   { label: 'Lyrics', section: 'library', card: 'Enrichment', keywords: 'lyrics embed text' },
+  { label: 'Ask again for missing original years', section: 'library', card: 'Enrichment', keywords: 'musicbrainz discogs year era not found retry days expire' },
 
   // ── web search ─────────────────────────────────────────────────────────────
   { label: 'Provider', section: 'search', card: 'Provider', keywords: 'duckduckgo tavily brave searxng keenable parallel firecrawl outcrawl specstream live facts' },
