@@ -179,7 +179,7 @@
     --booth-edge: color-mix(in oklab, var(--ink) 28%, transparent);
     --booth-blur: var(--glass-frost);
     /* Glass, one material for every pane that blurs the page (the booth, the
-       listener drawer, the classic top bar, the Observatory's controls): two
+       listener drawer, the classic top bar and deck, the Observatory's controls): two
        depths of frost and a two-sided rim. Real glass catches light on the edge
        that faces it and darkens on the one that faces away, so a pane lights
        its top edge (--glass-rim-light) and shades its bottom one
@@ -201,6 +201,10 @@
     /* The classic skin's top bar (skins/classic/TopBar.tsx) is the same kind of
        blurred wash, and goes opaque in the same places. */
     --topbar-fill: color-mix(in oklab, var(--bg) 55%, transparent);
+    /* Its deck (skins/classic/TransportBar.tsx), at the other end: the shelf
+       colour it has when opaque (--deck-solid), let through. */
+    --deck-solid: color-mix(in oklab, var(--ink) 10%, var(--bg));
+    --deck-fill: color-mix(in oklab, var(--deck-solid) 72%, transparent);
     /* Text on an accent fill. --bg is the fallback; where relative colour is
        supported it is near-white on a dark accent and near-black on a light
        one, so Phosphor's amber and Blueprint's sky blue stay legible. */
@@ -939,12 +943,13 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
            The build adds the -webkit- copy Safari needs. */
         backdrop-filter: none !important;
     }
-    /* With no blur, the booth glass panes, the drawer and the top bar go opaque. */
+    /* With no blur, the booth glass panes, the drawer, the top bar and the deck go opaque. */
     :root {
         --booth-fill: var(--sidebar);
         --booth-tile: var(--card-bg);
         --drawer-fill: var(--bg);
         --topbar-fill: var(--bg);
+        --deck-fill: var(--deck-solid);
     }
     .v3-drawer-content,
     .v3-drawer-overlay,
@@ -1004,13 +1009,15 @@ html.lite {
     --booth-tile: var(--card-bg);
     --drawer-fill: var(--bg);
     --topbar-fill: var(--bg);
+    --deck-fill: var(--deck-solid);
 }
-/* An engine with no backdrop-filter at all never blurs the drawer or the top
-   bar either. */
+/* An engine with no backdrop-filter at all never blurs the drawer, the top
+   bar or the deck either. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     :root {
         --drawer-fill: var(--bg);
         --topbar-fill: var(--bg);
+        --deck-fill: var(--deck-solid);
     }
 }
 /* The animation kill above would leave the ripple a static ring stack for its
@@ -1075,10 +1082,9 @@ html.lite .sw-ripple-circle {
     --fz-dim: color-mix(in oklab, var(--ink) 55%, transparent);
     /* Top edge of the bar — lighter than full ink so it reads as a soft rule. */
     --fz-edge: color-mix(in oklab, var(--ink) 70%, transparent);
-    /* Shelf fill for the deck + the recessed well behind each dial, so the
-       instruments sit in matching wells on every theme. */
-    --fz-panel: color-mix(in oklab, var(--ink) 10%, var(--bg));
-    --fz-well: color-mix(in oklab, var(--ink) 18%, var(--bg));
+    /* The recessed well behind each dial: ink over the deck's own fill
+       (--deck-fill), so the wells are glass too and match on every theme. */
+    --fz-well: color-mix(in oklab, var(--ink) 9%, transparent);
 }
 
 /* Power. The ring sits dim until tuned in, lights to accent on air, and pulses
@@ -1097,7 +1103,7 @@ html.lite .sw-ripple-circle {
     transition: background 0.15s;
 }
 .fz-power:hover {
-    background: color-mix(in oklab, var(--ink) 24%, var(--bg));
+    background: color-mix(in oklab, var(--ink) 16%, transparent);
 }
 .fz-power:disabled {
     cursor: not-allowed;

@@ -41,6 +41,26 @@ function stepWalk(levels: Float32Array): void {
 // buys nothing visible and triples the pixels painted.
 const MAX_DPR = 2;
 
+// The copy under the deck's glass (TransportBar). Only its blur is ever seen,
+// so a few pixels a bar are enough at any size: CSS stretches it.
+export const UNDERGLOW_W = BARS * 4;
+export const UNDERGLOW_H = 48;
+
+function paintUnderglow(canvas: HTMLCanvasElement, levels: Float32Array, past: number, palette: Palette): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  const slot = W / BARS;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = past > 0 ? palette.past : palette.bar;
+  for (let i = 0; i < BARS; i++) {
+    if (i === past) ctx.fillStyle = palette.bar;
+    // Hung from the deck's top edge, as the band's light carrying on down.
+    ctx.fillRect(i * slot, 0, slot - 1, (REST + Math.pow(levels[i] ?? 0, 0.7) * (1 - REST)) * H);
+  }
+}
+
 interface Palette {
   bar: string;
   past: string;
@@ -80,11 +100,13 @@ export interface WaveformProps {
   trackStartedAt: number | null;
   /** Track length in seconds — 0/undefined parks the progress split at 0. */
   duration: number;
+  /** The canvas behind the deck's glass, painted with the same bars. */
+  underglowRef?: RefObject<HTMLCanvasElement | null>;
 }
 
 // One canvas paint per frame rather than 120 styled spans: ~0.25 ms/frame
 // against ~2.8 ms, which is what lets the strip run on Pi-class devices.
-export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration }: WaveformProps) {
+export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, underglowRef }: WaveformProps) {
   const { ready, read, sampleRate } = useAnalyser(audioRef, tunedIn);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelsRef = useRef<Float32Array>(new Float32Array(BARS));
@@ -149,7 +171,9 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
       const bh = Math.max(1, v * H);
       ctx.fillRect(i * slot, (H - bh) / 2, barW, bh);
     }
-  }, []);
+    const under = underglowRef?.current;
+    if (under) paintUnderglow(under, levels, past, paletteRef.current);
+  }, [underglowRef]);
 
   // Repaint on progress flips; the live loops also read the ref every frame.
   useEffect(() => {
