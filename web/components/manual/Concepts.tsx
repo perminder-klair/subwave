@@ -247,6 +247,10 @@ export default function Concepts() {
         <p className="bs-eyebrow">DISK FOR SEAMS</p>
         <h2>The stem cache, and what it buys.</h2>
         <p>
+          New to stems? <em>Library &rarr; Stems</em>{' '}in the admin plays a short demo of what
+          they are, and says whether your station can use them.
+        </p>
+        <p>
           A stem-blend transition mixes two tracks <em>by instrument</em>{' '}rather than
           fading two finished mixes together: the outgoing drums duck out under the
           incoming bass, and the vocals clear before the new vocal enters. Doing that

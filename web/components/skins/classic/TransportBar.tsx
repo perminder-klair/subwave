@@ -1,12 +1,13 @@
 'use client';
 
-import { memo, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { animate as motionAnimate, m, useAnimate } from 'motion/react';
 import { ChevronDown, ChevronUp, Volume2 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useIsIOS } from '@/lib/hooks';
 import { SCALE_MAX, type SignalQuality } from '@/hooks/useSignal';
 import type { PlayerStatus } from '@/hooks/usePlayer';
+import { UNDERGLOW_H, UNDERGLOW_W } from './Waveform';
 
 export interface TransportBarProps {
   tunedIn: boolean;
@@ -24,6 +25,8 @@ export interface TransportBarProps {
   signalQuality: SignalQuality;
   /** Current station listener count — shown as text in the signal readout. */
   listeners: number | null;
+  /** The waveform paints its bars here too, as the deck's glow. */
+  underglowRef?: RefObject<HTMLCanvasElement | null>;
 }
 
 const SCALE_NUMS = [0, 50, 100, 150, 200, 250];
@@ -71,6 +74,7 @@ export default memo(function TransportBar({
   latencyMs,
   signalQuality,
   listeners,
+  underglowRef,
 }: TransportBarProps) {
   // iOS Safari makes HTMLMediaElement.volume read-only and ignores a Web Audio
   // GainNode inside an installed PWA, so the on-screen knob can't actually
@@ -209,7 +213,14 @@ export default memo(function TransportBar({
       // fills to the screen edge with no page bg peeking through.
       className="absolute inset-x-0 bottom-0 z-20"
     >
-      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--fz-panel)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] [border-top:1px_solid_var(--fz-edge)]">
+      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--fz-panel)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] shadow-[var(--glass-rim)] [border-top:1px_solid_var(--fz-edge)]">
+        {/* The waveform's light, carried on down. Its sides are the band's, so
+            the played part ends under itself; the canvas is one of its own 40
+            columns wider at each end (see UNDERGLOW_W). One strength in light
+            and dark, unlike the band: the labels sit on this one. */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 left-4 opacity-[0.07] sm:right-32 sm:left-8">
+          <canvas ref={underglowRef} width={UNDERGLOW_W} height={UNDERGLOW_H} className="absolute inset-y-0 -left-[2.5%] h-full w-[105%]" />
+        </div>
         <div className="relative flex flex-col items-center justify-center gap-1.5 px-4 pt-1 pb-2 md:px-5 md:pt-1 md:pb-2.5 lg:gap-2 lg:px-6 lg:pt-1.5 lg:pb-3">
           <span className="v3-caption hidden text-muted lg:block">Power</span>
           <m.button
