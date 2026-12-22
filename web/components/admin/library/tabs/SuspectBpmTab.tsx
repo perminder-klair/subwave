@@ -190,6 +190,7 @@ export default function SuspectBpmTab() {
                   ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',
                     'duration-mismatch': 'duration mismatch', 'stale-tail-window': 'stale Tail',
                     'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo',
+                    'head-only': 'Head only, no catalogue tempo',
                     'tail-only': 'Tail only, no catalogue tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
                 ).join(' · ')}</div>}
             </details>

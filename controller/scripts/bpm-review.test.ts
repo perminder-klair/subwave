@@ -412,7 +412,7 @@ test('new Library tracks assess independent windows without a qualified Track', 
     ['conflict', 107.2, 150, undefined, 'review'],
     ['weak', null, null, undefined, 'unavailable'],
     ['silent', null, null, undefined, 'unavailable'],
-    ['head-only', 107.2, null, undefined, 'current'],
+    ['head-only', 107.2, null, undefined, 'unavailable'],
     ['long', null, null, 'recording-too-long', 'unavailable'],
     ['retry', null, null, 'source-not-complete', undefined],
   ] as const;
@@ -426,7 +426,11 @@ test('new Library tracks assess independent windows without a qualified Track', 
       else await work;
       assert.equal(outcome.get(id), expected, id);
       assert.equal(sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id), null, id);
-      if (id === 'head-only') assert.equal(db.getTrack(id)?.bpm, 107.2);
+      if (id === 'head-only') {
+        assert.equal(db.getTrack(id)?.bpm, null);
+        assert.equal(db.getTrack(id)?.headBpm, 107.2);
+        assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
+      }
       if (id === 'agree') assert.equal(db.getTrack(id)?.tailBpm, 107);
     }
   } finally {
@@ -712,6 +716,51 @@ test('Tail-only measurements stay unavailable and preserve the existing catalogu
     assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
     await waitForJob();
     assert.equal(db.getTrack(id)?.bpm, measured);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('qualified Track upgrades without either edge and remains undoable', async () => {
+  const ids = ['track-no-head', 'track-no-tail', 'track-no-edges'];
+  const edges = [[null, 121], [119, null], [null, null]] as const;
+  try {
+    for (const id of ids) {
+      db.upsertTrackMeta(id, { title: id, duration: 200 });
+      sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
+    }
+    for (const [index, id] of ids.entries()) {
+      const [head, tail] = edges[index];
+      comparisonOverride = { track: { bpm: 120, support: .95 }, head: { candidate: head }, tail: { candidate: tail } };
+      assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+      await waitForJob();
+      assert.equal(review.bpmReviewJob()?.manual, 0);
+      assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get(id),
+        { bpm: 120, track_bpm: 120, head_bpm: head ?? 90, tail_bpm: tail ?? 90 });
+      assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+      assert.equal(db.getTrack(id)?.bpm, 90);
+    }
+  } finally {
+    comparisonOverride = undefined;
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('Head-only upgrades retain the catalogue without requesting review', async () => {
+  const id = 'head-only-upgrade';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
+  comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 120 }, tail: { candidate: null } };
+  try {
+    assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.rejected, 1);
+    assert.equal(review.bpmReviewJob()?.rejectionReasons['head-only'], 1);
+    assert.equal(review.bpmReviewJob()?.manual, 0);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get(id),
+      { bpm: 90, track_bpm: 90, head_bpm: 90, tail_bpm: 90 });
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
   } finally {
     comparisonOverride = undefined;
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);

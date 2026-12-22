@@ -305,8 +305,11 @@ let job: Job | null = null;
 
 // A version belongs to the recording and the actual saved readings. A new
 // file, changed grid or later acoustic write invalidates it without a reset.
-const BPM_VERSION = 3;
-const currentUpgrade = `u.version = ${BPM_VERSION} AND u.stamp = ${BPM_STAMP_SQL}
+const BPM_VERSION = 4;
+// Version 3 results with a qualified Track, or with no automatic change,
+// already follow the missing-edge policy. Revisit only its Track fallbacks.
+const currentUpgrade = `(u.version = ${BPM_VERSION} OR (u.version = 3
+  AND (t.track_bpm IS NOT NULL OR u.outcome != 'current'))) AND u.stamp = ${BPM_STAMP_SQL}
   AND u.revision IS g.revision AND u.bpm = t.bpm AND u.state = ${state}
   AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
 
@@ -524,9 +527,10 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   if (run.status !== 'running') { run.skipped++; return; }
   if (!assessment || assessment.catalogue == null) {
     run.rejected++;
-    const reason = assessment?.values.tail ? 'tail-only' : result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
+    const reason = assessment?.values.tail ? 'tail-only' : assessment?.values.head ? 'head-only'
+      : result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
     const known = ['source-not-complete', 'recording-too-long', 'duration-mismatch',
-      'missing-source-hash', 'no-qualified-tempo', 'tail-only'];
+      'missing-source-hash', 'no-qualified-tempo', 'head-only', 'tail-only'];
     const key = known.includes(reason) ? reason : 'other';
     run.rejectionReasons[key] = (run.rejectionReasons[key] ?? 0) + 1;
     if (upgrade && !review(id) && (reason === 'recording-too-long' || (!result.reason && result.source_sha256))) {
@@ -539,7 +543,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   if (score.switched) run.pulseRefined++;
   const before = { track: s.trackBpm, head: s.head, tail: s.tail };
   const after = { track: values.track, head: values.head ?? s.head, tail: values.tail ?? s.tail };
-  const bpm = values.track ?? values.head ?? s.bpm;
+  const bpm = assessment.catalogue;
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,
@@ -620,7 +624,7 @@ export function libraryBpmPass() {
         const track = current.trackBpm ?? values.track;
         const head = current.head ?? values.head;
         const tail = current.tail ?? values.tail;
-        const catalogue = track ?? values.head;
+        const catalogue = track ?? assessment?.catalogue ?? null;
         db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=? WHERE id=?')
           .run(catalogue, track, head, tail, id);
         db.prepare("UPDATE tracks SET outro_json=json_set(outro_json, '$.bpm', ?) WHERE id=? AND json_valid(outro_json)")
