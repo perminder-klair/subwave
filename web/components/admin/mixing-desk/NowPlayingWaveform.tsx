@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Disc3 } from 'lucide-react';
+import { useGlassOn } from '../../../hooks/useGlassOn';
 import { useStationFeed } from '../../../hooks/useStationFeed';
 import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
@@ -10,6 +11,7 @@ import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/th
 import styles from './NowPlayingWaveform.module.css';
 import { segmentOffsets, queuedTransition, shouldAutoExpandStemPreview, stemTransitionWindow, waveformSnapPosition } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
+import { PlayheadLens } from './PlayheadLens';
 import { MixingDeskStatusIcon } from './MixingDeskStatusIcon';
 import { stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
 
@@ -209,7 +211,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
         const x = (at / 1000 - gridStart) * pxPerSec;
         if (x < 0 || x > visibleWidth) return null;
         const downbeat = downbeats.has(at);
-        return <line key={`${at}-${index}`} className={downbeat ? styles.downbeatTick : styles.beatTick}
+        return <line key={`${at}-${index}`} data-downbeat={downbeat || undefined} className={downbeat ? styles.downbeatTick : styles.beatTick}
           x1={x} x2={x} y1="1" y2={downbeat ? 14 : 6} />;
       })}
     </svg> : null}
@@ -224,6 +226,7 @@ export default function NowPlayingWaveform() {
   const eventTimeline = useRef<HTMLDivElement>(null);
   const stemsTimeline = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
+  const glass = useGlassOn();
   const leadingPadding = useRef<HTMLDivElement>(null);
   const trailingPadding = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -640,7 +643,9 @@ export default function NowPlayingWaveform() {
           </div>}
         </div>
       </div>
-      <div ref={playhead} className={styles.playhead} aria-hidden="true" />
+      <div ref={playhead} className={glass ? styles.playheadGlass : styles.playhead} aria-hidden="true">
+        {glass && <PlayheadLens timeline={waveformTimeline} />}
+      </div>
     </div>
     <div aria-label="Stem transition timeline">
       <div className={styles.eventsViewport} role="img" aria-label="Stem transition">
