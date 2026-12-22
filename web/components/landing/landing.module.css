@@ -1766,6 +1766,39 @@
   letter-spacing: -0.02em;
 }
 
+/* ── DJ Doc ──────────────────────────────────────────────────────────────── */
+.docStage {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .docStage {
+    flex-direction: row;
+    gap: 16px;
+  }
+}
+.docActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+  margin-top: 28px;
+}
+.docActions .btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.docNote {
+  flex: 1 1 220px;
+  max-width: 340px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
 /* ── Tune in + footer ────────────────────────────────────────────────────── */
 .get,
 .rhythm .get {

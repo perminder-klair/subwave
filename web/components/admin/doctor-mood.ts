@@ -65,6 +65,8 @@ export interface StationBuddy {
   mood: BuddyMood;
   /** What the face means, in words, for the badge's label. */
   note: string;
+  /** The same, as DJ Doc says it, for the badge's card. */
+  line: string;
 }
 
 function checkNote(summary: DoctorSummary): string {
@@ -75,16 +77,31 @@ function checkNote(summary: DoctorSummary): string {
   return 'last check: all clear';
 }
 
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
 /** The top-bar badge: live trouble first, then the last check's verdict, with
  *  the DJ on the mic outranking everything short of a critical verdict. */
 export function stationBuddy(s: StationSignals): StationBuddy {
-  if (s.musicStarved) return { mood: 'spooked', note: 'no music to play' };
-  if (!s.navidromeOk) return { mood: 'dizzy', note: 'can’t reach Navidrome' };
-  if (s.streamOnline === false) return { mood: 'sleepy', note: 'off air' };
+  if (s.musicStarved) return { mood: 'spooked', note: 'no music to play', line: 'The music ran out! Emergency loop is on air.' };
+  if (!s.navidromeOk) return { mood: 'dizzy', note: 'can’t reach Navidrome', line: 'I can’t reach Navidrome. Has it moved?' };
+  if (s.streamOnline === false) return { mood: 'sleepy', note: 'off air', line: 'Off air. Wake me when we’re back on.' };
   const overall = s.summary?.overall ?? null;
-  if (overall === 'critical' && s.summary) return { mood: 'spooked', note: checkNote(s.summary) };
-  if (s.talking) return { mood: 'onair', note: 'the DJ is on the mic' };
-  if (overall === 'attention' && s.summary) return { mood: 'worried', note: checkNote(s.summary) };
-  if (overall === 'healthy' && s.summary) return { mood: 'content', note: checkNote(s.summary) };
-  return { mood: 'curious', note: 'no check run yet' };
+  const c = s.summary?.counts;
+  if (overall === 'critical' && s.summary) {
+    return {
+      mood: 'spooked',
+      note: checkNote(s.summary),
+      line: c?.fail ? `${counted(c.fail, 'failure')} on the last check. Come and see.` : 'The last check didn’t look good. Come and see.',
+    };
+  }
+  if (s.talking) return { mood: 'onair', note: 'the DJ is on the mic', line: 'Shh, the DJ is on the mic.' };
+  if (overall === 'attention' && s.summary) {
+    return {
+      mood: 'worried',
+      note: checkNote(s.summary),
+      line: c?.warn ? `${counted(c.warn, 'warning')} on the last check. Nothing broken.` : 'A few things want a look. Nothing broken.',
+    };
+  }
+  if (overall === 'healthy' && s.summary) return { mood: 'content', note: checkNote(s.summary), line: 'Levels are clean. Nothing to fix.' };
+  return { mood: 'curious', note: 'no check run yet', line: 'I haven’t run the levels yet. Shall I?' };
 }
