@@ -15,8 +15,8 @@
 // Id rotation is adopted BEFORE this decision (music/id-rotation.ts), so a
 // re-minted catalogue does not count as missing.
 
-export const PRUNE_HOLD_MIN_TRACKS = 200;
-export const PRUNE_HOLD_FRACTION = 0.02;
+const PRUNE_HOLD_MIN_TRACKS = 200;
+const PRUNE_HOLD_FRACTION = 0.02;
 
 export type PruneDecision =
   | { prune: true }

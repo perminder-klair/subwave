@@ -54,7 +54,7 @@ export function effectsGuidance(): string {
  * conversation would contradict the history already in it. That path is
  * gated by the guidance above plus the strip in queue.applyMixTransition.
  */
-export function transitionEnumValues(): [string, ...string[]] {
+function transitionEnumValues(): [string, ...string[]] {
   return ['normal', ...enabledEffects()];
 }
 

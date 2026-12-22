@@ -89,10 +89,6 @@ export async function storedNavidrome(): Promise<{ url: string; user: string; pa
   return resolveNavidrome((await loadSetupConfig()).navidrome, NAVIDROME_ENV_ENABLED);
 }
 
-// Kept for callers that previously invalidated the (now-removed) cache.
-// No-op — every read is fresh from disk.
-export function clearSetupConfigCache() {}
-
 // Apply freshly-saved Navidrome creds to the LIVE config so Subsonic calls use
 // them without a restart. Shared by the onboarding wizard's save and the admin
 // Settings Music-source save — one place, so live-apply behaviour can't drift.

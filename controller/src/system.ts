@@ -92,7 +92,7 @@ export interface SystemSummary {
 
 // --- helpers --------------------------------------------------------------
 
-export function dockerAvailable(): boolean {
+function dockerAvailable(): boolean {
   const t = transport();
   if (t.host) return true; // TCP proxy — reachability is confirmed at request time
   try {

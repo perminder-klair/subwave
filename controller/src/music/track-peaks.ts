@@ -74,8 +74,8 @@ export type PeaksUnavailable = 'not-measured' | 'no-curve' | 'too-short';
 //             own loudest point (this module's rule);
 //   rms       the loudest 25 ms RMS in the bar, as linear amplitude against
 //             the track's own loudest 25 ms.
-export const PEAKS_SCALE = 'loudness';
-export const FINE_PEAKS_SCALE = 'rms';
+const PEAKS_SCALE = 'loudness';
+const FINE_PEAKS_SCALE = 'rms';
 export type PeaksScale = typeof PEAKS_SCALE | typeof FINE_PEAKS_SCALE;
 
 /** A stretch of the file, in ms. `toMs` null = the end. */

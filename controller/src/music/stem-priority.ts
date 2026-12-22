@@ -25,8 +25,8 @@ export const STEM_PRIORITY_WEIGHTS = {
   everAired: 40,
 } as const;
 
-export const RECENT_PLAY_WINDOW_DAYS = 90;
-export const HOT_PLAY_WINDOW_DAYS = 7;
+const RECENT_PLAY_WINDOW_DAYS = 90;
+const HOT_PLAY_WINDOW_DAYS = 7;
 
 // The largest value half a track can reach — used by the tests to pin that the
 // seam multiplier is a multiplier and not a tier that value can jump.

@@ -6,9 +6,9 @@ import { mpegLayer3FrameLength, mp3FrameOffset } from '../../../audio/mp3-frames
 import { resolveTtsOutPath } from '../../../audio/tts-out.js';
 import { fetchWithTimeout } from '../../../util/fetch-timeout.js';
 
-export const FISH_API_ORIGIN = 'https://api.fish.audio';
+const FISH_API_ORIGIN = 'https://api.fish.audio';
 export const FISH_DEFAULT_MODEL = 's2.1-pro';
-export const FISH_LATENCIES = ['low', 'normal', 'balanced'] as const;
+const FISH_LATENCIES = ['low', 'normal', 'balanced'] as const;
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_RETRY_DELAYS_MS = [250, 750] as const; // three total attempts

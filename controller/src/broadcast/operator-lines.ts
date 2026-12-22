@@ -62,13 +62,12 @@ import * as session from './session.js';
 import { VERBATIM_META } from './prompt-memory.js';
 import type { DjSegmentType, SkipRefusalReason } from '../schemas/dj.js';
 
-export const OPERATOR_TURN_KIND = 'operator';
+const OPERATOR_TURN_KIND = 'operator';
 
 export const OPERATOR_ACTIONS = [
   'skip', 'skip-refused', 'jingle', 'sfx', 'say', 'drop', 'mic', 'segment', 'skill', 'takeover-start', 'takeover-end',
   'play-next', 'move', 'remove', 'clear', 'fade', 'queue', 'transition',
 ] as const;
-export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
 
 /** POST /dj/segment's types, in a listener's words. Keyed on the one list
  *  (schemas/dj.ts DJ_SEGMENT_TYPES), so a new type without a label does not
@@ -260,9 +259,4 @@ export function recordSpokenPress(meta: Record<string, unknown> | null | undefin
   const press = meta?.[OPERATOR_PRESS_META] as SpokenPress | undefined;
   if (!press || typeof press !== 'object' || typeof press.action !== 'string') return;
   recordOperatorPress(press, { airedAt });
-}
-
-/** Is this turn an operator's press? */
-export function isOperatorTurn(turn: { role?: unknown; kind?: unknown } | null | undefined): boolean {
-  return turn?.role === 'event' && turn?.kind === OPERATOR_TURN_KIND;
 }

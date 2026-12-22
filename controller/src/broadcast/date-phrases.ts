@@ -59,7 +59,7 @@ let months: ReadonlySet<string> | null = null;
  * as several words or with digits ("tháng 11", "11月") is left to the numeric
  * date patterns. Built once.
  */
-export function calendarMonthNames(): ReadonlySet<string> {
+function calendarMonthNames(): ReadonlySet<string> {
   if (months) return months;
   const out = new Set<string>();
   const locales = new Set<string>(['en']);

@@ -40,7 +40,7 @@ const LIQ_STATION_NAME_PATH = `${STATE_DIR}/liquidsoap_station_name.txt`;
 // the controller connects with. The password is made once and never shown:
 // only the controller and the mixer read it, and the harbor port is never
 // published outside the station's own network.
-export const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
+const LIQ_MIC_ENABLED_PATH = `${STATE_DIR}/liquidsoap_mic_enabled.txt`;
 export const LIQ_MIC_PASSWORD_PATH = `${STATE_DIR}/liquidsoap_mic_password.txt`;
 
 /** The harbor password the mixer was started with, or null when there is none.

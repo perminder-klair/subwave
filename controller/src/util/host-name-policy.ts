@@ -69,7 +69,7 @@
 // RAW /dj/say) never reaches the policy, and pick notes, which never air, are
 // not judged. Pinned by scripts/host-name-guard.test.ts.
 
-export const HOST_NAMING_KINDS: ReadonlySet<string> = new Set([
+const HOST_NAMING_KINDS: ReadonlySet<string> = new Set([
   'handoff', 'generateSignoff', 'generateHandoffGreeting',
 ]);
 

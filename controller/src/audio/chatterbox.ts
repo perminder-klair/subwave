@@ -175,7 +175,7 @@ export function stop(): void {
 // built-in voice). The folder is shared with PocketTTS (#213): canonical
 // `state/voices/` wins on a filename clash with legacy
 // `state/chatterbox-voices/`, which is still probed for older installs.
-export function resolveReferenceWav(voice?: string): string {
+function resolveReferenceWav(voice?: string): string {
   if (!voice) return '';
   if (path.isAbsolute(voice)) return voice;
   const primary = path.join(config.voices.dir, voice);

@@ -21,7 +21,7 @@ export const YEAR_JOB_TIME = '05:30';
 // whose lookups have never run.
 export const YEAR_JOB_LIMIT = YEAR_REASKS_PER_DAY;
 
-export const YEAR_JOB_OUTCOMES = ['running', 'ok', 'failed', 'stopped', 'skipped', 'missed', 'interrupted'] as const;
+const YEAR_JOB_OUTCOMES = ['running', 'ok', 'failed', 'stopped', 'skipped', 'missed', 'interrupted'] as const;
 
 /** `state/year-lookups.json`, written only by the job. */
 export interface YearJobRecord {
@@ -32,10 +32,6 @@ export interface YearJobRecord {
   detail: string | null;
   at: string | null;
 }
-
-export const EMPTY_YEAR_JOB_RECORD: YearJobRecord = {
-  version: 1, lastDay: null, outcome: null, detail: null, at: null,
-};
 
 /** Lenient: an unreadable field reads as absent, never throws. */
 export function normalizeYearJobRecord(raw: unknown): YearJobRecord {

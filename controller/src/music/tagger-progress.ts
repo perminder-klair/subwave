@@ -57,7 +57,7 @@ export interface TaggerEvent {
   replaced?: { bySize: number; byChangeTime: number };
 }
 
-export function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
+function reportEvent(e: Omit<TaggerEvent, 'at'>): void {
   console.log(EVENT_PREFIX + JSON.stringify({ ...e, at: new Date().toISOString() }));
 }
 

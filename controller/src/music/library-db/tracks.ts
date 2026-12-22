@@ -1258,7 +1258,7 @@ interface TrackAnalysisWrite {
 // stored tail and the new evidence must both sit on the window that ends where
 // the music stops (placed, or an end-of-file window the edges show ended there:
 // facets.ts tailEndsAtMusic) or both on the file's last seconds.
-export function sameTailWindow(storedEndsAtMusic: boolean, newEndsAtMusic: boolean): boolean {
+function sameTailWindow(storedEndsAtMusic: boolean, newEndsAtMusic: boolean): boolean {
   return storedEndsAtMusic === newEndsAtMusic;
 }
 

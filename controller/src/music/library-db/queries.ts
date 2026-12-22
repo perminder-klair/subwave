@@ -265,12 +265,10 @@ export function enrichedIds(): string[] {
   ).map(r => r.id);
 }
 
-export function untaggedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT id FROM tracks WHERE ${SQL_NO_MOODS} LIMIT ?`
-    : `SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function untaggedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -282,12 +280,10 @@ export function untaggableMarks(): Array<{ id: string; key: string }> {
     .all() as Array<{ id: string; key: string }>;
 }
 
-export function unembeddedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL LIMIT ?`
-    : `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function unembeddedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -484,7 +480,7 @@ function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candid
 }
 
 // Every track's id, title and artist, for the request route's near-title
-// lookup (request-match.ts nearTitleMatches): the same rows as
+// lookup (request-match.ts nearTitleMatchesInSlices): the same rows as
 // candidateFilterTracks, without the JSON columns it parses for every row.
 export function trackTitles(): Array<{ id: string; title: string | null; artist: string | null }> {
   return requireDb().prepare('SELECT id, title, artist FROM tracks').all() as Array<{ id: string; title: string | null; artist: string | null }>;

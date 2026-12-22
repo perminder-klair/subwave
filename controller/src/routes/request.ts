@@ -293,7 +293,7 @@ function statusFromRecord(record: requestLedger.RequestLedgerRecord): ListenerRe
   };
 }
 
-export function getListenerRequestStatus(id: string): ListenerRequestStatus {
+function getListenerRequestStatus(id: string): ListenerRequestStatus {
   const entry = requests.get(id);
   if (entry) return statusFromEntry(entry);
   const record = requestLedger.get(id);

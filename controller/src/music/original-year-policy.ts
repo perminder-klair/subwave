@@ -49,7 +49,7 @@ export type OriginalYearOutcome =
 // track waits out the expiry a not-found answer has (`retryDays`), then starts
 // the same schedule again. With expiry off it waits for an explicit run
 // (`--facets year --where failed`, `--where all`, or `--re-enrich` over it).
-export const YEAR_RETRY_DELAYS_MS: readonly number[] = [
+const YEAR_RETRY_DELAYS_MS: readonly number[] = [
   60 * 60_000,
   24 * 60 * 60_000,
   7 * 24 * 60 * 60_000,

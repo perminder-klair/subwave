@@ -84,7 +84,7 @@ interface DiscogsResult {
   year?: string | number;
 }
 
-export function earliestDiscogsYear(results: DiscogsResult[], artist: string, maxYear: number | null): number | null {
+function earliestDiscogsYear(results: DiscogsResult[], artist: string, maxYear: number | null): number | null {
   const want = new Set([artistKey(artist), artistKey(primaryArtist(artist))].filter(Boolean));
   const cap = maxYear ?? new Date().getFullYear();
   let earliest: number | null = null;

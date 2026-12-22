@@ -18,18 +18,10 @@ type CuriosityItem = {
   source: 'on-this-day';
   year: number;
   text: string;
-  category?: string;
 };
 
 let onThisDayCache: { date: string; items: CuriosityItem[]; fetchedAt: number } | null = null;
 
-// Categories Wikipedia tags on-this-day events with that we keep. Wikipedia's
-// own categories include "wars", "deaths", and "politics" which we explicitly
-// drop — the tone there is wrong for a music station.
-const ALLOWED_CATEGORY_HINTS = [
-  'music', 'science', 'sport', 'culture', 'art', 'film', 'literature',
-  'invention', 'discovery', 'space', 'aviation', 'technology', 'mathematics',
-];
 const BANNED_TOKENS = [
   // Drop war/violence/death-heavy entries — even older events read wrong on
   // a music station between tracks.
@@ -38,14 +30,10 @@ const BANNED_TOKENS = [
   'died', 'dies ', 'death of', 'crash', 'disaster', 'tragedy',
 ];
 
-function looksAllowed(text: string, category?: string) {
+function looksAllowed(text: string) {
   const t = text.toLowerCase();
   for (const ban of BANNED_TOKENS) if (t.includes(ban)) return false;
-  if (category) {
-    const c = category.toLowerCase();
-    if (ALLOWED_CATEGORY_HINTS.some(h => c.includes(h))) return true;
-  }
-  // No category — keep if it looks cultural/scientific by surface form
+  // Keep if it looks cultural/scientific by surface form
   // (mentions of "released", "founded", "debut", "first" tend to be safe).
   return /\b(released|published|founded|debut|first|opened|broadcast|premiered|launched|recorded)\b/.test(t);
 }
@@ -87,8 +75,8 @@ export async function fetchOnThisDay(date = new Date()): Promise<CuriosityItem[]
   return items;
 }
 
-// Stable hash for the dedup ledger. Same shape as hashHeadline() in news.ts.
-export function hashCuriosity(text: string) {
+// Stable hash for the dedup ledger. Same shape as hashHeadline() in feed.ts.
+function hashCuriosity(text: string) {
   let h = 0;
   for (let i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0;
   return h.toString(36);
@@ -121,7 +109,7 @@ const writeLedger = createSerialFileWriter(config.curiosity.seenFile);
 
 // Pure: drop entries older than `maxAgeMs` and keep at most `maxEntries`
 // (newest first). Side-effect-free so it can be reasoned about / unit-pinned.
-export function pruneCuriosityLedger(
+function pruneCuriosityLedger(
   entries: CuriosityLedgerEntry[],
   now: number,
   maxAgeMs: number,

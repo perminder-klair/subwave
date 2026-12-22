@@ -18,7 +18,7 @@ import { envUrl } from '../util/env.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 
 /** The control plane. `SUBWAVE_CLOUD_URL` points development at another. */
-export function cloudUrl(): string {
+function cloudUrl(): string {
   return envUrl('SUBWAVE_CLOUD_URL', 'https://my.getsubwave.com').replace(/\/+$/, '');
 }
 

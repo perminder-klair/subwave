@@ -130,7 +130,7 @@ function noteNames(note: string, raw: string, compare: (value: unknown) => strin
 // route's plain copy, never cut, since half of a reasoning chain still reads
 // as one. `noteLength` counts a dense script twice, as the other floors do.
 export const MAX_AGENTIC_NOTE_LENGTH = 280;
-export function withinNoteCap(note: string, language: PickNoteLanguage = null): boolean {
+function withinNoteCap(note: string, language: PickNoteLanguage = null): boolean {
   return noteLength(note, language) <= MAX_AGENTIC_NOTE_LENGTH;
 }
 
@@ -234,7 +234,7 @@ export function agenticDiscoverySelectionReason(track: any, reason: unknown, ref
   return agenticSelectionReason(track, reason, language);
 }
 
-export function agenticReasonMentionsLeanings(reason: unknown): boolean {
+function agenticReasonMentionsLeanings(reason: unknown): boolean {
   return LEANINGS_REFERENCE.test(String(reason ?? ''));
 }
 

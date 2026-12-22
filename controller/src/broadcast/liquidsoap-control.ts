@@ -346,7 +346,7 @@ export async function streamStatusFresh(): Promise<boolean> {
 
 // Called by anything that changes what stream_status would report, so an
 // operator toggle shows up immediately rather than after the TTL.
-export function invalidateStreamStatus(): void {
+function invalidateStreamStatus(): void {
   streamStatusCache.invalidate();
 }
 
@@ -477,15 +477,6 @@ export async function resolveDjQueueRidWithBed(
   if (!rid) return { rid: null, bedRid: null };
   const prev = snap.orderedRids[snap.orderedRids.indexOf(rid) - 1];
   return { rid, bedRid: prev && snap.bedRids.has(prev) ? prev : null };
-}
-
-// Resolve the rid of a pending transition CLIP rendered for the given
-// incoming track (stem-blend transitions). Fresh read like the helper above;
-// null when no clip is pending for that id.
-export async function resolveClipRid(subsonicId: string): Promise<string | null> {
-  const snap = await fetchDjQueue();
-  _djQueueCache = { timestamp: Date.now(), ...snap };
-  return snap.clipRidBySubsonicId.get(subsonicId) ?? null;
 }
 
 export async function hasPendingStemPart(file: string): Promise<boolean> {
