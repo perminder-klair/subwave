@@ -133,13 +133,14 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
 
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} />;
+  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} activeOnly />;
 }
 
-export function BeatGridJobStatus({ adminFetch, ready }: { adminFetch: AdminFetch; ready: boolean }) {
+export function BeatGridJobStatus({ adminFetch, ready, activeOnly = false }: { adminFetch: AdminFetch; ready: boolean; activeOnly?: boolean }) {
   const { data, action } = useBeatGrids(adminFetch, ready);
   if (!data?.job) return null;
   const active = data.job.status === 'running' || data.job.status === 'cancelling';
+  if (activeOnly && !active) return null;
   return <section aria-label="Beat grid preparation job"
     className={`grid gap-2 border p-3 ${active ? 'border-[var(--accent)] bg-field' : 'border-separator-strong'}`}>
     <h3 className="flex items-center gap-2 text-[13px] font-bold text-ink">
