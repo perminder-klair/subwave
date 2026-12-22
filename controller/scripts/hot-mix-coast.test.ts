@@ -137,6 +137,24 @@ test('each coast track carries the safe transition, its bar from the grid Hot Mi
   for (const line of lines.values()) assert.match(line, /liq_safe_lead="/);
 });
 
+test('a coast track whose bar line is held is cut on its fitted line, one held tempo on none', async () => {
+  const g = JSON.parse(readFileSync(new URL('./fixtures/held-bar-grids.json', import.meta.url), 'utf8')).held127;
+  measure('held', g.headBpm);
+  db.requireDb().prepare(`INSERT OR REPLACE INTO whole_track_beat_grids (track_id, revision, grid_json, grid_blob, encoding_version) VALUES ('held', 'held', '{}', ?, ?)`)
+    .run(Buffer.from(g.blob, 'base64'), g.encoding);
+  measure('fast', 115, 230);
+  random = [song('held', g.headBpm), song('fast', 115)];
+  await onAir(CURVED);
+  await build();
+  const lines = new Map(coastLines().map(l => [idOf(l), l]));
+  const cueOut = (id: string) => Number(lines.get(id)!.match(/liq_cue_out="([^"]+)"/)?.[1] ?? NaN);
+  const bar = 4 * 0.472435;
+  const bars = (cueOut('held') - 1.904) / bar;
+  assert.ok(Math.abs(bars - Math.round(bars)) < 1e-3, `${bars} bars from the fitted line: ${lines.get('held')}`);
+  assert.ok(300 - cueOut('held') < bar, 'the last line that leaves a bar');
+  assert.ok(Math.abs(safeBarOf(lines.get('fast')!) - 240 / 115) < 1e-3, 'a held tempo: the track\'s own');
+});
+
 test('a show without Hot Mix writes its coast with no safe stamps', async () => {
   await onAir({});
   await build();

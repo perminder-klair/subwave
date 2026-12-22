@@ -9,7 +9,10 @@
 //     beat to match, and the seam takes the safe transition (`ok: false`);
 //   - a trusted tempo with held bars: the segments come without their
 //     downbeats, so no bar line is matched (hot-mix-seam.ts trustedSegments
-//     needs one) and the safe transition times its bar from the fitted tempo;
+//     needs one). The safe transition alone still cuts and enters on the
+//     fitted line (safeSideOf): it matches no bar against another, and a line
+//     that may be half a bar off is on a beat, where a cut counted back from
+//     the track's end is on none;
 //   - both trusted: the fitted segments, on a bar of three or four beats,
 //     each bar line moved by the kicks' accepted shift when they placed it
 //     (fitted-grid-policy.ts kickShiftedSegments). A fit that settles on
@@ -51,17 +54,21 @@ import {
 } from './whole-beat-grid.js';
 import { fitStoredGrid, fittedGridForRow, storedBytes } from './fitted-grid.js';
 import { mixTempoOf } from './hot-mix-policy.js';
-import { hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
+import { MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 import type { SeamSide } from './hot-mix-seam.js';
 import { readBarStructure, type BarStructureRead } from './bar-structure.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 
 // What the safe transition times a side's bar from (music/safe-out-policy.ts):
-// the trusted side, else only the track's own stored tempo, which the safe
-// transition folds into one bar and never matches against anything.
+// the fitted bar line wherever the tempo is trusted, held bars included
+// (header), a two-beat bar read as the half of a 4/4 one it is; else only the
+// track's own stored tempo, which the safe transition folds into one bar and
+// never matches against anything. A held tempo times nothing.
 export function safeSideOf(g: HotMixGridSide, trackBpm: unknown): SeamSide | { bpm: number | null } {
-  return g.ok ? g.side : { bpm: Number(trackBpm) || null };
+  if (!g.ok) return { bpm: Number(trackBpm) || null };
+  const { beatsPerBar } = g.side;
+  return { ...g.side, segments: g.line, beatsPerBar: beatsPerBar != null && beatsPerBar < MIN_BEATS_PER_BAR ? 4 : beatsPerBar };
 }
 
 // The head tempo a side is judged against: the library row's stored tempo,

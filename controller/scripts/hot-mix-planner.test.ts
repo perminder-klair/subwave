@@ -257,6 +257,41 @@ test('anything the fitted grids do not trust, or a gap past twice the step, take
   assert.match(booth(), /whole-track beat grids are off/);
 });
 
+test('a held bar line still times the safe transition: cut and entry on the fitted line, never a beat mix', async () => {
+  await showsWith({ enabled: true });
+  const held = JSON.parse(readFileSync(new URL('./fixtures/held-bar-grids.json', import.meta.url), 'utf8')) as Record<string, { headBpm: number; durationMs: number; encoding: number; blob: string }>;
+  const real = (name: string) => {
+    const g = held[name];
+    const duration = g.durationMs / 1000;
+    db.upsertTrackMeta(name, { title: name, artist: 'A', album: name, duration, fileSize: 123 } as never);
+    db.upsertTrackAnalysis(name, { bpm: g.headBpm, musicalKey: '8A', loudnessLufs: -9, source: 'full' } as never);
+    db.requireDb().prepare(`INSERT OR REPLACE INTO whole_track_beat_grids (track_id, revision, grid_json, grid_blob, encoding_version) VALUES (?, ?, '{}', ?, ?)`)
+      .run(name, `r${++revision}`, Buffer.from(g.blob, 'base64'), g.encoding);
+    return { id: name, title: name, artist: 'A', album: name, duration, bpm: g.headBpm };
+  };
+  // [outgoing, a line of its last fitted segment, one bar], seconds.
+  for (const [name, line, bar] of [['held127', 1.904, 4 * 0.472435], ['twoBeat122', 362.306, 4 * 0.491716]] as const) {
+    const a = real(name);
+    const { item, successor } = pairOf(a, real('held123'));
+    await queue.planHotMixSeam(item, successor, { trim: { cueInSec: null, cueOutSec: null }, endSecs: [a.duration - 7.3], boundaryCueSec: null });
+    assert.equal(item.mixOut, undefined, booth());
+    assert.equal(successor.mixIn, undefined);
+    assert.ok(item.safeOut, booth());
+    assert.ok(Math.abs(item.safeOut.barSec - bar) < 1e-3, `${name}: a bar of four beats, ${item.safeOut.barSec}`);
+    const bars = (item.safeOut.outCueSec - line) / bar;
+    assert.ok(Math.abs(bars - Math.round(bars)) < 1e-3, `${name}: cut ${item.safeOut.outCueSec} is ${bars} bars from the fitted line`);
+    assert.equal(successor.safeIn?.inCueSec, 2.898, 'the incoming enters 0.1 s before its fitted downbeat at 2.998');
+    assert.match(booth(), /bar line not trusted .*\(from the grid\)/);
+  }
+  // A held TEMPO (past 200 BPM, possible double time) times nothing: the bar is the track's own.
+  const fast = { ...track('fast-230', 230, 500), bpm: 115 };
+  const { item, successor } = pairOf(fast, B);
+  await plan(item, successor);
+  assert.equal(item.safeOut?.barSec, Math.round((240 / 115) * 1e4) / 1e4);
+  assert.equal(item.safeOut?.outCueSec, 300);
+  assert.match(booth(), /tempo not trusted .*\(from the tempo\)/);
+});
+
 test('a show change at the seam keeps the plain show fade', async () => {
   await showsWith({ enabled: true });
   const { item, successor } = pairOf(A, B);

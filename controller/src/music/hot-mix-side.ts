@@ -5,7 +5,7 @@
 
 import type { FittedGridResult } from './fitted-grid.js';
 import { fittedGridDecision, kickShiftedSegments, type FittedGridPolicyOptions } from './fitted-grid-policy.js';
-import type { SeamSide } from './hot-mix-seam.js';
+import type { SeamSegment, SeamSide } from './hot-mix-seam.js';
 
 // The fewest beats a bar Hot Mix plans on (header: a two-beat bar is held).
 export const MIN_BEATS_PER_BAR = 3;
@@ -16,8 +16,11 @@ export const HOT_MIX_GRID_OPTIONS: Readonly<Required<FittedGridPolicyOptions>> =
   barsFromKicks: true,
 });
 
+// `side` is what a beat match may read: no downbeat while the bars are held.
+// `line` is the fitted bar line, held or not, for the safe transition alone
+// (hot-mix-grid.ts safeSideOf).
 export type HotMixGridSide =
-  | { ok: true; side: SeamSide; bars: boolean; held: string[] }
+  | { ok: true; side: SeamSide; bars: boolean; held: string[]; line: SeamSegment[] }
   | { ok: false; reason: string };
 
 // One side from its fit (null: no stored grid) and its head tempo
@@ -36,6 +39,7 @@ export function hotMixSideOf(fit: FittedGridResult | null, headBpm?: number | nu
     ok: true,
     bars,
     held,
+    line: placed,
     side: {
       bpm: g.bpm,
       beatsPerBar: g.beatsPerBar,
