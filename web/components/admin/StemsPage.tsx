@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Disc3, Settings2, type LucideIcon } from 'lucide-react';
 import { adminJson, useAdminQuery } from '../../lib/admin-query';
 import { useAdminAuth } from '../../lib/adminAuth';
@@ -26,6 +26,7 @@ type SettingsResponse = {
 };
 
 type Job = {
+  startedAt: number;
   kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   total: number;
@@ -81,12 +82,21 @@ export default function StemsPage() {
   });
   const candidates = useAdminQuery<{ tracks: StemBeatsCandidate[] }>({
     key: ['library', 'stem-beats', 'candidates'], adminFetch, enabled: ready && stemsOn && newStyle && beatsOn,
-    refetchInterval: 30_000,
+    // Refresh the full candidate list after jobs finish.
     request: (fetcher, signal) => adminJson(fetcher, '/library/stem-beats/candidates', undefined, signal), toastOnError: false,
   });
   const activeJob = grids.data?.job;
   const latestPrep = grids.data?.latestStemPreparation;
   const jobRunning = activeJob?.status === 'running' || activeJob?.status === 'cancelling';
+  const lastCompletedJob = useRef<number | undefined>(undefined);
+  const refetchCandidates = candidates.refetch;
+  useEffect(() => {
+    if (!activeJob || jobRunning || !ready || !stemsOn || !newStyle || !beatsOn) return;
+    if (lastCompletedJob.current !== activeJob.startedAt) {
+      lastCompletedJob.current = activeJob.startedAt;
+      void refetchCandidates();
+    }
+  }, [activeJob, jobRunning, ready, stemsOn, newStyle, beatsOn, refetchCandidates]);
   const candidateRows = candidates.data?.tracks ?? [];
   const scannedRows = candidateRows.filter(item => item.scanned);
   const incomingRows = scannedRows.filter(item => item.incomingReady).length;
