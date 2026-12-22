@@ -1,0 +1,21 @@
+/* The playful figure's button: a bare hit area you can take hold of. Vertical
+   drags still scroll the page on a touch screen. */
+.grab {
+  display: inline-block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  line-height: 0;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.grabbing { cursor: grabbing; }
+.grab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 12px;
+}

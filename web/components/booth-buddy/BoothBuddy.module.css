@@ -1,8 +1,8 @@
 /* DJ Doc's paint and moves. Every colour derives from the theme: the casing is
-   --accent, lit from the top-left (a lighter top, a darker right side), and the
-   screen's lights are --accent-2, so the mascot follows every palette. The
-   screen is always dark and its lights always pale, which reads on light and
-   dark themes alike.
+   --accent and the screen's lights are --accent-2, so it follows every palette.
+   The screen is always dark and its lights always pale, and the coat is always
+   near white, which reads on light and dark themes alike. Figure.tsx lays .lit
+   or .dim over a face for the way it points, so each part names one colour.
 
    The resting CSS is the finished still frame. Motion layers on only under
    prefers-reduced-motion: no-preference, and the global `.v3-buddy *` rule and
@@ -10,15 +10,14 @@
 
 .root {
   --bb-body: var(--accent);
-  --bb-top: color-mix(in oklab, var(--accent) 58%, white);
-  --bb-side: color-mix(in oklab, var(--accent) 66%, black);
-  --bb-edge: color-mix(in oklab, var(--accent) 34%, black);
+  --bb-edge: color-mix(in oklab, var(--accent) 26%, #0d0b10);
   --bb-screen: color-mix(in oklab, var(--accent) 12%, #0b0a0f);
   --bb-glow: color-mix(in oklab, var(--accent-2) 38%, white);
   --bb-spark: var(--accent-2);
   --bb-cheek: color-mix(in oklab, var(--accent) 70%, white);
-  --bb-metal: color-mix(in oklab, var(--accent) 22%, #2a2730);
-  --bb-metal-dark: color-mix(in oklab, var(--accent) 16%, #141218);
+  --bb-metal: color-mix(in oklab, var(--accent) 18%, #3a363f);
+  --bb-metal-edge: color-mix(in oklab, var(--accent) 16%, #77717c);
+  --bb-coat: color-mix(in oklab, var(--accent) 5%, #f1eee9);
 
   display: inline-block;
   flex: none;
@@ -26,24 +25,37 @@
   vertical-align: middle;
 }
 
-.body { fill: var(--bb-body); }
-.top { fill: var(--bb-top); }
-.side { fill: var(--bb-side); }
-.edge {
-  fill: none;
+/* The outside line: one path both filled and stroked, so it swells round the
+   part it is drawn under. */
+.pen,
+.penFill { fill: var(--bb-edge); }
+.pen {
   stroke: var(--bb-edge);
   stroke-linejoin: round;
 }
-.crease {
-  fill: none;
-  stroke: var(--bb-edge);
-  stroke-linecap: round;
-  opacity: 0.55;
-}
-.shadow { fill: color-mix(in oklab, var(--ink) 11%, transparent); }
 
+.body { fill: var(--bb-body); }
+.metal { fill: var(--bb-metal); }
+.coat { fill: var(--bb-coat); }
+.metalEdge {
+  fill: var(--bb-metal-edge);
+  stroke: var(--bb-metal-edge);
+  stroke-linejoin: round;
+}
+/* A rounded edge from the lamp's side to the far one. */
+.bodyNear { stop-color: color-mix(in oklab, var(--accent) 60%, white); }
+.bodyFar { stop-color: color-mix(in oklab, var(--accent) 62%, black); }
+.coatNear { stop-color: white; }
+.coatFar { stop-color: color-mix(in oklab, var(--accent) 14%, #8f8a88); }
+.lit { fill: white; }
+.dim { fill: black; }
+.hit { fill: transparent; }
+.shadow { fill: color-mix(in oklab, black 20%, transparent); }
+
+.bezel { fill: var(--bb-edge); }
 .screen { fill: var(--bb-screen); }
-.gloss { fill: white; opacity: 0.1; }
+.glowStop { stop-color: var(--bb-glow); }
+.gloss { fill: white; opacity: 0.09; }
 .glow { fill: var(--bb-glow); }
 .line {
   fill: none;
@@ -55,31 +67,68 @@
 .meterOn { fill: var(--bb-glow); opacity: 0.9; }
 .meterOff { fill: var(--bb-glow); opacity: 0.22; }
 
+.coneRim { fill: var(--bb-edge); }
+.cone { fill: var(--bb-metal); }
+.coneFold {
+  fill: none;
+  stroke: var(--bb-edge);
+}
+.coneCap { fill: var(--bb-metal-edge); }
+.slot { fill: var(--bb-edge); opacity: 0.6; }
+.plate { fill: var(--bb-edge); }
+.plateText {
+  fill: var(--bb-glow);
+  font-family: var(--mono-font), ui-monospace, monospace;
+}
+
 .vinyl { fill: var(--bb-screen); }
+.sheen { fill: white; opacity: 0.16; }
 .groove {
   fill: none;
-  stroke: color-mix(in oklab, var(--bb-glow) 40%, transparent);
+  stroke: color-mix(in oklab, var(--bb-glow) 32%, transparent);
 }
 .label { fill: var(--bb-spark); }
-.slot { fill: var(--bb-edge); opacity: 0.6; }
+.strobe { fill: var(--bb-glow); }
 
-.stalk {
+.stalk,
+.stalkPen,
+.band,
+.bandPen,
+.sleeve,
+.sleevePen,
+.tube {
   fill: none;
-  stroke: var(--bb-metal);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.stalk { stroke: var(--bb-metal-edge); }
+.band { stroke: var(--bb-metal); }
+.sleeve { stroke: var(--bb-coat); }
+.stalkPen,
+.bandPen,
+.sleevePen { stroke: var(--bb-edge); }
+.tube { stroke: var(--bb-metal); }
+.bell { fill: var(--bb-metal-edge); }
+.mitt { fill: var(--bb-body); }
+
+.shirt { fill: var(--bb-spark); }
+.seam,
+.pocket {
+  fill: none;
+  stroke: color-mix(in oklab, var(--bb-edge) 45%, transparent);
   stroke-linecap: round;
 }
+.seamFill { fill: color-mix(in oklab, var(--bb-edge) 55%, transparent); }
+.trace {
+  fill: none;
+  stroke: var(--bb-body);
+  stroke-linejoin: round;
+}
+
 .bulb { fill: var(--bb-spark); }
 .alarmBulb { fill: color-mix(in oklab, var(--accent) 80%, white); }
 .dimBulb { fill: color-mix(in oklab, var(--accent-2) 30%, var(--bb-screen)); }
 .shine { fill: white; opacity: 0.55; }
-.metal { fill: var(--bb-metal); }
-.metalDark { fill: var(--bb-metal-dark); }
-.band {
-  fill: none;
-  stroke: var(--bb-metal);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 
 .spark { fill: var(--bb-spark); }
 .zz {
@@ -109,6 +158,9 @@
 .nod,
 .wobble,
 .doze,
+.groovy,
+.flinch,
+.scratch,
 .blink,
 .scan,
 .talk,
@@ -125,6 +177,8 @@
 .breathe,
 .hop,
 .nod,
+.groovy,
+.flinch,
 .doze { transform-origin: 50% 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -134,6 +188,9 @@
   .shake { animation: bb-shake 0.42s linear infinite; }
   .nod { animation: bb-nod 0.9s ease-in-out infinite; }
   .wobble { animation: bb-wobble 2.6s ease-in-out infinite; }
+  .groovy { animation: bb-groove var(--bb-beat, 1.2s) ease-in-out infinite; }
+  .flinch { animation: bb-flinch 0.45s cubic-bezier(0.3, 0.7, 0.4, 1) both; }
+  .scratch { animation: bb-scratch 0.6s ease-in-out both; }
 
   .blink { animation: bb-blink 4.5s steps(1, end) infinite; }
   .scan { animation: bb-scan 1.8s ease-in-out infinite; }
@@ -182,6 +239,27 @@
 @keyframes bb-nod {
   0%, 100% { transform: rotate(0) translateY(0); }
   50% { transform: rotate(3deg) translateY(1px); }
+}
+
+/* Two beats: down on each, leaning to alternate sides. */
+@keyframes bb-groove {
+  0%, 50%, 100% { transform: translateY(0) rotate(0); }
+  25% { transform: translateY(1.6px) rotate(-1.4deg) scale(1.01, 0.98); }
+  75% { transform: translateY(1.6px) rotate(1.4deg) scale(1.01, 0.98); }
+}
+
+@keyframes bb-flinch {
+  0% { transform: scale(1, 1); }
+  30% { transform: scale(1.09, 0.86); }
+  65% { transform: scale(0.96, 1.05); }
+  100% { transform: scale(1, 1); }
+}
+
+@keyframes bb-scratch {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(-70deg); }
+  45% { transform: rotate(35deg); }
+  70% { transform: rotate(-50deg); }
 }
 
 @keyframes bb-wobble {
