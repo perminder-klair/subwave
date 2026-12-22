@@ -54,7 +54,7 @@ export function Modal({
             '-translate-x-1/2 -translate-y-1/2',
           )}
         >
-          <div className="flex items-baseline justify-between gap-3 border-b border-ink px-5 py-3">
+          <div className="flex items-baseline justify-between gap-3 border-b border-ink bg-bar px-5 py-3">
             <div className="flex min-w-0 items-baseline gap-3">
               <Dialog.Title className="eyebrow m-0 whitespace-nowrap text-ink">
                 {title}
@@ -72,7 +72,7 @@ export function Modal({
           <div className="v3-scroll flex-1 overflow-auto px-5 py-4">{children}</div>
 
           {footer && (
-            <div className="flex items-center justify-end gap-2 border-t border-ink px-5 py-3">
+            <div className="flex items-center justify-end gap-2 border-t border-ink bg-bar px-5 py-3">
               {footer}
             </div>
           )}

@@ -875,7 +875,7 @@ export function SectionHeader({ eyebrow, title, sub, metrics, manualHref, manual
         )}
       </div>
       {hasBar && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 bg-bar p-3.5">
           {metrics?.map((met, i) => <Metric key={i} n={met.n} l={met.l} accent={met.accent} />)}
           {(manualHref || actions) && (
             <div className="ml-auto flex items-center gap-3">

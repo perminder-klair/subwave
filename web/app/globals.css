@@ -31,6 +31,7 @@
   --color-scrollbar: var(--scrollbar);
   --color-scrollbar-hover: var(--scrollbar-hover);
   --color-field: var(--field);
+  --color-bar: var(--bar-bg);
 
   /* Depth + hierarchy tokens (theme foundation): surface, a third ink rung under
      ink → muted, a crisp hairline vs the soft border, a second accent + tint.
@@ -155,6 +156,12 @@
        gets a real value, and so the sidebar's mobile drawer resolves its fills
        even though Radix portals it to <body>, outside .admin-root. */
     --card-bg: var(--surface);
+    /* Header and footer bars (dialog and card heads, table heads, save bars):
+       one step of ink off the surface they sit on, so a bar reads as chrome and
+       not as content. Mixed from --surface, which is what a card's body is, so
+       it lifts in dark themes and shades in light ones. Opaque, because sticky
+       bars have rows scrolling under them. */
+    --bar-bg: color-mix(in oklab, var(--surface) 90%, var(--ink));
     --page-bg: color-mix(in oklab, var(--bg) 90%, var(--ink));
     /* The sidebar rail sits ~6% darker than the admin page. "Darker" flips
        direction per mode: toward --ink in light, toward black in the dark
@@ -2325,8 +2332,24 @@ html.lite .sw-ripple-circle {
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
     --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
+    /* Form controls: a clean fill with a softened outline that firms up under the
+       pointer. The theme's own --field is a grey step off --bg, which on a card
+       reads as a disabled control; the listener skins keep it, and so do the
+       meter troughs that read var(--field) directly. The outline stays at 3:1 or
+       better against the fill and the card. */
+    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
+    --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
-       the note there) and are inherited; only --muted is overridden locally. */
+       the note there) and are inherited. */
+}
+/* Dark: a well cut into the card rather than a pale box on it. */
+:root[data-theme="dark"] .admin-root {
+    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .admin-root {
+        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+    }
 }
 
 .admin-root.paper {
@@ -2489,7 +2512,16 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     gap: 10px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--ink);
+    background: var(--bar-bg);
     flex-wrap: wrap;
+}
+/* A bar is a step darker than the card (lighter in dark themes), so the quiet
+   text on it steps toward the ink to stay readable. --muted-foreground is the
+   theme's own muted, which .admin-root does not override. */
+.bg-bar,
+.admin-root .card-head,
+.sw-seg .sw-head {
+    --color-muted: color-mix(in oklab, var(--muted-foreground) 65%, var(--ink));
 }
 .admin-root .card-head .title {
     font-size: 11px;
@@ -2691,20 +2723,20 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     height: 5px;
     transform: translateY(-50%);
 }
-/* Flat — used inside EditorDialog so stacked sections read as one continuous form
-   separated by hairline rules. No side padding: the dialog supplies the gutter. */
+/* Flat — used inside EditorDialog so stacked sections read as one continuous form.
+   Each section opens with a filled title strip, which is what separates it from the
+   one above. No side padding: the dialog supplies the gutter. */
 .admin-root .card.is-flat {
     border: 0;
     background: transparent;
-    border-top: 1px solid var(--soft-border);
-    padding: 26px 0;
+    padding: 14px 0;
 }
 .admin-root .card.is-flat:first-child {
-    border-top: 0;
     padding-top: 0;
 }
 .admin-root .card.is-flat > .card-head {
-    padding: 0 0 14px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
     border-bottom: 0;
 }
 .admin-root .card.is-flat > .card-body {
@@ -4309,7 +4341,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .obs-stack { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
 .observatory-root .obs-card { background: var(--bg); }
 .observatory-root .ad-card { border: 1px solid var(--ink); }
-.observatory-root .ad-card-head { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid var(--ink); flex-wrap: wrap; }
+.observatory-root .ad-card-head { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid var(--ink); background: var(--bar-bg); flex-wrap: wrap; }
 .observatory-root .ad-card-title { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; font-weight: 700; }
 .observatory-root .ad-card-sub { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
 .observatory-root .ad-card-right { margin-left: auto; }
@@ -4730,9 +4762,14 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
     font-size: 2.7em; font-weight: 800; float: left; line-height: 0.74;
     color: var(--accent); padding: 4px 9px 0 0;
 }
-/* Hairline dividers matching .card.is-flat, so the editor reads as one form. */
-.sw-seg .sw-section { border-top: 1px solid var(--soft-border); padding: 26px 0; }
-.sw-seg .sw-section:first-child { border-top: 0; padding-top: 0; }
+/* Sections and their title strips, matching .card.is-flat. */
+.sw-seg .sw-section { padding: 14px 0; }
+.sw-seg .sw-section:first-child { padding-top: 0; }
+.sw-seg .sw-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+    padding: 10px 14px; background: var(--bar-bg); color: var(--ink);
+    font-size: 11px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+}
 
 /* SITE REFRESH — the public pages under the shared header (manual, setup, news,
    stations, apps, the community pages, cloud, 404) in the landing page's
