@@ -405,7 +405,7 @@ export function EngineVoiceFields({
             own accent. {!pocketModel && <>The skill uses the DJ’s PocketTTS model, or the
             station’s when the DJ speaks with another engine. </>}To clone a voice,{' '}
             <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
-            {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>).
+            {' '}and it’ll appear under <em>Custom</em> (on the official model, cloning needs <code>HF_TOKEN</code>).
           </div>
         </div>
       )}
