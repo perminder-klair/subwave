@@ -13,6 +13,7 @@ import { queue } from '../broadcast/queue.js';
 import type { QueueItem } from '../broadcast/queue/types.js';
 import * as subsonic from '../music/subsonic.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
+import { SharedWork } from '../util/shared-work.js';
 import { detailedTrackPeaks, MAX_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
@@ -34,7 +35,7 @@ const MAX_CACHE = 128;
 type Peaks = { durationSec: number; peaks: number[]; beatsMs?: number[]; downbeatsMs?: number[] };
 
 const cache = new Map<string, Peaks>();
-const pending = new Map<string, Promise<Peaks>>();
+const decodes = new SharedWork<Peaks>();
 
 function transitionTimingFor(id: string, listenerDelayMs = 0) {
   const pairs = [
@@ -306,15 +307,12 @@ function loadPeaks(id: string, signal: AbortSignal): Promise<Peaks> {
     cache.set(id, saved);
     return Promise.resolve(saved);
   }
-  const existing = pending.get(id);
-  if (existing) return existing;
-  const work = decodePeaks(id, signal).then(value => {
+  return decodes.run(id, signal, async stop => {
+    const value = await decodePeaks(id, stop);
     cache.set(id, value);
     if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!);
     return value;
-  }).finally(() => pending.delete(id));
-  pending.set(id, work);
-  return work;
+  });
 }
 
 type PreviewRole = 'outgoing' | 'incoming';
@@ -421,15 +419,12 @@ async function loadStemPreviewPeaks(file: string, signal: AbortSignal): Promise<
   const key = `stem-preview:${file}:${info.size}:${info.mtimeMs}`;
   const saved = cache.get(key);
   if (saved) return saved;
-  const existing = pending.get(key);
-  if (existing) return existing;
-  const work = decodeStemPreviewPeaks(file, signal).then(value => {
+  return decodes.run(key, signal, async stop => {
+    const value = await decodeStemPreviewPeaks(file, stop);
     cache.set(key, value);
     if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!);
     return value;
-  }).finally(() => pending.delete(key));
-  pending.set(key, work);
-  return work;
+  });
 }
 
 export const router = Router();
