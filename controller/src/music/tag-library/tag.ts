@@ -257,14 +257,14 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
     logEvent(
       'info',
       `${cantTell.length} untaggable (the model couldn't tell; not re-asked until ` +
-        `the vocabulary, the model or their metadata changes): ${list(cantTell)}`,
+        `the vocabulary, the model, their metadata or their measured sound changes): ${list(cantTell)}`,
     );
   }
   if (offVocab.length > 0) {
     logEvent(
       'warning',
       `${offVocab.length} untaggable (every mood was outside the vocabulary; not re-asked until ` +
-        `the vocabulary, the model or their metadata changes): ${list(offVocab)}`,
+        `the vocabulary, the model, their metadata or their measured sound changes): ${list(offVocab)}`,
     );
   }
 }
