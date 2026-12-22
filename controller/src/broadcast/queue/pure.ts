@@ -917,6 +917,22 @@ export function exitOverlapSec(
   return typeof grid === 'number' && Number.isFinite(grid) && grid > 0 && grid < stamp ? grid : stamp;
 }
 
+// How long OUTGOING still sounds once INCOMING has started: what seamStartSec
+// takes off that seam, read back from it so a drawing of the two can never
+// disagree with the forecast. A bed or a pause-and-talk silence before INCOMING
+// overlaps nothing, because INCOMING starts after OUTGOING has ended. An
+// unknown INCOMING is an ordinary seam. The admin desk overlaps two tracks by
+// this (routes/mixing-desk.ts, visual-events).
+export function seamOverlapSec(
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'> | null | undefined,
+  stationCrossSec: number,
+): number {
+  const next = incoming ?? {};
+  const hidden = (Number(next.bedDelaySec) || 0) + (Number(next.pauseDelaySec) || 0);
+  return Math.max(0, hidden - seamStartSec(0, outgoing, next, stationCrossSec));
+}
+
 // The grid cross a started track keeps: the drain's proposal only when the
 // mixer reported applying that same figure (now-playing.json gridCrossSec,
 // written to three decimals). A failed proof reports 0 and an older mixer

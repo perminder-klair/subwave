@@ -11,6 +11,7 @@ import { Btn } from '../ui';
 import { beatGridsQueryKey as queryKey, settingsKeys } from '../settings/queries';
 import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
+import { StemsJob, jobShownOnLibrary } from '../stems/StemsJob';
 
 const endpoint = '/library/beat-grids';
 const number = new Intl.NumberFormat();
@@ -37,6 +38,8 @@ type Status = {
     cueSkipped: number;
     cueFailed: number;
     cueError: string | null;
+    lastGridMs?: number | null;
+    lastCueMs?: number | null;
     waiting: boolean;
     paused: boolean;
     device: 'cpu' | 'gpu' | null;
@@ -129,14 +132,16 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   );
 }
 
+// The preparation job on the Library page is the Stems page's own card
+// (stems/StemsJob.tsx), so both pages show one job the same way. It shows while
+// a job runs and after one fails, so a failure and its error stay in sight. The
+// poll stays here: the job board reads its counts (JobBoard.tsx).
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  const { data, action } = useBeatGrids(adminFetch, ready);
-  return <>
-    <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
-      onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
-    {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
-  </>;
+  const { data, refetch } = useBeatGrids(adminFetch, ready);
+  const job = data?.job;
+  if (!job || !jobShownOnLibrary(job)) return null;
+  return <StemsJob job={job} adminFetch={adminFetch} onChanged={() => refetch()} />;
 }
 
 function BeatGridProgress({ job, onPause, onCancel, pending }: {
@@ -172,9 +177,12 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
         <b>{statusLabel}</b>
         {job.kind === 'stem-beats'
           ? <span>{job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed} / {job.total} · {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} skipped · {job.cueFailed} failed</span>
-          : <span>{finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
-        {job.prepareCues && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+          : <span>Grids: {finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
+        {job.prepareCues && job.kind !== 'stem-beats' && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+        {job.status === 'complete' && job.total === 0 && <span>No eligible tracks were found for this job.</span>}
         {job.prepareBlend && <span>Stem Blend uses the shared grid and existing Acoustic Analysis outro cue; pair checks and extraction are at pick time</span>}
+        {job.lastGridMs != null && <span>Last grid prep {(job.lastGridMs / 1000).toFixed(1)}s</span>}
+        {job.lastCueMs != null && <span>Last cue fit {(job.lastCueMs / 1000).toFixed(1)}s</span>}
         {job.device && <span>Last measured on {job.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
         {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
         {job.cueError && <span>Stem Beats cue preparation paused · {job.cueError}</span>}

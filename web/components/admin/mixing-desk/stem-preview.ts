@@ -83,6 +83,28 @@ export function stemStages(transition: StemTransition) {
   return stages.sort((a,b) => a.at-b.at);
 }
 
+/** Exchange points shown on the stem chart, using the same clock as the faders. */
+export function stemHandoverMarkers(transition: StemTransition) {
+  const timing = transition.timing;
+  const markers: { at: number; label: string }[] = [];
+  if (timing) {
+    const arrival = timing.handoverFrame / timing.sampleRate;
+    if (transition.mixStyle === 'bass-swap') markers.push({ at: arrival, label: 'Bass exchange' });
+    else if (transition.mixStyle === 'short-exchange' || transition.mixStyle === 'drums-first')
+      markers.push({ at: arrival, label: 'Bass and melody exchange' });
+    else markers.push({ at: arrival, label: 'Rhythm handover' });
+  } else if (transition.regular) {
+    const style = transition.regular.style;
+    markers.push({ at: transition.durationSec * (style === 'vocals-late' ? .75 : .5),
+      label: style === 'vocals-late' ? 'Vocals enter' : style === 'rhythm-late' ? 'Rhythm enters' : 'Drums enter' });
+  }
+  if (transition.vocalSpacing) markers.push(
+    { at: transition.vocalSpacing.startSec, label: 'Vocal space begins' },
+    { at: transition.vocalSpacing.endSec, label: 'Vocal space ends' });
+  return markers.filter(marker => marker.at > 0 && marker.at < transition.durationSec)
+    .sort((a, b) => a.at - b.at);
+}
+
 export function stemPhase(transition: StemTransition, seconds: number | null): string {
   if (seconds == null) return 'Prepared · waiting for timing';
   if (seconds < 0) return `Prepared · starts in ${Math.ceil(-seconds)}s`;
@@ -114,7 +136,8 @@ export function stemVolumes(transition: StemTransition, stem: StemName, seconds:
       const release = timing.releaseEndFrame-timing.releaseStartFrame;
       const releaseBeats = transition.version === 2 ? 16 : 8;
       const period = timing.tempoPeriodSeconds ?? (release > 0 ? release/sr/releaseBeats : (timing.clipFrames-timing.releaseEndFrame)/sr/4);
-      let rhythmStart = Math.max(transition.incomingAtSec,arrival-(transition.mixStyle === 'drums-first' ? 32 : 4)*period);
+      const drumRamp = transition.mixStyle === 'drums-first' ? 32 : 4;
+      let rhythmStart = Math.max(transition.incomingAtSec,arrival-drumRamp*period);
       if (timing.loop) rhythmStart = Math.min(rhythmStart,
         transition.incomingAtSec+timing.loop.startSample/sr/timing.incomingRate);
       const rhythm = clamp((seconds-rhythmStart)/Math.max(1/sr,arrival-rhythmStart));

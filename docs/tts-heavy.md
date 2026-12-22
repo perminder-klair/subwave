@@ -664,8 +664,16 @@ file is mounted into the container and `BEAT_THIS_MODEL` points to it. The
 CUDA analyzer runs that ONNX export through its CUDA provider; the recorded
 model and checksum identify which export produced each grid.
 
-For example, add this to a local Compose override after placing the pinned
-`final0` ONNX file at `/srv/models/beat_this-final0.onnx` on the host:
+Download the published `final0` export and check it:
+
+```bash
+sudo mkdir -p /srv/models
+sudo curl -fsSLo /srv/models/beat_this-final0.onnx \
+  https://github.com/perminder-klair/subwave/releases/download/beat-this-final0-v1/beat_this-final0.onnx
+echo "32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed  /srv/models/beat_this-final0.onnx" | sha256sum -c -
+```
+
+Then add this to a local Compose override:
 
 ```yaml
 services:
@@ -676,8 +684,12 @@ services:
       - /srv/models/beat_this-final0.onnx:/models/beat_this-final0.onnx:ro
 ```
 
-The `final0` export can be rebuilt with `tools/beat-this/export.py`; its pinned
-ONNX checksum is `6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
+The `final0` export can also be rebuilt with `tools/beat-this/export.py`. An
+ONNX export is not byte-identical across machines, so a rebuild may get a
+different checksum, and the station measures only with the registered
+`final0` files (`tools/beat-this/README.md`, the model register): the release
+asset above and the first export,
+`6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965`.
 The CPU ONNX runtime adds 53 MiB to the analyzer venv on amd64 and 46 MiB on
 arm64; the shipped `small0` model is 9.6 MB. These are the measured runtime
 and model deltas, independent of the rest of the image.

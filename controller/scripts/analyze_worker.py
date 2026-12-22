@@ -56,7 +56,8 @@ import urllib.request
 import warnings
 
 from beat_this_grid import (
-    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_name_for_sha256,
+    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_may_measure,
+    model_name_for_sha256, model_state,
 )
 
 # 40s is enough for stable BPM (beat_track) / key (chroma); intro detection
@@ -4763,6 +4764,18 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
     return beats, downbeats, "cpu", fallback_reason
 
 
+def whole_grid_model_refusal(tracker):
+    """Why the loaded Beat This model may not measure a whole-track grid. A
+    file a model upgrade moved to older is named as one, so the operator mounts
+    a current file instead of looking for a missing or broken one."""
+    found = model_state(tracker.model_sha256) if tracker else None
+    if found and found[1] == "older":
+        return (f"The mounted Beat This model is an older {found[0]} file "
+                f"({tracker.model_sha256[:12]}), which no longer measures whole-track grids; "
+                "its stored grids are still used. Mount a current file (tools/beat-this/README.md)")
+    return "A supported Beat This model is unavailable"
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
@@ -4799,9 +4812,12 @@ def whole_beat_grid_facet(librosa, req, name):
             model = None
         if name == "beat_grid":
             tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
-            model = model_name_for_sha256(tracker.model_sha256) if tracker else None
+            # Only a current register entry measures (beat_this_grid.MODEL_REGISTER):
+            # an older or revoked file, or an unregistered one, never writes a grid.
+            model = (model_name_for_sha256(tracker.model_sha256)
+                     if tracker and model_may_measure(tracker.model_sha256) else None)
             if tracker is None or model is None:
-                return _unavailable("A supported Beat This model is unavailable")
+                return _unavailable(whole_grid_model_refusal(tracker))
         import numpy as np
 
         decode_started = time.monotonic()
