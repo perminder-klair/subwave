@@ -1,5 +1,6 @@
 // Where the SUB/WAVE apps are fetched from, for every surface that links them
-// (the landing page, /download, the admin's Listen menu and its Apps card).
+// (the landing page, /download, the player's Appearance menu, the
+// admin's Listen menu and its Apps card).
 
 export const APP_STORE_URL = 'https://apps.apple.com/app/sub-wave/id6778786696';
 export const GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.getsubwave.app';

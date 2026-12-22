@@ -5,7 +5,10 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { useDynamicStyle } from '../../hooks/useDynamicStyle';
+import { useGlassOn } from '../../hooks/useGlassOn';
+import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
+import { GlassLayer, type GlassOptics } from '../liquid-glass/glass-layer';
+import { cn } from '../../lib/cn';
 import {
   Radio,
   BarChart3,
@@ -110,7 +113,6 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import ListenMenu from './ListenMenu';
-import { DiscMark } from '../../lib/discMark';
 import { fmtClock, fmtStationDateTime } from '../../lib/format';
 import { animate as motionAnimate } from 'motion/react';
 
@@ -439,20 +441,7 @@ function AdminSidebar({
   };
   return (
     <Sidebar collapsible="icon" className="admin-booth-rail border-sidebar-border">
-      <SidebarHeader className="gap-1 px-2 py-3">
-        <Link
-          href="/admin/dash"
-          onClick={closeOnMobileNav}
-          className="flex items-center gap-2 px-1 no-underline"
-        >
-          <span className="inline-flex size-5 shrink-0">
-            <DiscMark size={20} />
-          </span>
-          <span className="text-[13px] font-extrabold tracking-[0.1em] text-ink uppercase group-data-[collapsible=icon]:hidden">
-            SUB / WAVE
-          </span>
-        </Link>
-        <span className="caption px-1 group-data-[collapsible=icon]:hidden">control center</span>
+      <SidebarHeader className="px-2 py-3">
         <StationSwitcher adminFetch={adminFetch} onNavigate={closeOnMobileNav} />
       </SidebarHeader>
 
@@ -725,27 +714,6 @@ function TopBar({
     listenersObj?.count ??
     (typeof listeners === 'number' ? listeners : null);
 
-  const dotRef = useRef<HTMLSpanElement>(null);
-  useDynamicStyle(dotRef, {
-    background: onAir ? 'var(--accent)' : 'var(--muted)',
-    boxShadow: onAir
-      ? '0 0 0 3px color-mix(in oklab, var(--accent) 20%, transparent)'
-      : 'none',
-  });
-
-  // Pulse only on the false -> true transition, not on steady-state polls.
-  const wasOnAirRef = useRef(onAir);
-  useEffect(() => {
-    if (onAir && !wasOnAirRef.current && dotRef.current) {
-      motionAnimate(
-        dotRef.current,
-        { scale: [1.4, 1] },
-        { duration: 0.18, ease: [0.2, 0.7, 0.2, 1] },
-      );
-    }
-    wasOnAirRef.current = onAir;
-  }, [onAir]);
-
   return (
     <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
       <SidebarTrigger className="-ml-1 size-9 shrink-0 sm:size-7" />
@@ -767,12 +735,7 @@ function TopBar({
       <StationClock tz={timezone} locale={locale} />
 
       <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2 text-[10px] tracking-[0.22em] text-ink uppercase">
-        <span
-          ref={dotRef}
-          className="size-2 rounded-full bg-[var(--accent)]"
-          aria-label={onAir ? 'on air' : 'off air'}
-          title={onAir ? 'on air' : 'off air'}
-        />
+        <OnAirBead onAir={onAir} trackId={nowPlaying?.subsonic_id ?? null} talking={talking} />
         {count != null && (
           <>
             <span className="h-4 w-px bg-separator-strong" />
@@ -800,6 +763,56 @@ function TopBar({
         <ListenMenu />
       </span>
     </header>
+  );
+}
+
+// Small enough that only the rim and the light read: a bead, not a window.
+const BEAD_OPTICS: GlassOptics = { shadow: 0.6, rim: 1.3 };
+
+// The on-air lamp, a tinted Liquid Glass bead where glass may draw. It swells
+// once when a new track starts and once when the DJ starts to speak.
+function OnAirBead({ onAir, trackId, talking }: { onAir: boolean; trackId: string | null; talking: boolean }) {
+  const glass = useGlassOn();
+  const beadRef = useRef<HTMLSpanElement>(null);
+  const [pulse, setPulse] = useState(0);
+  const [seen, setSeen] = useState({ trackId, talking });
+  if (seen.trackId !== trackId || seen.talking !== talking) {
+    setSeen({ trackId, talking });
+    if ((trackId && seen.trackId !== trackId) || (talking && !seen.talking)) setPulse(n => n + 1);
+  }
+  useGlassRemeasure(beadRef, glass, onAir);
+
+  // Without glass: a nudge on the false -> true transition only.
+  const wasOnAirRef = useRef(onAir);
+  useEffect(() => {
+    if (!glass && onAir && !wasOnAirRef.current && beadRef.current) {
+      motionAnimate(
+        beadRef.current,
+        { scale: [1.4, 1] },
+        { duration: 0.18, ease: [0.2, 0.7, 0.2, 1] },
+      );
+    }
+    wasOnAirRef.current = onAir;
+  }, [glass, onAir]);
+
+  const label = !onAir ? 'off air' : talking ? 'on air, DJ speaking' : 'on air';
+  return (
+    <span
+      ref={beadRef}
+      role="img"
+      data-glass-host={glass ? '' : undefined}
+      className={cn(
+        'shrink-0 rounded-full',
+        glass ? 'size-4' : 'size-2',
+        onAir
+          ? 'bg-[var(--accent)] shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_20%,transparent)]'
+          : 'bg-[var(--muted)]',
+      )}
+      aria-label={label}
+      title={label}
+    >
+      {glass && <GlassLayer material="tinted" pulse={pulse} pulseHold={0.3} pull={false} optics={BEAD_OPTICS} />}
+    </span>
   );
 }
 
