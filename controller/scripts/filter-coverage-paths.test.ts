@@ -4,11 +4,18 @@
 // editor's count, the Agentic discovery tools, the stateless pool picker and the
 // journey destination, which must all reach one decision for one show.
 //
+// Issue #2709: the readers that build their own pool reach it too. The
+// auto.m3u coast (through the real writer and a fake mixer), the in-order walk
+// and a prepared artist episode, which is judged on its own tracks, and whose
+// decision both pick paths take while it steers.
+//
 // The library is the reporter's shape: 427 Jazz tracks inside the show's era,
 // 106 Jazz tracks outside it, and the rest Rock, where the only tags sit.
 // Run: `npm test -- filter-coverage`.
 
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
@@ -18,6 +25,11 @@ import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 const stateRoot = createTempDir(join(tmpdir(), 'subwave-filter-coverage-'));
 process.env.STATE_DIR = stateRoot;
 process.env.NAVIDROME_URL = 'http://filter-coverage.invalid';
+// The coast reloads auto.m3u over the mixer's telnet; a fake one answers.
+process.env.LIQUIDSOAP_HOST = '127.0.0.1';
+const mixer = createServer(socket => socket.once('data', () => socket.end('OK\nEND\n')));
+await new Promise<void>(resolve => mixer.listen(0, '127.0.0.1', resolve));
+process.env.LIQUIDSOAP_PORT = String((mixer.address() as { port: number }).port);
 
 const settings = await import('../src/settings.js');
 const db = await import('../src/music/library-db.js');
@@ -30,12 +42,19 @@ const { buildPickerTools } = await import('../src/llm/internal/tools/picker/inde
 const { diagnoseShowCandidates } = await import('../src/music/show-candidates.js');
 const { clearPlaylistCache } = await import('../src/music/show-playlist.js');
 const { journeyDestinationIds } = await import('../src/music/journey-destination.js');
+const { refreshAutoPlaylist } = await import('../src/broadcast/scheduler.js');
+const { resolveInOrderNext } = await import('../src/music/playlist-order-next.js');
+const { resolveArtistEpisodeSource } = await import('../src/music/episode-source.js');
+const { showPreparation } = await import('../src/broadcast/show-preparation.js');
 
 const IN_SHOW = 427;
 const child = (i: number) => ({
   id: `jazz-${i}`, title: `Jazz ${i}`, artist: `Act ${i}`, year: 1994, duration: 240,
   genre: 'Jazz', genres: [{ name: 'Jazz' }],
 });
+// A prepared artist's one album: the first EPISODE tracks, credited to them.
+const EPISODE = 30;
+const episodeSong = (i: number) => ({ ...child(i), artistId: 'artist-1', albumId: 'album-1', album: 'Album' });
 
 // What the stubbed Navidrome answers for the pinned playlist: raw children, which
 // carry the file's own (empty) `moods` and nothing the station measured.
@@ -63,6 +82,7 @@ before(async () => {
   })();
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (url.hostname === 'api.open-meteo.com') return Response.json({ current: { temperature_2m: 15, weather_code: 0, is_day: 1 } });
     if (url.hostname === 'filter-coverage.invalid') {
       const endpoint = url.pathname.split('/').at(-1);
       const songs = Array.from({ length: 60 }, (_, i) => child(i));
@@ -71,6 +91,8 @@ before(async () => {
           : endpoint === 'getPlaylists' ? { playlists: { playlist: [{ id: 'pin', name: 'Pinned' }] } }
           : endpoint === 'getPlaylist' ? { playlist: { entry: pinned.map(i => ({ ...child(i), moods: [] })) } }
           : endpoint === 'getGenres' ? { genres: { genre: ['Jazz', 'Rock'].map(value => ({ value, songCount: 500 })) } }
+          : endpoint === 'getArtist' ? { artist: { id: 'artist-1', name: 'Act', album: [{ id: 'album-1', songCount: EPISODE, artistId: 'artist-1' }] } }
+          : endpoint === 'getAlbum' ? { album: { id: 'album-1', song: Array.from({ length: EPISODE }, (_, i) => episodeSong(i)) } }
             : {};
       return Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...data } });
     }
@@ -95,6 +117,7 @@ before(async () => {
 after(async () => {
   globalThis.fetch = realFetch;
   library.shutdown();
+  await new Promise<void>(resolve => mixer.close(() => resolve()));
   await removeTempDir(stateRoot);
 });
 
@@ -116,25 +139,33 @@ const FACETS: Record<Facet, { filter: Record<string, unknown>; match: string; mi
     miss: `vocal_ranges_json = '[{"startMs":0,"endMs":60000}]'`, noun: /vocal analysis/,
   },
 };
-const mark = (set: string, prefix: string, n: number) => {
+const mark = (set: string, prefix: string, n: number, from = 0) => {
   const stmt = db.requireDb().prepare(`UPDATE tracks SET ${set} WHERE id = ?`);
-  for (let i = 0; i < n; i++) stmt.run(`${prefix}-${i}`);
+  for (let i = from; i < from + n; i++) stmt.run(`${prefix}-${i}`);
   db.invalidateStats();
 };
 const showWith = (filter: Record<string, unknown>) => ({
   genres: ['Jazz'], eras: [{ fromYear: 1990, toYear: 1999 }], filtersStrict: true, ...filter,
 });
 
-// What each reader makes of one show.
-async function readers(filter: Record<string, unknown>) {
-  const show = showWith(filter);
+async function onAir(show: Record<string, unknown>) {
   const now = Date.now();
   await settings.update({
     shows: [{ id: 's_cov', name: 'Coverage Hour', personaId: settings.get().personas[0].id, ...show }],
     scheduleOverride: { showId: 's_cov', startedAt: now - 60_000, expiresAt: now + 3_600_000 },
   } as never);
+}
+function stubQueue() {
   const q = Object.create(queue);
   Object.assign(q, { current: { track: { id: 'on-air', title: 'On Air', artist: 'On Air Act' } }, upcoming: [], history: [], _recentPlays: [], log: () => {} });
+  return q;
+}
+
+// What each reader makes of one show.
+async function readers(filter: Record<string, unknown>) {
+  const show = showWith(filter);
+  await onAir(show);
+  const q = stubQueue();
 
   const report = await diagnoseShowCandidates(show);
   const { scope } = await livePickerScope(q);
@@ -241,3 +272,169 @@ for (const facet of ['mood', 'energy', 'vocal'] as const) {
     assert.ok(r.report.warnings.some(w => noun.test(w) && w.includes('30 of 427')));
   });
 }
+
+// ── #2709: the coast, the in-order walk and a prepared artist episode ─────────
+
+// What the coast wrote: auto.m3u's track ids, once each.
+const coastIds = () => [...new Set(readFileSync(join(stateRoot, 'auto.m3u'), 'utf8').split('\n')
+  .filter(line => line.includes('subsonic_id='))
+  .map(line => line.match(/subsonic_id="([^"]+)"/)![1]))];
+// The settings save behind onAir starts a refresh of its own; let it land, so the
+// file read is this build's.
+async function coast(during?: () => () => void): Promise<string[]> {
+  await refreshAutoPlaylist();
+  writeFileSync(join(stateRoot, 'auto.m3u'), '#EXTM3U');
+  queue.djLog = [];
+  const restore = during?.();
+  try {
+    await refreshAutoPlaylist();
+  } finally {
+    restore?.();
+  }
+  return coastIds();
+}
+const boothLines = () => queue.djLog.map((e: any) => String(e.message));
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+const ids = (n: number, from = 0) => new Set(range(n).map(i => `jazz-${from + i}`));
+const inOrderShow = (filter: Record<string, unknown>) => showWith({ ...filter, playlistIds: ['pin'], playlistStrict: true, playlistInOrder: true });
+
+// A prepared episode for the show on air, steering every pick: the real source,
+// handed to the pick paths as the show preparation would hand it.
+async function steeringEpisode(t: { mock: { method: (...args: any[]) => unknown } }) {
+  const source = await resolveArtistEpisodeSource('artist-1', settings.resolveActiveShow()!, 'episode');
+  t.mock.method(showPreparation, 'read', () => ({
+    music: source,
+    status: { kind: 'ready', occurrence: { id: 'o' } },
+    editorial: '',
+  }) as never);
+  return source;
+}
+
+for (const facet of ['mood', 'energy', 'vocal'] as const) {
+  const { filter, match, miss } = FACETS[facet];
+  const lockOf = (scope: any) => ({ mood: scope.moodLock, energy: scope.energyLock, vocal: scope.vocalLock })[facet];
+  const enforcedOf = (enforced: any) => ({ mood: enforced?.moods.length, energy: enforced?.energies.length, vocal: enforced?.vocals })[facet];
+  const djScope = async (opts: Record<string, unknown> = {}) => (await livePickerScope(stubQueue(), opts)).scope;
+
+  test(`${facet}: one covered track does not cut the fallback playlist to it, as the DJ's picks agree`, async () => {
+    mark(match, 'jazz', 1);
+    await onAir(showWith(filter));
+    assert.equal(lockOf(await djScope()), null);
+    const written = await coast();
+    assert.ok(written.length > 1, `the coast kept the show's other tracks: ${written.join(',')}`);
+    assert.ok(written.some(id => id !== 'jazz-0'));
+  });
+
+  test(`${facet}: one track under the minimum, the fallback playlist still stands the filter down`, async () => {
+    mark(miss, 'jazz', 42);
+    mark(match, 'jazz', 10);
+    await onAir(showWith(filter));
+    assert.equal(lockOf(await djScope()), null, '42 of 427 is one short of the 43 needed');
+    const matches = ids(10);
+    assert.ok((await coast()).some(id => !matches.has(id)));
+  });
+
+  test(`${facet}: at the minimum the fallback playlist filters, as the DJ's picks do`, async () => {
+    mark(miss, 'jazz', 43);
+    mark(match, 'jazz', 10);
+    await onAir(showWith(filter));
+    assert.ok(lockOf(await djScope()), '43 of 427 is enough');
+    const matches = ids(10);
+    const written = await coast();
+    assert.ok(written.length > 0 && written.every(id => matches.has(id)), written.join(','));
+  });
+
+  test(`${facet}: a covered show matching nothing still leaves the fallback playlist something to play`, async () => {
+    mark(miss, 'jazz', IN_SHOW);
+    await onAir(showWith(filter));
+    assert.ok(lockOf(await djScope()));
+    assert.ok((await coast()).length > 0, 'the coast is the dead-air guard');
+  });
+
+  test(`${facet}: an under-covered anchor leaves the in-order walk and its coast whole, as the DJ's picks agree`, async () => {
+    pinned = range(30);
+    mark(miss, 'jazz', 2);
+    mark(match, 'jazz', 1); // 2 of 30 covered, one short of the 3 needed
+    await onAir(inOrderShow(filter));
+    assert.equal(lockOf(await djScope()), null);
+    const show = settings.resolveActiveShow();
+    const next = await resolveInOrderNext(show, { busyIds: new Set(['jazz-0']) });
+    assert.ok(next.ok, JSON.stringify(next));
+    assert.equal(next.track.id, 'jazz-1', 'the walk steps past the busy track to the next in order');
+    assert.ok((await coast()).length > 1);
+  });
+
+  test(`${facet}: at the minimum the in-order walk filters, as the DJ's picks do`, async () => {
+    pinned = range(30);
+    mark(miss, 'jazz', 3);
+    mark(match, 'jazz', 1);
+    await onAir(inOrderShow(filter));
+    assert.ok(lockOf(await djScope()));
+    const show = settings.resolveActiveShow();
+    const first = await resolveInOrderNext(show);
+    assert.ok(first.ok && first.track.id === 'jazz-0', JSON.stringify(first));
+    const busy = await resolveInOrderNext(show, { busyIds: new Set(['jazz-0']) });
+    assert.equal(busy.ok, false, 'jazz-0 is the only match');
+  });
+
+  test(`${facet}: an artist episode is judged on its own tracks`, async () => {
+    mark(miss, 'jazz', 2);
+    mark(match, 'jazz', 1);
+    await onAir(showWith(filter));
+    const under = await resolveArtistEpisodeSource('artist-1', settings.resolveActiveShow()!, 'episode');
+    assert.equal(under.tracks.length, EPISODE, '2 of 30 covered: the filter stands down');
+    assert.ok(!enforcedOf(under.enforced));
+
+    mark(miss, 'jazz', 1, 2); // 3 of 30
+    const covered = await resolveArtistEpisodeSource('artist-1', settings.resolveActiveShow()!, 'episode');
+    assert.deepEqual(covered.tracks.map(t => t.id), ['jazz-0']);
+    assert.ok(enforcedOf(covered.enforced));
+  });
+
+  test(`${facet}: while an episode steers, the DJ's searches take its decision over a covered library`, async (t) => {
+    mark(match, 'jazz', 100, 100); // the library's 427 are covered, the episode's 30 are not
+    await onAir(showWith(filter));
+    assert.ok(lockOf(await djScope()), 'with no episode the library decides');
+    const source = await steeringEpisode(t);
+    assert.equal(source.tracks.length, EPISODE);
+    const scope = await djScope({ context: { at: new Date().toISOString() } });
+    assert.equal(scope.episodeSource, source);
+    assert.equal(lockOf(scope), null, 'the episode stood the filter down');
+    const { tools, seen } = buildPickerTools(scope) as any;
+    await tools.randomSongs.execute({}, {});
+    assert.ok(seen.size > 0, "the DJ's searches find the episode's tracks");
+    assert.ok([...seen.keys()].every((id: string) => source.ids.has(id)));
+  });
+
+  test(`${facet}: while an episode steers, the DJ's searches take its decision over a bare library`, async (t) => {
+    mark(miss, 'jazz', 3);
+    mark(match, 'jazz', 1); // 3 of the library's 427, all of the episode's 3 needed
+    await onAir(showWith(filter));
+    assert.equal(lockOf(await djScope()), null, 'with no episode the library decides');
+    const source = await steeringEpisode(t);
+    assert.deepEqual([...source.ids], ['jazz-0']);
+    const scope = await djScope({ context: { at: new Date().toISOString() } });
+    assert.ok(lockOf(scope), 'the episode keeps its filter');
+    const { tools, seen } = buildPickerTools(scope) as any;
+    await tools.randomSongs.execute({}, {});
+    assert.deepEqual([...seen.keys()], ['jazz-0']);
+  });
+}
+
+test('the fallback playlist keeps the filters as set when the library read fails, and says so', async () => {
+  mark(FACETS.mood.match, 'jazz', 1);
+  await onAir(showWith(FACETS.mood.filter));
+  // The strict-show scan and its whole-library fallback both fail; every other
+  // read the coast makes still works.
+  const handle = db.requireDb() as any;
+  const written = await coast(() => {
+    const prepare = handle.prepare;
+    handle.prepare = function (sql: string) {
+      if (sql.includes('AS tail_vocal_ranges_json, explicit_status')) throw new Error('disk I/O error');
+      return prepare.call(this, sql);
+    };
+    return () => { delete handle.prepare; };
+  });
+  assert.deepEqual(written, ['jazz-0'], 'the never-starve locks as before #2709, never empty');
+  assert.ok(boothLines().some(l => /could not read the library to judge show "Coverage Hour"'s filter coverage \(disk I\/O error\)/.test(l)), boothLines().join(' | '));
+});

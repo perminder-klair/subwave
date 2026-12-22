@@ -1,8 +1,11 @@
 // When a show's mood, energy or vocal filter has enough data behind it to be a
 // filter at all (#2701). The one place that is decided: the show editor's count
 // (show-candidates.ts), both DJ pick paths and the show's own catalogue
-// (show-recency.strictShowCatalogue), and the sonic journey's destination
-// (journey-destination.ts) all read it, so they cannot disagree about a show.
+// (show-recency.strictShowCatalogue), the sonic journey's destination
+// (journey-destination.ts), and since #2709 the auto.m3u coast
+// (show-recency.strictShowFiltersSliced), the in-order walk and a prepared
+// artist episode (show-recency.closedSetFilters) all read it, so they cannot
+// disagree about a show.
 //
 // These three come from passes that run over a library gradually (the tagger,
 // the analyzer, opt-in Demucs), so "no data" is normal and is not "no match".

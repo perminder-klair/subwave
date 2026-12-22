@@ -38,7 +38,7 @@ is added here.
 - Four recommended settings (silence trim, equal-power crossfades, tail readings from the loudness curve, energy filled from the audio), which an upgrade turns on once for a running station, saved at boot, after which an operator's off sticks; voice levelling is on only for a station that has never saved (`settings/defaults-upgrade.ts`).
 - The `published` day on each dated item from the generated feed tool, which reaches the DJ with no key to set.
 - A PocketTTS persona whose language is French, German, Italian, Spanish, Portuguese or Dutch, which now speaks with that language's model where every line went through the English one (`audio/pocket-tts-language.ts`, `broadcast.md`, #2667).
-- A show whose mood, energy or vocal filter has data on too few of the tracks it can draw from (under 10% and under 100), whose filter now stands down where one covered track anywhere in the library switched it on; and a strict show whose tracks carry audio moods or energy but no mood tags, whose DJ searches are now held to those filters (`music.md`, #2701).
+- A show whose mood, energy or vocal filter has data on too few of the tracks it can draw from (under 10% and under 100), whose filter now stands down where one covered track anywhere in the library switched it on (on the coast, the in-order walk and a prepared artist episode too, #2709); and a strict show whose tracks carry audio moods or energy but no mood tags, whose DJ searches are now held to those filters (`music.md`, #2701).
 
 **Audio and the library**
 
