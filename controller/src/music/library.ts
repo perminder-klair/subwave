@@ -263,6 +263,11 @@ export function candidateFilterTracks() {
   return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
+// candidateFilterTracks for these ids alone, held rows left out as there.
+export function candidateFilterTracksByIds(ids: readonly string[]) {
+  return loaded ? rejectHeld(db.candidateFilterTracksByIds(ids)) : [];
+}
+
 // The rows candidateFilterTracks walks, as id, title and artist only.
 export function trackTitles() {
   return loaded ? rejectHeld(db.trackTitles()) : [];
@@ -689,7 +694,7 @@ export function deepCuts(days: number = DEEP_CUT_DAYS, k = 60): any[] {
 // this on the pick path; stats() is the dashboard's full aggregate.
 export function pickStats(): db.PickStats {
   if (!loaded) {
-    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, hasMoodCoverage: false, hasEnergyCoverage: false, byMood: {} };
+    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, byMood: {} };
   }
   return db.pickStats();
 }
@@ -765,11 +770,6 @@ export function labelOnlyShare(): number | null {
 // How many tracks have had a vocal pass at all. A stored "[]" is a measured
 // absence of spans and counts as done. Not folded into stats() — only
 // the vocal show filter needs it, so only its callers pay for the COUNT.
-export function vocalAnalyzedCount(): number {
-  if (!loaded) return 0;
-  try { return db.vocalAnalyzedCount(); } catch { return 0; }
-}
-
 // Filter contract for the admin Library browse panel; the SQL is in library-db.
 export interface FilterOpts {
   moods?: string[];

@@ -4,6 +4,7 @@
 import { effectiveNoRepeatWindow, episodeNoRepeatWindow, exhaustiveNoRepeatWindow, trackKey } from './recency.js';
 import { applyStrictLocks, type FilterTrack, type VocalMode, type YearRange } from './show-filter.js';
 import { excludesExplicit, withoutExplicit } from './explicit-policy.js';
+import { enforcedFilters, judgedOnPlaylist, measureFilterCoverage, playlistCoverageRows, setsCoverageFilter, type EnforcedFilters, type FilterCoverage } from './filter-coverage-policy.js';
 import { applyKnownTrackCeiling } from './track-duration.js';
 import { applyTrackFloor, trackLengthSeconds } from './track-floor.js';
 
@@ -120,44 +121,92 @@ export function airableAnchorTracks<T extends ShowTrack>(
 // a few hours, every discovery source came back empty, and each pick fell to
 // the fallback pool. A strict playlist was already clamped to its own size; a
 // strict filter is the same kind of closed catalogue.
+//
+// The same rows decide which of the show's mood, energy and vocal filters have
+// enough data to apply (filter-coverage-policy.ts, #2701). Both pick paths take
+// their locks from `enforced`, so the pool, the window sized from it and the
+// locks on every search are one decision, made without a second library read.
 type StrictShowPoolOptions = {
   show: RecencyShow;
+  // The show's resolved anchor. A strict one is what coverage is judged on; the
+  // pool stays the library's.
+  playlistTracks?: ShowTrack[] | null;
   excludedIds: Set<string> | null;
   resolvedGenres?: string[];
   minTrackSec?: number | null;
   maxTrackSec?: number | null;
 };
 
+export type StrictShowCatalogue<T> = { pool: T[]; enforced: EnforcedFilters };
+
+export function strictShowCatalogue<T extends ShowTrack>(
+  libraryTracks: T[] | null | undefined,
+  opts: StrictShowPoolOptions,
+): StrictShowCatalogue<T> | null {
+  const { show } = opts;
+  if (!show?.filtersStrict || !libraryTracks) return null;
+  return catalogueFrom(libraryTracks, opts, setsCoverageFilter(show) && !judgedOnPlaylist(show, opts.playlistTracks)
+    ? measureFilterCoverage(libraryTracks, coverageScope(opts))
+    : null);
+}
+
+function coverageScope({ show, resolvedGenres }: StrictShowPoolOptions) {
+  return { genres: resolvedGenres ?? show?.genres, eras: show?.eras };
+}
+
+// `libraryCoverage` is the library's tally; null when no filter needs one or the
+// strict playlist answers instead, off the rows just read.
+function catalogueFrom<T extends ShowTrack>(
+  libraryTracks: T[],
+  opts: StrictShowPoolOptions,
+  libraryCoverage: FilterCoverage | null,
+): StrictShowCatalogue<T> {
+  const { show, playlistTracks } = opts;
+  const coverage = setsCoverageFilter(show) && judgedOnPlaylist(show, playlistTracks)
+    ? measureFilterCoverage(playlistCoverageRows(playlistTracks, libraryTracks), coverageScope(opts))
+    : libraryCoverage;
+  const enforced = enforcedFilters(show, coverage);
+  return { pool: airableAnchorTracks(libraryTracks, { ...opts, show: { ...show, ...enforced } }), enforced };
+}
+
+// The catalogue's tracks alone.
 export function strictShowLibraryPool<T extends ShowTrack>(
   libraryTracks: T[] | null | undefined,
   opts: StrictShowPoolOptions,
 ): T[] | null {
-  if (!opts.show?.filtersStrict || !libraryTracks) return null;
-  return airableAnchorTracks(libraryTracks, opts);
+  return strictShowCatalogue(libraryTracks, opts)?.pool ?? null;
 }
 
-// strictShowLibraryPool over a library read in pages, yielding between them so
+// strictShowCatalogue over a library read in pages, yielding between them so
 // the SQL read and row mapping never block the controller for the whole
-// catalogue. The pages are only COLLECTED here: airableAnchorTracks runs once,
+// catalogue. Coverage is a plain count, so it is added up page by page. The pool
+// is not: pages are only COLLECTED for it, and airableAnchorTracks runs once,
 // on the whole set, because its strict locks never-starve per dimension, and
 // applied page by page a page with no genre match would skip the genre lock and
 // bring every row on it into the pool. A scan that fails part-way (the library
 // was restored, reset or closed between pages) falls back at once to the whole
 // synchronous read, the pre-paging behaviour; with no fallback it throws.
-export async function strictShowLibraryPoolSliced<T extends ShowTrack>(
+export async function strictShowCatalogueSliced<T extends ShowTrack>(
   libraryBatches: AsyncIterable<T[]>,
   opts: StrictShowPoolOptions,
   wholeLibrary?: () => T[],
-): Promise<T[] | null> {
+): Promise<StrictShowCatalogue<T> | null> {
   if (!opts.show?.filtersStrict) return null;
   const rows: T[] = [];
+  const scope = coverageScope(opts);
+  let coverage: FilterCoverage | null = setsCoverageFilter(opts.show) && !judgedOnPlaylist(opts.show, opts.playlistTracks)
+    ? measureFilterCoverage([], scope)
+    : null;
   try {
-    for await (const page of libraryBatches) for (const row of page) rows.push(row);
+    for await (const page of libraryBatches) {
+      for (const row of page) rows.push(row);
+      if (coverage) coverage = measureFilterCoverage(page, scope, coverage);
+    }
   } catch (err) {
     if (!wholeLibrary) throw err;
-    return strictShowLibraryPool(wholeLibrary(), opts);
+    return strictShowCatalogue(wholeLibrary(), opts);
   }
-  return strictShowLibraryPool(rows, opts);
+  return catalogueFrom(rows, opts, coverage);
 }
 
 export function showNoRepeatGuard(
