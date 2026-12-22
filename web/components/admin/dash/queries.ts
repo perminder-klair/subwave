@@ -30,8 +30,11 @@ export const dashKeys = {
   steer: () => ['dash', 'steer'] as const,
   // The admin seam read (GET /dj/seam). A queue edit or a transition ask
   // invalidates it: either can change what is armed.
-  queueStatus: () => ['dash', 'queue-status'] as const,
   seam: () => ['dash', 'seam'] as const,
+  // The desk's per-row readiness (GET /now-playing/queue-status), polled. The
+  // controller measures it in the background and answers only for pairs still
+  // adjacent, so a queue edit needs no invalidation.
+  queueStatus: () => ['dash', 'queue-status'] as const,
   // Keyed by the mode the public /state reports, so the change record is read
   // again whenever the mode moves, whoever moved it. Polled only outside Auto,
   // for the auto-return clock (DashPanel).

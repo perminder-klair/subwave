@@ -24,7 +24,7 @@ export function trackLayoutSpan(span: number, overlapSec = 0) {
   return Math.max(0, span - Math.max(0, overlapSec));
 }
 
-/** Sub/Beats metadata changes at incoming entry, inside the rendered clip. */
+/** Stem transition metadata changes at incoming entry, inside the rendered clip. */
 export function stemTransitionWindow(
   stem: { kind: 'stem-beats' | 'stem-blend'; durationSec: number; incomingAtSec: number; clipAiredAt?: string; incomingAiredAt?: string; markerOffsetSec?: number; forecastOffsetSec?: number },
   forecastAt: number | undefined,
