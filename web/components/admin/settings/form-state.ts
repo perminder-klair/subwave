@@ -83,7 +83,6 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       aacBitrate: String(v.stream?.aacBitrate ?? 192),
       bitrate: String(v.stream?.bitrate ?? 192),
       bufferSeconds: String(v.stream?.bufferSeconds ?? 22),
-      oggIcyMetadata: v.stream?.oggIcyMetadata ?? true,
       idleWhenEmpty: v.stream?.idleWhenEmpty ?? false,
       idleAfterMinutes: String(v.stream?.idleAfterMinutes ?? 10),
       maxListeners: String(v.stream?.maxListeners ?? 100),

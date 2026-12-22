@@ -188,6 +188,27 @@ test('a single eligible artist keeps music available and logs spacing relaxation
   assert.equal(modelCalls, 2);
 });
 
+// #2688: the spacing rescue asks for an artist outside the window or nothing.
+test('requireFreshArtist answers null, before any model call, where spacing would relax', async () => {
+  const { q, logs } = snapshot();
+  const opts = { avoidArtist: 'On Air Act', requireFreshArtist: true };
+  assert.equal(await pick(24, q, [repeat], 'choose', [], opts), null);
+  assert.equal(modelCalls, 0);
+  assert.ok(!logs.some(l => l.includes('spacing relaxed')));
+  assert.ok(logs.some(l => l.includes('no eligible artist outside the spacing window (24 slots)')));
+
+  assert.equal((await pick(24, q, [repeat, fresh], 'choose', [], opts))?.song.id, fresh.id);
+  assert.deepEqual(offered[0].map(s => s.id), [fresh.id]);
+});
+
+// The cascade's last stage drops the track guard and artist spacing together.
+test('requireFreshArtist never trades the artist repeat for a just-played track', async () => {
+  const { q } = snapshot();
+  q.recentlyPlayed = () => ({ ids: new Set([fresh.id]), keys: new Set<string>() });
+  assert.equal(await pick(24, q, [repeat, fresh], 'choose', [], { requireFreshArtist: true }), null);
+  assert.equal(modelCalls, 0);
+});
+
 test('excluded fresh artists cannot hide an eligible recent artist', async () => {
   const { q, logs } = snapshot();
   assert.equal((await pick(24, q, [repeat, fresh], 'choose', [fresh]))?.song.id, repeat.id);

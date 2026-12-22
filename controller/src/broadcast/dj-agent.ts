@@ -25,7 +25,7 @@ import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
-import { ARTIST_VARIETY_WINDOW, artistGuardCause, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
+import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
 import { ownsPickDirection } from '../music/discovery-policy.js';
@@ -954,8 +954,9 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // narrowed the re-pick pool, so the guard never fired on a pick three slots
   // after the same artist and the window was never consulted — every occurrence
   // legal, and the same artist across a whole morning show. The two causes are
-  // escalated differently on purpose (see below): an anchor match is worth a
-  // pool rescue, while spacing is a preference that yields to the run.
+  // escalated differently on purpose: an anchor match takes whatever the pool
+  // rescue finds, while spacing asks the pool only for an artist outside the
+  // window (#2688) and otherwise yields to the run.
   const varietyWindow = settings.get().llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW;
   let shortlistCorrected = false;
   // Both guards decide WHICH candidates are eligible and hand that set to this
@@ -1007,6 +1008,20 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
       { avoidArtist, avoidAnchorArtist },
     ),
+    freshRescue: {
+      // Asked when the rescue would run, after the pick has spent its share of
+      // the track on air. A failed Leanings review is a model failure `health`
+      // does not carry.
+      standDown: () => freshRescueStandDown({
+        modelFailed: health.modelFailed
+          || (agentPickResolution ?? shortlistPickResolution)?.leaningsReview?.outcome === 'failed',
+        remainingSec: queue.remainingSecOnAir?.() ?? null,
+      }),
+      pick: (avoidArtist, avoidAnchorArtist) => pickViaPool(
+        queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
+        { avoidArtist, avoidAnchorArtist, requireFreshArtist: true },
+      ),
+    },
     log: (line) => queue.log('picker', line),
     logEvent,
   });
@@ -1405,8 +1420,9 @@ function boundarySpeechContext(ctx: any, boundaryAt: unknown) {
 // the artist-guard rescue in pickViaSelectionRoute needs the distinction: any non-queued
 // answer sends the guard back to its own same-artist pick, and only 'empty'
 // means the pool truly held no other artist — the relaxation event says which
-// (#1187).
-async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null } = {}): Promise<'queued' | 'empty' | 'collision'> {
+// (#1187). Under `requireFreshArtist` (#2688) it means no artist outside the
+// spacing window.
+async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null; requireFreshArtist?: boolean } = {}): Promise<'queued' | 'empty' | 'collision'> {
   // A DJ-mode mini-run (feature 4) anchors the pool re-rank to the run's
   // tempo/key target instead of the pick-cycle anchor. null → today's behaviour.
   // A sonic journey (Phase 2) additionally anchors the audio-KNN source to the
@@ -2313,7 +2329,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
               reason: `${reason} If no candidate is what they asked for, own the substitution — never present a stand-in as their ask.`,
             }, introBudgetMs, signal);
           },
-          // Unreachable: with no anchor the only cause is spacing.
+          // Unreachable: with no anchor the only cause is spacing, whose own
+          // rescue (freshRescue) is left out on purpose.
           poolRescue: async () => 'empty',
           log: (line) => queue.log('request-guard', `stand-in by ${line}`),
           logEvent: (name, payload) => logEvent(name, { agent: 'request', ...payload }),

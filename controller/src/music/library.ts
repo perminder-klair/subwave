@@ -85,6 +85,13 @@ export async function recordPlay(p: db.PlayWrite): Promise<void> {
   }
 }
 
+// The decoded length the whole-file analysis measured, in ms, or null (not
+// loaded, no row, never measured). music/track-duration.ts's length ladder.
+export function decodedDurationMs(songId: string): number | null {
+  if (!loaded) return null;
+  return db.decodedDurationMsOf(songId);
+}
+
 export function get(songId: string): any {
   if (!loaded) return null;
   const t = db.getTrack(songId);

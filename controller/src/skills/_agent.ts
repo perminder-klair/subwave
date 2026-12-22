@@ -22,7 +22,7 @@ import * as session from '../broadcast/session.js';
 import * as settings from '../settings.js';
 import { defineAgent } from '../llm/agent.js';
 import { djObject, modelTolerant } from '../llm/sdk.js';
-import { buildContextLines, CONTEXT_FIELDS, lengthMode, lengthPhrase, onAirLocationGrounding } from '../llm/dj.js';
+import { buildContextLines, CONTEXT_FIELDS, lengthMode, lengthPhrase, NO_INVENTED_REQUESTER_CLAUSE, onAirLocationGrounding } from '../llm/dj.js';
 import { buildSegmentTools, fetchSegmentData, dataBlock } from '../llm/segment-tools.js';
 import { recordCuriosity, recentAiredCuriosity } from './curiosity.js';
 import { loadedCapabilities } from './loader.js';
@@ -372,6 +372,8 @@ export function directorSystem(speaker, caps, freq: string, sfxCatalog) {
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
 
+${NO_INVENTED_REQUESTER_CLAUSE}
+
 Your job: decide whether to air ONE between-track segment, or stay silent. You are NOT choosing music. ${tone}
 
 Capabilities available this tick (pick one of these kinds, or stay silent):
@@ -517,6 +519,8 @@ export function simpleSystem(speaker, cap, freq: string, sfxCatalog) {
   const persona = skillWriterFor(cap, speaker);
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
+
+${NO_INVENTED_REQUESTER_CLAUSE}
 
 Your job: decide whether to air ONE between-track "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
 
@@ -808,6 +812,8 @@ export function forcedSystem(speaker, cap, sfxCatalog, { mayAbstain = false }: {
     : 'you must produce a line, silence is not an option.';
   return `${settings.agentPersonaPreamble(persona)}
 ${onAirLocationGrounding()}
+
+${NO_INVENTED_REQUESTER_CLAUSE}
 
 The operator asked you to air ONE ${cap.kind} segment now — ${mandate} You are NOT choosing music.
 

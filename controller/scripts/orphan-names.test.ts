@@ -102,6 +102,67 @@ test('event logs answer last, and only for what the cheap sources missed', async
   assert.equal(again.get(ID_A)?.title, 'From Logs');
 });
 
+// A day's worth of navidrome lines, none naming the ids asked for: enough
+// that reading it outlasts a zero budget on any machine.
+function bigLog(file: string, hit?: { id: string; title: string }) {
+  const filler = `{"type":"navidrome","songIds":[{"id":"${'z'.repeat(22)}","title":"Filler","artist":"Pad"}]}\n`;
+  writeFileSync(file, filler.repeat(200_000) + (hit ? `{"type":"navidrome","songIds":[{"id":"${hit.id}","title":"${hit.title}","artist":"X"}]}\n` : ''));
+}
+
+test('a budgeted call answers without the log names a cold read is still finding, and the next call has them', async () => {
+  const dirs = freshDirs();
+  bigLog(join(dirs.logDir, 'events-2026-10-01.jsonl'), { id: ID_C, title: 'Found Late' });
+  const quick = await names.resolveOrphanNames([ID_C], { ...dirs, logBudgetMs: 0 });
+  assert.equal(quick.get(ID_C), undefined, 'past the budget the answer leaves the log names out');
+  // No budget: waits for the read already running, which knows the name.
+  const later = await names.resolveOrphanNames([ID_C], dirs);
+  assert.equal(later.get(ID_C)?.title, 'Found Late');
+  // Cached now: a budgeted call is answered from it at once.
+  const cached = await names.resolveOrphanNames([ID_C], { ...dirs, logBudgetMs: 0 });
+  assert.equal(cached.get(ID_C)?.title, 'Found Late');
+});
+
+test('a read still running when the cache is dropped never writes its names back', async () => {
+  const dirs = freshDirs();
+  const file = join(dirs.logDir, 'events-2026-10-01.jsonl');
+  bigLog(file, { id: ID_C, title: 'Stale' });
+  await names.resolveOrphanNames([ID_C], { ...dirs, logBudgetMs: 15 }); // starts the read, leaves it running
+  const dropped = names.logReadSettled();
+  names.invalidateLogNames(); // say the logs were truncated
+  const { rmSync } = await import('node:fs');
+  rmSync(file);
+  assert.equal((await names.resolveOrphanNames([ID_C], dirs)).get(ID_C), undefined, 'a fresh read finds nothing');
+  await dropped; // the dropped read has finished, however slow the machine
+  assert.equal((await names.resolveOrphanNames([ID_C], dirs)).get(ID_C), undefined, 'and does not overwrite the fresh cache');
+});
+
+test('a refresh reads again only the log files that changed, and keeps names from rotated ones', async () => {
+  const dirs = freshDirs();
+  const old = join(dirs.logDir, 'events-2026-10-01.jsonl');
+  const today = join(dirs.logDir, 'events-2026-10-02.jsonl');
+  writeFileSync(old, `{"type":"navidrome","songIds":[{"id":"${ID_A}","title":"Old Day","artist":"A"}]}\n`);
+  const fixed = new Date('2026-10-01T23:59:59Z'); // whole seconds: restorable exactly
+  utimesSync(old, fixed, fixed);
+  writeFileSync(today, '{"type":"other"}\n');
+  const t0 = Date.now();
+  assert.equal((await names.resolveOrphanNames([ID_A], { ...dirs, now: t0 })).get(ID_A)?.title, 'Old Day');
+  // The past day rewritten at the same size and mtime: not read again, so a
+  // name only in the rewrite is not found. Today grew: read again.
+  writeFileSync(old, `{"type":"navidrome","songIds":[{"id":"${ID_B}","title":"Old Dax","artist":"A"}]}\n`);
+  utimesSync(old, fixed, fixed);
+  writeFileSync(today, `{"type":"other"}\n{"type":"navidrome","songIds":[{"id":"${ID_D}","title":"New Day","artist":"D"}]}\n`);
+  const later = t0 + 11 * 60_000; // past the cache's ten minutes
+  const got = await names.resolveOrphanNames([ID_A, ID_B, ID_D], { ...dirs, now: later });
+  assert.equal(got.get(ID_D)?.title, 'New Day', 'the grown file is read again');
+  assert.equal(got.get(ID_B), undefined, 'an unchanged file is not read again');
+  assert.equal(got.get(ID_A)?.title, 'Old Day', 'a name already read is kept');
+  // Rotated away: its names stay known.
+  const { rmSync } = await import('node:fs');
+  rmSync(old);
+  const after = await names.resolveOrphanNames([ID_A], { ...dirs, now: later + 11 * 60_000 });
+  assert.equal(after.get(ID_A)?.title, 'Old Day');
+});
+
 test('a confirmed quarantine stamps the resolved name before the logs can age it', async () => {
   // The IO half: runOrphanPurge with an injected resolver writes .track-meta.json
   // into the quarantine for exactly the ids it moved. Same cached stem-cache

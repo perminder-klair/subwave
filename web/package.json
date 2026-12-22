@@ -1,12 +1,13 @@
 {
   "name": "sub-wave-web",
-  "version": "1.37.0",
+  "version": "1.38.0",
   "private": true,
   "license": "MIT",
   "scripts": {
     "dev": "next dev -p 7700",
     "build": "next build",
     "start": "next start -p 7700",
+    "gen:skyline": "tsx scripts/gen-skyline.mts",
     "lint": "eslint . && tsc --noEmit",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",

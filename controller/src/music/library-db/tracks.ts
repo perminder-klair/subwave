@@ -70,6 +70,16 @@ export function trackExists(id: string): boolean {
   return requireDb().prepare('SELECT 1 FROM tracks WHERE id = ?').get(id) !== undefined;
 }
 
+// The decoded length the whole-file `edges` facet stored, or null (no such
+// row, or never measured). One column, for the length ladder
+// (music/track-duration.ts), which asks it for every queue row it times.
+export function decodedDurationMsOf(id: string): number | null {
+  const row = requireDb()
+    .prepare('SELECT decoded_duration_ms FROM tracks WHERE id = ?')
+    .get(id) as { decoded_duration_ms: number | null } | undefined;
+  return row?.decoded_duration_ms ?? null;
+}
+
 // Every track's name fields and length, for matching a stored snapshot back to
 // its row after a file comes back under a new id (music/heart-follow.ts). A full
 // scan, about a second on a 70k-track library: run it only when something is
