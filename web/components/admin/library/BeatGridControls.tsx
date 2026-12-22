@@ -131,16 +131,18 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   );
 }
 
+// The Library page shows a job while it runs and after it fails, so a failure
+// and its error stay in sight; a finished or cancelled one leaves it.
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} activeOnly />;
+  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} hideSettled />;
 }
 
-export function BeatGridJobStatus({ adminFetch, ready, activeOnly = false }: { adminFetch: AdminFetch; ready: boolean; activeOnly?: boolean }) {
+export function BeatGridJobStatus({ adminFetch, ready, hideSettled = false }: { adminFetch: AdminFetch; ready: boolean; hideSettled?: boolean }) {
   const { data, action } = useBeatGrids(adminFetch, ready);
   if (!data?.job) return null;
   const active = data.job.status === 'running' || data.job.status === 'cancelling';
-  if (activeOnly && !active) return null;
+  if (hideSettled && (data.job.status === 'complete' || data.job.status === 'cancelled')) return null;
   return <section aria-label="Beat grid preparation job"
     className={`grid gap-2 border p-3 ${active ? 'border-[var(--accent)] bg-field' : 'border-separator-strong'}`}>
     <h3 className="flex items-center gap-2 text-[13px] font-bold text-ink">
