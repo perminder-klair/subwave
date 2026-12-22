@@ -8,9 +8,10 @@
 // and the entry of the track after. Rules and wording are in dash/seam.ts; the
 // controller decides every seam.
 //
-// A station without the seam read (404) shows no card. An ask is an operator
-// command, so it goes imperative through one mutation and a refusal toasts the
-// station's own reason (it names the drain's strip code in words).
+// Without the seam read (an older station's 404, or before the first answer)
+// the queue still shows its rows and controls, with no joints. An ask is an
+// operator command, so it goes imperative through one mutation and a refusal
+// toasts the station's own reason (it names the drain's strip code in words).
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, ChevronDown, ChevronUp, ChevronsUp, Disc3, X } from 'lucide-react';
@@ -136,87 +137,8 @@ export function SeamCard({
   });
 
   const read = seamQuery.data;
-  if (!read) return <div className="px-3.5 py-2">
-    {onAir}
-    <p className="text-xs text-muted">Transition details are loading or unavailable.</p>
-    <ol className="grid gap-2">
-      {queueUpcoming.map((track, index) => <li key={track.qid ?? index} className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 truncate">{track.title} · {track.artist}</span>
-        {controls[index]?.movable && <button type="button" disabled={queueBusy || !controls[index]?.next}
-          onClick={() => onMove(track, 'next')}>Play next</button>}
-        {controls[index]?.editable && <button type="button" disabled={queueBusy}
-          onClick={() => onRemove(track)}>Remove</button>}
-        {track.block && <button type="button" onClick={() => onCancelBlock(track.block!)}>Cancel block</button>}
-      </li>)}
-    </ol>
-    {canClear && <button type="button" onClick={onClear} disabled={queueBusy}>Clear queue</button>}
-  </div>;
-
-  const ask = async (row: SeamItem, side: SeamAskSide, choice: SeamChoice) => {
-    if (!row.id) return;
-    const key = `${row.id}:${side}`;
-    setSeamBusy(key);
-    try {
-      await askMutation.mutateAsync(askBody(row.id, side, choice));
-      notify.ok(choice === 'dj'
-        ? `${SIDE_WORD[side].toLowerCase()} of ${row.title || 'track'}: back to the DJ`
-        : `${SIDE_WORD[side].toLowerCase()} of ${row.title || 'track'}: ${choiceWord(choice).toLowerCase()}`);
-    } catch (e) {
-      notify.err(`transition: ${errorMessage(e)}`);
-    } finally {
-      setSeamBusy(null);
-    }
-  };
-
-  // The station's now: when it answered, plus the time since that answer landed.
-  const now = read.asOf + Math.max(0, clock - seamQuery.dataUpdatedAt);
-  const current = read.current;
-  const queueRows = queueUpcoming.slice(0, MAX_QUEUE_ROWS);
+  const current = read?.current ?? null;
   const queueStatuses = queueStatusQuery.data ?? [];
-  const fadeLeft = read.fade
-    ? Math.max(0, Math.ceil((read.fade.startedAt + read.fade.durationSec * 1000 - now) / 1000))
-    : null;
-
-  // One joint per shown row, and one more out of the last of them when it
-  // still takes an exit ask.
-  const visibleSeamRows = read.upcoming.slice(0, ROWS);
-  const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
-  const tailAfter = Math.min(visibleSeamRows.length, queueRows.length) - 1;
-  const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
-  const previewJoin = visibleSeamRows.findIndex(row => row.id === stemPreviewForId);
-  // Once a queued incoming track becomes on air, its active transition no
-  // longer belongs to an upcoming row. Keep the same preview visible under
-  // On Air until the controller expires that transition.
-  const activePreview = !!current?.id && current.id === stemPreviewForId;
-  const firstOpen = [...joints, tailAsks].findIndex((asks, index) => asks.length > 0 || index === previewJoin);
-  const shownOpen = openJoint === 'none' ? -1 : openJoint ?? firstOpen;
-  const asksFor = (asks: JointAsk[]) => (
-    <div className="grid gap-1.5 pt-1.5">
-      {asks.map(({ index, side }) => {
-        const row = read.upcoming[index]!;
-        const value = currentChoice(row, side);
-        const group = `${side === 'exit' ? 'Out of' : 'Into'} ${row.title || 'track'}`;
-        return (
-          <div key={`${index}:${side}`} role="group" aria-label={group} className="grid gap-1">
-            <span className="truncate text-[9px] font-bold tracking-[0.16em] text-muted uppercase">{group}</span>
-            <div className="flex flex-wrap gap-1">
-              {sideChoices(side, read.switchedOff).map(choice => (
-                <GestureChip
-                  key={choice}
-                  side={side}
-                  choice={choice}
-                  on={value === choice}
-                  disabled={seamBusy === `${row.id}:${side}`}
-                  onPick={() => { if (value !== choice) void ask(row, side, choice); }}
-                />
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-
   const queueTrack = (track: QueueEntry, index: number, compact = false) => {
     const rowControls = controls[index];
     const outgoingId = index === 0 ? current?.id : queueUpcoming[index - 1]?.subsonic_id;
@@ -291,6 +213,95 @@ export function SeamCard({
   const nextTransitionHint = nextTransition
     ? 'How the on-air track hands over to the first queued track'
     : 'Not armed yet — the seam is decided when the next track is handed to the mixer';
+  const queueSummary = (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y border-separator-strong py-1.5 text-[9px] font-bold tracking-[0.16em] uppercase">
+      <span className="text-muted">{queueUpcoming.length} upcoming</span>
+      <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
+      {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
+        title="Remove every upcoming track the mixer can give back"
+        className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
+    </div>
+  );
+
+  // Without the seam read (an older station's 404, or before the first answer)
+  // the queue still shows its rows and controls; only the joints are missing.
+  if (!read) return <div className="px-3.5 py-2">
+    {onAir}
+    <p className="my-1.5 text-[11px] text-muted italic">Transition details are loading or unavailable.</p>
+    {queueSummary}
+    {queueUpcoming.length === 0
+      ? <p className="py-1 text-[11px] text-muted italic">nothing queued: the fallback playlist follows</p>
+      : <ol className="grid">
+        {queueUpcoming.map((track, index) => <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`}
+          className="min-w-0 border-b border-dashed border-separator-strong py-0.5">
+          {queueTrack(track, index)}
+        </li>)}
+      </ol>}
+  </div>;
+
+  const ask = async (row: SeamItem, side: SeamAskSide, choice: SeamChoice) => {
+    if (!row.id) return;
+    const key = `${row.id}:${side}`;
+    setSeamBusy(key);
+    try {
+      await askMutation.mutateAsync(askBody(row.id, side, choice));
+      notify.ok(choice === 'dj'
+        ? `${SIDE_WORD[side].toLowerCase()} of ${row.title || 'track'}: back to the DJ`
+        : `${SIDE_WORD[side].toLowerCase()} of ${row.title || 'track'}: ${choiceWord(choice).toLowerCase()}`);
+    } catch (e) {
+      notify.err(`transition: ${errorMessage(e)}`);
+    } finally {
+      setSeamBusy(null);
+    }
+  };
+
+  // The station's now: when it answered, plus the time since that answer landed.
+  const now = read.asOf + Math.max(0, clock - seamQuery.dataUpdatedAt);
+  const queueRows = queueUpcoming.slice(0, MAX_QUEUE_ROWS);
+  const fadeLeft = read.fade
+    ? Math.max(0, Math.ceil((read.fade.startedAt + read.fade.durationSec * 1000 - now) / 1000))
+    : null;
+
+  // One joint per shown row, and one more out of the last of them when it
+  // still takes an exit ask.
+  const visibleSeamRows = read.upcoming.slice(0, ROWS);
+  const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
+  const tailAfter = Math.min(visibleSeamRows.length, queueRows.length) - 1;
+  const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
+  const previewJoin = visibleSeamRows.findIndex(row => row.id === stemPreviewForId);
+  // Once a queued incoming track becomes on air, its active transition no
+  // longer belongs to an upcoming row. Keep the same preview visible under
+  // On Air until the controller expires that transition.
+  const activePreview = !!current?.id && current.id === stemPreviewForId;
+  const firstOpen = [...joints, tailAsks].findIndex((asks, index) => asks.length > 0 || index === previewJoin);
+  const shownOpen = openJoint === 'none' ? -1 : openJoint ?? firstOpen;
+  const asksFor = (asks: JointAsk[]) => (
+    <div className="grid gap-1.5 pt-1.5">
+      {asks.map(({ index, side }) => {
+        const row = read.upcoming[index]!;
+        const value = currentChoice(row, side);
+        const group = `${side === 'exit' ? 'Out of' : 'Into'} ${row.title || 'track'}`;
+        return (
+          <div key={`${index}:${side}`} role="group" aria-label={group} className="grid gap-1">
+            <span className="truncate text-[9px] font-bold tracking-[0.16em] text-muted uppercase">{group}</span>
+            <div className="flex flex-wrap gap-1">
+              {sideChoices(side, read.switchedOff).map(choice => (
+                <GestureChip
+                  key={choice}
+                  side={side}
+                  choice={choice}
+                  on={value === choice}
+                  disabled={seamBusy === `${row.id}:${side}`}
+                  onPick={() => { if (value !== choice) void ask(row, side, choice); }}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const previewOpen = previewJoin >= 0 && shownOpen === previewJoin;
   const tape = (
     <div className="@container">
@@ -312,13 +323,7 @@ export function SeamCard({
         </li>}
         <li className="mb-1 grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
           <Rail node={null} />
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y border-separator-strong py-1.5 text-[9px] font-bold tracking-[0.16em] uppercase">
-            <span className="text-muted">{queueUpcoming.length} upcoming</span>
-            <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
-            {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
-              title="Remove every upcoming track the mixer can give back"
-              className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
-          </div>
+          {queueSummary}
         </li>
         {queueRows.length === 0 ? (
           <li className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">

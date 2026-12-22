@@ -95,3 +95,23 @@ test('a row says why it cannot move, and Next transition says what it reads', ()
   const armed = render({ read: read([seamItem('u1')]), queue: [entry('u1')], nextTransition: 'Stem Blend' });
   assert.match(armed, /title="How the on-air track hands over to the first queued track"/);
 });
+
+test('without the seam read the queue keeps its own rows, controls and one block cancel', () => {
+  const block = { id: 'b1', label: 'Album hour', index: 1, size: 2 };
+  const html = render({
+    read: null,
+    queue: [entry('u1', { block }), entry('u2', { block: { ...block, index: 2 } }), entry('u3')],
+    nextTransition: undefined,
+  });
+  const body = text(html);
+  assert.match(body, /Transition details are loading or unavailable/);
+  // The same rows the desk draws: title — artist, and every move and remove.
+  for (const id of ['u1', 'u2', 'u3']) assert.match(body, new RegExp(`Title ${id} — Artist ${id}`));
+  assert.match(html, /aria-label="Play Title u2 next"/);
+  assert.match(html, /aria-label="Move Title u2 up"/);
+  assert.match(html, /aria-label="Remove Title u3 from queue"/);
+  // A block is cancelled once, from its first row.
+  assert.equal(body.match(/cancel rest/g)?.length, 1);
+  assert.doesNotMatch(body, /Cancel block/);
+  assert.match(body, /3 upcoming/i);
+});
