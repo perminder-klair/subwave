@@ -9,9 +9,11 @@
 // measures a row that has none once per file. An unmeasurable effect has no
 // length: the key is absent, never 0 and never a guess.
 
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { SFX_MAX_SEC } from '../schemas/imaging.js';
+import { refreshBundled } from './bundled-refresh.js';
 import { generateSfx, isConfigured } from '../audio/sfx-gen.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -30,42 +32,58 @@ const META = `${STATE_DIR}/sfx.json`;
 // no ElevenLabs key.
 const BUNDLE_DIR = `${SOUNDS_DIR}/sfx`;
 
-const DEFAULT_SFX = [
+// `starter` effects go only to a brand-new station (no sidecar yet) and can be
+// deleted: an upgrade must not add sounds to a running one.
+const DEFAULT_SFX: { name: string; description: string; prompt: string; durationSec: number; starter?: boolean }[] = [
   {
     name: 'record-scratch',
     description: 'abrupt vinyl record scratch — punctuates a hard cut, a joke, or a sudden change of subject',
-    prompt: 'abrupt vinyl record scratch, short and sharp',
-    durationSec: 1.5,
+    prompt: 'One fast DJ vinyl scratch, back and forth. Dry, close, clean ending, no music.',
+    durationSec: 1,
   },
   {
     name: 'airhorn',
     description: 'a single short airhorn blast — celebratory; use very sparingly, only for a genuinely big moment',
-    prompt: 'single short reggae airhorn blast',
+    prompt: 'Dancehall airhorn, one quick triple blast. Dry, close, clean ending, no music.',
     durationSec: 1.5,
   },
   {
     name: 'applause',
     description: 'a brief burst of crowd applause — for a triumphant or warm beat',
-    prompt: 'short warm crowd applause burst',
-    durationSec: 2.5,
+    prompt: 'Small club audience, warm applause, fading naturally. Dry, close, clean ending, no music.',
+    durationSec: 3,
   },
   {
     name: 'whoosh',
     description: 'a quick transitional whoosh — smooths a scene change or a fast aside',
-    prompt: 'quick cinematic transition whoosh',
-    durationSec: 1.2,
+    prompt: 'Soft airy whoosh passing left to right. Dry, close, clean ending, no music.',
+    durationSec: 1,
   },
   {
     name: 'drum-roll',
     description: 'a short drum roll — builds anticipation before a reveal',
-    prompt: 'short snare drum roll ending on a cymbal hit',
+    prompt: 'Tight snare roll ending on one cymbal hit. Dry, close, clean ending, no music.',
     durationSec: 2.5,
   },
   {
     name: 'vinyl-stop',
     description: 'a turntable power-down — a dramatic dead stop on a thought',
-    prompt: 'turntable power down, vinyl record slowing to a stop',
+    prompt: 'Turntable switched off, pitch sliding down to silence. Dry, close, clean ending, no music.',
     durationSec: 1.8,
+  },
+  {
+    name: 'soft-chime',
+    description: 'two warm rising mallet notes — a gentle marker before a calm announcement',
+    prompt: 'Two warm mallet notes, rising, short tail.',
+    durationSec: 1.5,
+    starter: true,
+  },
+  {
+    name: 'radio-tune',
+    description: 'an old radio dial sweeping across stations — opens a segment or a change of scene',
+    prompt: 'Analogue radio dial sweeping through static and faint stations.',
+    durationSec: 2,
+    starter: true,
   },
 ];
 
@@ -277,28 +295,42 @@ async function installDefault(def, meta) {
     // never the definition's requested durationSec.
     ...withLength(await measureSec(`${DIR}/${file}`)),
     file,
-    builtin: true,
+    builtin: !def.starter,
+    ...(def.starter ? { source: 'bundled' } : {}),
     createdAt: new Date().toISOString(),
   };
   return true;
 }
 
-// Called from server.js startup; idempotent. With neither a bundled file nor a
+// Called from server.js startup; idempotent. A built-in still on an older bundled
+// version is moved to this release's (bundled-refresh.ts). With neither a bundled file nor a
 // key the library stays empty and the feature is invisible to the agent.
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
+  const newStation = !existsSync(META);
   const meta = await loadMeta();
-  let installed = 0;
+  let changed = 0;
   for (const def of DEFAULT_SFX) {
+    // A file already there is the operator's (a lost sidecar looks like a new station).
+    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
     const existing = meta.items[def.name];
-    if (existing && (await statOrNull(`${DIR}/${existing.file}`))) continue;
+    if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
+      const path = `${DIR}/${existing.file}`;
+      if (await refreshBundled(path, `${BUNDLE_DIR}/${def.name}.mp3`)) {
+        const { durationSec: _old, ...kept } = existing;
+        meta.items[def.name] = { ...kept, description: def.description, prompt: def.prompt, ...withLength(await measureSec(path)) };
+        changed++;
+        console.log(`[sfx] updated bundled default effect → ${def.name}`);
+      }
+      continue;
+    }
     try {
-      if (await installDefault(def, meta)) installed++;
+      if (await installDefault(def, meta)) changed++;
     } catch (err) {
       console.error(`[sfx] default "${def.name}" install failed:`, err.message);
     }
   }
-  if (installed) await saveMeta(meta);
+  if (changed) await saveMeta(meta);
   if (!Object.keys(meta.items).length) {
     console.log('[sfx] no default sound effects available (no bundled files, no ElevenLabs key)');
   }

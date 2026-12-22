@@ -42,6 +42,7 @@ is added here.
 
 **Audio and the library**
 
+- The bundled bed, six built-in effects and default station ident, which a running station's first boot on the new version swaps for this release's. Only a byte-for-byte copy of a version we shipped is swapped, so a station's own audio stays; the starter beds, effects and jingles go to new stations only (`broadcast/bundled-refresh.ts`).
 - The whole-file analysis lane (`ANALYZE_WHOLE_FILE`), now on when neither `.env` nor the Library toggle says otherwise, so an existing station's next analysis run reads every file once and the measured edges and loudness v2 change its trims and seam gain. The toggle (`settings.audio.wholeFile`) or `ANALYZE_WHOLE_FILE=0`, which wins and locks it, keeps the old behaviour (`music/whole-file-switch.ts`, `music.md`, #2585).
 - One more whole read of each file that lane has already measured, in its normal runs, for the 25 ms levels a close waveform is drawn from (loudness v3; its figures don't change, `music.md`, #2691).
 - A station with legacy stem blends on, whose blends change with New Style Stems: the clip carries four to eight bars and drops the incoming drums on the first sustained, audible drum phrase, refusing a pair with none (`no-sustained-incoming-drums`), where it always carried four; a clip seam holds the outgoing gain through the incoming wait (`clip_fade`) where both sides faded over the lead; and a track that came in from a clip and hands out into another clip has its cue-in landing taken back at that seam (`broadcast.md`, #2598).
