@@ -63,6 +63,38 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
   }
 });
 
+test('queue readiness answers only for pairs still adjacent, and only an armed clip stays verified', async () => {
+  for (const id of ['qa', 'qb', 'qc']) db.upsertTrackMeta(id, { title: id });
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  type Row = { id: string; outgoingId: string | null; blend: string; stemBeats: string };
+  const read = async () => (await (await get('queue-status')).json() as Row[])
+    .map(({ id, outgoingId, blend, stemBeats }) => ({ id, outgoingId, blend, stemBeats }));
+  try {
+    const a = { track: { id: 'qa' }, stemBlend: { kind: 'stem-blend', incomingTrackId: 'qb' } };
+    const b = { track: { id: 'qb' }, stemSeam: true };
+    const c = { track: { id: 'qc' } };
+    queue.current = a as unknown as typeof queue.current;
+    queue.upcoming = [b, c] as unknown as typeof queue.upcoming;
+    // The first read starts the background measurement and answers what it had.
+    await read();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(await read(), [
+      { id: 'qb', outgoingId: 'qa', blend: 'verified', stemBeats: 'unavailable' },
+      { id: 'qc', outgoingId: 'qb', blend: 'unavailable', stemBeats: 'unavailable' },
+    ]);
+    // The clip is pulled: the cached row no longer says verified.
+    delete (b as { stemSeam?: boolean }).stemSeam;
+    assert.equal((await read())[0]?.blend, 'unknown');
+    // The order changes: neither measured pair is adjacent now.
+    queue.upcoming = [c, b] as unknown as typeof queue.upcoming;
+    assert.deepEqual(await read(), []);
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
 test('waveforms use the stored curve and report missing measurements', async () => {
   db.upsertTrackMeta('a', { title: 'A' });
   db.upsertTrackMeta('b', { title: 'B' });

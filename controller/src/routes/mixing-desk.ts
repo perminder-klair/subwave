@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { queue } from '../broadcast/queue.js';
+import type { QueueItem } from '../broadcast/queue/types.js';
 import { Readable } from 'node:stream';
 import * as subsonic from '../music/subsonic.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
@@ -93,22 +94,49 @@ function medianGridBpm(beatsMs: readonly number[], endMs: number, edge: 'head' |
   return 60_000 / (intervals.length % 2 ? intervals[middle] : (intervals[middle - 1] + intervals[middle]) / 2);
 }
 
-function stemReadiness(currentId: string, nextId: string | undefined, transition: { outgoingId: string; incomingId: string; kind: string } | null) {
-  const cueStatus = (id: string | undefined, side: 'incoming' | 'outgoing') => {
-    const cues = id ? cachedStemBeatsCues(id)?.cues : null;
-    return cues ? cues[side].some(cue => cue.timingValidated !== false)
-      ? 'suitable' as const : 'unavailable' as const : 'unknown' as const;
-  };
-  const incomingCue = cueStatus(nextId, 'incoming');
-  const outgoingCue = cueStatus(currentId, 'outgoing');
-  const currentGrid = cachedWholeBeatGrid(currentId);
-  const currentTrack = libraryDb.getTrack(currentId);
-  const outro = currentTrack ? library.get(currentId)?.outro ?? currentTrack.outro : null;
+// A track's own edges, as the desk header and the queue rows both judge them:
+// whether its head and its tail hold a grid a stem window can use. New Style
+// reads the whole-track grid, Legacy the analysis bars. Also hands back what
+// it read, for a caller that goes on to judge a pair.
+function trackEdgeReadiness(id: string) {
+  const grid = cachedWholeBeatGrid(id);
+  const track = libraryDb.getTrack(id);
+  const outro = track ? library.get(id)?.outro ?? track.outro : null;
   const newStyle = regularStemWorkingMode();
-  const currentHeadGrid = newStyle ? (currentGrid?.downbeatsMs.length ?? 0) >= 9 : !!currentTrack?.bars?.length;
-  const currentTailGrid = newStyle
-    ? !!currentGrid && !!outro && medianGridBpm(currentGrid.beatsMs, outro.startMs, 'tail') != null
+  const headGrid = newStyle ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
+  const tailGrid = newStyle
+    ? !!grid && !!outro && medianGridBpm(grid.beatsMs, outro.startMs, 'tail') != null
     : !!outro?.bars?.length;
+  return { grid, track, outro, newStyle, headGrid, tailGrid };
+}
+
+// Whether a track's prepared Stem Beats cues on one side hold a usable cue:
+// unknown until the track has been prepared at all.
+function cueReadiness(id: string | undefined, side: 'incoming' | 'outgoing') {
+  const cues = id ? cachedStemBeatsCues(id)?.cues : null;
+  return cues ? cues[side].some(cue => cue.timingValidated !== false)
+    ? 'suitable' as const : 'unavailable' as const : 'unknown' as const;
+}
+
+// The kind of rendered clip armed from OUTGOING into INCOMING, or null when
+// none is: the clip names INCOMING, and INCOMING carries the stem seam.
+function armedClipKind(
+  outgoing: Pick<QueueItem, 'stemBlend'> | null | undefined,
+  incoming: Pick<QueueItem, 'track' | 'stemSeam'> | null | undefined,
+) {
+  const blend = outgoing?.stemBlend;
+  const armedId = blend?.incomingTrackId ?? blend?.preview?.incomingTrackId;
+  if (!incoming?.stemSeam || !incoming.track?.id || armedId !== incoming.track.id) return null;
+  return blend?.kind ?? 'stem-blend';
+}
+
+function stemReadiness(currentId: string, nextId: string | undefined, transition: { outgoingId: string; incomingId: string; kind: string } | null) {
+  const incomingCue = cueReadiness(nextId, 'incoming');
+  const outgoingCue = cueReadiness(currentId, 'outgoing');
+  const {
+    grid: currentGrid, track: currentTrack, outro, newStyle,
+    headGrid: currentHeadGrid, tailGrid: currentTailGrid,
+  } = trackEdgeReadiness(currentId);
   if (!nextId || !currentTrack) return {
     currentHeadGrid, currentTailGrid, incomingCue, outgoingCue, regular: 'unknown' as const, stemBeats: 'unknown' as const,
   };
@@ -139,23 +167,12 @@ function stemReadiness(currentId: string, nextId: string | undefined, transition
 }
 
 function queueTrackReadiness(id: string) {
-  const grid = cachedWholeBeatGrid(id);
-  const track = libraryDb.getTrack(id);
-  const outro = track ? library.get(id)?.outro ?? track.outro : null;
-  const newStyle = regularStemWorkingMode();
-  const headGrid = newStyle ? (grid?.downbeatsMs.length ?? 0) >= 9 : !!track?.bars?.length;
-  const tailGrid = newStyle
-    ? !!grid && !!outro && medianGridBpm(grid.beatsMs, outro.startMs, 'tail') != null
-    : !!outro?.bars?.length;
-  const cues = cachedStemBeatsCues(id)?.cues;
-  const cueState = (direction: 'incoming' | 'outgoing') => cues
-    ? cues[direction].some(cue => cue.timingValidated !== false) ? 'suitable' as const : 'unavailable' as const
-    : 'unknown' as const;
+  const { grid, track, headGrid, tailGrid } = trackEdgeReadiness(id);
   return {
     headGrid: grid || track ? headGrid ? 'suitable' as const : 'unavailable' as const : 'unknown' as const,
     tailGrid: grid || track ? tailGrid ? 'suitable' as const : 'unavailable' as const : 'unknown' as const,
-    cueIn: cueState('incoming'),
-    cueOut: cueState('outgoing'),
+    cueIn: cueReadiness(id, 'incoming'),
+    cueOut: cueReadiness(id, 'outgoing'),
   };
 }
 
@@ -190,12 +207,9 @@ async function refreshQueueStatusSnapshot() {
       if (!incomingId) continue;
       const outgoing = index === 0 ? queue.current : items[index - 1];
       const outgoingId = outgoing?.track?.id;
-      const blend = outgoing?.stemBlend;
-      const armedId = blend?.incomingTrackId ?? blend?.preview?.incomingTrackId;
-      const armed = !!outgoingId && armedId === incomingId && incoming.stemSeam;
-      const kind = blend?.kind ?? 'stem-blend';
+      const kind = armedClipKind(outgoing, incoming);
       const pair = outgoingId ? stemReadiness(outgoingId, incomingId,
-        armed ? { outgoingId, incomingId, kind } : null) : null;
+        kind ? { outgoingId, incomingId, kind } : null) : null;
       const incomingReadiness = queueTrackReadiness(incomingId);
       rows.push({ id: incomingId, outgoingId: outgoingId ?? null, headGrid: incomingReadiness.headGrid,
         tailGrid: incomingReadiness.tailGrid,
@@ -514,27 +528,15 @@ router.get('/now-playing/queue-status', requireAdmin, (_req, res) => {
   }
   // A cached result can outlive a queue edit or an armed render. Only
   // publish rows for the current adjacency, and recheck verification.
-  const rows = queueStatusSnapshot.filter(row => {
-    const index = queue.upcoming.findIndex(item => item.track?.id === row.id
-      && (indexOfPredecessor(item) ?? null) === row.outgoingId);
-    return index >= 0;
-  });
-  function indexOfPredecessor(item: (typeof queue.upcoming)[number]) {
-    const index = queue.upcoming.indexOf(item);
-    return (index === 0 ? queue.current : queue.upcoming[index - 1])?.track?.id;
-  }
-  const safe = rows.map(row => {
-    const index = queue.upcoming.findIndex(item => item.track?.id === row.id
-      && (indexOfPredecessor(item) ?? null) === row.outgoingId);
-    const incoming = queue.upcoming[index];
-    const outgoing = index === 0 ? queue.current : queue.upcoming[index - 1];
-    const blend = outgoing?.stemBlend;
-    const armed = incoming?.stemSeam && (blend?.incomingTrackId ?? blend?.preview?.incomingTrackId) === row.id;
-    const kind = blend?.kind ?? 'stem-blend';
-    return { ...row,
-      blend: row.blend === 'verified' && (!armed || kind !== 'stem-blend') ? 'unknown' : row.blend,
-      stemBeats: row.stemBeats === 'verified' && (!armed || kind !== 'stem-beats') ? 'unknown' : row.stemBeats,
-    };
+  const safe = queueStatusSnapshot.flatMap(row => {
+    const index = queue.upcoming.findIndex((item, at) => item.track?.id === row.id
+      && ((at === 0 ? queue.current : queue.upcoming[at - 1])?.track?.id ?? null) === row.outgoingId);
+    if (index < 0) return [];
+    const kind = armedClipKind(index === 0 ? queue.current : queue.upcoming[index - 1], queue.upcoming[index]);
+    return [{ ...row,
+      blend: row.blend === 'verified' && kind !== 'stem-blend' ? 'unknown' : row.blend,
+      stemBeats: row.stemBeats === 'verified' && kind !== 'stem-beats' ? 'unknown' : row.stemBeats,
+    }];
   });
   res.set('Cache-Control', 'no-store').json(safe);
 });
