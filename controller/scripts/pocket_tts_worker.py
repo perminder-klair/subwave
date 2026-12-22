@@ -86,6 +86,7 @@ def main():
     # so we can (a) advertise it in the ready message and (b) short-circuit
     # clone requests with a precise reason instead of a generic stack trace.
     default_voice_cloning = bool(getattr(default_model, "has_voice_cloning", True))
+    del default_model  # the cache owns it, so an eviction really frees it
     if default_voice_cloning:
         log("voice cloning available")
     else:
@@ -129,6 +130,8 @@ def main():
                     f"unsupported PocketTTS model language {model_language!r}; "
                     f"choose one of: {', '.join(SUPPORTED_LANGUAGES)}"
                 )
+            # Released first: the previous request's model may be the one evicted.
+            model = state = None
             model = model_cache.get(model_language)
             has_voice_cloning = bool(getattr(model, "has_voice_cloning", True))
             ref = (req.get("reference_wav") or "").strip()

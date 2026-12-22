@@ -16,10 +16,12 @@ SUPPORTED_LANGUAGES = (
     "dutch",
 )
 
-# Keep only two language models resident. Model weights are loaded on demand;
-# evicting the least-recently-used model also lets the worker discard its
-# language-specific voice states and release the model's memory.
-MODEL_CACHE_SIZE = 2
+# How many language models stay resident, about 420 MB each. Three lets a
+# station whose DJs speak three languages change speaker without a reload; a
+# fourth pushes out the least recently used, which reloads from disk when next
+# asked for (under a second once downloaded). English loads at boot, so a
+# one-language station holds at most its own model and English.
+MODEL_CACHE_SIZE = 3
 
 
 class LanguageModelCache:
@@ -44,12 +46,14 @@ class LanguageModelCache:
             self._models.move_to_end(language)
             return self._models[language]
 
-        model = self.loader(language)
-        self._models[language] = model
-        while len(self._models) > self.max_size:
+        # Make room BEFORE loading, so max_size is the peak and not one short of
+        # it. The worker must drop its own reference to the last model too.
+        while len(self._models) >= self.max_size:
             evicted_language, evicted_model = self._models.popitem(last=False)
             if self.on_evict:
                 self.on_evict(evicted_language)
             del evicted_model
             gc.collect()
+        model = self.loader(language)
+        self._models[language] = model
         return model
