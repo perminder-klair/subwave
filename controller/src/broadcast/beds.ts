@@ -2,6 +2,7 @@
 // beds through settings. Generate instrumental music with the Music API because beds need at
 // least 30 seconds.
 
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { BED_MIN_SEC } from '../schemas/imaging.js';
@@ -19,12 +20,25 @@ export const MIN_DURATION_SEC = BED_MIN_SEC;
 const DIR = `${STATE_DIR}/beds`;
 const META = `${STATE_DIR}/beds.json`;
 
-// sounds/bed.mp3 is a 71s ambient loop baked into both images.
-const DEFAULT_BEDS = [
+// Baked into the images. `starter` beds go only to a brand-new station (no
+// sidecar yet) and can be deleted: an upgrade must not add beds to a running one.
+const DEFAULT_BEDS: { name: string; description: string; bundled: string; starter?: boolean }[] = [
   {
     name: 'ambient-room',
     description: 'warm ambient room tone — tonally neutral, sits under any key',
     bundled: `${SOUNDS_DIR}/bed.mp3`,
+  },
+  {
+    name: 'late-night',
+    description: 'soft Rhodes, brushed drums and upright bass, 70 BPM — intimate, after midnight',
+    bundled: `${SOUNDS_DIR}/beds/late-night.mp3`,
+    starter: true,
+  },
+  {
+    name: 'morning-light',
+    description: 'muted guitar, light shaker and warm bass, 95 BPM — relaxed and optimistic',
+    bundled: `${SOUNDS_DIR}/beds/morning-light.mp3`,
+    starter: true,
   },
 ];
 
@@ -231,10 +245,12 @@ export async function remove(name: string) {
 // builtin is upgraded in place rather than re-copied.
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
+  const newStation = !existsSync(META);
   const meta = await loadMeta();
   let changed = 0;
 
   for (const def of DEFAULT_BEDS) {
+    if (def.starter && !newStation) continue;
     const existing = meta.items[def.name];
     if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
       if (!existing.builtin) { existing.builtin = true; changed++; }
@@ -261,7 +277,7 @@ export async function ensureDefaults() {
         durationSec: measured,
         file,
         source: 'bundled',
-        builtin: true,
+        builtin: !def.starter,
         createdAt: new Date().toISOString(),
       };
       changed++;
