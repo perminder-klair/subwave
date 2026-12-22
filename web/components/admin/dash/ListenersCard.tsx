@@ -103,7 +103,7 @@ export function ListenersCard({
         </div>
       ) : (
         <>
-          <div className="grid gap-3 @min-[560px]:grid-cols-3 @min-[560px]:gap-5">
+          <div className="grid gap-3 @min-[440px]:grid-cols-3 @min-[440px]:gap-5">
             <Tally
               label="Where"
               parts={byCountry(rows)}

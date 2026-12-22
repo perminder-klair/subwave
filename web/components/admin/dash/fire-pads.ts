@@ -4,8 +4,7 @@
 import type { Skill } from '../skills/shared';
 
 // Cells before the fold: two rows of two on a phone, ten from `sm` up (two
-// rows where the strip is five pads wide; SegmentsCard's header says how wide
-// that is).
+// rows where the strip is wide; `stripColumns`).
 export const FOLD_SMALL = 4;
 export const FOLD_WIDE = 10;
 
@@ -30,4 +29,16 @@ export function shownBeforeFold(total: number, cap: number, pinned: number): num
   if (total <= cap) return total;
   const shown = Math.max(pinned, cap - 1);
   return total - shown < 2 ? total : shown;
+}
+
+/** The most pads a row of the wide strip holds. */
+export const STRIP_MAX_COLUMNS = 7;
+
+// How many columns a wide strip of `cells` takes so that its rows come out even:
+// the fewest rows that hold them all, then only as many columns as those rows
+// need. Ten cells are two rows of five, never seven and a stray three. Where
+// they can't divide evenly, the last row is the short one.
+export function stripColumns(cells: number): number {
+  const rows = Math.max(1, Math.ceil(cells / STRIP_MAX_COLUMNS));
+  return Math.max(1, Math.ceil(cells / rows));
 }
