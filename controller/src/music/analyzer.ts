@@ -1475,8 +1475,8 @@ export interface LibrosaTempos {
   duration_reconciled?: boolean;
   pulse_evidence?: string;
   reason?: string; source_sha256?: string; bytes?: number; duration_s?: number;
-  head?: { raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
-  tail?: { raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  head?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
+  tail?: { rejection?: string; raw: number | null; previous?: number | null; candidate: number | null; supporting?: number | null; accent?: number };
   vanilla_full?: number;
   track?: { bpm: number | null; median: number | null; support: number; supporting?: number | null; accent?: number; sections: [number, number, number][] };
   windows?: { headEnd: number; tailStart: number; tailEnd: number };

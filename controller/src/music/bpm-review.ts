@@ -1,7 +1,7 @@
 // Preview and apply BPM-only changes. Catalogue writes require an explicit
 // decision and recheck the track and grid revision inside the transaction.
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
 import { librosaPulseContext, newTrackBpm } from './new-track-bpm.js';
 import { exitTail, fallbackHead, refinedPulseReadings, reviewTrack } from './bpm-pulse-refinement.js';
@@ -29,6 +29,8 @@ const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
   AND r.origin != 'grid' AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
+  AND json_extract(r.preview_json, '$.measurement.version') = 'librosa-refined-v1'
+  AND json_extract(r.preview_json, '$.measurement.scoring') = 'scored'
   AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
   AND (r.origin != 'grid' OR r.grid_revision = g.revision)`;
 interface Values { track: number | null; head: number | null; tail: number | null }
@@ -45,6 +47,7 @@ interface Preview {
   automatic?: BpmReading[];
   exitRefined?: boolean;
   acousticRefinement?: { version: string; previousTrack: number; margin: number };
+  measurement?: { version: 'librosa-refined-v1'; scoring: 'scored' | 'failed'; raw: Values; refined: Values };
 }
 type TempoChoices = BpmTempoChoices;
 type TempoChoice = TempoChoices['track'];
@@ -121,6 +124,7 @@ function refreshPendingTrust() {
     const update = db.prepare('UPDATE bpm_review SET preview_json = ? WHERE track_id = ?');
     for (const row of rows) {
       const preview: Preview = JSON.parse(row.preview_json);
+      if (preview.measurement?.scoring !== 'scored') continue;
       const reason = reviewReason(row.original_bpm, row.proposed_bpm, preview, row.origin, stats);
       if (preview.reason !== reason) {
         preview.reason = reason;
@@ -161,18 +165,18 @@ function valid(value?: number | null) {
 
 interface Change { bpm: number; preview: Preview; grid: null }
 
-function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
+function proposal(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | null {
   const initial = proposeReadings(s, result, stats);
   const track = result.track;
   // A partially supported Track may improve a fallback. Keep the original
   // proposal when using that evidence would create another listening decision.
-  if (!initial || initial === 'unchanged' || initial.preview.reason || initial.preview.after.track
+  if (!initial || initial.preview.reason || initial.preview.after.track
     || !track?.supporting || !(track.support >= .5) || !(track.sections?.length >= 3)) return initial;
   const alternative = proposeReadings(s, { ...result, track: { ...track, bpm: track.supporting } }, stats);
-  return alternative && alternative !== 'unchanged' && !alternative.preview.reason ? alternative : initial;
+  return alternative && !alternative.preview.reason ? alternative : initial;
 }
 
-function proposeReadings(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | 'unchanged' | null {
+function proposeReadings(s: Snapshot, result: LibrosaTempos, stats: TrustStats): Change | null {
   const before = { track: s.trackBpm, head: s.head, tail: s.tail };
   const previousTail = s.tail ?? s.outro;
   const measured = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
@@ -192,10 +196,12 @@ function proposeReadings(s: Snapshot, result: LibrosaTempos, stats: TrustStats):
   const aligned = correction ? { ...measured, [correction.edge]: correction.bpm } : measured;
   let bpm = catalogue(aligned);
   const after = effective(aligned);
-  if (bpm === s.bpm && JSON.stringify(before) === JSON.stringify(after)) return 'unchanged';
   const preview: Preview = { token: randomUUID(), before, after, previousTail, reason: null,
     measured, supporting, correction: correction ?? undefined, state: s.state, sha: result.source_sha256!,
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }) };
+  // An apparent match still needs acoustic scoring.
+  if (bpm === s.bpm && before.track === after.track && before.head === after.head && before.tail === after.tail)
+    return { bpm, preview, grid: null };
   if (consistentTempo(result.track, result.windows, measured, aligned)) preview.consistentTempo = true;
   if (!correction && corroborated(result, measured, previousTail, s.bpm)) preview.consistentTempo = true;
   preview.reason = reviewReason(s.bpm, bpm, preview, 'librosa', stats);
@@ -243,6 +249,7 @@ function checkedPreview(r: Review, s: Snapshot, token?: string): Preview | null 
   if (!r.decision && r.origin === 'grid') return false;
   if (!r.preview_json) return token ? false : null;
   const preview: Preview = JSON.parse(r.preview_json);
+  if (!r.decision && preview.measurement?.scoring !== 'scored') return false;
   return preview.token === token && preview.state === s.state && r.grid_revision === s.revision ? preview : false;
 }
 
@@ -250,6 +257,7 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
   refreshPendingTrust();
   const db = requireDb();
   const fresh = freshPreview;
+  const scored = "json_extract(r.preview_json, '$.measurement.scoring') = 'scored'";
   const where = `FROM bpm_review r JOIN tracks t ON t.id = r.track_id
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
     WHERE r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()}
@@ -257,14 +265,17 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
       AND ${decided
       ? "r.decision IN ('accept', 'keep') AND t.bpm = r.chosen_bpm"
       : `r.decision IS NULL AND r.origin != 'grid'
-        ${view === 'eligible' ? "AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL"
-          : view === 'review' ? "AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL)" : ''} AND t.bpm = r.original_bpm
+        ${view === 'eligible' ? `AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL AND ${scored}`
+          : view === 'review' ? `AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL OR NOT coalesce(${scored}, 0))` : ''} AND t.bpm = r.original_bpm
         AND (r.origin != 'opening' OR t.track_bpm IS NULL)
         AND (r.origin != 'grid' OR r.grid_revision = g.revision)`}`;
   const total = (db.prepare('SELECT count(*) AS n ' + where).get() as { n: number }).n;
   const rows = db.prepare(`SELECT t.id, t.title, t.artist, t.bpm, r.proposed_bpm AS proposed,
     NOT ${fresh} AS stale, r.raw_bpm AS raw, r.origin, r.decision, r.original_bpm AS original,
-    json_extract(r.preview_json, '$.token') AS token, json_extract(r.preview_json, '$.reason') AS reason,
+    json_extract(r.preview_json, '$.token') AS token,
+    CASE WHEN r.decision IS NULL AND NOT coalesce(${scored}, 0)
+      THEN coalesce(json_extract(r.preview_json, '$.reason'), 'Re-measure required')
+      ELSE json_extract(r.preview_json, '$.reason') END AS reason,
     json_extract(r.preview_json, '$.before.head') AS oldHead, json_extract(r.preview_json, '$.previousTail') AS oldTail,
     json_extract(r.preview_json, '$.after.head') AS head,
     max(r.proposed_bpm, coalesce(json_extract(r.preview_json, '$.after.head'), 0),
@@ -349,7 +360,7 @@ export function decideBpm(id: string, accept: boolean, expected: number, propose
       || r.proposed_bpm !== proposed || (r.origin === 'grid' && r.grid_revision !== s.revision)
       || isHeld(id)) return false;
     const preview = checkedPreview(r, s, token);
-    if (preview === false) return false;
+    if (preview === false || (accept && !preview)) return false;
     if (choices && (!accept || !preview)) return false;
     const selected = choices && preview ? chosenTempos(s, r, preview, choices) : null;
     if (choices && !selected) return false;
@@ -395,7 +406,7 @@ type Job = {
   batch: string; mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
   protectedGrid: number;
   staleTail: number; durationReconciled: number; rejectionReasons: Record<string, number>;
-  pulseScored: number; pulseRefined: number; pulseFailed: number;
+  pulseScored: number; pulseRefined: number; pulseFailed: number; tailRejectionReasons: Record<string, number>;
   reviewed: number; unchanged: number; rejected: number; manual: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
@@ -548,10 +559,20 @@ function eligibleInScope(limit: number, ids: string[] | null) {
     WHERE ${eligiblePreview()}`, args: scope.args };
 }
 
-export function hasEligibleBpmPreview(limit: number, ids: string[] | null) {
+export function bpmApprovalBatch(limit: number, ids: string[] | null) {
   refreshPendingTrust();
   const query = eligibleInScope(limit, ids);
-  return !!requireDb().prepare(query.sql + ' LIMIT 1').get(...query.args);
+  const rows = requireDb().prepare(query.sql.replace('SELECT s.id FROM selected s',
+    "SELECT s.id, json_extract(r.preview_json, '$.token') AS token FROM selected s") + ' ORDER BY s.id')
+    .all(...query.args) as { id: string; token: string }[];
+  const served = servedFilter();
+  const entries = rows.filter(r => r.token && (!served || served(r.id)));
+  const token = createHash('sha256').update(JSON.stringify([getDbNonce(), limit, ids, entries])).digest('hex');
+  return { token, entries, count: entries.length };
+}
+
+export function hasEligibleBpmPreview(limit: number, ids: string[] | null) {
+  return bpmApprovalBatch(limit, ids).count > 0;
 }
 export function bpmReviewJob() { return job; }
 export function bpmReviewBusy() { return job?.status === 'running' || job?.status === 'cancelling'; }
@@ -563,7 +584,7 @@ export function cancelBpmReview() {
 
 function newRun(mode: Job['mode']): Job {
   return { batch: randomUUID(), status: 'running', mode, total: 0, processed: 0, suggested: 0,
-    protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {},
+    protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {}, tailRejectionReasons: {},
     pulseScored: 0, pulseRefined: 0, pulseFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
 }
@@ -573,9 +594,6 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const db = requireDb();
   const nonce = getDbNonce();
   const upgrade = run.mode !== 'preview';
-  // A failed or cancelled refresh must never leave an older pending change eligible.
-  db.prepare(`DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL
-    AND (? = 0 OR (preview_json IS NOT NULL AND json_extract(preview_json, '$.reason') IS NULL))`).run(id, Number(upgrade));
   let result: LibrosaTempos;
   if (measuredResult) result = measuredResult;
   else {
@@ -587,13 +605,18 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
   if (run.status !== 'running') { run.skipped++; return; }
+  if (result.reason === 'stale-tail-window') result = { ...result, reason: undefined, tail: undefined, stale_tail_window: true };
+  if (result.tail?.rejection) {
+    const reason = result.tail.rejection;
+    run.tailRejectionReasons[reason] = (run.tailRejectionReasons[reason] ?? 0) + 1;
+  }
   if (result.duration_reconciled) run.durationReconciled++;
   if (result.stale_tail_window || result.reason === 'stale-tail-window') run.staleTail++;
   const change = result.reason || !result.source_sha256 ? null : proposal(s, result, stats);
   if (!change) {
     run.rejected++;
     // An unavailable backend or an interrupted download must remain retryable.
-    if (upgrade && (result.reason === 'recording-too-long' || (!result.reason && result.source_sha256))) {
+    if (upgrade && !review(id) && (result.reason === 'recording-too-long' || (!result.reason && result.source_sha256))) {
       commitUpgrade(s, result, null, run, stats, true);
     }
     const reason = result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
@@ -601,10 +624,6 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
       'missing-source-hash', 'no-qualified-tempo'];
     const key = known.includes(reason) ? reason : 'other';
     run.rejectionReasons[key] = (run.rejectionReasons[key] ?? 0) + 1;
-  }
-  else if (change === 'unchanged') {
-    if (!upgrade || commitUpgrade(s, result, null, run, stats)) run.unchanged++;
-    else run.skipped++;
   }
   else {
     if (!change.grid) {
@@ -650,10 +669,20 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
             if (!score.switched) run.pulseRefined++;
           }
         }
+        const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
+        preview.measurement = { version: 'librosa-refined-v1', raw,
+          refined: { track: raw.track == null ? null : change.bpm,
+            head: raw.head == null ? null : wasManual ? raw.head : preview.after.head,
+            tail: raw.tail == null ? null : wasManual ? raw.tail : preview.after.tail ?? preview.previousTail }, scoring: 'scored' };
         run.pulseScored++;
       } catch {
         // Retain the ordinary proposal when scoring is unavailable.
         run.pulseFailed++;
+        change.preview.measurement = { version: 'librosa-refined-v1',
+          raw: { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) },
+          refined: { track: null, head: null, tail: null }, scoring: 'failed' };
+        change.preview.pulseReason = 'Pulse scoring unavailable';
+        change.preview.reason = change.preview.pulseReason;
         if (upgrade) {
           run.failed++;
           return;
@@ -662,6 +691,25 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     }
     if (run.status !== 'running') { run.skipped++; return; }
     if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+    const complete = change.preview.measurement?.scoring === 'scored' && !result.stale_tail_window
+      && Object.values(change.preview.measurement.raw).every(v => v != null);
+    // Preserve an existing listening decision when the new evidence is incomplete.
+    const prior = review(id);
+    if (prior && !prior.decision && !complete) { run.skipped++; return; }
+    const before = change.preview.before;
+    const after = change.preview.after;
+    if (change.bpm === s.bpm && before.track === after.track && before.head === after.head && before.tail === after.tail
+      && change.preview.measurement?.scoring === 'scored') {
+      if (complete || (upgrade && !prior)) {
+        if (upgrade) {
+          if (!commitUpgrade(s, result, null, run, stats)) { run.skipped++; return; }
+        } else db.transaction(() => {
+          if (matches(s, snapshot(id))) db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(id);
+        }).immediate();
+      }
+      run.unchanged++;
+      return;
+    }
     if (upgrade) {
       const saved = commitUpgrade(s, result, change, run, stats);
       if (!saved) { run.skipped++; return; }
@@ -814,11 +862,14 @@ export function libraryBpmPass() {
 // Maintenance refuses a start. Other analyzer jobs pause a running scan between tracks.
 export function startBpmReview(
   mode: Job['mode'], limit: number, ids: string[] | null, maintenanceBusy: () => boolean,
-  mustWait: () => boolean = maintenanceBusy,
+  mustWait: () => boolean = maintenanceBusy, approvalToken?: string,
 ) {
   const db = getDb();
   if (!db || bpmReviewBusy() || maintenanceBusy()) return false;
   refreshPendingTrust();
+  const approval = mode === 'apply' ? bpmApprovalBatch(limit, ids) : null;
+  if (mode === 'apply' && (!approval?.count || approval.token !== approvalToken)) return false;
+  const approvalTokens = new Map(approval?.entries.map(e => [e.id, e.token]));
   const stats = bpmTrustStats();
   const nonce = getDbNonce();
   const run = newRun(mode);
@@ -828,11 +879,8 @@ export function startBpmReview(
     let quiet: QuietState = { quietSince: null };
     try {
       const selected = selectedScope(limit, ids);
-      const rows = upgrade ? upgradeScope(limit, ids, mode === 'remeasure') : mode === 'preview'
-        ? db.prepare(`${selected.sql} SELECT id FROM selected`).all(...selected.args) as { id: string }[]
-        : db.prepare(`${selected.sql} SELECT s.id FROM selected s JOIN bpm_review r ON r.track_id = s.id
-          WHERE r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL`)
-          .all(...selected.args) as { id: string }[];
+      const rows = approval ? approval.entries : upgrade ? upgradeScope(limit, ids, mode === 'remeasure')
+        : db.prepare(`${selected.sql} SELECT id FROM selected`).all(...selected.args) as { id: string }[];
       const served = servedFilter();
       run.total = rows.length;
       if (upgrade && run.total) {
@@ -863,7 +911,7 @@ export function startBpmReview(
           if (mode === 'apply') {
             if (!r?.preview_json || r.decision) { run.skipped++; continue; }
             const preview: Preview = JSON.parse(r.preview_json);
-            if (!preview.reason && decideBpm(id, true, r.original_bpm, r.proposed_bpm, false, preview.token)) run.applied++;
+            if (!preview.reason && preview.token === approvalTokens.get(id) && decideBpm(id, true, r.original_bpm, r.proposed_bpm, false, approvalTokens.get(id))) run.applied++;
             else run.skipped++;
             continue;
           }

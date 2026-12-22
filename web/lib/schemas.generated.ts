@@ -357,6 +357,7 @@ export const bpmScanBodySchema = z.preprocess(
   body => body ?? {},
   z.object({
     mode: z.enum(['upgrade', 'remeasure', 'preview', 'apply'], { error: BPM_SCAN_ERROR }),
+    approvalToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     limit: bpmScanLimit(BPM_SCAN_ERROR),
     ids: bpmScanIds(BPM_SCAN_ERROR),
   }, { error: BPM_SCAN_ERROR }),

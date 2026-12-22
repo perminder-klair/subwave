@@ -36,7 +36,7 @@ import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
 import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
-import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, hasEligibleBpmPreview, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
+import { bpmScanHistory, undoBpmScan, bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, bpmApprovalBatch, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
 import {
   bpmUndoScanSchema, type BpmUndoScan, bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
   type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
@@ -92,15 +92,16 @@ router.post('/library/suspect-bpm/undo-scan', requireAdmin, validateBody(bpmUndo
 
 router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
   const { limit, ids } = req.body as BpmAvailabilityBody;
-  return res.json({ canApply: hasEligibleBpmPreview(limit, ids ?? null) });
+  const { token, count } = bpmApprovalBatch(limit, ids ?? null);
+  return res.json({ canApply: count > 0, token, count });
 });
 
 router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { mode, limit, ids } = req.body as BpmScanBody;
-  if (mode === 'apply' && !hasEligibleBpmPreview(limit, ids ?? null)) {
-    return res.status(409).json({ error: 'No eligible pending previews in this scope. Run a BPM preview first.' });
+  const { mode, limit, ids, approvalToken } = req.body as BpmScanBody;
+  if (mode === 'apply' && (!approvalToken || bpmApprovalBatch(limit, ids ?? null).token !== approvalToken)) {
+    return res.status(409).json({ error: 'The eligible previews changed. Refresh and confirm again.' });
   }
-  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait)) {
+  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait, approvalToken)) {
     return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
   }
   return res.status(202).json({ job: bpmReviewJob() });

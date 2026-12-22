@@ -23,6 +23,7 @@ type Suggestion = Track & {
 };
 type Job = {
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
+  tailRejectionReasons?: Record<string, number>;
   mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
   protectedGrid: number;
   pulseScored?: number; pulseRefined?: number; pulseFailed?: number;
@@ -46,7 +47,7 @@ export default function SuspectBpmTab() {
   const [advanced, setAdvanced] = useState(false);
   const [idsText, setIdsText] = useState('');
   const [pending, setPending] = useState(false);
-  const [confirmApply, setConfirmApply] = useState(false);
+  const [confirmApply, setConfirmApply] = useState<{ token: string; count: number } | null>(null);
   const [error, setError] = useState('');
   const [adjustments, setAdjustments] = useState<Record<string, BpmChoices>>({});
   const query = useAdminQuery<Response>({
@@ -61,7 +62,7 @@ export default function SuspectBpmTab() {
   const ids = scope === 'ids' ? [...new Set(idsText.split(/[\s,]+/).filter(Boolean))] : undefined;
   const limit = scope === 'all' || scope === 'ids' ? 0 : Number(scope);
   const validScope = ids == null || (ids.length > 0 && ids.length <= 10000);
-  const availability = useAdminQuery<{ canApply: boolean }>({
+  const availability = useAdminQuery<{ canApply: boolean; token: string; count: number }>({
     key: ['library', 'suspect-bpm-availability', limit, ids ?? null],
     path: '/library/suspect-bpm/availability',
     init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit, ids }) },
@@ -91,7 +92,7 @@ export default function SuspectBpmTab() {
     if (mode === 'apply' && !canApply) return;
     setConfirmUndo('');
     setView('review');
-    void post('/scan', { mode, limit, ids });
+    void post('/scan', { mode, limit, ids, ...(mode === 'apply' && { approvalToken: confirmApply?.token }) });
   }
 
   function decide(row: Suggestion, accept: boolean, choices?: BpmChoices) {
@@ -108,7 +109,7 @@ export default function SuspectBpmTab() {
           <p className="text-muted">Scan &amp; upgrade checks tracks due for an update. It measures the whole track (Track), opening (Head) and ending (Tail). Uncertain changes go to Manual review. Your decisions and protected values stay in place.</p>
           <label className="flex flex-wrap items-center gap-2">
             <span>Tracks to scan</span>
-            <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(false); }} disabled={running || pending}
+            <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(null); }} disabled={running || pending}
               className="border border-[var(--separator-strong)] bg-bg px-2 py-1">
               <option value="100">100 tracks</option>
               <option value="1000">1,000 tracks</option>
@@ -116,7 +117,7 @@ export default function SuspectBpmTab() {
               <option value="ids">Track IDs</option>
             </select>
           </label>
-          {scope === 'ids' && <textarea aria-label="Track IDs" value={idsText} onChange={e => { setIdsText(e.target.value); setConfirmApply(false); }}
+          {scope === 'ids' && <textarea aria-label="Track IDs" value={idsText} onChange={e => { setIdsText(e.target.value); setConfirmApply(null); }}
             placeholder="Track IDs separated by commas or spaces" className="border border-[var(--separator-strong)] bg-bg p-2" />}
           <div className="flex flex-wrap gap-2">
             <Btn sm disabled={pending || running || !validScope} onClick={() => scan('upgrade')}>Scan &amp; upgrade</Btn>
@@ -136,18 +137,18 @@ export default function SuspectBpmTab() {
               {undone != null && ` · ${undone} restored`}
             </p>)}
           </details>}
-          <details onToggle={e => { setAdvanced(e.currentTarget.open); setConfirmApply(false); }}>
+          <details onToggle={e => { setAdvanced(e.currentTarget.open); setConfirmApply(null); }}>
             <summary className="cursor-pointer">Advanced scan options</summary>
             <p className="my-2 text-xs text-muted">Re-measure includes current and unavailable tracks and saves confident changes. Preview measures the selected scope without saving BPMs. Apply saves eligible previews only.</p>
             <div className="flex flex-wrap gap-2">
               <Btn sm disabled={pending || running || !validScope} onClick={() => scan('remeasure')}>Re-measure &amp; upgrade</Btn>
               <Btn sm disabled={pending || running || !validScope} onClick={() => scan('preview')}>Preview only</Btn>
-              <Btn sm disabled={pending || running || !canApply} onClick={() => setConfirmApply(true)}>Apply eligible changes</Btn>
+              <Btn sm disabled={pending || running || !canApply} onClick={() => setConfirmApply(availability.data ? { token: availability.data.token, count: availability.data.count } : null)}>Apply eligible changes</Btn>
             </div>
-          {confirmApply && canApply && <div role="alert" className="flex flex-wrap items-center gap-2 border border-[var(--separator-strong)] p-2">
-            <span>Save eligible Track, Head and Tail changes from pending previews in this scope?</span>
-            <Btn sm disabled={pending || running || !canApply} onClick={() => { setConfirmApply(false); scan('apply'); }}>Confirm apply</Btn>
-            <Btn sm onClick={() => setConfirmApply(false)}>Cancel</Btn>
+          {confirmApply && <div role="alert" className="flex flex-wrap items-center gap-2 border border-[var(--separator-strong)] p-2">
+            <span>{confirmApply.token === availability.data?.token ? `Save ${confirmApply.count} eligible previews?` : 'The eligible previews changed. Cancel and confirm again.'}</span>
+            <Btn sm disabled={pending || running || !canApply || confirmApply.token !== availability.data?.token} onClick={() => { scan('apply'); setConfirmApply(null); }}>Confirm apply</Btn>
+            <Btn sm onClick={() => setConfirmApply(null)}>Cancel</Btn>
           </div>}
           </details>
           {query.data?.trust && <details className="text-xs text-muted">
@@ -187,6 +188,12 @@ export default function SuspectBpmTab() {
                 {job.staleTail} stale Tail windows · Head and Track retained when available
                 {job.durationReconciled != null && ` · ${job.durationReconciled} decoded durations used`}
               </div>}
+              {job.mode !== 'apply' && job.tailRejectionReasons && Object.keys(job.tailRejectionReasons).length > 0 &&
+                <div>Tail measurements unavailable · {Object.entries(job.tailRejectionReasons).map(([reason, count]) =>
+                  `${count} ${({ 'invalid-pulse': 'invalid pulse', 'too-few-beats': 'too few beats',
+                    'invalid-timestamps': 'invalid timestamps', 'irregular-intervals': 'irregular intervals',
+                    'unstable-spans': 'unstable spans', 'pulse-fit-mismatch': 'pulse fit mismatch' } as Record<string, string>)[reason] ?? reason}`
+                ).join(' · ')}</div>}
               {job.mode !== 'apply' && job.rejectionReasons && Object.keys(job.rejectionReasons).length > 0 &&
                 <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>
                   ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',

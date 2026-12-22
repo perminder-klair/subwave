@@ -3104,24 +3104,29 @@ def _span_tempo(times):
     return 480.0 / float(consistent.mean())
 
 
-def librosa_local_candidate(raw, frames, sr, hop_length=512):
+def librosa_local_candidate(raw, frames, sr, hop_length=512, *, diagnostics=None):
     """Fit the local pulse without changing its octave. None means insufficient evidence."""
     import numpy as np
 
-    if raw is None or not np.isfinite(raw) or not 30 <= raw <= 300 or sr <= 0:
+    def reject(reason):
+        if diagnostics is not None:
+            diagnostics["rejection"] = reason
         return None
+
+    if raw is None or not np.isfinite(raw) or not 30 <= raw <= 300 or sr <= 0:
+        return reject("invalid-pulse")
     times = np.asarray(frames, dtype=np.float64) * hop_length / sr
     if times.size < 12 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
-        return None
+        return reject("too-few-beats" if times.size < 12 else "invalid-timestamps")
     # Check individual intervals too. Alternating short and long gaps can
     # produce a perfectly regular eight-beat span.
     intervals = np.diff(times)
     period = float(np.median(intervals))
     if period <= 0 or np.mean(np.abs(intervals / period - 1) <= .08) < .85:
-        return None
+        return reject("irregular-intervals")
     fitted = _span_tempo(times)
     if fitted is None or abs(fitted / raw - 1) > .05:
-        return None
+        return reject("unstable-spans" if fitted is None else "pulse-fit-mismatch")
     return round(fitted, 1)
 
 
@@ -3255,8 +3260,9 @@ def compare_librosa_tempos(librosa, req):
                 return {"raw": None, "candidate": None}
             tempo, frames, accent = pulse_track(librosa, samples, sr)
             raw = round(float(np.atleast_1d(tempo)[0]), 1)
-            candidate = librosa_local_candidate(raw, frames, sr)
-            return {"accent": accent, "raw": raw if 30 <= raw <= 300 else None,
+            diagnostics = {}
+            candidate = librosa_local_candidate(raw, frames, sr, diagnostics=diagnostics)
+            return {**diagnostics, "accent": accent, "raw": raw if 30 <= raw <= 300 else None,
                     "candidate": candidate,
                     "supporting": supporting_edge_tempo(raw, frames, sr) if candidate is None else None}
         head = local(y[:int(ANALYZE_SECONDS * sr)])
@@ -3286,6 +3292,9 @@ def compare_librosa_tempos(librosa, req):
         track = librosa_track_candidate(beats, duration)
         head = contextual_edge(head, beats, 0, ANALYZE_SECONDS, track)
         tail = contextual_edge(tail, beats, end - OUTRO_SECONDS, end, track)
+        for edge in (head, tail):
+            if edge and edge.get("candidate") is not None:
+                edge.pop("rejection", None)
         track["accent"] = accent
         if duration < 30:
             track["bpm"] = None
