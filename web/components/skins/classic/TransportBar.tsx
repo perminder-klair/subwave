@@ -25,7 +25,7 @@ export interface TransportBarProps {
   signalQuality: SignalQuality;
   /** Current station listener count — shown as text in the signal readout. */
   listeners: number | null;
-  /** The waveform paints its bars here too, behind the deck's glass. */
+  /** The waveform paints its bars here too, as the deck's glow. */
   underglowRef?: RefObject<HTMLCanvasElement | null>;
 }
 
@@ -213,12 +213,14 @@ export default memo(function TransportBar({
       // fills to the screen edge with no page bg peeking through.
       className="absolute inset-x-0 bottom-0 z-20"
     >
-      {/* What the glass has to blur: the page behind the deck is empty. Its
-          sides are the waveform band's, so the played part ends under itself. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 left-4 opacity-[0.34] sm:right-32 sm:left-8">
-        <canvas ref={underglowRef} width={UNDERGLOW_W} height={UNDERGLOW_H} className="h-full w-full" />
-      </div>
-      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--deck-fill)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] shadow-[var(--glass-rim)] [backdrop-filter:var(--glass-frost)] [-webkit-backdrop-filter:var(--glass-frost)] [border-top:1px_solid_var(--fz-edge)]">
+      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--fz-panel)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] shadow-[var(--glass-rim)] [border-top:1px_solid_var(--fz-edge)]">
+        {/* The waveform's light, carried on down. Its sides are the band's, so
+            the played part ends under itself; the canvas is one of its own 40
+            columns wider at each end (see UNDERGLOW_W). One strength in light
+            and dark, unlike the band: the labels sit on this one. */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 left-4 opacity-[0.07] sm:right-32 sm:left-8">
+          <canvas ref={underglowRef} width={UNDERGLOW_W} height={UNDERGLOW_H} className="absolute inset-y-0 -left-[2.5%] h-full w-[105%]" />
+        </div>
         <div className="relative flex flex-col items-center justify-center gap-1.5 px-4 pt-1 pb-2 md:px-5 md:pt-1 md:pb-2.5 lg:gap-2 lg:px-6 lg:pt-1.5 lg:pb-3">
           <span className="v3-caption hidden text-muted lg:block">Power</span>
           <m.button

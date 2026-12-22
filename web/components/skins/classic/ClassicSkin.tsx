@@ -154,7 +154,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
     } catch {}
   }, []);
 
-  // One set of bars, two canvases: the band, and the light behind the deck.
+  // One set of bars, two canvases: the band, and the glow inside the deck.
   const underglowRef = useRef<HTMLCanvasElement | null>(null);
 
   // Increments only on keyboard-driven adjusts (TransportBar pulses off it).
