@@ -567,10 +567,6 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
     }
   };
 
-  const I = 'var(--ink)';
-  const sectionLabel: CSSProperties = {
-    fontSize: 11, letterSpacing: '0.22em', textTransform: 'uppercase', fontWeight: 700, color: I,
-  };
   const trans = 'all .12s cubic-bezier(.2,.7,.2,1)';
 
   const presetStyle = (active: boolean, i: number): CSSProperties => ({
@@ -592,7 +588,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
     border: `1px solid ${on ? 'var(--accent)' : 'color-mix(in oklab, var(--ink) 35%, transparent)'}`,
   });
   const inputBase: CSSProperties = {
-    border: '1px solid var(--ink)', background: 'var(--field)', color: 'var(--ink)',
+    border: '1px solid var(--color-input)', background: 'var(--color-field)', color: 'var(--ink)',
   };
 
   const headerTitle = (
@@ -732,7 +728,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                             onBlur={field.onBlur}
                             ref={field.ref}
                             placeholder="moon-phase"
-                            style={{ ...inputBase, padding: '8px 12px', fontSize: 13, fontWeight: 700, letterSpacing: '0.04em', width: 200, maxWidth: '100%', borderColor: fieldState.error ? 'var(--accent)' : 'var(--ink)' }}
+                            style={{ ...inputBase, padding: '8px 12px', fontSize: 13, fontWeight: 700, letterSpacing: '0.04em', width: 200, maxWidth: '100%', borderColor: fieldState.error ? 'var(--accent)' : 'var(--color-input)' }}
                           />
                         </label>
                         {fieldState.error && (
@@ -749,7 +745,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
 
             {/* When it airs: the gap it keeps, and a clock it can also fire on. */}
             <div className="sw-section">
-              <div style={sectionLabel}>WHEN IT AIRS</div>
+              <div className="sw-head">WHEN IT AIRS</div>
               <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:gap-8">
                 <div className="grid content-start gap-2.5 border border-ink/25 p-4">
                   <div className="flex items-baseline justify-between gap-3">
@@ -848,7 +844,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                 voice override is ignored by a co-hosted discussion, where each
                 line speaks in its roster persona's own voice. */}
             <div className="sw-section">
-              <div style={sectionLabel}>HOW IT AIRS</div>
+              <div className="sw-head">HOW IT AIRS</div>
               <div className="mt-4 grid gap-3 md:grid-cols-3">
                 <Controller
                   control={control}
@@ -981,7 +977,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                     const aria = fieldAria(baseId, fieldState.error);
                     return (
                       <>
-                        <div {...aria.labelledByProps} style={sectionLabel}>WHEN IT CAN AIR</div>
+                        <div {...aria.labelledByProps} className="sw-head">WHEN IT CAN AIR</div>
                         <div {...aria.groupProps} style={{ display: 'flex', flexWrap: 'wrap', marginTop: 16 }}>
                           {([['any', 'ANY TIME'], ['commute', 'COMMUTE ONLY']] as const).map(([w, lbl], i) => (
                             <button key={w} type="button" onClick={() => field.onChange(w)} style={presetStyle(field.value === w, i)}>{lbl}</button>
@@ -1002,7 +998,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
 
             {configFields.length > 0 && (
               <div className="sw-section">
-                <div style={sectionLabel}>SKILL SETTINGS</div>
+                <div className="sw-head">SKILL SETTINGS</div>
                 {/* Top-aligned: each field is label, input, then an optional hint, so
                     aligning the tops lines the labels and the inputs up across a row
                     whatever hint hangs under a neighbour. A number field has a fixed
@@ -1047,7 +1043,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                   const aria = fieldAria(baseId, fieldState.error);
                   return (
                     <>
-                      <div {...aria.labelledByProps} style={sectionLabel}>CONTEXT THE DJ MAY MENTION</div>
+                      <div {...aria.labelledByProps} className="sw-head">CONTEXT THE DJ MAY MENTION</div>
                       <div {...aria.groupProps} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16 }}>
                         {knownContext.map(cf => {
                           const on = field.value.includes(cf);
@@ -1087,7 +1083,7 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
                   const aria = fieldAria(baseId, fieldState.error);
                   return (
                     <>
-                      <div {...aria.labelledByProps} style={sectionLabel}>TAGS</div>
+                      <div {...aria.labelledByProps} className="sw-head">TAGS</div>
                       <div {...aria.groupProps} className="mt-4 max-w-[720px]">
                         <TagField
                           value={field.value}
@@ -1115,8 +1111,8 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
 
             {isEdit && roster.length > 0 && (
               <div className="sw-section">
-                <div className="flex flex-wrap items-baseline justify-between gap-3">
-                  <div style={sectionLabel}>WHICH DJS RUN IT</div>
+                <div className="sw-head">
+                  <div>WHICH DJS RUN IT</div>
                   <div className="flex items-baseline gap-3 text-[10px] font-bold tracking-[0.16em] uppercase">
                     <span className="mono-num text-muted">{assigned.length} of {roster.length}</span>
                     <button type="button" className="text-muted hover:text-ink disabled:opacity-40" disabled={assigned.length === roster.length} onClick={() => setAssigned(roster.map(p => p.id))}>All</button>
@@ -1169,8 +1165,8 @@ export default function SkillEditModal({ mode, skill, personas, tagSuggestions, 
             )}
 
             <div className="sw-section">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <div style={sectionLabel}>THE BRIEF · WHAT THE DJ SAYS, AND WHEN TO STAY SILENT</div>
+              <div className="sw-head">
+                <div>THE BRIEF · WHAT THE DJ SAYS, AND WHEN TO STAY SILENT</div>
                 {!custom && defaults && (
                   <button
                     type="button"
