@@ -32,3 +32,22 @@ test('unverified sources and invalid readings remain absent', () => {
     tail: { raw: 400, candidate: 400 } }, { ...score, bpm: 0 }),
     { track: null, head: null, tail: null });
 });
+
+test('corroborated subdivisions are corrected while a matching exit preserves the Tail', () => {
+  const steady: LibrosaTempos = { ...result,
+    track: { bpm: 120, median: 120, support: .95, sections: [] },
+    head: { raw: 119, candidate: 119 }, tail: { raw: 60, candidate: 60 },
+  };
+  const pulse: PulseScore = { ...score, bpm: 120, switched: false };
+  assert.deepEqual(newTrackBpm(steady, pulse), { track: 120, head: 119, tail: 120 });
+  assert.deepEqual(newTrackBpm({ ...steady, exit_pulse: { fit: 60, peak: 30 } }, pulse),
+    { track: 120, head: 119, tail: 60 });
+  assert.deepEqual(newTrackBpm({ ...steady, stale_tail_window: true }, pulse),
+    { track: 120, head: 119, tail: null });
+});
+
+test('a different qualified edge stays independent without a matching subdivision', () => {
+  const pulse: PulseScore = { ...score, bpm: 120, switched: false };
+  assert.deepEqual(newTrackBpm({ ...result, head: { raw: 119, candidate: 119 },
+    tail: { raw: 97, candidate: 97 } }, pulse), { track: 120, head: 119, tail: 97 });
+});

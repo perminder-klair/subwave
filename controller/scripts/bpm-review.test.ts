@@ -628,6 +628,25 @@ test('fresh tagging and upgrades produce the same readings regardless of the old
   }
 });
 
+test('corroborated edge correction is shared by tagging and upgrades and can be undone', async () => {
+  const ids = ['edge-new', 'edge-old'];
+  for (const id of ids) db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(ids[1]);
+  comparisonOverride = { track: { bpm: 120, support: .95 }, head: { candidate: 119 }, tail: { candidate: 60 } };
+  try {
+    await review.libraryBpmPass()(ids[0], () => db.upsertTrackAnalysis(ids[0], { bpm: 99 }));
+    assert.ok(review.startBpmReview('upgrade', 0, [ids[1]], () => false));
+    await waitForJob();
+    const read = sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?');
+    for (const id of ids) assert.deepEqual(read.get(id), { bpm: 120, track_bpm: 120, head_bpm: 119, tail_bpm: 120 });
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+    assert.deepEqual(read.get(ids[1]), { bpm: 90, track_bpm: 90, head_bpm: 90, tail_bpm: 90 });
+  } finally {
+    comparisonOverride = undefined;
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
 test('batch undo restores the previous pending review as well as the old readings', async () => {
   const id = 'undo-pending';
   db.upsertTrackMeta(id, { title: id, duration: 200 });

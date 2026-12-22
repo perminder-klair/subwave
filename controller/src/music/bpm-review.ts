@@ -305,7 +305,7 @@ let job: Job | null = null;
 
 // A version belongs to the recording and the actual saved readings. A new
 // file, changed grid or later acoustic write invalidates it without a reset.
-const BPM_VERSION = 2;
+const BPM_VERSION = 3;
 const currentUpgrade = `u.version = ${BPM_VERSION} AND u.stamp = ${BPM_STAMP_SQL}
   AND u.revision IS g.revision AND u.bpm = t.bpm AND u.state = ${state}
   AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
@@ -543,7 +543,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,
-    sha: result.source_sha256!, measured: raw, freshAssessment: true,
+    sha: result.source_sha256!, measured: raw, freshAssessment: true, correction: assessment.correction ?? undefined,
     ...(reason && { pulseReason: reason }),
     measurement: { version: 'librosa-refined-v1', scoring: 'scored', raw, refined: values },
     ...(result.windows && result.duration_s && { timeline: { duration: result.duration_s, ...result.windows } }),

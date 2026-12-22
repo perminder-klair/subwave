@@ -1,19 +1,23 @@
+import { freshEdgeCorrection } from './bpm-fresh-edges.js';
 import { scoreLibrosaPulse, type LibrosaTempos, type PulseScore, type PulseScoreContext } from './analyzer.js';
 
 const valid = (v: number | null | undefined): number | null =>
   v != null && Number.isFinite(v) && v >= 30 && v <= 300 ? v : null;
 
-// New recordings have no catalogue baseline. A Track pulse decision must
-// never replace an independently measured Head or Tail.
+// New recordings have no catalogue baseline. Adjust an independently measured
+// edge only when the other two readings corroborate its subdivision.
 export function newTrackBpm(result: LibrosaTempos, score: PulseScore | null) {
   const empty = { track: null, head: null, tail: null };
   if (result.reason || !result.source_sha256) return empty;
   const track = valid(result.track?.bpm);
-  return {
+  const values = {
     track: track && score ? valid(score.bpm) : null,
     head: valid(result.head?.candidate),
     tail: result.stale_tail_window ? null : valid(result.tail?.candidate),
   };
+  const correction = freshEdgeCorrection(values, result);
+  if (correction) values[correction.edge] = correction.bpm;
+  return values;
 }
 
 // Score the acoustic evidence without giving the model a catalogue preference.
@@ -36,9 +40,14 @@ export async function assessFreshLibrosa(id: string, result: LibrosaTempos) {
   if (!context) return null;
   if (!result.pulse_evidence) throw new Error('Pulse scoring unavailable');
   const score = await scoreLibrosaPulse(id, result.pulse_evidence, context);
+  const correction = freshEdgeCorrection({
+    track: valid(result.track?.bpm) ? valid(score.bpm) : null,
+    head: valid(result.head?.candidate),
+    tail: result.stale_tail_window ? null : valid(result.tail?.candidate),
+  }, result);
   const values = newTrackBpm(result, score);
   // Without a qualified whole-track pulse, conflicting edges need a listener.
   const reason = !values.track && values.head && values.tail
     && Math.abs(values.head / values.tail - 1) > .05 ? 'Head and Tail disagree without a qualified Track' : null;
-  return { values, score, reason, catalogue: values.track ?? values.head };
+  return { values, score, reason, correction, catalogue: values.track ?? values.head };
 }
