@@ -26,7 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import StemCacheUsageCard from './StemCacheUsageCard';
-import { STEM_CACHE_CONFIRM, StemCacheField } from './settings/StemCacheField';
+import { STEM_CACHE_CONFIRM, StemCacheField, stemCacheWrite } from './settings/StemCacheField';
 import StemCacheCleanupPanel from './StemCacheCleanupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
 import DbMaintenancePanel from './DbMaintenancePanel';
@@ -933,14 +933,10 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
 
                   <StemCacheField
                     stemsEnabled={form.transitions.stemsEnabled}
-                    legacy={form.transitions.stemCache}
-                    newStyle={form.transitions.cacheNewStyleStems}
+                    transitions={form.transitions}
                     onChange={id => {
                       if (id === 'on') setConfirmStemCache(true);
-                      else setForm(f => f ? {
-                        ...f,
-                        transitions: { ...f.transitions, stemCache: false, cacheNewStyleStems: false },
-                      } : f);
+                      else setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, false) } : f);
                     }}
                   />
 
@@ -2036,10 +2032,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         description={STEM_CACHE_CONFIRM.description}
         confirmLabel="Enable cache"
         cancelLabel="Cancel"
-        onConfirm={() => setForm(f => f ? {
-          ...f,
-          transitions: { ...f.transitions, stemCache: true, cacheNewStyleStems: true },
-        } : f)}
+        onConfirm={() => setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, true) } : f)}
       />
       <V3AlertDialog
         open={confirmStemBudget}

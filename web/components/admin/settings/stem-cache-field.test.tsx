@@ -6,8 +6,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { STEM_CACHE_CONFIRM, StemCacheField } from './StemCacheField';
 
-const render = (props: { stemsEnabled: boolean; legacy: boolean; newStyle: boolean }) =>
-  renderToStaticMarkup(createElement(StemCacheField, { ...props, onChange: () => {} }));
+const render = ({ stemsEnabled, legacy, newStyle }: { stemsEnabled: boolean; legacy: boolean; newStyle: boolean }) =>
+  renderToStaticMarkup(createElement(StemCacheField, {
+    stemsEnabled, transitions: { stemsStyle: 'new-style', stemCache: legacy, cacheNewStyleStems: newStyle }, onChange: () => {},
+  }));
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|\s+/g, ' ')
   .replace(/&#x27;|&rsquo;/g, '\u2019').replace(/&ndash;/g, '\u2013');
 

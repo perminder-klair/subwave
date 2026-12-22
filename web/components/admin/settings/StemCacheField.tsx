@@ -18,20 +18,40 @@ export const STEM_CACHE_CONFIRM = {
     + 'later analysis runs separate every track that has no stems yet. Both count against the stem cache budget.',
 };
 
-export function StemCacheField({ stemsEnabled, legacy, newStyle, onChange }: {
+/** The form fields the switch reads and writes. */
+export interface StemCacheFields {
+  stemsStyle: 'legacy' | 'new-style';
+  stemCache: boolean;
+  cacheNewStyleStems: boolean;
+}
+
+/** What the switch shows: on, off, or null (neither tab) while the two stored
+ *  values differ. */
+export function stemCacheShown(t: StemCacheFields): boolean | null {
+  return t.stemCache === t.cacheNewStyleStems ? t.stemCache : null;
+}
+
+/** What a press of On or Off writes to the form. */
+export function stemCacheWrite<T extends StemCacheFields>(t: T, on: boolean): T {
+  return { ...t, stemCache: on, cacheNewStyleStems: on };
+}
+
+export function StemCacheField({ stemsEnabled, transitions, onChange }: {
   stemsEnabled: boolean;
-  legacy: boolean;
-  newStyle: boolean;
+  transitions: StemCacheFields;
   onChange: (id: 'on' | 'off') => void;
 }) {
   if (!stemsEnabled) return null;
+  const legacy = transitions.stemCache;
+  const newStyle = transitions.cacheNewStyleStems;
+  const shown = stemCacheShown(transitions);
   return (
     <div className="field">
       <Label>Stem cache</Label>
       <Seg
         aria-label="Stem cache"
         options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
-        value={legacy === newStyle ? legacy ? 'on' : 'off' : ''}
+        value={shown === null ? '' : shown ? 'on' : 'off'}
         onChange={id => onChange(id === 'on' ? 'on' : 'off')}
       />
       <div className="field-hint">
