@@ -40,6 +40,11 @@ const WORK: Record<Job['kind'], { doing: string; name: string }> = {
 
 export const jobActive = (job: Job | null | undefined) => job?.status === 'running' || job?.status === 'cancelling';
 
+/** The Library page shows this same card while a job runs and after one fails,
+ *  so a failure and its error stay in sight there; a finished or cancelled run
+ *  stays on the Stems page alone (library/BeatGridControls.tsx BeatGridLibraryJob). */
+export const jobShownOnLibrary = (job: Job | null | undefined) => jobActive(job) || job?.status === 'failed';
+
 export function jobTitle(job: Job): string {
   const { doing, name } = WORK[job.kind];
   switch (job.status) {

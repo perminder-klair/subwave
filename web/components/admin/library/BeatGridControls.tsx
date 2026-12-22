@@ -11,6 +11,7 @@ import { Btn } from '../ui';
 import { beatGridsQueryKey as queryKey, settingsKeys } from '../settings/queries';
 import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
+import { StemsJob, jobShownOnLibrary } from '../stems/StemsJob';
 
 const endpoint = '/library/beat-grids';
 const number = new Intl.NumberFormat();
@@ -131,27 +132,16 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   );
 }
 
-// The Library page shows a job while it runs and after it fails, so a failure
-// and its error stay in sight; a finished or cancelled one leaves it.
+// The preparation job on the Library page is the Stems page's own card
+// (stems/StemsJob.tsx), so both pages show one job the same way. It shows while
+// a job runs and after one fails, so a failure and its error stay in sight. The
+// poll stays here: the job board reads its counts (JobBoard.tsx).
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} hideSettled />;
-}
-
-export function BeatGridJobStatus({ adminFetch, ready, hideSettled = false }: { adminFetch: AdminFetch; ready: boolean; hideSettled?: boolean }) {
-  const { data, action } = useBeatGrids(adminFetch, ready);
-  if (!data?.job) return null;
-  const active = data.job.status === 'running' || data.job.status === 'cancelling';
-  if (hideSettled && (data.job.status === 'complete' || data.job.status === 'cancelled')) return null;
-  return <section aria-label="Beat grid preparation job"
-    className={`grid gap-2 border p-3 ${active ? 'border-[var(--accent)] bg-field' : 'border-separator-strong'}`}>
-    <h3 className="flex items-center gap-2 text-[13px] font-bold text-ink">
-      <Activity size={15} /> Beat grid and transition preparation
-    </h3>
-    <BeatGridProgress job={data.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
-      onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
-    {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
-  </section>;
+  const { data, refetch } = useBeatGrids(adminFetch, ready);
+  const job = data?.job;
+  if (!job || !jobShownOnLibrary(job)) return null;
+  return <StemsJob job={job} adminFetch={adminFetch} onChanged={() => refetch()} />;
 }
 
 function BeatGridProgress({ job, onPause, onCancel, pending }: {
