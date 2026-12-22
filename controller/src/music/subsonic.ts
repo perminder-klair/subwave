@@ -16,6 +16,8 @@ import { libraryMountProven } from './library-mount.js';
 import { STALE_SOCKET_RETRY_MS } from '../util/fetch-timeout.js';
 import { fileTitle, MAX_REPORTED_TITLE_BYTES, normalizeTitle, titleVerdict } from './tag-title.js';
 import { firstAlbumArtistId } from './artist-credit.js';
+import type { MixInStamps, MixOutStamps } from './hot-mix-seam.js';
+import type { SafeOutStamps } from './safe-out-policy.js';
 
 function buildAuth() {
   const salt = crypto.randomBytes(8).toString('hex');
@@ -1323,7 +1325,7 @@ export function getPlayableUri(song, resolveProbeId: string | null = null) {
 export function escAnnotate(s) {
   return String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
-export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null; gridTransition?: GridTransition } = {}) {
+export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cueOutSec?: number | null; cueInSec?: number | null; resolveProbeId?: string | null; clipLeadSec?: number | null; clipCueLateSec?: number | null; localPath?: string | null; mixOut?: MixOutStamps | null; mixIn?: MixInStamps | null; mixCueLateSec?: number | null; mixOutLateSec?: number | null; safeOut?: Pick<SafeOutStamps, 'barSec' | 'leadSec'> | null; gridTransition?: GridTransition } = {}) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
@@ -1357,6 +1359,59 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   if (opts.clipCueLateSec != null && Number.isFinite(opts.clipCueLateSec) && opts.clipCueLateSec !== 0
     && opts.clipCueLateSec > -CUE_EARLY_MAX_SEC && opts.clipCueLateSec < CUE_LATE_MAX_SEC) {
     fields.push(`liq_clip_cue_late="${opts.clipCueLateSec.toFixed(6)}"`);
+  }
+  // DJ Hot Mix seam (music/hot-mix-seam.ts, radio.liq HOT MIX SEAMS). The
+  // outgoing track carries the pair id, the overlap and, on a split seam, its
+  // end ramp; the incoming one the same id and its start stretch. Times are
+  // output seconds since the track started, factors to six decimals. The
+  // planner stamps them only on a mixer that built the stretch.
+  if (opts.mixOut) {
+    fields.push(`liq_mix_out="${escAnnotate(opts.mixOut.id)}"`);
+    fields.push(`liq_mix_lead="${opts.mixOut.leadSec.toFixed(4)}"`);
+    if (opts.mixOut.end) {
+      fields.push(`liq_mix_end_tempo="${opts.mixOut.end.tempo.toFixed(6)}"`);
+      fields.push(`liq_mix_end_from="${opts.mixOut.end.fromSec.toFixed(4)}"`);
+      fields.push(`liq_mix_end_ramp="${opts.mixOut.end.rampSec.toFixed(4)}"`);
+    }
+    // Its OWN cue-in's landing: cue_out counts from where the cue-in was asked,
+    // so the track ends that much early or late, and the incoming side's wait
+    // moves with it (radio.liq, HOT MIX SEAM).
+    if (opts.mixOutLateSec != null && Number.isFinite(opts.mixOutLateSec) && opts.mixOutLateSec !== 0
+      && opts.mixOutLateSec > -CUE_EARLY_MAX_SEC && opts.mixOutLateSec < CUE_LATE_MAX_SEC) {
+      fields.push(`liq_mix_out_late="${opts.mixOutLateSec.toFixed(6)}"`);
+    }
+    // The bass pots (music/bass-pot-policy.ts): the outgoing bass tamed over
+    // the build, then swapped out. Without them both basses play through.
+    if (opts.mixOut.bassBuild && Number.isFinite(opts.mixOut.bassBuild.buildSec) && opts.mixOut.bassBuild.buildSec >= 0) {
+      fields.push('liq_mix_bass="build"');
+      fields.push(`liq_mix_build="${opts.mixOut.bassBuild.buildSec.toFixed(4)}"`);
+    }
+  }
+  // A Hot Mix safe transition (radio.liq HOT MIX SAFE OUT): the outgoing bar
+  // and the lead from the incoming start to its end. Beside a Hot Mix seam's
+  // own stamps it is that seam's fallback for a partner that does not arrive
+  // (safe-out-policy.ts fallbackForPlannedCut): the mixer takes the mix when
+  // the partner's id meets it, and the safe transition only when it does not.
+  if (opts.safeOut && opts.safeOut.barSec > 0 && opts.safeOut.leadSec > 0) {
+    fields.push(`liq_safe_out="${opts.safeOut.barSec.toFixed(4)}"`);
+    fields.push(`liq_safe_lead="${opts.safeOut.leadSec.toFixed(4)}"`);
+  }
+  if (opts.mixIn) {
+    fields.push(`liq_mix_in="${escAnnotate(opts.mixIn.id)}"`);
+    fields.push(`liq_mix_tempo="${opts.mixIn.tempo.toFixed(6)}"`);
+    fields.push(`liq_mix_hold="${opts.mixIn.holdSec.toFixed(4)}"`);
+    fields.push(`liq_mix_glide="${opts.mixIn.glideSec.toFixed(4)}"`);
+    // Its downbeat cue-in's landing, as the clip seam's (six decimals, the
+    // reader's bounds), under its own key: radio.liq reads each key on its own
+    // seam only.
+    if (opts.mixCueLateSec != null && Number.isFinite(opts.mixCueLateSec) && opts.mixCueLateSec !== 0
+      && opts.mixCueLateSec > -CUE_EARLY_MAX_SEC && opts.mixCueLateSec < CUE_LATE_MAX_SEC) {
+      fields.push(`liq_mix_cue_late="${opts.mixCueLateSec.toFixed(6)}"`);
+    }
+    // Where its bass swaps in (the bass pots).
+    if (opts.mixIn.punchSec != null && Number.isFinite(opts.mixIn.punchSec) && opts.mixIn.punchSec > 0) {
+      fields.push(`liq_mix_punch="${opts.mixIn.punchSec.toFixed(4)}"`);
+    }
   }
   // Per-track loudness gain offset, in the "<n> dB" form Liquidsoap's amplify
   // override parses. Applied before the ducking layers. Absent = unity.

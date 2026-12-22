@@ -57,6 +57,7 @@ import type { EraWindow, Persona, PlaylistIndexStatus, Show, ShowsFormValues, Sk
 import { hasAnyMusicFilter, showPayload } from './lib';
 import { SHOW_IMAGING_ALLOWLIST_MAX } from '@/lib/schemas.generated';
 import { ChipRow } from './ChipRow';
+import { HotMixFields } from './HotMixFields';
 import { PlaylistPosition } from './PlaylistPosition';
 import { displayedMatchingTracks, type CandidateDiagnostic } from './candidate-diagnostic';
 import { fetchShowCandidates, useShowBlocklistQuery } from './queries';
@@ -74,6 +75,7 @@ const FIELD_LABELS: Record<string, string> = {
   playlistIds: 'playlists',
   excludedPlaylistIds: 'excluded playlists',
   excludedAlbumKinds: 'album kinds left out',
+  hotMix: 'Hot Mix',
   allowedJingles: 'jingles',
   allowedBeds: 'beds',
   description: 'listener description',
@@ -1000,6 +1002,14 @@ export function ShowEditor({
               .
             </span>
           )}
+        </ShowEditorSection>
+
+        <ShowEditorSection
+          section="hotmix"
+          title="Hot Mix"
+          description="Beat-matched transitions, planned by the station like a DJ's."
+        >
+          <HotMixFields control={control} index={index} />
         </ShowEditorSection>
 
         <ShowEditorSection

@@ -988,6 +988,9 @@ export interface NormalizedShow {
   /** Listener-facing blurb (#2358). '' = unset; listener surfaces fall back to
    *  `topic`. Never carried by resolveShow(): no model reads it. */
   description: string;
+  /** DJ Hot Mix (music/hot-mix-policy.ts). Absent on a show that never had
+   *  the block; read through schemas/show.ts repairHotMix. */
+  hotMix?: { enabled: boolean; maxStepPct: number };
 }
 
 // Dedup + cap over one already-plural list. The legacy singular fold lives ONLY

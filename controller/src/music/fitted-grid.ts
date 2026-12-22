@@ -4,9 +4,9 @@
 // downbeat times whole_track_beat_grids already holds, a few milliseconds a
 // track, so every grid ever measured has a fit with no analyzer change, no
 // schema step and no migration, and a change to the fit reaches every grid at
-// once. Storing it is a later step, once something on air reads it. Today
-// nothing does: the only reader is the read-only report
-// (scripts/grid-report.ts); the trust rules are fitted-grid-policy.ts.
+// once. Storing it is a later step. Its readers are the read-only report
+// (scripts/grid-report.ts) and, on a DJ Hot Mix show only, the seam planner
+// (music/hot-mix-grid.ts); the trust rules are fitted-grid-policy.ts.
 //
 // The memo. A fit belongs to one stored grid: the row's `revision` changes
 // whenever the grid is measured again, so (track id, revision) is the key, and

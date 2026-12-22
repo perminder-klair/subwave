@@ -19,6 +19,7 @@ import {
   takeoverShowId,
 } from './vocab.js';
 import { steerActiveAt, type Steer } from '../schemas/steer.js';
+import { repairHotMix } from '../schemas/show.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
@@ -314,6 +315,10 @@ function resolveShowShape(show, s) {
     // them here is the #779 no-op again.
     allowedJingles: Array.isArray(show.allowedJingles) ? show.allowedJingles.filter((v: unknown) => typeof v === 'string') : [],
     allowedBeds: Array.isArray(show.allowedBeds) ? show.allowedBeds.filter((v: unknown) => typeof v === 'string') : [],
+    // DJ Hot Mix: read off the RESOLVED show by music/hot-mix-policy.ts (the
+    // planner at the pair drain, the drain's hold), so a missing line here is
+    // the #779 no-op again. Carried only when the show has the block.
+    ...(show.hotMix != null ? { hotMix: repairHotMix(show.hotMix) } : {}),
     // Empty string means "fall back to the station-wide default". The route
     // layer is responsible for resolving an empty/stale id against the live
     // theme registry; we just surface what the show declares.

@@ -1,7 +1,8 @@
 // When a fitted whole-track grid (music/grid-fit.ts, computed on read by
 // music/fitted-grid.ts) may be trusted for its TEMPO and for its BARS. One
-// decision for every caller; today the only one is the read-only report
-// (scripts/grid-report.ts): nothing on air reads it yet. Pure.
+// decision for every caller: the read-only report (scripts/grid-report.ts) and
+// the DJ Hot Mix seam planner (music/hot-mix-grid.ts), which beat-matches only
+// what this trusts and takes the safe transition elsewhere. Pure.
 //
 // Only what the timestamps alone can decide. The inputs are the fit's own
 // figures plus, optionally, the track's stored tempo (tracks.bpm, the head
@@ -127,7 +128,8 @@ export const FITTED_GRID_TRUST = {
 } as const;
 
 // The policy's options. Absent = off: the decision before the option existed.
-// No setting reads them yet: a caller passes them.
+// No setting reads them: a caller passes them. The Hot Mix planner passes both
+// (hot-mix-grid.ts HOT_MIX_GRID_OPTIONS); the report passes them on request.
 export interface FittedGridPolicyOptions {
   barsOnMainSegment?: boolean;
   barsFromKicks?: boolean;

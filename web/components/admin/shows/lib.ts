@@ -4,10 +4,27 @@ import { SHOW_COLORS } from '../schedule/lib';
 import { eraLabelOf } from './types';
 import type { Persona, PlaylistIndexStatus, Schedule, Show } from './types';
 import {
+  HOT_MIX_STEP_PCT_DEFAULT,
   migrateLegacyShowFields,
+  repairHotMix,
   type ShowSchemaContext,
 } from '@/lib/schemas.generated';
 
+
+// The Hot Mix block as the controller stores it: sent while the switch is on,
+// or while it holds a step other than the default, so turning it back on finds
+// that step; otherwise left out, and a show that never used it saves the bytes
+// it always did (absent reads as off). A step typed as text goes as a number;
+// anything unreadable goes as it stands, for the schema to refuse.
+export function hotMixPayload(hm: Show['hotMix']): { hotMix?: { enabled: boolean; maxStepPct: number | string } } {
+  if (!hm) return {};
+  const raw = hm.maxStepPct;
+  const text = typeof raw === 'string' ? raw.trim() : null;
+  const step = raw == null || text === '' ? HOT_MIX_STEP_PCT_DEFAULT
+    : text != null && Number.isFinite(Number(text)) ? Number(text) : raw;
+  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT) return {};
+  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step } };
+}
 
 export function clientMintId() {
   const b = crypto.getRandomValues(new Uint8Array(3));
@@ -48,6 +65,9 @@ export function hydrateShow(s: Partial<Show>): Show {
     excludedAlbumKinds: Array.isArray(m.excludedAlbumKinds) ? m.excludedAlbumKinds : [],
     // Only an explicit true closes, as on the controller (util/requests-open.ts).
     closeRequests: m.closeRequests === true,
+    // The controller's own load repair, so the editor reads a saved block
+    // exactly as the planner does; a show without one stays without.
+    hotMix: m.hotMix != null ? repairHotMix(m.hotMix) : undefined,
     programme: m.programme ?? false,
     segmentSkill: m.segmentSkill ?? '',
     preparationSkill: m.preparationSkill ?? '',
@@ -133,6 +153,7 @@ export function showPayload(s: Show) {
     excludeExplicit: s.excludeExplicit === true,
     excludedAlbumKinds: s.excludedAlbumKinds || [],
     closeRequests: s.closeRequests === true,
+    ...hotMixPayload(s.hotMix),
     programme: s.programme ?? false,
     // A skill pin only means something in programme mode.
     segmentSkill: s.programme ? (s.segmentSkill || '') : '',
@@ -187,6 +208,7 @@ export function showFacets(s: Show): ShowFacet[] {
   if (nEx) facets.push({ key: 'excluded', label: `${nEx} excluded` });
   if (s.excludeExplicit) facets.push({ key: 'clean', label: 'clean', accent: true });
   if (s.closeRequests) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
+  if (s.hotMix?.enabled) facets.push({ key: 'hot-mix', label: `hot mix ±${s.hotMix.maxStepPct}%`, accent: true });
   const nKinds = s.excludedAlbumKinds?.length ?? 0;
   if (nKinds) facets.push({ key: 'excluded-kinds', label: nKinds === 1 && s.excludedAlbumKinds[0] === 'dj-mix' ? 'no DJ mixes' : `${nKinds} album kind${nKinds > 1 ? 's' : ''} left out` });
   if (s.maxTrackSeconds != null) {

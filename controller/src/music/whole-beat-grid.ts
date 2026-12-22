@@ -11,7 +11,7 @@ import {
 } from '../schemas/beat-grid.js';
 import { requestHalfBarDrop, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
-import { fitStoredGrid } from './fitted-grid.js';
+import { fitStoredGrid, type StoredGridRow } from './fitted-grid.js';
 import { kickEvidenceDue } from './fitted-grid-policy.js';
 import { quietOnlyEnabled } from './analyze-quiet-pure.js';
 import { bulkPassRunning } from './tagger-lock.js';
@@ -122,12 +122,18 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
   return cachedWholeBeatGridEvidence(trackId)?.grid ?? null;
 }
 
+// `stored` is the row as stored (fitted-grid.ts fittedGridForRow memoises its
+// fit on it, bytes included), null without a revision.
 export function cachedWholeBeatGridEvidence(trackId: string | null | undefined) {
   if (!wholeBeatGridEnabled() || !trackId || !getDb()) return null;
   try {
     const row = snapshot(trackId);
     const grid = savedGridFor(row);
-    return grid?.status === 'ready' ? { grid, revision: row?.revision ?? null } : null;
+    if (grid?.status !== 'ready' || !row) return null;
+    const stored: StoredGridRow | null = row.revision
+      ? { trackId, revision: row.revision, gridJson: row.gridJson, gridBlob: row.gridBlob, encodingVersion: row.encodingVersion }
+      : null;
+    return { grid, revision: row.revision ?? null, stored };
   } catch {
     return null;
   }

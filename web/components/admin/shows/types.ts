@@ -1,4 +1,4 @@
-import type { JingleRotateOwner, JinglePlacement } from '@/lib/schemas.generated';
+import type { HotMixConfig, JingleRotateOwner, JinglePlacement } from '@/lib/schemas.generated';
 import type { JingleEntry } from '../settings/shared';
 
 import {
@@ -100,6 +100,11 @@ export interface Show {
   closeRequests: boolean;
   /** Album kinds (Library → Era) never played on this show, e.g. 'dj-mix'. */
   excludedAlbumKinds: string[];
+  /** DJ Hot Mix: the controller beat-matches this show's transitions, the
+   *  incoming track synced by up to `maxStepPct` (twice it split between the
+   *  two), the safe transition elsewhere. Absent on a show that never had it,
+   *  which reads as off; the step is held as typed while editing. */
+  hotMix?: Omit<HotMixConfig, 'maxStepPct'> & { maxStepPct: number | string };
   /** The show airs as a produced episode: intro, feature segment, sign-off. */
   programme: boolean;
   /** Pin the feature segment to one skill. Empty = producer picks per episode.

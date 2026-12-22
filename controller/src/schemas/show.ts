@@ -53,6 +53,18 @@ export const SHOW_MIN_TRACK_LENGTH_MAX = 3600;
 export const SHOW_ENERGY = ['low', 'medium', 'high'] as const;
 export const SHOW_VOCALS = ['instrumental', 'vocal'] as const;
 
+// DJ Hot Mix (music/hot-mix-policy.ts owns what the switch does): the show's
+// seams are beat-matched by the controller's planner (music/hot-mix-seam.ts)
+// on a mixer that built its tempo stretch, and the safe transition airs where
+// they cannot be. The step is the widest tempo gap, in %, the planner syncs
+// by moving the incoming track alone; up to twice it the gap is split between
+// the two tracks, past that the seam takes the safe transition. The default
+// is the gap a DJ closes by syncing the incoming track alone.
+export const HOT_MIX_STEP_PCT_DEFAULT = 3;
+export const HOT_MIX_STEP_PCT_MIN = 1;
+export const HOT_MIX_STEP_PCT_MAX = 20;
+export type HotMixConfig = { enabled: boolean; maxStepPct: number };
+
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
 // Era and pre-filled from the title (music/album-kind.ts). Declared here, not
 // there, because a show can leave out whole kinds (`excludedAlbumKinds`) and
@@ -244,6 +256,29 @@ const showTags = z
     }
   })
   .transform((toks) => [...new Set(toks)]);
+
+// A number field the editor may send as a numeric string (<input type=number>).
+const numberLike = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
+
+// Absent stays absent: a show saved before the field, or never switched on,
+// keeps its bytes. Present, the switch reads `=== true` like every show
+// boolean and an out-of-bounds step is REFUSED on save; the load twin
+// (repairHotMix) repairs it instead.
+const hotMixField = z.preprocess(
+  nullToUndefined,
+  z
+    .object({
+      enabled: showBool(),
+      maxStepPct: z.preprocess(
+        (v) => numberLike(nullToUndefined(v)),
+        z.number({ error: 'step must be a number' })
+          .min(HOT_MIX_STEP_PCT_MIN, `step must be between ${HOT_MIX_STEP_PCT_MIN} and ${HOT_MIX_STEP_PCT_MAX} %`)
+          .max(HOT_MIX_STEP_PCT_MAX, `step must be between ${HOT_MIX_STEP_PCT_MIN} and ${HOT_MIX_STEP_PCT_MAX} %`)
+          .default(HOT_MIX_STEP_PCT_DEFAULT),
+      ),
+    })
+    .optional(),
+);
 
 export function showSchema(ctx: ShowSchemaContext) {
   // Migration must run BEFORE the object parse: z.object strips unknown keys, so
@@ -478,6 +513,9 @@ function showObjectSchema(ctx: ShowSchemaContext) {
       // they always were. The decision is util/requests-open.ts; operator
       // pushes never pass through it. Declared last for the key order.
       closeRequests: showBool(),
+      // DJ Hot Mix: beat-matched seams planned by the controller (music/
+      // hot-mix-policy.ts). Absent unless set; declared last for the key order.
+      hotMix: hotMixField,
     })
     // Needs two fields at once, so it cannot live on guestPersonaIds.
     .check((c) => {
@@ -571,6 +609,21 @@ export function repairShowTags(raw: unknown): string[] | undefined {
   return out;
 }
 
+/** The Hot Mix block, repaired: anything malformed reads as off and an
+ *  out-of-bounds or unreadable step as the default. Also how the planner
+ *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
+ *  disagree about what a saved show means. */
+export function repairHotMix(raw: unknown): HotMixConfig {
+  if (!raw || typeof raw !== 'object') return { enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT };
+  const rec = raw as { enabled?: unknown; maxStepPct?: unknown };
+  const step = Number(numberLike(rec.maxStepPct));
+  return {
+    enabled: rec.enabled === true,
+    maxStepPct: rec.maxStepPct != null && Number.isFinite(step) && step >= HOT_MIX_STEP_PCT_MIN && step <= HOT_MIX_STEP_PCT_MAX
+      ? step : HOT_MIX_STEP_PCT_DEFAULT,
+  };
+}
+
 /**
  * Every per-field repair the load path applies before parsing. `undefined` lets
  * the schema's own default apply; each repair lands on a value the strict path
@@ -646,5 +699,7 @@ export function repairShowForLoad(
     }),
     allowedJingles: repairShowStringList(raw.allowedJingles, IMAGING_ALLOWLIST_REPAIR),
     allowedBeds: repairShowStringList(raw.allowedBeds, IMAGING_ALLOWLIST_REPAIR),
+    // Absent stays absent, so a show that never had the block keeps none.
+    hotMix: raw.hotMix == null ? undefined : repairHotMix(raw.hotMix),
   };
 }

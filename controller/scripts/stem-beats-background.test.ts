@@ -246,3 +246,23 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
     });
   }
 });
+
+// The drain plans a Hot Mix show's seam itself, so a clip rendered ahead
+// of it would be thrown away after holding the analyzer for minutes.
+test('a pair picked for a Hot Mix show starts no background render', async () => {
+  const selectionShow = q.selectionShow;
+  q.selectionShow = () => ({ id: 'mix', name: 'Mix', hotMix: { enabled: true } });
+  try {
+    await queue.push({ track: track('X') });
+    const x = q.upcoming[0];
+    await queue.push({ track: track('Y') });
+    assert.equal(q._backgroundBeats.has(x), false);
+    // These two have no grids, so Hot Mix refuses the seam and the drain
+    // renders the pair itself.
+    await until(() => renders.length === 1, 'the drain\'s own render');
+    renders[0].settle(null);
+    await until(() => x.sent, 'X to be sent');
+  } finally {
+    q.selectionShow = selectionShow;
+  }
+});
