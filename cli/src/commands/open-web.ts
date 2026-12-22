@@ -5,14 +5,14 @@ import { detectCompose, webBaseFor, type ComposeEnv } from '../compose.ts';
 import { openUrl } from '../util.ts';
 import { exitIfCancelled, header, info, warn, muted, p, pauseForEnter } from '../ui.ts';
 
-export type WebTarget = 'listen' | 'admin';
+type WebTarget = 'listen' | 'admin';
 
 const PATHS: Record<WebTarget, string> = { listen: '/listen', admin: '/admin' };
 const TITLES: Record<WebTarget, string> = { listen: 'Web player', admin: 'Admin console' };
 
 type OpenableEnv = Exclude<ComposeEnv, 'down'>;
 
-export interface OpenWebOpts {
+interface OpenWebOpts {
   envArg?: OpenableEnv;
 }
 

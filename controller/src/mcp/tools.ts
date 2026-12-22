@@ -121,9 +121,6 @@ export function registerSubwaveTools(
 ): void {
   const pollBudgetMs = options.requestPollBudgetMs ?? DEFAULT_REQUEST_POLL_BUDGET_MS;
   const pollBudgetLabel = `~${Math.round(pollBudgetMs / 1000)}s`;
-  // -------------------------------------------------------------------------
-  // subwave_health — is the station up?
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_health",
     {
@@ -146,9 +143,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_now_playing — what's on-air right now
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_now_playing",
     {
@@ -168,9 +162,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_station_state — queue, history, booth log
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_station_state",
     {
@@ -192,9 +183,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_schedule — shows, personas, weekly grid
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_schedule",
     {
@@ -214,9 +202,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_session — the DJ's live session transcript
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_session",
     {
@@ -236,9 +221,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_request_song — ask the AI DJ to play something
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_request_song",
     {
@@ -292,9 +274,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_request_status — poll an earlier request's outcome
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_request_status",
     {
@@ -319,9 +298,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_search_library — deterministic library search (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_search_library",
     {
@@ -343,9 +319,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_similar_tracks — CLAP "sounds like this" neighbours (station gate)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_similar_tracks",
     {
@@ -392,9 +365,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_queue_track — queue an exact track (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_queue_track",
     {
@@ -434,9 +404,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_queue_block — queue a whole album / artist block (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_queue_block",
     {
@@ -507,9 +474,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_skip_track — force-end the current track (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_skip_track",
     {
@@ -554,9 +518,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_dj_announce — put a spoken update on-air (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_dj_announce",
     {
@@ -621,9 +582,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_dj_segment — fire a scripted voice segment (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_dj_segment",
     {
@@ -663,9 +621,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_list_skills — the skill catalogue (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_list_skills",
     {
@@ -685,9 +640,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_run_skill — run a named skill segment now (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_run_skill",
     {
@@ -729,9 +681,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_list_sfx — the sound-effects library (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_list_sfx",
     {
@@ -750,9 +699,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_play_sfx — fire a sound effect on-air (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_play_sfx",
     {
@@ -782,9 +728,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_list_jingles — the jingle library (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_list_jingles",
     {
@@ -804,9 +747,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_play_jingle — air a jingle at the next safe boundary (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_play_jingle",
     {
@@ -841,9 +781,6 @@ export function registerSubwaveTools(
       }),
   );
 
-  // -------------------------------------------------------------------------
-  // subwave_refresh_playlist — rebuild the fallback auto-playlist (admin)
-  // -------------------------------------------------------------------------
   server.registerTool(
     "subwave_refresh_playlist",
     {

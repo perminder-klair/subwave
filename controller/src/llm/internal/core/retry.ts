@@ -9,7 +9,7 @@ import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS, markFirstAnsw
 
 // retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
 // needs them too); re-exported here for existing callers.
-export { retryAfterMs, MAX_RETRY_AFTER_MS } from './pure.js';
+export { retryAfterMs } from './pure.js';
 
 // Retry transient upstream failures (gateway timeouts, dropped sockets). Local
 // Ollama — and anything proxying it — produces occasional 502/503/504 and TCP

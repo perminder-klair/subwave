@@ -14,10 +14,6 @@ export function setMicState(next: MicState) {
   since = next === 'idle' ? null : new Date().toISOString();
 }
 
-export function micState(): MicState {
-  return state;
-}
-
 /** A mic is armed or open: no autonomous talk may start (voice-policy.ts). */
 export function micBusy(): boolean {
   return state !== 'idle';

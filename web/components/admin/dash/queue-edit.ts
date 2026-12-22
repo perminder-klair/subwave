@@ -40,7 +40,7 @@ export function qidOf(row: QueueEntry): string | null {
 /** In Auto, is this one of the AI's own picks, which keep their places? A
  *  steer's opening tracks are the operator's (the station's `steer` flag),
  *  though they air as `source: 'ai'`. */
-export function isAutoPinned(
+function isAutoPinned(
   row: QueueEntry,
   runsAs: string | undefined,
   steerQueued: ReadonlySet<string>,

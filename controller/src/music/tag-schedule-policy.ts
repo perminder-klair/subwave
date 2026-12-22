@@ -208,8 +208,8 @@ export function baselineOnSuccess(baseline: number | null, startCount: number | 
 
 export type HoldReason = 'busy' | 'scanning' | 'quiet';
 
-export const HOLD_BUSY_TEXT = 'another tagger, analysis or reconcile run is going';
-export const HOLD_SCANNING_TEXT = 'The music source is scanning its library';
+const HOLD_BUSY_TEXT = 'another tagger, analysis or reconcile run is going';
+const HOLD_SCANNING_TEXT = 'The music source is scanning its library';
 
 export interface GateInput {
   auto: TaggerAutoSettings;
@@ -448,7 +448,7 @@ export function scheduledRunEnded(
 // The job is its only writer, and it survives a restart so the admin card can
 // say what the last scheduled run did and the day is never run twice.
 
-export const TAG_SCHEDULE_OUTCOMES = [
+const TAG_SCHEDULE_OUTCOMES = [
   'running', 'ok', 'failed', 'stopped', 'held', 'skipped', 'missed', 'interrupted',
 ] as const;
 export type TagScheduleOutcome = (typeof TAG_SCHEDULE_OUTCOMES)[number];

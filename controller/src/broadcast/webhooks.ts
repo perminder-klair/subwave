@@ -7,7 +7,7 @@
 import * as settings from '../settings.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { WEBHOOK_EVENTS, type Webhook, type WebhookEvent } from '../schemas/webhook.js';
-export { WEBHOOK_EVENTS, type WebhookEvent };
+export { WEBHOOK_EVENTS };
 
 const TIMEOUT_MS = 5000;
 

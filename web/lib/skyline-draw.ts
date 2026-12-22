@@ -251,7 +251,7 @@ const stroke = (d: string, width: number, extra = '') =>
   `<path d="${d}" fill="none" stroke="#000" stroke-width="${width}" stroke-linejoin="round" ${extra}/>`;
 const NS = 'vector-effect="non-scaling-stroke"';
 
-export const SKYLINE_SEED = 1007;
+const SKYLINE_SEED = 1007;
 export const SKYLINE_LAYERS = ['far', 'far-lamp', 'paper', 'near', 'near-lamp'] as const;
 export type SkylineLayer = (typeof SKYLINE_LAYERS)[number];
 

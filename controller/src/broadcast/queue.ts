@@ -486,7 +486,6 @@ export interface AnnounceOutcome {
 
 // Re-exported so every existing `from './queue.js'` import keeps working.
 export {
-  BACKFILL_DEDUP_MAX_GAP_MS,
   boundaryCarriesTrackVoice,
   playAlreadyRecorded,
   shouldDropCrossSessionLink,
@@ -1233,8 +1232,8 @@ class Queue {
   // that WAV only when the track actually starts, so the voice lands over the
   // right song. `introKind` picks the engine routing (voice slot, gain trim)
   // and the DEFAULT duck channel — 'dj-speak' → say.txt (HEAVY duck, request
-  // intros), 'link' → intro.txt (LIGHT duck, between-track links). It no longer
-  // decides the channel outright: since #1465 a clip airing on a bed takes the
+  // intros), 'link' → intro.txt (LIGHT duck, between-track links). It does not
+  // decide the channel outright: a clip airing on a bed (#1465) takes the
   // light duck whatever its kind, because the channel follows what the clip
   // plays OVER (airIntro's `overBed`).
   //
@@ -4216,9 +4215,8 @@ class Queue {
 
   // Index in `upcoming` of the item Liquidsoap is reporting, or -1. subsonic_id
   // first (reliable), title+artist for items predating the id annotation.
-  // Extracted from onTrackStarted so
-  // airPendingVoice can look at the SAME incoming item that tick is about to
-  // consume, without a second matcher drifting out of step with this one.
+  // Shared by onTrackStarted and airPendingVoice, which must look at the SAME
+  // incoming item, without a second matcher drifting out of step with this one.
   matchUpcomingIndex(np: NowPlaying | null): number {
     if (!np) return -1;
     let idx = -1;
@@ -5970,7 +5968,7 @@ class Queue {
       let outcome: 'capped' | undefined;
       try {
         // The pick made now airs when the track it FOLLOWS ends, so near a show
-        // boundary the rules to pick by are the NEXT show's. PICK_SHOW_LOOKAHEAD
+        // boundary the rules to pick by are the NEXT show's. PICK_SHOW_LOOKAHEAD_SEC
         // probes a little past the expected start so a pick beginning just shy
         // of the boundary — and playing mostly inside the new show — counts as
         // the new show's.
@@ -6059,9 +6057,7 @@ class Queue {
         // already (whichever call site settles the session first wins; the
         // beat flag makes the other a no-op).
         try {
-          // `opportunity: true` — this IS a drain/boundary cycle, so a standalone
-          // intro held here has genuinely passed one up (#1576).
-          await programme.onSessionSettled(this, liveCtx, undefined, { opportunity: true });
+          await programme.onSessionSettled(this, liveCtx);
         } catch (err) {
           this.log('error', `Programme episode hook failed: ${(err as Error).message}`);
         }
@@ -8061,7 +8057,6 @@ class Queue {
     return copy;
   }
 
-  // Read the now-playing JSON Liquidsoap writes
   async readNowPlayingFromDisk() {
     try {
       const raw = await readFile(config.liquidsoap.nowPlayingFile, 'utf8');

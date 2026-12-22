@@ -1410,7 +1410,7 @@ export async function analyzePathWithUrlFallback(
 export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges';
 // Read off one decode of the WHOLE file (the stream URL, or a staged copy
 // known to be complete), not the analysis windows.
-export const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
+const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
 const readsWholeFile = (body: Record<string, unknown>) =>
   Array.isArray(body.facets) && body.facets.some(f => (WHOLE_FILE_FACET_NAMES as readonly unknown[]).includes(f));
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
@@ -1467,7 +1467,7 @@ export interface TailWindow {
 // placement had the worker find the end on its own copy: on a capped download
 // it never reached it, no tail vocals came back, and the vocal row stayed
 // head-only, re-planned on every run.
-export const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
+const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
 export const usesTailWindow = (facets: readonly string[]): boolean =>
   facets.some(f => (TAIL_WINDOW_FACETS as readonly string[]).includes(f));
 

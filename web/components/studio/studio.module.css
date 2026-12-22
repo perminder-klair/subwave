@@ -87,8 +87,7 @@
   cursor: pointer;
 }
 /* A key: its depth is a thicker bottom edge, and pressing it takes that away. */
-.cap,
-.capBig {
+.cap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -104,14 +103,6 @@
   width: 64px;
   height: 68px;
   font-size: 24px;
-}
-.capBig {
-  width: 0.92em;
-  height: 0.98em;
-  border-width: 0.035em;
-  border-bottom-width: 0.14em;
-  font-size: 0.86em;
-  vertical-align: 0.02em;
 }
 .keyCell[aria-selected='true'] {
   color: var(--ink);

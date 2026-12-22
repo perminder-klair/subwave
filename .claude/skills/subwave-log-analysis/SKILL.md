@@ -53,9 +53,8 @@ python3 scripts/analyze_events.py [--state-dir DIR] [--since 24h] [--day YYYY-MM
 The script prints a sectioned digest. Read all of it before writing anything.
 
 **If the script reports no events files:** the unified log is written by the
-controller, and it is a recent addition — it only exists once the controller
-has been rebuilt with `observability/events.js` and has run. A controller
-*restart* is not enough; its source is baked in at build time. Tell the
+controller, so either it has not run against this `state/` or the path is wrong
+(a multi-station install keeps its logs under `state/stations/<id>/`). Tell the
 operator this rather than guessing. If the file exists but is nearly empty, the
 station simply hasn't been on air long — say so and analyse what little there is.
 
@@ -135,7 +134,7 @@ naturally bursty around decisions and quiet between them.
 
 - **Failed traces / LLM calls.** Read the error text. `ECONNREFUSED` on the
   Ollama host means the LLM box is down or unreachable. Auth/4xx errors point
-  at provider keys in `controller/.env`.
+  at provider keys: `state/secrets.env`, or the root `.env`, which wins.
 - **Structured-output recoveries.** A few are harmless — the recovery path
   salvaged malformed JSON. Many means the model is weak at structured output;
   a more capable model would cut them.
@@ -182,15 +181,15 @@ points — reason from the specific data, do not paste them verbatim.
 
 | Finding | Likely cause | Recommendation |
 |---|---|---|
-| Errors clustered on a Navidrome endpoint (esp. `522`) | Controller's `NAVIDROME_URL` is the Cloudflare origin | Point `NAVIDROME_URL` in `controller/.env` at the internal/Tailscale Navidrome address |
-| Narrow pool: short head of most-returned songs, few distinct artists | Library small, or mood tags sparse, or pool sources thin | Check library size; run the library tagger (`npm run tag`) so `tracksByMood` has data; review the 7 picker pool sources in `music/picker.js` |
+| Errors clustered on a Navidrome endpoint (esp. `522`) | Controller's `NAVIDROME_URL` is the Cloudflare origin | Point the Navidrome URL (Admin → Music source, or `NAVIDROME_URL` in the root `.env`, which wins) at the internal/Tailscale address |
+| Narrow pool: short head of most-returned songs, few distinct artists | Library small, or mood tags sparse, or pool sources thin | Check library size; run the library tagger (`npm run tag`) so `tracksByMood` has data; review the pool sources in `music/picker.ts` (`buildCandidates`) |
 | High artist repetition despite a wide library | Candidate pool narrow at decision time | Same as above — broaden the pool; verify the recently-played exclusion window isn't starving choices |
 | High `agent → fallback` rate | Agent erroring or returning invalid ids | Read the failed-LLM errors; consider a stronger model/provider in `settings.llm`, or set `settings.llm.trackSelection` to `shortlist` |
 | Decision latency p95 approaching track length | Slow LLM provider or slow Navidrome | Faster provider/model; or reduce tool calls per decision |
 | Many `ai-sdk:recovery` events | Model weak at structured JSON output | Switch to a more capable model in `settings.llm` |
 | `ECONNREFUSED` / connection errors to the LLM host | Ollama box down or wrong URL | Check the LLM host is up and `settings.llm` (provider/model/URL) is correct |
-| Same `search3` params repeated within one decision | Agent re-searching the same terms — confused tool loop | Note it; if persistent, the picker prompt/tools in `llm/tools.js` may need tightening |
-| Auto-playlist refresh dominating Navidrome volume | Refresh interval too aggressive | Raise `AUTO_QUEUE_REFRESH_MINUTES` in `controller/.env` (default 60) |
+| Same `search3` params repeated within one decision | Agent re-searching the same terms — confused tool loop | Note it; if persistent, the picker tools in `llm/internal/tools/picker/` may need tightening |
+| Auto-playlist refresh dominating Navidrome volume | Refresh interval too aggressive | Raise `AUTO_QUEUE_REFRESH_MINUTES` in the root `.env` (default 60) |
 
 ## Notes
 

@@ -25,7 +25,6 @@ from pathlib import Path
 MODEL = os.environ.get("KOKORO_MODEL", "/opt/kokoro/models/kokoro-v1.0.onnx")
 VOICES = os.environ.get("KOKORO_VOICES", "/opt/kokoro/models/voices-v1.0.bin")
 DEFAULT_VOICE = os.environ.get("KOKORO_VOICE", "bm_george")
-DEFAULT_LANG = os.environ.get("KOKORO_LANG", "en-gb")
 
 
 def emit(obj):

@@ -385,7 +385,7 @@ export function songsByMood(mood: string | null | undefined): any[] {
 
 // Mean of the pace curve (0..1), null when un-analysed. Shared by slimTrack
 // and get() so both pick paths see the same scalar.
-export function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
+function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
   return pace && pace.length
     ? Math.round((pace.reduce((s, p) => s + p.value, 0) / pace.length) * 1000) / 1000
     : null;
@@ -607,7 +607,7 @@ function invalidateArtistPlayStats(): void {
   artistPlayCache = null;
 }
 
-export function artistPlayStats(): Map<string, db.ArtistPlayStats> {
+function artistPlayStats(): Map<string, db.ArtistPlayStats> {
   if (!loaded) return new Map();
   if (artistPlayCache && Date.now() - artistPlayCache.at < ARTIST_PLAY_TTL_MS) {
     return artistPlayCache.val;
@@ -640,7 +640,7 @@ export function artistPlayStatsFor(artist: string | null | undefined): db.Artist
 const KNOWN_ACTS_TTL_MS = 10 * 60 * 1000;
 let knownActsCache: { at: number; val: Set<string> } | null = null;
 
-export function knownActKeys(): ReadonlySet<string> {
+function knownActKeys(): ReadonlySet<string> {
   if (!loaded) return new Set();
   if (knownActsCache && Date.now() - knownActsCache.at < KNOWN_ACTS_TTL_MS) return knownActsCache.val;
   try {

@@ -20,7 +20,7 @@ import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import { dedicationSpeech } from '../alexa/dedications.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
@@ -80,7 +80,7 @@ import { soleCandidatePick, type SoleCandidateRule } from './dj-agent/sole-candi
 // wouldn't have surfaced here as a type error.
 export { runActive } from './dj-agent/runs.js';
 export {
-  PICK_SCHEMA, PICK_SCHEMA_NO_FX, pickSchema, pickSystem, requestSchema, requestSystem,
+  pickSchema, pickSystem, requestSchema, requestSystem,
 } from './dj-agent/schemas.js';
 export { pickerAgent, requestAgent } from './dj-agent/agents.js';
 
@@ -379,7 +379,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // Genre: resolve free text → the library's exact tags, dropping any that
   // don't resolve (a misspelled / library-absent genre → no genre lock, not a
   // starved-to-empty tool). This mirrors the pool path (music/picker.ts) so the
-  // two paths agree; the removed per-tool never-starve used to mask this.
+  // two paths agree.
   let genreLock: string[] | null = null;
   if (strict && activeShow?.genres?.length) {
     const resolved: string[] = [];
@@ -416,15 +416,17 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // otherwise a hard lock empties every tool for the whole show and trips the
   // breaker with a misleading "model can't handle tools" diagnosis. A covered
   // show whose moods match nothing still filters hard; the pool fallback
-  // (never-starve per dimension) is the dead-air backstop behind it.
-  const moodLock = showCatalogue?.enforced.moods.length ? showCatalogue.enforced.moods : null;
-  const energyLock = showCatalogue?.enforced.energies.length ? showCatalogue.enforced.energies : null;
-  const vocalLock = showCatalogue?.enforced.vocals || null;
+  // (never-starve per dimension) is the dead-air backstop behind it. While a
+  // prepared episode steers, its own decision is the pick's (#2709).
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  const moodLock = enforced?.moods.length ? enforced.moods : null;
+  const energyLock = enforced?.energies.length ? enforced.energies : null;
+  const vocalLock = enforced?.vocals || null;
   const noRepeat = timePhase('pick.noRepeatGuard', () => showNoRepeatGuard(
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow && { ...activeShow, ...showCatalogue?.enforced },
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,
@@ -1886,7 +1888,7 @@ interface RequestAgentInput {
   onEvidenceRun?: () => void;
   // Called in the tick that hands the track to queue.push(), after the last
   // deadline check: the route's deadline never reports a queued track as a
-  // timeout (routes/request.ts resolveRequest).
+  // timeout (routes/request.ts resolveListenerRequest).
   onQueueCommit?: () => void;
 }
 
@@ -1976,7 +1978,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     for (const id of queue.queuedIds()) recentIds.add(id);
 
     // Pin THIS run to THIS request with an explicit tail message instead of
-    // trusting the session's last event turn. resolveRequest posts request
+    // trusting the session's last event turn. routes/request.ts posts request
     // events into the SHARED session, so with two requests in flight the other
     // listener's event can be the more recent one (agent runs take tens of
     // seconds), and the session append is best-effort — if it failed, the

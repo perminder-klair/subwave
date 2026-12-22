@@ -13,7 +13,7 @@ export interface TallyPart {
 
 /** Listeners counted by `keyOf`, most first, ties by name. A listener whose
  *  key is empty is counted under `unknown`, last. */
-export function tallyBy(
+function tallyBy(
   rows: readonly ListenerConnection[],
   keyOf: (row: ListenerConnection) => string | undefined,
   unknown = '—',

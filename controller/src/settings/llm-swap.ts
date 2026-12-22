@@ -137,15 +137,6 @@ export function planLlmSwap(
   return { patch, pinned: Object.keys(pin) as EmbeddingPin[], keyNotPinned };
 }
 
-/** planLlmSwap's patch alone. */
-export function buildLlmSwapPatch(
-  stored: Parameters<typeof planLlmSwap>[0],
-  embedding: ResolvedEmbedding,
-  embeddingEnvKey = false,
-): Record<string, unknown> {
-  return planLlmSwap(stored, embedding, embeddingEnvKey).patch;
-}
-
 /** Freeze every value the embedding leg inherits from the primary leg. */
 function embeddingPins(
   llm: Leg & { keys?: Record<string, string> },

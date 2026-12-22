@@ -139,7 +139,7 @@ export function BeatGridLibraryJob() {
   </>;
 }
 
-export function BeatGridProgress({ job, onPause, onCancel, pending }: {
+function BeatGridProgress({ job, onPause, onCancel, pending }: {
   job: Status['job'] | undefined; onPause: (paused: boolean) => void; onCancel: () => void; pending: boolean;
 }) {
   if (!job) return null;

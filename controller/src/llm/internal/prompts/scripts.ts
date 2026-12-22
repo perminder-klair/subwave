@@ -350,7 +350,7 @@ export async function generateAdLib({ instruction, context = null, recap = null,
   });
 }
 
-export function fuzzyAirTime(clock: any): string | null {
+function fuzzyAirTime(clock: any): string | null {
   const raw = clock?.hhmm || clock?.display;
   const match = typeof raw === 'string' ? raw.match(/\b(\d{1,2}):(\d{2})\b/) : null;
   if (!match) return null;
@@ -468,7 +468,7 @@ export function linkPrompt({
 // narrow translation/romanisation pass, but it must not inherit linkPrompt's
 // editorial task, sleeve notes, recap or high-variance sampling. Those inputs
 // turn a two-word continuity job back into a natural DJ link.
-export function announceFallbackPrompt({ artist, form, persona }: {
+function announceFallbackPrompt({ artist, form, persona }: {
   artist: unknown;
   form: 'this-is' | 'next-up';
   persona: unknown;

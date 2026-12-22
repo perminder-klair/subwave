@@ -19,7 +19,7 @@ const FLUSH_DELAY_MS = 1500;
 // Reserved listener key, not an HMAC: it cannot collide, since a real key is
 // always 24 hex chars. Paired with a synthetic airing key so an operator like is
 // idempotent per song through the same dedup a listener like uses.
-export const OPERATOR_KEY = 'operator';
+const OPERATOR_KEY = 'operator';
 const operatorAiringKey = (songId: string) => `${songId}|operator`;
 const isOperator = (r: LikeRecord) => r.via === 'operator';
 

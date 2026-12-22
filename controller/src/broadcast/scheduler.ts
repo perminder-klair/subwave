@@ -32,7 +32,8 @@ import { createPoolBuilder } from './auto-pool.js';
 import { applyTrackFloor, capCueOutSec, trackLengthSeconds } from '../music/track-floor.js';
 import { purgeSummary, runScheduledOrphanPurge } from '../music/orphan-purge.js';
 import { allTrackIdsOrdered } from '../music/library-db.js';
-import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, rotationCoast, rotationOrder, showNoRepeatGuard } from '../music/show-recency.js';
+import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, pickFilters, rotationCoast, rotationOrder, showNoRepeatGuard, strictShowFiltersSliced } from '../music/show-recency.js';
+import type { EnforcedFilters } from '../music/filter-coverage-policy.js';
 import { knownDurationSec } from './queue/pure.js';
 import { autoPlaylistShowLabel, createShowBuildTracker } from './auto-playlist-show.js';
 import { createAutoPlaylistRefresh, type RefreshResult } from './auto-playlist-refresh.js';
@@ -288,6 +289,31 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     } catch {}
   }
   const strictGenreNorms = strict ? genreNames.map(normGenre).filter(Boolean) : [];
+  // The show's mood, energy and vocal filters as both pick paths enforce them
+  // (#2709): each applies only when enough of the tracks the show can draw from
+  // carry its data (music/filter-coverage-policy.ts). Judged by the pick paths'
+  // own scan, page by page, so the coast and the DJ's picks reach one decision
+  // for one show; a prepared episode judged its own tracks, which are then the
+  // coast's only source. Null keeps the filters as set: a show that is not
+  // strict, or a library read that failed, which is how the coast filtered
+  // before #2709. Its locks never-starve, so it never empties the coast.
+  let enforced: EnforcedFilters | null = null;
+  if (strict && episodeSource) {
+    enforced = pickFilters(episodeSource, null);
+  } else if (strict) {
+    try {
+      enforced = await strictShowFiltersSliced(library.candidateFilterTrackBatches(), {
+        show, playlistTracks: playlistPool?.tracks ?? null, excludedIds, resolvedGenres: genreNames,
+      }, library.candidateFilterTracks);
+    } catch (err) {
+      queue.log('error', `Auto-playlist: could not read the library to judge show "${show?.name}"'s filter coverage (${err.message}) — applying its mood, energy and vocal filters as set`);
+    }
+  }
+  const lockMoods: string[] = enforced ? enforced.moods : showMoods;
+  const lockEnergies: string[] = enforced ? enforced.energies : showEnergies;
+  const lockVocals: VocalMode = enforced ? enforced.vocals : showVocals;
+  // The show the airable-anchor rule reads: its filters as decided above.
+  const lockShow = show && enforced ? { ...show, ...enforced } : show;
   // Strict: hard-drop off-genre/off-era tracks per source, even if that empties
   // the source — this playlist airs with no LLM gatekeeper. Mood and energy use
   // per-source never-starve instead, since an untagged library would otherwise
@@ -296,8 +322,8 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     let out = clean.pass(items);
     if (strictGenreNorms.length) out = out.filter((t: any) => genreMatches(t, strictGenreNorms));
     if (strict && hasEraBound(eras)) out = inYearRange(out, eras);
-    if (strict && showMoods.length) out = preferMood(out, showMoods);
-    if (strict && showEnergies.length) out = preferEnergyStrict(out, showEnergies);
+    if (strict && lockMoods.length) out = preferMood(out, lockMoods);
+    if (strict && lockEnergies.length) out = preferEnergyStrict(out, lockEnergies);
     return out;
   };
   // Shrink the off-genre/off-playlist sources so the dedicated show source
@@ -317,7 +343,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // rotation the pickers walk (#2320) never reaches it.
   const rotation = strictPlaylist && !episodeSource
     ? showNoRepeatGuard(0, 0, {
-        show,
+        show: lockShow,
         playlistTracks: playlistPool!.tracks,
         excludedIds,
         resolvedGenres: genreNames,
@@ -616,9 +642,9 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     const filtered = applyStrictLocks(pool, {
       genres: genreNames,   // resolved library tags ([] → no genre step)
       eras,
-      moods: showMoods,
-      energies: showEnergies,
-      vocals: showVocals,
+      moods: lockMoods,
+      energies: lockEnergies,
+      vocals: lockVocals,
     }, { starve: false });
     replacePool(filtered);
   }
@@ -642,7 +668,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // steers the airing, so its coast is left to its own source.
   if (strictPlaylist && !episodeSource) {
     const airable = rotation ?? airableAnchorTracks(playlistPool!.tracks, {
-      show, excludedIds, resolvedGenres: genreNames, minTrackSec: minDurationSec, maxTrackSec: selectionMaxSec,
+      show: lockShow, excludedIds, resolvedGenres: genreNames, minTrackSec: minDurationSec, maxTrackSec: selectionMaxSec,
     });
     const before = pool.length;
     // Copied as take() copies: the top-up rows are the memoised playlist's own
@@ -697,11 +723,24 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   noteCoastReloaded(written, reloaded);
   if (!reloaded) queue.log('scheduler', 'Auto-playlist written but the mixer did not confirm the reload — the file watch re-reads it; an off-air playlist is replaced on the next refresh');
 
+  const eraTag = eras
+    .filter(e => e.fromYear != null || e.toYear != null)
+    .map(e => `${e.fromYear ?? ''}-${e.toYear ?? ''}`)
+    .join(',');
   // Surface a silently-degraded strict genre and a too-thin strict pool (#629).
+  // The thin pool names every filter in force, not the genre alone: a mood,
+  // energy, vocal or era filter can be what made the cut.
   if (strict && showGenres.length && !genreNames.length) {
     queue.log('scheduler', `Auto-playlist: strict genre(s) "${showGenres.join(', ')}" not found in library — fallback left unfiltered`);
   } else if (strict && genreNames.length && pool.length < TARGET_POOL) {
-    queue.log('scheduler', `Auto-playlist: only ${pool.length} in-genre tracks for ${genreNames.join(', ')} — looping a short genre-pure fallback`);
+    const inForce = [
+      `genre ${genreNames.join('/')}`,
+      eraTag ? `years ${eraTag}` : '',
+      lockMoods.length ? `mood ${lockMoods.join('/')}` : '',
+      lockEnergies.length ? `energy ${lockEnergies.join('/')}` : '',
+      lockVocals ? `${lockVocals} only` : '',
+    ].filter(Boolean).join(', ');
+    queue.log('scheduler', `Auto-playlist: only ${pool.length} tracks left under show "${show?.name}"'s strict filters (${inForce}) — looping a short fallback`);
   }
   if (strictPlaylist && pool.length < TARGET_POOL
     && pool.reduce((sec, t) => sec + (trackLengthSeconds(t) ?? 0), 0) < COAST_MIN_SEC) {
@@ -711,10 +750,6 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   const playlistTag = hasPlaylist
     ? (playlistPool!.names.length ? playlistPool!.names.join('/') : `${show?.playlistIds.length ?? 0} playlist(s)`)
     : '';
-  const eraTag = eras
-    .filter(e => e.fromYear != null || e.toYear != null)
-    .map(e => `${e.fromYear ?? ''}-${e.toYear ?? ''}`)
-    .join(',');
   const showInfo = show
     ? `, show=${show.name}${strict ? ' filters=strict' : ''}` +
       (showGenres.length ? ` genre=${(genreNames.length ? genreNames : showGenres).join(',')}` : '') +
@@ -834,10 +869,7 @@ export async function rollSessionNow(
   // first hour, so once it airs the generic time check stands down (#310).
   let introAired = false;
   try {
-    // `opportunity: false` — a wall-clock tick, not a handover moment. It may
-    // hold the intro, but banking its decline would spend the one required
-    // opportunity inside the track the sign-off ducked (#1576).
-    introAired = await programme.onSessionSettled(queue, ctx, undefined, { opportunity: false });
+    introAired = await programme.onSessionSettled(queue, ctx);
   } catch (err) {
     queue.log('error', `Programme episode hook failed: ${err.message}`);
   }

@@ -15,7 +15,7 @@ import { reportTunnelRepair } from './tunnel.ts';
 const WEB_DEV_SERVICE = 'web (dev)';
 const ALL_SERVICES = '__all__';
 
-export interface RestartOpts {
+interface RestartOpts {
   service?: string;
   forceBuild?: boolean;
 }

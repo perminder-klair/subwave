@@ -56,7 +56,7 @@ const sameFrame = (a: Frame, b: Frame) =>
 
 /** Returns the same state when an action changes nothing, so the store can
  *  skip waking its readers. */
-export function machineReducer(state: MachineState, action: MachineAction): MachineState {
+function machineReducer(state: MachineState, action: MachineAction): MachineState {
   switch (action.type) {
     case 'type': {
       const typed = typeInto(state.msg, action.ch, action.vol);

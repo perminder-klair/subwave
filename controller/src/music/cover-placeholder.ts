@@ -32,7 +32,7 @@ interface Print { hash: string | null; at: number }
 const prints = new Map<number, Print>();
 const inflight = new Map<number, Promise<void>>();
 
-export function hashOf(buf: Buffer): string {
+function hashOf(buf: Buffer): string {
   return createHash('sha1').update(buf).digest('hex');
 }
 

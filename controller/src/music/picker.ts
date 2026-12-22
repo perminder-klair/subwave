@@ -27,7 +27,7 @@ import { allowsMoodPlaylistDiscovery } from './discovery-policy.js';
 import { episodeUnderSteer, openingArtistSpan, spaceOpeningList, steeredShow } from './steer.js';
 import type { Steer } from '../schemas/steer.js';
 import type { EnforcedFilters } from './filter-coverage-policy.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowCatalogueSliced } from './show-recency.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from './show-recency.js';
 import * as likes from '../broadcast/likes.js';
 import { ARTIST_VARIETY_WINDOW } from '../broadcast/dj-agent/artist-guard.js';
 import { groundPickNote, onAirPickNoteLanguage } from '../broadcast/dj-agent/pick-note.js';
@@ -711,11 +711,13 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
   // below, which counts the rotation this floor has already thinned.
   const minTrackSec = settings.effectiveMinTrackSec(activeShow);
   const maxTrackSec = settings.effectiveTrackLengthLimits(activeShow).selectionMaxSec;
-  // Same catalogue and same filter-coverage decision as the agent path.
+  // Same catalogue and same filter-coverage decision as the agent path: the
+  // episode's own while one steers (#2709).
   const showCatalogue = await strictShowCatalogueSliced(library.candidateFilterTrackBatches(), {
     show: activeShow, playlistTracks: playlistPool?.tracks ?? null, excludedIds, resolvedGenres: strictGenreResolution.genres, minTrackSec, maxTrackSec,
   }, library.candidateFilterTracks);
-  if (showFilter) showFilter.enforced = showCatalogue?.enforced ?? null;
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  if (showFilter) showFilter.enforced = enforced;
   // Count-based hard no-repeat guard (last N distinct plays), non-relaxable. A
   // resolved strict playlist clamps to its own post-exclusion identity count;
   // soft/unresolved anchors stay library-scoped. Mirrors the agent.
@@ -723,7 +725,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow && { ...activeShow, ...showCatalogue?.enforced },
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks: playlistPool?.tracks ?? null,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,

@@ -11,15 +11,15 @@ import { zonedISODate } from '../time.js';
 // resolver, the admin knobs and the docs.
 export const FEED_URL_KEY = 'feed';
 export const FEED_MAX_ITEMS_KEY = 'feedMaxItems';
-export const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
+const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
 // Optional further feeds read alongside `feed`, merged into one list.
-export const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
+const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
 type FeedExtraKey = (typeof FEED_EXTRA_URL_KEYS)[number];
 
 // Upper bound on `feedMaxItems`, and the `max` the admin number field enforces.
 export const FEED_MAX_ITEMS_LIMIT = 50;
 // Upper bound on `feedMaxAgeDays`.
-export const FEED_MAX_AGE_LIMIT = 365;
+const FEED_MAX_AGE_LIMIT = 365;
 
 export interface Headline {
   title: string;

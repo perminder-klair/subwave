@@ -458,7 +458,7 @@ COMPOSE_PROFILES=tts-heavy
 
 Then **Pull & Up** the stack as usual. `COMPOSE_PROFILES` is read by Docker
 Compose itself, so the sidecar starts without any CLI flag. See
-[`unraid.md`](unraid.md#acoustic-analysis--expressive-voices-the-tts-heavy-sidecar)
+[`unraid.md`](unraid.md#acoustic-analysis-default-on--expressive-voices-opt-in)
 for the Unraid-specific walkthrough.
 
 ### Run just one engine (Chatterbox *or* PocketTTS)

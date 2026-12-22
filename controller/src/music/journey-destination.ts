@@ -26,8 +26,8 @@ import * as settings from '../settings.js';
 import * as subsonic from './subsonic.js';
 import { applyStrictLocks, hasEraBound, trackEnergy, type FilterTrack, type VocalMode, type YearRange } from './show-filter.js';
 import { excludesExplicit, withoutExplicit } from './explicit-policy.js';
-import { judgeFilterCoverage, playlistCoverageRows, setsCoverageFilter } from './filter-coverage-policy.js';
-import { airableAnchorTracks } from './show-recency.js';
+import { judgeFilterCoverage } from './filter-coverage-policy.js';
+import { airableAnchorTracks, closedSetFilters } from './show-recency.js';
 import { applyKnownTrackCeiling } from './track-duration.js';
 import { applyTrackFloor } from './track-floor.js';
 import { resolveExcludedPlaylistIds, resolveShowPlaylistPool } from './show-playlist.js';
@@ -86,15 +86,10 @@ export function showDestinationPool<T extends DestinationTrack>({
   let pool: T[];
   if (playlistTracks?.length) {
     // The destination is drawn from the anchor alone, strict or not, so its filters
-    // are judged on the anchor. For a strict playlist that is the pick paths' own
-    // decision; they judge a soft one on the library, which they can reach.
-    const judged = show.filtersStrict && setsCoverageFilter(show)
-      ? judgeFilterCoverage(
-        show,
-        playlistCoverageRows(playlistTracks, libraryRowsByIds(playlistTracks.flatMap(track => track.id ?? []))),
-        { genres: resolvedGenres, eras: show.eras },
-      ).enforced
-      : null;
+    // are judged on the anchor, as the in-order walk judges it. For a strict
+    // playlist that is the pick paths' own decision; they judge a soft one on the
+    // library, which they can reach.
+    const judged = closedSetFilters(show, playlistTracks, libraryRowsByIds, resolvedGenres);
     pool = airableAnchorTracks(playlistTracks, { show: { ...show, ...judged }, excludedIds, resolvedGenres, minTrackSec, maxTrackSec });
   } else {
     // Nothing configured to place the show by: answer before the full-library

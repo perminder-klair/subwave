@@ -450,8 +450,7 @@ class StdioWorker:
         claims the worker, new requests route to another available member — or,
         when this IS the only member (the ANALYZE_CONCURRENCY=1 default), queue
         in _acquire_worker until the respawn re-readies it. Either way a racing
-        request runs against the new worker instead of 500ing, which is what
-        holding the request lock across the respawn used to buy."""
+        request runs against the new worker instead of 500ing."""
         while True:
             await asyncio.sleep(60)
             if not self.ready or not self._idle_expired(idle_s):
@@ -555,11 +554,8 @@ class AnalyzerWorkerPool:
         selectable → it depends on why: a member that is merely RECYCLING is
         being respawned and will re-ready (or time out) within recycle_loop's
         own 180s budget, and its `finally` always clears the claim, so waiting
-        here is bounded and the request is served by the fresh worker. This is
-        what the single worker's request lock used to do implicitly — it was
-        held across the respawn precisely so a racing request queued and then
-        ran against the new worker instead of 500ing, and at the default
-        ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
+        here is bounded and the request is served by the fresh worker. At the
+        default ANALYZE_CONCURRENCY=1 that recycle window is the whole pool.
 
         Nothing ready and nothing recycling is the boot/crash case, where
         blocking would help no one: fail fast so the controller falls through
@@ -595,7 +591,7 @@ class AnalyzerWorkerPool:
                 # Selection itself failing (worker is still None) is the pool's
                 # considered verdict that nothing is ready and nothing is coming
                 # back — retrying would spin on the same answer, so it rides out
-                # to the caller as the single worker's "not ready" always did.
+                # to the caller.
                 if worker is None:
                     raise
                 # Past selection, readiness can still change before the worker

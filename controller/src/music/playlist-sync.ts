@@ -54,7 +54,7 @@ export async function syncRecipe(entry: PlaylistRecipeEntry): Promise<SyncOutcom
 
 // Sync every recipe-backed playlist. Per-recipe try/catch (one bad recipe never
 // sinks the batch); prunes entries whose playlist has vanished.
-export async function syncAll(): Promise<{ synced: number; added: number }> {
+async function syncAll(): Promise<{ synced: number; added: number }> {
   let synced = 0;
   let added = 0;
   for (const entry of recipes.list()) {

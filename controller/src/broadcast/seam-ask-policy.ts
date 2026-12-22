@@ -81,7 +81,7 @@ import type { DjGestures, Track } from './queue/types.js';
 type EntryEffect = (typeof ENTRY_EFFECTS)[number];
 export type SeamAskEffect = TransitionEffect | 'normal';
 
-export const isEntryEffect = (k: string): k is EntryEffect => (ENTRY_EFFECTS as readonly string[]).includes(k);
+const isEntryEffect = (k: string): k is EntryEffect => (ENTRY_EFFECTS as readonly string[]).includes(k);
 
 /** Which side an ask is on: a gesture names its own; `normal` and `null` take
  *  `side`, default entry (the seam into the next track). */
@@ -98,7 +98,7 @@ export function askSide(effect: SeamAskEffect | null, side?: SeamAskSide): SeamA
  *  time to bloom, so the seam reads as a glitch and the tight cut the ending
  *  asked for is lost with it. Six seconds is the pair blend's own floor
  *  (mix.CROSS_MIN_SECONDS). */
-export const ENTRY_MIN_CANVAS_SEC = 6;
+const ENTRY_MIN_CANVAS_SEC = 6;
 
 /** Whether `prev`'s exit overlap is too short for an entry gesture. Only a
  *  STAMPED overlap is judged: a predecessor the drain has not reached carries
@@ -106,7 +106,7 @@ export const ENTRY_MIN_CANVAS_SEC = 6;
  *  airs the station crossfade. A station whose own crossfade is under the
  *  floor is the operator's choice of short seams, so there the floor is that
  *  crossfade: a seam as long as the station's is never refused for length. */
-export function entryCanvasTooShort(prev: Track, stationCrossSec: number | null | undefined): boolean {
+function entryCanvasTooShort(prev: Track, stationCrossSec: number | null | undefined): boolean {
   const own = prev.crossSec;
   if (typeof own !== 'number' || !Number.isFinite(own) || own < 0) return false;
   const station = typeof stationCrossSec === 'number' && Number.isFinite(stationCrossSec) && stationCrossSec > 0
