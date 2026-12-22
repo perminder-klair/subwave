@@ -20,7 +20,7 @@ import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import { dedicationSpeech } from '../alexa/dedications.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
@@ -416,15 +416,17 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // otherwise a hard lock empties every tool for the whole show and trips the
   // breaker with a misleading "model can't handle tools" diagnosis. A covered
   // show whose moods match nothing still filters hard; the pool fallback
-  // (never-starve per dimension) is the dead-air backstop behind it.
-  const moodLock = showCatalogue?.enforced.moods.length ? showCatalogue.enforced.moods : null;
-  const energyLock = showCatalogue?.enforced.energies.length ? showCatalogue.enforced.energies : null;
-  const vocalLock = showCatalogue?.enforced.vocals || null;
+  // (never-starve per dimension) is the dead-air backstop behind it. While a
+  // prepared episode steers, its own decision is the pick's (#2709).
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  const moodLock = enforced?.moods.length ? enforced.moods : null;
+  const energyLock = enforced?.energies.length ? enforced.energies : null;
+  const vocalLock = enforced?.vocals || null;
   const noRepeat = timePhase('pick.noRepeatGuard', () => showNoRepeatGuard(
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow && { ...activeShow, ...showCatalogue?.enforced },
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,
