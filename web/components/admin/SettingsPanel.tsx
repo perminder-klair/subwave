@@ -26,6 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import StemCacheUsageCard from './StemCacheUsageCard';
+import { STEM_CACHE_CONFIRM, StemCacheField } from './settings/StemCacheField';
 import StemCacheCleanupPanel from './StemCacheCleanupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
 import DbMaintenancePanel from './DbMaintenancePanel';
@@ -930,33 +931,18 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                   )}
 
-                  <div className="field">
-                    <Label>Stem cache</Label>
-                    <Seg
-                      aria-label="Stem cache"
-                      options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
-                      value={form.transitions.stemCache === form.transitions.cacheNewStyleStems
-                        ? form.transitions.stemCache ? 'on' : 'off'
-                        : ''}
-                      onChange={id => {
-                        if (id === 'on') setConfirmStemCache(true);
-                        if (id === 'off') setForm(f => f ? {
-                          ...f,
-                          transitions: { ...f.transitions, stemCache: false, cacheNewStyleStems: false },
-                        } : f);
-                      }}
-                    />
-                    <div className="field-hint">
-                      Applies to both styles. Legacy uses the cache for Stem Blend and needs it on to separate missing stems at pick time.
-                      New Style can separate stems for the current transition with the cache off.
-                    </div>
-                    {form.transitions.stemCache !== form.transitions.cacheNewStyleStems && (
-                      <div className="field-hint">
-                        Current settings are Legacy {form.transitions.stemCache ? 'on' : 'off'} and New Style {form.transitions.cacheNewStyleStems ? 'on' : 'off'}.
-                        Choose On or Off to apply one setting to both.
-                      </div>
-                    )}
-                  </div>
+                  <StemCacheField
+                    stemsEnabled={form.transitions.stemsEnabled}
+                    legacy={form.transitions.stemCache}
+                    newStyle={form.transitions.cacheNewStyleStems}
+                    onChange={id => {
+                      if (id === 'on') setConfirmStemCache(true);
+                      else setForm(f => f ? {
+                        ...f,
+                        transitions: { ...f.transitions, stemCache: false, cacheNewStyleStems: false },
+                      } : f);
+                    }}
+                  />
 
                   {form.transitions.stemsEnabled && (
                     <div className="field">
@@ -2046,8 +2032,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
       <V3AlertDialog
         open={confirmStemCache}
         onOpenChange={setConfirmStemCache}
-        title="Enable the stem cache?"
-        description="This enables caching for both styles. Legacy can save stems during analysis and at pick time. New Style works with the cache off. With caching on, it saves windows for future transitions."
+        title={STEM_CACHE_CONFIRM.title}
+        description={STEM_CACHE_CONFIRM.description}
         confirmLabel="Enable cache"
         cancelLabel="Cancel"
         onConfirm={() => setForm(f => f ? {
