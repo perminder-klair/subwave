@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { config } from '../config.js';
 import { zonedParts, zonedISODate } from '../time.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 
 const ON_THIS_DAY_TTL_MS = 12 * 60 * 60 * 1000; // 12h — events for a date are stable
 
@@ -66,7 +67,7 @@ export async function fetchOnThisDay(date = new Date()): Promise<CuriosityItem[]
     return onThisDayCache.items;
   }
   const url = `https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/events/${mm}/${dd}`;
-  const res = await fetch(url, { headers: { 'user-agent': USER_AGENT } });
+  const res = await fetchWithTimeout(url, { headers: { 'user-agent': USER_AGENT }, timeoutMs: 8000, bodyDeadline: true });
   if (!res.ok) throw new Error(`Wikipedia on-this-day HTTP ${res.status}`);
   const data = await res.json() as any;
   const events = Array.isArray(data?.events) ? data.events : [];

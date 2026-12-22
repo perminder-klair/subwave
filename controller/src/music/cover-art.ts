@@ -41,7 +41,9 @@ export interface FetchedCover {
 function askOnce(id: string, size: number): Promise<{ buf: Buffer; contentType: string }> {
   return coverLimiter.run(async () => {
     recordHttpAttempt('getCoverArt', 'cover');
-    const r = await fetchWithTimeout(subsonic.getCoverArtUrl(id, size), { timeoutMs: 5000 });
+    // Over the body too: this holds one of the limiter's few slots, and four
+    // replies stalled after their headers would stop every other cover.
+    const r = await fetchWithTimeout(subsonic.getCoverArtUrl(id, size), { timeoutMs: 5000, bodyDeadline: true });
     if (!r.ok) throw new CoverHttpError(r.status);
     return {
       buf: Buffer.from(await r.arrayBuffer()),

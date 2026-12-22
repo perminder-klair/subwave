@@ -130,6 +130,7 @@ export type DiscogsGet = { skipped: true } | { refused: number } | { res: Respon
 export function discogsGet(url: URL, token: string): Promise<DiscogsGet> {
   const get = () => fetchWithTimeout(url, {
     timeoutMs: TIMEOUT_MS,
+    bodyDeadline: true,
     headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', Authorization: `Discogs token=${token}` },
   });
   return throttled(async (): Promise<DiscogsGet> => {

@@ -152,6 +152,7 @@ async function searchRecordings(query: string): Promise<MbRecording[]> {
   const url = `${MB_API}/recording?query=${encodeURIComponent(query)}&fmt=json&limit=100`;
   const get = () => fetchWithTimeout(url, {
     timeoutMs: TIMEOUT_MS,
+    bodyDeadline: true,
     headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
   });
   let res = await get();

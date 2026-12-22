@@ -32,6 +32,9 @@ async function postOne(hook: Webhook, body: string): Promise<DeliveryResult> {
       body,
       timeoutMs: TIMEOUT_MS,
     });
+    // Only the status is read. An unread body keeps its connection open until
+    // the garbage collector finds it.
+    void r.body?.cancel().catch(() => {});
     if (!r.ok) {
       console.warn(`[webhook] ${hook.url} → ${r.status}`);
       return { ok: false, status: r.status, error: `endpoint answered HTTP ${r.status}` };
