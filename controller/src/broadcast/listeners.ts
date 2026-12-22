@@ -538,7 +538,7 @@ function isSafariDouble(ua: string): boolean {
 
 // Headline count. Shares groupConnections with the admin table so the two
 // can't drift apart.
-export function dedupeListeners(conns: ListenerConnection[]): number {
+function dedupeListeners(conns: ListenerConnection[]): number {
   return groupConnections(conns).length;
 }
 

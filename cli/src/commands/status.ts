@@ -121,7 +121,7 @@ export async function runStatusCommand(): Promise<void> {
 // so it never prompts, and a field is added, never renamed, within a
 // schemaVersion.
 
-export interface StatusJson {
+interface StatusJson {
   schemaVersion: 1;
   cliVersion: string;
   installed: boolean;

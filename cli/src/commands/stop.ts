@@ -10,7 +10,7 @@ import { exitIfCancelled, ok, err, info, muted, p, pc, pauseForEnter, header } f
 import { stopWebDev } from '../web-dev.ts';
 import { pauseTunnel } from '../tunnel.ts';
 
-export interface StopOpts {
+interface StopOpts {
   yes?: boolean;
 }
 

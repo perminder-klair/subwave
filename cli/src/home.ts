@@ -1,22 +1,21 @@
 // The "home" is where the operator's install lives — compose files at the top,
 // state/ underneath, .env at the root. A standalone install defaults to
 // ~/subwave; a cloned repo uses its own root. See resolveSubwaveHome() for the
-// precedence. Every lifecycle command needs a resolved home; `init` is the one
-// command that doesn't.
+// precedence.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 
-export const HOME_CONFIG_DIR = resolve(homedir(), '.config', 'subwave');
+const HOME_CONFIG_DIR = resolve(homedir(), '.config', 'subwave');
 export const HOME_CONFIG_PATH = resolve(HOME_CONFIG_DIR, 'config.json');
 export const DEFAULT_SUBWAVE_HOME = resolve(homedir(), 'subwave');
 
-export interface HomeConfig {
+interface HomeConfig {
   home?: string;
 }
 
-export function readHomeConfig(): HomeConfig {
+function readHomeConfig(): HomeConfig {
   if (!existsSync(HOME_CONFIG_PATH)) return {};
   try {
     return JSON.parse(readFileSync(HOME_CONFIG_PATH, 'utf8')) as HomeConfig;
@@ -54,45 +53,36 @@ export function consumeHomeFlag(argv: string[]): string | null {
 
 // Deliberately shallow: this only rules out an unrelated directory, it doesn't
 // try to confirm the install's version or shape.
-export function looksLikeHome(dir: string): boolean {
+function looksLikeHome(dir: string): boolean {
   return existsSync(resolve(dir, 'docker-compose.yml'));
 }
 
-export interface ResolveOptions {
-  override?: string | null; // the --home flag; beats everything
-  allowMissingDefault?: boolean; // lets `init` resolve ~/subwave before it exists
-}
-
-export interface ResolvedHome {
+interface ResolvedHome {
   home: string;
-  source: 'flag' | 'env' | 'config' | 'cwd' | 'default';
 }
 
 // Precedence, highest first. null means no install was found.
-export function resolveSubwaveHome(opts: ResolveOptions = {}): ResolvedHome | null {
-  if (opts.override) {
-    return { home: opts.override, source: 'flag' };
-  }
+export function resolveSubwaveHome(): ResolvedHome | null {
   const envHome = process.env.SUBWAVE_HOME?.trim();
   if (envHome) {
-    return { home: resolve(envHome), source: 'env' };
+    return { home: resolve(envHome) };
   }
   const cfg = readHomeConfig();
   if (cfg.home) {
-    return { home: resolve(cfg.home), source: 'config' };
+    return { home: resolve(cfg.home) };
   }
   if (looksLikeHome(process.cwd())) {
-    return { home: process.cwd(), source: 'cwd' };
+    return { home: process.cwd() };
   }
-  if (existsSync(DEFAULT_SUBWAVE_HOME) || opts.allowMissingDefault) {
-    return { home: DEFAULT_SUBWAVE_HOME, source: 'default' };
+  if (existsSync(DEFAULT_SUBWAVE_HOME)) {
+    return { home: DEFAULT_SUBWAVE_HOME };
   }
   return null;
 }
 
 // Resolve or die, for the commands that can't do anything without a home.
-export function requireSubwaveHome(opts: ResolveOptions = {}): ResolvedHome {
-  const r = resolveSubwaveHome(opts);
+export function requireSubwaveHome(): ResolvedHome {
+  const r = resolveSubwaveHome();
   if (r) return r;
   process.stderr.write(
     'No SUB/WAVE install found.\n' +

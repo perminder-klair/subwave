@@ -312,8 +312,7 @@
 }
 
 /* ── Wordmark: an off-register plate that pulls into register on hover, and a
-   slash that turns into a spinning record. Carried over from the broadsheet
-   masthead (.bs-wordmark-plate). ─────────────────────────────────────────── */
+   slash that turns into a spinning record. ─────────────────────────────── */
 .wm {
   --plate: color-mix(in oklab, var(--accent) 60%, transparent);
   --dot: var(--accent);

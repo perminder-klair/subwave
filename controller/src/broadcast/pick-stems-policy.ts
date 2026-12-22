@@ -149,7 +149,7 @@ export function describeNeed(need: PickStemsNeed): string {
 // 20 dirs could push 50% over. It is never less than one dir, so even the
 // smallest budget turns over one pick per sweep.
 export const OVERSHOOT_DIRS = 20;
-export const OVERSHOOT_FRACTION = 0.05;
+const OVERSHOOT_FRACTION = 0.05;
 
 export function overshootAllowanceBytes(budgetBytes: number, estTrackBytes: number): number {
   return Math.max(estTrackBytes, Math.min(OVERSHOOT_DIRS * estTrackBytes, OVERSHOOT_FRACTION * budgetBytes));
@@ -236,7 +236,7 @@ export function queuedTrackIdsFromSnapshot(snapshot: unknown): string[] {
 // next pass separated the track again) and skipped the budget settle. 300 s is
 // 1.7x the slowest measurement, and never shorter than an operator's own
 // ANALYZE_REQUEST_TIMEOUT_MS.
-export const REQUEST_DEADLINE_MS = 300_000;
+const REQUEST_DEADLINE_MS = 300_000;
 
 export function requestDeadlineMs(passTimeoutMs: number): number {
   return Math.max(REQUEST_DEADLINE_MS, passTimeoutMs);

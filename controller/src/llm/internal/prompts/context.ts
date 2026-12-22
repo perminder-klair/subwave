@@ -90,7 +90,7 @@ function pickVaried<T>(key: string, list: readonly T[] | null | undefined): T | 
   return list[idx];
 }
 
-export function pickAngle(kind: string): string | null {
+function pickAngle(kind: string): string | null {
   return pickVaried<string>(`angle:${kind}`, (ANGLES as any)[kind]);
 }
 
@@ -116,14 +116,14 @@ export function randomSeed() {
 // Homed in the shared skill schema and re-exported here: the admin skill editor
 // renders one chip per entry and used to carry its own hand-maintained copy, so
 // a new field meant editing this list and a web file that nothing linked to it.
-export { CONTEXT_FIELDS, type ContextField };
+export { CONTEXT_FIELDS };
 
 // Normalise a contextFields spec (array | comma-string | null/undefined) to a
 // Set of known field keys, or `null` meaning "every field" — the back-compat
 // default for callers that pass nothing. `all` / `*` is an explicit "every
 // field" too. Unknown tokens are dropped silently, so a typo in a SKILL.md
 // just narrows the block rather than crashing the tick.
-export function normalizeContextFields(spec?: string | readonly string[] | null): Set<string> | null {
+function normalizeContextFields(spec?: string | readonly string[] | null): Set<string> | null {
   if (spec == null) return null;
   const raw = Array.isArray(spec) ? spec : String(spec).split(',');
   const out = new Set<string>();

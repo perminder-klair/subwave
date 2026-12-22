@@ -80,7 +80,7 @@ import { soleCandidatePick, type SoleCandidateRule } from './dj-agent/sole-candi
 // wouldn't have surfaced here as a type error.
 export { runActive } from './dj-agent/runs.js';
 export {
-  PICK_SCHEMA, PICK_SCHEMA_NO_FX, pickSchema, pickSystem, requestSchema, requestSystem,
+  pickSchema, pickSystem, requestSchema, requestSystem,
 } from './dj-agent/schemas.js';
 export { pickerAgent, requestAgent } from './dj-agent/agents.js';
 
@@ -379,7 +379,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // Genre: resolve free text → the library's exact tags, dropping any that
   // don't resolve (a misspelled / library-absent genre → no genre lock, not a
   // starved-to-empty tool). This mirrors the pool path (music/picker.ts) so the
-  // two paths agree; the removed per-tool never-starve used to mask this.
+  // two paths agree.
   let genreLock: string[] | null = null;
   if (strict && activeShow?.genres?.length) {
     const resolved: string[] = [];
@@ -1888,7 +1888,7 @@ interface RequestAgentInput {
   onEvidenceRun?: () => void;
   // Called in the tick that hands the track to queue.push(), after the last
   // deadline check: the route's deadline never reports a queued track as a
-  // timeout (routes/request.ts resolveRequest).
+  // timeout (routes/request.ts resolveListenerRequest).
   onQueueCommit?: () => void;
 }
 
@@ -1978,7 +1978,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     for (const id of queue.queuedIds()) recentIds.add(id);
 
     // Pin THIS run to THIS request with an explicit tail message instead of
-    // trusting the session's last event turn. resolveRequest posts request
+    // trusting the session's last event turn. routes/request.ts posts request
     // events into the SHARED session, so with two requests in flight the other
     // listener's event can be the more recent one (agent runs take tens of
     // seconds), and the session append is best-effort — if it failed, the

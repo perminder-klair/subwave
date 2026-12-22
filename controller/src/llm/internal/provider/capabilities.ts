@@ -392,7 +392,7 @@ export function thinkingMandatoryGeminiModel(modelId: string): boolean {
 // no generation number (gemini-exp-1206) counts too, which also sends nothing.
 const CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE = /(?:^|\/)gemini-(?![12][.-])/i;
 
-export function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
+function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
   return CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE.test(String(modelId || ''));
 }
 
@@ -619,7 +619,7 @@ export function samplingWithLocalKnobs(cfg: any, sampling: any): any {
 // The level this leg asks for while reasoning is on: llm.reasoningEffort where
 // the leg can express one (the same predicate the admin picker uses), else
 // 'default'. A level saved for another provider is kept but never read here.
-export function effectiveReasoningEffort(cfg: any): ReasoningEffort {
+function effectiveReasoningEffort(cfg: any): ReasoningEffort {
   const rule = openaiCompatibleGateway(cfg?.provider)?.openaiCompatible.reasoning;
   return reasoningEffortOffered(cfg, rule) ? normalizeReasoningEffort(cfg?.reasoningEffort) : 'default';
 }

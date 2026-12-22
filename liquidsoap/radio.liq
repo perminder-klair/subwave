@@ -154,7 +154,7 @@ stream_bitrate = ref(192)
 station_name = ref("SUB/WAVE")
 
 # DJ TRANSITION EFFECTS (sweep / washout / dissolve / chop / exit loop) — built
-# per-branch inside dj_transition below, on the OUTGOING track's source only.
+# per-branch inside dj_transition below.
 # Every envelope is a closure over source.elapsed() on its own branch, so it
 # holds in AUDIO time under any clock (wall-clock envelopes drift).
 #
@@ -971,7 +971,7 @@ end
 # finds in its OWN output, and the transition replays the OUTGOING track's
 # metadata, so each tail was sized by the stamp of the track BEFORE the
 # outgoing one (3931 of 3997 logged transitions), while the head followed the
-# incoming stamp. CROSS STAMPS below translates the controller's one stamp into
+# incoming stamp. CROSS STAMPS above translates the controller's one stamp into
 # explicit start/end values per track, and STRIP_CROSS_STAMPS keeps cross from
 # re-reading them off its output.
 #
@@ -1280,10 +1280,6 @@ def dj_transition(a, b) =
   mix_punch_end = min(mix_kick - 0.01, d - b_delay - frame.duration())
   mix_punch_start = mix_punch_end - 0.14
   bass_moving = mix_punch > 0. and mix_punch_start >= 0.
-  # The outgoing pot: held at 0 ("hold", or "ride"),
-  # or tamed down to its minimum over `liq_mix_build` output seconds before the
-  # swap ("build"), the build-up. Either way it reaches the minimum in the same
-  # 140 ms the incoming pot opens, so the two basslines never overlap.
   mix_build = if a.metadata["liq_mix_bass"] == "build" then float_of_string(default=0., a.metadata["liq_mix_build"]) else 0. end
   mix_build = if mix_build < 0. or mix_build > b_delay + mix_punch_start then 0. else mix_build end
   build_note = if mix_build > 0. then "tamed to its minimum over #{mix_build}s" else "held" end
@@ -1542,8 +1538,7 @@ def dj_transition(a, b) =
       # muxers around the add, which walked the faded track 8 times a frame
       # (live 2.4.6 mixer, every seam a sweep, the ducks on tracks too: 12.7%
       # of a core, now 7.9%). Same operators and summation order,
-      # bit-identical render. The old add relayed a_source's metadata twice
-      # (once per branch); this relays it once.
+      # bit-identical render.
       sweep_in = source.tracks(a_source)
       sweep_mix = track.audio.add(normalize=false,
         [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
@@ -1577,8 +1572,7 @@ def dj_transition(a, b) =
       # Built on tracks (see the dissolve block): the subtraction as track
       # operators under one muxer, where the source-level add and amplify
       # walked the faded track three times a frame. Same operators and
-      # summation order, bit-identical render; the old add relayed the
-      # outgoing metadata twice, this relays it once.
+      # summation order, bit-identical render.
       blend_in = source.tracks(a_source)
       source(blend_in.{audio = track.audio.add(normalize=false,
         [blend_in.audio, track.audio.amplify(override=null, -1., source.tracks(blend_low).audio)])})
@@ -1679,7 +1673,7 @@ def dj_transition(a, b) =
       end
       # Darkening. A lowpass on the repeats closes across the window (9 kHz ->
       # 3 kHz), so the tail recedes as it rings. Wet ramps in: an RC at 9 kHz
-      # is not transparent. The dry side no longer passes through it.
+      # is not transparent. The dry side does not pass through it.
       def tail_cut() =
         e = source.elapsed(wash_src)
         e = if e < 0. then 0. else e end
@@ -2121,7 +2115,7 @@ def dj_transition(a, b) =
         t_from = 0.20 * d
         t_to   = 0.32 * d
         x = if e <= t_from then 0.0 elsif e >= t_to then 1.0 else (e - t_from) / (t_to - t_from) end
-        1.0 - (3.0 * x * x - 2.0 * x * x * x)     # wet 1 → 0 (fully dry by 40%)
+        1.0 - (3.0 * x * x - 2.0 * x * x * x)     # wet 1 → 0 (fully dry by 32%)
       end
       # BASS SWAP — hold the pick's low end back so two basslines never fight
       # across the long blend, then release. It releases earlier than a club
@@ -2141,7 +2135,7 @@ def dj_transition(a, b) =
              filter.rc(frequency=surf_cut, mode="low", wetness=surf_wet, in_src))
       bs_low = filter.rc(frequency=160., mode="low", wetness=1., bs)
       # Built on tracks, as the outgoing side: one muxer for the pick's
-      # metadata (relayed once, where the old add relayed it twice).
+      # metadata.
       bs_in = source.tracks(bs)
       source(bs_in.{audio = track.audio.add(normalize=false,
         [bs_in.audio, track.audio.amplify(override=null, bass_amt, source.tracks(bs_low).audio)])})
@@ -3493,8 +3487,6 @@ def publish_now_playing() =
 end
 
 def on_meta(m) =
-  # Something new reached the music chain: whatever a fade was ending is over.
-  # Not while a fade's own skip waits for its seam: that seam resets the gain.
   fade_out_on_new_item()
   title = m["title"]
   artist = m["artist"]
@@ -4027,12 +4019,10 @@ server.register(
 # Fade out now: the skip that ends a fade, the fade's own or an operator skip
 # while one runs. A hard switch, never a crossfade: it raises
 # `fade_out_skip_pending`, so the seam it causes (fade_out_transition) takes the
-# incoming track alone and resets the gain there. An ordinary crossfade would
-# air the faded track's buffered tail, and the gain jumps back to 1 when the
-# next item starts (on_meta), so the faded track came back at full level for
-# the length of the crossfade. It bumps the generation, so a fade's delayed
-# skip still waiting stands down, and the safety net puts the gain back if no
-# seam follows (nothing ready), so the dead-air guard is never muted.
+# incoming track alone and resets the gain there (FADE OUT NOW, above). It
+# bumps the generation, so a fade's delayed skip still waiting stands down, and
+# the safety net puts the gain back if no seam follows (nothing ready), so the
+# dead-air guard is never muted.
 def fade_out_skip() =
   fade_out_gen := fade_out_gen() + 1
   gen = fade_out_gen()

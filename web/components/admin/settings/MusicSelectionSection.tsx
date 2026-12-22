@@ -61,8 +61,7 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
       },
       // Its own top-level key, not part of `llm`: the album cooldown and the
       // length floor are read by the pool picker too, so they are picking
-      // config rather than LLM config. Blank or junk input saves as 0 (off),
-      // as it did before this card moved here.
+      // config rather than LLM config. Blank or junk input saves as 0 (off).
       picker: {
         albumHours: Math.max(0, parseFloat(form.picker.albumHours) || 0),
         minTrackLengthSeconds: Math.max(0, parseInt(form.picker.minTrackLengthSeconds, 10) || 0),

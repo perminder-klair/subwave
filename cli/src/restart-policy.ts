@@ -14,7 +14,7 @@
 
 import { isProdEnv, type ComposeEnv } from './compose.ts';
 
-export type RestartAction = 'build' | 'recreate' | 'restart';
+type RestartAction = 'build' | 'recreate' | 'restart';
 
 // Images that carry this repo's source (docker/Dockerfile.*, web/Dockerfile).
 // analyzer and tts-heavy have a Dockerfile too, but building one takes a

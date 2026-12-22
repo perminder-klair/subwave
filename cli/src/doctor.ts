@@ -25,14 +25,13 @@ export interface Finding {
   hint?: string;   // suggested next step the renderer prints in dim text
 }
 
-export interface DoctorSection {
+interface DoctorSection {
   name: string;
   findings: Finding[];
 }
 
-export interface DoctorReport {
+interface DoctorReport {
   sections: DoctorSection[];
-  compose: ComposeStatus;
   counts: { ok: number; warn: number; fail: number; skip: number };
 }
 
@@ -68,7 +67,7 @@ export async function runDoctor(): Promise<DoctorReport> {
     for (const f of s.findings) counts[f.status]++;
   }
 
-  return { sections, compose, counts };
+  return { sections, counts };
 }
 
 function checkHost(compose: ComposeStatus): Finding[] {

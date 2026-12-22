@@ -64,8 +64,8 @@
 // Any doubt refuses, and a refusal changes nothing: the writer's own `=` stays
 // past the snapshot's position, which is what makes the snapshot untrusted.
 
-export const JOURNAL_FORMAT = 'subwave-stem-journal';
-export const JOURNAL_VERSION = 1;
+const JOURNAL_FORMAT = 'subwave-stem-journal';
+const JOURNAL_VERSION = 1;
 
 // An opening older than this is a writer that died (a controller restart
 // mid-separation whose pid was reused): a walk counts its dir as it finds it

@@ -869,10 +869,7 @@ export async function rollSessionNow(
   // first hour, so once it airs the generic time check stands down (#310).
   let introAired = false;
   try {
-    // `opportunity: false` — a wall-clock tick, not a handover moment. It may
-    // hold the intro, but banking its decline would spend the one required
-    // opportunity inside the track the sign-off ducked (#1576).
-    introAired = await programme.onSessionSettled(queue, ctx, undefined, { opportunity: false });
+    introAired = await programme.onSessionSettled(queue, ctx);
   } catch (err) {
     queue.log('error', `Programme episode hook failed: ${err.message}`);
   }

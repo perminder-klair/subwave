@@ -56,7 +56,7 @@ export function stationProject(file: ComposeFile): string | null {
   return null;
 }
 
-export interface Inventory {
+interface Inventory {
   images: ImageFacts[];
   containers: ContainerUse[];
 }

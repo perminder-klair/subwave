@@ -85,7 +85,6 @@ function run(file: ComposeFile, rest: string[]): Promise<number> {
   return runInherited('docker', args(file, rest), { cwd: getSubwaveHome() });
 }
 
-// doctor's first probe — every downstream check is meaningless if this fails.
 export function dockerDaemonOk(): boolean {
   return dockerState() === 'ok';
 }
@@ -93,7 +92,7 @@ export function dockerDaemonOk(): boolean {
 // Separates "docker isn't installed" and "user not in the docker group", which
 // have a fix of their own, from "daemon down", so the hint can name the actual
 // problem (#156). docker-problem.ts has the words.
-export type DockerState = 'ok' | 'missing' | 'permission-denied' | 'unavailable';
+type DockerState = 'ok' | 'missing' | 'permission-denied' | 'unavailable';
 
 export function dockerState(): DockerState {
   const r = spawnSync('docker', ['info'], { encoding: 'utf8' });
@@ -112,7 +111,7 @@ export function composeExec(
   service: string,
   cmd: string[],
   timeoutMs = 5000,
-): { ok: boolean; stdout: string; stderr: string } {
+): { ok: boolean; stdout: string } {
   const r = spawnSync('docker', args(file, ['exec', '-T', service, ...cmd]), {
     cwd: getSubwaveHome(),
     encoding: 'utf8',
@@ -121,6 +120,5 @@ export function composeExec(
   return {
     ok: r.status === 0,
     stdout: r.stdout ?? '',
-    stderr: r.stderr ?? '',
   };
 }

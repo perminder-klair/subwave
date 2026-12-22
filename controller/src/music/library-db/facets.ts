@@ -53,7 +53,7 @@ export type Facet = (typeof FACETS)[number];
 // analyze_error) counts against these only: it says nothing about a MusicBrainz
 // lookup, and a lookup failure says nothing about the audio.
 export type AnalysisFacet = Exclude<Facet, 'year'>;
-export const ANALYSIS_FACETS = FACETS.filter((f): f is AnalysisFacet => f !== 'year');
+const ANALYSIS_FACETS = FACETS.filter((f): f is AnalysisFacet => f !== 'year');
 export function isAnalysisFacet(f: Facet): f is AnalysisFacet {
   return f !== 'year';
 }
@@ -119,7 +119,7 @@ export const TAIL_PLACEMENT_TOLERANCE_MS = 3000;
 // The stamp a placed answer actually stores is placedTailVersion (3 when its
 // outro carries the loudness curve, else 2, due again); PLACED_TAIL_STAMP is
 // the "placed" marker the same-window rule for tail vocals passes along.
-export const MIN_PLACED_TAIL_VERSION = 2;
+const MIN_PLACED_TAIL_VERSION = 2;
 export const PLACED_TAIL_STAMP = FACET_VERSIONS.tail;
 export function isPlacedTailStamp(version: number | null | undefined): version is number {
   return (version ?? 1) >= MIN_PLACED_TAIL_VERSION;
@@ -170,7 +170,7 @@ export function tailEndsAtMusic(
 // placement tolerance? Compared on the end (decoded length minus trailing
 // silence), which is what a placed tail window ends at. Unknown on either side
 // is no move: there is nothing to compare.
-export function tailPlacementMoved(
+function tailPlacementMoved(
   before: { edge_tail_ms: number | null; decoded_duration_ms: number | null },
   after: { edge_tail_ms: number | null; decoded_duration_ms: number | null },
 ): boolean {
@@ -426,7 +426,7 @@ export function facetFailure(facet: string, reason: string | null | undefined): 
   return `${facet}: ${reason ?? 'failed'}`;
 }
 
-export function failedFacetsOf(error: string | null | undefined): Set<Facet> {
+function failedFacetsOf(error: string | null | undefined): Set<Facet> {
   const named = new Set<Facet>();
   if (!error) return named;
   for (const part of error.split('; ')) {

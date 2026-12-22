@@ -88,7 +88,7 @@ function inc(map: Record<string, number>, key: string | undefined | null) {
 // Collapse a raw document.referrer (+ optional UTM) into a single source label.
 // UTM wins when present; multi-host sources (Reddit web/app/old/android-app) are
 // grouped; our own host and empty referrers are "direct".
-export function normalizeReferrer(rawReferrer?: string, utmSource?: string): string {
+function normalizeReferrer(rawReferrer?: string, utmSource?: string): string {
   if (utmSource) return utmSource.toLowerCase().slice(0, 40);
   const raw = (rawReferrer || '').trim();
   if (!raw) return 'direct';

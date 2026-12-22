@@ -44,7 +44,7 @@ const DIRECTORY_URL = 'https://www.getsubwave.com/stations';
 const DASHBOARD_HINT =
   'Cloudflare dashboard → Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared)';
 
-export interface TunnelStartOpts {
+interface TunnelStartOpts {
   quick?: boolean;
   token?: string;
   url?: string;

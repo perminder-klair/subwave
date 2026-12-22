@@ -4,7 +4,7 @@ import { adminJson, type AdminFetch } from '@/lib/admin-query';
 import { useAdminQuery } from '@/lib/admin-query';
 import type { Catalog } from './types';
 
-export const connectKeys = {
+const connectKeys = {
   all: ['connect'] as const,
   catalog: () => ['connect', 'catalog'] as const,
 };

@@ -75,10 +75,10 @@ export async function fetchTrackPeaks(fetcher: AdminFetch, id: string, signal: A
 }
 
 /** How many bars the preview bar draws. */
-export const PEAK_BARS = 120;
+const PEAK_BARS = 120;
 
 /** Bars as the station sent them, each held to 0–1; null for none. */
-export function normalisePeaks(raw: unknown): number[] | null {
+function normalisePeaks(raw: unknown): number[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   return raw.map(v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0));
 }
@@ -104,7 +104,7 @@ export function rowsOf(data: unknown): Track[] {
 }
 
 /** Patches every cached list of Tracks, in all three shapes, in one call. */
-export function patchAllRows(qc: QueryClient, fn: (t: Track) => Track) {
+function patchAllRows(qc: QueryClient, fn: (t: Track) => Track) {
   qc.setQueriesData<unknown>({ queryKey: libraryKeys.rows }, (prev: unknown) => {
     if (!prev) return prev;
     if (Array.isArray(prev)) return (prev as Track[]).map(fn);

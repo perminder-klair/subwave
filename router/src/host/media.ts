@@ -28,7 +28,7 @@ const MAX_ART_BYTES = 10 * 1024 * 1024;
 
 const PASS_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
 
-export function isTextual(contentType: string): boolean {
+function isTextual(contentType: string): boolean {
   const t = contentType.toLowerCase();
   return t.includes('json') || t.includes('xml') || t.startsWith('text/') || t.includes('html');
 }

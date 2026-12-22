@@ -469,7 +469,7 @@ export interface ScriptScan {
  * name carries. Nothing is folded or reported when the guard cannot judge
  * (unknown language, or a line written mostly in the foreign script).
  */
-export function scriptScan(
+function scriptScan(
   text: unknown,
   { languages, names = [] }: { languages: { primary?: unknown; mix?: readonly unknown[] } | null | undefined; names?: readonly unknown[] },
 ): ScriptScan {

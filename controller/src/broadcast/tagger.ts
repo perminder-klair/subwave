@@ -186,7 +186,7 @@ type OnExit = (end: TaggerRunEnd) => void;
 // with the output it has. 'close' comes once every pipe has drained, which is
 // normally milliseconds; a grandchild still holding a pipe open must not keep
 // the caller waiting for ever.
-export const RUN_END_CLOSE_GRACE_MS = 60_000;
+const RUN_END_CLOSE_GRACE_MS = 60_000;
 
 /**
  * One run's end, reported once to `onExit`. A hold is read from the child's
@@ -675,11 +675,11 @@ function spawnChild(
 // while), carried what already matched and kept the switch open. Re-walk once
 // the scan is over, so the rest of the library is matched on real tags.
 // Polled, because nothing tells the controller when a backend's scan ends.
-export const SWITCH_SCAN_POLL_MS = 60_000;
-export const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
+const SWITCH_SCAN_POLL_MS = 60_000;
+const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
 let scanWait: { timer: NodeJS.Timeout; since: number } | null = null;
 
-export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
+function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
   if (scanWait) return;
   const tick = async () => {
     scanWait = null;
@@ -709,7 +709,7 @@ export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Dat
 // rightly does not follow). Either way the library is still on the old ids,
 // and picks and analysis are working from rows the source does not serve.
 // So boot owes it one reconcile, once the restart's own cleanup has settled.
-export const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
+const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
 
 export function resumeSourceSwitchAtBoot(delayMs = BOOT_SWITCH_RESUME_DELAY_MS): void {
   if (!pendingSourceSwitch()) return;

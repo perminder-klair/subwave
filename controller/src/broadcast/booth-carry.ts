@@ -20,10 +20,10 @@
 export const BOOTH_CARRY_MAX_TURNS = 12;
 /** Only turns this close before the boundary are carried, so a roll after
  *  long downtime (or a quiet outgoing show) carries little or nothing. */
-export const BOOTH_CARRY_LOOKBACK_MS = 30 * 60_000;
+const BOOTH_CARRY_LOOKBACK_MS = 30 * 60_000;
 /** How long after the boundary GET /session keeps serving the carry. After
  *  this the payload is byte-identical to the no-carry shape. */
-export const BOOTH_CARRY_TTL_MS = 30 * 60_000;
+const BOOTH_CARRY_TTL_MS = 30 * 60_000;
 
 export interface BoothTurn {
   t: string;

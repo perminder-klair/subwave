@@ -1064,7 +1064,7 @@ export type GridTransition = {
 // through curl instead of Liquidsoap's http.get.stream, which returns spurious
 // 522s against a Cloudflare-fronted Navidrome. format=raw streams the original
 // bytes, avoiding a lossy transcode before Liquidsoap's own re-encode.
-export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
+function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
   // The fragment stays in the mixer. The probe identifies this handoff, and
   // grid timing is conditional on the downloaded recording's digest.

@@ -113,7 +113,7 @@ export async function waitForPauseVoiceStarted(
 // break, and a commit an older controller wrote, publish exactly what they
 // always did. radio.liq reads the id with `[^"]+`, so the suffix needs no
 // mixer change.
-export function pauseLineDeliveryId(pauseId: string, index: number): string {
+function pauseLineDeliveryId(pauseId: string, index: number): string {
   return index === 0 ? pauseId : `${pauseId}-${index}`;
 }
 

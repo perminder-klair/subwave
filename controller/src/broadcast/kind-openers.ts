@@ -26,8 +26,8 @@
 
 import type { PromptMemoryEntry } from './prompt-memory.js';
 
-export const KIND_OPENER_WORDS = 3;
-export const KIND_OPENER_LINES = 6;
+const KIND_OPENER_WORDS = 3;
+const KIND_OPENER_LINES = 6;
 
 // The first `words` words of an aired line, as the openers lists quote them,
 // past any leading quotes and bracketed delivery cues.
@@ -37,7 +37,7 @@ export function openerFrame(message: string | null | undefined, words: number): 
 }
 
 // Case, accents and punctuation off: two frames with the same words are one.
-export function frameKey(frame: string): string {
+function frameKey(frame: string): string {
   return frame.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
 }
 

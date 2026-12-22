@@ -66,7 +66,7 @@ const state: State = {
   failedSpec: '',
 };
 
-export function logger(scope: string): SourceLogger {
+function logger(scope: string): SourceLogger {
   const tag = `[${scope}]`;
   return {
     info: (...a) => console.log(tag, ...a),
@@ -106,7 +106,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]).finally(() => timer && clearTimeout(timer));
 }
 
-export function findPlugin(name: string): LoadedPlugin | undefined {
+function findPlugin(name: string): LoadedPlugin | undefined {
   return state.plugins.find((p) => p.manifest?.name === name || (!p.manifest && p.name === name));
 }
 

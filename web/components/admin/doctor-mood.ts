@@ -13,7 +13,7 @@ import type { DoctorReport, DoctorReview, DoctorSummary } from './doctor-queries
 
 export type DoctorOverall = NonNullable<DoctorReview['overall']>;
 
-export const MOOD_BY_OVERALL: Record<DoctorOverall, BuddyMood> = {
+const MOOD_BY_OVERALL: Record<DoctorOverall, BuddyMood> = {
   healthy: 'happy',
   attention: 'worried',
   critical: 'spooked',
