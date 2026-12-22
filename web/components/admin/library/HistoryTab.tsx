@@ -187,8 +187,7 @@ function HistoryRows({
               {!p.trackId ? (
                 /* Says WHY the row is action-less. Without it an operator
                    cannot tell a play with no id from buttons that failed to
-                   render — which is the work the old disabled Queue button's
-                   tooltip was doing. */
+                   render. */
                 <span className="shrink-0 text-[11px] text-muted" title="no track id recorded for this play">—</span>
               ) : (
                 /* Three buttons where there was one, so Queue drops to its icon

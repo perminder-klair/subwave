@@ -46,7 +46,7 @@ export function StatusRow({ tone, title, children, action }: {
   );
 }
 
-// A row's text action: the same vermilion link the old banners used.
+// A row's text action.
 export function StatusLink({ onClick, disabled, children }: {
   onClick: () => void; disabled?: boolean; children: ReactNode;
 }) {

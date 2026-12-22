@@ -2,7 +2,7 @@
 // pin which sides the card offers an ask on and how it words the answer.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askBody, askSides, askedByText, currentChoice, dropLines, lapsedText, seamLabel, sideChoices } from './seam';
+import { askBody, askSides, currentChoice, dropLines, lapsedText, seamLabel, sideChoices } from './seam';
 import type { SeamItem, SeamRead } from '../../../lib/schemas.generated';
 
 const item = (extra: Partial<SeamItem> = {}): SeamItem => ({
@@ -37,11 +37,9 @@ test('the DJ\'s clears the operator ask; a gesture is sent with its side', () =>
   assert.equal(currentChoice(item({ operatorAsk: { entry: 'blend' } }), 'exit'), 'dj');
 });
 
-test('the words: label, who asked, drops and a lapse', () => {
+test('the words: label, drops and a lapse', () => {
   assert.equal(seamLabel(item()), 'Not armed yet');
   assert.equal(seamLabel(item({ seamIn: { label: 'Washout + Sweep', source: 'armed' } })), 'Washout + Sweep');
-  assert.equal(askedByText(item({ askedBy: { entry: 'operator', exit: 'dj' } })), 'in: you · out: DJ');
-  assert.equal(askedByText(item()), '');
   assert.deepEqual(dropLines(item({ mixDrops: [{ effect: 'sweep', reason: 'pair-fit', label: 'Pair did not suit it' }] })), ['Sweep: Pair did not suit it']);
   assert.match(lapsedText(item({ operatorAskLapsed: { side: 'entry', effect: 'chop', reason: 'predecessor-changed', pressedAfter: null } })) ?? '', /Chop lapsed.*comes back/);
   assert.equal(lapsedText(item()), null);

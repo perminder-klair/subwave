@@ -36,7 +36,7 @@ import { SourceChannels } from './SourceChannels';
 import s from './router.module.css';
 
 /** The live feed, polled only while this page is open. Nests under the music-source family. */
-export const ROUTER_ACTIVITY_KEY = [...MUSIC_SOURCE_KEY, 'activity'] as const;
+const ROUTER_ACTIVITY_KEY = [...MUSIC_SOURCE_KEY, 'activity'] as const;
 
 const ACTIVITY_POLL_MS = 1_500;
 // Health asks every serving backend for its library counts, so it is not polled hard.

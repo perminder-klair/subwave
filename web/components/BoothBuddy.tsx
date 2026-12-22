@@ -29,19 +29,6 @@ export type BuddyMood =
   | 'sleepy'
   | 'dizzy';
 
-export const BUDDY_MOODS: readonly BuddyMood[] = [
-  'content',
-  'happy',
-  'onair',
-  'listening',
-  'thinking',
-  'curious',
-  'worried',
-  'spooked',
-  'sleepy',
-  'dizzy',
-];
-
 type Eyes = 'dot' | 'happy' | 'closed' | 'wide' | 'up' | 'scan' | 'quizzical' | 'swirl';
 type Mouth = 'smile' | 'grin' | 'talk' | 'o' | 'gasp' | 'wavy' | 'small' | 'flat';
 type Extra = 'zz' | 'sweat' | 'dots' | 'sparkle' | 'question' | 'waves' | 'stars';

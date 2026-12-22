@@ -81,7 +81,7 @@ export const SKINS: SkinManifest[] = [
 // registry's next/dynamic wrappers.
 export { DEFAULT_SKIN_ID };
 
-export function isKnownSkin(id: string | null | undefined): id is string {
+function isKnownSkin(id: string | null | undefined): id is string {
   return !!id && SKINS.some(s => s.id === id);
 }
 

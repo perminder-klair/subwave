@@ -22,7 +22,7 @@ export interface DiscoveredVoice { id: string; label: string; hint?: string; }
 export type ModelDiscoveryResponse = { ok: boolean; models: string[]; error?: string };
 export type VoiceDiscoveryResponse = { ok: boolean; voices: DiscoveredVoice[]; error?: string };
 
-export const discoveryKeys = {
+const discoveryKeys = {
   all: ['discovery'] as const,
   models: (input: ModelDiscoveryInput) => ['discovery', 'models', input] as const,
   voices: (input: VoiceDiscoveryInput) => ['discovery', 'voices', input] as const,
@@ -30,13 +30,13 @@ export const discoveryKeys = {
 
 const compact = (value: string | undefined): string | undefined => value?.trim() || undefined;
 
-export function normalizeModelDiscoveryInput(input: ModelDiscoveryInput): ModelDiscoveryInput {
+function normalizeModelDiscoveryInput(input: ModelDiscoveryInput): ModelDiscoveryInput {
   const baseUrl = compact(input.baseUrl);
   const ollamaUrl = compact(input.ollamaUrl);
   return { provider: input.provider.trim(), ...(baseUrl ? { baseUrl } : {}), ...(ollamaUrl ? { ollamaUrl } : {}), ...(input.scope ? { scope: input.scope } : {}) };
 }
 
-export function normalizeVoiceDiscoveryInput(input: VoiceDiscoveryInput): VoiceDiscoveryInput {
+function normalizeVoiceDiscoveryInput(input: VoiceDiscoveryInput): VoiceDiscoveryInput {
   const baseUrl = compact(input.baseUrl);
   return { provider: input.provider.trim(), ...(baseUrl ? { baseUrl } : {}) };
 }
@@ -49,11 +49,11 @@ function queryString(input: object): string {
   return params.toString();
 }
 
-export function fetchModels(adminFetch: AdminFetch, input: ModelDiscoveryInput, signal: AbortSignal): Promise<ModelDiscoveryResponse> {
+function fetchModels(adminFetch: AdminFetch, input: ModelDiscoveryInput, signal: AbortSignal): Promise<ModelDiscoveryResponse> {
   return adminJson(adminFetch, `/settings/llm/models?${queryString(input)}`, undefined, signal);
 }
 
-export function fetchVoices(adminFetch: AdminFetch, input: VoiceDiscoveryInput, signal: AbortSignal): Promise<VoiceDiscoveryResponse> {
+function fetchVoices(adminFetch: AdminFetch, input: VoiceDiscoveryInput, signal: AbortSignal): Promise<VoiceDiscoveryResponse> {
   return adminJson(adminFetch, `/settings/tts/voices?${queryString(input)}`, undefined, signal);
 }
 

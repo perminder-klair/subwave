@@ -125,7 +125,7 @@ const DEFAULT_RESOLVERS: LlmsUrlResolvers = {
   endpoint: absoluteUrl,
 };
 
-export function llmsHrefUrl(href: LlmsHref, urls: LlmsUrlResolvers = DEFAULT_RESOLVERS): string {
+function llmsHrefUrl(href: LlmsHref, urls: LlmsUrlResolvers = DEFAULT_RESOLVERS): string {
   if ('page' in href) return urls.page(href.page, href.scope ?? 'shared');
   if ('endpoint' in href) return urls.endpoint(href.endpoint);
   return `${REPO_RAW_URL}/${href.repo}`;

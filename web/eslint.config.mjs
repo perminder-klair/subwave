@@ -231,8 +231,7 @@ export default defineConfig([
 
   // ModelCombobox is here because its dropdown is portalled to <body> and
   // absolutely positioned from a runtime getBoundingClientRect (top/left/width),
-  // so the position style is intrinsically dynamic. It was previously inline in
-  // SettingsPanel (already exempt) before being extracted for reuse.
+  // so the position style is intrinsically dynamic.
   {
     files: ['components/admin/SettingsPanel.tsx', 'components/admin/llm/ModelCombobox.tsx'],
     rules: {

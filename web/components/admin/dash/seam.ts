@@ -73,15 +73,6 @@ export function seamLabel(row: Pick<SeamItem, 'seamIn' | 'sent'>): string {
   return row.sent ? 'Crossfade' : 'Not armed yet';
 }
 
-/** Who decided each side, in words ("in: you · out: DJ"). Empty when neither. */
-export function askedByText(row: Pick<SeamItem, 'askedBy'>): string {
-  const who = (a?: string) => (a === 'operator' ? 'you' : a === 'dj' ? 'DJ' : null);
-  return [
-    who(row.askedBy?.entry) ? `in: ${who(row.askedBy?.entry)}` : null,
-    who(row.askedBy?.exit) ? `out: ${who(row.askedBy?.exit)}` : null,
-  ].filter(Boolean).join(' · ');
-}
-
 /** The gestures the drain took off a seam, and why, one line each. */
 export function dropLines(row: Pick<SeamItem, 'mixDrops'>): string[] {
   return row.mixDrops.map(d => `${choiceWord(d.effect)}: ${d.label || MIX_DROP_REASON_LABELS[d.reason] || d.reason}`);
