@@ -138,6 +138,15 @@ test('a render the recheck rejects is discarded with its files, and nothing rend
   assert.ok(!filesOf(render).some(existsSync), 'the rejected render left no files');
 });
 
+test('a discarded render says why in the booth', async () => {
+  const x = await queuePair();
+  plan = readyPlan({ incoming: { source: source('c') } });
+  renders[0].settle(fakeRender());
+  await until(() => x.sent, 'X to be sent');
+  assert.ok(booth.includes('[mix] Stem Beats fallback: discarded the prepared render for X → Y: a recording changed since the render'),
+    booth.join('\n'));
+});
+
 test('a successor removed while the render runs abandons it, and its files go when it lands', async () => {
   const x = await queuePair();
   const y = q.upcoming[1];

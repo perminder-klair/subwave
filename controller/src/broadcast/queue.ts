@@ -130,6 +130,7 @@ import {
 } from './drain-policy.js';
 import {
   backgroundStartVeto,
+  PREPARED_RENDER_VETO_WORDS,
   preparedRenderVeto,
   STEM_BEATS_SEAM_VETO_WORDS,
   stemBeatsEvidenceBudgetMs,
@@ -2999,6 +3000,7 @@ class Queue {
                     gainsDb: [item.track.gainDb ?? 0, incomingGain],
                   });
                   if (veto) {
+                    this.log('mix', `Stem Beats fallback: discarded the prepared render for ${item.track.title || item.track.id} → ${successor.track.title || successor.track.id}: ${PREPARED_RENDER_VETO_WORDS[veto]}`);
                     await this.removeStemRenderFiles(beats);
                     beats = null;
                   }
