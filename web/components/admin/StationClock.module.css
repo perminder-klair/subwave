@@ -1,0 +1,48 @@
+/* The top bar's studio clock. The resting drawing is the right time; motion only
+   carries it from one second to the next, and is layered on under no-preference
+   (html.lite stops it everywhere). */
+.rim {
+  fill: none;
+  stroke: color-mix(in oklab, var(--ink) 22%, transparent);
+}
+.tick { stroke: color-mix(in oklab, var(--ink) 45%, transparent); }
+.sweep {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+.hand {
+  stroke: var(--ink);
+  stroke-linecap: round;
+}
+.hub { fill: var(--accent); }
+
+/* The studio dial's lamps: 60 for the seconds, 12 outside them for the hours. */
+.lamp { fill: color-mix(in oklab, var(--ink) 14%, transparent); }
+.lampOn { fill: var(--accent); }
+.hourLamp { fill: color-mix(in oklab, var(--ink) 40%, transparent); }
+.hourLampOn { fill: var(--ink); }
+
+.digit {
+  display: inline-block;
+}
+.pip { color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .digit { animation: clock-roll 0.24s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  .pip { animation: clock-pip 1s ease-out infinite; }
+  .lampOn:last-of-type { animation: clock-lamp 0.4s ease-out; }
+}
+
+@keyframes clock-roll {
+  from { transform: translateY(-45%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes clock-pip {
+  0% { transform: scale(1.22); }
+  40%, 100% { transform: scale(1); }
+}
+@keyframes clock-lamp {
+  from { opacity: 0.2; }
+  to { opacity: 1; }
+}

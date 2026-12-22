@@ -1,13 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from 'usehooks-ts';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { notify, errorMessage } from '../../lib/notify';
 import { Card, Btn, Pill } from './ui';
 import { ErrorState } from '@/components/ui/error-state';
-import BoothBuddy from '../BoothBuddy';
 import { ChevronDownIcon, Copy, RefreshCw, Send } from 'lucide-react';
 import { Task, TaskContent, TaskItem, TaskTrigger } from '../ai-elements/task';
 import { Shimmer } from '../ai-elements/shimmer';
@@ -15,8 +15,9 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from '../ai-elements/re
 import { MessageResponse } from '../ai-elements/message';
 import { adminResponse } from '../../lib/admin-query';
 import DoctorRig from './DoctorRig';
-import { EXPECTED_SECTIONS, sectionAnchor } from './doctor-rig';
-import { doctorPageMood } from './doctor-mood';
+import DoctorStage from './DoctorStage';
+import { EXPECTED_SECTIONS, fixFirstPart, rigStates, sectionAnchor, type RigPartId } from './doctor-rig';
+import type { DoctorTalk } from './doctor-lines';
 import {
   doctorKeys,
   finishReport,
@@ -314,75 +315,94 @@ export default function DoctorPanel() {
     window.open(full, '_blank', 'noopener,noreferrer');
   };
 
+  // The top bar's "Run the levels" lands here with ?run=1. The flag is dropped
+  // from the URL first, so a reload or the back button doesn't run it again.
+  const router = useRouter();
+  const askedToRun = useSearchParams().get('run') === '1';
+  const autoRan = useRef(false);
+  useEffect(() => {
+    if (!askedToRun) {
+      autoRan.current = false;
+      return;
+    }
+    if (!ready || hydrating || autoRan.current) return;
+    autoRan.current = true;
+    router.replace('/admin/doctor');
+    if (!running && !reviewing) void letsGo();
+  });
+
   // The page's one DJ Doc. The intro and the health card never render together,
   // so whichever is up carries it through the run, the review and the verdict.
-  const mood = doctorPageMood({
+  const [pointed, setPointed] = useState<RigPartId | null>(null);
+  const states = rigStates(report, running);
+  const talk: DoctorTalk = {
     running,
     reviewing,
     fixing: busyFix !== null,
     failed: err !== null,
     report,
     review,
-  });
+    states,
+    first: fixFirstPart(report, review, states),
+    pointed,
+  };
 
   return (
     <div className="mx-auto max-w-[1100px] px-0 py-8 sm:px-7">
       {ready && !hydrating && !report && (
         <Card title="DJ Doc" sub="booth's open">
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
-            <div className="flex items-start gap-4">
-              <BoothBuddy mood={mood} size={64} />
-              <div className="min-w-0 flex-1">
-                <p className="text-[15px] leading-[1.65]">
-                  Yo — DJ Doc here, resident engineer for this station. I sit in the booth and listen to
-                  the whole rig like it&apos;s a record: is the low end clean, is anything clipping, is the
-                  mix on air or dropping out?
-                </p>
-                <p className="mt-3 text-[13px] tracking-[0.14em] text-muted uppercase">Here&apos;s what I run the levels on</p>
-                <ul className="mt-2 flex flex-col gap-2 text-[14px] leading-[1.5]">
-                  <li>
-                    <span className="font-bold">The brain</span>{' '}
-                    <span className="text-muted">— your LLM DJ: reachable, quick enough, dialed to the right settings.</span>
-                  </li>
-                  <li>
-                    <span className="font-bold">The crate</span>{' '}
-                    <span className="text-muted">— Navidrome + your mood tags: connected, and stocked so the picks aren&apos;t blind.</span>
-                  </li>
-                  <li>
-                    <span className="font-bold">The mix</span>{' '}
-                    <span className="text-muted">— Liquidsoap &amp; Icecast: on air, clean signal, listeners served.</span>
-                  </li>
-                  <li>
-                    <span className="font-bold">The voice</span>{' '}
-                    <span className="text-muted">— your TTS engine, and whether it actually fits the machine you&apos;re running on.</span>
-                  </li>
-                  <li>
-                    <span className="font-bold">The extras</span>{' '}
-                    <span className="text-muted">— web search for artist news, your hardware&apos;s muscle, and your backups.</span>
-                  </li>
-                </ul>
-                <p className="mt-4 text-[14px] leading-[1.6]">
-                  Hit <span className="font-bold">Let&apos;s go</span> and I&apos;ll run the levels on all of it,
-                  then tell you straight what&apos;s clean, what&apos;s muddy, and the one thing to fix first. No fluff.
-                </p>
-                <div className="mt-5 flex flex-wrap items-center gap-3">
-                  <Btn
-                    tone="accent"
-                    lg
-                    onClick={letsGo}
-                    disabled={running || reviewing}
-                    className="px-9 py-3.5 text-[13px]"
-                  >
-                    {running ? 'Running the levels…' : reviewing ? 'DJ Doc is listening…' : "Let's go"}
-                  </Btn>
-                  <span className="text-[12px] leading-[1.5] text-muted">
-                    Runs the full check and gets DJ Doc&apos;s read in one go.
-                  </span>
-                </div>
-                {err && <ErrorState error={err} onRetry={run} />}
+            <div className="min-w-0">
+              <DoctorStage talk={talk} className="mb-4" />
+              <p className="text-[15px] leading-[1.65]">
+                Yo — DJ Doc here, resident engineer for this station. I sit in the booth and listen to
+                the whole rig like it&apos;s a record: is the low end clean, is anything clipping, is the
+                mix on air or dropping out?
+              </p>
+              <p className="mt-3 text-[14px] leading-[1.6]">
+                Hit <span className="font-bold">Let&apos;s go</span> and I&apos;ll run the levels on all of it,
+                then tell you straight what&apos;s clean, what&apos;s muddy, and the one thing to fix first. No fluff.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Btn
+                  tone="accent"
+                  lg
+                  onClick={letsGo}
+                  disabled={running || reviewing}
+                  className="px-9 py-3.5 text-[13px]"
+                >
+                  {running ? 'Running the levels…' : reviewing ? 'DJ Doc is listening…' : "Let's go"}
+                </Btn>
+                <span className="text-[12px] leading-[1.5] text-muted">
+                  Runs the full check and gets DJ Doc&apos;s read in one go.
+                </span>
               </div>
+              {err && <ErrorState error={err} onRetry={run} />}
+              <p className="mt-6 text-[13px] tracking-[0.14em] text-muted uppercase">Here&apos;s what I run the levels on</p>
+              <ul className="mt-2 flex flex-col gap-2 text-[14px] leading-[1.5]">
+                <li>
+                  <span className="font-bold">The brain</span>{' '}
+                  <span className="text-muted">— your LLM DJ: reachable, quick enough, dialed to the right settings.</span>
+                </li>
+                <li>
+                  <span className="font-bold">The crate</span>{' '}
+                  <span className="text-muted">— Navidrome + your mood tags: connected, and stocked so the picks aren&apos;t blind.</span>
+                </li>
+                <li>
+                  <span className="font-bold">The mix</span>{' '}
+                  <span className="text-muted">— Liquidsoap &amp; Icecast: on air, clean signal, listeners served.</span>
+                </li>
+                <li>
+                  <span className="font-bold">The voice</span>{' '}
+                  <span className="text-muted">— your TTS engine, and whether it actually fits the machine you&apos;re running on.</span>
+                </li>
+                <li>
+                  <span className="font-bold">The extras</span>{' '}
+                  <span className="text-muted">— web search for artist news, your hardware&apos;s muscle, and your backups.</span>
+                </li>
+              </ul>
             </div>
-            <DoctorRig report={null} review={null} running={false} className="mx-auto w-full max-w-[28rem] lg:mt-2" />
+            <DoctorRig report={null} review={null} running={false} onPoint={setPointed} className="mx-auto w-full max-w-[28rem] lg:mt-2" />
           </div>
         </Card>
       )}
@@ -406,7 +426,7 @@ export default function DoctorPanel() {
         >
           <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
             <div className="min-w-0">
-              <BoothBuddy mood={mood} size={64} />
+              <DoctorStage talk={talk} />
               <p className="mt-3 text-[14px] leading-[1.6] text-muted">
                 DJ Doc checks the LLM, Navidrome and your library, the broadcast chain, the voices,
                 web search, CPU, memory and storage. Anything with a safe fix gets a one-click button.
@@ -435,7 +455,7 @@ export default function DoctorPanel() {
               </div>
               {err && <ErrorState error={err} onRetry={run} />}
             </div>
-            <DoctorRig report={report} review={review} running={running} className="mx-auto w-full max-w-[28rem]" />
+            <DoctorRig report={report} review={review} running={running} onPoint={setPointed} className="mx-auto w-full max-w-[28rem]" />
           </div>
         </Card>
       )}

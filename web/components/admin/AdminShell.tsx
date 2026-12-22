@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { useGlassOn } from '../../hooks/useGlassOn';
 import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
@@ -61,7 +61,7 @@ import NavidromeBanner from './NavidromeBanner';
 import MusicStarvedBanner from './MusicStarvedBanner';
 import StationSwitcher from './StationSwitcher';
 import OdometerNumber from '../OdometerNumber';
-import BoothBuddy from '../BoothBuddy';
+import DoctorBadge from './DoctorBadge';
 import { stationBuddy } from './doctor-mood';
 import { useDoctorSummaryQuery } from './doctor-queries';
 import ThemeSwitcher from '../ThemeSwitcher';
@@ -113,7 +113,7 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import ListenMenu from './ListenMenu';
-import { fmtClock, fmtStationDateTime } from '../../lib/format';
+import StationClock from './StationClock';
 import { animate as motionAnimate } from 'motion/react';
 
 type NavIcon = ComponentType<{
@@ -693,7 +693,7 @@ function TopBar({
   musicStarved: boolean;
 }) {
   const { section, page } = resolveCrumb(pathname);
-  const { nowPlaying, listeners, timezone, locale, streamOnline, session } = useStationFeed();
+  const { nowPlaying, listeners, timezone, locale, streamOnline, session, activeShow } = useStationFeed();
   // DJ Doc's badge reads the station live (an operator surface, so no listener
   // buffer on the talking window) plus the last check's headline.
   const talking = useTalking(session.messages, 0);
@@ -735,7 +735,7 @@ function TopBar({
         </BreadcrumbList>
       </Breadcrumb>
 
-      <StationClock tz={timezone} locale={locale} />
+      <StationClock tz={timezone} locale={locale} show={activeShow?.name ?? null} />
 
       <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2 text-[10px] tracking-[0.22em] text-ink uppercase">
         <OnAirBead onAir={onAir} trackId={nowPlaying?.subsonic_id ?? null} talking={talking} />
@@ -753,15 +753,7 @@ function TopBar({
           </>
         )}
         <span className="h-4 w-px bg-separator-strong" />
-        <Link
-          href="/admin/doctor"
-          className="inline-flex min-h-9 items-center gap-1.5 text-[var(--accent)] no-underline sm:min-h-0"
-          title={`DJ Doc: ${buddy.note}. Run a station health check and get the producer's review`}
-          aria-label={`DJ Doc: ${buddy.note}`}
-        >
-          {!onDoctorPage && <BoothBuddy mood={buddy.mood} size={18} />}
-          <span className="caption">DJ Doc</span>
-        </Link>
+        {!onDoctorPage && <DoctorBadge buddy={buddy} summary={summaryQuery.data ?? null} nowPlaying={nowPlaying} />}
         <ThemeSwitcher variant="admin" />
         <ListenMenu />
       </span>
@@ -815,72 +807,6 @@ function OnAirBead({ onAir, trackId, talking }: { onAir: boolean; trackId: strin
       title={label}
     >
       {glass && <GlassLayer material="tinted" pulse={pulse} pulseHold={0.3} pull={false} optics={BEAD_OPTICS} />}
-    </span>
-  );
-}
-
-// Wait for the station timezone before displaying its clock. Measure the available flex slot for
-// full date, time only, or hidden output; viewport breakpoints miss sidebar and breadcrumb widths.
-const CLOCK_PLACEHOLDER = '--:--:--';
-const CLOCK_TEXT_CLASS = 'text-[11px] font-normal whitespace-nowrap tabular-nums';
-
-type ClockFit = 'full' | 'short' | 'none';
-
-function StationClock({ tz, locale }: { tz: string | null; locale: Parameters<typeof fmtStationDateTime>[2] }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(id);
-  }, []);
-
-  const ready = !!tz;
-  const full = ready ? fmtStationDateTime(now, tz, locale) : CLOCK_PLACEHOLDER;
-  const short = ready ? fmtClock(now, tz, locale) : CLOCK_PLACEHOLDER;
-
-  const slotRef = useRef<HTMLSpanElement>(null);
-  const fullRef = useRef<HTMLSpanElement>(null);
-  const shortRef = useRef<HTMLSpanElement>(null);
-  const [fit, setFit] = useState<ClockFit>('none');
-
-  useLayoutEffect(() => {
-    const slot = slotRef.current;
-    if (!slot) return;
-    const measure = () => {
-      const avail = slot.clientWidth;
-      const fullW = fullRef.current?.offsetWidth ?? Infinity;
-      const shortW = shortRef.current?.offsetWidth ?? Infinity;
-      setFit(fullW <= avail ? 'full' : shortW <= avail ? 'short' : 'none');
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    // Observe the slot (sidebar toggle, window resize, neighbours growing)
-    // AND the two measuring copies (the text itself changing width — a new
-    // weekday, a font finishing loading).
-    const ro = new ResizeObserver(measure);
-    ro.observe(slot);
-    if (fullRef.current) ro.observe(fullRef.current);
-    if (shortRef.current) ro.observe(shortRef.current);
-    return () => ro.disconnect();
-  }, []);
-
-  const shown = fit === 'full' ? full : fit === 'short' ? short : null;
-
-  return (
-    <span ref={slotRef} className="relative flex min-w-0 flex-1 items-center justify-end overflow-hidden">
-      <span ref={fullRef} aria-hidden="true" className={`invisible absolute top-0 left-0 ${CLOCK_TEXT_CLASS}`}>
-        {full}
-      </span>
-      <span ref={shortRef} aria-hidden="true" className={`invisible absolute top-0 left-0 ${CLOCK_TEXT_CLASS}`}>
-        {short}
-      </span>
-      {shown != null && (
-        <span
-          className={`${CLOCK_TEXT_CLASS} ${ready ? 'text-ink' : 'text-muted'}`}
-          title={ready ? `Station time (${tz})` : 'Waiting for the station timezone'}
-        >
-          {shown}
-        </span>
-      )}
     </span>
   );
 }

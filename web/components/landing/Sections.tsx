@@ -6,6 +6,7 @@ import { PRESS_RUN_PLATES } from '@/lib/press-run-plates';
 import Record from '../art/Record';
 import ObservatoryEmbed from '../observatory/ObservatoryEmbed';
 import DjDials from './DjDials';
+import DoctorDemo from './DoctorDemo';
 import PlateDeck, { type DeckPlate } from './PlateDeck';
 import PlayerShowcase from './PlayerShowcase';
 import RequestLine from './RequestLine';
@@ -305,6 +306,23 @@ export function TheBox() {
   );
 }
 
+// The engineer in the box: DJ Doc, checking a sample station.
+export function TheDoctor() {
+  return (
+    <section id="doctor" className={styles.sec}>
+      <div className={styles.stack}>
+        <div className={styles.split}>
+          <h2 className={styles.h2}>And a doctor in the booth.</h2>
+          <p className={cn(styles.lede, styles.ledeNarrow, styles.soft)}>
+            DJ Doc checks the whole rig, tells you straight what&rsquo;s wrong, and names the one
+            thing to fix first. Safe fixes are one click.
+          </p>
+        </div>
+        <DoctorDemo />
+      </div>
+    </section>
+  );
+}
 
 // The close: three ways in, and under them the three apps standing in a row,
 // cut off by the bottom of the section. The screens are real captures of each
