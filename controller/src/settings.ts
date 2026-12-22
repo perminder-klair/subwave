@@ -190,8 +190,6 @@ import {
 // ── public surface ─────────────────────────────────────────────────────────
 // Re-exported so every existing `from './settings.js'` import keeps working.
 export {
-  AAC_BITRATES,
-  AVATAR_FILENAME_RE,
   DEFAULT_DJ_PROMPT_TEMPLATE,
   DIAL_NEUTRAL,
   DJ_SOULS,
@@ -209,8 +207,6 @@ export {
   MOODS_LIMIT,
   MOOD_DEFAULTS,
   MOOD_PERIODS,
-  MP3_BITRATES,
-  OPUS_BITRATES,
   OVERRIDE_MAX_MINUTES,
   OVERRIDE_MIN_MINUTES,
   PERIOD_MOOD_DEFAULTS,
@@ -228,25 +224,19 @@ export {
   SHOW_MOODS,
   SHOW_TOPIC_MAX,
   SOUL_MAX,
-  TONE_DIALS,
-  TRANSITION_EFFECTS,
   TTS_CLOUD_PROVIDERS,
   TTS_CORRECTIONS_LIMIT,
   TTS_ENGINES,
   TTS_GAIN_CLAMP_DB,
   TTS_SPEED_DEFAULT,
-  TTS_SPEED_MAX,
-  TTS_SPEED_MIN,
   WEATHER_CONDITIONS,
   WEATHER_MOOD_DEFAULTS,
   clampMaxOutputTokens,
-  clampDiscoverySteps,
   clampEffectiveTtsSpeed,
   clampTtsGain,
   clampTtsSpeed,
   composeTtsControlSpeeds,
   coerceShowVocals,
-  normalizeDial,
   normalizeTtsCorrections,
   personaToneDirectives,
 } from './settings/vocab.js';
@@ -283,7 +273,6 @@ export {
   effectiveTrackLengthLimits,
   effectiveMinTrackSec,
   effectsActive,
-  getActivePersona,
   getEffectivePersona,
   getOnAirRoster,
   activeSteer,
@@ -308,12 +297,9 @@ export {
 export { writeLiquidsoapSettings } from './settings/liquidsoap.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
-  DjPromptEntry,
   EraWindow,
-  LoudnessSource,
   NormalizedShow,
   ScheduleOverride,
-  Webhook,
 } from './settings/vocab.js';
 
 // Where uploaded persona avatars live. One file per persona, basename =
@@ -594,7 +580,7 @@ export async function load() {
           ? stored.stream.bitrate
           : DEFAULTS.stream.bitrate,
       // Bounded against the SAME constant the save path checks
-      // (schemas/settings.ts streamSchema), so a value update() accepted always
+      // (schemas/settings.ts streamPatchSchema), so a value update() accepted always
       // survives a restart. Omitting this line is what made the setting revert
       // to 22 on every cold load — the mixer handoff file got the string
       // "undefined" and the entrypoint fell back, while /now-playing advertised
@@ -617,7 +603,7 @@ export async function load() {
           ? stored.stream.idleAfterMinutes
           : DEFAULTS.stream.idleAfterMinutes,
       // Same shape and the same shared constant as bufferSeconds above: the
-      // load path must bound against exactly what streamSchema accepts, or a
+      // load path must bound against exactly what streamPatchSchema accepts, or a
       // saved value silently reverts on the next cold start and the handoff
       // file hands the entrypoint a figure the operator never chose.
       maxListeners:

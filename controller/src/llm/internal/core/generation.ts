@@ -43,7 +43,7 @@ export class GenerationCancelledError extends Error {
     this.name = 'GenerationCancelledError';
   }
 }
-export function cancellationError(signal: AbortSignal): Error {
+function cancellationError(signal: AbortSignal): Error {
   // Agent budgets remain a distinct control error, not a provider failure.
   if (signal.reason instanceof Error && signal.reason.name === 'AgentDeadlineError') return signal.reason;
   return new GenerationCancelledError(signal.reason);

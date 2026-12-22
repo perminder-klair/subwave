@@ -123,7 +123,7 @@ export function recordTagAnswer(
 // under any of the run's models (dual-LLM mode stamps each leg's own label).
 // The one staleness rule: the run's start, its re-ask after the analysis
 // (reask-policy.ts) and the schedule's work count all go through it.
-export function untaggableMarkHolds(t: db.TrackRecord, key: string, promptHash: string, models: string[]): boolean {
+function untaggableMarkHolds(t: db.TrackRecord, key: string, promptHash: string, models: string[]): boolean {
   const input = tagInputFor(t);
   return models.some(m => untaggableKey(input, promptHash, m) === key);
 }

@@ -22,7 +22,7 @@ import {
 } from './cover-policy.js';
 
 /** The music server answered with a non-2xx status. */
-export class CoverHttpError extends Error {
+class CoverHttpError extends Error {
   constructor(readonly status: number) {
     super(`getCoverArt answered HTTP ${status}`);
     this.name = 'CoverHttpError';

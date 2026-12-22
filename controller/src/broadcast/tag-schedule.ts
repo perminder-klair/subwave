@@ -57,7 +57,7 @@ import {
 import type { TaggerAutoSettings } from '../schemas/settings.js';
 import type { TaggerRunEnd } from './tagger.js';
 
-export const TAG_SCHEDULE_FILE = 'tagger-schedule.json';
+const TAG_SCHEDULE_FILE = 'tagger-schedule.json';
 
 export interface TagScheduleDeps {
   auto: () => TaggerAutoSettings;

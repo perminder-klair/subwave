@@ -34,7 +34,7 @@ export type StemBeatsPreview = {
 
 let extracting = false;
 const PREVIEW_MARKER = '.stem-beats-preview.json';
-export const STEM_BEATS_PREVIEW_RETENTION_MS = 30 * 60_000;
+const STEM_BEATS_PREVIEW_RETENTION_MS = 30 * 60_000;
 const activeDirectories = new Set<string>();
 
 async function ensureRealPath(pathname: string): Promise<void> {

@@ -172,7 +172,7 @@ export function openAICompatibleFetch(cfg: any, baseFetch: any = fetch, forceNoT
 // DeepSeek R1 variants, the thinking-mandatory Claude generations) and must be
 // minimised with `effort:'minimal'` instead. Deliberately broad at openai/* —
 // harmless on non-reasoning openai models.
-export function reasoningMandatoryModel(id: string): boolean {
+function reasoningMandatoryModel(id: string): boolean {
   return /^openai\//i.test(id) || /(^|\/)deepseek-r1/i.test(id) || thinkingMandatoryModel(id);
 }
 
@@ -333,7 +333,7 @@ function openAICompatibleModel(cfg: any, id: string, baseURL: string, name: stri
 // (settings llm.bodyParams / llm.toolCallBodyParams, #2296). Only the
 // openai-compatible transport does, as with custom headers: every other
 // provider has a typed SDK that owns its body.
-export function readsBodyParams(cfg: any): boolean {
+function readsBodyParams(cfg: any): boolean {
   return cfg?.provider === 'openai-compatible' || cfg?.provider === 'locca';
 }
 
@@ -355,14 +355,14 @@ function toolCallOverrides(cfg: any): Record<string, unknown> {
 // Whether the leg has tool-call overrides, i.e. whether its no-think client
 // must be its own instance even where it otherwise shares the normal one
 // (hosted mode, which has no body injection to tell the two apart).
-export function hasToolCallOverrides(cfg: any): boolean {
+function hasToolCallOverrides(cfg: any): boolean {
   return Object.keys(toolCallOverrides(cfg)).length > 0;
 }
 
 // Cache-signature form of both lists: captured at construction like headers,
 // so an edit must build a fresh client. '' when the leg reads neither or both
 // are empty. Fingerprinted, because a value can be a credential.
-export function bodyParamsSig(cfg: any): string {
+function bodyParamsSig(cfg: any): string {
   if (!readsBodyParams(cfg)) return '';
   const req = llmBodyParamsBody(cfg.bodyParams);
   const over = toolCallOverrides(cfg);
@@ -373,7 +373,7 @@ export function bodyParamsSig(cfg: any): string {
 // Adds the operator's fields to a JSON request body, never overwriting a key
 // the SDK already set: the model, messages, tools, tool choice and output cap
 // are the station's, whatever a list says. Anything else passes through.
-export function operatorBodyFetch(params: Record<string, unknown>, baseFetch: any = fetch) {
+function operatorBodyFetch(params: Record<string, unknown>, baseFetch: any = fetch) {
   return (url: any, init: any) => {
     if (init?.body && typeof init.body === 'string') {
       try {
@@ -412,7 +412,7 @@ export function customHeaders(cfg: any): Record<string, string> | undefined {
 // they must key the cache or an edit — or a failover to a leg with different
 // headers — keeps hitting the old client until restart. Fingerprinted, because
 // a header value can be a credential.
-export function headersSig(cfg: any): string {
+function headersSig(cfg: any): string {
   const h = customHeaders(cfg);
   if (!h) return '';
   return credentialSig(JSON.stringify(Object.keys(h).sort().map((k) => [k, h[k]])));

@@ -30,8 +30,6 @@ import {
   type DraftTrack,
 } from './playlist-gen-pure.js';
 
-export type { DraftTrack } from './playlist-gen-pure.js';
-
 export interface EraWindow {
   fromYear?: number | null;
   toYear?: number | null;
@@ -405,7 +403,7 @@ function projectForLlm(pool: PoolTrack[]): any[] {
   }));
 }
 
-export async function curatePlaylist(
+async function curatePlaylist(
   pool: PoolTrack[],
   input: GenerateInput,
 ): Promise<{ tracks: PoolTrack[]; name?: string; description?: string; usedFallback: boolean }> {

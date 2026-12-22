@@ -172,7 +172,7 @@ function mintId() {
 
 // Identity of the run. An autonomous block's key changes on period/mood, but
 // maybeRoll() treats that as a soft shift, not a hard roll.
-export function sessionKeyFor(ctx: SessionContext) {
+function sessionKeyFor(ctx: SessionContext) {
   if (ctx?.activeShow?.id) return `show:${ctx.activeShow.id}`;
   return `auto:${ctx?.time?.period || 'unknown'}:${ctx?.dominantMood || 'none'}`;
 }

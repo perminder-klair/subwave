@@ -40,7 +40,7 @@ import {
 /** Where the controller reaches the router; the compose service name by default, like navidrome.url. */
 export const ROUTER_URL = envUrl('MUSIC_ROUTER_URL', 'http://router:4534');
 export const ROUTER_DIR = path.join(STATE_ROOT, 'router');
-export const ROUTER_CONFIG_PATH = path.join(ROUTER_DIR, 'config.json');
+const ROUTER_CONFIG_PATH = path.join(ROUTER_DIR, 'config.json');
 export const SOURCE_SWITCH_PATH = path.join(STATE_DIR, 'music-source-switch.json');
 
 const ROUTER_USER = 'subwave';
