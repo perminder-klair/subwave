@@ -18,7 +18,7 @@ import { ROUTER_VERSION, respondError } from './subsonic/respond.js';
 const AUTH_PARAMS = new Set(['u', 't', 's', 'p', 'v', 'c', 'f']);
 const LOG_REQUESTS = process.env.ROUTER_LOG_REQUESTS === '1';
 
-export function createApp(): express.Express {
+function createApp(): express.Express {
   const app = express();
   app.disable('etag');
   app.disable('x-powered-by');

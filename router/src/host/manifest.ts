@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ID_PREFIX_RE } from './ids.js';
 import type { ConfigField, SourceManifest } from '../sdk/types.js';
 
-export const PLUGIN_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const PLUGIN_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/;
 
 const configFieldSchema = z
   .object({
@@ -22,7 +22,7 @@ const configFieldSchema = z
   })
   .refine((f) => f.type !== 'select' || (f.options?.length ?? 0) > 0, { message: 'a select field needs options' });
 
-export const manifestSchema = z
+const manifestSchema = z
   .object({
     name: z.string().regex(PLUGIN_NAME_RE, 'name must match ^[a-z][a-z0-9-]{1,31}$'),
     label: z.string().min(1).max(60),

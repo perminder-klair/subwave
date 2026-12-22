@@ -42,7 +42,7 @@ const GENRE_COUNTS_WAIT_MS = 2_000;
 /** Album lists a library walk pages through completely (controller music/subsonic.ts getAlbumList). */
 const ENUMERATIONS: ReadonlySet<AlbumListType> = new Set(['alphabeticalByName']);
 
-export function interleave<T>(lists: T[][]): T[] {
+function interleave<T>(lists: T[][]): T[] {
   const out: T[] = [];
   const depth = Math.max(0, ...lists.map((l) => l.length));
   for (let i = 0; i < depth; i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
@@ -54,7 +54,7 @@ export function interleave<T>(lists: T[][]): T[] {
  * from their lengths alone (Infinity = unknown). Lets a deep page be read
  * from each source directly, not by fetching everything before it.
  */
-export function interleaveStarts(lengths: number[], offset: number): number[] {
+function interleaveStarts(lengths: number[], offset: number): number[] {
   const taken = (depth: number) => lengths.reduce((n, l) => n + Math.min(l, depth), 0);
   if (taken(Infinity) <= offset) return [...lengths];
   // The deepest full row inside the offset, then the part row after it.
