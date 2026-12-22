@@ -125,10 +125,18 @@ import {
   remainingSec,
   shouldDeadlinePick,
   DEADLINE_PICK_COOLDOWN_SEC,
-  HARD_DEADLINE_SEC,
   STEM_BEATS_PICK_LEAD_SEC,
   STEM_BLEND_PICK_LEAD_SEC,
 } from './drain-policy.js';
+import {
+  backgroundStartVeto,
+  preparedRenderVeto,
+  STEM_BEATS_SEAM_VETO_WORDS,
+  stemBeatsEvidenceBudgetMs,
+  stemBeatsOccurrence,
+  stemBeatsOutCueInSec,
+  stemBeatsSeamVeto,
+} from './stem-beats-prep-policy.js';
 import {
   commitSatisfied,
   skipJingleCrossSec,
@@ -2613,17 +2621,24 @@ class Queue {
   }
 
   private startBackgroundBeats(item: QueueItem, successor: QueueItem) {
-    if (!stemBeatsEnabled() || !this.pairDrainActive() || item.sent || successor.sent
-      || !item.track.id || !successor.track.id
-      || this._backgroundBeats.has(item) || this.drainIneligible(successor)) return;
+    if (backgroundStartVeto({
+      enabled: stemBeatsEnabled() && this.pairDrainActive(),
+      sent: !!item.sent || !!successor.sent,
+      ids: !!item.track.id && !!successor.track.id,
+      already: this._backgroundBeats.has(item),
+      successorIneligible: () => this.drainIneligible(successor),
+      remainingSec: () => this.remainingUntilItemAirs(item),
+    }) != null) return;
     const trim = silenceTrim.resolveSilenceTrim(item.track);
     const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
     const remaining = this.remainingUntilItemAirs(item);
-    const limits = settings.effectiveTrackLengthLimits();
-    if (remaining == null || remaining < HARD_DEADLINE_SEC + 25 || inTrim.cueInSec != null
-      || (!item.requestedBy && limits.playbackMaxSec && knownDurationSec(item.track) > limits.playbackMaxSec)
-      || this.resolveBoundaryCut(item, knownDurationSec(item.track), trim,
-        item.requestedBy ? null : limits.playbackMaxSec) != null) return;
+    const maxDurationSec = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;
+    const durSec = knownDurationSec(item.track);
+    if (stemBeatsSeamVeto({
+      cappedExit: !!(maxDurationSec && durSec > maxDurationSec),
+      incomingTrimmed: inTrim.cueInSec != null,
+      boundaryCut: () => this.resolveBoundaryCut(item, durSec, trim, maxDurationSec) != null,
+    }) != null) return;
     const adjacent = () => {
       const index = this.upcoming.indexOf(item);
       return this._backgroundBeats.get(item)?.successor === successor
@@ -2637,7 +2652,7 @@ class Queue {
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
-        const budget = Math.min(20_000, Math.floor((remaining - HARD_DEADLINE_SEC - 35) * 1000));
+        const budget = stemBeatsEvidenceBudgetMs(remaining);
         if (budget > 0 && adjacent()) {
           await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
             (kind, message) => this.log(kind, message));
@@ -2645,9 +2660,9 @@ class Queue {
         if (!adjacent()) return null;
         return this._renderStemBeats(outgoing, successor.track, this.remainingUntilItemAirs(item),
           (kind, message) => this.log(kind, message), {
-            occurrence: JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt]),
+            occurrence: stemBeatsOccurrence(item, successor),
             pairStillAdjacent: adjacent, outTrimEndSec: trim.cueOutSec,
-            outCueInSec: Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, trim.cueInSec ?? 0),
+            outCueInSec: stemBeatsOutCueInSec(item, trim),
           });
       })(),
     };
@@ -2939,12 +2954,12 @@ class Queue {
               // actual outgoing splice before extracting windows.
               const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
               const remainingSec = this.remainingUntilItemAirs(item);
-              const canRenderStemBeats = !cappedExit && boundaryCueSec == null && inTrim.cueInSec == null;
-              if (stemBeatsEnabled() && !canRenderStemBeats) {
-                const reason = cappedExit || boundaryCueSec != null
-                  ? 'the outgoing track is capped or cut at a show boundary'
-                  : 'the incoming head has a silence trim';
-                this.log('mix', `Stem Beats fallback: ${reason}`);
+              const seamVeto = stemBeatsSeamVeto({
+                cappedExit, boundaryCut: boundaryCueSec != null, incomingTrimmed: inTrim.cueInSec != null,
+              });
+              const canRenderStemBeats = seamVeto == null;
+              if (stemBeatsEnabled() && seamVeto) {
+                this.log('mix', `Stem Beats fallback: ${STEM_BEATS_SEAM_VETO_WORDS[seamVeto]}`);
               }
               const pairStillAdjacent = () => {
                 const index = this.upcoming.indexOf(item);
@@ -2952,7 +2967,7 @@ class Queue {
               };
               // This is the ahead-of-air pair drain. Bound evidence prep
               // separately so the render keeps its own runway.
-              const prepBudgetMs = Math.min(20_000, Math.floor(((remainingSec ?? 0) - HARD_DEADLINE_SEC - 35) * 1000));
+              const prepBudgetMs = stemBeatsEvidenceBudgetMs(remainingSec);
               const background = this._backgroundBeats.get(item);
               const reusable = background?.successor === successor && !background.abandoned;
               if (background && (!reusable || !canRenderStemBeats)) this.abandonBackgroundBeats(item);
@@ -2964,35 +2979,34 @@ class Queue {
               if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
                 beats = await background.result;
                 this._backgroundBeats.delete(item);
-                // Settings and evidence may have changed while the render ran.
-                const currentPlan = beats && item.track.id && successor.track.id
-                  ? planStemBeatsPair(item.track.id, successor.track.id,
-                    JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt])) : null;
-                const incomingGain = beats ? await loudness.resolveGainDb(successor.track) ?? 0 : 0;
-                const currentTrim = silenceTrim.resolveSilenceTrim(successor.track);
-                const currentOutTrim = silenceTrim.resolveSilenceTrim(item.track);
-                if (beats && (!stemBeatsEnabled() || !this.pairDrainActive() || !pairStillAdjacent()
-                  || !currentPlan || currentPlan.outcome !== 'ready'
-                  || JSON.stringify(currentPlan.timing) !== JSON.stringify(beats.beatsPlayback.timing)
-                  || currentPlan.style !== beats.beatsPlayback.style || currentPlan.brightness !== beats.beatsPlayback.brightness
-                  || currentPlan.outgoing.source.sha256 !== beats.preview.outgoing.source.sha256
-                  || currentPlan.outgoing.source.bytes !== beats.preview.outgoing.source.bytes
-                  || currentPlan.incoming.source.sha256 !== beats.preview.incoming.source.sha256
-                  || currentPlan.incoming.source.bytes !== beats.preview.incoming.source.bytes
-                  || currentTrim.cueInSec != null || beats.outCueSec > (currentOutTrim.cueOutSec ?? Infinity)
-                  || beats.outCueSec <= Math.max(10, Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, currentOutTrim.cueInSec ?? 0) + 1)
-                  || beats.beatsPlayback.gainsDb[0] !== (item.track.gainDb ?? 0)
-                  || beats.beatsPlayback.gainsDb[1] !== incomingGain)) {
-                  await this.removeStemRenderFiles(beats);
-                  beats = null;
+                if (beats) {
+                  // Settings and evidence may have changed while the render ran.
+                  const currentPlan = item.track.id && successor.track.id
+                    ? planStemBeatsPair(item.track.id, successor.track.id, stemBeatsOccurrence(item, successor)) : null;
+                  const incomingGain = await loudness.resolveGainDb(successor.track) ?? 0;
+                  const currentTrim = silenceTrim.resolveSilenceTrim(successor.track);
+                  const currentOutTrim = silenceTrim.resolveSilenceTrim(item.track);
+                  const veto = preparedRenderVeto(beats, {
+                    enabled: stemBeatsEnabled() && this.pairDrainActive(),
+                    adjacent: pairStillAdjacent(),
+                    plan: currentPlan?.outcome === 'ready' ? currentPlan : null,
+                    incomingTrimmed: currentTrim.cueInSec != null,
+                    outCueInSec: stemBeatsOutCueInSec(item, currentOutTrim),
+                    outTrimEndSec: currentOutTrim.cueOutSec,
+                    gainsDb: [item.track.gainDb ?? 0, incomingGain],
+                  });
+                  if (veto) {
+                    await this.removeStemRenderFiles(beats);
+                    beats = null;
+                  }
                 }
               } else if (canRenderStemBeats && pairStillAdjacent()) {
                 beats = await this._renderStemBeats(item.track, successor.track, this.remainingUntilItemAirs(item),
                   (kind, message) => this.log(kind, message), {
-                    occurrence: JSON.stringify([item.track.id, item.queuedAt, successor.track.id, successor.queuedAt]),
+                    occurrence: stemBeatsOccurrence(item, successor),
                     pairStillAdjacent,
                     outTrimEndSec: trim.cueOutSec,
-                    outCueInSec: Math.max(item.stemSeam ? item.stemCueInSec ?? 0 : 0, trim.cueInSec ?? 0),
+                    outCueInSec: stemBeatsOutCueInSec(item, trim),
                   });
               }
               // Stem Beats is the first New Style attempt; Regular Stem Blend
