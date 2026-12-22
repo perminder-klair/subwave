@@ -293,7 +293,7 @@ def main():
                 else:
                     try:
                         state = voice_state(model_key, model, ref)
-                        voice_used = voice
+                        voice_used = ref
                     except Exception as e:
                         fell_back = True
                         fell_back_reason = f"reference_wav failed: {e}"

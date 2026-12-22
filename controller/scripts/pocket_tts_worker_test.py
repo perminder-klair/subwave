@@ -68,10 +68,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert line, f"the worker died: {worker.stderr.read()}"
         return json.loads(line)
 
-    def ask(voice, profile="community-multilingual", language="hindi"):
+    def ask(voice, profile="community-multilingual", language="hindi", ref=""):
         worker.stdin.write(json.dumps({
             "id": "1", "text": "hello", "voice": voice, "model_profile": profile,
-            "model_language": language, "out": str(Path(tmp, "out.wav")),
+            "model_language": language, "reference_wav": ref, "out": str(Path(tmp, "out.wav")),
         }) + "\n")
         worker.stdin.flush()
         return read()
@@ -91,6 +91,12 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.executable, "-c", "import time; time.sleep(0.05)"], check=True)
     assert reply["ok"] and reply["voice_used"] == "alba" and not reply["fell_back"], reply
     print("  ✓ once it lands, the community model speaks")
+
+    clip = Path(tmp, "clone.wav")
+    clip.touch()
+    clone = ask("alba", ref=str(clip))
+    assert clone["ok"] and clone["voice_used"] == str(clip) and not clone["fell_back"], clone
+    print("  ✓ a cloned voice that speaks is reported as the one used")
 
     gated = ask("lola")
     assert not gated["ok"] and "HF_TOKEN" in gated["error"], f"never another voice instead: {gated}"

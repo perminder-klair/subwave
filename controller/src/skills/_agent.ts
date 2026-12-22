@@ -294,7 +294,6 @@ export function skillWriterFor(cap, speaker) {
   return { ...speaker, alsoSpeaks: '' };
 }
 
-//
 // The speaker's PocketTTS model does ride along, when it speaks with PocketTTS:
 // the words are in the speaker's language, and that model is the one that reads
 // it. A pin has no model of its own (the skill editor offers none), so any other
