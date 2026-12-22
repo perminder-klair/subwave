@@ -164,7 +164,8 @@ is `false`, `POST /request` answers `503 { "success": false, "message" }` with
 the same `message`, before it looks anything up. The reverse does **not** make
 every request succeed: `POST /request` can still answer `503` while `/state`
 says open, when nobody is tuned in (the DJ is on autopilot and the request
-line reopens the moment someone listens). That pause is left out of
+line reopens the moment someone listens), or while the operator has the station
+off air. That pause is left out of
 `requests` on purpose: the client asking is often the first listener, and
 showing them a closed line would be wrong the moment they tune in. Handle a
 `503` from `POST /request` by showing its `message`, whatever `/state` said.

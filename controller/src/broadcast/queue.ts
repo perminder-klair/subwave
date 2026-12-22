@@ -74,7 +74,7 @@ import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transit
 import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
-import { djCallsAllowed, isStreamOffAir, presentListeners, setStreamOffAir } from './listeners.js';
+import { djCallsAllowed, isStreamOffAir, presentListeners, programmePaused, setStreamOffAir } from './listeners.js';
 import { micYields, trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
@@ -7941,8 +7941,9 @@ class Queue {
     | { ok: true; fade: fadePolicy.FadeState; next: fadePolicy.FadeState['next'] }
     | { ok: false; reason: FadeRefusalReason; onAirId?: string | null }
   > {
-    // Off air now-playing.json is gone, so expectId would read as track-changed.
-    if (isStreamOffAir()) return { ok: false, reason: 'programme-paused' };
+    // First, or a frozen track is refused for another reason: off air
+    // now-playing.json is gone, so expectId would read as track-changed.
+    if (programmePaused()) return { ok: false, reason: 'programme-paused' };
     if (this.fadeOnAir()) return { ok: false, reason: 'already-fading' };
     if (expectId) {
       const refusal = await this.skipTargetRefusal(expectId);
@@ -8045,7 +8046,8 @@ export type QueueApi = InstanceType<typeof Queue>;
 
 export const queue = new Queue();
 setHostNameScene(() => queue.hostNameScene());
-liquidsoapControl.onMixerRestart(() => setStreamOffAir(false));
+// Only once it has landed: a restart that fails leaves the mixer off air.
+liquidsoapControl.onMixerRestart(landed => { if (landed) setStreamOffAir(false); });
 
 // Every settings writer publishes through the cache. Refresh the same-show host
 // and synchronously detach obsolete uncommitted speech before any later await.

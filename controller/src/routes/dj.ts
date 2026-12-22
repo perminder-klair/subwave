@@ -61,8 +61,7 @@ import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import { skipTrack } from '../broadcast/liquidsoap-control.js';
-import { isIdle } from '../broadcast/stream-idle.js';
-import { isStreamOffAir } from '../broadcast/listeners.js';
+import { programmePaused } from '../broadcast/listeners.js';
 import { getFullContext } from '../context.js';
 import { randomUUID } from 'node:crypto';
 import * as silenceTrim from '../music/silence-trim.js';
@@ -1213,7 +1212,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
-    if (isIdle() || isStreamOffAir()) return refuse({ reason: 'programme-paused' });
+    if (programmePaused()) return refuse({ reason: 'programme-paused' });
     if (expectId) {
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal);

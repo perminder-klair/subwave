@@ -147,7 +147,7 @@ export interface QueueBlockResult {
   runsPastShowChange: { at: string; show: string | null; bySec: number } | null;
 }
 
-/** POST /dj/skip. `reason`/`error` are set only when a targeted skip was refused (HTTP 409). */
+/** POST /dj/skip. `reason`/`error` are set only when the skip was refused (HTTP 409). */
 export interface SkipResult {
   ok: boolean;
   /** The queued pick had to be committed first, and whether it confirmed in time. */
@@ -447,14 +447,14 @@ export class SubwaveClient {
    * POST /dj/skip — force-end the current track (operator override). With
    * `expectId` the skip is targeted: the controller answers 409 rather than
    * skip when that track is no longer what is on air, returned as `ok: false`
-   * with its reason. Without it, the bare skip sent exactly as before.
+   * with its reason. Without it, the bare skip, with no body. Either kind is
+   * refused the same way while the programme is paused.
    */
   async skipTrack(expectId?: string | null): Promise<SkipResult> {
-    if (!expectId) return this.call<SkipResult>("/dj/skip", { method: "POST", admin: true });
     const body = await this.call<SkipResult>("/dj/skip", {
       method: "POST",
       admin: true,
-      body: { expectId },
+      ...(expectId ? { body: { expectId } } : {}),
       allowStatuses: [409],
     });
     return body.reason ? { ...body, ok: false } : body;

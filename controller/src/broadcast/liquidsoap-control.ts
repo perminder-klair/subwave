@@ -90,16 +90,17 @@ export async function isLiquidsoapReachable(timeoutMs = 800): Promise<boolean> {
   });
 }
 
-const mixerRestartListeners = new Set<() => void>();
+const mixerRestartListeners = new Set<(landed: boolean) => void>();
 
 // Told as a restart starts and again once it has landed: whatever was known
-// about the running mixer says nothing about the one that comes back.
-export function onMixerRestart(listener: () => void): void {
+// about the running mixer says nothing about the one that comes back. `landed`
+// is false for the first call: that restart can still fail.
+export function onMixerRestart(listener: (landed: boolean) => void): void {
   mixerRestartListeners.add(listener);
 }
 
-function mixerRestarting(): void {
-  for (const listener of mixerRestartListeners) listener();
+function mixerRestarting(landed: boolean): void {
+  for (const listener of mixerRestartListeners) listener(landed);
 }
 
 export async function restartLiquidsoap() {
@@ -107,7 +108,7 @@ export async function restartLiquidsoap() {
   // can close cleanly with an empty buffer. Confirm by watching the port go
   // down, and resend if it doesn't.
   invalidateStreamStatus();
-  mixerRestarting();
+  mixerRestarting(false);
   let lastErr: Error | null = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -123,7 +124,7 @@ export async function restartLiquidsoap() {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       if (!(await isLiquidsoapReachable())) { // confirmed down → restart took
-        mixerRestarting();
+        mixerRestarting(true);
         return;
       }
       await sleep(250);
@@ -254,19 +255,34 @@ export async function autoPlaylistReady(): Promise<boolean> {
 // stream_off disconnects the Icecast mounts (station off air); stream_on
 // recreates them. The mixer process keeps running throughout.
 export async function startStream() {
+  return switchStream('stream_on', 'on');
+}
+
+export async function stopStream() {
+  return switchStream('stream_off', 'off');
+}
+
+// A lost answer is not a lost command: the mixer may have switched and only the
+// reply timed out. Ask it before failing, or the controller goes on writing
+// speech for a station that is off air. Still a failure when it does not say so.
+async function switchStream(command: 'stream_on' | 'stream_off', wanted: StreamState) {
   try {
-    return await sendCommand('stream_on', 2000);
+    return await sendCommand(command, 2000);
+  } catch (err) {
+    if (await streamState().catch(() => null) !== wanted) throw err;
+    return 'OK';
   } finally {
     invalidateStreamStatus();
   }
 }
 
-export async function stopStream() {
-  try {
-    return await sendCommand('stream_off', 2000);
-  } finally {
-    invalidateStreamStatus();
-  }
+type StreamState = 'on' | 'off';
+
+// What the mixer itself says, uncached, or null for any other answer. A booting
+// mixer can close telnet unanswered, which streamStatus() reads as off air.
+export async function streamState(): Promise<StreamState | null> {
+  const reply = (await sendCommand('stream_status', 2000, { requireComplete: true })).trim();
+  return reply === 'on' || reply === 'off' ? reply : null;
 }
 
 // How long an on-air reading is reused. Each telnet take logs a client

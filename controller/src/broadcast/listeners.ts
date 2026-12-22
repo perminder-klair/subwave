@@ -324,12 +324,18 @@ export function isStreamOffAir(): boolean {
   return streamOffAir;
 }
 
+// The programme is frozen: idle-paused, or off air. The one place the two are
+// put together, as radio.liq's programme_paused() is in the mixer.
+export function programmePaused(): boolean {
+  return streamIdle || streamOffAir;
+}
+
 // True when autonomous DJ LLM work is allowed. Fails OPEN on an unknown count
-// so a stats outage never takes the DJ off the air. An idle-paused stream, or
-// one off air, blocks regardless of the toggle: the voice queues aren't being pulled, so any
-// WAV written now would pile up and play back-to-back on resume.
+// so a stats outage never takes the DJ off the air. A frozen programme blocks
+// regardless of the toggle: the voice queues aren't being pulled, so any WAV
+// written now would pile up and play back-to-back on resume.
 export function djCallsAllowed() {
-  if (streamIdle || streamOffAir) return false;
+  if (programmePaused()) return false;
   if (!settings.get()?.llm?.pauseWhenEmpty) return true;
   const count = gatedListenerCount();
   if (count === null) return true;

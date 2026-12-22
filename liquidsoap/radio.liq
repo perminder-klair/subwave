@@ -2680,7 +2680,7 @@ intro_queue = request.queue(id="intro_queue")
 # the ID for it would only lose the ID. Presses and the handoff files are
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
-  stream_on() and not idle_mode() and not music_starved() and
+  not programme_paused() and not music_starved() and
   source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
