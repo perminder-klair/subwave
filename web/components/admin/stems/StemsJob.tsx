@@ -40,6 +40,11 @@ const WORK: Record<Job['kind'], { doing: string; name: string }> = {
 
 export const jobActive = (job: Job | null | undefined) => job?.status === 'running' || job?.status === 'cancelling';
 
+/** The Library page shows this same card while a job runs and after one fails,
+ *  so a failure and its error stay in sight there; a finished or cancelled run
+ *  stays on the Stems page alone (library/BeatGridControls.tsx BeatGridLibraryJob). */
+export const jobShownOnLibrary = (job: Job | null | undefined) => jobActive(job) || job?.status === 'failed';
+
 export function jobTitle(job: Job): string {
   const { doing, name } = WORK[job.kind];
   switch (job.status) {
@@ -110,6 +115,7 @@ export function StemsJob({ job, adminFetch, onChanged }: { job: Job; adminFetch:
           {job.lastGridMs != null && ` · last beat grid took ${seconds(job.lastGridMs)}`}
           {job.lastCueMs != null && ` · last mix point search took ${seconds(job.lastCueMs)}`}
         </p>
+        {job.status === 'complete' && job.total === 0 && <p className="text-xs text-muted">No eligible songs were found for this run.</p>}
         {job.fallbackReason && <p className="text-xs text-muted">Using the CPU: {job.fallbackReason}</p>}
         {[job.cueError, job.error, error].filter(Boolean).map(text => <p key={text} role="alert" className="text-sm text-destructive">{text}</p>)}
       </div>

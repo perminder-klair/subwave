@@ -25,8 +25,15 @@
 }
 
 .segment {
+  position: relative;
   flex-shrink: 0;
   overflow: hidden;
+}
+
+.trackSegments {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
 }
 
 .waveformHost {
@@ -91,17 +98,10 @@
   font-size: 10px;
 }
 
-.laneLabel {
-  margin-top: 4px;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--muted);
-}
-
 .stemFooter {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   min-height: 32px;
 }
@@ -111,29 +111,23 @@
   flex: 1;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 4px 12px;
   color: var(--ink);
   font-size: 12px;
-  text-align: center;
 }
 
 .stemDescription span { color: var(--muted); }
 
-.expandButton {
-  min-height: 32px;
-  padding-inline: 4px;
-  color: var(--accent);
-  font-size: 12px;
-  line-height: 1;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.expandButton:focus-visible,
 .expandedStatus button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
+}
+
+.transitionPreview {
+  margin-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
+  padding-top: 8px;
 }
 
 .expandedLanes {
@@ -153,12 +147,6 @@
 
 .outgoingLegend { color: var(--outgoing-color); }
 .incomingLegend { color: var(--incoming-color); }
-
-.sourceNote {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
 
 .stageLegend {
   display: flex;
@@ -239,13 +227,8 @@
   text-align: center;
 }
 
-.outgoingWave { stroke: var(--outgoing-color); }
-.incomingWave { stroke: var(--incoming-color); }
-
-@media (max-width: 640px) {
-  .outgoingWave,
-  .incomingWave { stroke-width: 1; }
-}
+.outgoingWave { fill: var(--outgoing-color); }
+.incomingWave { fill: var(--incoming-color); }
 
 .stemLivePlayhead {
   display: none;
@@ -269,6 +252,27 @@
   stroke: color-mix(in oklab, var(--ink) 65%, transparent);
   stroke-dasharray: 3 3;
   stroke-width: 1;
+}
+
+.handoverLabel {
+  color: var(--ink);
+  border-bottom: 2px solid var(--accent);
+}
+
+.handoverMarker {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.waveformRetry {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  margin: 0;
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 10px;
 }
 
 .trackTime {
@@ -303,7 +307,6 @@
   gap: 10px;
 }
 
-.autoEnabled { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 
 .syncControls {
   display: flex;
@@ -330,8 +333,7 @@
 .syncControls output { min-width: 48px; text-align: center; color: var(--ink); }
 .syncControls .syncReset { min-width: 40px; color: var(--accent); }
 
-.syncControls button:focus-visible,
-.expandButton:focus-visible {
+.syncControls button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }

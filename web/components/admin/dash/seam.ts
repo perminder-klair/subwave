@@ -73,6 +73,15 @@ export function seamLabel(row: Pick<SeamItem, 'seamIn' | 'sent'>): string {
   return row.sent ? 'Crossfade' : 'Not armed yet';
 }
 
+/** Which rendered stem clip a track arrives through, or null for any other
+ *  seam. `stemSeam` marks every rendered arrival, Stem Beats included, so it
+ *  never names the kind alone: the clip before it does (a queue row's
+ *  `stemBeatsIn`, or the seam read's `stemBeats` on the track before). */
+export function stemArrival(stemSeam: boolean | undefined, beats: boolean | undefined): 'Stem Beats' | 'Stem Blend' | null {
+  if (!stemSeam) return null;
+  return beats ? 'Stem Beats' : 'Stem Blend';
+}
+
 /** The gestures the drain took off a seam, and why, one line each. */
 export function dropLines(row: Pick<SeamItem, 'mixDrops'>): string[] {
   return row.mixDrops.map(d => `${choiceWord(d.effect)}: ${d.label || MIX_DROP_REASON_LABELS[d.reason] || d.reason}`);
