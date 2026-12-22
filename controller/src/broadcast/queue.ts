@@ -666,6 +666,9 @@ class Queue {
   _lengthDropped = new WeakSet<QueueItem>();
   _renderBlend = stemBlend.maybeRenderBlend;
   _renderStemBeats = stemBeats.maybeRenderStemBeats;
+  // The background render's recheck reads the pair's plan through this seam,
+  // so scripts/stem-beats-background.test.ts can arm a stubbed render.
+  _planStemBeats = planStemBeatsPair;
   _pickStems = pickStems.maybeSeparateAtPick;
   // A render may run while the drain prepares speech and other handoff data.
   // Queue items identify occurrences, including repeated tracks.
@@ -2982,7 +2985,7 @@ class Queue {
                 if (beats) {
                   // Settings and evidence may have changed while the render ran.
                   const currentPlan = item.track.id && successor.track.id
-                    ? planStemBeatsPair(item.track.id, successor.track.id, stemBeatsOccurrence(item, successor)) : null;
+                    ? this._planStemBeats(item.track.id, successor.track.id, stemBeatsOccurrence(item, successor)) : null;
                   const incomingGain = await loudness.resolveGainDb(successor.track) ?? 0;
                   const currentTrim = silenceTrim.resolveSilenceTrim(successor.track);
                   const currentOutTrim = silenceTrim.resolveSilenceTrim(item.track);

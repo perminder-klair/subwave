@@ -1,0 +1,150 @@
+// Background Stem Beats preparation (#2723), driven through queue.push().
+//
+// When a held track's successor is queued, push() starts the pair's Stem Beats
+// render at once, so it runs while the drain prepares speech and the rest of
+// the handoff. The drain then reuses that render, checked again against what
+// it was made from, never a second one. A render nobody arms is discarded and
+// its files removed: the recheck rejects it, or the pair it was made for
+// breaks up while it runs.
+//
+// The render and the pair's plan are stubbed on the queue's own seams
+// (`_renderStemBeats`, `_planStemBeats`); what a render does is
+// broadcast/stem-beats.ts, and every decision here is
+// broadcast/stem-beats-prep-policy.ts (scripts/stem-beats-prep-policy.test.ts).
+//
+// Run: npm test -- stem-beats-background
+
+import assert from 'node:assert/strict';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { after, beforeEach } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { failingMusicServer } from './test-utils/http.js';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+
+const stateRoot = createTempDir(path.join(tmpdir(), 'subwave-stem-beats-background-'));
+process.env.STATE_DIR = stateRoot;
+process.env.LRCLIB_URL = 'http://127.0.0.1:9';
+process.env.NAVIDROME_URL = await failingMusicServer();
+process.env.LIQUIDSOAP_HOST = '127.0.0.1';
+process.env.LIQUIDSOAP_PORT = '1';
+
+const settings = await import('../src/settings.js');
+const { queue } = await import('../src/broadcast/queue.js');
+const { config } = await import('../src/config.js');
+
+await settings.load();
+await settings.update({
+  personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
+  audio: { wholeTrackBeatGrids: true },
+  transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: false },
+});
+
+// Liquidsoap's poll: consume next.txt as it lands.
+const consumer = setInterval(() => rmSync(config.liquidsoap.queueFile, { force: true }), 20);
+const q = queue as any;
+
+const source = (hex: string) => ({ sha256: hex.repeat(64), bytes: 1000 });
+const timing = { sampleRate: 44_100, clipFrames: 441_000 };
+const readyPlan = (over: Record<string, unknown> = {}) => ({
+  outcome: 'ready', style: 'lift', brightness: true, timing: { ...timing },
+  outgoing: { source: source('a') }, incoming: { source: source('b') }, ...over,
+});
+
+type Render = ReturnType<typeof fakeRender>;
+let serial = 0;
+// A finished render with real files, as maybeRenderStemBeats returns it.
+function fakeRender() {
+  const base = path.join(stateRoot, `fake-${++serial}`);
+  const files = { clipPath: `${base}.wav`, leadPath: `${base}-lead.wav`, entryPath: `${base}-entry.wav` };
+  for (const file of Object.values(files)) writeFileSync(file, 'RIFF');
+  return {
+    ...files, clipSec: 10, outCueSec: 100, inCueSec: 8,
+    beatsPlayback: { timing: { ...timing }, tempo: {}, style: 'lift', brightness: true, gainsDb: [0, 0] as [number, number] },
+    preview: { outgoing: { source: source('a') }, incoming: { source: source('b') } },
+  };
+}
+const filesOf = (render: Render) => [render.clipPath, render.leadPath, render.entryPath];
+
+// Each render the queue asks for, held until the test settles it.
+let renders: { out: string; in: string; settle: (value: Render | null) => void }[] = [];
+let plan: Record<string, unknown> | null = readyPlan();
+let booth: string[] = [];
+
+beforeEach(() => {
+  renders = [];
+  plan = readyPlan();
+  booth = [];
+  q.upcoming = [];
+  q.current = {
+    track: { id: 'CUR', title: 'On air', artist: 'a', duration: 400 },
+    startedAt: new Date(Date.now() - 10_000).toISOString(), source: 'ai',
+  };
+  q._renderStemBeats = (out: { id: string }, inn: { id: string }) => new Promise(settle => {
+    renders.push({ out: out.id, in: inn.id, settle });
+  });
+  q._planStemBeats = () => plan ?? { outcome: 'missing-cues' };
+  q._renderBlend = async () => null;
+  q._pickStems = () => new Promise(() => {});
+  const log = q.log.bind(q);
+  q.log = (kind: string, text: string, meta?: unknown) => { booth.push(`[${kind}] ${text}`); return log(kind, text, meta); };
+});
+
+after(async () => {
+  clearInterval(consumer);
+  await removeTempDir(stateRoot);
+});
+
+const track = (id: string) => ({ id, title: id, artist: id, duration: 240 });
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await delay(25);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function queuePair() {
+  await queue.push({ track: track('X') });
+  await delay(50);
+  assert.equal(q.upcoming[0].sent, false, 'X is held for its successor');
+  await queue.push({ track: track('Y') });
+  await until(() => renders.length === 1, 'the background render');
+  assert.deepEqual([renders[0].out, renders[0].in], ['X', 'Y']);
+  return q.upcoming[0];
+}
+
+test('the pair renders once, as its successor is queued, and the drain arms that render', async () => {
+  const x = await queuePair();
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(renders.length, 1, 'the drain reused the background render');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
+  assert.equal(x.stemBlend?.clipPath, render.clipPath);
+  assert.ok(booth.some(line => line.includes('Stem Beats armed: X')), booth.join('\n'));
+  assert.ok(filesOf(render).every(existsSync), 'an armed render keeps its files');
+});
+
+test('a render the recheck rejects is discarded with its files, and nothing renders again', async () => {
+  const x = await queuePair();
+  plan = readyPlan({ style: 'drop' });
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(renders.length, 1);
+  assert.equal(x.stemBlend, undefined);
+  assert.ok(!filesOf(render).some(existsSync), 'the rejected render left no files');
+});
+
+test('a successor removed while the render runs abandons it, and its files go when it lands', async () => {
+  const x = await queuePair();
+  const y = q.upcoming[1];
+  await queue.removeUpcomingItem(y);
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => !filesOf(render).some(existsSync), 'the abandoned render\'s files to go');
+  assert.equal(x.stemBlend, undefined);
+  assert.equal(q._backgroundBeats.get(x), undefined);
+});
