@@ -12,6 +12,7 @@ import {
   startProbeLoop,
 } from './ttsHeavyClient.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 const READY_TIMEOUT_MS = 120_000;        // first call may include model + weights load
 // 350M params: a sentence takes 1-3s on CPU, ~75ms on GPU. The 180s ceiling
@@ -72,6 +73,7 @@ class ChatterboxWorker {
       this.failReady(err);
     });
 
+    stopWorkerOnStdinError(this.proc, 'chatterbox');
     this.proc.stdout.on('data', (chunk: Buffer) => this.onStdout(chunk));
     this.proc.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trimEnd();
