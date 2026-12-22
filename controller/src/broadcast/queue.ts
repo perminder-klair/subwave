@@ -1416,8 +1416,14 @@ class Queue {
       confirmedInLiquidsoap: false,
     };
     this.upcoming.push(item);
-    const predecessor = this.upcoming[this.upcoming.length - 2];
-    if (predecessor && this.upcoming.find(queued => !queued.sent) === predecessor) this.startBackgroundBeats(predecessor, item);
+    // An optimisation, so it can never cost the push: the track is queued
+    // whatever happens here, and the drain renders the seam itself.
+    try {
+      const predecessor = this.upcoming[this.upcoming.length - 2];
+      if (predecessor && this.upcoming.find(queued => !queued.sent) === predecessor) this.startBackgroundBeats(predecessor, item);
+    } catch (err) {
+      this.log('warn', `Background Stem Beats preparation did not start: ${(err as Error).message}`);
+    }
     // A block's members are deliberately SILENT here and the route logs one
     // summary line instead (#1622 FR 4). The booth log is a 200-entry ring the
     // operator reads back through, and thirty consecutive "queued" lines off a
@@ -2361,11 +2367,16 @@ class Queue {
 
   // Not private: scripts/show-boundary-drain.test.ts drives the exemptions and
   // the cap interaction through it, the same way it reaches applyPairStamps.
+  //
+  // `quiet` asks without the booth line: the background Stem Beats start
+  // (startBackgroundBeats) only needs to know whether a cut is coming, and the
+  // drain says it when it arms the cut.
   resolveBoundaryCut(
     item: QueueItem,
     durSec: number,
     trim: { cueInSec: number | null; cueOutSec: number | null },
     maxDurationSec: number | null,
+    { quiet = false }: { quiet?: boolean } = {},
   ): showBoundary.BoundaryCut | null {
     if (item.requestedBy) return null;
     // The running-order clock's fade-start for this item: the same forecast
@@ -2399,7 +2410,7 @@ class Queue {
       playableSec: playable,
       boundaryMs,
     });
-    if (cut != null) {
+    if (cut != null && !quiet) {
       this.log('mix', `show boundary fade: "${item.track.title}" cued out at ${cut.cueOutSec}s — it would have run ${Math.round(cut.overshootSec)}s into the next show`);
     }
     return cut;
@@ -2641,7 +2652,7 @@ class Queue {
     if (stemBeatsSeamVeto({
       cappedExit: !!(maxDurationSec && durSec > maxDurationSec),
       incomingTrimmed: inTrim.cueInSec != null,
-      boundaryCut: () => this.resolveBoundaryCut(item, durSec, trim, maxDurationSec) != null,
+      boundaryCut: () => this.resolveBoundaryCut(item, durSec, trim, maxDurationSec, { quiet: true }) != null,
     }) != null) return;
     const adjacent = () => {
       const index = this.upcoming.indexOf(item);

@@ -44,6 +44,7 @@ await settings.update({
 // Liquidsoap's poll: consume next.txt as it lands.
 const consumer = setInterval(() => rmSync(config.liquidsoap.queueFile, { force: true }), 20);
 const q = queue as any;
+const log = q.log.bind(q);
 
 const source = (hex: string) => ({ sha256: hex.repeat(64), bytes: 1000 });
 const timing = { sampleRate: 44_100, clipFrames: 441_000 };
@@ -87,7 +88,6 @@ beforeEach(() => {
   q._planStemBeats = () => plan ?? { outcome: 'missing-cues' };
   q._renderBlend = async () => null;
   q._pickStems = () => new Promise(() => {});
-  const log = q.log.bind(q);
   q.log = (kind: string, text: string, meta?: unknown) => { booth.push(`[${kind}] ${text}`); return log(kind, text, meta); };
 });
 
@@ -156,4 +156,50 @@ test('a successor removed while the render runs abandons it, and its files go wh
   await until(() => !filesOf(render).some(existsSync), 'the abandoned render\'s files to go');
   assert.equal(x.stemBlend, undefined);
   assert.equal(q._backgroundBeats.get(x), undefined);
+});
+
+test('a background start that throws never costs the push', async () => {
+  q.startBackgroundBeats = () => { throw new Error('fixture: background start failed'); };
+  try {
+    await queue.push({ track: track('X') });
+    await delay(50);
+    const position = await queue.push({ track: track('Y') });
+    assert.equal(position, 2, 'push() still answered with the queue position');
+    assert.deepEqual(q.upcoming.map((item: { track: { id: string } }) => item.track.id), ['X', 'Y']);
+    assert.ok(booth.includes('[warn] Background Stem Beats preparation did not start: fixture: background start failed'), booth.join('\n'));
+    // With nothing prepared, the drain renders the seam itself, as before #2723.
+    await until(() => renders.length === 1, 'the drain\'s own render');
+    renders[0].settle(null);
+    await until(() => q.upcoming[0].sent, 'the drain to send X');
+  } finally {
+    delete q.startBackgroundBeats;
+  }
+});
+
+test('a show-boundary cut is said once, by the drain, not again by the background start', async () => {
+  // A takeover ten minutes out, inside X's 25 minutes (scripts/show-boundary-drain.test.ts).
+  const previous = settings.get();
+  const boundaryMs = Date.now() + 600_000;
+  const week: Record<number, (string | null)[]> = {};
+  for (let d = 0; d < 7; d++) week[d] = Array(24).fill('long');
+  await settings.update({
+    timezone: 'UTC', fadeAtShowEnd: true, maxTrackSeconds: 0,
+    shows: [{ id: 'long', name: 'Long Player', topic: 'ambient', personaId: previous.personas[0].id, fadeAtShowEnd: null }],
+    schedule: week,
+    scheduleOverride: { showId: null, startedAt: boundaryMs, expiresAt: boundaryMs + 3_600_000 },
+  });
+  try {
+    await queue.push({ track: { ...track('X'), duration: 25 * 60 } });
+    await delay(50);
+    await queue.push({ track: track('Y') });
+    await until(() => q.upcoming[0].sent, 'X to be sent');
+    assert.equal(renders.length, 0, 'a cut exit never renders');
+    const lines = booth.filter(line => line.includes('show boundary fade: "X"'));
+    assert.equal(lines.length, 1, booth.join('\n'));
+  } finally {
+    await settings.update({
+      fadeAtShowEnd: previous.fadeAtShowEnd, maxTrackSeconds: previous.maxTrackSeconds,
+      shows: previous.shows, schedule: previous.schedule, scheduleOverride: previous.scheduleOverride ?? null,
+    });
+  }
 });
