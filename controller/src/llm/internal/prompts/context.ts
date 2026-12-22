@@ -264,12 +264,8 @@ export function buildContextLines(
       : '';
     lines.push(`On now: the show "${context.activeShow.name}"${topic}.${angle}${mood} Stay loosely on its theme.`);
   }
-  if (on('listeners') && context?.listeners?.count != null) {
-    const n = context.listeners.count;
-    lines.push(n === 0
-      ? `No one is tuned in right now.`
-      : `Listeners tuned in right now: ${n}.`);
-  }
+  // RADIO-35: never pass raw listener counts to the LLM — causes awkward
+  // "hello to our one and only listener" leaks on air.
   if (recentTracks && recentTracks.length) {
     const list = recentTracks.slice(0, 5).map((t: any) => `"${t.title}" by ${t.artist || 'unknown'}`).join('; ');
     lines.push(`Recently played (do not mention these artists or titles): ${list}`);

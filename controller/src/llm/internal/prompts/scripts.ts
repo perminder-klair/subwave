@@ -518,7 +518,7 @@ export async function generateLink(args: any) {
     });
   }
   return djText({
-    system: djSystem(speaker),
+    system: djSystem(speaker) + '\n\nSOLO TRACK LINK RULE: You are speaking ALONE on this track link — any co-host in the studio CANNOT reply here. NEVER ask your co-host a question, NEVER address them expecting a response, and speak directly to the listener.',
     prompt: linkPrompt({ ...args, persona: speaker }),
     temperature: 0.95,
     topP: 0.92,

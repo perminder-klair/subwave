@@ -525,10 +525,11 @@ export async function outroTick(queue: QueueApi, ctx: SessionContext, now = new 
   // minute: that is the upstream spacer model this branch replaces.
   const boundaryAt = nextShowBoundaryMs(now.getTime(), 2 * 3600);
   const outgoingId = session.getSession()?.persona?.id ?? null;
-  const incomingId = boundaryAt == null
+  const incomingPersona = boundaryAt == null
     ? null
-    : settings.getEffectivePersona(new Date(boundaryAt))?.id ?? null;
-  if (outgoingId && incomingId && outgoingId !== incomingId) return;
+    : settings.getEffectivePersona(new Date(boundaryAt));
+  const incomingId = incomingPersona?.id ?? null;
+  if (outgoingId && incomingId && outgoingId !== incomingId && incomingPersona?.frequency !== 'silent') return;
   if (!autoVoiceAllowed()) return;  // station voice is off (manual /dj/segment still runs the beat)
   if (!djCallsAllowed() || !optionalSegmentsAllowed()) return;
   session.markProgrammeBeat('outro');

@@ -77,7 +77,7 @@ export async function generateBanter({
   const system = banterSystem({ host, guests, show });
 
   const ctxLines = buildContextLines(context, { contextFields: BANTER_CONTEXT_FIELDS, steer: true });
-  if (current?.title) ctxLines.push(`On air right now: "${current.title}" by ${current.artist || 'unknown'}`);
+  if (current?.title) ctxLines.push(`Track that just finished (this dialogue airs AFTER it ends, over a different track — if you mention it, speak strictly in PAST tense, NEVER say "playing now" or "listening to this right now", and NEVER promise what plays next): "${current.title}" by ${current.artist || 'unknown'}`);
   if (recap) ctxLines.push(`Already said on air recently (do not repeat these topics or phrasing):\n${recap}`);
   if (recentOpeners?.length) ctxLines.push(`Recent opening words (start the first line differently): ${recentOpeners.join(' | ')}`);
   const prompt = `${ctxLines.join('\n')}\n\nWrite the exchange.`;

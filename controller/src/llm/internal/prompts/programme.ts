@@ -43,7 +43,7 @@ const MAX_FEATURES = 8;
 // them — the same "policy lives in exactly one place" split as
 // broadcast/voice-policy.ts. Pinned by scripts/programme-grounding.test.ts.
 export const PROGRAMME_GROUNDING_RULE =
-  'You are talking ABOUT music, not introducing it: never describe a track as playing now, starting, coming up, or just heard. Nothing you name is on the station\'s playout — a listener is hearing something else while you speak, so any "here it comes" framing is simply wrong. Naming a record, artist or credit is fine when you are certain of it; when you are not, describe the sound, the scene or the era instead of reaching for a title.';
+  'You are talking ABOUT music, not introducing it: never describe a track as playing now, starting, coming up, or just heard. Nothing you name is on the station\'s playout — a listener is hearing something else while you speak, so any "here it comes" or "I will play it next" framing is simply wrong — you do not control the queue here, so NEVER promise to put a specific track on next. Naming a record, artist or credit is fine when you are certain of it; when you are not, describe the sound, the scene or the era instead of reaching for a title.';
 
 // ---------------------------------------------------------------------------
 // PRODUCER PLAN — one djObject call per episode
