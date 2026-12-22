@@ -339,3 +339,20 @@
 @container (max-height: 600px) {
   .spare { display: none; }
 }
+
+/* The volume (components/liquid-glass's RangeSlider, kept verbatim, so what it
+   lacks is added round it). Its label names the slider for a screen reader and
+   has no room in the dock, and its track is thinner than a fingertip. */
+.volume label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.volume [data-slot='slider-track']::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0;
+}
