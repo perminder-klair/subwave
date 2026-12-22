@@ -67,6 +67,43 @@ interface PxMC {
 
 /** How long the genre lists read from Plex are kept, so an edit there shows up. */
 const GENRES_TTL_MS = 10 * 60_000;
+/** After a refresh that failed. */
+const GENRES_RETRY_MS = 60_000;
+
+interface Kept<T> {
+  get(): Promise<T>;
+  /** For a caller that found `value` wanting: the one after it, read now unless another caller already has. */
+  newerThan(value: T): Promise<T>;
+}
+
+// Only the first read is waited for. After that an old value is served while
+// its replacement is read, and kept if that fails: every song read needs the
+// album genres, and must not stop because a refresh of them is slow or down.
+function keep<T>(load: () => Promise<T>): Kept<T> {
+  let held: { value: T; due: number } | null = null;
+  let reading: Promise<T> | null = null;
+  const read = (): Promise<T> =>
+    (reading ??= load()
+      .then((value) => {
+        held = { value, due: Date.now() + GENRES_TTL_MS };
+        return value;
+      })
+      .catch((err: unknown) => {
+        if (held) held.due = Date.now() + GENRES_RETRY_MS;
+        throw err;
+      })
+      .finally(() => (reading = null)));
+  return {
+    async get() {
+      if (!held) return read();
+      if (Date.now() >= held.due) void read().catch(() => {});
+      return held.value;
+    },
+    async newerThan(value) {
+      return held && held.value !== value ? held.value : read();
+    },
+  };
+}
 
 const TYPE_ARTIST = 8;
 const TYPE_ALBUM = 9;
@@ -132,21 +169,20 @@ export default defineSource((ctx) => {
     return machinePromise;
   }
 
-  const genreMaps = new Map<number, { at: number; map: Promise<Map<string, { key: string; title: string }>> }>();
-  function genreMap(type: number) {
-    let held = genreMaps.get(type);
-    if (!held || Date.now() - held.at > GENRES_TTL_MS) {
-      const map = (async () => {
+  type GenreMap = Map<string, { key: string; title: string }>;
+  const genreMaps = new Map<number, Kept<GenreMap>>();
+  function genreMap(type: number): Promise<GenreMap> {
+    let kept = genreMaps.get(type);
+    if (!kept) {
+      kept = keep(async () => {
         const mc = await px(`/library/sections/${await sectionId()}/genre`, { type });
         return new Map(
           (mc.Directory ?? []).filter((d): d is PxDir & { title: string } => Boolean(d.title)).map((d) => [norm(d.title), { key: d.key, title: d.title }]),
         );
-      })();
-      map.catch(() => genreMaps.delete(type));
-      held = { at: Date.now(), map };
-      genreMaps.set(type, held);
+      });
+      genreMaps.set(type, kept);
     }
-    return held.map;
+    return kept.get();
   }
 
   // Plex only paginates when X-Plex-Container-Start is present.
@@ -162,31 +198,20 @@ export default defineSource((ctx) => {
   // Tracks carry no Genre of their own, so a song inherits its album's. One
   // listing of the section's albums yields every album's genres at once.
   // That is the whole album list, so it is not read again lightly.
-  type AlbumGenres = Promise<Map<string, string[]>>;
-  let albumGenresHeld: { at: number; map: AlbumGenres } | null = null;
-  /** `not`: a map found wanting, to be replaced unless another caller already has. */
-  function albumGenres(not?: AlbumGenres): AlbumGenres {
-    if (albumGenresHeld && albumGenresHeld.map !== not && Date.now() - albumGenresHeld.at < GENRES_TTL_MS) return albumGenresHeld.map;
-    const map = sectionItems({ type: TYPE_ALBUM }).then((albums) => new Map(albums.map((a) => [a.ratingKey, (a.Genre ?? []).map((g) => g.tag)])));
-    const held = { at: Date.now(), map };
-    albumGenresHeld = held;
-    map.catch(() => {
-      if (albumGenresHeld === held) albumGenresHeld = null;
-    });
-    return map;
-  }
+  const albumGenres = keep(
+    async () => new Map((await sectionItems({ type: TYPE_ALBUM })).map((a) => [a.ratingKey, (a.Genre ?? []).map((g) => g.tag)])),
+  );
 
   // Albums a fresh map still lacked: their tracks are in another section (a
   // playlist can hold any), so looking again finds nothing.
   const elsewhere = new Set<string>();
 
   async function songs(list: PxItem[]): Promise<Song[]> {
-    const held = albumGenres();
-    let gmap = await held;
+    let gmap = await albumGenres.get();
     // An album added since the map was built: one rebuild picks it up.
     const unknown = list.map((i) => i.parentRatingKey).filter((k): k is string => k !== undefined && !gmap.has(k) && !elsewhere.has(k));
     if (unknown.length) {
-      gmap = await albumGenres(held);
+      gmap = await albumGenres.newerThan(gmap);
       for (const k of unknown) if (!gmap.has(k)) elsewhere.add(k);
     }
     return list.map((i) => song(i, gmap));

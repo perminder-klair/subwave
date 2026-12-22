@@ -193,9 +193,19 @@ export default defineSource((ctx) => {
     return { songs: result.Items.map(song), entryIds: result.Items.map((i) => i.PlaylistItemId) };
   }
 
+  const playlistHead = (item: JfItem, owner: string): Omit<Playlist, 'songs'> => ({
+    id: item.Id,
+    name: item.Name ?? '',
+    comment: item.Overview,
+    public: false,
+    owner,
+    created: item.DateCreated,
+    changed: item.DateCreated,
+  });
+
   async function playlistFrom(item: JfItem): Promise<Playlist> {
     const [{ name: owner }, { songs }] = await Promise.all([user(), playlistSongs(item.Id)]);
-    return { id: item.Id, name: item.Name ?? '', comment: item.Overview, public: false, owner, created: item.DateCreated, changed: item.DateCreated, songs };
+    return { ...playlistHead(item, owner), songs };
   }
 
   async function playlistItem(id: string): Promise<JfItem | undefined> {
@@ -338,7 +348,7 @@ export default defineSource((ctx) => {
       return Promise.all(
         result.Items.map((item) =>
           item.ChildCount
-            ? { id: item.Id, name: item.Name ?? '', comment: item.Overview, public: false, owner, created: item.DateCreated, changed: item.DateCreated, songCount: item.ChildCount, duration: ticksToSec(item.RunTimeTicks), songs: [] }
+            ? { ...playlistHead(item, owner), songCount: item.ChildCount, duration: ticksToSec(item.RunTimeTicks), songs: [] }
             : playlistFrom(item),
         ),
       );

@@ -110,7 +110,32 @@ test('a genre added in Plex shows up without restarting the router', async (t) =
     assert.equal((await plex.genres()).length, 1);
     genres.list = ['Rock', 'Jazz'];
     t.mock.timers.tick(11 * 60_000);
+    // Served from the old list while the new one is read.
+    await plex.genres();
+    for (let i = 0; i < 40 && (await plex.genres()).length < 2; i++) await new Promise((ok) => setTimeout(ok, 10));
     assert.equal((await plex.genres()).length, 2);
+  } finally {
+    close();
+  }
+});
+
+test('songs keep coming, with their genres, while the album listing is down', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let down = false;
+  const up = library();
+  const { plex, seen, close } = await plexAgainst((req, res) => {
+    if (down && req.url!.startsWith('/library/sections/1/all')) return void res.writeHead(500).end();
+    up(req, res);
+  });
+  try {
+    await plex.song('t1');
+    down = true;
+    t.mock.timers.tick(11 * 60_000);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual((await plex.song('t1'))?.genres, ['Rock']);
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+    assert.equal(albumListings(seen), 2, 'a failed refresh is not repeated on every read');
   } finally {
     close();
   }

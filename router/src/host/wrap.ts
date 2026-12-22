@@ -181,23 +181,28 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
   // The plugin's page can be short for other reasons (a row dropped for its id,
   // a backend that caps its page size), so a page is filled before it is
   // returned. Offsets count the plugin's rows, so after a dropped row the next
-  // page repeats an album rather than skipping one.
+  // page repeats an album rather than skipping one. Each call asks for a whole
+  // page and the surplus is trimmed (the next page starts at or before it):
+  // asking for only what is missing crawls through a run of unusable rows.
   async function albumPage(type: AlbumListType, size: number, offset: number): Promise<SubAlbum[]> {
     const out = new Map<string, SubAlbum>();
     let at = offset;
+    let firstRows: string | undefined;
     for (let calls = 0; out.size < size; calls++) {
       // Failing beats a short page, which would read as the end of the library.
       if (calls >= MAX_PAGE_CALLS) throw new Error(`${name}.albumList gave ${out.size} of ${size} albums in ${calls} calls`);
-      const raw: unknown = await plugin.albumList(type, size - out.size, at);
+      const raw: unknown = await plugin.albumList(type, size, at);
       if (!Array.isArray(raw) || !raw.length) break;
+      // The first page over again: a plugin that ignores `offset`. A page that
+      // only brings nothing new is not that (an album listed once per artist
+      // repeats), and stopping there would end the walk early.
+      const rows = JSON.stringify(raw.map((a) => a?.id));
+      if (rows === firstRows) break;
+      firstRows ??= rows;
       at += raw.length;
-      const before = out.size;
-      const page = list(raw, album);
-      for (const a of page) if (!out.has(a.id)) out.set(a.id, a);
-      // Nothing new: a plugin that ignores `offset`.
-      if (page.length && out.size === before) break;
+      for (const a of list(raw, album)) if (!out.has(a.id)) out.set(a.id, a);
     }
-    return [...out.values()];
+    return [...out.values()].slice(0, size);
   }
 
   const source: HostSource = {
@@ -290,6 +295,9 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
     starred: starredMap,
 
     async starredSongs() {
+      // Here the favourites are the answer, not decoration, so a remembered
+      // failure is tried again rather than repeated.
+      starredFailure = null;
       if (!plugin.starredSongs) {
         if (!plugin.starred) return [];
         // A source that knows its starred ids but has no listing op still

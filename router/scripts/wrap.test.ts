@@ -53,6 +53,20 @@ test('a backend that caps its page size is still walked to the end', async () =>
   assert.equal(new Set(seen).size, 1200);
 });
 
+test('an album listed more than once across a page edge does not end the walk early', async () => {
+  const all = library(2000);
+  all[499] = all[500] = all[498]!;
+  const seen = await walk(wrap({ albumList: async (_t, size, offset) => all.slice(offset, offset + size) }));
+  assert.equal(new Set(seen).size, 1998);
+});
+
+test('a long run of unusable ids is walked past, and no page is over its size', async () => {
+  const all = library(2000, Array.from({ length: 700 }, (_, i) => 499 + i));
+  const src = wrap({ albumList: async (_t, size, offset) => all.slice(offset, offset + size) });
+  assert.equal((await src.albumList('alphabeticalByName', 500, 0)).length, 500);
+  assert.equal(new Set(await walk(src)).size, 1300);
+});
+
 test('a plugin that ignores the offset does not loop, and a full page costs one call', async () => {
   let calls = 0;
   const stuck = wrap({ albumList: async () => (calls++, library(3)) });
@@ -104,4 +118,11 @@ test('a failed favourites read is not repeated for every request behind it', asy
   await assert.rejects(src.starred(), /favourites down/);
   await assert.rejects(src.starred(), /favourites down/);
   assert.equal(calls, 1);
+});
+
+test('listing the favourites tries again after a failed read', async () => {
+  let calls = 0;
+  const src = wrap({ starred: async () => { if (calls++ === 0) throw new Error('blip'); return { s1: '2024-01-01T00:00:00Z' }; } });
+  await assert.rejects(src.starred(), /blip/);
+  assert.deepEqual((await src.starredSongs()).map((s) => s.id), ['fake-s1']);
 });

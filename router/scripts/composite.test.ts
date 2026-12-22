@@ -180,6 +180,15 @@ test('a deep page of a merged genre has songs, and paging reaches each one once'
   assert.equal((await u.songsByGenre('Rock', 20, 2000)).length, 20);
 });
 
+test('a source slow to count its genres does not hold up a deep page', async () => {
+  const slow = genreSource('bb', 200);
+  (slow.src as any).genres = () => new Promise((ok) => setTimeout(() => ok([]), 8000).unref());
+  const started = Date.now();
+  const page = await createComposite([genreSource('aa', 3000).src, slow.src]).songsByGenre('Rock', 20, 1000);
+  assert.equal(page.length, 20);
+  assert.ok(Date.now() - started < 4000, `took ${Date.now() - started}ms`);
+});
+
 test('a short discovery list does not read the whole of every library', async () => {
   const m = await mock();
   const asked: number[] = [];

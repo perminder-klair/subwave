@@ -37,6 +37,8 @@ const SNAPSHOT_TTL_MS = Number(process.env.ROUTER_SNAPSHOT_TTL_MS || 10 * 60_000
 const SNAPSHOT_PAGE = 500;
 const SNAPSHOT_MAX = 200_000;
 const GENRE_COUNTS_TTL_MS = 5 * 60_000;
+/** How long a page waits for a source's genre counts. The songs are read after them, so the two waits add up. */
+const GENRE_COUNTS_WAIT_MS = 2_000;
 /** Album lists a library walk pages through completely (controller music/subsonic.ts getAlbumList). */
 const ENUMERATIONS: ReadonlySet<AlbumListType> = new Set(['alphabeticalByName']);
 
@@ -148,7 +150,8 @@ export function createComposite(children: HostSource[]): HostSource {
   }
 
   // How many songs a source holds in a genre. Infinity when it lists the genre
-  // without counting it (Jellyfin, Plex) or did not answer.
+  // without counting it (Jellyfin, Plex), did not answer, or has not yet: a
+  // slow count is left to finish for the next page to use.
   const genreCounts = new Map<HostSource, { at: number; counts: Promise<Map<string, number> | null> }>();
   async function genreLength(child: HostSource, genre: string): Promise<number> {
     let hit = genreCounts.get(child);
@@ -157,7 +160,12 @@ export function createComposite(children: HostSource[]): HostSource {
       hit = { at: Date.now(), counts };
       genreCounts.set(child, hit);
     }
-    const counts = await hit.counts;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), GENRE_COUNTS_WAIT_MS);
+    });
+    const counts = await Promise.race([hit.counts, late]);
+    clearTimeout(timer);
     if (!counts) return Infinity;
     const count = counts.get(norm(genre));
     // Not listed: nothing there. Listed at 0: not counted.
