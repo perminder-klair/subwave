@@ -20,6 +20,7 @@ let pulseFailure = false;
 let pulseSwitch = false;
 let pulseScores: number[][] | undefined;
 let pulseRequests = 0;
+let lastPulseStored: number | null | undefined;
 let comparisonOverride: object | undefined;
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -29,6 +30,7 @@ const server = createServer(async (req, res) => {
   const payload = JSON.parse(body);
   if (payload.score_librosa_pulse) {
     pulseRequests++;
+    lastPulseStored = payload.pulse_context.stored;
     if (pulseFailure) { res.statusCode = 500; res.end('{}'); return; }
     res.end(JSON.stringify({ ok: true, pulse_score: {
       version: 'librosa-pulse-v1', bpm: pulseSwitch ? 180 : payload.pulse_context.base,
@@ -548,7 +550,9 @@ test('new Library tracks assess independent windows without a qualified Track', 
       db.upsertTrackMeta(id, { title: id, duration: 200 });
       comparisonOverride = { reason, track: { bpm: null, support: .4 },
         head: { candidate: head }, tail: { candidate: tail } };
-      await measure(id, () => db.upsertTrackAnalysis(id, { bpm: id === 'silent' || id === 'head-only' ? null : 107.2 }));
+      const work = measure(id, () => db.upsertTrackAnalysis(id, { bpm: id === 'silent' || id === 'head-only' ? null : 107.2 }));
+      if (reason === 'source-not-complete') await assert.rejects(work, /retry Library analysis/);
+      else await work;
       assert.equal(outcome.get(id), expected, id);
       assert.equal(sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id), null, id);
       if (id === 'head-only') assert.equal(db.getTrack(id)?.bpm, 107.2);
@@ -560,6 +564,22 @@ test('new Library tracks assess independent windows without a qualified Track', 
       sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
       sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
     }
+  }
+});
+
+test('fresh Library tagging scores without a prior BPM', async () => {
+  const id = 'fresh-no-prior';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  try {
+    lastPulseStored = undefined;
+    await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: 117.5 }));
+    assert.equal(lastPulseStored, null);
+    assert.equal(db.getTrack(id)?.bpm, measured);
+    assert.equal(db.getTrack(id)?.headBpm, measuredHead);
+    assert.equal(db.getTrack(id)?.tailBpm, measuredTail);
+  } finally {
+    sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });
 

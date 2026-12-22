@@ -3,6 +3,7 @@
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
+import { newTrackBpm } from './new-track-bpm.js';
 import { exitTail, fallbackHead, refinedPulseReadings, reviewTrack } from './bpm-pulse-refinement.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
@@ -686,6 +687,69 @@ export function libraryBpmPass() {
     const nonce = getDbNonce();
     const before = snapshot(id);
     const window = measuredWindow === undefined ? tailWindowFor(before) : measuredWindow;
+    // An unmeasured recording has no legacy BPM to compare against. Keep
+    // ingestion separate from the proposal and upgrade policy.
+    if (before && !before.bpm && !before.protectedGrid && !isHeld(id) && !hasDecision(review(id))) {
+      let result: LibrosaTempos | undefined;
+      let score: Awaited<ReturnType<typeof scoreLibrosaPulse>> | null = null;
+      try {
+        result = await compareLibrosaTempos(id, window, true, completePath);
+        const base = valid(result.track?.bpm);
+        if (!result.reason && result.source_sha256 && base && result.pulse_evidence) {
+          score = await scoreLibrosaPulse(id, result.pulse_evidence, {
+            base, stored: null, head: result.head?.candidate ?? null, tail: result.tail?.candidate ?? null,
+            vanilla: result.vanilla_full ?? null, support: result.track?.support ?? 0,
+            headAccent: result.head?.accent ?? 0, tailAccent: result.tail?.accent ?? 0,
+          });
+        }
+      } catch {
+        // Let the Library's existing failure and retry handling retain the
+        // pending Head pass when the analyzer or scorer fails.
+      }
+      if (!result || (result.reason && result.reason !== 'recording-too-long')
+        || (!result.reason && (!result.source_sha256 || (valid(result.track?.bpm) && !score)))) {
+        throw new Error('New-track BPM measurement unavailable; retry Library analysis.');
+      }
+      if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+      const values = result ? newTrackBpm(result, score) : { track: null, head: null, tail: null };
+      const saved = db.transaction(() => {
+        const current = snapshot(id);
+        const fresh = !!current && matches(before, current) && !isHeld(id) && !hasDecision(review(id));
+        writeAnalysis();
+        if (!current) return false;
+        if (!fresh) {
+          db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=? WHERE id=?')
+            .run(current.bpm, current.trackBpm, current.head, current.tail, id);
+          db.prepare("UPDATE tracks SET outro_json=json_set(outro_json, '$.bpm', ?) WHERE id=? AND json_valid(outro_json)")
+            .run(current.outro, id);
+          return false;
+        }
+        // Preserve independently measured fields on a retry and prevent the
+        // generic analysis writer from substituting Head for Track.
+        const track = current.trackBpm ?? values.track;
+        const head = current.head ?? values.head;
+        const tail = current.tail ?? values.tail;
+        const written = snapshot(id);
+        const catalogue = track ?? valid(written?.bpm) ?? valid(result?.head?.candidate);
+        db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=? WHERE id=?')
+          .run(catalogue, track, head, valid(result?.track?.bpm) ? tail : current.tail, id);
+        db.prepare("UPDATE tracks SET outro_json=json_set(outro_json, '$.bpm', ?) WHERE id=? AND json_valid(outro_json)")
+          .run(valid(result?.track?.bpm) ? tail : current.outro, id);
+        return true;
+      }).immediate();
+      if (!saved) return;
+      const now = snapshot(id);
+      if (now && !now.protectedGrid && result && !valid(result.track?.bpm) && now.bpm && !result.reason) {
+        await measureBpm(now, run, stats, completePath, result);
+        return;
+      }
+      if (now && !now.protectedGrid && result && !result.reason && result.source_sha256 && (score || !valid(result.track?.bpm))) {
+        commitUpgrade(now, result, null, run, stats, !now.bpm);
+      } else if (now && !now.protectedGrid && result?.reason === 'recording-too-long') {
+        commitUpgrade(now, result, null, run, stats, true);
+      }
+      return;
+    }
     let result: LibrosaTempos | undefined;
     let initial: number | null = null;
     if (before && !before.protectedGrid && !isHeld(id) && !hasDecision(review(id))) {

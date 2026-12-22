@@ -1502,7 +1502,7 @@ export interface PulseScore {
 }
 
 export interface PulseScoreContext {
-  base: number; stored: number; head: number | null; tail: number | null; vanilla: number | null;
+  base: number; stored: number | null; head: number | null; tail: number | null; vanilla: number | null;
   support: number; headAccent: number; tailAccent: number;
 }
 
