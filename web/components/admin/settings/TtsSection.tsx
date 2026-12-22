@@ -970,8 +970,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               // Highlight through the CATEGORY, not the raw id: Gemini keeps its
               // own engine id but has no card of its own, so passing the id
               // straight through would light nothing and read as a missing
-              // engine. Same pair (engineCategory/engineForCloudProvider) the
-              // persona slot uses.
+              // engine. The persona slot does the same.
               value={engineCategory(form.tts.defaultEngine)}
               engineIds={engines}
               available={selectorAvailable}

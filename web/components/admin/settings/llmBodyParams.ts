@@ -79,7 +79,7 @@ export function bodyParamProblem(row: LlmBodyParamRow, rows: readonly LlmBodyPar
  * The preset's rows merged into a list: a row with the same name takes the
  * preset's value, anything else the operator has is kept, in order.
  */
-export function withPresetRows(
+function withPresetRows(
   rows: readonly LlmBodyParamRow[],
   presetRows: readonly LlmBodyParamRow[],
 ): LlmBodyParamRow[] {
