@@ -655,14 +655,18 @@ def independent_rhythm_incoming(y, sr, beats, downbeats, duration):
 
 def cues_from_whole_grid(grid, source, audio, sr):
     """Use the library grid as evidence for this exact recording."""
-    from beat_this_grid import PREPROCESSING_VERSION, SMALL0_SHA256, validate_grid
+    from beat_this_grid import grid_model_readable, preprocessing_readable, validate_grid
     import numpy as np
 
     duration = len(audio) / sr
+    # The model and preprocessing go by the register's read rule, the one the
+    # controller reads stored grids by (beat_this_grid.MODEL_REGISTER): any
+    # registered file that is not revoked, so a model upgrade never strands
+    # Stem Beats at a restart.
     if (grid.get("version") != 1 or grid.get("source") != source
-            or grid.get("backend") != "beat-this-onnx" or grid.get("model") != "small0"
-            or grid.get("modelSha256") != SMALL0_SHA256
-            or grid.get("preprocessingVersion") != PREPROCESSING_VERSION
+            or grid.get("backend") != "beat-this-onnx"
+            or not grid_model_readable(grid.get("model"), grid.get("modelSha256"))
+            or not preprocessing_readable(grid.get("preprocessingVersion"))
             or grid.get("durationMs") != round(duration * 1000)):
         raise ValueError("Stem Beats requires a current whole-track grid for this recording")
     markers = [grid.get("beatsMs"), grid.get("downbeatsMs")]
