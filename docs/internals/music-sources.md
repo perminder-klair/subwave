@@ -1,6 +1,6 @@
 # Music sources and the router
 
-How SUB/WAVE plays from something other than Navidrome (#692): the music router, its plugin contract, how the controller selects it, and how a library survives a switch. Plugin authors want [`docs/music-source-plugins.md`](../music-source-plugins.md); the design history is [`docs/plans/692-music-source-router.md`](../plans/692-music-source-router.md).
+How SUB/WAVE plays from something other than Navidrome (#692): the music router, its plugin contract, how the controller selects it, and how a library survives a switch. Plugin authors want [`docs/music-source-plugins.md`](../music-source-plugins.md).
 
 ## The shape
 
@@ -14,6 +14,12 @@ router mode:               controller ──Subsonic──► router ──► p
 The router (`router/`) speaks exactly the Subsonic dialect `controller/src/music/subsonic.ts` uses. In router mode the controller's `config.navidrome` connection simply points at the router with credentials the controller generated, so **nothing downstream of `subsonic.ts` knows which mode is live**: the picker, the agent's tools, the library walk, `getAnnotatedUri`, Liquidsoap's `subhttp` protocol and its #1405 probe, the analyzer's download, `/cover/:id`. That is the whole reason it is a sidecar and not a facade inside the controller (the approach PR #843 took): the Subsonic wire was already the contract, and every path that would have needed a source branch already went through it.
 
 `subsonic_id` stays the frozen wire name for "track id" in `radio.liq`, `now-playing.json`, the Connect API and the apps.
+
+Decided with it, and still so:
+
+- **No YouTube Music**, in core or as a maintained plugin: rebroadcasting its audio in public is a licensing and terms-of-service problem.
+- **One source first.** A merged set is an explicit choice (`merge`), because merging brings duplicates and paging costs. Nothing is deduplicated across sources, and the admin page says so.
+- **No community plugin catalogue.** A plugin is code, so an operator installs it by hand or confirms its digest.
 
 ## Selection and IPC
 
@@ -64,7 +70,13 @@ The router (`router/`) speaks exactly the Subsonic dialect `controller/src/music
 - **The op timeout (25s) sits under the controller's per-request cap (30s)**, so a slow backend surfaces as a router error the controller logs, not as the controller giving up first.
 - **The activity feed records shape, never content.** `host/activity.ts` keeps the last 60 `/rest` requests in memory: endpoint, caller (from the user agent — curl is Liquidsoap, Node the controller, Python the analyzer), timing, state, and each source call. Never a query string, id, credential or payload; an error message is kept, but any URL in it loses its query string first, since a backend's key can ride there. Calls are observed per CHILD source (`observeSource`, applied in `registry.buildSource` before a merge composes them), so a routed request lights only its owner. A Subsonic error rides inside a 200, so `respondError` marks the request failed itself; status codes alone would call it ok.
 - **Coverage is a claim about the handlers, and is tested as one.** `subsonic/coverage.ts` names the optional op each endpoint leans on and whether it degrades (answers ok, with less) or is unsupported (answers an error). `scripts/coverage.test.ts` pins one row per handler and drives every claim against a source that lacks the op, so the admin matrix cannot drift from what the router does.
-- **Merged album lists come from a snapshot.** A library walk pages `getAlbumList2` with an offset 500 at a time; served naively that costs `offset + size` per child per page. `composite.ts` builds the merged ordering once per type (10 min TTL) and slices it.
+- **Merged album lists come from a snapshot, short discovery lists do not.** A library walk pages `getAlbumList2` with an offset 500 at a time; served naively that costs `offset + size` per child per page. `composite.ts` builds the merged ordering once per type (10 min TTL) and slices it. A `newest` or `frequent` list that ends within the first 500 is answered from the head of each child's own list instead: the picker asks for a dozen at a time, and building the snapshot for that read every album of every source.
+- **A deep page of a merged genre is read from its place in each source.** `getSongsByGenreSampled` picks a random offset across the whole genre. Asking each child for `offset + count` from the start fetched most of the genre, and Navidrome caps an answer at 500 songs, so anything deeper came back empty and the controller fell back to the same first page every time. `interleaveStarts` works out each child's place from its genre counts, waiting two seconds for them at most: the songs are read after the counts, so a hung child would otherwise cost its timeout twice and pass the controller's 30s cap. A source that lists a genre without counting it (Jellyfin, Plex) is taken as endless, so in a set with one, the far end of the other's songs is not reached by sampling.
+- **A short album page is the end of the library.** `iterateAllSongs` stops at one and the walk prunes what it did not see, so a page 499 long because one id was too long to publish read as "the other albums are gone". `wrap.ts albumPage` asks again from where the plugin stopped until the page is full or the plugin has no more, and fails if it cannot. A page that repeats albums already seen is not the end (an album listed once per artist does that); only the first page over again is, from a plugin that ignores `offset`. Offsets count the plugin's rows, so a dropped row makes the next page repeat an album, never skip one.
+- **Favourites are decoration, fetched beside the read.** No controller code reads `starred` off a song (`getStarred2` is the list it uses), but nearly every read carries it. It is awaited for a second at most, readers share one backend call, and a failure is remembered for the same 30s an answer is (except by `starredSongs`, where the favourites are the answer). In turn, a hung favourites query added up to 25s to every pick, which with the read itself passed the controller's 30s cap.
+- **Plex genre lists refresh behind their readers.** Every Plex song takes its genres from a listing of the whole section, kept ten minutes. An old one is served while the next is read, and kept if that fails, so a slow or failing listing never stops a song read once the first has answered.
+- **A swapped-out source closes after its last request** (`registry.ts holdSource`, `retire`), or after ten minutes. Every save and Rescan rebuilds the source on air, and closing it at the swap cut off a track being downloaded.
+- **Listing playlists reads no songs.** A plugin may answer `playlists()` with `songCount` and `duration` and an empty `songs`; the built-ins do. Reading them all cost one request per playlist, with every track in each.
 
 ### Plugins and trust
 

@@ -518,9 +518,9 @@ Once either kind of tunnel is up:
 
 For a named tunnel, also:
 
-- Set `SITE_URL` in `.env` to the public address, then run `subwave restart`
-  and pick **all services**. Share links and tune-in files are built from it,
-  and restarting a single service doesn't always re-read `.env`.
+- Set `SITE_URL` in `.env` to the public address, then run
+  `subwave restart all`. Share links and tune-in files are built from it,
+  by more than one service.
 - In the Cloudflare dashboard, add the Cache Rule and follow the Access advice
   for `/stream` given under [Running cloudflared yourself](#running-cloudflared-yourself).
   They apply to a CLI tunnel's hostname exactly as to a hand-run one.
@@ -533,7 +533,7 @@ The CLI tunnel doesn't come in through the host port, so closing that port
 leaves the tunnel up. Nothing about per-listener addresses depends on it any
 more; do it only to take the station off your LAN. Change Caddy's port mapping
 in `docker-compose.yml` to `127.0.0.1:${CADDY_PORT:-7700}:80`, then run
-`subwave restart` and pick **all services**. The public address and
+`subwave restart all`. The public address and
 `http://localhost:7700` on the host keep working, and LAN players use the
 public address from then on. On a standalone install, `subwave sync` puts the
 bundled mapping back, so make the edit again after it.

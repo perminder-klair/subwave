@@ -15,6 +15,7 @@ import { MAX_STATIONS } from '../stations/pure.js';
 import * as settings from '../settings.js';
 import * as manager from '../stations/manager.js';
 import { restartLiquidsoap } from '../broadcast/liquidsoap-control.js';
+import { flushPendingState } from '../state-flush.js';
 
 export const router = express.Router();
 
@@ -75,6 +76,8 @@ function scheduleSwitchExit(): void {
         // best-effort; worst case is a manual restart
       }
     }
+    // Into the outgoing station's own dir: state paths are fixed at boot.
+    flushPendingState();
     process.exit(0);
   });
 }

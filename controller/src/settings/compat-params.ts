@@ -19,14 +19,14 @@ import {
 export type CompatParam = { key: string; value: string };
 
 export const COMPAT_PARAM_MAX_ENTRIES = BODY_PARAM_MAX_ENTRIES;
-export const COMPAT_PARAM_KEY_MAX = BODY_PARAM_KEY_MAX;
-export const COMPAT_PARAM_VALUE_MAX = BODY_PARAM_VALUE_MAX;
+const COMPAT_PARAM_KEY_MAX = BODY_PARAM_KEY_MAX;
+const COMPAT_PARAM_VALUE_MAX = BODY_PARAM_VALUE_MAX;
 
 // Body fields the station resolves itself, rejected at save time rather than
 // dropped at send time. model/voice have their own settings fields, `input` is
 // the script text, and `speed` would compound with the local ffmpeg atempo
 // stretch these servers get instead of a server-side speed (#942).
-export const COMPAT_PARAM_RESERVED_KEYS = ['model', 'input', 'voice', 'speed'];
+const COMPAT_PARAM_RESERVED_KEYS = ['model', 'input', 'voice', 'speed'];
 
 // Stored values are text but servers want real JSON types, so a value that
 // parses as a JSON literal is sent as one and anything else stays a string.

@@ -270,7 +270,7 @@ export async function wholeFileBackfillPlan(
     ids: ids ? [...ids] : db.allTrackIdsOrdered(),
     facets,
     state: db.loadFacetState(facets),
-    capabilities: { clap: null, demucs: null, tailVocal: null, wholeFile: capable, loudnessCurve: analyzer.loudnessCurveAvailable() },
+    capabilities: { clap: null, demucs: null, tailVocal: null, wholeFile: capable, loudnessCurve: analyzer.loudnessCurveAvailable(), fineLevels: analyzer.fineLevelsAvailable() },
     limit,
   });
 }
@@ -841,6 +841,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           samplePeakDb: r.samplePeakDb ?? null, loudnessRangeLu: r.loudnessRangeLu ?? null,
           version: r.loudnessVersion ?? null, curve: r.wholeLoudnessCurve ?? null,
           curveUnavailable: r.loudnessCurveUnavailable ?? null,
+          fineLevels: r.fineLevels ?? null, fineLevelsUnavailable: r.fineLevelsUnavailable ?? null,
         };
       } else if (f === 'edges') {
         if (r.edgeLeadMs == null || r.edgeTailMs == null || r.decodedDurationMs == null) {

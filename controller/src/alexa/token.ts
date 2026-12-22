@@ -6,7 +6,6 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  * as the signing secret; it is never placed in the token or returned to Alexa.
  */
 export const DEFAULT_ALEXA_TOKEN_TTL_HOURS = 24;
-export const ALEXA_TOKEN_TTL_HOURS = { min: 1, max: 168 } as const;
 
 type AlexaTokenPayload = {
   v: 1;

@@ -333,8 +333,7 @@ function collapseSpace(text: string): string {
 
 // Provider-facing punctuation. These substitutions are intentionally NOT part
 // of normalizeForDisplay(): typographic quotes and dashes remain useful in the
-// booth log, while the TTS request gets the conservative ASCII-safe form that
-// previously lived in the Fish proxy.
+// booth log, while the TTS request gets the conservative ASCII-safe form.
 function normalizeTtsPunctuation(text: string): string {
   let t = text
     .replace(/[\u2018\u2019]/g, "'")

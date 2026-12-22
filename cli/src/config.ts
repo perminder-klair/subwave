@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
-export interface CliConfig {
+interface CliConfig {
   preferredEnv: 'dev' | 'prod' | 'prod-byo' | null; // used when nothing is up
   apiBaseOverride: string | null;
 }

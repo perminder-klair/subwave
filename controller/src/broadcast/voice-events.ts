@@ -79,8 +79,7 @@ export function notifyQueued(seg: QueuedSegment): void {
 
 // Fire everything one segment owes the outside world:
 //   voice.start        — now, stamped with the real air time when known
-//   dj.say / dj.link   — the pre-existing events, unchanged in shape but now
-//                        carrying duration + air time, and fired at AIR rather
+//   dj.say / dj.link   — carrying duration + air time, and fired at AIR rather
 //                        than at handoff
 //   voice.end          — scheduled for the end of the speech
 //

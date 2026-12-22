@@ -4,8 +4,7 @@
 // (music/SourceTab.tsx), shown inside Settings so the Settings section list
 // stays on the left. The page itself (Admin → Music source, /admin/music)
 // keeps the same tab beside the router's diagnostics (Channels, Signal path,
-// Service matrix), which this section links to. The section used to forward
-// to that page, and the redirect dropped Settings' section list.
+// Service matrix), which this section links to.
 //
 // The read is the page's own (same key, same request), so a switch made here
 // or there is one cached view.
@@ -17,7 +16,6 @@ import { SourceTab } from '../music/SourceTab';
 import { MUSIC_SOURCE_KEY, type MusicSourceView } from '../music/queries';
 import { cardAnchor } from '../ui';
 
-export const MUSIC_SOURCE_PAGE = '/admin/music?tab=source';
 const DIAGNOSTICS_PAGE = '/admin/music?tab=channels';
 // The Music source page's own poll (router/RouterPanel.tsx HEALTH_POLL_MS).
 const HEALTH_POLL_MS = 30_000;

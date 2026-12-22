@@ -140,7 +140,9 @@ Run them in that order:
 
 `subwave update` moves the `SUBWAVE_VERSION` pin in `.env` forward to match the
 CLI's own release, then pulls and recreates. It only moves a **concrete**
-version pin — an install deliberately following `latest` stays on `latest`.
+version pin — an install deliberately following `latest` stays on `latest` — and
+never moves one back: if the pin is newer than the CLI, it stays, and `update`
+tells you to run `subwave self-update`.
 
 `subwave update` exits non-zero when any step fails: the stack isn't running,
 `git pull` (clone installs), the image pull, the build, or `up`. A script or
@@ -169,7 +171,7 @@ removes nothing. It removes SubWave's own images (those labelled
 `org.opencontainers.image.source=https://github.com/perminder-klair/subwave`, or
 named `ghcr.io/perminder-klair/subwave-*`) that are older than the release before
 the running one, names each image it removes, then says how much space that
-freed in all. It keeps:
+freed in all (an upper bound when Docker is slow to measure it). It keeps:
 
 - the running release, and the release before it, so a rollback one release back
   needs no download;

@@ -71,5 +71,7 @@ beta, and the vendored Liquid Glass controls (`components/liquid-glass/README.md
 take their behaviour (keyboard, focus, ARIA) from that exact release. Move them
 only together with a re-vendor of those files, to the versions the library's own
 `package.json` names, then look at the Glass skin with and without `?lite=1`.
-They serve only the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt); the admin forms
-stay on Radix.
+They serve the glass button and range slider (and the button group, vendored but unused since the Glass skin was rebuilt), and
+the skins' dials: `components/skins/dial.ts`, `useDial.ts` and `RepeatButton.tsx` use core's number helpers, `bindDrag` and
+`bindRepeat`, some of them marked experimental. After moving the pin, run `npm test -- skins/dial`, then drag, scroll and
+key a knob in a browser. The admin forms stay on Radix.

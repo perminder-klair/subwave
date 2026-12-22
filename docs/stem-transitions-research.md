@@ -27,11 +27,11 @@ can run *offline, on just the transition windows*, on CPU, with a bigger and
 better model than a phone can afford. Roughly half the required stack already
 exists in this repo: Demucs ships in the heavy analyzer image, and DJ-mode
 transitions already do ending analysis, beat/bar grids, BPM/key compatibility,
-and six live transition effects. The missing piece is keeping the stems (today
-Demucs runs and then discards everything except vocal-activity timestamps) and
-a playback path for a pre-rendered blend.
+and six live transition effects. The missing piece was keeping the stems (Demucs
+ran and then discarded everything except vocal-activity timestamps) and
+a playback path for a pre-rendered blend; Option B built both.
 
-**Recommended sequence:** [Option A](#option-a--vocal-aware-transitions-ship-first)
+**Sequence:** [Option A](#option-a--vocal-aware-transitions-shipped)
 (vocal-aware crossfades + talk-over gating — small, reuses every existing pipe)
 → [Option B](#option-b--pre-rendered-stem-transitions-the-flagship) (pre-rendered
 stem transitions — the flagship). Options C/D are documented as rejected.
@@ -87,10 +87,11 @@ and vocal-clash-free automatic transitions.
 
 ---
 
-## Part 2 — What SUB/WAVE already has
+## Part 2 — What SUB/WAVE had before this work
 
-Mapped from the codebase as of July 2026 (branch `develop`). Load-bearing
-facts:
+Mapped from the codebase as of July 2026, before Options A and B were built. It
+is the ground the options below are argued from, not a description of the code
+today; [`internals/broadcast.md`](internals/broadcast.md) is that.
 
 ### Separation already ships (but discards its output)
 
@@ -245,8 +246,8 @@ the incoming cue is one overlap before the worker's hand-off point.
 Queue recovery migrates the former `stemBlend.blendStartSec` field to
 `outCueSec` without changing its persisted value.
 
-The cue correction in #1775 depends on #1774's mixer buffer-sizing fix.
-Merge and ship #1774 first, or ship both together. Without that mixer fix,
+The cue correction (#1775) depends on the mixer's buffer-sizing fix (#1774).
+Without that mixer fix,
 station crossfades of 0 or 0.1 seconds can shorten a clip seam below its
 0.3-second stamp, so compensating for 0.3 seconds still leaves a stutter.
 
@@ -391,10 +392,9 @@ the clip, with X -> clip 0.2 ms and clip -> Y 0.1 ms on the beat grid. The FLAC
 results are unchanged. `cuein` still passes, and every early MP3 landing
 (−277…−1105 samples) is now stamped at its measured value.
 
-For combined validation before either PR is merged, fetch the final #1774
-commit and run `STEM_SEAM_RADIO_REF=<commit-sha> bash scripts/stem-seam-test.sh`.
-This reads that commit's mixer directly without merging or copying its
-implementation into #1775. The output identifies the exact mixer SHA and
+To test against another commit's mixer, run
+`STEM_SEAM_RADIO_REF=<commit-sha> bash scripts/stem-seam-test.sh`, which reads
+`radio.liq` from that commit without checking it out. The output identifies the exact mixer SHA and
 keeps the rendered scripts, WAVs and logs under `scripts/.fx-render/stemseam/`.
 Controller dependencies and Python with numpy and soundfile are required;
 Liquidsoap defaults to the production `savonet/liquidsoap:v2.4.6` image.

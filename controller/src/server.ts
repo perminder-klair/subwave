@@ -1,4 +1,5 @@
 import { showPreparation } from './broadcast/show-preparation.js';
+import { flushPendingState } from './state-flush.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
@@ -23,7 +24,7 @@ import { startScheduler, flushPendingAutoPlaylist, refreshAutoPlaylist } from '.
 import { initJingleShowList, startJingleShowSync } from './broadcast/jingle-show-sync.js';
 import { showKeyAt } from './broadcast/show-boundary.js';
 import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
-import { autoPlaylistReady, skipTrack } from './broadcast/liquidsoap-control.js';
+import { autoPlaylistReady, skipTrack, streamState } from './broadcast/liquidsoap-control.js';
 import * as geminiTts from './audio/gemini.js';
 import * as geminiLibrary from './audio/gemini-library.js';
 import { startListenerMonitor } from './broadcast/listeners.js';
@@ -112,6 +113,7 @@ function shutdown(signal: string): void {
   } catch (err: any) {
     console.error('[shutdown] library close failed:', err.message);
   }
+  flushPendingState();
   process.exit(0);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -442,6 +444,10 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   void library.load()
     .then(() => { queue.backfillLibraryMix(); })
     .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
+  // A controller-only restart while the station is off air: the mixer still is.
+  // Before the idle monitor, whose live boot drops a stale pause stamp. Only a
+  // mixer that says so is off air: an unreachable or booting one comes up on air.
+  if (await streamState().catch(() => null) === 'off') queue.noteStreamStopped();
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

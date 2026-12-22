@@ -15,7 +15,9 @@ import { recordHttpAttempt } from './subsonic-log.js';
 import { warnLimiter } from '../util/warn-limiter.js';
 import { describeFetchError, fetchWithTimeout } from '../util/fetch-timeout.js';
 import { envInt } from '../util/env.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
+import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { getDb, trackFileSize } from './library-db.js';
 import { parseBeatGridProvenance, type BeatGridProvenance, type BeatGridSource, type WholeTrackBeatGrid } from '../schemas/beat-grid.js';
@@ -106,6 +108,10 @@ export interface AnalysisResult {
   // to give: its own reason, or 'rejected' for one this controller's parser
   // refuses. null for an analyzer that predates the curve (it says nothing).
   loudnessCurveUnavailable?: string | null;
+  // The same pass's 25 ms levels (fine-levels.ts, loudness v3), and why there
+  // are none, by the same rule as the curve's reason.
+  fineLevels?: FineLevels | null;
+  fineLevelsUnavailable?: string | null;
   edgeLeadMs?: number | null;
   edgeTailMs?: number | null;
   decodedDurationMs?: number | null;
@@ -296,11 +302,16 @@ interface WorkerMessage {
   // Whole-file loudness answers carry `loudness_curve`. Absent on workers
   // that predate it.
   loudness_curve_capable?: boolean;
+  // Whole-file loudness answers carry `fine_levels` (loudness v3). Absent on
+  // workers that predate them.
+  fine_levels_capable?: boolean;
   // Tail answers carry the tail's short-term loudness curve (tail v3). Absent
   // on workers that predate it.
   tail_loudness_curve_capable?: boolean;
   loudness_curve?: unknown;
   loudness_curve_unavailable?: unknown;
+  fine_levels?: unknown;
+  fine_levels_unavailable?: unknown;
   loudness_version?: unknown;
   sample_peak_db?: unknown;
   lra_lu?: unknown;
@@ -358,7 +369,14 @@ interface WorkerMessage {
   qa?: unknown;
 }
 
-type Pending = { resolve: (m: WorkerMessage) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+// `worker` is the process the request line was written to: only that worker's
+// exit fails it, never a later one's.
+type Pending = {
+  resolve: (m: WorkerMessage) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+  worker: ChildProcessWithoutNullStreams | null;
+};
 
 let proc: ChildProcessWithoutNullStreams | null = null;
 let ready = false;
@@ -376,6 +394,7 @@ let _localTailVocalCapable: boolean | null = null;
 let _localFacetsCapable: boolean | null = null;
 let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
+let _localFineLevelsCapable: boolean | null = null;
 let _localTailCurveCapable: boolean | null = null;
 let _localTextCapable: boolean | null = null;
 // Local twins of _sidecarAudioError / _sidecarVocalError — see there.
@@ -407,6 +426,14 @@ function noteLocalCapabilityLoss(msg: WorkerMessage): void {
   }
 }
 
+// Clears the module's worker state only while `p` is still the current
+// worker. shutdown() lets a request spawn a replacement before the old
+// worker's last events land, and those must never clear the replacement.
+function clearIfCurrent(p: ChildProcessWithoutNullStreams): void {
+  if (proc !== p) return;
+  ready = false; proc = null; booting = null;
+}
+
 function startWorker(): Promise<void> {
   if (booting) return booting;
   booting = new Promise<void>((resolve, reject) => {
@@ -426,6 +453,15 @@ function startWorker(): Promise<void> {
         if (!line) continue;
         let msg: WorkerMessage;
         try { msg = JSON.parse(line); } catch { continue; }
+        // A ready line read after shutdown() stopped this worker must not
+        // mark the module ready with no current worker: every later request
+        // would skip startWorker() and wait out its timeout. Its own boot
+        // fails instead.
+        if (msg.ready && proc !== p) {
+          clearTimeout(readyTimer);
+          reject(new Error('analyze worker stopped before it was ready'));
+          continue;
+        }
         if (msg.ready) {
           ready = true;
           // The ready line overwrites, except where a model was already seen
@@ -439,6 +475,7 @@ function startWorker(): Promise<void> {
           _localFacetsCapable = msg.facets_capable === true;
           _localWholeFileCapable = typeof msg.whole_file_capable === 'boolean' ? msg.whole_file_capable : null;
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
+          _localFineLevelsCapable = typeof msg.fine_levels_capable === 'boolean' ? msg.fine_levels_capable : null;
           _localTailCurveCapable = typeof msg.tail_loudness_curve_capable === 'boolean' ? msg.tail_loudness_curve_capable : null;
         }
         // After the ready assignments, so a reported loss always wins.
@@ -461,11 +498,38 @@ function startWorker(): Promise<void> {
       const t = c.toString('utf8').trimEnd();
       if (t) console.error(`[analyze] ${t}`);
     });
-    p.on('exit', (code) => {
-      ready = false; proc = null; booting = null;
-      const err = new Error(`analyze worker exited (${code})`);
-      for (const { reject: rej, timer } of pending.values()) { clearTimeout(timer); rej(err); }
-      pending.clear();
+    stopWorkerOnStdinError(p, 'analyze');
+    // A spawn that never starts (an interpreter that is not executable) emits
+    // 'error' and no 'exit', and an unheard 'error' event crashes the
+    // controller (#2711). Clear this worker's state as an exit would, so the
+    // next request spawns afresh instead of reusing a boot that never ends.
+    p.on('error', (err: Error) => {
+      if (p.pid !== undefined) {
+        console.error(`[analyze] worker error: ${err.message}`);
+        return;
+      }
+      console.error(`[analyze] worker spawn failed: ${err.message}`);
+      clearTimeout(readyTimer);
+      clearIfCurrent(p);
+      reject(err);
+    });
+    // Only this worker's own state and requests. shutdown() lets a request
+    // spawn a replacement before the old worker's exit lands, and clearing the
+    // module state then orphaned the replacement and failed its requests.
+    p.on('exit', (code, signal) => {
+      clearIfCurrent(p);
+      const err = new Error(`analyze worker exited (${code ?? signal})`);
+      // A worker gone during its boot (an exit with no fatal line, or
+      // shutdown() mid-boot) fails its boot now, not at the ready timeout.
+      // After ready the boot has settled and this changes nothing.
+      clearTimeout(readyTimer);
+      reject(err);
+      for (const [id, waiter] of pending) {
+        if (waiter.worker !== p) continue;
+        clearTimeout(waiter.timer);
+        pending.delete(id);
+        waiter.reject(err);
+      }
     });
   });
   return booting;
@@ -515,6 +579,7 @@ export function flatTailOpts(songId: string, tw: TailWindow | null): Pick<Analyz
 // an AnalysisResult; absent fields read null.
 function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
   const curve = msg.loudness_curve == null ? null : parseWholeLoudnessCurve(msg.loudness_curve);
+  const fine = msg.fine_levels == null ? null : parseFineLevels(msg.fine_levels);
   const outro = parseOutro(msg.outro);
   return {
           bpm: msg.bpm ?? null,
@@ -544,6 +609,10 @@ function toAnalysisResult(msg: WorkerMessage): AnalysisResult {
           loudnessCurveUnavailable: curve ? null
             : msg.loudness_curve != null ? 'rejected'
             : typeof msg.loudness_curve_unavailable === 'string' ? msg.loudness_curve_unavailable : null,
+          fineLevels: fine,
+          fineLevelsUnavailable: fine ? null
+            : msg.fine_levels != null ? 'rejected'
+            : typeof msg.fine_levels_unavailable === 'string' ? msg.fine_levels_unavailable : null,
           edgeLeadMs: parseSilenceMs(msg.edge_lead_ms),
           edgeTailMs: parseSilenceMs(msg.edge_tail_ms),
           decodedDurationMs: parseSilenceMs(msg.decoded_duration_ms),
@@ -565,7 +634,7 @@ function localRequestRaw(req: object, timeoutMs = config.analyzer.requestTimeout
       pending.delete(id);
       reject(new Error('analyze request timed out'));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject, timer, worker: proc });
     proc?.stdin.write(JSON.stringify({ id, ...req }) + '\n');
   });
 }
@@ -574,7 +643,7 @@ function localRequestRaw(req: object, timeoutMs = config.analyzer.requestTimeout
 // module lists in sync with analyze_worker.py), in a throwaway `python -c` so
 // the doctor can answer without booting the resident worker. Fills only
 // still-null flags: a booted worker's ready line is authoritative.
-// `whole_file` and `loudness_curve` are the worker's own ffmpeg test: without
+// `whole_file`, `loudness_curve` and `fine_levels` are the worker's own ffmpeg test: without
 // them the whole-file slice planned before the regular pass started the worker
 // saw "unknown" and planned nothing, so a new track's tail was read before its
 // edges existed (#2482).
@@ -582,7 +651,7 @@ const LOCAL_CAPABILITY_PROBE = [
   'import importlib.util as u, json, shutil',
   'h = lambda *m: all(u.find_spec(x) is not None for x in m)',
   'f = shutil.which("ffmpeg") is not None',
-  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers"), "whole_file": f, "loudness_curve": f}))',
+  'print(json.dumps({"audio": h("torch", "transformers"), "vocal": h("torch", "demucs"), "text": h("torch", "transformers"), "whole_file": f, "loudness_curve": f, "fine_levels": f}))',
 ].join('\n');
 
 let _localProbe: Promise<void> | null = null;
@@ -599,7 +668,7 @@ function probeLocalCapabilities(): Promise<void> {
       clearTimeout(timer);
       try {
         const caps = JSON.parse(out.trim()) as {
-          audio?: boolean; vocal?: boolean; text?: boolean; whole_file?: boolean; loudness_curve?: boolean;
+          audio?: boolean; vocal?: boolean; text?: boolean; whole_file?: boolean; loudness_curve?: boolean; fine_levels?: boolean;
         };
         if (_localAudioCapable === null && typeof caps.audio === 'boolean') _localAudioCapable = caps.audio;
         if (_localVocalCapable === null && typeof caps.vocal === 'boolean') _localVocalCapable = caps.vocal;
@@ -609,6 +678,7 @@ function probeLocalCapabilities(): Promise<void> {
         if (_localTextCapable === null && typeof caps.text === 'boolean') _localTextCapable = caps.text;
         if (_localWholeFileCapable === null && typeof caps.whole_file === 'boolean') _localWholeFileCapable = caps.whole_file;
         if (_localLoudnessCurveCapable === null && typeof caps.loudness_curve === 'boolean') _localLoudnessCurveCapable = caps.loudness_curve;
+        if (_localFineLevelsCapable === null && typeof caps.fine_levels === 'boolean') _localFineLevelsCapable = caps.fine_levels;
       } catch {
         _localProbe = null; // bad/empty output — stay unknown, allow retry
       }
@@ -640,6 +710,7 @@ let _sidecarTailVocalCapable: boolean | null = null;
 let _sidecarFacetsCapable: boolean | null = null;
 let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
+let _sidecarFineLevelsCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
 let _sidecarWholeFileConcurrency: number | null = null;
 // The sidecar's analysis pool size (ANALYZE_CONCURRENCY); null on a sidecar
@@ -658,7 +729,7 @@ let _sidecarBase = '';
 
 async function probeSidecar(url: string): Promise<boolean> {
   try {
-    const res = await fetchWithTimeout(`${url}/health`, { timeoutMs: 5000, retryStaleSocket: true });
+    const res = await fetchWithTimeout(`${url}/health`, { timeoutMs: 5000, bodyDeadline: true, retryStaleSocket: true });
     if (!res.ok) return false;
     const body = (await res.json()) as {
       ok?: boolean;
@@ -670,6 +741,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_facets_capable?: boolean | null;
       analyze_whole_file_capable?: boolean | null;
       analyze_loudness_curve_capable?: boolean | null;
+      analyze_fine_levels_capable?: boolean | null;
       analyze_tail_loudness_curve_capable?: boolean | null;
       analyze_whole_file_concurrency?: number | null;
       analyze_concurrency?: number | null;
@@ -685,6 +757,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarFacetsCapable = typeof body.analyze_facets_capable === 'boolean' ? body.analyze_facets_capable : null;
       _sidecarWholeFileCapable = typeof body.analyze_whole_file_capable === 'boolean' ? body.analyze_whole_file_capable : null;
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
+      _sidecarFineLevelsCapable = typeof body.analyze_fine_levels_capable === 'boolean' ? body.analyze_fine_levels_capable : null;
       _sidecarTailCurveCapable = typeof body.analyze_tail_loudness_curve_capable === 'boolean' ? body.analyze_tail_loudness_curve_capable : null;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
         ? (body.analyze_whole_file_concurrency as number) : null;
@@ -867,6 +940,14 @@ export function loudnessCurveAvailable(): boolean | null {
   return null;
 }
 
+// Whole-file loudness answers carry the 25 ms levels (loudness v3). The same
+// `=== true` rule as the curve, for a figure stored without them (`no-fine`).
+export function fineLevelsAvailable(): boolean | null {
+  if (_backend === 'sidecar') return _sidecarFineLevelsCapable;
+  if (_backend === 'local') return _localFineLevelsCapable;
+  return null;
+}
+
 // Tail answers carry the tail's short-term loudness curve (tail v3,
 // pyloudnorm). A placed tail stored without one is re-planned only on
 // `=== true`: an analyzer that cannot add it would answer without it again,
@@ -964,6 +1045,7 @@ function localEmbedTexts(texts: string[], timeoutMs: number, signal?: AbortSigna
         reject(err);
       },
       timer,
+      worker: proc,
     });
     signal?.addEventListener('abort', onAbort, { once: true });
     proc?.stdin.write(JSON.stringify({ id, texts }) + '\n');
@@ -1172,6 +1254,7 @@ function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: numb
       resolve: (msg: WorkerMessage) => resolve(coerceRenderResult({ ...msg, ok: true })),
       reject, // a worker {ok:false} rejects here — caller maps to null
       timer,
+      worker: proc,
     });
     proc?.stdin.write(JSON.stringify({ id, op: 'render_transition', ...payload }) + '\n');
   });
@@ -1349,7 +1432,7 @@ export async function analyzePathWithUrlFallback(
 export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges';
 // Read off one decode of the WHOLE file (the stream URL, or a staged copy
 // known to be complete), not the analysis windows.
-export const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
+const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
 const readsWholeFile = (body: Record<string, unknown>) =>
   Array.isArray(body.facets) && body.facets.some(f => (WHOLE_FILE_FACET_NAMES as readonly unknown[]).includes(f));
 // A placed tail window may be decoded from the stream URL (a capped copy cannot
@@ -1406,7 +1489,7 @@ export interface TailWindow {
 // placement had the worker find the end on its own copy: on a capped download
 // it never reached it, no tail vocals came back, and the vocal row stayed
 // head-only, re-planned on every run.
-export const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
+const TAIL_WINDOW_FACETS: readonly FacetName[] = ['tail', 'vocal', 'stems'];
 export const usesTailWindow = (facets: readonly string[]): boolean =>
   facets.some(f => (TAIL_WINDOW_FACETS as readonly string[]).includes(f));
 

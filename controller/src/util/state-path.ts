@@ -27,7 +27,7 @@ export function resolveStatePath(root: string, rel: string): string | null {
 }
 
 /** Lexical containment: `abs` is root itself or sits underneath it. */
-export function containedIn(root: string, abs: string): boolean {
+function containedIn(root: string, abs: string): boolean {
   return abs === root || abs.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 

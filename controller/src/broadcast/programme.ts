@@ -27,9 +27,7 @@ import { placementRefused } from './placed-line.js';
 // suppressed: the intro owns the top of the show's first hour (#310).
 const INTRO_SUPPRESSES_HOURLY_MS = 45 * 60 * 1000;
 
-// Pure arc helpers, re-exported for callers.
 import { showSpan, overrideSpan, planFeature, beatWindow } from './programme-pure.js';
-export { showSpan, overrideSpan, planFeature, beatWindow };
 
 // The episode's position/length at `now`. A live SHOW takeover (#930) IS the
 // episode — the pinned show usually isn't in the grid at these hours, so
@@ -305,7 +303,6 @@ export async function maybeRunIntro(
   queue: QueueApi,
   ctx: SessionContext,
   now = session.contextDate(ctx),
-  _options: { opportunity?: boolean } = {},
 ): Promise<boolean> {
   const ep = activeEpisode(now);
   const prog = ep && session.getProgramme();
@@ -579,14 +576,10 @@ export async function runOutro(queue: QueueApi, ctx: SessionContext, now = new D
 // The one call both maybeRoll call sites make after runPersonaHandoff: attach +
 // plan the episode, then air the intro if still pending. Returns true when a
 // standalone intro aired. `now` follows ensurePlan's contextDate rule.
-//
-// `opportunity` passes through to maybeRunIntro (#1576) and has no default
-// here on purpose: a new call site must state whether it is a handover moment.
 export async function onSessionSettled(
   queue: QueueApi,
   ctx: SessionContext,
   now = session.contextDate(ctx),
-  _options: { opportunity: boolean },
 ): Promise<boolean> {
   if (!activeEpisode(now)) return false;
   await ensurePlan(ctx, now);

@@ -133,7 +133,7 @@
 .card:focus-within,
 .card:target {
     transform: rotate(0) translateY(-4px);
-    box-shadow: 8px 8px 0 var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
 }
 /* A strip of tape holding the card down. */
 .card::before {

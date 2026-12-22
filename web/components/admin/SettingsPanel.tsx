@@ -26,6 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import StemCacheUsageCard from './StemCacheUsageCard';
+import { STEM_CACHE_CONFIRM, StemCacheField, stemCacheWrite } from './settings/StemCacheField';
 import StemCacheCleanupPanel from './StemCacheCleanupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
 import DbMaintenancePanel from './DbMaintenancePanel';
@@ -162,7 +163,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   // a read that reflects it (see the hydration effect).
   const [pendingSwapRead, setPendingSwapRead] = useState<PendingCommittedRead | null>(null);
   const [pendingRestart, setPendingRestart] = useState(false);
-  const [confirmNewStyleCache, setConfirmNewStyleCache] = useState(false);
+  const [confirmStemCache, setConfirmStemCache] = useState(false);
   const [gridOptIn, setGridOptIn] = useState<'style' | 'enable' | 'save' | null>(null);
   const [gridOptedIn, setGridOptedIn] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -930,22 +931,14 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     </div>
                   )}
 
-                  {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'new-style' && (
-                    <div className="field">
-                      <Label>Cache New Style Stems</Label>
-                      <Seg
-                        options={[{ id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]}
-                        value={form.transitions.cacheNewStyleStems ? 'on' : 'off'}
-                        onChange={id => {
-                          if (id === 'on' && !form.transitions.cacheNewStyleStems) setConfirmNewStyleCache(true);
-                          if (id === 'off') setForm(f => f ? {
-                            ...f,
-                            transitions: { ...f.transitions, cacheNewStyleStems: false },
-                          } : f);
-                        }}
-                      />
-                    </div>
-                  )}
+                  <StemCacheField
+                    stemsEnabled={form.transitions.stemsEnabled}
+                    transitions={form.transitions}
+                    onChange={id => {
+                      if (id === 'on') setConfirmStemCache(true);
+                      else setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, false) } : f);
+                    }}
+                  />
 
                   {form.transitions.stemsEnabled && (
                     <div className="field">
@@ -1013,29 +1006,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   )}
 
                   {form.transitions.stemsEnabled && form.transitions.stemsStyle === 'legacy' && <>
-                  <div className="field">
-                    <Label>Stem cache</Label>
-                    <div className="flex items-center gap-2">
-                      <Seg
-                        options={[
-                          { id: 'on', label: 'On' },
-                          { id: 'off', label: 'Off' },
-                        ]}
-                        value={form.transitions.stemCache ? 'on' : 'off'}
-                        onChange={id =>
-                          setForm(f =>
-                            f ? { ...f, transitions: { ...f.transitions, stemCache: id === 'on' } } : f,
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="field-hint">
-                      Keeps the drum, bass, vocal and other stems the heavy analyzer separates (13&ndash;25&nbsp;MB
-                      a track, oldest evicted past the budget). Needs the heavy analyzer image (Demucs). Turning it
-                      on also backfills: later analysis runs separate tracks that have no stems yet.
-                    </div>
-                  </div>
-
                   <div className="field">
                     <Label>Stem-blend seams</Label>
                     <div className="flex items-center gap-2">
@@ -1678,7 +1648,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     <div className="field-hint">
                       Off by default. Only Chrome and Edge listeners use Opus (Safari, iOS and Firefox stay on
                       MP3): equal or better quality at about half the bandwidth, for a second encoder and a
-                      44.1→48 kHz resample. <code>/stream.mp3</code> serves everyone either way.
+                      44.1→48 kHz resample. Track metadata travels as chained Ogg tags.{' '}
+                      <code>/stream.mp3</code> serves everyone either way.
                     </div>
                   </div>
                   <div className="field">
@@ -1762,38 +1733,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                     kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
                     (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
                     mobile players never pick it. Track metadata travels as chained Ogg tags.
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            {form && (
-              <Card title="Ogg metadata" sub="Opus ICY compatibility; FLAC tags are automatic">
-                <div className="field">
-                  <div className="flex items-center gap-2">
-                    <Label>Push ICY track titles on the Opus mount</Label>
-                    <Pill tone="ink">restart required</Pill>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Seg
-                      options={[
-                        { id: 'on', label: 'On' },
-                        { id: 'off', label: 'Off' },
-                      ]}
-                      value={form.stream.oggIcyMetadata ? 'on' : 'off'}
-                      onChange={id =>
-                        setForm(f =>
-                          f ? { ...f, stream: { ...f.stream, oggIcyMetadata: id === 'on' } } : f,
-                        )
-                      }
-                    />
-                  </div>
-                  <SettingsFieldError path="stream.oggIcyMetadata" errors={fieldErrors} />
-                  <div className="field-hint">
-                    On by default. Out-of-band ICY updates on <code>/stream.opus</code> only.{' '}
-                    <code>/stream.flac</code> always carries metadata as chained Ogg tags, so a missing{' '}
-                    <code>Icy-MetaInt</code> header there is expected. Receiver support varies, and this does not
-                    carry artwork. MP3 and AAC are unaffected.
                   </div>
                 </div>
               </Card>
@@ -2087,16 +2026,13 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         onConfirm={() => { void confirmStemGridOptIn(); }}
       />
       <V3AlertDialog
-        open={confirmNewStyleCache}
-        onOpenChange={setConfirmNewStyleCache}
-        title="Cache New Style Stems?"
-        description="New Style Stems works with the cache off. Turning it on saves extracted stems for reuse, which can speed up future transitions and uses disk space."
+        open={confirmStemCache}
+        onOpenChange={setConfirmStemCache}
+        title={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].title}
+        description={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].description}
         confirmLabel="Enable cache"
-        cancelLabel="Keep cache off"
-        onConfirm={() => setForm(f => f ? {
-          ...f,
-          transitions: { ...f.transitions, cacheNewStyleStems: true },
-        } : f)}
+        cancelLabel="Cancel"
+        onConfirm={() => setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, true) } : f)}
       />
       <V3AlertDialog
         open={confirmStemBudget}

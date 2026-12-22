@@ -4,9 +4,8 @@ How an AI agent talks to the radio station — requesting songs, queueing exact
 tracks, and driving the DJ (voice, segments, skills, sound effects) on-air over
 the [Model Context Protocol](https://modelcontextprotocol.io).
 
-The server lives at [`mcp-subwave/`](../mcp-subwave/). For the always-on
-broadcast pipeline see [`streaming-flow.md`](./streaming-flow.md); for the
-human listener request path see [`request-flow.md`](./request-flow.md). For the
+The server lives at [`mcp-subwave/`](../mcp-subwave/). For the
+broadcast pipeline see [`internals/broadcast.md`](./internals/broadcast.md); for the
 whole HTTP API (and a live playground), see [`api.md`](./api.md) or the admin
 **Connect** page (`/admin/connect`).
 
@@ -14,7 +13,7 @@ whole HTTP API (and a live playground), see [`api.md`](./api.md) or the admin
 
 ## The short version
 
-There are two ways to connect — both expose the **same twenty tools** from
+There are two ways to connect — both expose the **same 21 tools** from
 the **same source** (`controller/src/mcp/`):
 
 ```
@@ -29,7 +28,7 @@ Local alternative — stdio (runs from a repo clone via tsx):
 The tools own no state and almost no logic of their own — each is a typed
 wrapper over one controller HTTP endpoint (the one exception:
 `subwave_request_song` polls the request receipt so the agent gets an outcome,
-not a ticket). The model gets twenty tools; the controller does the real work
+not a ticket). The model gets 21 tools; the controller does the real work
 (LLM matching, track selection, TTS, queueing).
 
 **HTTP endpoint (recommended).** The controller serves MCP directly at
@@ -78,7 +77,8 @@ intent-shaped tools.
 | `subwave_search_library` | `GET /dj/search` | admin | no |
 | `subwave_similar_tracks` | `GET /similar-tracks` | station | no |
 | `subwave_queue_track` | `POST /dj/queue-track` | admin | queues a track |
-| `subwave_skip_track` | `POST /dj/skip` | admin | ends the current track (optional `expectId`: only that track, else refused) |
+| `subwave_queue_block` | `POST /dj/queue-block` | admin | queues an album, or a run of an artist's tracks |
+| `subwave_skip_track` | `POST /dj/skip` | admin | ends the current track (optional `expectId`: only that track, else refused); refused while the programme is paused |
 | `subwave_dj_announce` | `POST /dj/say` | admin | speaks now, or at the change into a queued track with `before` |
 | `subwave_dj_segment` | `POST /dj/segment` | admin | speaks now, or at the change into a queued track with `before` (`station-id`, `programme-feature`) |
 | `subwave_list_skills` | `GET /dj/skills` | admin | no |
@@ -327,7 +327,7 @@ Either way the controller must be running first — start the stack with the
 
 | File | Role |
 |---|---|
-| `controller/src/mcp/tools.ts` | `registerSubwaveTools(server, client)` — the 17 tool definitions + request polling + error-to-result wrapper. The single source both transports share. |
+| `controller/src/mcp/tools.ts` | `registerSubwaveTools(server, client)` — the tool definitions + request polling + error-to-result wrapper. The single source both transports share. |
 | `controller/src/mcp/client.ts` | `SubwaveClient` — typed HTTP client, Basic auth (or a forwarded `Authorization` header), `SubwaveError` with actionable messages. |
 | `controller/src/routes/mcp.ts` | The built-in HTTP endpoint — stateless Streamable HTTP at `/mcp`, per-request loopback client that forwards the caller's auth. |
 | `controller/src/mcp/stdio.ts` | The stdio bootstrap — connects the shared tools to a stdio transport. |

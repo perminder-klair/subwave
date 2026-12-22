@@ -56,7 +56,8 @@ import urllib.request
 import warnings
 
 from beat_this_grid import (
-    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_name_for_sha256,
+    BT_SR, DownbeatTracker, PREPROCESSING_VERSION, grid_evidence, model_may_measure,
+    model_name_for_sha256, model_state,
 )
 
 # 40s is enough for stable BPM (beat_track) / key (chroma); intro detection
@@ -3293,10 +3294,12 @@ def facet_loudness(y_src, sr):
 # Both facets therefore read the WHOLE file at its native rate, in ONE ffmpeg
 # run whose memory does not grow with the file's length, apart from the
 # loudness curve's frames at two bytes per 100 ms (FrameLog; the log itself is
-# parsed a line at a time and dropped): the ebur128 filter prints integrated loudness, LRA,
+# parsed a line at a time and dropped) and the fine levels at one byte per
+# 25 ms (FineLevels): the ebur128 filter prints integrated loudness, LRA,
 # sample and true peak (4x oversampled) on stderr, and the same decoded audio
 # leaves on stdout as float PCM, which EdgeScanner reads for the edges and the
-# exact decoded length. A request for both pays one decode. CPU only, about
+# exact decoded length, and FineLevels for the loudness answer's 25 ms level
+# series. A request for both pays one decode. CPU only, about
 # 2-3 s for a typical track on one thread, linear in duration; the real cost
 # is reading the whole file (a FLAC is often 20-40 MB).
 
@@ -3305,7 +3308,7 @@ def facet_loudness(y_src, sr):
 # FACET_VERSIONS.loudness (library-db/facets.ts), the current version: bump
 # both together. Never its MIN_WHOLE_FILE_LOUDNESS_VERSION, the threshold
 # that says which stored versions are whole-file at all.
-WHOLE_FILE_LOUDNESS_VERSION = 2
+WHOLE_FILE_LOUDNESS_VERSION = 3
 WHOLE_FILE_FACETS = ("loudness", "edges")
 # Below the BS.1770 absolute gate nothing counts: ffmpeg prints -70 LUFS for
 # digital silence. Treated as "no loudness", like measure_loudness's -inf.
@@ -3650,6 +3653,8 @@ class FfmpegLog:
         self._summary = []
         self._output = []
         self._in_output = False
+        # Set once the output's PCM stream line (its sample rate) is in.
+        self.output_known = threading.Event()
         self._first_hint = None
         self._tail = collections.deque(maxlen=self._TAIL_LINES)
 
@@ -3689,6 +3694,7 @@ class FfmpegLog:
         elif self._in_output and self._PCM_STREAM_RE.search(line):
             self._output.append(line)
             self._in_output = False
+            self.output_known.set()
         low = line.strip().lower()
         if self._first_hint is None and low and low != "conversion failed!" and \
                 any(h in low for h in _FFMPEG_ERROR_HINTS):
@@ -3754,12 +3760,96 @@ class EdgeScanner:
         return (max(0, lead_ms), max(0, tail_ms), dur_ms)
 
 
+# The fine levels (loudness v3, `fine_levels`, #2691): the RMS of every 25 ms of
+# the same decode, both channels together, for a waveform that shows its hits.
+# The loudness curve cannot: each of its points covers 3 s. RMS and not a peak,
+# because a limited master's peak sits at the ceiling from one hit to the next
+# (docs/internals/music.md, Track peaks).
+FINE_FRAME_MS = 25
+# One byte a frame: 1-255 spans FINE_FLOOR_DB to 0 dBFS in equal dB steps
+# (0.314 dB), and 0 is silence (under the floor).
+FINE_FLOOR_DB = -80
+FINE_ENCODING = "rms-u8"
+# A day, the longest file the controller keeps a curve for: ~3.5 MB.
+_FINE_MAX_FRAMES = 86_400_000 // FINE_FRAME_MS
+_OUTPUT_RATE_TIMEOUT_S = 30
+
+
+class FineLevels:
+    """Streaming FINE_FRAME_MS levels over interleaved stereo float PCM. Holds
+    one byte a frame plus the samples of the frame still open, and the answer
+    does not depend on how the stream is chunked. Frame k starts at sample
+    round(k * 25 ms * rate), so a rate 25 ms does not divide (44.1 kHz) never
+    drifts from the clock. The last frame is measured over what it holds."""
+
+    def __init__(self, sr):
+        self.sr = int(sr)
+        self.too_long = False
+        self._levels = bytearray()
+        self._half = None   # one channel's sample, when a chunk split a pair
+        self._open = None   # power per sample frame, from the open frame's start
+
+    def _edge(self, k):
+        return (k * self.sr * FINE_FRAME_MS + 500) // 1000
+
+    @staticmethod
+    def _encode(power):
+        import numpy as np
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            level = 10.0 * np.log10(power)
+            q = np.rint((level - FINE_FLOOR_DB) * (255.0 / -FINE_FLOOR_DB))
+        return np.clip(np.nan_to_num(q, nan=0.0, posinf=255.0, neginf=0.0), 0, 255).astype(np.uint8).tobytes()
+
+    def feed(self, buf):
+        import numpy as np
+
+        if self.too_long:
+            return
+        buf = np.asarray(buf, dtype=np.float32).reshape(-1)
+        if self._half is not None:
+            buf = np.concatenate([self._half, buf])
+        pairs = buf.size // 2
+        self._half = buf[pairs * 2:].copy() if buf.size % 2 else None
+        with np.errstate(over="ignore", invalid="ignore"):
+            power = np.square(buf[:pairs * 2])
+            power = (power[0::2] + power[1::2]) * np.float32(0.5)
+        if self._open is not None and self._open.size:
+            power = np.concatenate([self._open, power])
+        k = len(self._levels)
+        base = self._edge(k)
+        edges = self._edge(np.arange(k, k + power.size * 1000 // (self.sr * FINE_FRAME_MS) + 3, dtype=np.int64)) - base
+        edges = edges[edges <= power.size]
+        if edges.size > 1:
+            sums = np.add.reduceat(power[:edges[-1]], edges[:-1], dtype=np.float64)
+            self._levels += self._encode(sums / np.diff(edges))
+        self._open = power[edges[-1]:].copy()
+        if len(self._levels) > _FINE_MAX_FRAMES:
+            self.too_long = True
+            self._levels, self._open = bytearray(), None
+
+    def result(self):
+        """The answer's `fine_levels`, or None (nothing decoded, or longer
+        than a day)."""
+        import base64
+
+        levels = bytes(self._levels)
+        if not self.too_long and self._open is not None and self._open.size:
+            levels += self._encode(self._open.mean(dtype="float64", keepdims=True))
+        if not levels:
+            return None
+        return {"encoding": FINE_ENCODING, "floorDb": FINE_FLOOR_DB, "frameMs": FINE_FRAME_MS,
+                "data": base64.b64encode(levels).decode("ascii")}
+
+
 def measure_whole_file(src, loudness=True, edges_wanted=True, timeout_s=None):
     """One ffmpeg pass over the whole of `src` (a URL or a local path) at its
     native rate, as it airs: stereo, capped at MEASURE_MAX_RATE (48 kHz). Returns {"loudness": {loudness_lufs, lra_lu, sample_peak_db,
     true_peak_db} | None, "edges": (lead_ms, tail_ms, duration_ms) | None,
     "seconds"}. The four loudness figures are all set or all None (digital
-    silence), never some without the others. Raises on any ffmpeg failure, and on
+    silence), never some without the others; beside them ride the same pass's
+    `loudness_curve` and `fine_levels` (each None when it had none to give, the
+    latter with `fine_levels_unavailable` saying why). Raises on any ffmpeg failure, and on
     an input that ended early (ffmpeg logged a premature end or an I/O error,
     or a read of unknown length decoded well short of the header's length:
     decoded_short_of), so the caller records an attempt instead of a
@@ -3813,11 +3903,9 @@ def measure_whole_file(src, loudness=True, edges_wanted=True, timeout_s=None):
     # by `-ac 2` at 0.707 a side (-3.01 dB), which is what Liquidsoap airs it
     # as: on 2.4.6 a mono FLAC, MP3 or WAV peaking at -24.1 dBFS airs at -27.1
     # on each side. So a mono file's edges are judged 3 dB under its own
-    # samples, at the level a listener hears.
-    if edges_wanted:
-        cmd += ["-ac", "2", "-f", "f32le", "pipe:1"]
-    else:
-        cmd += ["-f", "null", "-"]
+    # samples, at the level a listener hears. The fine levels are read from the
+    # same PCM, so a loudness-only run streams it too.
+    cmd += ["-ac", "2", "-f", "f32le", "pipe:1"]
 
     t0 = time.monotonic()
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -3843,20 +3931,33 @@ def measure_whole_file(src, loudness=True, edges_wanted=True, timeout_s=None):
     timer = threading.Timer(limit, kill)
     timer.start()
     scanner = EdgeScanner(channels=2) if edges_wanted else None
+    fine = None
+    fine_missing = "no-audio"
     try:
-        if scanner is not None:
-            pending = b""
-            while True:
-                data = proc.stdout.read(_WHOLE_FILE_CHUNK)
-                if not data:
-                    break
-                data = pending + data
-                usable = len(data) - (len(data) % 4)
-                pending = data[usable:]
-                if usable:
-                    scanner.feed(np.frombuffer(data[:usable], dtype="<f4"))
-        else:
-            proc.stdout.read()
+        pending = b""
+        started = False
+        while True:
+            data = proc.stdout.read(_WHOLE_FILE_CHUNK)
+            if not data:
+                break
+            if loudness and not started:
+                # ffmpeg prints the output's rate before it writes any audio,
+                # but on the other pipe, so the drain thread may be a moment
+                # behind. Waited for once; without it there are no fine levels.
+                log.output_known.wait(min(limit, _OUTPUT_RATE_TIMEOUT_S))
+                out_rate = parse_output_rate(log.output_text())
+                fine = FineLevels(out_rate) if out_rate else None
+                fine_missing = "too-long" if fine is not None else "no-rate"
+            started = True
+            data = pending + data
+            usable = len(data) - (len(data) % 4)
+            pending = data[usable:]
+            if usable:
+                pcm = np.frombuffer(data[:usable], dtype="<f4")
+                if scanner is not None:
+                    scanner.feed(pcm)
+                if fine is not None:
+                    fine.feed(pcm)
         code = proc.wait()
     finally:
         timer.cancel()
@@ -3892,6 +3993,9 @@ def measure_whole_file(src, loudness=True, edges_wanted=True, timeout_s=None):
         elif fig["sample_peak_db"] is None or fig["lra_lu"] is None:
             raise RuntimeError("ffmpeg's ebur128 summary is missing a figure")
         fig["loudness_curve"] = loudness_curve_from_frames(log.frames)
+        fig["fine_levels"] = fine.result() if fine is not None else None
+        if fig["fine_levels"] is None:
+            fig["fine_levels_unavailable"] = fine_missing
         out["loudness"] = fig
     if scanner is not None:
         sr = parse_output_rate(log.output_text())
@@ -3952,6 +4056,11 @@ def whole_file_facets(src, wanted):
                 # one. This analyzer ran and had none to give (ffmpeg printed
                 # no frame line), so asking again would only re-read the file.
                 data["loudness_curve_unavailable"] = "no-frames"
+            if fig.get("fine_levels") is not None:
+                data["fine_levels"] = fig["fine_levels"]
+            else:
+                # Said, for the same reason: this analyzer ran and had none.
+                data["fine_levels_unavailable"] = fig.get("fine_levels_unavailable") or "not-measured"
             data["loudness_version"] = WHOLE_FILE_LOUDNESS_VERSION
             out["loudness"] = _ok(data)
     if "edges" in names:
@@ -4655,6 +4764,18 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
     return beats, downbeats, "cpu", fallback_reason
 
 
+def whole_grid_model_refusal(tracker):
+    """Why the loaded Beat This model may not measure a whole-track grid. A
+    file a model upgrade moved to older is named as one, so the operator mounts
+    a current file instead of looking for a missing or broken one."""
+    found = model_state(tracker.model_sha256) if tracker else None
+    if found and found[1] == "older":
+        return (f"The mounted Beat This model is an older {found[0]} file "
+                f"({tracker.model_sha256[:12]}), which no longer measures whole-track grids; "
+                "its stored grids are still used. Mount a current file (tools/beat-this/README.md)")
+    return "A supported Beat This model is unavailable"
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
@@ -4691,9 +4812,12 @@ def whole_beat_grid_facet(librosa, req, name):
             model = None
         if name == "beat_grid":
             tracker = get_downbeat_tracker(whole_grid_opt_in=opt_in)
-            model = model_name_for_sha256(tracker.model_sha256) if tracker else None
+            # Only a current register entry measures (beat_this_grid.MODEL_REGISTER):
+            # an older or revoked file, or an unregistered one, never writes a grid.
+            model = (model_name_for_sha256(tracker.model_sha256)
+                     if tracker and model_may_measure(tracker.model_sha256) else None)
             if tracker is None or model is None:
-                return _unavailable("A supported Beat This model is unavailable")
+                return _unavailable(whole_grid_model_refusal(tracker))
         import numpy as np
 
         decode_started = time.monotonic()
@@ -5034,6 +5158,10 @@ def main():
         # Older workers never emit the key; the controller re-plans a v2
         # figure stored without a curve only on `=== true`.
         "loudness_curve_capable": shutil.which("ffmpeg") is not None,
+        # Version signal: whole-file loudness answers carry `fine_levels`
+        # (loudness v3). Older workers never emit the key; the controller
+        # re-plans a figure stored without them only on `=== true`.
+        "fine_levels_capable": shutil.which("ffmpeg") is not None,
         # Version signal: tail answers carry the short-term loudness curve
         # (tail v3). Older workers never emit the key; the controller re-plans
         # a placed tail stored without a curve only on `=== true`.

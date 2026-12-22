@@ -6,6 +6,11 @@
 # plain ES modules, so the image carries no compiler and no other runtime.
 FROM node:22-bookworm-slim
 
+# Fail the build on a Node whose fetch crashes the process when a server closes
+# the connection mid-read (#2739; fixed in 22.24.0). See the script's header.
+COPY docker/check-fetch-parser.mjs /tmp/check-fetch-parser.mjs
+RUN node /tmp/check-fetch-parser.mjs && rm /tmp/check-fetch-parser.mjs
+
 WORKDIR /app
 COPY router/package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force

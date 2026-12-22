@@ -22,27 +22,28 @@ See [`README.md`](README.md) for the architecture and [`DEPLOY.md`](DEPLOY.md)
 for deployment. For local development:
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d   # Icecast + Liquidsoap + Controller
-cd controller && npm install && npm run dev
-cd web && npm install && npm run dev     # web UI on :7700
+./scripts/setup.sh                               # root .env + state/
+docker compose -f docker-compose.dev.yml up -d   # Icecast + Liquidsoap + controller (hot-reloads)
+cd web && npm install && npm run dev             # web UI on :7700
 ```
 
 Compose files live at the repo root, not under `docker/` — the full set, and what
 each deployment shape is for, is in [`CLAUDE.md`](CLAUDE.md).
 
-All three packages expose `npm run lint` and CI runs all three on every PR.
-`controller/` and `web/` also expose `npm test`; `npm test -- <substring>` filters
-to matching paths.
+These four packages expose `npm run lint`, and CI runs all four on every PR.
+`controller/`, `web/` and `router/` also expose `npm test`; `npm test --
+<substring>` filters to matching paths.
 
 - `controller/` — `eslint . && tsc --noEmit`. Tests are `node:test` files under
   `controller/scripts/`, discovered as `*.test.ts`.
 - `web/` — `eslint . && tsc --noEmit`. Tests are discovered under `tests/`,
   `components/`, `hooks/`, `lib/` and `scripts/`, as `*.test.ts`, `*.test.tsx` or
   `*.test.mjs`.
+- `router/` — `tsc --noEmit`. Tests are `router/scripts/*.test.ts`.
 - `mcp-subwave/` — `tsc --noEmit` only. No tests.
 
-**Neither test suite runs in CI**, so run it yourself before pushing: a green
-lint says nothing about it. There is no formatter; match the style of the
+**CI does not run these test suites** (apart from two ffmpeg tests), so run them
+yourself before pushing: a green lint says nothing about them. There is no formatter; match the style of the
 surrounding code.
 
 ## Reporting bugs
@@ -51,7 +52,7 @@ Open an issue with:
 
 - what you expected vs. what happened,
 - steps to reproduce,
-- relevant logs (`docker compose logs -f controller` / `liquidsoap`).
+- relevant logs (`docker compose logs -f controller` / `broadcast`).
 
 ## Pull requests
 

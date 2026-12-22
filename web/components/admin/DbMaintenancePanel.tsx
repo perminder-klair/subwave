@@ -32,7 +32,7 @@ import { V3AlertDialog } from '../ui/alert-dialog';
 
 export const DB_MAINTENANCE_CARD_TITLE = 'Database maintenance';
 
-export const dbMaintenanceKeys = {
+const dbMaintenanceKeys = {
   all: ['db-maintenance'] as const,
   state: () => [...dbMaintenanceKeys.all, 'state'] as const,
 };

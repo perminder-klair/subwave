@@ -8,8 +8,6 @@ import {
   type PlaybackFailure, type PlaybackFailureInput, type PlaybackFailureHistory,
 } from '../schemas/playback-failures.js';
 
-export type { PlaybackFailure, PlaybackFailureInput } from '../schemas/playback-failures.js';
-
 export function recordPlaybackFailure(input: PlaybackFailureInput, emit: typeof logEvent = logEvent): void {
   try {
     const result = playbackFailureIdentitySchema.safeParse(input);

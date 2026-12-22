@@ -1,5 +1,5 @@
 import { normalizeStationLocale } from '../../../lib/format';
-import { normalizeCallModels, normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
+import { normalizeCallModels, normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
 import type { FormState, SettingsData, LlmHeaderRow } from './shared';
 import { bodyParamRows } from './llmBodyParams';
 
@@ -83,7 +83,6 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       aacBitrate: String(v.stream?.aacBitrate ?? 192),
       bitrate: String(v.stream?.bitrate ?? 192),
       bufferSeconds: String(v.stream?.bufferSeconds ?? 22),
-      oggIcyMetadata: v.stream?.oggIcyMetadata ?? true,
       idleWhenEmpty: v.stream?.idleWhenEmpty ?? false,
       idleAfterMinutes: String(v.stream?.idleAfterMinutes ?? 10),
       maxListeners: String(v.stream?.maxListeners ?? 100),
@@ -161,7 +160,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       },
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },
-      pocketTts: { voice: v.tts?.pocketTts?.voice ?? 'alba' },
+      pocketTts: {
+        voice: v.tts?.pocketTts?.voice ?? 'alba',
+        lang: v.tts?.pocketTts?.lang ?? '',
+      },
       // Absent block = the engine's own defaults, matching the controller's
       // coercion: an empty model means "walk the fallback chain".
       gemini: {
@@ -337,6 +339,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
         discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
+        originalYearRetryDays: String(v.embedding?.enrichment?.originalYearRetryDays ?? ORIGINAL_YEAR_RETRY_DAYS_DEFAULT),
       },
     },
     scrobble: {

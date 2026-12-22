@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clockDisplay, spokenHourPhrase, spokenTimePhrase, spokenTimePhrases, spokenDaypartPhrase } from '../src/time.js';
+import { clockDisplay, spokenHourPhrase, spokenTimePhrases, spokenDaypartPhrase } from '../src/time.js';
 
 // One minute inside each band, plus both edges of each band.
 const BAND_MINUTES = [0, 4, 5, 14, 15, 24, 25, 39, 40, 49, 50, 59];
@@ -69,34 +69,26 @@ test('out-of-range hours normalise instead of crashing', () => {
 });
 
 test('top of the hour is still "just gone"', () => {
-  assert.equal(spokenTimePhrase(18, 0), 'just gone six in the evening');
-  assert.equal(spokenTimePhrase(18, 4), 'just gone six in the evening');
+  assert.equal(spokenTimePhrases(18, 0)[0], 'just gone six in the evening');
+  assert.equal(spokenTimePhrases(18, 4)[0], 'just gone six in the evening');
 });
 test('the reported case — 18:31 is no longer "just gone six"', () => {
-  assert.equal(spokenTimePhrase(18, 31), 'half past six in the evening');
+  assert.equal(spokenTimePhrases(18, 31)[0], 'half past six in the evening');
 });
 test('early minutes are "just after"', () => {
-  assert.equal(spokenTimePhrase(9, 8), 'just after nine in the morning');
+  assert.equal(spokenTimePhrases(9, 8)[0], 'just after nine in the morning');
 });
 test('quarter past around :15-:24', () => {
-  assert.equal(spokenTimePhrase(14, 17), 'quarter past two in the afternoon');
+  assert.equal(spokenTimePhrases(14, 17)[0], 'quarter past two in the afternoon');
 });
 test('past :40 leans on the next hour', () => {
-  assert.equal(spokenTimePhrase(18, 45), 'quarter to seven in the evening');
-  assert.equal(spokenTimePhrase(18, 55), 'coming up on seven in the evening');
+  assert.equal(spokenTimePhrases(18, 45)[0], 'quarter to seven in the evening');
+  assert.equal(spokenTimePhrases(18, 55)[0], 'coming up on seven in the evening');
 });
 test('day edges — next-hour phrases normalise across midnight/noon', () => {
-  assert.equal(spokenTimePhrase(23, 50), 'coming up on midnight');
-  assert.equal(spokenTimePhrase(11, 45), 'quarter to noon');
-  assert.equal(spokenTimePhrase(0, 20), 'quarter past midnight');
-});
-
-test('the canonical wording is still the first form of its band', () => {
-  for (let h = 0; h < 24; h++) {
-    for (let m = 0; m < 60; m++) {
-      assert.equal(spokenTimePhrases(h, m)[0], spokenTimePhrase(h, m), `${h}:${m}`);
-    }
-  }
+  assert.equal(spokenTimePhrases(23, 50)[0], 'coming up on midnight');
+  assert.equal(spokenTimePhrases(11, 45)[0], 'quarter to noon');
+  assert.equal(spokenTimePhrases(0, 20)[0], 'quarter past midnight');
 });
 // Three is the floor, not two: with the no-repeat picker a two-form band
 // alternates deterministically, which is a different fixed pattern rather

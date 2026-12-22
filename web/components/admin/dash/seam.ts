@@ -73,13 +73,13 @@ export function seamLabel(row: Pick<SeamItem, 'seamIn' | 'sent'>): string {
   return row.sent ? 'Crossfade' : 'Not armed yet';
 }
 
-/** Who decided each side, in words ("in: you · out: DJ"). Empty when neither. */
-export function askedByText(row: Pick<SeamItem, 'askedBy'>): string {
-  const who = (a?: string) => (a === 'operator' ? 'you' : a === 'dj' ? 'DJ' : null);
-  return [
-    who(row.askedBy?.entry) ? `in: ${who(row.askedBy?.entry)}` : null,
-    who(row.askedBy?.exit) ? `out: ${who(row.askedBy?.exit)}` : null,
-  ].filter(Boolean).join(' · ');
+/** Which rendered stem clip a track arrives through, or null for any other
+ *  seam. `stemSeam` marks every rendered arrival, Stem Beats included, so it
+ *  never names the kind alone: the clip before it does (a queue row's
+ *  `stemBeatsIn`, or the seam read's `stemBeats` on the track before). */
+export function stemArrival(stemSeam: boolean | undefined, beats: boolean | undefined): 'Stem Beats' | 'Stem Blend' | null {
+  if (!stemSeam) return null;
+  return beats ? 'Stem Beats' : 'Stem Blend';
 }
 
 /** The gestures the drain took off a seam, and why, one line each. */

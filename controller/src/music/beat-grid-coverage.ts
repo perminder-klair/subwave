@@ -17,14 +17,26 @@
 // holds one. Format 1 rows are converted only by the explicit command
 // (beat-grid-encoding-cli.ts), so the operator chooses when, and on how many.
 import { setImmediate as yieldTurn } from 'node:timers/promises';
+import { BEAT_THIS_MODEL_REGISTER, wholeGridModelReadable, type BeatThisModelEntry } from '../schemas/beat-grid.js';
 import { encodeWholeBeatGrid } from './beat-grid-codec.js';
 import { getDb, getDbNonce } from './library-db.js';
 
 export type BeatGridCounts = { total: number; whole: number; legacy: number; blendOutgoing: number };
 
-// Size is the inexpensive staleness check. Preparation and playback still
-// validate the complete source fingerprint before accepting a grid.
-export const CURRENT_GRID_SQL = `g.track_id IS NOT NULL AND (t.file_size IS NULL OR t.file_size = g.source_bytes)`;
+// A grid row counts as done (here and in a normal Backfill) when it was
+// measured on the file size the library records and its model file is one the
+// register still reads: current or older (schemas/beat-grid.ts). A grid from a
+// revoked or unregistered file fails every read, so it counts as missing and a
+// normal Backfill measures it again. A row with no model_sha256 keeps the size
+// rule alone. Size is the inexpensive staleness check. Preparation and
+// playback still validate the complete source fingerprint before accepting a
+// grid. Tests pass another register to stand for an upgrade.
+export function currentGridSqlFor(models: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER): string {
+  const readable = models.filter(e => wholeGridModelReadable(e.model, e.sha256, models)).map(e => `'${e.sha256}'`);
+  return `g.track_id IS NOT NULL AND (t.file_size IS NULL OR t.file_size = g.source_bytes)`
+    + ` AND (g.model_sha256 IS NULL OR g.model_sha256 IN (${readable.join(', ')}))`;
+}
+export const CURRENT_GRID_SQL = currentGridSqlFor();
 export const GRID_LIBRARY_ROWS_SQL = 'FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id';
 
 const DEBOUNCE_MS = 30_000;

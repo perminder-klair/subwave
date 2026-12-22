@@ -191,7 +191,15 @@ the booth log says so. What you queue yourself still plays.
 
 ## The stem cache
 
-**Where:** Admin → Settings → Stems.
+**Where:** Admin → Settings → Stems. Admin → Library → Stems plays a demo of what
+stems are, lists anything stopping them on this station, and shows which recent
+song changes used them.
+
+Each stem style keeps its own cache setting, and the Stem cache switch shows and
+changes only the one for the style in use. This section is about Legacy's cache,
+which keeps whole-track stems. New Style separates stems as a pair is picked and
+works with its cache off; with it on, it keeps each transition's stem windows
+for reuse.
 
 Stem-blend transitions mix the outgoing and incoming tracks by *instrument*
 rather than crossfading two finished mixes: the outgoing drums duck out under
@@ -228,8 +236,8 @@ count your current budget actually holds.
   the lot and let the analysis pass backfill.
 - **Large library (tens of thousands)** — the budget will always bind. Blends
   will land on the tracks that happen to be cached.
-- **Short on disk** — turn the cache off. Every seam becomes a crossfade and
-  nothing else changes.
+- **Short on disk** — turn Legacy's cache off. Every Legacy seam becomes a
+  crossfade and nothing else changes.
 - **Moving it to a bigger disk** — bind-mount your disk at
   `<state>/stems`. There is no path setting; the mount is the mechanism.
   Mount it world-writable, or the analyzer (a different uid) can't write to it.

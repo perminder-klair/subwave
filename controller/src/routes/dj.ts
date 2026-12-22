@@ -61,6 +61,7 @@ import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import { skipTrack } from '../broadcast/liquidsoap-control.js';
+import { programmePaused } from '../broadcast/listeners.js';
 import { getFullContext } from '../context.js';
 import { randomUUID } from 'node:crypto';
 import * as silenceTrim from '../music/silence-trim.js';
@@ -1112,6 +1113,7 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
 // station has this. Admin only; a token will need the `air` scope (S6).
 const FADE_REFUSAL_MESSAGES: Record<FadeRefusalReason, string> = {
   ...SKIP_REFUSAL_MESSAGES,
+  'programme-paused': 'the programme is paused (nobody is listening, or the station is off air) — nothing faded',
   ending: 'that track ends on its own sooner than a fade would — nothing faded',
   'already-fading': 'a fade is already running',
   'nothing-on-air': 'the station has no track on air it knows of — nothing faded',
@@ -1191,11 +1193,16 @@ router.post('/dj/seam/ask', requireAdmin, operatorOnAir, validateBody(seamAskBod
 // commit, so a skip already moot forces no drain and waits out no 20s, and
 // again after it, immediately before the telnet skip, because the song can end
 // inside that wait. A refusal after the commit leaves the pick committed; it
-// airs next anyway, as the admin queue shows. No id: the bare skip, unchanged.
+// airs next anyway, as the admin queue shows. No id: the bare skip.
+//
+// Either kind is refused while the programme is frozen (`programme-paused`):
+// at once on a pause the controller knows of, so no pick is committed hours
+// before anyone hears it, and otherwise on the mixer's own answer. The mixer
+// used to say OK there and skip only its silence.
 router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema), async (req, res) => {
   const { expectId } = req.body as SkipBody;
   const refuse = (
-    refusal: { reason: SkipRefusalReason; onAirId: string | null },
+    refusal: { reason: SkipRefusalReason; onAirId?: string | null },
     prep: { pending: boolean; committed: boolean } = { pending: false, committed: false },
   ) => {
     const error = SKIP_REFUSAL_MESSAGES[refusal.reason];
@@ -1205,6 +1212,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
+    if (programmePaused()) return refuse({ reason: 'programme-paused' });
     if (expectId) {
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal);
@@ -1216,7 +1224,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     }
     // The track the skip ends, read before it does.
     const skipped = queue.current?.track ?? null;
-    await skipTrack();
+    if (await skipTrack() === 'paused') return refuse({ reason: 'programme-paused' }, prep);
     recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);

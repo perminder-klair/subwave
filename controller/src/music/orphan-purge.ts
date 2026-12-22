@@ -87,8 +87,6 @@ import {
   type QuarantineEntry,
 } from './orphan-purge-pure.js';
 
-export { IN_FLIGHT_MS };
-
 // Set while a confirmed pass runs; a second confirmed pass is refused.
 let confirmedPassRunning = false;
 

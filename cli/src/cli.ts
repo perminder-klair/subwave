@@ -19,7 +19,7 @@ Usage:
   subwave doctor           full diagnostic sweep
   subwave start [dev|prod] docker compose up -d (dev also starts web \`npm run dev\`)
   subwave stop [--yes]     docker compose down (also kills web dev in dev mode)
-  subwave restart [svc]    rebuild / restart a service (dev adds \`web-dev\`)
+  subwave restart [svc|all] rebuild / restart a service (dev adds \`web-dev\`)
   subwave logs [svc|all]   tail docker compose logs (dev adds \`web-dev\`)
   subwave update [--prune] pull new images + recreate changed services
   subwave sync             refresh compose files that are behind this CLI (--check to dry-run)
@@ -43,6 +43,12 @@ init flags:
   --admin-user <user>      admin username (default: admin)
   --admin-pass <pass>      admin password (default: randomly generated)
   --site-url <url>         public site URL (default: none)
+
+  Without --yes, each flag answers its own prompt and the rest are asked.
+
+restart flags:
+  --build                  rebuild the image first (a clone's own source; in
+                           prod, controller/broadcast/web/router/caddy always do)
 
 stop flags:
   --yes, -y                skip the confirmation prompt (for scripts)
@@ -84,7 +90,8 @@ async function main(): Promise<void> {
 
   const [, , cmd, ...rest] = process.argv;
 
-  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+  // Anywhere on the line: `subwave update --help` must never run the update.
+  if (cmd === 'help' || [cmd, ...rest].some((a) => a === '--help' || a === '-h')) {
     process.stdout.write(HELP);
     return;
   }
@@ -150,8 +157,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // The legacy controller/.env counts too. `init` is exempt: it writes .env.
-  if (!haveEnvFile() && cmd !== 'init') {
+  // The legacy controller/.env counts too.
+  if (!haveEnvFile()) {
     process.stderr.write(
       `No .env found at ${resolved.home}.\n\n` +
       'Run `subwave init` to scaffold the install (compose files + admin creds + .env),\n' +
@@ -197,14 +204,14 @@ async function main(): Promise<void> {
     }
     case 'restart': {
       const { runRestartCommand } = await import('./commands/restart.ts');
-      const service = rest[0];
+      const service = positional(rest);
       const forceBuild = rest.includes('--build');
       await runRestartCommand({ service, forceBuild });
       return;
     }
     case 'logs': {
       const { runLogsCommand } = await import('./commands/logs.ts');
-      const service = rest[0];
+      const service = positional(rest);
       await runLogsCommand({ service });
       return;
     }
@@ -280,6 +287,11 @@ async function main(): Promise<void> {
       process.stderr.write(`Unknown command: ${cmd}\n\n${HELP}`);
       process.exit(2);
   }
+}
+
+// The first argument that isn't a flag, so flags may come before it.
+function positional(args: string[]): string | undefined {
+  return args.find((a) => !a.startsWith('-'));
 }
 
 main().catch((e) => {

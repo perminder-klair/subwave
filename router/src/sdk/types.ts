@@ -174,6 +174,14 @@ export interface Playlist {
   owner?: string;
   created?: string;
   changed?: string;
+  /**
+   * Totals for `playlists()`, which may then leave `songs` empty: the station
+   * lists playlists often and reads the songs of one at a time. Ignored when
+   * `songs` has any.
+   */
+  songCount?: number;
+  /** Seconds. */
+  duration?: number;
   songs: Song[];
 }
 
@@ -276,6 +284,7 @@ export interface SourcePlugin {
   album(id: string): Promise<{ album: Album; songs: Song[] } | undefined>;
   artist(id: string): Promise<{ artist: Artist; albums: Album[] } | undefined>;
   genres(): Promise<GenreCount[]>;
+  /** An empty page is the end of the list; a short one is asked again from where it stopped. */
   albumList(type: AlbumListType, size: number, offset: number): Promise<Album[]>;
   songsByGenre(genre: string, count: number, offset: number): Promise<Song[]>;
   randomSongs(size: number, filter: RandomSongsFilter): Promise<Song[]>;
@@ -302,6 +311,7 @@ export interface SourcePlugin {
   unstar?(ids: string[]): Promise<void>;
 
   // playlists — optional as a group
+  /** Every playlist. `songs` may be empty when `songCount` is set. */
   playlists?(): Promise<Playlist[]>;
   playlist?(id: string): Promise<Playlist | undefined>;
   createPlaylist?(name: string, songIds: string[]): Promise<Playlist>;

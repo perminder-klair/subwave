@@ -31,7 +31,7 @@ const { tagModelLabels } = await import('../src/music/tag-library/tag-input.js')
 const { primaryLeg, fallbackLeg } = await import('../src/llm/internal/provider/legs.js');
 const { withFailover, resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
 const { recentCalls } = await import('../src/llm/internal/telemetry/log.js');
-const { buildLlmSwapPatch } = await import('../src/settings/llm-swap.js');
+const { planLlmSwap } = await import('../src/settings/llm-swap.js');
 const { resolveEmbeddingCfg } = await import('../src/llm/provider.js');
 
 const base = { provider: 'locca', model: 'main-model', baseUrl: 'http://127.0.0.1:8080' };
@@ -142,14 +142,14 @@ test('the map survives a cold load on both legs, and update() refuses an unknown
 test('the swap button moves each leg\'s per-call models with its leg', async () => {
   await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' },
     fallback: { ...fallback, callModels: { generateLink: 'writer-model' } } });
-  await settings.update(buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()));
+  await settings.update(planLlmSwap(settings.get(), resolveEmbeddingCfg()).patch);
   let llm = settings.get().llm as any;
   assert.equal(llm.model, 'backup-model');
   assert.deepEqual(llm.callModels, { generateLink: 'writer-model' });
   assert.deepEqual(llm.fallback.callModels, { djAgentPick: 'tool-model' });
   assert.equal(llm.callRouting, false, 'the switch moves with its leg');
   assert.equal(llm.fallback.callRouting, true);
-  await settings.update(buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()));
+  await settings.update(planLlmSwap(settings.get(), resolveEmbeddingCfg()).patch);
   llm = settings.get().llm as any;
   assert.deepEqual(llm.callModels, { djAgentPick: 'tool-model' });
   assert.deepEqual(llm.fallback.callModels, { generateLink: 'writer-model' });

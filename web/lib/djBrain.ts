@@ -11,7 +11,7 @@
 export const DJ_BRAIN_BASE_URL = 'https://my.getsubwave.com/v1';
 export const DJ_BRAIN_SIGNUP_URL = 'https://my.getsubwave.com/brain';
 export const DJ_BRAIN_CHAT_MODEL = 'dj-brain';
-export const DJ_BRAIN_VOICE_MODEL = 'dj-brain-voice';
+const DJ_BRAIN_VOICE_MODEL = 'dj-brain-voice';
 
 export interface DjBrainCheckResult {
   ok: boolean;
@@ -91,7 +91,7 @@ export interface DjBrainPatchInput {
 }
 
 /** Whether a save may point the station's default voice at the brain. */
-export function brainMayTakeEngine(stationEngine: string): boolean {
+function brainMayTakeEngine(stationEngine: string): boolean {
   return stationEngine === 'piper' || stationEngine === 'cloud';
 }
 

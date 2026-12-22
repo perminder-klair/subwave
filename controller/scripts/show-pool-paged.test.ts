@@ -14,7 +14,7 @@ import { removeTempDir } from './test-utils/temp-dir.js';
 const stateRoot = mkdtempSync(join(tmpdir(), 'subwave-show-pool-paged-'));
 process.env.STATE_DIR = stateRoot;
 process.env.NAVIDROME_URL = 'http://show-pool-paged.invalid';
-const { strictShowLibraryPool, strictShowLibraryPoolSliced } = await import('../src/music/show-recency.js');
+const { strictShowCatalogue, strictShowLibraryPool, strictShowCatalogueSliced } = await import('../src/music/show-recency.js');
 const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 await library.load();
@@ -39,17 +39,47 @@ const ids = (rows: Array<{ id: string }> | null) => rows?.map(r => r.id).sort() 
 test('the paged pool is the whole-read pool on a library larger than one page', async () => {
   const whole = strictShowLibraryPool(library.candidateFilterTracks(), { show: strictShow, excludedIds: null });
   assert.equal(whole?.length, 49);
-  const paged = await strictShowLibraryPoolSliced(
+  const paged = (await strictShowCatalogueSliced(
     library.candidateFilterTrackBatches(), { show: strictShow, excludedIds: null }, library.candidateFilterTracks,
-  );
+  ))!.pool;
   assert.deepEqual(ids(paged), ids(whole));
 
   const opts = { show: strictShow, excludedIds: new Set(['t-0', 't-1']), minTrackSec: 120 };
   assert.deepEqual(
-    ids(await strictShowLibraryPoolSliced(library.candidateFilterTrackBatches(), opts, library.candidateFilterTracks)),
+    ids((await strictShowCatalogueSliced(library.candidateFilterTrackBatches(), opts, library.candidateFilterTracks))!.pool),
     ids(strictShowLibraryPool(library.candidateFilterTracks(), opts)),
     'exclusions and the length floor match too',
   );
+});
+
+test('coverage added up page by page reaches the whole-read decision', async () => {
+  // 5 of the 49 Electronic tracks are tagged (10.2%), 4 is under the share.
+  const tag = db.requireDb().prepare('UPDATE tracks SET moods = ? WHERE id = ?');
+  const opts = { show: { ...strictShow, moods: ['calm'] }, excludedIds: null };
+  for (const [tagged, pool, moods] of [[4, 49, []], [5, 5, ['calm']]] as const) {
+    for (let i = 0; i < tagged; i++) tag.run('["calm"]', `t-${i}`);
+    const paged = await strictShowCatalogueSliced(library.candidateFilterTrackBatches(), opts);
+    assert.deepEqual(paged, strictShowCatalogue(library.candidateFilterTracks(), opts));
+    assert.equal(paged!.pool.length, pool);
+    assert.deepEqual(paged!.enforced.moods, moods);
+  }
+  db.requireDb().prepare('UPDATE tracks SET moods = NULL').run();
+});
+
+test('a strict playlist is judged from the pages already read, not from another read', async () => {
+  // Ten raw children, all on the first page and all tagged there: 10 of 1,049 is
+  // under the share, 10 of 10 is not.
+  const tag = db.requireDb().prepare('UPDATE tracks SET moods = ? WHERE id = ?');
+  for (let i = 0; i < 10; i++) tag.run('["calm"]', `t-${i}`);
+  const playlistTracks = Array.from({ length: 10 }, (_, i) => ({ id: `t-${i}`, title: `Track ${i}`, artist: `Artist ${i}`, moods: [] }));
+  const show = { filtersStrict: true, playlistStrict: true, moods: ['calm'] };
+  const whole = () => { throw new Error('a second library read'); };
+  const judged = async (opts: object) =>
+    (await strictShowCatalogueSliced(library.candidateFilterTrackBatches(), { show, excludedIds: null, ...opts }, whole))!.enforced.moods;
+  assert.deepEqual(await judged({ playlistTracks }), ['calm']);
+  assert.deepEqual(await judged({ playlistTracks, show: { ...show, playlistStrict: false } }), []);
+  assert.deepEqual(await judged({ playlistTracks: null }), [], 'an anchor that resolved to nothing is no lock');
+  db.requireDb().prepare('UPDATE tracks SET moods = NULL').run();
 });
 
 test('a non-strict show reads no pages', async () => {
@@ -57,7 +87,7 @@ test('a non-strict show reads no pages', async () => {
   async function* counted() {
     for await (const page of library.candidateFilterTrackBatches()) { pulled++; yield page; }
   }
-  assert.equal(await strictShowLibraryPoolSliced(counted(), { show: { filtersStrict: false, genres: ['Electronic'] }, excludedIds: null }), null);
+  assert.equal(await strictShowCatalogueSliced(counted(), { show: { filtersStrict: false, genres: ['Electronic'] }, excludedIds: null }), null);
   assert.equal(pulled, 0);
 });
 
@@ -74,7 +104,7 @@ test('a library reopened between pages falls back to the whole read', async () =
   const scan = reloadedMidScan();
   await assert.rejects(async () => { for await (const _page of scan) { /* drain */ } }, /reopened during a paged candidate scan/);
 
-  const paged = await strictShowLibraryPoolSliced(reloadedMidScan(), { show: strictShow, excludedIds: null }, library.candidateFilterTracks);
+  const { pool: paged } = (await strictShowCatalogueSliced(reloadedMidScan(), { show: strictShow, excludedIds: null }, library.candidateFilterTracks))!;
   assert.deepEqual(ids(paged), ids(strictShowLibraryPool(library.candidateFilterTracks(), { show: strictShow, excludedIds: null })));
-  assert.equal(paged?.length, 49);
+  assert.equal(paged.length, 49);
 });

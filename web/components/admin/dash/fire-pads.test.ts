@@ -4,7 +4,7 @@
 // folds, and a fold never hides a single pad.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FOLD_SMALL, FOLD_WIDE, firableSkills, shownBeforeFold } from './fire-pads';
+import { FOLD_SMALL, FOLD_WIDE, STRIP_MAX_COLUMNS, firableSkills, shownBeforeFold, stripColumns } from './fire-pads';
 import type { Skill } from '../skills/shared';
 
 test('only an enabled, ready skill with no tool held for review gets a pad', () => {
@@ -72,5 +72,22 @@ test('a built-in segment never folds', () => {
   for (let total = 4; total <= 30; total++) {
     assert.ok(shownBeforeFold(total, FOLD_SMALL, 4) >= 4);
     assert.ok(shownBeforeFold(total, FOLD_WIDE, 4) >= 4);
+  }
+});
+
+test('a wide strip breaks into even rows', () => {
+  assert.equal(stripColumns(10), 5);
+  assert.equal(stripColumns(7), 7);
+  assert.equal(stripColumns(8), 4);
+  assert.equal(stripColumns(12), 6);
+  assert.equal(stripColumns(15), 5);
+  assert.equal(stripColumns(0), 1);
+  for (let cells = 1; cells <= 40; cells++) {
+    const columns = stripColumns(cells);
+    const rows = Math.ceil(cells / columns);
+    assert.ok(columns <= STRIP_MAX_COLUMNS, `${cells} cells`);
+    // Never an extra row, and the short row is short by less than one per row.
+    assert.equal(rows, Math.ceil(cells / STRIP_MAX_COLUMNS), `${cells} cells`);
+    assert.ok(columns * rows - cells < rows, `${cells} cells`);
   }
 });

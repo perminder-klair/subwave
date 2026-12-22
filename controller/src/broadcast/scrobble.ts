@@ -167,10 +167,10 @@ async function lastfmScrobble(
   );
 }
 
-// Last.fm web-auth flow (admin "Connect to Last.fm"): getAuthToken → operator
-// authorizes in the browser → completeAuth trades the token for a session key.
-// Uses the same env-wins key/secret resolution as scrobble time, so the minted
-// session key is bound to the api key scrobbling will use.
+// Last.fm web-auth flow (admin "Connect to Last.fm"): lastfmGetAuthToken →
+// operator authorizes in the browser → lastfmCompleteAuth trades the token for
+// a session key. Uses the same env-wins key/secret resolution as scrobble time,
+// so the minted session key is bound to the api key scrobbling will use.
 
 // No session key yet and no `enabled` gate: this flow exists to obtain one.
 function lastfmApiCreds(): { apiKey: string; apiSecret: string } | null {

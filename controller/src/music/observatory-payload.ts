@@ -58,7 +58,7 @@ export interface ColumnSpec {
   places?: number;
 }
 
-export const OBSERVATORY_COLUMNS: readonly ColumnSpec[] = [
+const OBSERVATORY_COLUMNS: readonly ColumnSpec[] = [
   { key: 'id', kind: 'text' },
   { key: 'title', kind: 'text' },
   { key: 'artist', kind: 'dict' },

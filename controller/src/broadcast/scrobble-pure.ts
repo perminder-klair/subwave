@@ -12,7 +12,7 @@ export interface ScrobbleTrackLike {
 
 // Last.fm's rule: track >30s, and either >50% played or >4 minutes.
 export const MIN_DURATION_SEC = 30;
-export const MIN_ELAPSED_FLOOR_SEC = 240;
+const MIN_ELAPSED_FLOOR_SEC = 240;
 
 export function elapsedSeconds(
   startedAt: string | null | undefined,
