@@ -83,12 +83,13 @@ export const SEGMENT_LABELS: Record<DjSegmentType, string> = {
   'programme-outro': 'Programme outro',
 };
 
-/** Why a targeted skip did not land, in a listener's words. */
+/** Why a skip did not land, in a listener's words. */
 const SKIP_REFUSED_LINES: Record<SkipRefusalReason, string> = {
   'track-changed': 'A skip from the operator arrived after that track had ended, so nothing was skipped',
   'jingle-on-air': 'A skip from the operator arrived as a jingle took over, so nothing was skipped',
   'bed-on-air': 'A skip from the operator arrived as the track ended into a bed, so nothing was skipped',
   'break-on-air': 'A skip from the operator arrived as the track ended into a break, so nothing was skipped',
+  'programme-paused': 'A skip from the operator arrived while the programme was paused, so nothing was skipped',
 };
 
 const quoted = (track: { title?: string | null; artist?: string | null } | null | undefined): string => {

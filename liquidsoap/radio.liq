@@ -60,6 +60,15 @@ mic_hold_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/mic-hold")
 music_starved = ref(false)
 idle_mode = ref(false)
 stream_on = ref(false)
+
+# The programme is frozen: idle-paused, or off air (IDLE GATE and OUTPUT,
+# below). A skip then lands on the gate's silence and never reaches the frozen
+# track, so `skip` and `fade_out` answer PAUSED instead of an OK that did
+# nothing.
+def programme_paused() =
+  idle_mode() or not stream_on()
+end
+
 overlay_music_timestamp = ref(0)
 
 # Live safety gates shared by on-demand jingles and the automatic rotate.
@@ -468,48 +477,101 @@ end
 
 protocol.add(temporary=true, syntax="subhttp:<full url>", doc="Navidrome stream via curl", "subhttp", proto_subhttp)
 
+# HANDOFF FILES. The controller writes one item per file and waits for it to go.
+#
+# take_handoff(name) builds that file's reader: the item when there is a new one,
+# else "". A delete that fails is silent (file.remove neither raises nor
+# answers), and on a state mount gone read-only the same item came back on every
+# poll, twice a second. So a file still there after its delete is remembered by
+# its mtime and contents, and is not taken again until it changes. The mtime
+# tells it from the next write landing right behind the delete, which may carry
+# the same words.
+def take_handoff(name) =
+  path = "#{state_dir}/#{name}"
+  stuck = ref((0., ""))
+  fun () -> begin
+    if not file.exists(path) then
+      stuck := (0., "")
+      ""
+    else
+      written = file.mtime(path)
+      contents = string.trim(file.contents(path))
+      file.remove(path)
+      again = stuck() == (written, contents)
+      # The item is ours from here on, so nothing below may lose it by raising.
+      left_behind =
+        try
+          file.exists(path) and file.mtime(path) == written
+        catch _ do
+          false
+        end
+      stuck := if left_behind then (written, contents) else (0., "") end
+      if left_behind and not again then
+        log(label="subwave", level=2, "could not delete #{path}: this item is taken once, and the controller cannot hand over another until the state folder is writable")
+      end
+      if again then "" else contents end
+    end
+  end
+end
+
+# Every handoff poll runs inside this: an exception ends a thread.run for good,
+# so one failed read (an I/O error, a stale network mount) used to stop that
+# channel until the mixer restarted. A failed read leaves the file in place for
+# the next poll. Logged once per distinct error, not at the poll rate.
+def handoff_poll(name, poll) =
+  last_error = ref("")
+  fun () -> begin
+    try
+      poll()
+      last_error := ""
+    catch err do
+      message = "#{err}"
+      if message != last_error() then
+        last_error := message
+        log(label="subwave", level=2, "#{name} poll failed, trying again (#{message})")
+      end
+    end
+  end
+end
+
 # QUEUE — poll next.txt every second for one annotated URI or a Stem Beats
 # bundle (outgoing source, lead, incoming entry).
 
 dj_queue = request.queue(id="dj_queue")
 jingle_now_queue = request.queue(id="jingle_now_queue")
 
+take_next = take_handoff("next.txt")
 def poll_queue() =
-  if file.exists("#{state_dir}/next.txt") then
-    contents = string.trim(file.contents("#{state_dir}/next.txt"))
-    file.remove("#{state_dir}/next.txt")
-    if contents != "" then
-      if string.match(pattern="^\\[", contents) then
-        try
-          let json.parse (bundle : [string]) = contents
-          if list.length(bundle) == 3 then
-            list.iter(fun(uri) -> ignore(dj_queue.push(request.create(uri))), bundle)
-          else
-            log(level=2, "Invalid Stem Beats handoff bundle")
-          end
-        catch _ do
-          log(level=2, "Could not read the Stem Beats handoff bundle")
+  contents = take_next()
+  if contents != "" then
+    if string.match(pattern="^\\[", contents) then
+      try
+        let json.parse (bundle : [string]) = contents
+        if list.length(bundle) == 3 then
+          list.iter(fun(uri) -> ignore(dj_queue.push(request.create(uri))), bundle)
+        else
+          log(level=2, "Invalid Stem Beats handoff bundle")
         end
-      else
-        log("Queueing: #{redact_subhttp_uri(contents)}")
-        ignore(dj_queue.push(request.create(contents)))
+      catch _ do
+        log(level=2, "Could not read the Stem Beats handoff bundle")
       end
+    else
+      log("Queueing: #{redact_subhttp_uri(contents)}")
+      ignore(dj_queue.push(request.create(contents)))
     end
   end
 end
-thread.run(every=1.0, poll_queue)
+thread.run(every=1.0, handoff_poll("next.txt", poll_queue))
 
+take_jingle_now = take_handoff("jingle-now.txt")
 def poll_jingle_now() =
-  if file.exists("#{state_dir}/jingle-now.txt") then
-    contents = string.trim(file.contents("#{state_dir}/jingle-now.txt"))
-    file.remove("#{state_dir}/jingle-now.txt")
-    if contents != "" then
-      log("Queueing on-demand jingle: #{contents}")
-      ignore(jingle_now_queue.push(request.create(contents)))
-    end
+  contents = take_jingle_now()
+  if contents != "" then
+    log("Queueing on-demand jingle: #{contents}")
+    ignore(jingle_now_queue.push(request.create(contents)))
   end
 end
-thread.run(every=0.5, poll_jingle_now)
+thread.run(every=0.5, handoff_poll("jingle-now.txt", poll_jingle_now))
 
 # Measured clip length for a jingle marker, in seconds; 0. means "unmeasured"
 # and the controller falls back to its own 15s guess. The controller can only
@@ -919,7 +981,7 @@ end
 # source that cannot report its length. A mismatch is logged so a regression
 # shows up in radio.log, not on air.
 # EQUAL-POWER CROSSFADE (J4, settings.transitions.equalPowerCrossfade, default
-# off). Linear fades meet at 0.5 + 0.5: two different songs are uncorrelated,
+# on). Linear fades meet at 0.5 + 0.5: two different songs are uncorrelated,
 # so their POWERS add, 0.25 + 0.25 = -3 dB at the middle of every plain
 # crossfade (measured on air: -3.3 LU median over 23 seams; offline on real
 # song pairs -3.1 LU, equal-power -0.1). sin/cos gains keep in^2 + out^2 = 1 at
@@ -2549,7 +2611,7 @@ music = if hot_mix_stretch() then hot_mix_tempo(music) else music end
 # An operator skip while a fade runs is that same hard switch (fade_out_skip,
 # beside the `skip` command), never a crossfade that brings the faded track
 # back up. Every new item on music_meta (on_meta), unless that skip is still
-# pending, and idle_on cancel a fade in progress, and the generation stops a
+# pending, and idle_on and stream_off cancel a fade in progress, and the generation stops a
 # delayed skip from cutting the track after the one it was meant for (an
 # operator skip mid-fade, a pause). If no seam follows the skip (nothing ready), a safety net
 # puts the gain back after 3 s, so the dead-air guard below is never muted. The
@@ -2618,7 +2680,7 @@ intro_queue = request.queue(id="intro_queue")
 # the ID for it would only lose the ID. Presses and the handoff files are
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
-  stream_on() and not idle_mode() and not music_starved() and
+  not programme_paused() and not music_starved() and
   source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
@@ -2710,18 +2772,23 @@ def voice_marker(channel, tmp_dir) =
         # request.duration, which can raise on an unreadable/empty filename; if
         # that ran first a raise would cost the marker entirely, and since the
         # file is never deleted awaitVoiceAir would burn its full 20s timeout
-        # against the PREVIOUS clip's voiceId instead of degrading at once.
-        file.write(
-          data=json.stringify(compact=true, {
-            voiceId = voice_id,
-            channel = channel,
-            filename = fname,
-            startedAt = now
-          }),
-          atomic=true,
-          temp_dir=tmp_dir,
-          "#{state_dir}/voice-playing.json"
-        )
+        # against the PREVIOUS clip's voiceId instead of degrading at once. And
+        # a marker that cannot be written must not cost the gate below.
+        try
+          file.write(
+            data=json.stringify(compact=true, {
+              voiceId = voice_id,
+              channel = channel,
+              filename = fname,
+              startedAt = now
+            }),
+            atomic=true,
+            temp_dir=tmp_dir,
+            "#{state_dir}/voice-playing.json"
+          )
+        catch err do
+          log(label="subwave", "voice marker failed (#{err})")
+        end
 
         # Dedicated durable start acknowledgement for a pause voice. The
         # generic marker above may be overwritten by later speech before a
@@ -2747,7 +2814,9 @@ def voice_marker(channel, tmp_dir) =
         # expensive, but this hook is synchronous=false so it runs off the
         # streaming thread. Two bounds: the 30s fallback covers a clip that
         # cannot be measured, the 120s cap one that measures wrong. An over-long
-        # deadline silently starves the rotate.
+        # deadline silently starves the rotate. Never shortened: the two voice
+        # channels share the gate, and a short clip starting on one under a
+        # longer clip on the other would open it while the longer one speaks.
         dur =
           try
             null.get(default=30., request.duration(fname))
@@ -2758,7 +2827,7 @@ def voice_marker(channel, tmp_dir) =
             )
             30.
           end
-        voice_until := now + min(dur, VOICE_GATE_MAX_SEC) + 2.
+        voice_until := max(voice_until(), now + min(dur, VOICE_GATE_MAX_SEC) + 2.)
         # The second writer of jingle-playing.json (the first is the JINGLE
         # MARKER on the switch's output). An overlay never reaches that switch,
         # and intro_queue sits directly under its duck, so this hook fires as
@@ -2808,21 +2877,19 @@ else
   log("No #{leadin_path} — DJ voice will duck without a pre-roll lead-in")
 end
 
+take_say = take_handoff("say.txt")
 def poll_voice() =
-  if file.exists("#{state_dir}/say.txt") then
-    contents = string.trim(file.contents("#{state_dir}/say.txt"))
-    file.remove("#{state_dir}/say.txt")
-    if contents != "" then
-      log("DJ says: #{contents}")
-      if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
-        ignore(voice_queue.push(request.create(leadin_path)))
-      end
-      ignore(voice_queue.push(request.create(contents)))
-      write_pause_voice_accepted(contents)
+  contents = take_say()
+  if contents != "" then
+    log("DJ says: #{contents}")
+    if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
+      ignore(voice_queue.push(request.create(leadin_path)))
     end
+    ignore(voice_queue.push(request.create(contents)))
+    write_pause_voice_accepted(contents)
   end
 end
-thread.run(every=0.5, poll_voice)
+thread.run(every=0.5, handoff_poll("say.txt", poll_voice))
 
 # The offer and the poll share the final safety gate. A press or voice that
 # wins the race costs the optional ID, never its slot. Do not use is_ready on
@@ -2835,49 +2902,45 @@ def jingle_overlay_safe() =
   source.remaining(intro_queue) <= 0. and list.length(intro_queue.queue()) == 0
 end
 
+take_intro = take_handoff("intro.txt")
 def poll_intro() =
-  if file.exists("#{state_dir}/intro.txt") then
-    contents = string.trim(file.contents("#{state_dir}/intro.txt"))
-    file.remove("#{state_dir}/intro.txt")
-    overlay = string.contains(substring='subwave_jingle_overlay="true"', contents)
-    song_stamp = list.assoc(default="", 1, string.extract(pattern="subwave_overlay_track_at=\\\"([0-9]+)\\\"", contents))
-    if contents != "" and (not overlay or (
-      jingle_ratio() == 0 and jingle_overlay_safe() and
-      song_stamp == "#{overlay_music_timestamp()}"
-    )) then
-      # Protect the lead-in until voice_marker installs the measured deadline.
-      # Same 2s poll/duck slack as the clip marker above.
-      if overlay then
-        voice_until := max(voice_until(), time() + 2.)
-        cancel_jingle_overlay()
-      end
-      epoch = "#{jingle_overlay_epoch()}"
-      contents = if overlay then
-        string.replace(pattern="^annotate:", fun(_) -> "annotate:subwave_overlay_epoch=\"#{epoch}\",", contents)
-      else contents end
-      log("DJ talk-over: #{contents}")
-      if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
-        leadin = if overlay then "annotate:subwave_jingle_overlay=\"true\",subwave_overlay_epoch=\"#{epoch}\",subwave_overlay_track_at=\"#{song_stamp}\":#{leadin_path}" else leadin_path end
-        ignore(intro_queue.push(request.create(leadin)))
-      end
-      ignore(intro_queue.push(request.create(contents)))
+  contents = take_intro()
+  overlay = string.contains(substring='subwave_jingle_overlay="true"', contents)
+  song_stamp = list.assoc(default="", 1, string.extract(pattern="subwave_overlay_track_at=\\\"([0-9]+)\\\"", contents))
+  if contents != "" and (not overlay or (
+    jingle_ratio() == 0 and jingle_overlay_safe() and
+    song_stamp == "#{overlay_music_timestamp()}"
+  )) then
+    # Protect the lead-in until voice_marker installs the measured deadline.
+    # Same 2s poll/duck slack as the clip marker above.
+    if overlay then
+      voice_until := max(voice_until(), time() + 2.)
+      cancel_jingle_overlay()
     end
+    epoch = "#{jingle_overlay_epoch()}"
+    contents = if overlay then
+      string.replace(pattern="^annotate:", fun(_) -> "annotate:subwave_overlay_epoch=\"#{epoch}\",", contents)
+    else contents end
+    log("DJ talk-over: #{contents}")
+    if has_leadin and not string.contains(substring='subwave_no_leadin="true"', contents) then
+      leadin = if overlay then "annotate:subwave_jingle_overlay=\"true\",subwave_overlay_epoch=\"#{epoch}\",subwave_overlay_track_at=\"#{song_stamp}\":#{leadin_path}" else leadin_path end
+      ignore(intro_queue.push(request.create(leadin)))
+    end
+    ignore(intro_queue.push(request.create(contents)))
   end
 end
-thread.run(every=0.5, poll_intro)
+thread.run(every=0.5, handoff_poll("intro.txt", poll_intro))
 
+take_sfx = take_handoff("sfx.txt")
 def poll_sfx() =
-  if file.exists("#{state_dir}/sfx.txt") then
-    contents = string.trim(file.contents("#{state_dir}/sfx.txt"))
-    file.remove("#{state_dir}/sfx.txt")
-    if contents != "" then
-      log("DJ sound effect: #{contents}")
-      # No lead-in: a stinger must start promptly to land under the voice.
-      ignore(sfx_queue.push(request.create(contents)))
-    end
+  contents = take_sfx()
+  if contents != "" then
+    log("DJ sound effect: #{contents}")
+    # No lead-in: a stinger must start promptly to land under the voice.
+    ignore(sfx_queue.push(request.create(contents)))
   end
 end
-thread.run(every=0.5, poll_sfx)
+thread.run(every=0.5, handoff_poll("sfx.txt", poll_sfx))
 
 # MIC CHAIN — broadcast-style processing on both voice channels (numbers tuned
 # for an en_GB-alan-medium-ish voice).
@@ -3183,6 +3246,14 @@ radio = source(bus_tracks.{audio = radio})
 # playback resumes where it froze. Not persisted — a mixer restart comes back
 # live and the controller re-asserts idle if the room is still empty.
 #
+# Off air (stream_off) freezes the chain through this same gate, and the
+# keepalive output (OUTPUT, below) goes on pulling it. With no output left the
+# clock stopped, and `cross` did not come back from that: after stream_on it
+# played out its last buffered crossfade and then served nothing, so
+# music_safety looped the emergency file until a mixer restart, while
+# music_meta, dj_queue and the starve guard all read healthy (2.4.6, patched
+# and stock; scripts/liquidsoap-off-air.py).
+#
 # ~-86 dB (1-2 LSB at 16-bit) instead of blank(): %ogg(%flac) collapses pure
 # digital zeros to SUBFRAME_CONSTANT frames (measured 1.6 kbps, 0 mid-stream
 # Ogg pages in 5 s), so libogg buffers ~47 s before flushing a page and
@@ -3204,7 +3275,7 @@ idle_silence = amplify(id="idle_silence", override=null, 0.00005, noise())
 radio = switch(
   id="idle_gate",
   track_sensitive=false,
-  [({idle_mode()}, idle_silence), ({true}, radio)]
+  [({programme_paused()}, idle_silence), ({true}, radio)]
 )
 
 # blank.skip was REMOVED here (#660): with no music in the chain it busy-loops
@@ -3225,7 +3296,8 @@ radio = switch(
 # legitimately not-ready while a request resolves at a boundary (bounded by the
 # controller's SKIP_COMMIT_WAIT_MS = 20s). Recovery is unconditional: any tick
 # that sees the source ready clears the latch. Suppressed while the idle gate
-# holds the programme frozen, and entering idle clears the latch outright.
+# holds the programme frozen (idle or off air), and entering it clears the latch
+# outright.
 STARVE_GRACE_SEC = 30.0
 STARVE_SAMPLE_SEC = 1.0
 
@@ -3271,7 +3343,7 @@ end
 write_starve_marker(false, 0.0)
 
 thread.run(every=STARVE_SAMPLE_SEC, fun () -> begin
-  if idle_mode() then
+  if programme_paused() then
     starved_for := 0.0
     if music_starved() then
       music_starved := false
@@ -3395,6 +3467,31 @@ def skip_cancelled_mic_hold(hold) =
   end
 end
 
+# The song last announced, kept so stream_on can put it back: stream_off takes
+# now-playing.json away while the station is off air, the song resumes where it
+# froze, and nothing announces it a second time. The original stamp goes back
+# with it, so the controller sees the same play, not a new one.
+now_playing_payload = ref("")
+now_playing_icy = ref([])
+
+# Never raises: a failed write must not cost the ICY title or stream_on.
+def write_now_playing() =
+  # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
+  # failure as null, so an in-place write blanks now-playing for a tick.
+  # temp_dir keeps the rename on the state fs (#1240, see ensure_tmp_dir).
+  try
+    file.write(data=now_playing_payload(), atomic=true, temp_dir=np_tmp_dir, "#{state_dir}/now-playing.json")
+  catch err do
+    log(label="subwave", "now-playing.json write failed (#{err})")
+  end
+end
+
+# Off air the file stays gone: a song announced as the station went off waits
+# for stream_on. A function, so on_meta keeps one branch per kind of item.
+def publish_now_playing() =
+  if stream_on() then write_now_playing() end
+end
+
 def on_meta(m) =
   # Something new reached the music chain: whatever a fade was ending is over.
   # Not while a fade's own skip waits for its seam: that seam resets the gain.
@@ -3489,7 +3586,7 @@ def on_meta(m) =
     overlay_music_timestamp := ts
     # json.stringify, not interpolation: titles with embedded quotes or
     # backslashes produce invalid JSON.
-    payload = json.stringify(compact=true, {
+    now_playing_payload := json.stringify(compact=true, {
       title = title,
       artist = artist,
       album = album,
@@ -3502,17 +3599,15 @@ def on_meta(m) =
       # controller's seam forecast drops a proposal the proof refused.
       gridCrossSec = verified_grid_cross(m)
     })
-    # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
-    # failure as null, so an in-place write blanks now-playing for a tick.
-    # temp_dir keeps the rename on the state fs (#1240, see ensure_tmp_dir).
-    file.write(data=payload, atomic=true, temp_dir=np_tmp_dir, "#{state_dir}/now-playing.json")
+    publish_now_playing()
     # Same metadata onto the Icecast stream, so the ICY title tracks the current
     # song instead of lagging a transition behind.
-    radio.insert_metadata([
+    now_playing_icy := [
       ("title", title),
       ("artist", artist),
       ("album", album)
-    ])
+    ]
+    radio.insert_metadata(now_playing_icy())
   else
     # Untitled, non-bed metadata (emergency single, untagged local file).
     # Nothing to publish, but it still marks the bed's end: without this reset
@@ -3536,6 +3631,10 @@ music_meta.on_metadata(synchronous=false, on_meta)
 # and recreated: stream_off disconnects every mount and stops the hourly
 # archive, stream_on recreates them. force_start is what lets a recreated output
 # start after init. State lives in refs, read back over telnet; NOT persisted.
+# In between, the idle gate freezes the programme and `keepalive` pulls it, so
+# the clock never stops under `cross` (IDLE GATE, above). It encodes nothing,
+# and it exists only off air: every output walks the whole chain per frame, and
+# one kept on air as well cost 0.8 points of a core (8.3% to 9.1%, 2.4.6).
 #
 # /stream.mp3 is the universal floor and always serves. Its default bitrate is
 # 192, not 128: dense brick-walled masters produce audible encode grain at 128.
@@ -3737,22 +3836,35 @@ def make_stream_outputs() =
 end
 
 stream_shutdown = ref(fun () -> ())
+keepalive_shutdown = ref(fun () -> ())
 
+# The song the station went off air on is announced again before the gate opens,
+# so its write never meets the next song's (on_meta) in np_tmp_dir. The
+# keepalive and the real outputs overlap at both ends: one of them always pulls.
 def stream_up() =
   if not stream_on() then
     stream_shutdown := make_stream_outputs()
+    if now_playing_payload() != "" then
+      write_now_playing()
+      radio.insert_metadata(now_playing_icy())
+    end
     stream_on := true
+    keepalive_off = keepalive_shutdown()
+    keepalive_shutdown := fun () -> ()
+    keepalive_off()
   end
 end
 
 def stream_down() =
   if stream_on() then
+    keepalive = output.dummy(id="keepalive", fallible=true, radio)
+    keepalive_shutdown := keepalive.shutdown
     fn = stream_shutdown()
     fn()
     stream_on := false
     # Drop now-playing.json so the UI stops advertising the last track: the
-    # controller reads a missing file as "nothing playing". on_meta rewrites it
-    # on the next track once back on air.
+    # controller reads a missing file as "nothing playing". stream_up puts it
+    # back.
     if file.exists("#{state_dir}/now-playing.json") then
       file.remove("#{state_dir}/now-playing.json")
     end
@@ -3832,8 +3944,9 @@ server.register(
   fun(_) -> if hot_mix_stretch() then "true" else "false" end
 )
 
-# Off air / back on air on demand — the mounts go away entirely. Contrast the
-# idle gate below, which keeps them up.
+# Off air / back on air on demand — the mounts go away entirely, and the
+# programme freezes until they come back. Contrast the idle gate below, which
+# keeps them up.
 server.register(
   "stream_off",
   description="Take the station off air (disconnect the Icecast mount)",
@@ -3841,6 +3954,8 @@ server.register(
   fun(_) -> begin
     log("Stream taken off air via server command")
     cancel_jingle_overlay()
+    # As idle_on: a fade cannot finish while the chain is frozen.
+    cancel_fade_out()
     stream_down()
     "OK"
   end
@@ -3906,7 +4021,9 @@ server.register(
 
 # Skip the current track: .skip() on the final source propagates down the chain
 # and force-ends the track, after which cross runs the normal dj_transition into
-# the next one (dj_queue item, else auto).
+# the next one (dj_queue item, else auto). PAUSED while the programme is frozen
+# (programme_paused): the skip would end the gate's silence and nothing else.
+#
 # Fade out now: the skip that ends a fade, the fade's own or an operator skip
 # while one runs. A hard switch, never a crossfade: it raises
 # `fade_out_skip_pending`, so the seam it causes (fade_out_transition) takes the
@@ -3940,7 +4057,10 @@ server.register(
   "skip",
   description="Skip the currently playing track",
   usage="skip",
-  fun(_) -> begin
+  fun(_) -> if programme_paused() then
+    log("Skip refused: the programme is paused")
+    "PAUSED"
+  else
     if fade_out_start() >= 0. then
       # Mid-fade: a hard switch too (fade_out_skip above), never a crossfade
       # that brings the faded track back up.
@@ -3955,8 +4075,8 @@ server.register(
 )
 
 # Fade out now (S7): ramp the music bus to silence over <seconds>, then skip,
-# as the FADE OUT NOW block above describes. BUSY while one runs; ERROR on a
-# length outside (0, 60].
+# as the FADE OUT NOW block above describes. BUSY while one runs; PAUSED while
+# the programme is frozen, as `skip`; ERROR on a length outside (0, 60].
 server.register(
   "fade_out",
   description="Fade the current track out over <seconds>, then skip it",
@@ -3965,6 +4085,8 @@ server.register(
     d = float_of_string(default=0., string.trim(arg))
     if d <= 0. or d > 60. then
       "ERROR: seconds must be in (0, 60]"
+    elsif programme_paused() then
+      "PAUSED"
     elsif fade_out_start() >= 0. then
       "BUSY"
     else
