@@ -121,7 +121,7 @@ export function PocketVoiceFields({
           cloned voice won’t play; PocketTTS reverts to a built-in voice. The
           cloning model (<code>kyutai/pocket-tts</code>) is gated on Hugging Face:
           accept its terms, then set <code>HF_TOKEN</code> in your <code>.env</code>{' '}
-          and restart <code>tts-heavy</code>. Every built-in voice works without a token.
+          and recreate <code>tts-heavy</code>. Every built-in voice works without a token.
         </div>
       )}
       {languages.length > 0 && (
