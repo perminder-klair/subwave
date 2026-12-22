@@ -2754,12 +2754,12 @@ class Queue {
   // successor has heard none of that head yet, so cancellation must restore it
   // without asking the mixer to remove a clip it has never received.
   async discardUnpublishedBlend(item: QueueItem): Promise<void> {
-    this.abandonBackgroundBeats(item);
-    const index = this.upcoming.indexOf(item);
-    if (index > 0) this.abandonBackgroundBeats(this.upcoming[index - 1]);
-    // Cancelling the incoming half must also undo its unsent predecessor.
+    // Cancelling the incoming half must also undo its unsent predecessor,
+    // a background render for the pair included.
     const idx = this.upcoming.indexOf(item);
     const predecessor = idx > 0 ? this.upcoming[idx - 1] : null;
+    this.abandonBackgroundBeats(item);
+    if (predecessor) this.abandonBackgroundBeats(predecessor);
     if (item.stemSeam && predecessor?.stemBlend && !predecessor.sent) {
       await this.discardUnpublishedBlend(predecessor);
     }
@@ -3025,7 +3025,8 @@ class Queue {
               // separately so the render keeps its own runway.
               const prepBudgetMs = stemBeatsEvidenceBudgetMs(remainingSec);
               const background = this._backgroundBeats.get(item);
-              const reusable = background?.successor === successor && !background.abandoned;
+              // An abandoned job has already left the map, so this is the job's own pair.
+              const reusable = background?.successor === successor;
               if (background && (!reusable || !canRenderStemBeats)) this.abandonBackgroundBeats(item);
               // This pass renders the pair itself, so an abandoned render must
               // not be holding the analyzer when it starts.
