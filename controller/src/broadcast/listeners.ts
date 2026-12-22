@@ -309,12 +309,27 @@ export function setStreamIdle(v: boolean) {
   streamIdle = v;
 }
 
+// The operator has the station off air (Stop stream). Set by queue.ts
+// noteStreamStopped/noteStreamStarted, read here and there. In memory only:
+// boot adopts it from the mixer (server.ts), a mixer restart clears it because
+// the mixer boots on air, and so does a new track (queue.onTrackStarted), which
+// covers a restart the controller did not ask for.
+let streamOffAir = false;
+
+export function setStreamOffAir(v: boolean) {
+  streamOffAir = v;
+}
+
+export function isStreamOffAir(): boolean {
+  return streamOffAir;
+}
+
 // True when autonomous DJ LLM work is allowed. Fails OPEN on an unknown count
-// so a stats outage never takes the DJ off the air. An idle-paused stream
-// blocks regardless of the toggle: the voice queues aren't being pulled, so any
+// so a stats outage never takes the DJ off the air. An idle-paused stream, or
+// one off air, blocks regardless of the toggle: the voice queues aren't being pulled, so any
 // WAV written now would pile up and play back-to-back on resume.
 export function djCallsAllowed() {
-  if (streamIdle) return false;
+  if (streamIdle || streamOffAir) return false;
   if (!settings.get()?.llm?.pauseWhenEmpty) return true;
   const count = gatedListenerCount();
   if (count === null) return true;

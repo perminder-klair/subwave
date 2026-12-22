@@ -637,7 +637,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '`{ "expectId": "<subsonic_id>" }` (the id from /now-playing) makes it a ' +
           'targeted skip: 409 with a `reason` (track-changed, jingle-on-air, ' +
           'bed-on-air, break-on-air) and nothing skipped unless that track is ' +
-          'still the one on air. No body: ends whatever is on air.',
+          'still the one on air. No body: ends whatever is on air. Either way, 409 ' +
+          'with programme-paused while the station is idle-paused or off air.',
         auth: 'admin',
         mutatesAir: true,
         responseExample: { ok: true },

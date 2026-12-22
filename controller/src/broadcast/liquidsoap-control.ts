@@ -134,19 +134,23 @@ export async function restartLiquidsoap() {
   );
 }
 
-// Unlike restart, this returns a normal "OK" — Liquidsoap stays up.
-export async function skipTrack() {
-  return sendCommand('skip', 2000);
+// Unlike restart, this returns a normal "OK" — Liquidsoap stays up. 'paused'
+// while the programme is frozen (idle or off air), when nothing was skipped; a
+// mixer older than that answer says OK there too, and reads as 'ok'.
+export async function skipTrack(): Promise<'ok' | 'paused'> {
+  return (await sendCommand('skip', 2000)).trim() === 'PAUSED' ? 'paused' : 'ok';
 }
 
 // Fade out now (S7, radio.liq `fade_out`): ramp the music to silence over
 // `seconds`, then the mixer skips the track itself. 'busy' while a fade runs;
+// 'paused' while the programme is frozen, as skipTrack;
 // 'unsupported' from a mixer older than the command, which answers
 // "ERROR: unknown command"; 'error' for anything else it says.
-export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'unsupported' | 'error'> {
+export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'paused' | 'unsupported' | 'error'> {
   const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
   if (reply === 'OK') return 'ok';
   if (reply === 'BUSY') return 'busy';
+  if (reply === 'PAUSED') return 'paused';
   if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
   return 'error';
 }

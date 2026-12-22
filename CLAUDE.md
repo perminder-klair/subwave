@@ -113,6 +113,7 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - **A spoken clock is a forecast**, guarded by two paired checks in `broadcast/queue/pure.ts`.
 - **`airsAt` is the fade-start, and every forecast reads one walk** (`queue.runningOrder`): each seam takes off what the mixer overlaps there (`queue/pure.ts` `seamStartSec`), and a second clock that adds whole spans is the bug (`broadcast.md`, #2472).
 - **A show-boundary cut is a fade through the existing `liq_cue_out` path.** It is measured from the pick's expected air time, and that forecast must count the bed.
+- **Off air is an idle pause with no mounts**: Stop stream freezes the programme, Start stream resumes the same track, and the mixer's clock never stops in between; the DJ writes nothing meanwhile, and a skip or fade on a frozen programme is refused `programme-paused` (`broadcast.md`, `liquidsoap/CLAUDE.md`).
 - **Anything that detects starvation fires immediately and ramps the level**: a guard that waits before firing does not fire.
 - **Degrade silently and immediately, never through a timeout.** An unmeasured value is `estimated: true`, with its timestamps absent, not zeroed.
 - **A Hot Mix seam is aligned like a clip seam**: B waits `d − lead + late / r − aLate / q`, and the stretch's clock is the audio it has produced, never `st.time()` (`liquidsoap/CLAUDE.md`, HOT MIX SEAMS).
