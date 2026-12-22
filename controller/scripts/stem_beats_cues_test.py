@@ -1,5 +1,6 @@
 """Exercise the worker facet on a source-matched whole-track grid."""
 import importlib.util
+import os
 import tempfile
 import unittest
 import wave
@@ -11,6 +12,7 @@ import numpy as np
 import analyze_worker as worker
 import beat_this_grid as grid_module
 from beat_this_grid import BT_SR, PREPROCESSING_VERSION, SMALL0_SHA256
+from synthetic_band import band_track
 
 
 # Every case decodes, separates or renders audio through librosa or
@@ -223,6 +225,64 @@ class WholeGridRegisterTest(unittest.TestCase):
         with patch.object(grid_module, "PREPROCESSING_REGISTER", ((1, "revoked"), (2, "current"))), \
                 self.assertRaises(ValueError):
             self.cues(self.grid())
+
+
+# The real-model cue check needs both Beat This files: the baked small0, and a
+# registered final0 export mounted through BEAT_THIS_MODEL (docs/tts-heavy.md).
+SMALL0_MODEL = "/opt/analyzer/models/beat_this-small0.onnx"
+FINAL0_MODEL = os.environ.get("BEAT_THIS_MODEL", "").strip()
+HAVE_BOTH_MODELS = (HAVE_AUDIO_STACK and importlib.util.find_spec("onnxruntime") is not None
+                    and os.path.isfile(SMALL0_MODEL) and os.path.isfile(FINAL0_MODEL))
+NEEDS_BOTH_MODELS = ("needs onnxruntime, the baked small0 and BEAT_THIS_MODEL naming a registered "
+                     "final0 file")
+
+
+@unittest.skipUnless(HAVE_BOTH_MODELS, NEEDS_BOTH_MODELS)
+class Final0CueQualityTest(unittest.TestCase):
+    """Stem Beats fits the same cues from a grid final0 measured as from the
+    true grid, on a 96 s band whose bar lines are known (synthetic_band.py),
+    and small0, the model the cue fitting was written against, does too.
+    Synthetic audio only: it shows a final0 grid feeds the fitting as a small0
+    one does, not how either model's cues sound on real masters."""
+
+    def test_cues_from_a_final0_grid_match_the_true_grid(self):
+        import librosa
+
+        audio, downbeats = band_track(seconds=96.0)
+        duration = len(audio) / BT_SR
+        source = {"sha256": "a" * 64, "bytes": 1, "complete": True}
+
+        def cues(model, sha256, beats, bars):
+            from stem_beats_cues import cues_from_whole_grid
+
+            def ms(times):
+                return [round(float(t) * 1000) for t in times if t <= duration]
+            return cues_from_whole_grid({
+                "version": 1, "backend": "beat-this-onnx", "model": model, "modelSha256": sha256,
+                "preprocessingVersion": PREPROCESSING_VERSION, "source": source,
+                "durationMs": round(duration * 1000), "beatsMs": ms(beats), "downbeatsMs": ms(bars),
+            }, source, audio, BT_SR)
+
+        truth = cues("small0", SMALL0_SHA256, np.arange(192) * .5, downbeats)
+        self.assertEqual(len(truth["incoming"]), 2, truth)
+        self.assertEqual(len(truth["outgoing"]), 3, truth)
+        for path, expected in ((SMALL0_MODEL, "small0"), (FINAL0_MODEL, "final0")):
+            tracker = grid_module.DownbeatTracker(path, 2)
+            tracker.load()
+            model = grid_module.model_name_for_sha256(tracker.model_sha256)
+            if model != expected:
+                self.skipTest(f"{path} is not a registered {expected} file")
+            with self.subTest(model=model):
+                got = cues(model, tracker.model_sha256, *tracker.track(audio, BT_SR, librosa))
+                for side in ("incoming", "outgoing"):
+                    self.assertEqual([c["reason"] for c in got[side]], [c["reason"] for c in truth[side]], side)
+                    for cue, true in zip(got[side], truth[side]):
+                        # Within 30 ms of the true grid's cue: under the 45 ms
+                        # p95 fit error a stable window may carry.
+                        self.assertLess(abs(cue["sourceSeconds"] - true["sourceSeconds"]), .03, (side, cue, true))
+                        self.assertLess(abs(cue["bpm"] - true["bpm"]), .5, (side, cue, true))
+                        if side == "outgoing":
+                            self.assertEqual(cue["phraseEndSeconds"], true["phraseEndSeconds"], (cue, true))
 
 
 if __name__ == "__main__":
