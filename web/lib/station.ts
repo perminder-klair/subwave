@@ -14,11 +14,11 @@ export interface StationIdentity {
 
 // Also the default of the controller's `settings.station`, so an
 // un-personalised install reports this verbatim.
-export const DEFAULT_STATION = 'SUB/WAVE';
+const DEFAULT_STATION = 'SUB/WAVE';
 
 // Returns null on any failure so the caller falls back to generic SUB/WAVE
 // branding. The preview must never break.
-export async function fetchStationIdentity(): Promise<StationIdentity | null> {
+async function fetchStationIdentity(): Promise<StationIdentity | null> {
   try {
     const res = await fetch(`${CONTROLLER_BASE}/dj`, {
       cache: 'no-store',

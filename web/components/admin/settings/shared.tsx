@@ -87,7 +87,7 @@ export interface TtsForm {
   fallback: TtsFallbackForm;
   kokoro: { voice: string };
   chatterbox: { referenceVoice: string };
-  pocketTts: { voice: string };
+  pocketTts: { voice: string; lang: string };
   // libraryLanguage is the voice-library BROWSER default, not a voice constraint
   // and never sent to the engine — see the Gemini panel's hint.
   gemini: { model: string; voice: string; pronunciation: string; libraryLanguage: string };
@@ -222,6 +222,8 @@ export interface EmbeddingEnrichmentForm {
   /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
   discogsTags: boolean;
   lyrics: boolean;
+  /** Days before a not-found original year is asked again; '0' = never. */
+  originalYearRetryDays: string;
 }
 
 /** Energy from the measured audio (music/propagated-energy.ts); fillEmpty is on by default, overruleLlm opt-in. */
@@ -316,7 +318,6 @@ export interface StreamForm {
   aacBitrate: string;
   bitrate: string;
   bufferSeconds: string;
-  oggIcyMetadata: boolean;
   idleWhenEmpty: boolean;
   idleAfterMinutes: string;
   maxListeners: string;
@@ -530,7 +531,6 @@ export interface SettingsData {
       aacBitrate?: number;
       bitrate?: number;
       bufferSeconds?: number;
-      oggIcyMetadata?: boolean;
       idleWhenEmpty?: boolean;
       idleAfterMinutes?: number;
       maxListeners?: number;
@@ -576,7 +576,7 @@ export interface SettingsData {
       fallback?: Partial<TtsFallbackForm>;
       kokoro?: { voice?: string; lang?: string };
       chatterbox?: { referenceVoice?: string };
-      pocketTts?: { voice?: string };
+      pocketTts?: { voice?: string; lang?: string };
       gemini?: { model?: string; voice?: string; pronunciation?: string; libraryLanguage?: string };
       // The saved shape also carries the redacted key sentinels ('set' when a
       // key is on file, '' otherwise) — GET /settings never returns raw keys.
@@ -611,7 +611,7 @@ export interface SettingsData {
       audioFusionWeight?: number;
       audioEnergy?: Partial<AudioEnergyForm>;
       batchSize?: number;
-      enrichment?: Partial<EmbeddingEnrichmentForm>;
+      enrichment?: Partial<Omit<EmbeddingEnrichmentForm, 'originalYearRetryDays'>> & { originalYearRetryDays?: number };
     };
     sfx?: { enabled?: boolean };
     beds?: { enabled?: boolean; requestIntros?: boolean; thresholdSec?: number; crossSec?: number; tailSec?: number };
@@ -668,6 +668,8 @@ export interface SettingsData {
     voiceDir?: string;
     chatterboxVoiceDir?: string;
     pocketTtsVoices?: Array<{ id: string; label: string }>;
+    pocketTtsLanguages?: Array<{ id: string; label: string }>;
+    pocketTtsVoiceLanguages?: Record<string, string>;
     pocketTtsCustomVoices?: string[];
     cloudProviders?: string[];
   };

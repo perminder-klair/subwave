@@ -9,7 +9,7 @@ export interface AlexaPresentationTrack {
   album?: string | null;
   artworkUrl?: string | null;
 }
-export function alexaLocale(locale?: string | null): AlexaLocale {
+function alexaLocale(locale?: string | null): AlexaLocale {
   if (locale === 'hi-IN') return 'hi-IN';
   if (locale === 'en-US') return 'en-US';
   return 'en-IN';
@@ -295,10 +295,10 @@ export function etaSpeech(seconds?: number | null, locale?: string | null): stri
   return `in about ${minutes} minutes`;
 }
 
-export function audioPlayerMetadata(track: AlexaPresentationTrack | null, station: string, artworkFallback?: string) {
+export function audioPlayerMetadata(track: AlexaPresentationTrack | null, station: string) {
   const title = track?.title?.trim() || station;
   const artist = track?.artist?.trim() || 'Live station';
-  const artwork = track?.artworkUrl || artworkFallback;
+  const artwork = track?.artworkUrl;
   const metadata: Record<string, unknown> = {
     title,
     subtitle: artist,

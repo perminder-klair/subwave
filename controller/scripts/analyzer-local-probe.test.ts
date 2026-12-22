@@ -9,7 +9,7 @@
 // probe (`refreshCapabilities()`) now runs the worker's own ffmpeg test.
 //
 // The contracts pinned here:
-//   - the probe reports whole-file and loudness-curve capability from an
+//   - the probe reports whole-file, loudness-curve and 25 ms levels capability from an
 //     ffmpeg on PATH, without starting the worker;
 //   - the whole-file backfill then plans the tracks that need the facets.
 //
@@ -68,6 +68,7 @@ test('the local probe reports whole-file capability before the worker starts', {
   await analyzer.refreshCapabilities();
   assert.equal(analyzer.wholeFileAvailable(), true);
   assert.equal(analyzer.loudnessCurveAvailable(), true);
+  assert.equal(analyzer.fineLevelsAvailable(), true);
   assert.equal(existsSync(started), false, 'the resident worker was never started to find out');
 });
 

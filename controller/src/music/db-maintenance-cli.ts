@@ -56,7 +56,7 @@ export interface RunEnv {
   scratch?: ScratchDisk | null;
 }
 
-export const STOP_CONTROLLER = 'stop the controller first (compose: docker compose stop controller), '
+const STOP_CONTROLLER = 'stop the controller first (compose: docker compose stop controller), '
   + 'run this again, then start it';
 
 export class Refusal extends Error {}
@@ -219,7 +219,7 @@ export function collectReport(d: Database.Database, path: string): Report {
   };
 }
 
-export function formatReport(r: Report): string[] {
+function formatReport(r: Report): string[] {
   const lines: string[] = [];
   lines.push(`[db-maintenance] ${r.path}: ${mb(r.fileBytes)} on disk (journal ${r.journalMode}), page size ${r.pageSize} B, ${r.pageCount} pages, free list ${mb(r.freelistBytes)}`);
   const head = `${'name'.padEnd(44)} ${'kind'.padEnd(13)} ${'disk MB'.padStart(9)} ${'payload MB'.padStart(10)} ${'unused MB'.padStart(9)} ${'fill %'.padStart(6)} ${'overflow'.padStart(8)}`;
@@ -246,7 +246,7 @@ export function formatReport(r: Report): string[] {
 
 // VACUUM INTO a temp file beside the database for the exact compacted size.
 // Read-only on the source; the temp file goes whatever happens.
-export function measureVacuum(d: Database.Database, path: string, env: RunEnv): number {
+function measureVacuum(d: Database.Database, path: string, env: RunEnv): number {
   const dir = dirname(path);
   const refusal = spaceRefusal((env.freeBytes ?? diskFree)(dir), fileBytes(path), 'the --measure copy');
   if (refusal) throw new Refusal(refusal);
@@ -319,7 +319,7 @@ export function takeExclusive(path: string, env: RunEnv): ExclusiveDb {
 }
 
 // The rollback copy: a compacted, consistent copy beside the database.
-export function writeRollbackCopy(x: ExclusiveDb, path: string, env: RunEnv): string {
+function writeRollbackCopy(x: ExclusiveDb, path: string, env: RunEnv): string {
   const dir = dirname(path);
   const refusal = spaceRefusal((env.freeBytes ?? diskFree)(dir), fileBytes(path), 'the rollback copy');
   if (refusal) throw new Refusal(`${refusal}. Free some disk, or pass --no-backup if you have another copy`);
@@ -421,7 +421,7 @@ export function applyRebuild(d: Database.Database, plan: RebuildPlan): { rows: n
   return { rows: plan.rows };
 }
 
-export function flaggedTables(d: Database.Database, path: string): string[] {
+function flaggedTables(d: Database.Database, path: string): string[] {
   return collectReport(d, path).flagged.map((f) => f.table);
 }
 

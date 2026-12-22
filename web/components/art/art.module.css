@@ -1,0 +1,137 @@
+/* Drawn decoration (components/art): fine ink line with one accent, after the
+   screenprint look of dense detail against bare paper. Everything takes the
+   theme's ink (currentColor) and accent, so each theme prints its own copy.
+   Resting CSS is the still picture; the record turns only under
+   prefers-reduced-motion: no-preference, and html.lite stops it. */
+
+.skyline {
+  position: relative;
+  width: 100%;
+  height: clamp(200px, 33vw, 540px);
+  view-timeline: --sky block;
+}
+/* The sun stands over the middle of the town, where it is lowest, half hidden
+   by the roofs; the rings are the same centre, drawn out into the sky and
+   fading as they go. */
+.sun,
+.rings {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  translate: -50% 0;
+}
+.sun {
+  width: clamp(140px, 24vw, 400px);
+  background: var(--accent);
+}
+.rings {
+  width: clamp(420px, 78vw, 1280px);
+  bottom: calc(12% - (clamp(420px, 78vw, 1280px) - clamp(140px, 24vw, 400px)) / 2);
+  background: repeating-radial-gradient(
+    circle,
+    transparent 0 clamp(14px, 2.1vw, 34px),
+    var(--ink) clamp(14px, 2.1vw, 34px) calc(clamp(14px, 2.1vw, 34px) + 1px)
+  );
+  -webkit-mask: radial-gradient(circle, #000 30%, transparent 70%);
+  mask: radial-gradient(circle, #000 30%, transparent 70%);
+  opacity: 0.5;
+}
+/* One layer: a block of theme colour, cut to the shape of its image. Far ink,
+   far lamps, paper behind the near town, near ink, near lamps, in that order. */
+.skyline span {
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  -webkit-mask: center bottom / 100% 100% no-repeat;
+  mask: center bottom / 100% 100% no-repeat;
+}
+.skyline [data-layer='far'] {
+  -webkit-mask-image: url('/art/skyline-far.svg');
+  mask-image: url('/art/skyline-far.svg');
+}
+.skyline [data-layer='far-lamp'] {
+  background: var(--accent);
+  -webkit-mask-image: url('/art/skyline-far-lamp.svg');
+  mask-image: url('/art/skyline-far-lamp.svg');
+}
+.skyline [data-layer='paper'] {
+  background: var(--bg);
+  -webkit-mask-image: url('/art/skyline-paper.svg');
+  mask-image: url('/art/skyline-paper.svg');
+}
+.skyline [data-layer='near'] {
+  -webkit-mask-image: url('/art/skyline-near.svg');
+  mask-image: url('/art/skyline-near.svg');
+}
+.skyline [data-layer='near-lamp'] {
+  background: var(--accent);
+  -webkit-mask-image: url('/art/skyline-near-lamp.svg');
+  mask-image: url('/art/skyline-near-lamp.svg');
+}
+
+.record {
+  display: block;
+  color: var(--ink);
+}
+.recordRing {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.recordSlash {
+  fill: var(--accent);
+}
+.recordHole {
+  fill: var(--bg);
+}
+
+@keyframes sunrise {
+  from {
+    transform: translateY(62%);
+  }
+}
+@keyframes spread {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(9%);
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .record {
+    animation: turn 70s linear infinite;
+    transform-origin: 50% 50%;
+  }
+  /* Parallax: each layer comes into place at its own pace as the band scrolls
+     in. The near town does not move, so it is the ground the rest moves
+     against. Needs scroll-driven animations; elsewhere the picture is still. */
+  @supports (animation-timeline: view()) {
+    .sun,
+    .rings,
+    .skyline [data-layer^='far'] {
+      animation: linear both;
+      animation-timeline: --sky;
+      animation-range: entry 10% cover 62%;
+    }
+    .sun {
+      animation-name: sunrise;
+    }
+    .rings {
+      animation-name: spread;
+    }
+    .skyline [data-layer^='far'] {
+      animation-name: rise;
+    }
+  }
+}

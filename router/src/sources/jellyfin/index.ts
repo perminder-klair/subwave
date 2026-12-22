@@ -8,6 +8,7 @@
 // `public` flag is accepted and ignored, and there is no ReplayGain.
 
 import { defineSource, isVariousArtists, type Album, type Artist, type ArtistRef, type Playlist, type Song } from '../../sdk/index.js';
+import { norm } from '../../util.js';
 
 const TICKS_PER_SEC = 10_000_000;
 const ticksToSec = (ticks: number | undefined) => (ticks ? Math.round(ticks / TICKS_PER_SEC) : 0);
@@ -50,6 +51,9 @@ interface JfItemsResult {
 }
 
 const ITEM_FIELDS = 'Genres,DateCreated,Path,MediaSources,Overview,ChildCount,PremiereDate,ProviderIds';
+
+/** Widest era sent as a year list; anything wider is filtered here instead. */
+const MAX_YEARS = 200;
 
 const refs = (v: JfRef[] | undefined): ArtistRef[] | undefined => {
   const out = (v ?? []).filter((r) => r.Id && r.Name).map((r) => ({ id: r.Id, name: r.Name }));
@@ -116,7 +120,8 @@ export default defineSource((ctx) => {
 
   async function items(params: Record<string, string | number | undefined>): Promise<JfItemsResult> {
     const { id: userId } = await user();
-    return jf<JfItemsResult>('/Items', { userId, Recursive: 'true', Fields: ITEM_FIELDS, ...params });
+    // The total costs Jellyfin a second query over the library, and nothing here reads it.
+    return jf<JfItemsResult>('/Items', { userId, Recursive: 'true', Fields: ITEM_FIELDS, EnableTotalRecordCount: 'false', ...params });
   }
 
   const song = (item: JfItem): Song => {
@@ -188,9 +193,19 @@ export default defineSource((ctx) => {
     return { songs: result.Items.map(song), entryIds: result.Items.map((i) => i.PlaylistItemId) };
   }
 
+  const playlistHead = (item: JfItem, owner: string): Omit<Playlist, 'songs'> => ({
+    id: item.Id,
+    name: item.Name ?? '',
+    comment: item.Overview,
+    public: false,
+    owner,
+    created: item.DateCreated,
+    changed: item.DateCreated,
+  });
+
   async function playlistFrom(item: JfItem): Promise<Playlist> {
     const [{ name: owner }, { songs }] = await Promise.all([user(), playlistSongs(item.Id)]);
-    return { id: item.Id, name: item.Name ?? '', comment: item.Overview, public: false, owner, created: item.DateCreated, changed: item.DateCreated, songs };
+    return { ...playlistHead(item, owner), songs };
   }
 
   async function playlistItem(id: string): Promise<JfItem | undefined> {
@@ -268,9 +283,14 @@ export default defineSource((ctx) => {
     },
 
     async randomSongs(size, filter) {
-      // Year bounds have no Jellyfin query param: over-fetch and filter.
-      const years = filter.fromYear !== undefined || filter.toYear !== undefined;
-      const result = await items({ IncludeItemTypes: 'Audio', SortBy: 'Random', Limit: years ? Math.min(500, size * 5) : size, Genres: filter.genre });
+      // Jellyfin takes an era as a list of years. With no start year there is
+      // no such list, and a song with no year counts as before the end, so
+      // that case over-fetches and filters.
+      const from = filter.fromYear ?? 0;
+      const to = filter.toYear ?? new Date().getUTCFullYear() + 1;
+      const years = from > 0 && to >= from && to - from < MAX_YEARS ? Array.from({ length: to - from + 1 }, (_, i) => from + i).join(',') : undefined;
+      const overFetch = !years && (filter.fromYear !== undefined || filter.toYear !== undefined);
+      const result = await items({ IncludeItemTypes: 'Audio', SortBy: 'Random', Limit: overFetch ? Math.min(500, size * 5) : size, Genres: filter.genre, Years: years });
       let pool = result.Items.map(song);
       if (filter.fromYear !== undefined) pool = pool.filter((s) => (s.year ?? 0) >= filter.fromYear!);
       if (filter.toYear !== undefined) pool = pool.filter((s) => (s.year ?? 0) <= filter.toYear!);
@@ -279,7 +299,7 @@ export default defineSource((ctx) => {
 
     async search(query, limits) {
       const term = query.trim() || undefined;
-      const bucket = (types: string, limit: number) => items({ IncludeItemTypes: types, SearchTerm: term, Limit: Math.max(1, limit) });
+      const bucket = async (types: string, limit: number) => (limit > 0 ? items({ IncludeItemTypes: types, SearchTerm: term, Limit: limit }) : { Items: [] });
       const [artists, albums, songs] = await Promise.all([
         bucket('MusicArtist', limits.artistCount),
         bucket('MusicAlbum', limits.albumCount),
@@ -295,15 +315,16 @@ export default defineSource((ctx) => {
     },
 
     async topSongs(artistName, count) {
-      const found = await items({ IncludeItemTypes: 'MusicArtist', SearchTerm: artistName, Limit: 1 });
-      const hit = found.Items[0];
+      // The search matches part of a name, so its first hit can be another artist.
+      const found = await items({ IncludeItemTypes: 'MusicArtist', SearchTerm: artistName, Limit: 50 });
+      const hit = found.Items.find((a) => norm(a.Name) === norm(artistName));
       if (!hit) return [];
       const top = await items({ ArtistIds: hit.Id, IncludeItemTypes: 'Audio', SortBy: 'PlayCount', SortOrder: 'Descending', Limit: count });
       return top.Items.map(song);
     },
 
     async starred() {
-      const result = await items({ IncludeItemTypes: 'Audio', Filters: 'IsFavorite' });
+      const result = await items({ IncludeItemTypes: 'Audio', Filters: 'IsFavorite', Fields: 'DateCreated' });
       return new Map(result.Items.map((i) => [i.Id, i.DateCreated ?? new Date(0).toISOString()]));
     },
 
@@ -322,8 +343,15 @@ export default defineSource((ctx) => {
     },
 
     async playlists() {
-      const result = await items({ IncludeItemTypes: 'Playlist' });
-      return Promise.all(result.Items.map(playlistFrom));
+      const [{ name: owner }, result] = await Promise.all([user(), items({ IncludeItemTypes: 'Playlist' })]);
+      // The item carries its own totals; one without them is read for its songs.
+      return Promise.all(
+        result.Items.map((item) =>
+          item.ChildCount
+            ? { ...playlistHead(item, owner), songCount: item.ChildCount, duration: ticksToSec(item.RunTimeTicks), songs: [] }
+            : playlistFrom(item),
+        ),
+      );
     },
 
     async playlist(id) {

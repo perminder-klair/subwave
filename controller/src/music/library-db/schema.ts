@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureFacetStatus } from './facets.js';
+import { ensureYearReasks } from './year-reasks.js';
 import { ensureGenreInputs, touchGenreInputs } from './genre-inputs.js';
 
 // Returns the dim track_vectors is actually created at (stored dim when
@@ -712,6 +713,8 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // it, so it never takes a number from upstream's migration sequence. Runs
   // last because the seed reads track_audio_vectors.
   ensureFacetStatus(d);
+  // Reads the year rows the line above derives.
+  ensureYearReasks(d);
   // Whole-track beat grids: outside the user_version chain like the facet
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
@@ -1069,6 +1072,10 @@ function ensureNamedColumns(d: Database.Database): void {
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
     ['grid_provenance_json', 'TEXT'],
+    // The whole-file pass's 25 ms levels (loudness v3, music/fine-levels.ts),
+    // or its unavailable marker. NULL = the figure predates them, or none.
+    // Never in a wide row read (handle.ts wideTrackColumns).
+    ['fine_levels', 'BLOB'],
     // 1 = transition grids/cues need refreshing after an accepted replacement.
     ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];

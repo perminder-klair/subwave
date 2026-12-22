@@ -123,7 +123,7 @@ export type ReportRunner = (stateDir: string, db: string) => Promise<DbMaintenan
 
 // The scan, off the event loop: a worker thread opens the file read-only and
 // runs the CLI's collectReport() (db-maintenance-report-worker.ts).
-export const reportInWorker: ReportRunner = (stateDir, db) => new Promise((resolve, reject) => {
+const reportInWorker: ReportRunner = (stateDir, db) => new Promise((resolve, reject) => {
   const worker = new Worker(new URL('./db-maintenance-report-worker.ts', import.meta.url), { workerData: { stateDir, db } });
   let settled = false;
   worker.once('message', (m: { report?: unknown; error?: string }) => {
@@ -175,7 +175,7 @@ export function forgetLibraryReport(stateDir: string): void {
   forgetStoredReport(stateDir, join(stateDir, DEFAULT_DB));
 }
 
-export function reportRefreshState(): { refreshing: boolean; refreshError: string | null } {
+function reportRefreshState(): { refreshing: boolean; refreshError: string | null } {
   return { refreshing: refreshing !== null, refreshError };
 }
 
@@ -205,7 +205,7 @@ export function clearPending(stateDir: string): boolean {
   return removeIfThere(join(stateDir, PENDING_FILE));
 }
 
-export function readLastRun(stateDir: string): DbMaintenanceRunResult | null {
+function readLastRun(stateDir: string): DbMaintenanceRunResult | null {
   return readJson(join(stateDir, LAST_RUN_FILE), (v) => dbMaintenanceRunResultSchema.parse(v));
 }
 

@@ -38,9 +38,12 @@ export default function Voices() {
           </li>
           <li>
             <strong>PocketTTS</strong> is a small, multilingual model from kyutai-labs that
-            runs about six times faster than real time on CPU, with built-in voices in
-            English, French, German, Italian, Spanish and Portuguese. It sits between Piper
-            (fast, robotic) and Chatterbox (heavy, expressive), in the same{' '}
+            runs about six times faster than real time on CPU, with 27 built-in voice
+            presets across English, French, German, Italian, Spanish, Portuguese and Dutch.
+            Any of them can speak any of those languages, in its own accent: the language
+            set on the DJ decides which one is spoken, and English is used when that is blank
+            or not on the list. No built-in voice needs a Hugging Face token. It sits between Piper (fast, robotic)
+            and Chatterbox (heavy, expressive), in the same{' '}
             <code className="bs-code-inline">tts-heavy</code> sidecar.
           </li>
           <li>
@@ -106,7 +109,11 @@ docker compose up -d`}</CodeBlock>
           their built-in default voice. PocketTTS also exposes a curated set of built-in
           voice ids (<code className="bs-code-inline">alba</code>,{' '}
           <code className="bs-code-inline">anna</code>,{' '}
-          <code className="bs-code-inline">charles</code>, …) alongside any cloned voices.
+          <code className="bs-code-inline">azelma</code>,{' '}
+          <code className="bs-code-inline">charles</code>,{' '}
+          <code className="bs-code-inline">daan</code>,{' '}
+          <code className="bs-code-inline">estelle</code>, and more) alongside any cloned
+          voices.
           Until the sidecar is started, selecting either engine silently falls back to
           Piper.
         </p>

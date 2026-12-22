@@ -8,7 +8,7 @@ import { generateText } from 'ai';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry } from '../core/retry.js';
 import { stripThinking, truncationError, usageOf, perfOf, warningsOf, failureDiagnostics } from '../core/pure.js';
-import { llmCallOptions, repeatPenaltyApplies, samplingWithLocalKnobs } from '../provider/capabilities.js';
+import { llmCallOptions, repeatPenaltyApplies, samplingWithLocalKnobs, topPDropped } from '../provider/capabilities.js';
 import { personaLanguages, resolveMaxOutputTokens } from '../../../settings.js';
 import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/script-leak-policy.js';
 import { rememberWriterSources } from '../../../util/script-leak-sources.js';
@@ -145,6 +145,7 @@ async function djTextOnce({
       // lost the per-call channel) and samplingWithLocalKnobs() for the
       // body-injection providers.
       const sampling: any = { temperature, top_p: topP, seed };
+      if (topPDropped(result.response?.headers)) delete sampling.top_p; // refused, sent again without it (#2632)
       if (repeatPenaltyApplies(leg.cfg)) sampling.repeat_penalty = repeatPenalty;
       samplingWithLocalKnobs(leg.cfg, sampling);
       return {

@@ -580,7 +580,7 @@ export const queueBlockSchema = z
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
 
 /**
- * Why a targeted skip skipped nothing (#2017), the `reason` of its 409.
+ * Why a skip skipped nothing (#2017), the `reason` of its 409.
  *
  *   * `track-changed` — now-playing no longer names the track the caller
  *     meant: it ended, during the commit wait or before the request arrived.
@@ -595,8 +595,14 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  *     mixer has since placed a bed or a pause-and-talk break after it.
  *     Neither rewrites now-playing, so the name is stale and a skip would cut
  *     the item, not the song.
+ *
+ * And why any skip, targeted or not, skipped nothing:
+ *
+ *   * `programme-paused` — the programme is frozen, idle-paused with nobody
+ *     listening or off air. The mixer would skip the silence it is serving, and
+ *     the track would still be there when the programme resumes.
  */
-export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
+export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air', 'programme-paused'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
 
 /**
@@ -666,8 +672,7 @@ export const fadeBodySchema = skipBodySchema;
 export type FadeBody = SkipBody;
 
 /**
- * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
- * four, and
+ * Why a fade faded nothing (the `reason` of its 409/503): the skip's own, and
  *   * `ending`: the track ends on its own sooner than a fade would (it is
  *     inside the fade plus its own crossfade);
  *   * `already-fading`: a fade is running;
@@ -1853,7 +1858,8 @@ export const cloudCheckoutSchema = z.object({
 
 // The public `GET /now-playing/peaks` read (routes/now-playing-peaks.ts): its
 // query and its answer. Mirrored into the web bundle, so a player and the
-// controller read one definition of each.
+// controller read one definition of each. The admin read's range
+// (routes/library/peaks.ts) is here too.
 
 // A Subsonic id is opaque; the bound only keeps a query from carrying a novel.
 export const PEAKS_SONG_ID_MAX = 200;
@@ -1865,6 +1871,26 @@ export const PEAKS_SONG_ID_MAX = 200;
 export const nowPlayingPeaksQuerySchema = z.object({
   songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
 });
+
+// Whole milliseconds into the file, as a query string carries them; an empty
+// value reads as absent. Unlike `n`, a bad one is refused: guessing at a range
+// would draw the wrong part of the track.
+const PEAKS_MS_MESSAGE = 'must be a whole number of milliseconds';
+const peaksMsQuery = z.preprocess(
+  v => (v === '' ? undefined : v),
+  z.string(PEAKS_MS_MESSAGE)
+    .regex(/^\d{1,9}$/, PEAKS_MS_MESSAGE)
+    .transform(Number)
+    .optional(),
+);
+
+// The admin's `GET /library/track/:id/peaks` range: `from` absent is the
+// start, `to` absent is the end, and with both absent there is no range: only
+// a request that names one can answer on the `rms` scale. `n` is left to the route, as above.
+export const trackPeaksQuerySchema = z.object({
+  from: peaksMsQuery,
+  to: peaksMsQuery,
+}).refine(q => q.to === undefined || q.to > (q.from ?? 0), { message: 'must be after from', path: ['to'] });
 
 // Why a track has no bars (music/track-peaks.ts PeaksUnavailable). A reason
 // this client does not know still reads as "no bars".
@@ -5111,6 +5137,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -5195,7 +5226,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(

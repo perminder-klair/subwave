@@ -6,7 +6,7 @@
 // A detector here fires at once, it never waits to be sure (CLAUDE.md,
 // Timing): a stalled mic is dead air under a held programme.
 
-export type MicCloseReason = 'closed' | 'limit' | 'audio-stopped' | 'no-audio' | 'disconnected' | 'mixer' | 'expired' | 'off';
+export type MicCloseReason = 'closed' | 'limit' | 'audio-stopped' | 'no-audio' | 'disconnected' | 'mixer' | 'expired' | 'off' | 'speech' | 'break';
 
 export interface MicTiming {
   /** How often an armed or open mic is checked, and the mixer polled. */
@@ -45,12 +45,16 @@ export interface MicWatch {
   harborReady: boolean;
   lastAudioAt: number;
   lastPongAt: number;
+  /** A talk-over's limit, in ms from opening. A break between tracks has
+   *  none here: its hold is as long as its limit, so the mixer ends it. */
+  overLimitMs?: number;
 }
 
 /** Whether the station closes this mic now, before it asks the mixer anything. */
 export function micCloseDue(w: MicWatch, now: number, t: MicTiming = MIC_TIMING): MicCloseReason | null {
   if (now - w.lastPongAt > t.pongDeadlineMs) return 'disconnected';
   if (w.phase === 'open') {
+    if (w.overLimitMs !== undefined && w.openedAt !== null && now - w.openedAt >= w.overLimitMs) return 'limit';
     if (!w.harborReady && now - (w.openedAt ?? now) > t.firstAudioMs) return 'no-audio';
     if (w.harborReady && now - w.lastAudioAt > t.stallMs) return 'audio-stopped';
     return null;
@@ -94,3 +98,62 @@ export const MIC_HOLD_FILE = /^([0-9a-f]{16})\.wav$/;
 /** A hold file this old is past any change it could wait for: a deferred
  *  cancel keeps its file for the mixer, and this sweeps it after. */
 export const MIC_HOLD_FILE_MAX_AGE_MS = 60 * 60_000;
+
+// ------------------------------------------------------------- talk-over
+//
+// The mic over a playing track (S20 stage two, #2684; the desktop's Shift V,
+// getsubwave/apps#150): no hold, the music ducked under the voice to a depth
+// the DJ picks from three. Normal is the station's own voice duck
+// (`ducking.voice`), Light its link duck (`ducking.intro`, the depth a link
+// over a playing song takes), and Deep half of Normal. Never a free value: a
+// console names a step, and the station says what it means.
+
+export const MIC_DEPTHS = ['light', 'normal', 'deep'] as const;
+export type MicDepth = typeof MIC_DEPTHS[number];
+
+export interface MicArm {
+  over: boolean;
+  depth: MicDepth;
+}
+
+/** What an `arm` message asks for. Anything but `over: true` is a break
+ *  between tracks, as every console before talk-over sends; an unknown depth
+ *  is Normal. */
+export function micArmRequest(message: { over?: unknown; depth?: unknown }): MicArm {
+  const depth = (MIC_DEPTHS as readonly unknown[]).includes(message.depth) ? message.depth as MicDepth : 'normal';
+  return { over: message.over === true, depth };
+}
+
+/** The fraction of the music left up under a talk-over at `depth`, from the
+ *  station's two duck settings (smaller is deeper, as `p` everywhere). Light
+ *  never ducks deeper than Normal, whichever way an operator set the two. */
+export function micOverDuck(depth: MicDepth, ducking: { voice: number; intro: number }): number {
+  const normal = ducking.voice;
+  const p = depth === 'light' ? Math.max(ducking.intro, normal) : depth === 'deep' ? normal / 2 : normal;
+  return Math.round(Math.min(1, Math.max(0, p)) * 1000) / 1000;
+}
+
+/** Whether a change `airsInSec` from now may come while a talk-over with
+ *  `leftSec` to run is still open. An unknown time counts as soon. */
+export function micOverMeetsChange(airsInSec: number | null, leftSec: number): boolean {
+  return airsInSec === null || airsInSec <= leftSec;
+}
+
+/** Why a talk-over may not open now, or null when it may (#2684):
+ *   speech  the station's voice is on air or already with the mixer, and two
+ *           voices would talk at once. It clears by itself, so the DJ presses
+ *           again;
+ *   break   a pause-and-talk break is on air, or its silence is already with
+ *           the mixer and may come while the mic is open. It can't be taken
+ *           back without leaving dead air.
+ *  A jingle or a bed on air does not refuse it: the mic ducks either one, and
+ *  a bed is there to be talked over. */
+export function micOverRefusal(w: {
+  voiceBusy: boolean;
+  /** The committed break: `releasing` once its silence is on air. */
+  breakCommitted: { releasing: boolean } | null;
+  meetsChange: boolean;
+}): 'speech' | 'break' | null {
+  if (w.breakCommitted && (w.breakCommitted.releasing || w.meetsChange)) return 'break';
+  return w.voiceBusy ? 'speech' : null;
+}

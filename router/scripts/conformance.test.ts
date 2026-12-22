@@ -9,7 +9,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runConformance, type Report } from './conformance.js';
 import { PASS, USER, configWith, makeMusicFolder, startRouter, type RunningRouter } from './helpers.js';

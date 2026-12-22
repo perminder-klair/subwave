@@ -125,7 +125,7 @@ export interface TaggerEvent {
 
 // Outcome of the last finished run. 'stopped' (Stop button / restart kill) shows nothing.
 export interface TaggerLastRun {
-  mode: 'tag' | 'analyze' | 'reconcile';
+  mode: 'tag' | 'analyze' | 'reconcile' | 'years';
   outcome: 'ok' | 'failed' | 'stopped';
   exitCode: number | null;
   signal: string | null;
@@ -141,7 +141,7 @@ export interface TaggerState {
 // Raw console lines interleaved with structured events, chronological. Capped at 100 server-side.
   lastLog?: (string | TaggerEvent)[];
   // All three run through the same single-flight child slot.
-  mode?: 'tag' | 'analyze' | 'reconcile' | null;
+  mode?: 'tag' | 'analyze' | 'reconcile' | 'years' | null;
   progress?: TaggerProgress | null;
   lastRun?: TaggerLastRun | null;
   // The current (or last) run's full log id; null before this controller's first run.
@@ -295,6 +295,7 @@ const PIPELINE: TaggerProgress['phase'][] = [
 function stepsForMode(mode: TaggerState['mode']): TaggerProgress['phase'][] {
   if (mode === 'analyze') return ['analyze'];
   if (mode === 'reconcile') return ['walk'];
+  if (mode === 'years') return ['enrich'];
   return PIPELINE;
 }
 
@@ -591,7 +592,9 @@ export default function TaggingPanel(p: TaggingPanelProps) {
   const showFailBanner =
     !running && lastRun?.outcome === 'failed' && lastRun.finishedAt !== dismissedFailAt;
   const failModeLabel =
-    lastRun?.mode === 'analyze' ? 'analysis' : lastRun?.mode === 'reconcile' ? 'reconcile' : 'tagging';
+    lastRun?.mode === 'analyze' ? 'analysis'
+      : lastRun?.mode === 'reconcile' ? 'reconcile'
+        : lastRun?.mode === 'years' ? 'original-year lookup' : 'tagging';
 
   useDynamicStyle(acousticFillRef, {
     width: !analysisOff && apct != null ? `${Math.min(100, apct)}%` : '0%',
@@ -1221,6 +1224,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 'Audio analysis in progress…'
               ) : p.tagger?.mode === 'reconcile' ? (
                 'Reconciling with Navidrome…'
+              ) : p.tagger?.mode === 'years' ? (
+                'Looking up original years…'
               ) : (
                 'Tagging in progress…'
               )}
@@ -1274,7 +1279,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             </div>
           )}
           <div className="caption !tracking-[0.04em] !normal-case">
-            {(progress && PHASE_HINT[progress.phase]) ||
+            {(p.tagger?.mode === 'years' && 'Asking MusicBrainz, then Discogs if you added a token, when songs on reissues first came out. A few minutes a day at most.') ||
+              (progress && PHASE_HINT[progress.phase]) ||
               (p.tagger?.mode === 'analyze'
                 ? 'The analysis engine is listening to each track: measuring tempo and key, and fingerprinting how it sounds.'
                 : p.tagger?.mode === 'reconcile'

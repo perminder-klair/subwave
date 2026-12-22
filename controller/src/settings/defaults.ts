@@ -11,6 +11,7 @@ import {
   SILENCE_TRIM_MIN_GAP_MS_BOUNDS,
   BACKUP_KEEP_BOUNDS,
   BACKUP_KEEP_DEFAULT,
+  ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
   BEDS_THRESHOLD_SEC_BOUNDS,
@@ -118,10 +119,6 @@ export const DEFAULTS = {
     // stream.bufferSeconds, and players subtract that to line titles up with the
     // audio in someone's ears (#1114).
     bufferSeconds: 22,
-    // Legacy ICY (out-of-band) title compatibility for the Opus mount. FLAC
-    // always uses native chained Ogg tags; MP3/AAC behavior is unaffected. Keep
-    // this key and its default for stored-settings and Opus compatibility.
-    oggIcyMetadata: true,
     // Idle pause (broadcast/stream-idle.ts): after idleAfterMinutes with zero
     // listeners the mounts keep serving silence but the music chain stops being
     // pulled — no decode, no Navidrome downloads — resuming mid-track on connect.
@@ -372,7 +369,9 @@ export const DEFAULTS = {
     chatterbox: { referenceVoice: '' },
     // Built-in voice id used when the engine resolves to pocket-tts with no
     // persona-level voice.
-    pocketTts: { voice: 'alba' },
+    // `lang: ''` = no override: the speaking persona's language picks the model,
+    // English when it has none. A value forces one model for every line.
+    pocketTts: { voice: 'alba', lang: '' },
     // Station-level Gemini choice, used when a persona leaves its own voice (or
     // follows the station default). `model: ''` means "walk the engine's own
     // fallback chain", which is what an install that never picked one wants —
@@ -687,7 +686,7 @@ export const DEFAULTS = {
     // Confidence is topSim x coverage — a product of two sub-1 terms (see
     // tag-propagator.ts) — so the original 0.6 gates rejected even strong matches
     // and dumped the library into expensive active-learning. These only affect new
-    // installs: loadWithDefaults prefers a stored value, so operators are never
+    // installs: load() prefers a stored value, so operators are never
     // silently overridden.
     knnNeighbours: 10,
     moodVoteThreshold: 0.4,
@@ -739,6 +738,9 @@ export const DEFAULTS = {
       // era-bounded shows both mis-include and miss its tracks until each song's
       // true year is known. Keyless API (throttled to 1 req/s), so default-on.
       originalYear: true,
+      // Days before a not-found year is asked again (#2681): MusicBrainz and
+      // Discogs gain releases daily. 0 = never on its own.
+      originalYearRetryDays: ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
     },
   },
   // Web-search backend for the segment director's web-search capability.

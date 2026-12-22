@@ -1,5 +1,5 @@
 /** Sample-clock planning for Stem Beats. */
-export const STEM_BEATS_TEMPO_PLAN_VERSION = 1 as const;
+const STEM_BEATS_TEMPO_PLAN_VERSION = 1 as const;
 export type StemBeatsTempoMode = 'split' | 'incoming-only';
 
 export type StemBeatsTempoPlan = {
@@ -102,7 +102,7 @@ export function planStemBeatsTempo(
  * remain original-file positions. The ramp spends the requested number of
  * outgoing beats moving linearly from native rate to the synchronized rate.
  */
-export function buildStemBeatsTempoTimeline(
+function buildStemBeatsTempoTimeline(
   plan: StemBeatsTempoPlan,
   input: StemBeatsTempoTimelineInput,
 ): StemBeatsTempoTimeline | null {
@@ -190,7 +190,7 @@ export function buildStemBeatsTempoTimeline(
 }
 
 // Match Python round() at exact half samples.
-export function roundStemBeatsSample(samples: number): number {
+function roundStemBeatsSample(samples: number): number {
   const lower = Math.floor(samples);
   return samples - lower === .5 ? lower + lower % 2 : Math.round(samples);
 }

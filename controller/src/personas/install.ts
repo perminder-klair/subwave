@@ -33,7 +33,7 @@ export type PersonaInstallSuccess = {
 export type PersonaInstallResult = PersonaInstallSuccess | PersonaInstallFailure;
 
 /** How a name is compared for the duplicate check — trimmed, case-folded. */
-export function personaNameKey(name: unknown): string {
+function personaNameKey(name: unknown): string {
   return String(name ?? '').trim().toLowerCase();
 }
 

@@ -164,7 +164,8 @@ is `false`, `POST /request` answers `503 { "success": false, "message" }` with
 the same `message`, before it looks anything up. The reverse does **not** make
 every request succeed: `POST /request` can still answer `503` while `/state`
 says open, when nobody is tuned in (the DJ is on autopilot and the request
-line reopens the moment someone listens). That pause is left out of
+line reopens the moment someone listens), or while the operator has the station
+off air. That pause is left out of
 `requests` on purpose: the client asking is often the first listener, and
 showing them a closed line would be wrong the moment they tune in. Handle a
 `503` from `POST /request` by showing its `message`, whatever `/state` said.
@@ -262,7 +263,8 @@ needs the station password.
 }
 ```
 
-- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives:
+- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives
+  when it names no range (its close view, `scale: "rms"`, is never answered here):
   `n` bars (default 200, 1–2000) from 0 to 1 across the **whole file**, 0 to
   `durationMs`. `scale: "loudness"` means a bar is short-term loudness as an
   amplitude against the track's own loudest point, so it shows the track's

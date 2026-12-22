@@ -1,0 +1,637 @@
+/* /changelog, a player-piano word roll (Changelog.tsx). Paper runs down the
+   middle of a dark ground, holes are punched through to whatever is behind it,
+   and a one-octave keyboard sits at the foot of the window.
+
+   Every height on the paper is a multiple of 20 px. RollStage turns the paper
+   at a constant speed, so those heights are the rhythm: one line of words is
+   two beats, two lines are three. Resting CSS is the finished page. */
+
+.hero {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: clamp(24px, 3.4vw, 48px) clamp(16px, 4vw, 56px) clamp(28px, 3vw, 40px);
+}
+.hero h1 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(64px, 12vw, 176px);
+  font-weight: 400;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+.hero > p {
+  max-width: 62ch;
+  margin: 18px 0 0;
+  font-size: clamp(16px, 1.3vw, 18px);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.hero > p a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── The shelf ───────────────────────────────────────────────────────────── */
+.shelf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 20px clamp(16px, 2.6vw, 36px);
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+}
+.end svg {
+  margin-bottom: 8px;
+  overflow: visible;
+}
+.end b {
+  font-size: 15px;
+  font-weight: 800;
+}
+.end span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.endFace {
+  fill: var(--surface);
+}
+.endPaper {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 0.8;
+}
+.endCore {
+  fill: var(--ink);
+}
+.endHole {
+  fill: var(--bg);
+}
+.end:hover b,
+.end:focus-visible b {
+  color: var(--accent);
+}
+.end[aria-current='page'] .endPaper {
+  stroke: var(--accent);
+  stroke-width: 1.1;
+}
+.end[aria-current='page'] .endCore {
+  fill: var(--accent);
+}
+.end[aria-current='page'] b {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+/* ── The stage: ground, paper, keyboard ──────────────────────────────────── */
+.stage {
+  --lane-w: 30px;
+  --rail: 128px;
+  --paper-w: 1080px;
+  --ground: var(--booth-smoke);
+  --ivory: var(--bg);
+  --sheet: var(--surface);
+  /* What shows through a hole. */
+  --through: var(--ground);
+  --guide: color-mix(in oklab, var(--ink) 9%, transparent);
+  position: relative;
+  padding-top: clamp(28px, 4vw, 56px);
+  background: var(--ground);
+  color: var(--ink);
+}
+/* On a dark theme the ground is black and the sheet charcoal, so the holes are
+   lit from behind instead. */
+:global(:root[data-theme='dark']) .stage {
+  --ivory: var(--ink);
+  --sheet: color-mix(in oklab, var(--bg) 90%, var(--ink));
+  --through: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme='light'])) .stage {
+    --ivory: var(--ink);
+    --sheet: color-mix(in oklab, var(--bg) 90%, var(--ink));
+    --through: var(--ink);
+  }
+}
+.stage [data-lane='0'] { --lane: 0; }
+.stage [data-lane='1'] { --lane: 1; }
+.stage [data-lane='2'] { --lane: 2; }
+.stage [data-lane='3'] { --lane: 3; }
+.stage [data-lane='4'] { --lane: 4; }
+.stage [data-lane='5'] { --lane: 5; }
+.stage [data-lane='6'] { --lane: 6; }
+.stage [data-lane='7'] { --lane: 7; }
+.stage [data-lane='8'] { --lane: 8; }
+.stage [data-lane='9'] { --lane: 9; }
+.stage [data-lane='10'] { --lane: 10; }
+.stage [data-lane='11'] { --lane: 11; }
+
+.paper {
+  max-width: var(--paper-w);
+  margin: 0 auto;
+}
+.paper [hidden] {
+  display: none;
+}
+:where(.paper) a {
+  color: inherit;
+}
+
+/* The leader: a roll starts as a narrow tab that hooks the take-up spool. */
+.leader {
+  padding: 150px clamp(16px, 4vw, 48px) 48px;
+  background:
+    radial-gradient(circle at 50% 26px, var(--ground) 9px, transparent 9.5px),
+    var(--sheet);
+  clip-path: polygon(calc(50% - 44px) 0, calc(50% + 44px) 0, calc(50% + 44px) 44px, 100% 132px, 100% 100%, 0 100%, 0 132px, calc(50% - 44px) 44px);
+  text-align: center;
+}
+.leader h2 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(44px, 7vw, 96px);
+  font-weight: 400;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.leader p {
+  margin: 14px 0 0;
+  font-size: 17px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 28px;
+  margin: 26px 0 0;
+  padding: 0;
+  font-size: 14px;
+  list-style: none;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.legend .hole {
+  position: static;
+}
+
+/* ── A release ───────────────────────────────────────────────────────────── */
+.release {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  /* The tear line between two releases. */
+  background:
+    radial-gradient(circle, var(--ground) 2.5px, transparent 3px) 0 -5px / 14px 10px repeat-x,
+    var(--sheet);
+  scroll-margin-top: 80px;
+}
+.rail {
+  position: sticky;
+  top: 84px;
+  align-self: start;
+  margin: 0;
+  padding: 26px 0 20px 28px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rail b {
+  display: block;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+}
+/* The twelve columns, with the black keys' ones shaded as a guide the length of
+   the release. */
+.sheet {
+  background:
+    linear-gradient(90deg,
+      transparent calc(1 * var(--lane-w)), var(--guide) 0 calc(2 * var(--lane-w)),
+      transparent 0 calc(3 * var(--lane-w)), var(--guide) 0 calc(4 * var(--lane-w)),
+      transparent 0 calc(6 * var(--lane-w)), var(--guide) 0 calc(7 * var(--lane-w)),
+      transparent 0 calc(8 * var(--lane-w)), var(--guide) 0 calc(9 * var(--lane-w)),
+      transparent 0 calc(10 * var(--lane-w)), var(--guide) 0 calc(11 * var(--lane-w)),
+      transparent 0);
+}
+.lanes {
+  position: relative;
+  align-self: stretch;
+  width: calc(12 * var(--lane-w));
+}
+.opening,
+.row {
+  display: grid;
+  grid-template-columns: calc(12 * var(--lane-w)) minmax(0, 1fr);
+}
+
+/* The opening chord: a slot in every column the release touched, longer where
+   more changed. */
+.opening .lanes {
+  min-height: 200px;
+}
+.opening[data-size='small'] .lanes {
+  min-height: 140px;
+}
+.slot {
+  position: absolute;
+  top: 20px;
+  left: calc(var(--lane) * var(--lane-w) + var(--lane-w) * 0.24);
+  width: calc(var(--lane-w) * 0.52);
+  height: calc(var(--beats) * 20px);
+  border-radius: 99px;
+  background: var(--through);
+}
+.slot[data-beats='2'] { --beats: 2; }
+.slot[data-beats='3'] { --beats: 3; }
+.slot[data-beats='4'] { --beats: 4; }
+.slot[data-beats='5'] { --beats: 5; }
+.slot[data-beats='6'] { --beats: 6; }
+.slot[data-beats='7'] { --beats: 7; }
+.slot[data-beats='8'] { --beats: 8; }
+.title {
+  padding: 20px 28px 20px 24px;
+}
+.title h3 {
+  margin: 0;
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(56px, 9vw, 116px);
+  font-weight: 400;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.opening[data-size='small'] h3 {
+  font-size: clamp(40px, 5vw, 60px);
+}
+.title h3 a {
+  text-decoration: none;
+}
+.title h3 a:hover {
+  color: var(--accent);
+}
+.title p {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 20px;
+}
+.title p a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── The words ───────────────────────────────────────────────────────────── */
+.kind {
+  position: relative;
+  margin: 0;
+  padding: 10px 28px 10px calc(12 * var(--lane-w) + 24px);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 20px;
+  color: var(--accent);
+}
+.rows {
+  margin: 0;
+  padding: 0 0 20px;
+  list-style: none;
+}
+.words {
+  padding: 10px 28px 10px 24px;
+  font-size: 15px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.row[data-kind='new'] .words {
+  font-weight: 700;
+}
+.words code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1;
+}
+.ref {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+a.ref:hover,
+a.ref:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.row:hover {
+  background: var(--ink-soft);
+}
+
+/* A fix is a round hole, something new a slot that holds its note, and the
+   rest a pinprick. */
+.hole {
+  position: absolute;
+  top: 13px;
+  left: calc((var(--lane) + 0.5) * var(--lane-w) - var(--hole) / 2);
+  display: block;
+  --hole: min(14px, var(--lane-w) * 0.72);
+  width: var(--hole);
+  height: var(--hole);
+  border-radius: 99px;
+  background: var(--through);
+}
+[data-kind='new'] > .lanes > .hole {
+  top: 6px;
+  bottom: 6px;
+  --hole: min(16px, var(--lane-w) * 0.8);
+  height: auto;
+}
+.legend [data-kind='fixed'] > .hole {
+  --hole: 14px;
+}
+.legend [data-kind='new'] > .hole {
+  width: 16px;
+  height: 28px;
+}
+:is([data-kind='docs'], [data-kind='inside'], [data-kind='faster'], [data-kind='reverted']) .hole {
+  top: 16px;
+  --hole: min(7px, var(--lane-w) * 0.5);
+}
+
+/* Under the line: the note is sounding and its words are being sung. */
+.row[data-now] {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.row[data-now] .hole,
+.opening[data-now] .slot {
+  background: var(--accent);
+}
+
+.tail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px 32px;
+  padding: 56px clamp(16px, 4vw, 48px) 88px;
+  background:
+    radial-gradient(circle, var(--ground) 2.5px, transparent 3px) 0 -5px / 14px 10px repeat-x,
+    var(--sheet);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 36px), 50% 100%, 0 calc(100% - 36px));
+}
+.tail p {
+  margin: 0;
+  font-size: 16px;
+}
+.tail a {
+  font-family: var(--font-anton), var(--font-space-grotesk), sans-serif;
+  font-size: clamp(28px, 4vw, 48px);
+  line-height: 1.1;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+.tail a:hover {
+  color: var(--accent);
+}
+
+/* ── The keyboard ────────────────────────────────────────────────────────── */
+/* Stuck to the foot of the window while the paper is on screen, and resting
+   under it at the end. Its top edge is the line the holes cross. */
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  border-top: 3px solid var(--accent);
+  background: var(--ground);
+  color: var(--ivory);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.barGrid {
+  display: grid;
+  grid-template-columns: var(--rail) calc(12 * var(--lane-w)) minmax(0, 1fr);
+  align-items: center;
+  max-width: var(--paper-w);
+  margin: 0 auto;
+}
+.readout {
+  margin: 0;
+  padding-left: 28px;
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.keys {
+  display: flex;
+  height: 92px;
+  align-items: flex-start;
+}
+.key {
+  display: flex;
+  flex: 0 0 var(--lane-w);
+  align-items: flex-end;
+  justify-content: center;
+  height: 86px;
+  padding: 0 0 8px;
+  border: 0;
+  border-right: 1px solid var(--ground);
+  border-radius: 0 0 4px 4px;
+  background: var(--ivory);
+  color: var(--ground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.key span {
+  writing-mode: vertical-rl;
+  rotate: 180deg;
+}
+.key:is([data-lane='1'], [data-lane='3'], [data-lane='6'], [data-lane='8'], [data-lane='10']) {
+  height: 70px;
+  background: color-mix(in oklab, var(--ground) 82%, var(--ivory));
+  color: var(--ivory);
+}
+.key:hover {
+  background: color-mix(in oklab, var(--accent) 30%, var(--ivory));
+  color: var(--ground);
+}
+.key[data-down],
+.key[data-solo] {
+  background: var(--accent);
+  color: var(--ground);
+}
+.key[data-down] {
+  translate: 0 5px;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px 0 24px;
+}
+.play {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  background: var(--ivory);
+  color: var(--ground);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.playMore {
+  white-space: pre;
+}
+.play:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.playMark {
+  width: 12px;
+  height: 14px;
+  margin-right: 12px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.playMark[data-playing] {
+  height: 12px;
+  clip-path: none;
+}
+.playTime {
+  margin-left: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pick select {
+  min-height: 48px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid color-mix(in oklab, var(--ivory) 45%, var(--ground));
+  border-radius: 0;
+  background: var(--ground);
+  color: var(--ivory);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.play:focus-visible,
+.pick select:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .key {
+    transition:
+      translate 90ms,
+      background-color 90ms;
+  }
+  .hole,
+  .slot,
+  .row {
+    transition: background-color 260ms;
+  }
+  .row[data-now],
+  .row[data-now] .hole,
+  .opening[data-now] .slot {
+    transition-duration: 0s;
+  }
+}
+
+/* ── Narrower ────────────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .stage {
+    --rail: 0px;
+    --lane-w: clamp(9px, 2.5vw, 22px);
+  }
+  .rail,
+  .readout {
+    display: none;
+  }
+  .release {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 6px;
+  }
+  .barGrid {
+    grid-template-columns: calc(12 * var(--lane-w)) minmax(0, 1fr);
+    padding-left: 6px;
+  }
+  .words,
+  .title {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .kind {
+    padding-left: calc(12 * var(--lane-w) + 14px);
+    padding-right: 14px;
+  }
+  .controls {
+    gap: 8px;
+    padding: 0 12px 0 14px;
+  }
+}
+/* Too narrow to name or to tap: the keys only show what is playing, and the
+   menu does the picking. */
+@media (max-width: 720px) {
+  /* One row, pulled along by hand: the roll is what the page is for. */
+  .shelf {
+    flex-wrap: nowrap;
+    margin-inline: -16px;
+    padding: 0 16px 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .shelf li {
+    flex: none;
+  }
+  .keys {
+    height: 64px;
+    pointer-events: none;
+  }
+  .key {
+    height: 60px;
+    padding: 0;
+    border-radius: 0 0 2px 2px;
+  }
+  .key span {
+    display: none;
+  }
+  .key:is([data-lane='1'], [data-lane='3'], [data-lane='6'], [data-lane='8'], [data-lane='10']) {
+    height: 42px;
+  }
+  .playMore,
+  .playTime {
+    display: none;
+  }
+  .play {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+  .pick {
+    flex: 1;
+    min-width: 0;
+  }
+  .pick select {
+    width: 100%;
+    min-height: 44px;
+  }
+  .leader {
+    padding-top: 140px;
+  }
+}

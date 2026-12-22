@@ -29,10 +29,10 @@ export interface ObsUrlState {
   view: ObsView | null;
 }
 
-export const COLOR_IDS: readonly ColorBy[] = [
+const COLOR_IDS: readonly ColorBy[] = [
   'energy', 'confidence', 'source', 'analysis', 'loudness', 'pace', 'vocal', 'plays', 'aired', 'era',
 ];
-export const DEFAULT_COLOR: ColorBy = 'energy';
+const DEFAULT_COLOR: ColorBy = 'energy';
 
 const ENERGY_IDS = new Set(['low', 'medium', 'high']);
 const CAMELOT = /^(?:[1-9]|1[0-2])[AB]$/;

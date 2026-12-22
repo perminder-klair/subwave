@@ -54,7 +54,7 @@ export async function fetchAdminThemes(
 // Theme mutation receipts intentionally omit `active`. Always replace the
 // shared entry with the authoritative GET before another route can consume it;
 // preserving the previous id can leave Shows pointing at a removed theme.
-export async function refetchAdminThemes(
+async function refetchAdminThemes(
   client: QueryClient,
   adminFetch: AdminFetch,
 ): Promise<AdminThemesData> {

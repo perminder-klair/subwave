@@ -15,10 +15,6 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { THEME_TOKEN_KEYS, tokenType, isValidTokenValue } from './theme-tokens.js';
 
-// Re-exported so existing importers (e.g. the AI theme-fill prompt in
-// llm/internal/prompts/generate.ts) keep resolving it from this module.
-export { THEME_TOKEN_KEYS };
-
 const TokenMapSchema = z.record(z.string(), z.string()).transform((rec, ctx) => {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(rec)) {
@@ -69,7 +65,7 @@ function loadBuiltins(): Theme[] {
   return themes;
 }
 
-export const BUILTIN_THEMES: Theme[] = loadBuiltins();
+const BUILTIN_THEMES: Theme[] = loadBuiltins();
 const BUILTIN_IDS = new Set(BUILTIN_THEMES.map(t => t.id));
 
 export const DEFAULT_THEME_ID =
@@ -79,7 +75,7 @@ export const DEFAULT_THEME_ID =
 
 // Seeded into state/themes/README.md on first read so operators editing the
 // folder directly have the format reference at hand.
-export const USER_THEMES_README = `# Custom themes
+const USER_THEMES_README = `# Custom themes
 
 Drop \`.json\` files in this directory to add themes to the SUB/WAVE picker.
 
@@ -217,7 +213,7 @@ export async function isValidThemeId(id: string): Promise<boolean> {
 // Turn a human name into a valid theme id (lowercase, dash-separated, ≤32
 // chars, leading alphanumeric) so the create form can derive one when the
 // operator doesn't supply it. Falls back to "theme" if nothing survives.
-export function slugifyThemeId(name: string): string {
+function slugifyThemeId(name: string): string {
   const slug = String(name || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')

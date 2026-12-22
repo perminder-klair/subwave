@@ -107,7 +107,6 @@
     --scrollbar: rgba(22, 20, 18, 0.25);
     --scrollbar-hover: rgba(22, 20, 18, 0.5);
     --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.15);
-    --grain-color: 0.4 0.35 0.3; /* feColorMatrix RGB triplet for paper grain */
     --grain-alpha: 0.4;
     --grain-blend: multiply;
     color-scheme: light;
@@ -225,7 +224,6 @@
         --scrollbar: rgba(236, 230, 220, 0.25);
         --scrollbar-hover: rgba(236, 230, 220, 0.5);
         --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.7);
-        --grain-color: 0.55 0.5 0.45;
         --grain-alpha: 0.25;
         --grain-blend: screen;
         /* Admin page deepens slightly in dark mode. */
@@ -250,7 +248,6 @@
     --scrollbar: rgba(236, 230, 220, 0.25);
     --scrollbar-hover: rgba(236, 230, 220, 0.5);
     --drawer-shadow: -30px 0 60px -20px rgba(0, 0, 0, 0.7);
-    --grain-color: 0.55 0.5 0.45;
     --grain-alpha: 0.25;
     --grain-blend: screen;
     --page-bg: color-mix(in oklab, var(--bg) 88%, var(--ink));
@@ -294,15 +291,10 @@ body {
 
 /* font-optical-sizing:auto lets Fraunces' opsz axis tune contrast to the rendered
    size — delicate at body, dramatic at the masthead. */
-.bs-wordmark,
-.bs-hero-title,
 .bs-section h2,
 .bs-setup-hero h1,
 .bs-step-body h3,
-.bs-navidrome-copy h2,
 .bs-news-hero h1,
-.bs-news-lead-headline,
-.bs-news-headline,
 .bs-article-head h1,
 .bs-prose h2,
 .bs-prose h3,
@@ -311,8 +303,8 @@ body {
     font-optical-sizing: auto;
 }
 
-/* The masthead wordmark + news-hero H1 relax their letter-spacing at their own
-   definitions below (those win the cascade): the tight tracking tuned for mono
+/* The news-hero H1 relaxes its letter-spacing at its own
+   definition below (that wins the cascade): the tight tracking tuned for mono
    crowds Fraunces' serifs. */
 
 /* Data face — anything that needs tabular, fixed-advance glyphs. */
@@ -323,8 +315,6 @@ body {
 .admin-root .track-row .dur,
 .admin-root .log .t,
 .admin-root .term,
-.bs-news-ver,
-.bs-frame-url,
 .bs-code,
 .bs-code-inline,
 .bs-code-lang,
@@ -482,16 +472,6 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
     animation: sw-ripple 2s ease calc(var(--i, 0) * 0.2s) infinite;
 }
 
-@keyframes sw-success-in {
-    from {
-        opacity: 0;
-        transform: translateY(6px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
 @keyframes sw-pulse {
     0%,
     100% {
@@ -500,9 +480,6 @@ html[data-finish="misregister"]:not(.lite):not(.webkit) .sw-theme-stage {
     50% {
         opacity: 1;
     }
-}
-.sw-success-in {
-    animation: sw-success-in 240ms ease-out both;
 }
 .sw-pulse {
     animation: sw-pulse 1.4s ease-in-out infinite;
@@ -1051,11 +1028,6 @@ html.lite .sw-ripple-circle {
     font-weight: 800;
     text-wrap: balance;
 }
-.v3-subtitle {
-    font-size: clamp(16px, 2vw, 28px);
-    letter-spacing: 0; /* sans needs no tracking at body/subhead sizes */
-    font-weight: 500;
-}
 .v3-eyebrow {
     font-size: 11px;
     letter-spacing: 0.18em; /* tracked uppercase label (sans) */
@@ -1314,15 +1286,6 @@ html.lite .sw-ripple-circle {
     background-image: radial-gradient(var(--accent) 1.3px, transparent 1.5px);
 }
 
-/* MASTHEAD NAV — inside the broadsheet header, between the rules. */
-.bs-masthead-nav {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    padding: 4px 0px 4px;
-    flex-wrap: wrap;
-}
 .bs-masthead-link {
     font-size: 11px;
     letter-spacing: 0.3em;
@@ -1335,32 +1298,6 @@ html.lite .sw-ripple-circle {
 }
 .bs-masthead-link:hover {
     color: var(--accent);
-}
-.bs-masthead-sep {
-    color: var(--muted);
-    font-size: 11px;
-}
-
-/* The separator is a ::after on this wrapper so it travels with its own word — as
-   a sibling flex item it could wrap to the start of the next line. */
-.bs-masthead-item {
-    display: inline-flex;
-    align-items: center;
-}
-.bs-masthead-item:not(:last-child)::after {
-    content: '·';
-    /* The row's 14px gap used to sit on both sides of a standalone dot, so the
-       dot needs that 14px in front and the row gap supplies the space after. */
-    margin-left: 14px;
-    color: var(--muted);
-    font-size: 11px;
-    line-height: 1;
-}
-
-/* Use an element-qualified, unlayered selector to override the later .bs-paper stacking and keep
-   the Community dropdown above main. */
-header.bs-masthead-lift {
-    z-index: 40;
 }
 
 /* Masthead "Community" dropdown (components/landing/CommunityMenu.tsx, on the
@@ -1399,86 +1336,11 @@ header.bs-masthead-lift {
     transform: rotate(180deg);
 }
 
-/* The panel hangs off the Item rather than a shared viewport (see the note in
-   components/ui/navigation-menu.tsx), so the Item is the positioning context. */
-.bs-masthead-menu li {
-    position: relative;
-}
-.bs-masthead-panel {
-    position: absolute;
-    top: calc(100% + 10px);
-    /* Centred on the trigger, then clamped into the viewport on narrow screens
-       so the panel can't hang off the edge of a phone. */
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 30;
-    max-width: calc(100vw - 24px);
-}
-.bs-masthead-panel-list {
-    list-style: none;
-    margin: 0;
-    padding: 6px;
-    display: grid;
-    gap: 2px;
-    width: 272px;
-    max-width: 100%;
-    /* --surface is near-identical to the page on every theme, which left the panel
-       looking like unstyled text over the article. The border and hard shadow
-       separate it, so the fill is the plain opaque page colour. */
-    background: var(--bg);
-    border: 1px solid var(--ink);
-    /* Hard offset, no blur. */
-    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.18);
-}
-.bs-masthead-panel-item {
-    display: grid;
-    gap: 1px;
-    padding: 9px 11px;
-    text-decoration: none;
-    color: var(--ink);
-    transition: background-color 160ms ease;
-}
-.bs-masthead-panel-item:hover,
-.bs-masthead-panel-item:focus-visible {
-    background: rgba(0, 0, 0, 0.05);
-    outline: none;
-}
-.bs-masthead-panel-tag {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-masthead-panel-item:hover .bs-masthead-panel-tag {
-    color: var(--accent);
-}
-.bs-masthead-panel-title {
-    font-family: var(--font-display), Georgia, serif;
-    font-size: 19px;
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.01em;
-}
-.bs-masthead-panel-blurb {
-    font-size: 12px;
-    line-height: 1.45;
-    color: var(--muted);
-}
-
-/* Hide Community below 640px; its destinations remain in Back Pages. display:none also removes its separator. */
-@media (max-width: 639px) {
-    .bs-masthead-community {
-        display: none;
-    }
-}
+/* The panel and its contents are drawn by landing.module.css (cm*). */
 
 /* Phone: tighten type and gap so the remaining five hold one line down to
    ~360px. Verified at 360/375/390/430. */
 @media (max-width: 560px) {
-    .bs-masthead-nav {
-        gap: 8px 10px;
-    }
     .bs-masthead-link,
     .bs-masthead-trigger {
         font-size: 10px;
@@ -1498,45 +1360,7 @@ header.bs-masthead-lift {
     z-index: 1;
 }
 
-/* 3-column grid keeps the wordmark optically centred between the VOL dateline and
-   the ON AIR status. Below 560px the wordmark drops to its own centred line. */
-.bs-masthead-head {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: end;
-    gap: 24px;
-    padding: 24px 0 8px;
-}
-.bs-masthead-meta {
-    min-width: 0;
-}
-.bs-masthead-mark {
-    text-align: center;
-}
-.bs-masthead-status {
-    justify-content: flex-end;
-}
 @media (max-width: 560px) {
-    .bs-masthead-head {
-        align-items: center;
-        gap: 10px;
-        padding: 16px 0 4px;
-    }
-    /* Dateline + ON AIR status drop on mobile so the theme toggle and wordmark
-       sit together on one row. */
-    .bs-masthead-issue {
-        display: none;
-    }
-    .bs-masthead-status {
-        display: none;
-    }
-    .bs-wordmark {
-        font-size: clamp(38px, 13vw, 64px);
-    }
-    /* Tighten the nav so all five items stay on one row on narrow phones. */
-    .bs-masthead-nav {
-        gap: 7px;
-    }
     .bs-masthead-link {
         letter-spacing: 0.12em;
     }
@@ -1544,154 +1368,8 @@ header.bs-masthead-lift {
 
 /* ~320px (iPhone SE) needs a tighter step or the GitHub link drops to a row 2. */
 @media (max-width: 360px) {
-    .bs-masthead-nav {
-        gap: 5px;
-    }
     .bs-masthead-link {
         letter-spacing: 0.06em;
-    }
-}
-
-/* Masthead wordmark. Tracking relaxed from the old mono -0.04em so the serifs
-   don't collide at display size. */
-.bs-wordmark {
-    font-size: clamp(48px, 9vw, 128px);
-    line-height: 0.85;
-    letter-spacing: -0.015em;
-    font-weight: 900;
-    text-transform: uppercase;
-}
-
-/* Off-register ink plate behind the nameplate. Em offsets so the drift scales
-   with the clamp()ed wordmark; hover pulls it into register, and reduced-motion
-   readers get the settled plate outright. */
-.bs-wordmark-plate {
-    text-shadow: 0.032em 0.026em 0 color-mix(in oklab, var(--accent) 42%, transparent);
-    transition: text-shadow 280ms ease;
-}
-.bs-wordmark-plate:hover {
-    text-shadow: 0 0 0 color-mix(in oklab, var(--accent) 42%, transparent);
-}
-@media (prefers-reduced-motion: reduce) {
-    .bs-wordmark-plate,
-    .bs-wordmark-plate:hover {
-        text-shadow: none;
-        transition: none;
-    }
-}
-
-.bs-wordmark-slash {
-    position: relative;
-    display: inline-block;
-    /* Symmetric padding keeps the mark optically centred while it spreads. */
-    transition: padding 420ms cubic-bezier(0.34, 1.3, 0.4, 1);
-}
-.bs-wordmark-plate:hover .bs-wordmark-slash {
-    padding: 0 0.09em;
-}
-.bs-wordmark-slash-glyph {
-    display: inline-block;
-    transition:
-        opacity 300ms ease,
-        transform 380ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-.bs-wordmark-plate:hover .bs-wordmark-slash-glyph {
-    opacity: 0;
-    transform: rotate(114deg) scale(0.5);
-}
-.bs-wordmark-disc {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 0.56em;
-    height: 0.56em;
-    /* -0.28em centres the box; +0.006em drops it onto the caps' optical
-       centre (baseline minus half the measured cap-ink height). */
-    margin: -0.274em 0 0 -0.28em;
-    transform: scale(0.3);
-    opacity: 0;
-    pointer-events: none;
-    transition:
-        opacity 300ms ease,
-        transform 420ms cubic-bezier(0.34, 1.3, 0.4, 1);
-}
-.bs-wordmark-plate:hover .bs-wordmark-disc {
-    opacity: 1;
-    transform: scale(1);
-}
-.bs-wordmark-disc-face {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    border: 1px solid var(--ink);
-    background: repeating-conic-gradient(
-        from 0deg,
-        var(--ink) 0deg 9deg,
-        transparent 9deg 18deg
-    );
-    position: relative;
-    /* Always turning (it's invisible at rest), so the disc arrives mid-spin
-       instead of starting from a standstill. */
-    animation: bs-dj-spin 4s linear infinite;
-}
-.bs-wordmark-disc-face::after {
-    content: "";
-    position: absolute;
-    inset: 33%;
-    background: var(--accent);
-    border-radius: 50%;
-    box-shadow: 0 0 0 1px var(--bg);
-}
-@media (prefers-reduced-motion: reduce) {
-    /* No morph for reduced-motion readers — the slash simply stays put. */
-    .bs-wordmark-disc {
-        display: none;
-    }
-    .bs-wordmark-slash,
-    .bs-wordmark-plate:hover .bs-wordmark-slash {
-        transition: none;
-        padding: 0;
-    }
-    .bs-wordmark-slash-glyph,
-    .bs-wordmark-plate:hover .bs-wordmark-slash-glyph {
-        transition: none;
-        opacity: 1;
-        transform: none;
-    }
-}
-
-/* Motto rule — replaces the plain .bs-rule in the masthead, so it must keep
-   reading as a rule at a glance. */
-.bs-masthead-motto {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--accent);
-    font-size: 10px;
-}
-.bs-masthead-motto::before,
-.bs-masthead-motto::after {
-    content: "";
-    flex: 1;
-    height: 1px;
-    background: var(--ink);
-}
-.bs-masthead-motto-text {
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    white-space: nowrap;
-}
-@media (max-width: 560px) {
-    .bs-masthead-motto {
-        gap: 8px;
-    }
-    .bs-masthead-motto-text {
-        font-size: 9px;
-        letter-spacing: 0.14em;
     }
 }
 
@@ -1723,29 +1401,6 @@ header.bs-masthead-lift {
     height: 1px;
     background: var(--ink);
     width: 100%;
-}
-.bs-rule-double {
-    height: 5px;
-    width: 100%;
-    border-top: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-}
-
-/* Vertical column rule — used between the lead story and right rail. */
-.bs-column-rule {
-    width: 1px;
-    background: var(--separator-strong);
-    align-self: stretch;
-}
-
-/* Drop cap — sits on the baseline of the first three lines. */
-.bs-drop-cap::first-letter {
-    font-size: 3.6em;
-    line-height: 0.85;
-    float: left;
-    font-weight: 800;
-    color: var(--accent);
-    padding: 4px 8px 0 0;
 }
 
 /* LIVE dot — pulsing vermilion. */
@@ -1804,26 +1459,6 @@ header.bs-masthead-lift {
     color: var(--ink);
 }
 
-/* Outlined twin of .bs-tune for a secondary CTA. Defined after .bs-tune:hover so
-   its hover wins the equal-specificity match. */
-.bs-tune--ghost {
-    background: transparent;
-    color: var(--ink);
-}
-.bs-tune--ghost:hover {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: var(--bg);
-}
-
-/* Hero CTA row — left-aligned button pair under the article deck. */
-.bs-hero-cta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-top: 6px;
-}
-
 /* Ghost link — used for "Open full player", footer links. */
 .bs-link {
     color: var(--ink);
@@ -1838,167 +1473,7 @@ header.bs-masthead-lift {
     border-color: var(--accent);
 }
 
-/* Two-column landing grid — the fold split. */
-.bs-grid-split {
-    display: grid;
-    grid-template-columns: minmax(0, 6fr) 1px minmax(0, 6fr);
-    gap: clamp(20px, 3vw, 40px);
-    align-items: flex-start;
-}
-
-@media (max-width: 900px) {
-    .bs-grid-split {
-        grid-template-columns: 1fr;
-    }
-    .bs-grid-split .bs-column-rule {
-        display: none;
-    }
-}
-
 /* FRAME — browser-window mock around the embedded /listen iframe. */
-.bs-frame {
-    width: 100%;
-    border: 1px solid var(--ink);
-    background: color-mix(in oklab, var(--bg) 90%, var(--ink));
-    box-shadow:
-        0 0 0 1px var(--bg),
-        0 30px 80px -30px rgba(0, 0, 0, 0.35),
-        0 8px 24px -16px rgba(0, 0, 0, 0.2);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    position: relative;
-    isolation: isolate;
-}
-:root[data-theme="dark"] .bs-frame,
-:root:not([data-theme="light"]) .bs-frame {
-    box-shadow:
-        0 0 0 1px var(--bg),
-        0 30px 80px -30px rgba(0, 0, 0, 0.8),
-        0 8px 24px -16px rgba(0, 0, 0, 0.6);
-}
-
-/* Station tabs — picking one retunes the embedded demo player. */
-.bs-frame-tabs {
-    display: flex;
-    align-items: flex-end;
-    gap: 4px;
-    padding: 8px 10px 0;
-    background: color-mix(in oklab, var(--bg) 80%, var(--ink));
-    border-bottom: 1px solid var(--ink);
-    overflow-x: auto;
-    /* overflow-x: auto alone forces overflow-y auto too, and the tabs' -1px fuse
-       margin leaves 1px of vertical overflow — enough for a trackpad to scroll
-       the strip up/down. Sideways only. */
-    overflow-y: hidden;
-    scrollbar-width: none;
-    position: relative;
-    z-index: 2;
-}
-.bs-frame-tabs::-webkit-scrollbar {
-    display: none;
-}
-.bs-frame-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 7px 14px 8px;
-    margin-bottom: -1px; /* active tab fuses with the bar below */
-    border: 1px solid transparent;
-    border-bottom: none;
-    background: transparent;
-    color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    cursor: pointer;
-    flex: 0 0 auto;
-}
-.bs-frame-tab:hover {
-    color: var(--ink);
-}
-.bs-frame-tab[data-active] {
-    background: color-mix(in oklab, var(--bg) 90%, var(--ink));
-    border-color: var(--ink);
-    color: var(--ink);
-}
-.bs-frame-tab-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--separator-strong);
-    flex: 0 0 auto;
-}
-.bs-frame-tab[data-active] .bs-frame-tab-dot {
-    background: var(--accent);
-}
-
-.bs-frame-bar {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    gap: 16px;
-    padding: 10px 14px;
-    background: color-mix(in oklab, var(--bg) 90%, var(--ink));
-    border-bottom: 1px solid var(--ink);
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    position: relative;
-    z-index: 2;
-}
-
-.bs-frame-dots {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-}
-.bs-frame-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    border: 1px solid var(--ink);
-    background: transparent;
-    display: inline-block;
-}
-.bs-frame-dot[data-tone="r"] {
-    background: var(--accent);
-    border-color: var(--accent);
-}
-.bs-frame-dot[data-tone="y"] {
-    background: transparent;
-}
-.bs-frame-dot[data-tone="g"] {
-    background: var(--ink);
-}
-
-.bs-frame-url {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0;
-    padding: 6px 12px;
-    background: color-mix(in oklab, var(--ink) 6%, transparent);
-    border: 1px solid var(--separator-strong);
-    font-size: 11px;
-    letter-spacing: 0.03em;
-    color: var(--ink);
-    font-weight: 500;
-    max-width: 360px;
-    margin: 0 auto;
-}
-
-.bs-frame-live {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 10px;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    color: var(--accent);
-    font-weight: 700;
-}
 
 .bs-frame-screen {
     position: relative;
@@ -2023,44 +1498,8 @@ header.bs-masthead-lift {
         aspect-ratio: auto;
         height: 560px;
     }
-    .bs-frame-url {
-        max-width: 200px;
-        font-size: 10px;
-    }
-    .bs-frame-live span:not(.bs-live-dot) {
-        display: none;
-    }
 }
 
-/* HERO — tagline above, live frame in the middle, caption beneath. */
-.bs-hero {
-    display: flex;
-    flex-direction: column;
-    gap: clamp(24px, 4vw, 48px);
-    /* Padding on top only, so the feature strip sits evenly between its own top
-       rule and the rule below it. */
-    padding: clamp(16px, 2.5vw, 32px) 0 clamp(8px, 1.5vw, 16px);
-}
-.bs-hero-head {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-}
-.bs-hero-title {
-    margin: 0;
-    font-size: clamp(36px, 5.4vw, 76px);
-    line-height: 0.98;
-    letter-spacing: -0.02em; /* display serif — relaxed from mono-era -0.035em */
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-hero-deck {
-    margin: 0;
-    font-size: clamp(15px, 1.4vw, 19px);
-    line-height: 1.5;
-    color: var(--muted);
-    max-width: 64ch;
-}
 /* SECTION — vertical content blocks between hero and footer. */
 .bs-section {
     display: flex;
@@ -2088,177 +1527,9 @@ header.bs-masthead-lift {
     color: var(--muted);
 }
 
-/* Section tempo + band modifiers: --tight compresses a quiet section, --band
-   breaks out to full viewport width, --tinted prints on the accent tint. */
+/* --tight compresses a quiet section. */
 .bs-section--tight {
     padding: clamp(28px, 4vw, 48px) 0;
-}
-/* Full-bleed breakout past .bs-paper's centred column: percentages resolve
-   against the paper's content box, so the margin pulls the band to the viewport
-   edges and the padding walks content back. body{overflow-x:clip} absorbs the
-   scrollbar-width overshoot. */
-.bs-section--band {
-    margin-inline: calc(50% - 50vw);
-    padding-inline: calc(50vw - 50%);
-}
-/* A band's edges carry the visual break — the next section's hairline would
-   double it. */
-.bs-section--band + .bs-section {
-    border-top: 0;
-}
-.bs-section--tinted {
-    /* Raw accent-soft reads too strong as a full band; walked 40% back to paper. */
-    background: color-mix(in oklab, var(--accent-soft) 60%, var(--bg));
-    border-block: 1px solid var(--ink);
-    padding-block: clamp(48px, 6vw, 80px);
-}
-
-.bs-whatis-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: clamp(20px, 3vw, 36px);
-}
-/* Unboxed editorial card — a text block under a hairline rule, deliberately not
-   a bordered/filled box. */
-.bs-whatis-card {
-    padding: 24px 0 0;
-    border-top: 1px solid var(--separator-strong);
-}
-@media (max-width: 720px) {
-    .bs-whatis-grid {
-        grid-template-columns: 1fr;
-        gap: 28px;
-    }
-}
-
-/* Seam sheet — each swappable seam opens with a dotted patch leader (mono tag,
-   leader dots, seam name in the second ink), then copy with a FITS rail beside
-   it. Not a card grid. */
-.bs-seam {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 220px;
-    gap: 10px clamp(32px, 4vw, 64px);
-    padding: 26px 0 30px;
-}
-.bs-seam-rule {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-}
-.bs-seam-tag,
-.bs-seam-name {
-    font-family: var(--mono-font), monospace;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    white-space: nowrap;
-}
-.bs-seam-tag {
-    color: var(--ink);
-}
-.bs-seam-name {
-    color: var(--accent-2);
-}
-.bs-seam-lead {
-    flex: 1;
-    min-width: 40px;
-    border-bottom: 2px dotted color-mix(in oklab, var(--ink) 35%, transparent);
-    transform: translateY(-4px);
-}
-.bs-seam h3 {
-    margin: 4px 0 10px;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.15;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-}
-.bs-seam-copy p {
-    margin: 0;
-    max-width: 64ch;
-    font-size: 14px;
-    line-height: 1.6;
-    color: var(--muted);
-}
-.bs-seam-fits {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    gap: 6px;
-    padding-top: 10px;
-}
-.bs-seam-fits-cap {
-    width: 100%;
-    margin: 0 0 2px;
-    font-family: var(--mono-font), monospace;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-@media (max-width: 780px) {
-    .bs-seam {
-        grid-template-columns: 1fr;
-        gap: 10px 0;
-    }
-    .bs-seam-fits {
-        padding-top: 4px;
-    }
-}
-
-/* Console directory — a numbered index of the console's real departments (same
-   names as the console nav) in ruled rows, not a card grid. */
-.bs-desk-ledger {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: clamp(28px, 4vw, 64px);
-    border-top: 1px solid var(--ink);
-}
-.bs-desk-row {
-    display: grid;
-    grid-template-columns: 76px minmax(0, 1fr);
-    gap: 18px;
-    align-items: start;
-    padding: 22px 0;
-    border-bottom: 1px solid var(--separator-strong);
-}
-.bs-desk-no {
-    font-family: var(--mono-font), monospace;
-    font-size: 32px;
-    font-weight: 800;
-    line-height: 0.9;
-    letter-spacing: -0.02em;
-    font-variant-numeric: tabular-nums;
-    color: color-mix(in oklab, var(--ink) 22%, var(--bg));
-}
-.bs-desk-dept {
-    margin-top: 7px;
-    font-family: var(--mono-font), monospace;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--accent-2);
-}
-.bs-desk-row h3 {
-    margin: 0 0 6px;
-    font-size: 17px;
-    line-height: 1.25;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-}
-.bs-desk-row p {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
-}
-@media (max-width: 860px) {
-    .bs-desk-ledger {
-        grid-template-columns: 1fr;
-    }
 }
 
 /* MEET THE VOICES — spinning vinyl glyph and persona card grid. */
@@ -2348,102 +1619,6 @@ header.bs-masthead-lift {
 @media (prefers-reduced-motion: reduce) {
     .player-mark[data-spinning='true'] {
         animation: none;
-    }
-}
-
-/* Air log — DJ habits printed as one hour of broadcast, the way the dash booth
-   log prints it: mono timestamp + kind chip on a right-aligned rail, the habit
-   beside it, one hairline spine with a tick per entry. Not a card grid. */
-.bs-airlog-cap {
-    margin: 0 0 2px;
-    font-family: var(--mono-font), monospace;
-    font-size: 11px;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-airlog-entry {
-    display: grid;
-    grid-template-columns: 108px minmax(0, 1fr);
-    gap: 0 26px;
-}
-.bs-airlog-when {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 7px;
-    padding-top: 24px;
-    font-family: var(--mono-font), monospace;
-    font-size: 13px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink);
-}
-.bs-airlog-tag {
-    display: inline-block;
-    padding: 2px 8px;
-    border: 1px solid currentColor;
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-}
-.bs-airlog-tag[data-kind="pick"] {
-    color: var(--accent);
-}
-.bs-airlog-tag[data-kind="link"] {
-    color: var(--accent-2);
-}
-.bs-airlog-tag[data-kind="handoff"] {
-    color: var(--ink);
-}
-.bs-airlog-body {
-    position: relative;
-    border-left: 1px solid var(--separator-strong);
-    padding: 24px 0 26px 26px;
-}
-.bs-airlog-body::before {
-    content: "";
-    position: absolute;
-    left: -3px;
-    top: 31px;
-    width: 5px;
-    height: 5px;
-    background: var(--ink);
-}
-.bs-airlog-entry:last-child .bs-airlog-body {
-    padding-bottom: 6px;
-}
-.bs-airlog-body h3 {
-    margin: 0 0 8px;
-    font-size: clamp(19px, 2vw, 24px);
-    line-height: 1.15;
-    font-weight: 800;
-    letter-spacing: -0.015em;
-}
-.bs-airlog-body p {
-    margin: 0;
-    max-width: 62ch;
-    font-size: 14px;
-    line-height: 1.6;
-    color: var(--muted);
-}
-@media (max-width: 640px) {
-    .bs-airlog-entry {
-        grid-template-columns: 1fr;
-    }
-    .bs-airlog-when {
-        flex-direction: row;
-        align-items: center;
-        gap: 10px;
-        padding-top: 22px;
-    }
-    .bs-airlog-body {
-        border-left: 0;
-        padding: 10px 0 8px;
-    }
-    .bs-airlog-body::before {
-        display: none;
     }
 }
 
@@ -3135,201 +2310,6 @@ header.bs-masthead-lift {
     }
 }
 
-/* NAVIDROME — "works with your library" integration section. */
-.bs-navidrome {
-    gap: clamp(28px, 4vw, 44px);
-}
-
-.bs-navidrome-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-    gap: clamp(32px, 5vw, 64px);
-    align-items: start;
-}
-@media (max-width: 900px) {
-    .bs-navidrome-grid {
-        grid-template-columns: 1fr;
-    }
-}
-
-.bs-navidrome-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-}
-.bs-navidrome-copy h2 {
-    margin: 0;
-    font-size: clamp(28px, 3.4vw, 44px);
-    line-height: 1.05;
-    letter-spacing: -0.015em; /* mid heading */
-    font-weight: 800;
-    max-width: 18ch;
-}
-.bs-navidrome-copy p {
-    margin: 0;
-    font-size: clamp(14px, 1.2vw, 16px);
-    line-height: 1.55;
-}
-.bs-navidrome-copy p.muted {
-    color: var(--muted);
-    max-width: 56ch;
-}
-
-.bs-navidrome-bullets {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-.bs-navidrome-bullets li {
-    font-size: 13.5px;
-    line-height: 1.5;
-    color: var(--muted);
-    padding-left: 18px;
-    position: relative;
-}
-.bs-navidrome-bullets li::before {
-    content: "→";
-    position: absolute;
-    left: 0;
-    top: 0;
-    color: var(--accent);
-    font-weight: 700;
-}
-.bs-navidrome-bullets strong {
-    color: var(--ink);
-    font-weight: 700;
-}
-
-.bs-navidrome-cta {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    flex-wrap: wrap;
-    margin-top: 6px;
-}
-
-/* Pipe diagram on the right */
-.bs-navidrome-diagram {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-}
-
-.bs-pipe-card {
-    border: 1px solid var(--ink);
-    background: var(--bg);
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-.bs-pipe-card-accent {
-    background: var(--ink);
-    color: var(--bg);
-}
-.bs-pipe-card-accent .bs-pipe-sub {
-    color: color-mix(in oklab, var(--bg) 60%, transparent);
-}
-.bs-pipe-card-accent .bs-pipe-tag {
-    color: var(--accent);
-}
-
-.bs-pipe-tag {
-    font-size: 9px;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--muted);
-}
-.bs-pipe-row {
-    display: grid;
-    grid-template-columns: 36px 1fr auto;
-    gap: 12px;
-    align-items: center;
-}
-.bs-pipe-icon {
-    font-size: 20px;
-    color: var(--accent);
-    text-align: center;
-    width: 36px;
-    height: 36px;
-    border: 1px solid currentColor;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.bs-pipe-card-accent .bs-pipe-icon {
-    color: var(--accent);
-}
-.bs-pipe-name {
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-}
-.bs-pipe-sub {
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: var(--muted);
-}
-.bs-pipe-status {
-    font-size: 9px;
-    letter-spacing: 0.22em;
-    font-weight: 700;
-    color: var(--accent);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.bs-pipe-arrow {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 14px 16px;
-    font-size: 9px;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--muted);
-}
-.bs-pipe-line {
-    flex: 1;
-    height: 1px;
-    background: var(--separator-strong);
-    position: relative;
-}
-.bs-pipe-line::after {
-    content: "▼";
-    position: absolute;
-    right: -2px;
-    top: -7px;
-    color: var(--accent);
-    font-size: 8px;
-}
-
-.bs-navidrome-compat {
-    margin: 0;
-    padding-top: clamp(16px, 2vw, 24px);
-    border-top: 1px solid var(--separator-strong);
-    font-size: 12px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 4px;
-    line-height: 1.8;
-}
-.bs-navidrome-pill {
-    display: inline-block;
-    padding: 3px 9px;
-    border: 1px solid var(--separator-strong);
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    color: var(--ink);
-}
-
 /* ADMIN — every selector is scoped under `.admin-root` so the generic class names
    (.card / .btn / .tag / .input …) can't collide with Tailwind, the player (v3-)
    or the landing (bs-) layers. */
@@ -3342,7 +2322,6 @@ header.bs-masthead-lift {
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
     --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
-    --muted-2: color-mix(in oklab, var(--muted) 75%, var(--bg));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
        the note there) and are inherited; only --muted is overridden locally. */
 }
@@ -4205,7 +3184,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-hero-sub b { color: var(--ink); font-weight: 700; }
 
 /* coverage */
-.admin-root .lib-cov-big { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
 .admin-root .lib-bar {
     height: 8px; width: 100%;
     background: var(--field);
@@ -4391,10 +3369,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .admin-root .lib-pass.on .box svg { display: block; }
 .admin-root .lib-pass-name { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; display: block; color: var(--ink); }
 .admin-root .lib-pass-hint { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 3px; display: block; }
-.admin-root .lib-pass-note {
-    display: block; margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--separator-strong);
-    font-size: 11px; line-height: 1.5; color: var(--ink);
-}
 /* An option that rides on the step above it: indented, lighter, tucked under. */
 .admin-root .lib-pass.sub { width: auto; margin: -4px 0 0 26px; padding: 9px 12px; border-style: dashed; }
 .admin-root .lib-pass.sub.on { border-style: solid; }
@@ -4627,142 +3601,15 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     max-width: 60ch;
 }
 
-/* Dateline strip — category pill + date + version + reading time. */
-.bs-news-dateline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-news-tag {
-    display: inline-block;
-    padding: 2px 9px;
-    border: 1px solid var(--accent);
-    color: var(--accent);
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    font-weight: 700;
-}
-.bs-news-ver {
-    font-variant-numeric: tabular-nums;
-    color: var(--accent-2); /* version numbers as second-ink data */
-    font-weight: 700;
-}
-.bs-news-read {
-    color: var(--muted);
-}
-
-/* Lead story — the newest dispatch, the page's one boxed card. */
-.bs-news-lead {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: clamp(20px, 3vw, 32px);
-    background: var(--surface);
-    border: 1px solid var(--ink);
-    color: inherit;
-    text-decoration: none;
-}
-.bs-news-lead-headline {
-    margin: 0;
-    font-size: clamp(30px, 4.6vw, 56px);
-    line-height: 1.02;
-    letter-spacing: -0.02em; /* display serif */
-    font-weight: 800;
-    text-wrap: balance;
-    max-width: 20ch;
-    transition: color 120ms;
-}
-.bs-news-lead:hover .bs-news-lead-headline {
-    color: var(--accent);
-}
-.bs-news-lead-deck {
-    margin: 0;
-    font-size: clamp(16px, 1.5vw, 20px);
-    line-height: 1.5;
-    color: var(--muted);
-    max-width: 56ch;
-}
-
-/* "Read the full dispatch →" — accent call-to-action used on lead + cards. */
-.bs-news-more {
-    font-size: 11px;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--accent);
-    transition: gap 120ms;
-}
-
-/* Archive grid — the remaining dispatches, each under a top hairline. */
-.bs-news-grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: clamp(24px, 3vw, 44px);
-    padding-top: clamp(28px, 4vw, 44px);
-}
-.bs-news-item {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-.bs-news-headline {
-    margin: 0;
-    font-size: clamp(20px, 2.2vw, 26px);
-    line-height: 1.12;
-    letter-spacing: -0.01em; /* small heading */
-    font-weight: 800;
-    text-wrap: balance;
-}
-.bs-news-headline a {
-    color: var(--ink);
-    text-decoration: none;
-    transition: color 120ms;
-}
-.bs-news-headline a:hover {
-    color: var(--accent);
-}
-.bs-news-excerpt {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--muted);
-}
-.bs-news-item .bs-news-more {
-    margin-top: auto;
-}
 .bs-news-empty {
     padding: 40px 0;
     font-size: 15px;
     color: var(--muted);
 }
 
-/* Article page */
-.bs-news-back {
-    display: inline-block;
-    margin: clamp(16px, 3vw, 28px) 0 8px;
-    font-size: 11px;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    font-weight: 700;
-    color: var(--muted);
-    text-decoration: none;
-    transition: color 120ms;
-}
-.bs-news-back:hover {
-    color: var(--accent);
-}
+/* The long-form page head and prose, for /privacy and /terms, which stand
+   outside the shared header. The news pages are set in
+   components/news/*.module.css and share none of this. */
 .bs-article-head {
     display: flex;
     flex-direction: column;
@@ -5170,39 +4017,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     gap: 14px;
 }
 
-/* Community-skill card — the station-grid column, text-first. Reuses
-   .bs-stations-grid for layout. */
-.bs-skill-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--separator-strong);
-    min-width: 0;
-}
-.bs-skill-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-}
-.bs-skill-name {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: clamp(19px, 2vw, 24px);
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    line-height: 1.05;
-}
-.bs-skill-cadence {
-    flex: none;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
 .bs-skill-brief {
     display: block;
     margin: 0;
@@ -5252,38 +4066,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 }
 .bs-skill-brief-block[open] .bs-skill-brief-close {
     display: inline;
-}
-.bs-skill-tags {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.bs-skill-tag {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--muted);
-    border: 1px solid var(--separator-strong);
-    padding: 3px 7px;
-}
-.bs-skill-credit {
-    margin: 2px 0 0;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-}
-.bs-skill-credit-link {
-    font-weight: 700;
-    color: var(--accent);
-    text-decoration: underline;
-    text-decoration-thickness: 1.5px;
-    text-underline-offset: 2px;
 }
 
 /* Live strip — ON AIR + current track, or Offline / Checking. */
@@ -5501,7 +4283,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 16px 22px 12px; border-bottom: 1px solid var(--separator-strong); flex: none; }
 .observatory-root .stage-head > div:first-child { flex: 1; min-width: 0; }
 .observatory-root .stage-title { font-size: clamp(15px, 1.5vw, 21px); font-weight: 800; letter-spacing: -0.01em; line-height: 1.12; max-width: 34ch; margin-top: 5px; text-wrap: balance; }
-.observatory-root .stage-hint { flex: none; text-align: right; line-height: 1.8; padding-top: 4px; max-width: 130px; }
 .observatory-root .cmap { flex: 1; position: relative; min-height: 0; overflow: hidden; touch-action: none; }
 .observatory-root .cmap-svg { width: 100%; height: 100%; display: block; }
 .observatory-root .wire-line { stroke-dashoffset: 0; animation: obs-wirein 0.5s ease both; }
@@ -5561,25 +4342,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .tr-x { font-size: 8px; color: var(--muted); }
 
 /* song shape (per-track acoustic timeline) */
-.observatory-root .songshape { display: flex; flex-direction: column; gap: 7px; }
-.observatory-root .ss-row { display: flex; align-items: center; gap: 9px; }
-.observatory-root .ss-label { font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); width: 40px; flex: none; font-weight: 700; }
-.observatory-root .ss-lane { position: relative; flex: 1; background: var(--field); overflow: hidden; }
-.observatory-root .ss-lane-pace { height: 44px; }
-.observatory-root .ss-lane-thin { height: 12px; }
-.observatory-root .ss-pace-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.observatory-root .ss-pace { fill: var(--accent); fill-opacity: 0.22; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.observatory-root .ss-sect { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: 0.35; }
-.observatory-root .ss-intro { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--accent); }
-/* Outro (tail) marker on the pace lane: a cold end is a flat tint to the edge,
-   a fade-out a gradient that visually fades — mirrors what the audio does. */
-.observatory-root .ss-outro { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--muted); background: color-mix(in oklab, var(--ink) 14%, transparent); pointer-events: auto; }
-.observatory-root .ss-outro-fade { background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 26%, transparent), transparent); }
-.observatory-root .ss-swatch-outro { background: color-mix(in oklab, var(--ink) 30%, transparent); }
-.observatory-root .ss-swatch-outro.fade { background: linear-gradient(90deg, var(--accent), transparent); }
-.observatory-root .ss-vox { position: absolute; top: 2px; bottom: 2px; background: var(--accent); opacity: 0.8; }
-.observatory-root .ss-key { position: absolute; top: 0; bottom: 0; }
-.observatory-root .ss-note { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 .observatory-root .ss-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; padding-left: 49px; }
 .observatory-root .ss-legend-item { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .observatory-root .ss-swatch { width: 9px; height: 9px; flex: none; }
@@ -5606,10 +4368,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .dossier-head { display: flex; align-items: center; justify-content: space-between; }
 .observatory-root .dossier-back { border: 1px solid var(--ink); background: transparent; color: var(--ink); font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; padding: 7px 11px; cursor: pointer; }
 .observatory-root .dossier-back:hover { background: var(--ink); color: var(--bg); }
-.observatory-root .dossier-title-block { border-bottom: 1px solid var(--separator-strong); padding-bottom: 14px; }
 .observatory-root .dossier-title { font-size: clamp(24px, 2.6vw, 34px); font-weight: 800; letter-spacing: -0.02em; line-height: 1; margin: 6px 0 4px; text-wrap: balance; }
 .observatory-root .dossier-artist { font-size: 14px; font-weight: 500; color: var(--muted); }
-.observatory-root .dossier-strip { background: var(--bg); }
 .observatory-root .dossier-lyric { font-size: 13px; line-height: 1.6; font-weight: 400; color: var(--ink); font-style: normal; border-left: 2px solid var(--accent); padding-left: 12px; }
 .observatory-root .mixlist { display: flex; flex-direction: column; }
 .observatory-root .mix-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px dashed var(--separator-strong); background: transparent; border-left: 0; border-right: 0; border-top: 0; cursor: pointer; text-align: left; width: 100%; transition: background 0.12s; }
@@ -5620,7 +4380,6 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .mix-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .observatory-root .mix-artist { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .observatory-root .mix-meta { font-size: 10px; color: var(--muted); flex: none; }
-.observatory-root .dossier-foot { display: flex; flex-direction: column; gap: 4px; line-height: 1.6; padding-top: 4px; }
 
 /* tooltip */
 .obs-tip { position: fixed; z-index: 400; pointer-events: none; border: 1px solid var(--ink); background: var(--bg); padding: 9px 11px; min-width: 170px; max-width: 240px; box-shadow: 4px 4px 0 var(--separator-strong); font-family: var(--font-mono); color: var(--ink); }
@@ -5709,7 +4468,6 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
 .observatory-root .dossier-queue:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .observatory-root .dossier-queue:disabled { cursor: default; }
 .observatory-root .dossier-queue.done { background: var(--accent); color: var(--on-accent); opacity: 0.85; }
-.observatory-root .dossier-queue-err { margin-top: 6px; color: var(--accent); text-transform: none; letter-spacing: 0.04em; }
 
 /* keyboard focus on the map (tabIndex=0 — arrows pan, +/- zoom) */
 .observatory-root .cmap-galaxy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -5725,7 +4483,6 @@ html.lite .observatory-root .cmap-galaxy { --gx-glass: var(--bg); }
     .observatory-root:not(.obs-embed) .obs-rail { border-right: 0; border-bottom: 1px solid var(--ink); overflow-y: visible; }
     .observatory-root:not(.obs-embed) .obs-side { border-left: 0; overflow-y: visible; }
     .observatory-root:not(.obs-embed) .rail-foot { margin-top: 0; }
-    .observatory-root:not(.obs-embed) .stage-hint { display: none; }
 }
 
 /* Rail controls sit on booth glass, so an unfilled button reads as the glass
@@ -5925,9 +4682,6 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 .observatory-root .mix-row:disabled { cursor: default; opacity: 0.55; }
 .observatory-root .mix-row:disabled:hover { background: transparent; }
 
-.observatory-root .dossier-title-block.with-cover { display: flex; gap: 14px; align-items: flex-start; }
-.observatory-root .dossier-title-text { flex: 1; min-width: 0; }
-.observatory-root .dossier-cover .lib-thumb { width: 84px; height: 84px; font-size: 22px; }
 .observatory-root .dossier-blocked { border: 1px solid var(--danger); color: var(--danger); padding: 7px 10px; text-transform: none; letter-spacing: 0.04em; font-weight: 700; }
 .observatory-root .dossier-tools { display: flex; flex-direction: column; gap: 8px; }
 .observatory-root .dossier-tools .dossier-queue { margin-top: 0; flex: 1; }
@@ -5969,7 +4723,6 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 .sw-seg textarea:focus, .sw-seg input:focus { border-color: var(--accent) !important; }
 .sw-seg ::placeholder { color: var(--muted); opacity: 0.75; }
 .sw-seg .sw-ghost:hover { background: var(--ink-soft); }
-.sw-seg .sw-title:focus { border-bottom-color: var(--accent) !important; }
 .sw-seg .sw-dropcap::first-letter {
     font-size: 2.7em; font-weight: 800; float: left; line-height: 0.74;
     color: var(--accent); padding: 4px 9px 0 0;
@@ -5977,3 +4730,210 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
 /* Hairline dividers matching .card.is-flat, so the editor reads as one form. */
 .sw-seg .sw-section { border-top: 1px solid var(--soft-border); padding: 26px 0; }
 .sw-seg .sw-section:first-child { border-top: 0; padding-top: 0; }
+
+/* SITE REFRESH — the public pages under the shared header (manual, setup, news,
+   stations, apps, the community pages, cloud, 404) in the landing page's
+   language: the condensed display face in capitals, the header's side margins,
+   flat ink buttons. Everything here is scoped to .bs-paper, which the landing
+   page and the player do not use, and overrides the broadsheet rules above
+   rather than replacing them. */
+.bs-paper {
+    /* Every heading in here that asks for the display face gets the landing
+       page's. It has one weight, so a bolder request must not be faked. */
+    --font-display: var(--font-anton);
+    font-synthesis-weight: none;
+    max-width: none;
+    padding: 8px clamp(16px, 3.4vw, 48px) clamp(48px, 5vw, 72px);
+}
+.bs-paper .bs-section h2,
+.bs-paper .bs-setup-hero h1,
+.bs-paper .bs-step-body h3,
+.bs-paper .bs-news-hero h1 {
+    font-weight: 400;
+    font-style: normal;
+    letter-spacing: 0;
+    line-height: 0.98;
+    text-transform: uppercase;
+}
+.bs-paper .bs-setup-hero h1,
+.bs-paper .bs-news-hero h1 {
+    font-size: clamp(52px, 8.4vw, 120px);
+    line-height: 0.92;
+}
+.bs-paper .bs-section h2 {
+    font-size: clamp(36px, 4.6vw, 64px);
+    max-width: 26ch;
+}
+.bs-paper .bs-step-body h3 {
+    font-size: clamp(22px, 2.2vw, 28px);
+    line-height: 1.05;
+}
+/* The section label loses its hairline and its wide tracking. */
+.bs-paper .bs-eyebrow {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+}
+.bs-paper .bs-eyebrow::after {
+    display: none;
+}
+/* Sections part on the header's ink rule, not a hairline. */
+.bs-paper .bs-section {
+    border-top: 2px solid var(--ink);
+}
+/* Buttons: the landing page's flat ink block. */
+.bs-paper .bs-tune {
+    min-height: 52px;
+    padding: 0 24px;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+/* The closing strip on the stations, 404 and error pages. */
+.bs-paper .bs-station-cta {
+    align-items: center;
+}
+.bs-paper .bs-station-cta-copy {
+    font-size: clamp(24px, 2.6vw, 36px);
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.02;
+    text-transform: uppercase;
+}
+.bs-paper .bs-station-cta-link,
+.bs-paper .bs-station-cta-help {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.bs-paper .bs-station-cta-help {
+    color: var(--ink);
+}
+
+/* Previous / next, under a manual page. */
+.bs-paper .bs-manual-pagelinks {
+    border-top: 2px solid var(--ink);
+}
+.bs-paper .bs-manual-pagelink {
+    font-size: clamp(20px, 2vw, 26px);
+    font-family: var(--font-display);
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.05;
+    text-transform: uppercase;
+}
+.bs-paper .bs-manual-pagelink span {
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+}
+/* Lists in the guides read at body size, in ink, on a reading measure. Now the
+   pages run the full width, the old small grey lines ran far too long. */
+.bs-paper .bs-list {
+    max-width: 72ch;
+    padding-left: 22px;
+    color: var(--ink);
+    font-size: 16px;
+}
+.bs-paper .bs-list li {
+    margin-bottom: 8px;
+}
+.bs-paper .bs-list li::marker {
+    color: var(--accent);
+    font-weight: 800;
+}
+.bs-paper ol.bs-list {
+    list-style: decimal;
+}
+
+/* THE GUIDES (manual and setup): documentation, so it is set as a reading
+   page. One column on a reading measure beside the contents, headings a size
+   down from the showcase pages, body text at a size and colour to read, and
+   sections close enough together to follow. */
+.bs-paper .bs-manual-layout {
+    grid-template-columns: 220px minmax(0, 880px);
+}
+@media (max-width: 860px) {
+    .bs-paper .bs-manual-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.bs-paper .bs-manual-content .bs-setup-hero {
+    gap: 14px;
+    padding: clamp(20px, 3vw, 36px) 0 clamp(16px, 2vw, 24px);
+}
+.bs-paper .bs-manual-content .bs-setup-hero h1 {
+    font-size: clamp(44px, 5.4vw, 76px);
+    line-height: 0.95;
+}
+.bs-paper .bs-manual-content .bs-setup-hero p {
+    color: var(--ink);
+    font-size: clamp(18px, 1.5vw, 21px);
+    line-height: 1.45;
+}
+.bs-paper .bs-manual-content .bs-section {
+    gap: 14px;
+    padding: clamp(28px, 3.2vw, 40px) 0;
+}
+.bs-paper .bs-manual-content .bs-section h2 {
+    max-width: none;
+    font-size: clamp(28px, 2.8vw, 38px);
+    line-height: 1.02;
+}
+.bs-paper .bs-manual-content .bs-section > .bs-eyebrow {
+    margin-bottom: -6px;
+    font-size: 12px;
+}
+.bs-paper .bs-manual-content .bs-section p {
+    max-width: 72ch;
+    font-size: 17px;
+    line-height: 1.6;
+}
+/* Bulleted and numbered, each item a short paragraph of its own. */
+.bs-paper .bs-manual-content .bs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-left: 24px;
+    font-size: 17px;
+    line-height: 1.55;
+    list-style: square;
+}
+.bs-paper .bs-manual-content ol.bs-list {
+    list-style: decimal;
+}
+.bs-paper .bs-manual-content .bs-list li {
+    margin: 0;
+    padding-left: 4px;
+}
+.bs-paper .bs-manual-content .bs-kbd {
+    margin: 0 1px;
+}
+/* Boxes: the fast path, callouts and the split panels take the ink rule. */
+.bs-paper .bs-manual-content .bs-callout {
+    border-width: 2px;
+}
+.bs-paper .bs-manual-content .bs-faststart {
+    border-width: 2px 2px 2px 6px;
+}
+.bs-paper .bs-manual-content .bs-callout p,
+.bs-paper .bs-manual-content .bs-faststart p {
+    font-size: 16px;
+    line-height: 1.55;
+}
+.bs-paper .bs-manual-content .bs-manual-pagelinks {
+    margin-top: clamp(20px, 3vw, 36px);
+}
+.bs-paper .bs-manual-content .bs-doc-table {
+    font-size: 15px;
+}
+.bs-paper .bs-manual-content .bs-doc-table td {
+    color: var(--ink);
+}
+.bs-paper .bs-manual-content .bs-doc-table th {
+    border-bottom: 2px solid var(--ink);
+}

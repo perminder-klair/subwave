@@ -6,6 +6,19 @@ the matching section here before changing any of them.
 
 **Controller startup readiness.** The HTTP socket opens before asynchronous initialization, but `middleware/startup.ts` returns uncached HTTP 503 with `Retry-After: 1` until persisted settings, blocklist, session/queue recovery, orphaned tagger recovery and listener initialization have completed. `/health` uses the same barrier as the API, so Docker cannot advertise a ready controller that still accepts jobs ahead of its recovery pass. CORS preflight remains available. Do not open only the job routes early: settings writes and reads of privacy defaults also race hydration. Startup recovery must still terminate an actual old worker; ignoring a live pidfile would permit two writers. A held-read integration test in `scripts/startup-readiness.test.ts` proves early requests leave that pidfile alone and a post-ready managed reconciliation completes.
 
+**A shared upstream call carries its deadline over the body.** `fetchWithTimeout`
+stops its timer at the headers unless `bodyDeadline: true`, and undici then
+allows the body about 300 seconds. One stalled reply is one slow request until
+the call is shared, and these are: the forecast fetch behind every
+`/now-playing` poll and pick, the four cover-art slots, the single-flight
+Icecast poll. Measured against a server that sends headers and stops, each held
+its callers for 300 s under a 10, 5 and 3 s timeout. So a caller that reads the
+body passes `bodyDeadline`, and one that reads only the status cancels the body
+(`webhooks.ts`). A forecast past its 30 minutes is also handed out as it is for
+up to ten more while one refresh runs behind it, so listeners never wait on
+Open-Meteo; past that a caller waits, because on a station nobody polls the next
+caller is the DJ about to say the temperature. `scripts/stalled-upstream-body.test.ts`.
+
 The recurring trap: **`docker/broadcast-entrypoint.sh` and the AIO supervisor's
 `render_icecast()` / `bootstrap_state_dirs` must stay in lockstep.** Six things
 live in both — per-mount burst/queue sizing (with the `stream-mounts.json`
@@ -22,6 +35,18 @@ written by one helper, `write_state_marker`.
 
 Covers: the analyzer service and its two flavours, public persona disclosure,
 real listener IPs, the non-fatal state bootstrap, and multi-station profiles.
+
+**State that a stop or a crash must not lose.** `audience.json` and `likes.json`
+start empty when their file will not load, so the unreadable one is first
+renamed to `<file>.corrupt-<ms>` (`util/set-aside.ts`): the next save used to
+write over it, and `audience.json` was not written atomically, so a crash part
+way through a save cost all 60 days. Saves are debounced (0.5 s for the queue,
+20 s for the audience), and `state-flush.ts` writes what is still waiting before
+either `process.exit`, the shutdown's and the station switch's. It writes only
+what is pending: a stop before `queue.recover()` must not save an empty queue.
+`listeners.jsonl` keeps 30 days (`HISTORY_KEEP_DAYS`), trimmed by the hourly
+cleanup, because every read parses the whole file; the weekly recap needs 14.
+`scripts/state-persistence.test.ts`.
 
 `settings.stream.bufferSeconds` is the single source of truth for listener
 delay. Both Icecast renderers read the controller-written handoff file; neither
@@ -168,8 +193,10 @@ SASS. cu128 dropped those three, and CUDA 13 cannot emit them. The split
 stack's cu124 build came after the AIO's (#2280). Both indexes publish cp313
 wheels for the AIO's system Python 3.13 and cp311 for the standalone image.
 The two Dockerfiles share one `TORCH_CUDA` case. Keep the shared pins in
-lockstep (Demucs 4.0.1, transformers 5.13.0, CPU onnxruntime 1.27.0); the
-cu124 torch pin is the one exception. Neither ships diffq, so a quantised
+lockstep (Demucs 4.0.1, transformers 5.13.0, and the onnxruntime wheel each
+build takes: `onnxruntime-gpu` 1.27.0 on cu128, `onnxruntime-gpu` 1.20.2 on
+cu124, CPU `onnxruntime` 1.27.0 otherwise); cu124's torch and onnxruntime pins
+are the exceptions to one version everywhere. Neither ships diffq, so a quantised
 `DEMUCS_MODEL=*_q` loads `htdemucs` instead (`analyze_worker.py`
 `demucs_model()`). Chatterbox runs in a separate venv with its own upstream
 torch pin and Blackwell override,
@@ -252,7 +279,19 @@ image with no primary or two, and a build or architecture tag on more than one
 entry, because either races two jobs for one tag on a release. It also fails
 the AIO and analyzer CUDA images out of lockstep (`LOCKSTEP_IMAGES`, which
 leaves `subwave-tts-heavy-cuda` out): a tag one carries and the other lacks, or
-a tag (`:latest` included) on a different `cuda_family` in each. Only the
+a tag (`:latest` included) on a different `cuda_family` in each. Since the two
+images build their analyzer venv from two Dockerfiles, it also fails
+`Dockerfile.aio` and `Dockerfile.analyzer` installing different onnxruntime
+wheels: each `pip install` of one into `/opt/analyzer/venv`, with its pin, feed,
+flags and the build branch it runs under, must match (the CUDA 12
+`onnxruntime-gpu` on cu128, `onnxruntime-gpu` 1.20.2 on cu124, the CPU wheel
+otherwise). The AIO once kept the CPU wheel on its CUDA builds, so Beat This
+could not reach the GPU there (#2567). Each CUDA build of either Dockerfile also
+fails unless the wheel offers `CUDAExecutionProvider` and the CPU `onnxruntime`
+wheel is absent. That shows what the wheel was compiled with, not that its
+libraries load: on cu124 Beat This still falls back to the CPU, because
+onnxruntime-gpu 1.20.2 has no `preload_dlls()` and cannot find torch's
+`libcudnn_adv.so.9`. Only the
 primary build takes `:latest`, the plain version tags and the plain `sha-`
 commit tag; another build's commit tag is `sha-<family>-`. A non-primary build
 also sets the metadata-action flavor `latest=false`. The action adds `:latest`

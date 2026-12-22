@@ -427,3 +427,40 @@
   background: var(--accent);
   content: '';
 }
+
+/* The playhead where Liquid Glass may draw (PlayheadLens.tsx). */
+.playheadGlass {
+  position: absolute;
+  z-index: 3;
+  inset-block: -4px;
+  left: 25%;
+  width: 40px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.lens,
+.lensGlass,
+.lensPicture {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.lensPicture {
+  width: 100%;
+  height: 100%;
+}
+
+.lensGlass { border-radius: 20px; }
+
+.lensNeedle {
+  position: absolute;
+  z-index: 2;
+  inset-block: 5px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg) 70%, transparent);
+}

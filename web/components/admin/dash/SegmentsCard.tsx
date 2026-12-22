@@ -14,21 +14,21 @@
 //   show has guest co-hosts the four built-ins fill those, and whatever comes
 //   after them (one more pad, or the more pad) starts a third row, because a
 //   built-in never folds.
-// - From `sm` up the pads wrap at a 9.5rem minimum, and the cap is 10. That is
-//   two rows only on a strip five pads wide (49.5rem, about 790px, with the
-//   gaps); a narrower one wraps the ten to three or four rows, and a wider one
-//   holds them in two or one.
+// - From `sm` up the cap is 10. A strip narrower than 720px wraps the pads at a
+//   9.5rem minimum; a wider one takes the column count that leaves its rows
+//   even (fire-pads.ts `stripColumns`), so ten pads are two rows of five.
 // The cap is a count, not a measurement, so it needs no resize observer, and
 // it holds the strip to a known number of pads rather than rows.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { cn } from '../../../lib/cn';
 import { Card } from '../ui';
 import { SegmentButton } from './bits';
 import { iconFor, type Skill } from '../skills/shared';
-import { FOLD_SMALL, FOLD_WIDE, shownBeforeFold } from './fire-pads';
+import { FOLD_SMALL, FOLD_WIDE, shownBeforeFold, stripColumns } from './fire-pads';
 
 export interface FirePad {
   key: string;
@@ -49,9 +49,17 @@ export function SegmentsCard({ segments, skills, busy }: { segments: FirePad[]; 
   const shownWide = shownBeforeFold(pads.length, FOLD_WIDE, segments.length);
   const hiddenSmall = pads.length - shownSmall;
   const hiddenWide = pads.length - shownWide;
+  const stripRef = useRef<HTMLDivElement>(null);
+  // The more pad (or "fewer", once open) is a cell too.
+  useDynamicStyle(stripRef, {
+    '--strip-columns': stripColumns((open ? pads.length : shownWide) + (hiddenWide > 0 ? 1 : 0)),
+  });
   return (
-    <Card title="DJ segments" sub="fire on demand">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]">
+    <Card title="DJ segments" sub="fire on demand" bodyClass="@container">
+      <div
+        ref={stripRef}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] sm:@min-[720px]:grid-cols-[repeat(var(--strip-columns),minmax(0,1fr))]"
+      >
         {pads.map((p, i) => (
           <div
             key={p.key}

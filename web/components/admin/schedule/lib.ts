@@ -103,7 +103,7 @@ export function weekOrders(schedule: Schedule): Block[] {
   return DAYS.flatMap(d => dayBlocks(schedule, d.key).filter(b => b.showId));
 }
 
-export function bookedHoursOf(schedule: Schedule, day: number): number {
+function bookedHoursOf(schedule: Schedule, day: number): number {
   return (schedule[day] ?? []).filter(Boolean).length;
 }
 
@@ -162,7 +162,7 @@ export function resizedRun(
   return { start: block.start, end: Math.max(Math.min(hour, SCHEDULE_HOURS), block.start + 1) };
 }
 
-export function movedRun(block: Block, hour: number): { start: number; end: number } {
+function movedRun(block: Block, hour: number): { start: number; end: number } {
   const start = Math.min(Math.max(hour, 0), SCHEDULE_HOURS - block.span);
   return { start, end: start + block.span };
 }
@@ -209,7 +209,7 @@ export interface DayRuns {
   gaps: number[];
 }
 
-export function dayRuns(schedule: Schedule, day: number): DayRuns {
+function dayRuns(schedule: Schedule, day: number): DayRuns {
   const runs: DayRun[] = [];
   const gaps: number[] = [0];
   for (const b of dayBlocks(schedule, day)) {

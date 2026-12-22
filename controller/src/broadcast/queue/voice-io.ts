@@ -111,8 +111,7 @@ function holdSleep(ms: number): Promise<unknown> {
 
 // What a caller gets back once its clip has been handed to Liquidsoap. The
 // handoff itself is still awaited (this resolves at the same moment airVoice
-// always did); `aired` is the new half — the air-time signal every consumer of
-// a spoken segment was previously missing (#1382).
+// always did); `aired` is the air-time signal (#1382).
 export interface VoiceHandoff {
   /** Correlation id, stamped into the clip's annotate: URI and echoed by the
    *  mixer's marker. Published on the voice.start/voice.end webhooks so a
@@ -173,6 +172,9 @@ interface AirVoiceOptions {
 
 export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
   options: AirVoiceOptions & { skipIfBusy: true }): Promise<VoiceHandoff | null>;
+// `beforeWrite` can refuse the clip at the last moment: null, and nothing airs.
+export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
+  options: AirVoiceOptions & { beforeWrite: () => boolean }): Promise<VoiceHandoff | null>;
 export function airVoice(path: string, wavPath: string, text: string, gainDb?: number,
   options?: AirVoiceOptions & { skipIfBusy?: false }): Promise<VoiceHandoff>;
 export async function airVoice(

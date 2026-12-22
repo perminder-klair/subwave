@@ -12,7 +12,7 @@ const MAX_HOLD_MS = 120_000;
  *  useStationFeed clamps the station's `stream.bufferSeconds` to it. */
 export const MAX_LEAD_SECONDS = 60;
 
-export function airedAtMs(turn: SessionTurn | null | undefined): number | null {
+function airedAtMs(turn: SessionTurn | null | undefined): number | null {
   const raw = turn?.meta?.airedAt;
   if (typeof raw !== 'string') return null;
   const t = Date.parse(raw);
