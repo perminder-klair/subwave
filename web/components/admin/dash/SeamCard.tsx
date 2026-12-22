@@ -171,7 +171,6 @@ export function SeamCard({
   // The station's now: when it answered, plus the time since that answer landed.
   const now = read.asOf + Math.max(0, clock - seamQuery.dataUpdatedAt);
   const current = read.current;
-  const rows = read.upcoming.slice(0, Math.max(ROWS, queueUpcoming.length));
   const queueRows = queueUpcoming.slice(0, MAX_QUEUE_ROWS);
   const queueStatuses = queueStatusQuery.data ?? [];
   const fadeLeft = read.fade
@@ -180,7 +179,7 @@ export function SeamCard({
 
   // One joint per shown row, and one more out of the last of them when it
   // still takes an exit ask.
-  const visibleSeamRows = rows.slice(0, ROWS);
+  const visibleSeamRows = read.upcoming.slice(0, ROWS);
   const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
   const tailAfter = Math.min(visibleSeamRows.length, queueRows.length) - 1;
   const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
