@@ -11,7 +11,7 @@ import { BeatGridLibraryJob } from './BeatGridControls';
 import { LibraryProvider } from './LibraryContext';
 import { beatGridsQueryKey } from '../settings/queries';
 import type { AdminFetch } from '../../../lib/admin-query';
-import type { Job } from '../stems/StemsJob';
+import { StemsJob, type Job } from '../stems/StemsJob';
 
 // LibraryProvider takes its children as an argument here, not a prop.
 const Provider = LibraryProvider as FunctionComponent<{ adminFetch: AdminFetch; ready: boolean; children?: ReactNode }>;
@@ -48,3 +48,8 @@ test('the Library page hides a finished or cancelled job', () => {
   assert.equal(libraryPage('cancelled'), '');
 });
 
+test('a finished run that found nothing to do says so', () => {
+  const card = (j: Job) => renderToStaticMarkup(createElement(StemsJob, { job: j, adminFetch, onChanged: async () => {} }));
+  assert.match(card(job('complete', { total: 0, ready: 0, failed: 0 })), /No eligible songs were found for this run/);
+  assert.doesNotMatch(card(job('complete')), /No eligible songs/);
+});

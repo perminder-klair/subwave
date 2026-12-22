@@ -115,6 +115,7 @@ export function StemsJob({ job, adminFetch, onChanged }: { job: Job; adminFetch:
           {job.lastGridMs != null && ` · last beat grid took ${seconds(job.lastGridMs)}`}
           {job.lastCueMs != null && ` · last mix point search took ${seconds(job.lastCueMs)}`}
         </p>
+        {job.status === 'complete' && job.total === 0 && <p className="text-xs text-muted">No eligible songs were found for this run.</p>}
         {job.fallbackReason && <p className="text-xs text-muted">Using the CPU: {job.fallbackReason}</p>}
         {[job.cueError, job.error, error].filter(Boolean).map(text => <p key={text} role="alert" className="text-sm text-destructive">{text}</p>)}
       </div>
