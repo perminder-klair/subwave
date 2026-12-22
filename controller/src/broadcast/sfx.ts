@@ -9,11 +9,11 @@
 // measures a row that has none once per file. An unmeasurable effect has no
 // length: the key is absent, never 0 and never a guess.
 
-import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { SFX_MAX_SEC } from '../schemas/imaging.js';
 import { refreshBundled } from './bundled-refresh.js';
+import { offeredField, offeredList, starterStep } from './starter-offer-policy.js';
 import { generateSfx, isConfigured } from '../audio/sfx-gen.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -32,8 +32,8 @@ const META = `${STATE_DIR}/sfx.json`;
 // no ElevenLabs key.
 const BUNDLE_DIR = `${SOUNDS_DIR}/sfx`;
 
-// `starter` effects go only to a brand-new station (no sidecar yet) and can be
-// deleted: an upgrade must not add sounds to a running one.
+// `starter` effects can be deleted, and each one reaches every station once, new
+// or running (starter-offer-policy.ts).
 const DEFAULT_SFX: { name: string; description: string; prompt: string; durationSec: number; starter?: boolean }[] = [
   {
     name: 'record-scratch',
@@ -303,16 +303,20 @@ async function installDefault(def, meta) {
 }
 
 // Called from server.js startup; idempotent. A built-in still on an older bundled
-// version is moved to this release's (bundled-refresh.ts). With neither a bundled file nor a
-// key the library stays empty and the feature is invisible to the agent.
+// version is moved to this release's (bundled-refresh.ts), and a starter goes in once per
+// station (starter-offer-policy.ts). With neither a bundled file nor a key the library stays
+// empty and the feature is invisible to the agent.
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
-  const newStation = !existsSync(META);
   const meta = await loadMeta();
+  const offered = offeredList(meta.offered);
   let changed = 0;
   for (const def of DEFAULT_SFX) {
-    // A file already there is the operator's (a lost sidecar looks like a new station).
-    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
+    if (def.starter) {
+      const step = starterStep(def.name, offered, !!(await statOrNull(`${DIR}/${def.name}.mp3`)));
+      if (step === 'skip') continue;
+      if (step === 'adopt') { offered.push(def.name); changed++; continue; }
+    }
     const existing = meta.items[def.name];
     if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
       const path = `${DIR}/${existing.file}`;
@@ -325,12 +329,15 @@ export async function ensureDefaults() {
       continue;
     }
     try {
-      if (await installDefault(def, meta)) changed++;
+      if (await installDefault(def, meta)) {
+        if (def.starter) offered.push(def.name);
+        changed++;
+      }
     } catch (err) {
       console.error(`[sfx] default "${def.name}" install failed:`, err.message);
     }
   }
-  if (changed) await saveMeta(meta);
+  if (changed) await saveMeta({ ...meta, ...offeredField(offered) });
   if (!Object.keys(meta.items).length) {
     console.log('[sfx] no default sound effects available (no bundled files, no ElevenLabs key)');
   }
@@ -377,6 +384,7 @@ export async function restoreMeta(raw: unknown): Promise<{ kept: number; dropped
     };
   }
   await mkdir(DIR, { recursive: true });
-  await saveMeta({ items: next });
+  // The backup's offered list too, so a starter it had deleted is not offered again.
+  await saveMeta({ items: next, ...offeredField(offeredList((raw as any)?.offered)) });
   return { kept: Object.keys(next).length, dropped };
 }

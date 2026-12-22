@@ -17,6 +17,7 @@ import type { TtsVoiceSlot } from '../schemas/persona.js';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import { refreshBundled } from './bundled-refresh.js';
+import { offeredField, offeredList, starterStep } from './starter-offer-policy.js';
 import { reloadJinglesPlaylist } from './liquidsoap-control.js';
 import { rotatePlaylistFilenames, rotatePlaylistText, rotatePlaylistView } from './jingle-playlist-policy.js';
 import {
@@ -40,9 +41,9 @@ const DEFAULT_IDENT = {
 // the same stinger whatever its TTS engine. Falls back to a TTS render if absent.
 const PREBAKED_IDENT = `${SOUNDS_DIR}/station_ident_default.wav`;
 
-// Voiceless stingers, so they suit a station of any name. Installed only on a
-// brand-new station (no sidecar yet) and deletable: an upgrade must not put new
-// jingles into a running station's rotate.
+// Voiceless stingers, so they suit a station of any name. Deletable, and each one
+// reaches every station once, new or running, and joins its rotate
+// (starter-offer-policy.ts).
 const STARTER_JINGLES = [
   { filename: 'jingle_three_note.wav', text: 'Three-note logo (no voice)' },
   { filename: 'jingle_signal_lock.wav', text: 'Radio dial locking onto a chord (no voice)' },
@@ -275,37 +276,52 @@ export async function remove(filename: string) {
   return { ok: true };
 }
 
-// One that fails to copy is skipped: the ident alone is a working rotate.
-async function addStarterJingles(meta: any) {
+// Gives `meta` the starters this station has not been offered, and answers
+// whether it changed. One that fails to copy is left unmarked for the next boot:
+// the ident alone is a working rotate.
+async function offerStarterJingles(meta: any): Promise<boolean> {
+  const offered = offeredList(meta.offered);
+  let changed = false;
   for (const { filename, text } of STARTER_JINGLES) {
-    // The operator's own file (a lost sidecar looks like a new station).
-    if (existsSync(`${DIR}/${filename}`)) continue;
-    try {
-      await copyFile(`${SOUNDS_DIR}/jingles/${filename}`, `${DIR}/${filename}`);
-      meta.items[filename] = { text, createdAt: new Date().toISOString(), builtin: false, source: 'bundled' };
-    } catch (err) {
-      console.warn(`[jingles] starter "${filename}" skipped: ${(err as Error).message}`);
+    const step = starterStep(filename, offered, existsSync(`${DIR}/${filename}`));
+    if (step === 'skip') continue;
+    if (step === 'install') {
+      try {
+        await copyFile(`${SOUNDS_DIR}/jingles/${filename}`, `${DIR}/${filename}`);
+        meta.items[filename] = { text, createdAt: new Date().toISOString(), builtin: false, source: 'bundled' };
+        console.log(`[jingles] installed bundled starter jingle → ${filename}`);
+      } catch (err) {
+        console.warn(`[jingles] starter "${filename}" skipped: ${(err as Error).message}`);
+        continue;
+      }
     }
+    offered.push(filename);
+    changed = true;
   }
+  Object.assign(meta, offeredField(offered));
+  return changed;
 }
 
 // Called from server.js startup. Idempotent; upgrades an older TTS-rendered
 // builtin to the bundled asset exactly once (keyed on `source: 'builtin'`), and an
-// older bundled asset to this release's (bundled-refresh.ts).
+// older bundled asset to this release's (bundled-refresh.ts). The starter jingles go
+// in once per station, new or running (starter-offer-policy.ts).
 export async function ensureDefaultIdent() {
   const filePath = `${DIR}/${DEFAULT_IDENT.filename}`;
-  const newStation = !existsSync(META);
   const meta = await loadMeta();
   const existing = meta.items[DEFAULT_IDENT.filename];
   const havePrebaked = existsSync(PREBAKED_IDENT);
 
   // Already the bundled asset, or a render with no asset to upgrade to.
   if (existsSync(filePath) && existing && (existing.source === 'builtin' || !havePrebaked)) {
+    let changed = false;
     if (havePrebaked && await refreshBundled(filePath, PREBAKED_IDENT)) {
       existing.text = DEFAULT_IDENT.text;
-      await saveMeta(meta);
+      changed = true;
       console.log('[jingles] updated the default station ident');
     }
+    if (await offerStarterJingles(meta)) changed = true;
+    if (changed) await saveMeta(meta);
     // Rewrite the playlist anyway: entries are absolute paths under the active
     // station dir, and a multi-station move/copy leaves stale ones behind.
     await rewritePlaylist(Object.keys(meta.items));
@@ -321,7 +337,7 @@ export async function ensureDefaultIdent() {
       builtin: true,
       source: 'builtin',
     };
-    if (newStation) await addStarterJingles(meta);
+    await offerStarterJingles(meta);
     await saveMeta(meta);
     await rewritePlaylist(Object.keys(meta.items));
     console.log(`[jingles] installed default station ident from ${PREBAKED_IDENT}`);
@@ -330,6 +346,11 @@ export async function ensureDefaultIdent() {
 
   await create(DEFAULT_IDENT.text, { builtin: true });
   console.log(`[jingles] generated default station ident → ${filePath}`);
+  const rendered = await loadMeta();
+  if (await offerStarterJingles(rendered)) {
+    await saveMeta(rendered);
+    await rewritePlaylist(Object.keys(rendered.items));
+  }
 }
 
 /**
@@ -462,7 +483,8 @@ export async function restoreMeta(raw: unknown): Promise<{ kept: number; dropped
       ...(typeof info.source === 'string' ? { source: info.source } : {}),
     };
   }
-  await saveMeta({ items: next });
+  // The backup's offered list too, so a starter it had deleted is not offered again.
+  await saveMeta({ items: next, ...offeredField(offeredList((raw as any)?.offered)) });
   await rewritePlaylist(Object.keys(next));
   return { kept: Object.keys(next).length, dropped };
 }
