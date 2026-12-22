@@ -191,7 +191,9 @@ the booth log says so. What you queue yourself still plays.
 
 ## The stem cache
 
-**Where:** Admin → Settings → Stems.
+**Where:** Admin → Settings → Stems. Admin → Library → Stems plays a demo of what
+stems are, lists anything stopping them on this station, and shows which recent
+song changes used them.
 
 Stem-blend transitions mix the outgoing and incoming tracks by *instrument*
 rather than crossfading two finished mixes: the outgoing drums duck out under
