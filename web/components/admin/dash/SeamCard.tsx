@@ -181,6 +181,7 @@ export function SeamCard({
   // still takes an exit ask.
   const visibleSeamRows = rows.slice(0, ROWS);
   const tailAsks = visibleSeamRows.length ? jointAsks({ ...read, upcoming: visibleSeamRows }, visibleSeamRows.length) : [];
+  const tailAfter = Math.min(visibleSeamRows.length, queueRows.length) - 1;
   const joints = visibleSeamRows.map((_, i) => jointAsks(read, i));
   const previewJoin = visibleSeamRows.findIndex(row => row.id === stemPreviewForId);
   // Once a queued incoming track becomes on air, its active transition no
@@ -327,6 +328,9 @@ export function SeamCard({
           const previewAvailable = !!seamRow && seamRow.id === stemPreviewForId;
           const rowOpen = shownOpen === index;
           const compact = previewOpen && index >= 2 && index < ROWS;
+          // The join out of the last seam row follows that row, above any
+          // queued rows the seams do not reach.
+          const tailHere = tailAsks.length > 0 && index === tailAfter;
           return (
             <li key={`${track.qid ?? track.subsonic_id ?? track.title ?? 'track'}:${index}`} className="grid">
               {seamRow && <Joint
@@ -347,23 +351,19 @@ export function SeamCard({
               </Joint>}
               <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-2.5">
                 <Rail node={<span className={cn('size-2', track.sent ? 'bg-ink' : 'border border-ink/50')} />}
-                  last={index === queueRows.length - 1 && tailAsks.length === 0} dashed={!track.sent} />
+                  last={index === queueRows.length - 1 && !tailHere} dashed={!track.sent} />
                 <div className={cn('min-w-0 border-b border-dashed border-separator-strong', compact ? 'py-0' : 'py-0.5')}>
                   {queueTrack(track, index, compact)}
                 </div>
               </div>
+              {tailHere && <Joint read={read} from={visibleSeamRows[visibleSeamRows.length - 1]!} to={null}
+                asks={tailAsks} open={shownOpen === ROWS} onToggle={() => setOpenJoint(shownOpen === ROWS ? 'none' : ROWS)}
+                tz={tz} locale={locale} last={index === queueRows.length - 1}>
+                {asksFor(tailAsks)}
+              </Joint>}
             </li>
           );
         })}
-        {queueRows.length > 0 && tailAsks.length > 0 && (
-          <li className="grid">
-            <Joint read={read} from={visibleSeamRows[visibleSeamRows.length - 1]!} to={null}
-              asks={tailAsks} open={shownOpen === ROWS} onToggle={() => setOpenJoint(shownOpen === ROWS ? 'none' : ROWS)}
-              tz={tz} locale={locale} last={queueRows.length <= ROWS}>
-              {asksFor(tailAsks)}
-            </Joint>
-          </li>
-        )}
       </ol>
       {queueUpcoming.length > MAX_QUEUE_ROWS && <details className="mt-2 border-t border-separator-strong">
         <summary className="cursor-pointer py-2 text-xs text-muted">More queued tracks ({queueUpcoming.length - MAX_QUEUE_ROWS})</summary>

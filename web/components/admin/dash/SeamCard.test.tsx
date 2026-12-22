@@ -68,3 +68,16 @@ test('a Stem Beats arrival is labelled Stem Beats, a Stem Blend arrival Stem Ble
     'title="Rendered Stem Blend"', 'title="Rendered Stem Beats"',
   ]);
 });
+
+test('the join out of the last seam row sits under that row, not under the whole queue', () => {
+  // Seams cover the first four rows; the queue shows six. The fourth row still
+  // takes its exit ask, so a join "Out of" it follows it, above the fifth row.
+  const ids = ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'];
+  const body = text(render({
+    read: { ...read(ids.map(id => seamItem(id, id === 'u4' ? { sent: false, takesAsk: true } : {}))), asksAhead: true },
+    queue: ids.map(id => entry(id, id === 'u4' ? { sent: false } : {})),
+  }));
+  const out = body.indexOf('Out of Title u4');
+  assert.ok(out > body.indexOf('Title u4 — Artist u4'), 'after the fourth row');
+  assert.ok(out < body.indexOf('Title u5 — Artist u5'), 'before the fifth row');
+});
