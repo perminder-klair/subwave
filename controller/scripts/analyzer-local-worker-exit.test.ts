@@ -1,9 +1,12 @@
 // The analyzer's local stdio worker (the AIO image's backend) under the
 // failures of #2711. A worker that dies as it turns ready, or closes its stdin,
 // fails the request rather than crashing the controller; an interpreter that
-// cannot be spawned rejects, and the next request spawns afresh; and a late
-// exit from a worker that shutdown() let a replacement start beside cannot
-// clear the replacement or fail its requests.
+// cannot be spawned rejects, and the next request spawns afresh; a late exit
+// from a worker that shutdown() let a replacement start beside cannot clear
+// the replacement or fail its requests; a worker gone during its boot fails
+// the request waiting on it at once, not at the 60 s ready timeout; and a ready
+// line from a worker shutdown() already stopped fails that worker's own boot
+// instead of marking the analyzer ready with no worker behind it.
 //
 // Without the fix the first two cases take the test process down (an EPIPE on
 // the worker's stdin, a spawn 'error' with no listener), so reaching the
@@ -15,6 +18,7 @@ import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const dir = createTempDir(join(tmpdir(), 'subwave-analyzer-worker-'));
@@ -25,13 +29,17 @@ const spawnLog = join(dir, 'spawns.log');
 // backend to be configured. The analyzer spreads process.env into the child at
 // spawn, so FAKE_* pick the case per spawn. `answers` ignores SIGTERM, as a
 // worker busy in native code can, and exits FAKE_EXIT_DELAY seconds after its
-// stdin closes.
+// stdin closes; `late-ready` ignores it too, so its ready line still comes a
+// second in, after the test has called shutdown().
 const python = join(dir, 'python');
 writeFileSync(python, `#!/bin/sh
 echo $$ >> "${spawnLog}"
 case "$FAKE_WORKER_MODE" in
   dies-after-ready) echo '{"ready":true}'; exit 1 ;;
   closes-stdin) exec 0<&-; echo '{"ready":true}'; exec sleep 60 ;;
+  dies-before-ready) exit 1 ;;
+  never-ready) exec sleep 60 ;;
+  late-ready) trap '' TERM; sleep 1; echo '{"ready":true}'; sleep 2; exit 0 ;;
   answers)
     trap '' TERM
     echo '{"ready":true}'
@@ -93,6 +101,20 @@ async function within<T>(promise: Promise<T>, ms: number, what: string): Promise
 
 const analyse = (what: string) => within(analyzer.analyzePath(join(dir, 'track.flac')), 10_000, what);
 
+// Resolves once a stand-in has started since `before` spawns were logged. The
+// analyzer has made it its current worker by then: the log is written from
+// inside the child.
+async function spawned(before: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (spawns() <= before) {
+    if (Date.now() > deadline) throw new Error('no worker spawned within 5 s');
+    await sleep(10);
+  }
+}
+
+// A request's outcome, caught at once so it can settle while the test waits.
+const outcomeOf = (request: Promise<unknown>) => request.then(() => null, (err: Error) => err);
+
 test('a worker that dies as it turns ready fails the request', async () => {
   process.env.FAKE_WORKER_MODE = 'dies-after-ready';
   await assert.rejects(() => analyse('dies-after-ready'), { message: 'analyze worker exited (1)' });
@@ -144,4 +166,38 @@ test("a late exit from the worker shutdown() replaced leaves the replacement and
   process.env.FAKE_ANSWER_DELAY = '0';
   assert.equal((await analyse('replacement, again')).bpm, 120);
   assert.equal(spawns(), before + 1);
+});
+
+test('a worker that exits during its boot fails the request at once, not at the ready timeout', async () => {
+  analyzer.shutdown(); // the previous test's worker
+  process.env.FAKE_WORKER_MODE = 'dies-before-ready';
+  await assert.rejects(() => analyse('dies-before-ready'), { message: 'analyze worker exited (1)' });
+});
+
+test('shutdown() during a boot fails the request waiting on it at once', async () => {
+  analyzer.shutdown();
+  process.env.FAKE_WORKER_MODE = 'never-ready';
+  const before = spawns();
+  const outcome = outcomeOf(analyse('shutdown mid-boot'));
+  await spawned(before);
+  analyzer.shutdown();
+  assert.equal((await outcome)?.message, 'analyze worker exited (SIGTERM)');
+});
+
+test('a ready line from a worker shutdown() stopped fails its own boot, and the next request spawns afresh', async () => {
+  analyzer.shutdown();
+  process.env.FAKE_WORKER_MODE = 'late-ready';
+  const before = spawns();
+  const outcome = outcomeOf(analyse('late ready'));
+  await spawned(before);
+  analyzer.shutdown(); // ignored: the stand-in still says ready a second in
+  assert.equal((await outcome)?.message, 'analyze worker stopped before it was ready');
+
+  // Marked ready with no worker behind it, this request would skip the spawn,
+  // write nowhere and wait out its timeout.
+  process.env.FAKE_WORKER_MODE = 'answers';
+  process.env.FAKE_ANSWER_DELAY = '0';
+  process.env.FAKE_EXIT_DELAY = '0';
+  assert.equal((await analyse('after the late ready')).bpm, 120);
+  assert.equal(spawns(), before + 2);
 });

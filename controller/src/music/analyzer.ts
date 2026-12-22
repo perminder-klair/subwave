@@ -426,6 +426,14 @@ function noteLocalCapabilityLoss(msg: WorkerMessage): void {
   }
 }
 
+// Clears the module's worker state only while `p` is still the current
+// worker. shutdown() lets a request spawn a replacement before the old
+// worker's last events land, and those must never clear the replacement.
+function clearIfCurrent(p: ChildProcessWithoutNullStreams): void {
+  if (proc !== p) return;
+  ready = false; proc = null; booting = null;
+}
+
 function startWorker(): Promise<void> {
   if (booting) return booting;
   booting = new Promise<void>((resolve, reject) => {
@@ -445,6 +453,15 @@ function startWorker(): Promise<void> {
         if (!line) continue;
         let msg: WorkerMessage;
         try { msg = JSON.parse(line); } catch { continue; }
+        // A ready line read after shutdown() stopped this worker must not
+        // mark the module ready with no current worker: every later request
+        // would skip startWorker() and wait out its timeout. Its own boot
+        // fails instead.
+        if (msg.ready && proc !== p) {
+          clearTimeout(readyTimer);
+          reject(new Error('analyze worker stopped before it was ready'));
+          continue;
+        }
         if (msg.ready) {
           ready = true;
           // The ready line overwrites, except where a model was already seen
@@ -493,15 +510,20 @@ function startWorker(): Promise<void> {
       }
       console.error(`[analyze] worker spawn failed: ${err.message}`);
       clearTimeout(readyTimer);
-      if (proc === p) { ready = false; proc = null; booting = null; }
+      clearIfCurrent(p);
       reject(err);
     });
     // Only this worker's own state and requests. shutdown() lets a request
     // spawn a replacement before the old worker's exit lands, and clearing the
     // module state then orphaned the replacement and failed its requests.
     p.on('exit', (code, signal) => {
-      if (proc === p) { ready = false; proc = null; booting = null; }
+      clearIfCurrent(p);
       const err = new Error(`analyze worker exited (${code ?? signal})`);
+      // A worker gone during its boot (an exit with no fatal line, or
+      // shutdown() mid-boot) fails its boot now, not at the ready timeout.
+      // After ready the boot has settled and this changes nothing.
+      clearTimeout(readyTimer);
+      reject(err);
       for (const [id, waiter] of pending) {
         if (waiter.worker !== p) continue;
         clearTimeout(waiter.timer);
