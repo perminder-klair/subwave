@@ -2028,8 +2028,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
       <V3AlertDialog
         open={confirmStemCache}
         onOpenChange={setConfirmStemCache}
-        title={STEM_CACHE_CONFIRM.title}
-        description={STEM_CACHE_CONFIRM.description}
+        title={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].title}
+        description={STEM_CACHE_CONFIRM[form?.transitions.stemsStyle ?? 'legacy'].description}
         confirmLabel="Enable cache"
         cancelLabel="Cancel"
         onConfirm={() => setForm(f => f ? { ...f, transitions: stemCacheWrite(f.transitions, true) } : f)}
