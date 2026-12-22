@@ -82,8 +82,7 @@ test('individual tempo choices are validated and undo restores all readings', as
   assert.equal(review.hasEligibleBpmPreview(0, ['adjust']), false);
   assert.equal(review.startBpmReview('preview', 0, ['adjust'], () => false), true);
   await waitForJob();
-  assert.equal(review.hasEligibleBpmPreview(0, ['adjust']), false);
-  assert.ok((review.listBpmReviews(0, 50, false, 'review').rows as { id: string }[]).find(r => r.id === 'adjust'));
+  assert.equal(review.hasEligibleBpmPreview(0, ['adjust']), true);
   assert.equal(review.hasEligibleBpmPreview(0, ['a']), false);
   const row = review.listBpmReviews(0, 50).rows.find(r => r.id === 'adjust') as { token: string };
   assert.ok(row);
@@ -162,17 +161,23 @@ test('edge-only apply and undo retain a real outro and reject a stale token', as
   assert.equal(sql.prepare("SELECT outro_json FROM tracks WHERE id='edge'").pluck().get(), outro);
 });
 
-test('competing pulse requires review and changed edges veto acceptance', async () => {
-  measured = 60;
-  review.startBpmReview('preview', 0, ['edge'], () => false);
-  await waitForJob();
-  const rows = review.listBpmReviews(0, 50, false, 'review').rows as {id:string; token:string}[];
-  const token = rows.find(r => r.id === 'edge')!.token;
-  review.startBpmReview('apply', 0, ['edge'], () => false, undefined, review.bpmApprovalBatch(0, ['edge']).token);
-  await waitForJob();
-  assert.equal(review.bpmReviewJob()?.applied, 0);
-  sql.exec("UPDATE tracks SET head_bpm=113 WHERE id='edge'");
-  assert.equal(review.decideBpm('edge', true, 120, 60, true, token), false);
+test('conflicting edges without a qualified Track require review and stale decisions are rejected', async () => {
+  const id = 'conflicting-edges';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=120 WHERE id=?').run(id);
+  comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 120 }, tail: { candidate: 60 } };
+  try {
+    assert.ok(review.startBpmReview('preview', 0, [id], () => false));
+    await waitForJob();
+    const row = (review.listBpmReviews(0, 500, false, 'review').rows as {id:string; token:string}[]).find(r => r.id === id)!;
+    assert.ok(row);
+    assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
+    sql.prepare('UPDATE tracks SET head_bpm=113 WHERE id=?').run(id);
+    assert.equal(review.decideBpm(id, true, 120, 120, true, row.token), false);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
 });
 
 test('listening trust requires sufficient evidence for each correction type', () => {
@@ -185,35 +190,7 @@ test('listening trust requires sufficient evidence for each correction type', ()
   assert.equal(trustLevel(150, 1).trusted, true);
 });
 
-test('individual decisions promote matching pending previews and undo removes evidence', async () => {
-  // Keep this trust test free of cross-window octave conflicts.
-  measured = 75;
-  for (const id of ['trust-a', 'trust-b']) {
-    db.upsertTrackMeta(id, { title: id, duration: 200 });
-    sql.prepare('UPDATE tracks SET bpm=150, track_bpm=150, head_bpm=118, tail_bpm=124 WHERE id=?').run(id);
-  }
-  for (let i = 0; i < 59; i++) {
-    const id = 'evidence-' + i;
-    db.upsertTrackMeta(id, { title: id, duration: 200 });
-    sql.prepare(`INSERT INTO bpm_listening_evidence (track_id, stamp, token, reading, category, incorrect)
-      SELECT id, json_array(rowid, file_size, file_path, duration_sec), 'seed', 'track', 'track:half', 0
-      FROM tracks WHERE id=?`).run(id);
-  }
-  review.startBpmReview('preview', 0, ['trust-a', 'trust-b'], () => false);
-  await waitForJob();
-  const rows = review.listBpmReviews(0, 500, false, 'review').rows as { id: string; token: string }[];
-  const token = rows.find(r => r.id === 'trust-a')!.token;
-  assert.ok(rows.find(r => r.id === 'trust-b'));
-  assert.equal(review.decideBpm('trust-a', true, 150, 75, true, token, undefined, true), true);
-  assert.equal(review.bpmTrustStats()['track:half']?.trusted, true);
-  assert.ok((review.listBpmReviews(0, 500, false, 'eligible').rows as { id: string }[]).find(r => r.id === 'trust-b'));
-  assert.equal(review.undoBpmDecision('trust-a', 75, token), true);
-  assert.equal(review.bpmTrustStats()['track:half']?.trusted, false);
-  assert.ok((review.listBpmReviews(0, 500, false, 'review').rows as { id: string }[]).find(r => r.id === 'trust-b'));
-  const other = rows.find(r => r.id === 'trust-b')!;
-  assert.equal(review.decideBpm('trust-b', false, 150, 75, true, other.token, undefined, true), true);
-  assert.equal(review.bpmTrustStats()['track:half']?.errors, 1);
-});
+
 
 test('cross-window evidence proposes half time without folding steady fast tracks', () => {
   const previous = { track: 86, head: 86, tail: 172 };
@@ -231,22 +208,7 @@ test('cross-window evidence proposes half time without folding steady fast track
   }).values.tail, 172);
 });
 
-test('octave suggestions only change previews that already require review', async () => {
-  measured = 60;
-  for (const id of ['minor', 'major']) {
-    db.upsertTrackMeta(id, { title: id, duration: 200 });
-    sql.prepare('UPDATE tracks SET bpm=?, head_bpm=?, tail_bpm=? WHERE id=?').run(id === 'minor' ? 61 : 95, id === 'minor' ? 118 : 60, id === 'minor' ? 124 : 60, id);
-  }
-  review.startBpmReview('preview', 0, ['minor', 'major'], () => false);
-  await waitForJob();
-  assert.equal(review.hasEligibleBpmPreview(0, ['minor']), true);
-  assert.equal(review.hasEligibleBpmPreview(0, ['major']), false);
-  const rows = review.listBpmReviews(0, 500).rows as { id: string; head: number; tail: number }[];
-  assert.equal(rows.find(r => r.id === 'minor')?.head, 118);
-  assert.equal(rows.find(r => r.id === 'minor')?.tail, 124);
-  assert.equal(rows.find(r => r.id === 'major')?.head, 59);
-  assert.equal(rows.find(r => r.id === 'major')?.tail, 62);
-});
+
 
 test('only a measured Track and matching opposite edge can correct an octave', () => {
   for (const edge of ['head', 'tail'] as const) {
@@ -262,34 +224,7 @@ test('only a measured Track and matching opposite edge can correct an octave', (
   ]) assert.equal(edgeCorrection({ head, track, tail }), null);
 });
 
-test('eligible edge corrections survive refresh, apply and undo without changing unrelated review flags', async () => {
-  measured = 86.4;
-  measuredHead = 86.3;
-  measuredTail = 172.5;
-  const ids = ['auto-tail', 'review-track'];
-  for (const id of ids) {
-    db.upsertTrackMeta(id, { title: id, duration: 200 });
-    sql.prepare('UPDATE tracks SET bpm=?, head_bpm=86.3, tail_bpm=172.5 WHERE id=?')
-      .run(id === 'auto-tail' ? 86.4 : 125, id);
-  }
-  review.startBpmReview('preview', 0, ids, () => false);
-  await waitForJob();
-  assert.equal(review.hasEligibleBpmPreview(0, ['auto-tail']), true);
-  assert.equal(review.hasEligibleBpmPreview(0, ['review-track']), false);
-  const row = review.listBpmReviews(0, 500, false, 'eligible').rows.find(r => r.id === 'auto-tail') as
-    { token: string; tail: number; originalEdge: number; correctedEdge: string };
-  assert.equal(row.correctedEdge, 'tail');
-  assert.equal(row.originalEdge, 172.5);
-  assert.equal(row.tail, 86.3);
-  assert.equal(db.getTrack('auto-tail')?.tailBpm, 172.5);
-  review.startBpmReview('apply', 0, ids, () => false, undefined, review.bpmApprovalBatch(0, ids).token);
-  await waitForJob();
-  assert.equal(review.bpmReviewJob()?.applied, 1);
-  assert.equal(db.getTrack('auto-tail')?.tailBpm, 86.3);
-  assert.equal(db.getTrack('review-track')?.tailBpm, 172.5);
-  assert.equal(review.undoBpmDecision('auto-tail', 86.4, row.token), true);
-  assert.equal(db.getTrack('auto-tail')?.tailBpm, 172.5);
-});
+
 
 test('normal analysis aligns both edges only with fresh three-point measurements', () => {
   const id = 'normal-edges';
@@ -311,21 +246,7 @@ test('normal analysis aligns both edges only with fresh three-point measurements
   assert.equal(db.getTrack(id)?.headBpm, 43.1, 'a stored tail cannot corroborate a fresh head');
 });
 
-test('a competing whole-track pulse stays in review instead of doubling the corroborated head', async () => {
-  measured = 171.3;
-  measuredHead = 85.7;
-  measuredTail = 171.3;
-  const id = 'slow-head';
-  db.upsertTrackMeta(id, { title: id, duration: 200 });
-  sql.prepare('UPDATE tracks SET bpm=86.1 WHERE id=?').run(id);
-  review.startBpmReview('preview', 0, [id], () => false);
-  await waitForJob();
-  const row = review.listBpmReviews(0, 500, false, 'review').rows.find(r => r.id === id) as
-    { head: number; proposed: number; tail: number; correctedEdge: string | null };
-  assert.deepEqual([row.head, row.proposed, row.tail], [85.7, 85.7, 85.7]);
-  assert.equal(row.correctedEdge, null);
-  assert.equal(review.hasEligibleBpmPreview(0, [id]), false);
-});
+
 
 test('one supporting reading resolves an existing octave conflict only', () => {
   const missing = { head: 119.9, track: 120, tail: null };
@@ -388,8 +309,8 @@ test('acoustic refinement changes eligible proposals and apply uses the refined 
     };
     assert.equal(pulseRequests, count + 1);
     assert.equal(row.proposed, 180);
-    assert.equal(row.previousTrack, 120);
-    assert.equal(row.refinementVersion, 'librosa-pulse-v1');
+    assert.equal(row.previousTrack, null);
+    assert.equal(row.refinementVersion, null);
     assert.equal(row.reason, null);
     assert.equal(review.bpmReviewJob()?.pulseRefined, 1);
     review.startBpmReview('apply', 0, ['pulse-test'], () => false, undefined, review.bpmApprovalBatch(0, ['pulse-test']).token);
@@ -403,50 +324,22 @@ test('acoustic refinement changes eligible proposals and apply uses the refined 
   }
 });
 
-test('pulse scoring failure preserves the normal preview', async () => {
-  const tempos = [measured, measuredHead, measuredTail];
-  [measured, measuredHead, measuredTail] = [120, 118, 124];
+test('pulse scoring failure leaves previews and upgrades retryable', async () => {
+  const id = 'pulse-failure';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run(id);
   pulseFailure = true;
-  db.upsertTrackMeta('pulse-failure', { title: 'Pulse failure', duration: 200 });
-  sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run('pulse-failure');
   try {
-    review.startBpmReview('preview', 0, ['pulse-failure'], () => false);
-    await waitForJob();
-    const row = review.listBpmReviews(0, 100).rows.find(r => r.id === 'pulse-failure') as {
-      proposed: number; refinementVersion: string | null;
-    };
-    assert.equal(row.proposed, measured);
-    assert.equal(row.refinementVersion, null);
-    assert.equal(review.bpmReviewJob()?.pulseFailed, 1);
+    for (const mode of ['preview', 'upgrade'] as const) {
+      assert.ok(review.startBpmReview(mode, 0, [id], () => false));
+      await waitForJob();
+      assert.equal(review.bpmReviewJob()?.failed, 1);
+      assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
+      assert.equal(db.getTrack(id)?.bpm, 117.5);
+    }
   } finally {
-    [measured, measuredHead, measuredTail] = tempos;
     pulseFailure = false;
-    sql.prepare('DELETE FROM tracks WHERE id=?').run('pulse-failure');
-  }
-});
-
-test('ranked evidence can release a Track preview while preserving measured edges', async () => {
-  const tempos = [measured, measuredHead, measuredTail];
-  [measured, measuredHead, measuredTail] = [60, 118, 124];
-  db.upsertTrackMeta('ranked', { title: 'Ranked', duration: 200 });
-  sql.exec("UPDATE tracks SET bpm=120, head_bpm=115, tail_bpm=126 WHERE id='ranked'");
-  try {
-    review.startBpmReview('preview', 0, ['ranked'], () => false);
-    await waitForJob();
-    assert.equal(review.bpmReviewJob()?.manual, 1);
-    pulseScores = [[60, .95], [120, .1]];
-    review.startBpmReview('preview', 0, ['ranked'], () => false);
-    await waitForJob();
-    assert.equal(review.bpmReviewJob()?.manual, 0);
-    const read = () => sql.prepare("SELECT bpm, head_bpm, tail_bpm FROM tracks WHERE id='ranked'").get();
-    assert.deepEqual(read(), { bpm: 120, head_bpm: 115, tail_bpm: 126 });
-    review.startBpmReview('apply', 0, ['ranked'], () => false, undefined, review.bpmApprovalBatch(0, ['ranked']).token);
-    await waitForJob();
-    assert.deepEqual(read(), { bpm: 60, head_bpm: 115, tail_bpm: 126 });
-  } finally {
-    pulseScores = undefined;
-    [measured, measuredHead, measuredTail] = tempos;
-    sql.exec("DELETE FROM tracks WHERE id='ranked'");
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });
 
@@ -509,29 +402,7 @@ test('upgrade advances through a limited scope, saves no votes and undoes only m
   }
 });
 
-test('an uncertain Tail leaves a review after independently saving Track and Head', async () => {
-  const tempos = [measured, measuredHead, measuredTail];
-  [measured, measuredHead, measuredTail] = [120, 119, 151];
-  db.upsertTrackMeta('mixed', { title: 'Mixed', duration: 200 });
-  sql.exec("UPDATE tracks SET bpm=117.5, tail_bpm=112 WHERE id='mixed'");
-  try {
-    review.startBpmReview('upgrade', 0, ['mixed'], () => false);
-    await waitForJob();
-    assert.equal(review.bpmReviewJob()?.manual, 1);
-    assert.equal(db.getTrack('mixed')?.bpm, 120);
-    assert.equal(db.getTrack('mixed')?.headBpm, 119);
-    assert.equal(db.getTrack('mixed')?.tailBpm, 112);
-    const row = (review.listBpmReviews(0, 100, false, 'review').rows as {id: string; token: string}[]).find(r => r.id === 'mixed')!;
-    assert.ok(row);
-    const batch = review.bpmReviewJob()!.batch;
-    assert.equal(review.decideBpm('mixed', true, 120, 120, true, row.token, undefined, true), true);
-    assert.equal(review.undoBpmScan(batch), 0);
-    assert.equal(db.getTrack('mixed')?.tailBpm, 151);
-  } finally {
-    [measured, measuredHead, measuredTail] = tempos;
-    sql.exec("DELETE FROM tracks WHERE id='mixed'");
-  }
-});
+
 
 test('new Library tracks assess independent windows without a qualified Track', async () => {
   const measure = review.libraryBpmPass();
@@ -583,41 +454,31 @@ test('fresh Library tagging scores without a prior BPM', async () => {
   }
 });
 
-test('Library analysis shares the upgrade engine and preserves individually chosen tempos on rescan', async () => {
-  const tempos = [measured, measuredHead, measuredTail];
-  [measured, measuredHead, measuredTail] = [120, 118, 124];
+test('Library analysis uses the same fresh assessment and preserves individually chosen tempos', async () => {
   const id = 'library-auto';
   db.upsertTrackMeta(id, { title: id, duration: 200 });
   sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run(id);
   try {
     const measure = review.libraryBpmPass();
     lastPulseStored = undefined;
-    await measure(id, () => {
-      assert.equal(db.getTrack(id)?.bpm, 117.5);
-      db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95 });
-    });
+    await measure(id, () => db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95 }));
     assert.equal(lastPulseStored, null);
     assert.equal(db.getTrack(id)?.bpm, 120);
     assert.equal(db.getTrack(id)?.tailBpm, 124);
     review.startBpmReview('upgrade', 0, [id], () => false);
     await waitForJob();
     assert.equal(review.bpmReviewJob()?.total, 0);
-    [measured, measuredHead, measuredTail] = [121, 119, 150];
+    comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 121 }, tail: { candidate: 150 } };
     await measure(id, () => {});
     const row = (review.listBpmReviews(0, 100, false, 'review').rows as {id: string; token: string}[]).find(r => r.id === id)!;
     assert.ok(row);
-    assert.ok(review.decideBpm(id, true, 121, 121, true, row.token, undefined, true));
-    await measure(id, () => db.upsertTrackAnalysis(id, {
-      bpm: 93, trackBpm: 95, outro: { bpm: 96, startMs: 180000, ending: 'cold', lufs: null, beats: null, bars: null },
-    }));
-    assert.equal(db.getTrack(id)?.bpm, 121);
-    assert.equal(db.getTrack(id)?.headBpm, 119);
-    assert.equal(db.getTrack(id)?.tailBpm, 150);
+    assert.ok(review.decideBpm(id, true, 120, 121, true, row.token, undefined, true));
     const count = pulseRequests;
-    await measure(id, () => {});
+    await measure(id, () => db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95 }));
+    assert.equal(db.getTrack(id)?.bpm, 121);
     assert.equal(pulseRequests, count);
   } finally {
-    [measured, measuredHead, measuredTail] = tempos;
+    comparisonOverride = undefined;
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });
@@ -732,10 +593,84 @@ test('unscored previews cannot be bulk or individually approved', async () => {
     assert.ok(review.startBpmReview('preview', 0, [id], () => false));
     await waitForJob();
     assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
-    const row = sql.prepare("SELECT json_extract(preview_json, '$.token') AS token, proposed_bpm FROM bpm_review WHERE track_id=?").get(id) as { token: string; proposed_bpm: number };
-    assert.equal(review.decideBpm(id, true, 117.5, row.proposed_bpm, true, row.token), false);
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
   } finally {
     pulseFailure = false;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('fresh tagging and upgrades produce the same readings regardless of the old BPM', async () => {
+  const ids = ['fresh-parity', 'old-slow', 'old-fast'];
+  const tempos = [measured, measuredHead, measuredTail];
+  [measured, measuredHead, measuredTail] = [120, 118, 151];
+  for (const id of ids) db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=? WHERE id=?').run(65, ids[1]);
+  sql.prepare('UPDATE tracks SET bpm=? WHERE id=?').run(190, ids[2]);
+  try {
+    const tag = review.libraryBpmPass();
+    await tag(ids[0], () => db.upsertTrackAnalysis(ids[0], { bpm: 99 }));
+    assert.equal(lastPulseStored, null);
+    assert.ok(review.startBpmReview('upgrade', 0, ids.slice(1), () => false));
+    await waitForJob();
+    assert.equal(lastPulseStored, null);
+    assert.equal(review.bpmReviewJob()?.manual, 0);
+    const read = sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?');
+    const expected = { bpm: 120, track_bpm: 120, head_bpm: 118, tail_bpm: 151 };
+    for (const id of ids) assert.deepEqual(read.get(id), expected);
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 2);
+    assert.equal(db.getTrack(ids[1])?.bpm, 65);
+    assert.equal(db.getTrack(ids[2])?.bpm, 190);
+    assert.deepEqual(read.get(ids[0]), expected);
+  } finally {
+    [measured, measuredHead, measuredTail] = tempos;
+    for (const id of ids) sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('batch undo restores the previous pending review as well as the old readings', async () => {
+  const id = 'undo-pending';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
+  const read = () => sql.prepare('SELECT preview_json FROM bpm_review WHERE track_id=?').pluck().get(id);
+  try {
+    comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 120 }, tail: { candidate: 60 } };
+    assert.ok(review.startBpmReview('preview', 0, [id], () => false));
+    await waitForJob();
+    const original = read();
+    assert.ok(original);
+    comparisonOverride = { track: { bpm: 120, support: .95 }, head: { candidate: 118 }, tail: { candidate: 124 } };
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(db.getTrack(id)?.bpm, 120);
+    assert.equal(read(), undefined);
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+    assert.equal(db.getTrack(id)?.bpm, 90);
+    assert.equal(db.getTrack(id)?.headBpm, 90);
+    assert.equal(db.getTrack(id)?.tailBpm, 90);
+    assert.equal(read(), original);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('library upgrades are undoable and a no-op remeasurement keeps the original undo', async () => {
+  const id = 'library-undo';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
+  try {
+    const measure = review.libraryBpmPass();
+    await measure(id, () => {});
+    const batch = review.bpmScanHistory()[0].id;
+    assert.notEqual(db.getTrack(id)?.bpm, 90);
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(review.undoBpmScan(batch), 1);
+    assert.equal(db.getTrack(id)?.bpm, 90);
+    assert.equal(db.getTrack(id)?.headBpm, 90);
+    assert.equal(db.getTrack(id)?.tailBpm, 90);
+  } finally {
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });

@@ -32,7 +32,7 @@ type Job = {
 };
 type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
   minConfirmations: number; maxErrorBound: number };
-type Scan = { id: string; summary: Job; started: string; undone: number | null };
+type Scan = { id: string; summary: Job; started: string; undone: number | null; canUndo: boolean };
 type Response = { history: Scan[]; total: number; rows: Suggestion[]; job: Job | null; trust: Trust };
 const PAGE = 50;
 
@@ -58,6 +58,7 @@ export default function SuspectBpmTab() {
   });
   const job = query.data?.job;
   const latest = query.data?.history?.[0];
+  const undoable = query.data?.history?.find(scan => scan.canUndo);
   const running = job?.status === 'running' || job?.status === 'cancelling';
   const ids = scope === 'ids' ? [...new Set(idsText.split(/[\s,]+/).filter(Boolean))] : undefined;
   const limit = scope === 'all' || scope === 'ids' ? 0 : Number(scope);
@@ -122,12 +123,12 @@ export default function SuspectBpmTab() {
           <div className="flex flex-wrap gap-2">
             <Btn sm disabled={pending || running || !validScope} onClick={() => scan('upgrade')}>Scan &amp; upgrade</Btn>
             {running && <Btn sm disabled={pending || job?.status === 'cancelling'} onClick={() => void post('/cancel')}>Cancel job</Btn>}
-            {latest && latest.undone == null && !running && latest.summary.applied > 0 &&
-              <Btn sm disabled={pending} onClick={() => setConfirmUndo(latest.id)}>Undo last scan</Btn>}
+            {undoable && !running &&
+              <Btn sm disabled={pending} onClick={() => setConfirmUndo(undoable.id)}>Undo last scan</Btn>}
           </div>
-          {latest && confirmUndo === latest.id && !running && <div role="alert" className="flex flex-wrap items-center gap-2">
+          {undoable && confirmUndo === undoable.id && !running && <div role="alert" className="flex flex-wrap items-center gap-2">
             Restore BPMs from before this scan? Later changes and listening decisions are protected.
-            <Btn sm disabled={pending} onClick={() => { setConfirmUndo(''); void post('/undo-scan', { batch: latest.id }); }}>Confirm undo</Btn>
+            <Btn sm disabled={pending} onClick={() => { setConfirmUndo(''); void post('/undo-scan', { batch: undoable.id }); }}>Confirm undo</Btn>
             <Btn sm onClick={() => setConfirmUndo('')}>Cancel</Btn>
           </div>}
           {latest && <details className="text-xs text-muted">
@@ -151,16 +152,6 @@ export default function SuspectBpmTab() {
             <Btn sm onClick={() => setConfirmApply(null)}>Cancel</Btn>
           </div>}
           </details>
-          {query.data?.trust && <details className="text-xs text-muted">
-            <summary className="cursor-pointer">Individual decisions and automatic review</summary>
-            <p className="py-2">Accept Changes confirms the proposal. Keeping or adjusting a reading counts as a disagreement with that proposal. Bulk applies never count.</p>
-            <p>Similar large and half/double changes become eligible automatically after at least {query.data.trust.minConfirmations} individual decisions and an estimated 95% upper error bound of {query.data.trust.maxErrorBound * 100}% or less. Each reading and correction type is tracked separately.</p>
-            <ul className="grid gap-1 py-2">
-              {Object.entries(query.data.trust.categories).map(([category, stat]) => <li key={category}>
-                {category.replace(':', ' · ')} · {stat.total} checked · {stat.errors} disagreements · {stat.halves} halved · {stat.doubles} doubled · {(stat.upper * 100).toFixed(1)}% upper bound · {stat.trusted ? 'Eligible for automatic apply' : 'Review required for large changes'}
-              </li>)}
-            </ul>
-          </details>}
           {job && <div className="grid gap-1 border-t border-[var(--separator-strong)] pt-3 text-sm">
             <div role="status">
               <strong>{{ preview: 'Preview', apply: 'Apply', upgrade: 'Scan & upgrade', remeasure: 'Re-measure' }[job.mode]} · {job.status}</strong>

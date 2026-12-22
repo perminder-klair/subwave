@@ -1,4 +1,4 @@
-import type { LibrosaTempos, PulseScore, PulseScoreContext } from './analyzer.js';
+import { scoreLibrosaPulse, type LibrosaTempos, type PulseScore, type PulseScoreContext } from './analyzer.js';
 
 const valid = (v: number | null | undefined): number | null =>
   v != null && Number.isFinite(v) && v >= 30 && v <= 300 ? v : null;
@@ -26,4 +26,19 @@ export function librosaPulseContext(result: LibrosaTempos): PulseScoreContext | 
     vanilla: result.vanilla_full ?? null, support: result.track?.support ?? 0,
     headAccent: result.head?.accent ?? 0, tailAccent: result.tail?.accent ?? 0,
   };
+}
+
+// The same audio evidence is assessed for every recording. No catalogue
+// tempo is passed to the scorer.
+export async function assessFreshLibrosa(id: string, result: LibrosaTempos) {
+  if (result.reason || !result.source_sha256) return null;
+  const context = librosaPulseContext(result);
+  if (!context) return null;
+  if (!result.pulse_evidence) throw new Error('Pulse scoring unavailable');
+  const score = await scoreLibrosaPulse(id, result.pulse_evidence, context);
+  const values = newTrackBpm(result, score);
+  // Without a qualified whole-track pulse, conflicting edges need a listener.
+  const reason = !values.track && values.head && values.tail
+    && Math.abs(values.head / values.tail - 1) > .05 ? 'Head and Tail disagree without a qualified Track' : null;
+  return { values, score, reason };
 }
