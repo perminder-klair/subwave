@@ -48,37 +48,60 @@ export function have(bin: string): boolean {
   return spawnSync('which', [bin], { stdio: 'ignore' }).status === 0;
 }
 
-// Best-effort — false if the platform opener can't be spawned.
-export function openUrl(url: string): boolean {
+// Runs a command on this terminal and resolves with its exit code. A command
+// that can't be started emits 'error', never 'exit', and an unhandled 'error'
+// ends the process in a stack trace, so it is said in one line and reported as
+// 127, the shell's own "not found".
+export function runInherited(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<number> {
+  return new Promise((resolveP) => {
+    const failed = (e: NodeJS.ErrnoException) => {
+      const why = e.code !== 'ENOENT' ? e.message
+        : opts.cwd && !existsSync(opts.cwd) ? `${opts.cwd} does not exist`
+        : 'not found on PATH';
+      process.stderr.write(`could not run ${cmd}: ${why}\n`);
+      resolveP(127);
+    };
+    try {
+      const child = spawn(cmd, args, { ...opts, stdio: 'inherit' });
+      child.on('error', failed);
+      child.on('exit', (code) => resolveP(code ?? 1));
+    } catch (e) {
+      failed(e as NodeJS.ErrnoException);
+    }
+  });
+}
+
+// Best-effort — false if the platform opener can't be spawned, which only the
+// child's events can say (a server has no xdg-open).
+export function openUrl(url: string): Promise<boolean> {
   const [cmd, args]: [string, string[]] =
     process.platform === 'darwin' ? ['open', [url]]
     : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
     : ['xdg-open', [url]];
-  try {
-    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
+  return new Promise((resolveP) => {
+    try {
+      const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+      child.on('error', () => resolveP(false));
+      child.on('spawn', () => {
+        child.unref();
+        resolveP(true);
+      });
+    } catch {
+      resolveP(false);
+    }
+  });
 }
 
+// Every key of a .env file, as compose resolves it (see envAssignments), so a
+// login with an inline comment, an `export` or CRLF line ends is the login the
+// controller was given.
 export function parseEnvFile(path: string): Record<string, string> {
   if (!existsSync(path)) return {};
-  const out: Record<string, string> = {};
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z_][A-Z0-9_]*)\s*=\s*(.*)$/);
-    if (!m) continue;
-    let v = m[2] ?? '';
-    if (
-      (v.startsWith('"') && v.endsWith('"')) ||
-      (v.startsWith("'") && v.endsWith("'"))
-    ) {
-      v = v.slice(1, -1);
-    }
-    out[m[1] as string] = v;
-  }
-  return out;
+  return Object.fromEntries(envAssignments(readFileSync(path, 'utf8')).map((a) => [a.key, a.value]));
 }
 
 // One assignment in a .env file, read the way docker compose reads it (checked
@@ -216,15 +239,9 @@ function expand(v: string, lookup: (name: string) => string | undefined, dq: boo
   return out;
 }
 
-// One key from a .env file, as compose resolves it (see envAssignments).
-// parseEnvFile is not that: it keeps an inline comment, unquotes a value only
-// when the line ends in its quote, skips `export` and CRLF lines, and reads a
-// line inside a multi-line value as an assignment. A value the CLI compares
-// with or hands to compose is read through this. undefined when the file or key
-// is missing.
+// One key from a .env file. undefined when the file or key is missing.
 export function readEnvValue(path: string, key: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  return envAssignments(readFileSync(path, 'utf8')).filter((a) => a.key === key).pop()?.value;
+  return parseEnvFile(path)[key];
 }
 
 // Quote a .env value so docker compose reads it literally. Compose interpolates

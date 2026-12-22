@@ -7,7 +7,8 @@ import { ok, warn, err, info, muted, header, pc, accent, pauseForEnter } from '.
 import { whoHolds7700, readWebDevPid, isWebDevCommand } from '../web-dev.ts';
 import { apiBaseFor, inferEnvFromFilesystem, streamUrlFor, webBaseFor, type ComposeEnv } from '../compose.ts';
 import { checkNeedsSetup } from '../api.ts';
-import { dockerDaemonOk, dockerSocketPermissionDenied } from '../docker.ts';
+import { dockerState } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { loadConfig } from '../config.ts';
 import { resolveSubwaveHome } from '../home.ts';
 import { CLI_VERSION } from '../assets.ts';
@@ -19,8 +20,10 @@ export async function runStatusCommand(): Promise<void> {
 
   header('Stack');
   if (compose.env === 'down') {
-    err('stack down');
-    muted('→ run `subwave start dev` or `subwave start prod`');
+    if (!reportDockerProblem()) {
+      err('stack down');
+      muted('→ run `subwave start dev` or `subwave start prod`');
+    }
     await pauseForEnter();
     return;
   }
@@ -57,9 +60,12 @@ export async function runStatusCommand(): Promise<void> {
   }
 
   const client = makeClient(compose.env);
+  const [np, state] = await Promise.all([
+    client.get<NowPlayingPayload>('/now-playing', { timeoutMs: 3000 }),
+    client.get<StatePayload>('/state', { timeoutMs: 3000 }),
+  ]);
 
   header('On air');
-  const np = await client.get<NowPlayingPayload>('/now-playing', { timeoutMs: 3000 });
   if (!np.ok || !np.body) {
     err(`controller unreachable — ${np.error ?? 'no response'}`);
   } else {
@@ -91,7 +97,6 @@ export async function runStatusCommand(): Promise<void> {
   }
 
   header('Recent DJ events');
-  const state = await client.get<StatePayload>('/state', { timeoutMs: 3000 });
   if (!state.ok || !state.body) {
     muted(`(state unavailable — ${state.error ?? 'no response'})`);
   } else {
@@ -164,7 +169,7 @@ async function collectStatus(): Promise<StatusJson> {
   const resolved = resolveSubwaveHome();
   out.home = resolved?.home ?? null;
   if (!resolved || !haveEnvFile()) {
-    out.docker = dockerState();
+    out.docker = dockerForJson();
     return out;
   }
   out.installed = true;
@@ -175,7 +180,7 @@ async function collectStatus(): Promise<StatusJson> {
   out.services = compose.services;
   // `docker info` is the slow call here, so it only runs to explain a stack
   // that looks down.
-  if (!out.running) out.docker = dockerState();
+  if (!out.running) out.docker = dockerForJson();
 
   // A stopped stack still has an address the operator will get once it starts.
   const urlEnv = out.running
@@ -213,7 +218,8 @@ async function collectStatus(): Promise<StatusJson> {
   return out;
 }
 
-function dockerState(): StatusJson['docker'] {
-  if (dockerDaemonOk()) return 'ok';
-  return dockerSocketPermissionDenied() ? 'permission-denied' : 'unavailable';
+// `missing` reads as unavailable: a new value would break a reader of schema 1.
+function dockerForJson(): StatusJson['docker'] {
+  const state = dockerState();
+  return state === 'missing' ? 'unavailable' : state;
 }

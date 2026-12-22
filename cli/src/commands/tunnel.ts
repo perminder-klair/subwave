@@ -10,7 +10,7 @@
 // The docker work is in ../tunnel.ts. This file is prompts and output only.
 
 import { detectCompose } from '../compose.ts';
-import { dockerDaemonOk } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { exitIfCancelled, ok, warn, err, info, muted, header, p, pc, pauseForEnter } from '../ui.ts';
 import {
   caddyServesTunnelEdge,
@@ -90,10 +90,7 @@ export async function runTunnelStop(opts: { forget?: boolean } = {}): Promise<vo
 
 // Returns false when nothing was started, so the one-shot caller can exit 1.
 export async function runTunnelStart(opts: TunnelStartOpts = {}): Promise<boolean> {
-  if (!dockerDaemonOk()) {
-    err('docker is not reachable — start the docker daemon first.');
-    return false;
-  }
+  if (reportDockerProblem()) return false;
   const compose = detectCompose();
   if (compose.env === 'down') {
     err('the station is not running — `subwave start` first.');
@@ -223,7 +220,7 @@ async function startNamed(token: string, url: string): Promise<boolean> {
   ok(`on the internet at ${pc.bold(url)}`);
   await checkIngress();
   printExposure();
-  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
+  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and run \`subwave restart all\`, so share and tune-in links use this address.`);
   info(`To appear in the station directory, submit ${url} at ${DIRECTORY_URL}`);
   return true;
 }

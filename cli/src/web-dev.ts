@@ -5,7 +5,7 @@
 import { existsSync, openSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { getSubwaveHome, getStateDir } from './util.ts';
+import { getSubwaveHome, getStateDir, runInherited } from './util.ts';
 import { p, pc, accent, exitIfCancelled, header, ok, warn, muted } from './ui.ts';
 
 // Functions, not constants: evaluating these at module load would force home
@@ -72,10 +72,7 @@ export function webDepsInstalled(): boolean {
 
 // stdio inherited so the operator sees progress.
 export function installWebDeps(): Promise<number> {
-  return new Promise((resolveP) => {
-    const child = spawn('npm', ['install'], { cwd: webDir(), stdio: 'inherit' });
-    child.on('exit', (code) => resolveP(code ?? 1));
-  });
+  return runInherited('npm', ['install'], { cwd: webDir() });
 }
 
 // Returns the npm wrapper's pid. npm forwards SIGTERM to `next dev`, so killing
@@ -91,6 +88,9 @@ export function spawnWebDevDetached(): { pid: number; logFile: string } {
     // FORCE_COLOR=0 keeps SGR escapes out of the log file.
     env: { ...process.env, FORCE_COLOR: '0' },
   });
+  // A failed spawn has no pid, which the throw below reports; without a
+  // listener its 'error' event would end the CLI as well.
+  child.on('error', () => {});
   if (!child.pid) {
     throw new Error('failed to spawn `npm run dev`');
   }

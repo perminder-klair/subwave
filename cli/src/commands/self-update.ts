@@ -1,12 +1,13 @@
 // `subwave self-update` — re-execs the install script rather than duplicating
 // download / arch-detect / sudo-fallback. The swap is atomic, so this process
-// runs to completion and only the next invocation is the new code.
+// runs to completion and only the next invocation is the new code. Exits 1 when
+// the installer couldn't be fetched or didn't finish.
 
-import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { realpathSync } from 'node:fs';
 
 import { banner, header, ok, err, info, muted, pauseForEnter } from '../ui.ts';
+import { runInherited } from '../util.ts';
 
 const INSTALLER_URL = process.env.SUBWAVE_INSTALLER_URL ?? 'https://cli.getsubwave.com';
 
@@ -38,20 +39,23 @@ export async function runSelfUpdateCommand(args: { version?: string } = {}): Pro
   muted(`source:  ${INSTALLER_URL}`);
   console.log();
 
-  // bash -c keeps the pipe inside one shell process, which is the only way
-  // `sh -s -- --dir` reaches the install script.
+  // The whole script is downloaded before any of it runs. In `curl … | sh` the
+  // pipeline's status is sh's, and sh given nothing by a failed curl exits 0,
+  // which read as a finished update; one cut off halfway would run as far as it
+  // got.
   const versionArg = args.version ? ` --version ${shellEscape(args.version)}` : '';
-  const cmd = `set -e; curl -fsSL ${shellEscape(INSTALLER_URL)} | sh -s -- --dir ${shellEscape(installDir)}${versionArg}`;
-  await new Promise<void>((resolveP) => {
-    const child = spawn('bash', ['-c', cmd], { stdio: 'inherit' });
-    child.on('exit', (code) => {
-      if (code === 0) ok('self-update complete');
-      else err(`installer exited ${code}`);
-      resolveP();
-    });
-  });
+  const cmd = `set -e; script="$(curl -fsSL ${shellEscape(INSTALLER_URL)})"; [ -n "$script" ]; ` +
+    `printf '%s\\n' "$script" | sh -s -- --dir ${shellEscape(installDir)}${versionArg}`;
+  const code = await runInherited('bash', ['-c', cmd]);
 
   console.log();
+  if (code !== 0) {
+    err(`self-update failed: the installer did not finish (exit ${code}).`);
+    process.exitCode = 1;
+    await pauseForEnter();
+    return;
+  }
+  ok('self-update complete');
   muted('The running process is still the old binary — next invocation picks up the new one.');
   muted('Then run `subwave sync` if your compose files are behind the new binary, and `subwave update`.');
   await pauseForEnter();
