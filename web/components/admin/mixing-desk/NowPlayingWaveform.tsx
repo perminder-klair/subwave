@@ -13,7 +13,7 @@ import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition
   trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
 import { PlayheadLens } from './PlayheadLens';
-import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel } from './MixingDeskStatusIcon';
+import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
 import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemPhase, stemStyle, waveformKeys, type StemTransition } from './stem-preview';
 
 const HISTORY_SECONDS = 30;
@@ -83,8 +83,7 @@ export function MixingDeskStatus() {
   });
   const status = visualEvents.data?.stemStatus;
   if (!currentId) return null;
-  const useBeatsCues = status?.stemBeats === 'verified'
-    || (status?.regular !== 'verified' && status?.stemBeats === 'suitable');
+  const useBeatsCues = showsStemBeatsCues(status?.regular, status?.stemBeats);
   const headState = useBeatsCues ? status?.incomingCue ?? 'unknown'
     : status?.currentHeadGrid == null ? 'unknown' : status.currentHeadGrid ? 'ready' : 'unavailable';
   const tailState = useBeatsCues ? status?.outgoingCue ?? 'unknown'

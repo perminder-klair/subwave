@@ -3,5 +3,6 @@ export {
   gridStatusLabel,
   MixingDeskStatusIcon,
   pairStatusLabel,
+  showsStemBeatsCues,
   type MixingDeskStatus,
 } from '../stems/MixingDeskStatusIcon';

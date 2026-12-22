@@ -28,6 +28,7 @@ import {
   gridStatusLabel,
   MixingDeskStatusIcon,
   pairStatusLabel,
+  showsStemBeatsCues,
   type MixingDeskStatus,
 } from '../mixing-desk/MixingDeskStatusIcon';
 import type { RowControls } from './queue-edit';
@@ -222,8 +223,7 @@ export function SeamCard({
     const outgoingId = index === 0 ? current?.id : queueUpcoming[index - 1]?.subsonic_id;
     const status = queueStatuses.find(item => item.id === track.subsonic_id && item.outgoingId === outgoingId);
     const arrival = stemArrival(track.stemSeam, track.stemBeatsIn);
-    const useBeatsCues = status?.stemBeats === 'verified'
-      || (status?.blend !== 'verified' && status?.stemBeats === 'suitable');
+    const useBeatsCues = showsStemBeatsCues(status?.blend, status?.stemBeats);
     const queueTime = [
       track.airsAt ? fmtClockMinute(track.airsAt, tz, locale) : '',
       typeof track.duration === 'number' ? fmtTime(track.duration) : '',
