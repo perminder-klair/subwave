@@ -4092,6 +4092,12 @@ class Queue {
       this.dropPendingVoice('waited too long for a track boundary');
       return;
     }
+    // Banter and programme-feature reference the track that was playing at
+    // generation time; airing them >5 min later sounds noticeably out of sync.
+    if ((p.kind === 'banter' || p.kind === 'programme-feature') && (Date.now() - p.t > 5 * 60_000)) {
+      this.dropPendingVoice('waited too long — track context expired');
+      return;
+    }
     // A daypart offered at generation can cross its boundary while the WAV
     // waits here (for example, an ident written at 17:45 airing after 18:00).
     // The rendered words cannot be corrected, so apply the same fail-silent
@@ -4135,9 +4141,20 @@ class Queue {
       wavExists: path => existsSync(path),
       nowMs: Date.now(),
     })) {
-      this.log('scheduler',
-        `Holding ${p.kind} — the track's own ${KIND_LABEL[incoming!.introKind || 'dj-speak'] || 'intro'} takes this boundary`);
-      return;
+      // Banter, programme-feature, and programme-outro are time-sensitive and
+      // lose track context if deferred behind pre-queued track links; yield an
+      // ordinary link (never a listener request intro) so the segment airs now.
+      const isTimeSensitive = p.kind === 'banter' || p.kind === 'programme-feature' || p.kind === 'programme-outro';
+      if (isTimeSensitive && incoming && incoming.introKind === 'link') {
+        incoming.introScript = null;
+        incoming.introWav = null;
+        incoming.introAired = true;
+        this.log('scheduler', `Yielding track link on this boundary to ${p.kind}`);
+      } else {
+        this.log('scheduler',
+          `Holding ${p.kind} — the track's own ${KIND_LABEL[incoming!.introKind || 'dj-speak'] || 'intro'} takes this boundary`);
+        return;
+      }
     }
     // Vocal-aware timing (#1622 FR 5a). This clip lands on the HEAD of the
     // track that just started, on the light-duck intro channel — the same

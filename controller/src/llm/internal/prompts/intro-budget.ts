@@ -137,12 +137,8 @@ export function enforceIntroBudget(
     (m) => m[0] === '.' && ABBREV_BEFORE_STOP.test(capped.slice(0, m.index)),
   );
   if (lastStop > 0) return capped.slice(0, lastStop + 1).trim();
-  // No full sentence fits — keep the longest clause if it carries enough of
-  // the line to stand alone, closed with a period.
-  const lastClause = lastBoundary(/[,;:—](?=\s|$)/g);
-  if (lastClause >= Math.floor(capped.length * 0.4)) {
-    return capped.slice(0, lastClause).trim() + '.';
-  }
+  // No full sentence fits — drop the line rather than chopping at a comma/dash
+  // into a broken fragment (e.g. "У zero-project, да ещё с Dia Yiannopoulou.").
   // Nothing complete fits the runway — silence beats an ellipsis fragment.
   return '';
 }

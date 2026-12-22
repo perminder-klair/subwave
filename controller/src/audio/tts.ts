@@ -222,7 +222,9 @@ export function speechPaceScale(kind: string, persona?: any, liveOverride?: numb
     ? liveOverride
     : GLOBAL_VOICE_KINDS.has(kind)
       ? 1
-      : (personaTts ? settings.clampTtsSpeed(personaTts.speed) : 1) * energyForDaypart().speed;
+      : primary === 'remote'
+        ? (personaTts ? settings.clampTtsSpeed(personaTts.speed) : 1)
+        : (personaTts ? settings.clampTtsSpeed(personaTts.speed) : 1) * energyForDaypart().speed;
   // Bounds-clamp but do NOT snap to the 0.05 grid: programme pacing is a
   // non-grid value. Snapping applies only to the stored engine/persona knobs.
   return settings.clampEffectiveTtsSpeed(engineSpeed * live);

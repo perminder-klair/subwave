@@ -560,8 +560,10 @@ function stampRolledFrom(next: Session, prev: Session) {
     && prev.key.startsWith('show:') && next.key.startsWith('show:')
     && prev.key !== next.key
     && settings.get().djBehaviour.sameHostAcknowledgement;
+  const prevSilent = !!(prevId && settings.resolvePersonaById(prevId)?.frequency === 'silent');
+  const nextSilent = !!(nextId && settings.resolvePersonaById(nextId)?.frequency === 'silent');
   next.handoffAired = false;
-  next.rolledFrom = (prevId && nextId && (prevId !== nextId || sameHostShowChange))
+  next.rolledFrom = (!prevSilent && !nextSilent && prevId && nextId && (prevId !== nextId || sameHostShowChange))
     ? {
         personaId: prevId,
         personaName: prev?.persona?.name ?? null,
@@ -707,6 +709,7 @@ export function armBoundaryHandoff(
   const incoming = settings.getEffectivePersona(at);
   const outgoingId = _session.persona?.id;
   if (!outgoingId || !incoming?.id || outgoingId === incoming.id) return false;
+  if (settings.resolvePersonaById(outgoingId)?.frequency === 'silent' || incoming.frequency === 'silent') return false;
   const boundaryAt = nextShowBoundaryMs(Date.now(), 6 * 3600);
   _session.boundaryHandoff = {
     personaId: outgoingId,
