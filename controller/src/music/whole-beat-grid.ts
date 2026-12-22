@@ -560,6 +560,7 @@ export function listStemBeatsCandidates() {
       title: row.title ?? '',
       artist: row.artist ?? '',
       album: row.album ?? '',
+      bpm: row.bpm,
       scanned: cues !== null,
       incomingReady: !!cues?.incoming.length,
       outgoingReady: !!cues?.outgoing.length,

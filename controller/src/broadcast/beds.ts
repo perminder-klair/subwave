@@ -2,9 +2,11 @@
 // beds through settings. Generate instrumental music with the Music API because beds need at
 // least 30 seconds.
 
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { BED_MIN_SEC } from '../schemas/imaging.js';
+import { refreshBundled } from './bundled-refresh.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { generateBed, BED_GEN_MAX_SEC } from '../audio/bed-gen.js';
 import { escAnnotate } from '../music/subsonic.js';
@@ -19,12 +21,25 @@ export const MIN_DURATION_SEC = BED_MIN_SEC;
 const DIR = `${STATE_DIR}/beds`;
 const META = `${STATE_DIR}/beds.json`;
 
-// sounds/bed.mp3 is a 71s ambient loop baked into both images.
-const DEFAULT_BEDS = [
+// Baked into the images. `starter` beds go only to a brand-new station (no
+// sidecar yet) and can be deleted: an upgrade must not add beds to a running one.
+const DEFAULT_BEDS: { name: string; description: string; bundled: string; starter?: boolean }[] = [
   {
     name: 'ambient-room',
     description: 'warm ambient room tone — tonally neutral, sits under any key',
     bundled: `${SOUNDS_DIR}/bed.mp3`,
+  },
+  {
+    name: 'late-night',
+    description: 'soft Rhodes, brushed drums and upright bass, 70 BPM — intimate, after midnight',
+    bundled: `${SOUNDS_DIR}/beds/late-night.mp3`,
+    starter: true,
+  },
+  {
+    name: 'morning-light',
+    description: 'muted guitar, light shaker and warm bass, 95 BPM — relaxed and optimistic',
+    bundled: `${SOUNDS_DIR}/beds/morning-light.mp3`,
+    starter: true,
   },
 ];
 
@@ -228,16 +243,29 @@ export async function remove(name: string) {
 }
 
 // Called from server startup. Idempotent; an item that exists but isn't flagged
-// builtin is upgraded in place rather than re-copied.
+// builtin is upgraded in place rather than re-copied, and one still on an older
+// bundled version is moved to this release's (bundled-refresh.ts).
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
+  const newStation = !existsSync(META);
   const meta = await loadMeta();
   let changed = 0;
 
   for (const def of DEFAULT_BEDS) {
+    // A file already there is the operator's (a lost sidecar looks like a new station).
+    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
     const existing = meta.items[def.name];
     if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
       if (!existing.builtin) { existing.builtin = true; changed++; }
+      // Measured first: a bed whose length is unknown cannot be placed.
+      const measured = await probeDurationSec(def.bundled);
+      if (measured != null && measured >= MIN_DURATION_SEC
+        && await refreshBundled(`${DIR}/${existing.file}`, def.bundled)) {
+        existing.description = def.description;
+        existing.durationSec = measured;
+        changed++;
+        console.log(`[beds] updated bundled default bed → ${def.name}`);
+      }
       continue;
     }
     if (!(await statOrNull(def.bundled))) continue;
@@ -261,7 +289,7 @@ export async function ensureDefaults() {
         durationSec: measured,
         file,
         source: 'bundled',
-        builtin: true,
+        builtin: !def.starter,
         createdAt: new Date().toISOString(),
       };
       changed++;
