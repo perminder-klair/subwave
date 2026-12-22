@@ -20,6 +20,7 @@ import {
 } from './vocab.js';
 import { steerActiveAt, type Steer } from '../schemas/steer.js';
 import { repairHotMix } from '../schemas/show.js';
+import { hotMixOf } from '../music/hot-mix-policy.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
@@ -54,6 +55,18 @@ export function effectiveFrequency(persona: unknown = getEffectivePersona()) {
 // directly.
 export function effectsActive(persona: unknown = getEffectivePersona()): boolean {
   return !!(persona as { djMode?: unknown } | null | undefined)?.djMode;
+}
+
+// The transition-effects choice for ONE pick: its guidance, its `transition`
+// field and the flags its enqueue keeps. DJ mode on (effectsActive), and the
+// show the pick airs in (`show`: resolvePickShow at the pick's own showAt) is
+// not a DJ Hot Mix show. A Hot Mix seam owns every seam of its show: the beat
+// mix and the safe transition strip each gesture (queue planHotMixSeam /
+// stampSafeOut, drop reason 'hot-mix'), so asking there spends tokens on a
+// choice that never airs and fills the History with its drops. Every pick site
+// asks this one question, so the prompt, the schema and the enqueue agree.
+export function pickEffectsActive(show: unknown, persona: unknown = getEffectivePersona()): boolean {
+  return effectsActive(persona) && hotMixOf(show as object | null) == null;
 }
 
 // True only when the effective persona's linkStyle is explicitly 'announce'.

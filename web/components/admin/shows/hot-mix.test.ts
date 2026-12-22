@@ -14,11 +14,12 @@ import { showSchema } from '@/lib/schemas.generated';
 const stored = { id: 's_abc123', name: 'Late Mix', topic: 'techno', personaId: 'p1' };
 const schema = showSchema({ personaIds: null, moodNames: null, themeIds: null, minTrackSeconds: null });
 const fromDisk = (hotMix: unknown) => hydrateShow({ ...stored, hotMix } as never);
-const ON = { enabled: true, maxStepPct: 3, curve: [], closeRequests: true };
+const ON = { enabled: true, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 16, phraseMix: true, preferPhraseReady: true };
 
 test('a show that never had Hot Mix saves without the block', () => {
   const show = hydrateShow(stored);
-  assert.equal(show.hotMix, undefined);
+  // The editor holds what turning it on would give, so no toggle reads as off.
+  assert.deepEqual(show.hotMix, { ...ON, enabled: false });
   assert.equal('hotMix' in showPayload(show), false);
   // The editor registers the step field before anyone touches it: still nothing.
   assert.equal('hotMix' in showPayload({ ...show, hotMix: { enabled: false, maxStepPct: undefined as unknown as number } }), false);
@@ -46,12 +47,30 @@ test('off keeps a step, a curve or open requests the operator set, and drops the
 });
 
 test('the block survives the editor, the payload and the shared schema', () => {
-  const hotMix = { enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 50, bpm: 128 }], closeRequests: false };
+  const hotMix = { enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 50, bpm: 128 }], closeRequests: false, phraseBars: 32, phraseMix: false, preferPhraseReady: false };
   const show = fromDisk(hotMix);
   assert.deepEqual(show.hotMix, hotMix);
   const parsed = schema.parse(showPayload(show));
   assert.deepEqual(parsed.hotMix, hotMix);
   assert.deepEqual(hydrateShow(parsed as never).hotMix, hotMix);
+});
+
+test('turning Hot Mix on gives the whole feature, and each part can be changed', () => {
+  // A block saved before the phrase settings reads as the whole feature.
+  assert.deepEqual(fromDisk({ enabled: true }).hotMix, ON);
+  const show = hydrateShow(stored);
+  show.hotMix!.enabled = true;
+  assert.deepEqual(schema.parse(showPayload(show)).hotMix, ON);
+  // The select holds text; the schema gets a number and refuses another length.
+  show.hotMix!.phraseBars = '24';
+  assert.equal(schema.parse(showPayload(show)).hotMix!.phraseBars, 24);
+  show.hotMix!.phraseBars = 12;
+  assert.equal(schema.safeParse(showPayload(show)).success, false);
+  assert.equal(fromDisk({ enabled: true, phraseBars: 12 }).hotMix!.phraseBars, 16, 'a load repairs it');
+  // Off, a changed part is kept; only an explicit false turns a toggle off.
+  for (const off of [{ phraseBars: 8 }, { phraseMix: false }, { preferPhraseReady: false }]) {
+    assert.deepEqual(hotMixPayload({ enabled: false, maxStepPct: 3, ...off }), { hotMix: { ...ON, enabled: false, ...off } });
+  }
 });
 
 test('the payload orders the curve and sends typed numbers; the schema refuses a point out of bounds', () => {

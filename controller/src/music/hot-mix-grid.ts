@@ -57,6 +57,7 @@ import { mixTempoOf } from './hot-mix-policy.js';
 import { MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 import type { SeamSide } from './hot-mix-seam.js';
 import { readBarStructure, type BarStructureRead } from './bar-structure.js';
+import { barStructureRow } from './library-db/bar-structure.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 
@@ -92,19 +93,32 @@ function evidenceFor(trackId: string): WholeBeatGridEvidence | null {
   }
 }
 
+const GRIDS_OFF = { ok: false as const, reason: 'no beat grid measured (whole-track beat grids are off)' };
+
 // The side for a library track, read now. Never throws.
 export function hotMixGridFor(trackId: string, headBpm?: number | null): HotMixGridSide {
-  if (!wholeBeatGridEnabled()) return { ok: false, reason: 'no beat grid measured (whole-track beat grids are off)' };
-  return sideOfEvidence(evidenceFor(trackId), headBpm);
+  return wholeBeatGridEnabled() ? sideOfEvidence(evidenceFor(trackId), headBpm) : GRIDS_OFF;
 }
 
 // The same side with the bar structure measured on it (bar-structure.ts), from
 // one read of the grid row, so the bars are always counted from the side's own
-// bar line. For the phrase placement; nothing on air calls it yet. Never throws.
-export function hotMixStructureFor(trackId: string, headBpm?: number | null): { side: HotMixGridSide; structure: BarStructureRead } {
+// bar line. What the queue plans a seam on, phrase placement included
+// (phrase-mix-policy.ts). Never throws.
+export interface HotMixTrack { side: HotMixGridSide; structure: BarStructureRead }
+export function hotMixStructureFor(trackId: string, headBpm?: number | null): HotMixTrack {
+  if (!wholeBeatGridEnabled()) return { side: GRIDS_OFF, structure: GRIDS_OFF };
   const evidence = evidenceFor(trackId);
   const side = sideOfEvidence(evidence, headBpm);
   return { side, structure: readBarStructure(trackId, evidence?.revision ?? '', side) };
+}
+
+// Everything hotMixStructureFor's answer depends on, from two small row reads,
+// or null while the track has no grid or no measured bars at all: the key a
+// reader of many tracks remembers its own answer on.
+export function hotMixStructureKey(trackId: string, headBpm: number | null): string | null {
+  const row = gridEvidenceRowFor(trackId);
+  const bars = row?.revision ? barStructureRow(trackId) : undefined;
+  return row && bars ? `${tempoKey(row, headBpm)}\u0000${bars.stamp}\u0000${bars.status}` : null;
 }
 
 // The tempo memo (header): track id -> the key it was decided on and the

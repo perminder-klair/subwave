@@ -7,6 +7,7 @@ import { PICKER_TOOL_TIMEOUT_MS } from '../llm/internal/tools/picker/defs.js';
 import { buildPickerTools, type PickerScope } from '../llm/tools.js';
 import { SHORTLIST_PASSES_BOUNDS, SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import * as library from './library.js';
+import { orderPhraseReady } from './phrase-ready.js';
 import { mixCompat, type Analysis } from './mix.js';
 import { artistCreditsOverlap, artistRootKey, creditInRoots, filterPickerCandidates } from './recency.js';
 import { type YearRange, hasEraBound } from './show-filter.js';
@@ -368,11 +369,17 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     recentArtistRoots: context.scope.episodeSource ? undefined : context.recentArtistRoots,
     offers,
   });
-  if (!context.transitionTarget) return result;
+  const bars = context.scope.phraseReadyBars;
+  if (!context.transitionTarget) {
+    return bars == null ? result : { ...result, candidates: orderPhraseReady(result.candidates, bars).tracks };
+  }
+  // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
+  const fit = orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.pickAnalysisFor(candidate, !!context.scope.tempoWindow), offers);
   return {
     ...result,
-    // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
-    candidates: orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.pickAnalysisFor(candidate, !!context.scope.tempoWindow), offers),
+    // Then, with the show's phrase-ready preference, the tracks a phrase mix
+    // can place first, each tier in fit order (music/phrase-ready-policy.ts).
+    candidates: bars == null ? fit : orderPhraseReady(fit, bars).tracks,
   };
 }
 

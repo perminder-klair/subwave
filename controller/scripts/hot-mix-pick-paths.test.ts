@@ -489,6 +489,7 @@ test('the block survives a cold load, and reaches the resolved show the pick pat
   const stored = settings.get().shows.find((s: any) => s.id === 's_mix');
   assert.deepEqual(stored.hotMix, {
     enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 120 }, { at: 100, bpm: 130 }], closeRequests: false,
+    phraseBars: 16, phraseMix: true, preferPhraseReady: true,
   });
   assert.deepEqual(settings.resolveActiveShow()?.hotMix, stored.hotMix);
 });

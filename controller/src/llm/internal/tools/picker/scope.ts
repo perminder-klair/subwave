@@ -7,6 +7,8 @@ import { filterPickerCandidates, trackKey } from '../../../../music/recency.js';
 import { applyStrictLocks, type VocalMode } from '../../../../music/show-filter.js';
 import { withoutExplicit } from '../../../../music/explicit-policy.js';
 import { withinTempoWindow, type TempoWindow } from '../../../../music/hot-mix-policy.js';
+import { orderPhraseReady } from '../../../../music/phrase-ready.js';
+import { PHRASE_READY_FLAG, type PhraseReadyTier } from '../../../../music/phrase-ready-policy.js';
 import { applyKnownTrackCeiling } from '../../../../music/track-duration.js';
 import { applyTrackFloor } from '../../../../music/track-floor.js';
 import { freshnessBiasedOrder } from '../../../../music/airing.js';
@@ -61,6 +63,12 @@ export interface PickerScope {
   // tempos instead of starving. NOT gated on filtersStrict, and not set on the
   // request path. null = not a Hot Mix pick.
   tempoWindow: TempoWindow | null;
+  // A Hot Mix show's phrase-ready preference (music/phrase-ready-policy.ts):
+  // the show's phraseBars while hotMix.preferPhraseReady is on, else null. A
+  // PREFERENCE in every tool's results: tracks a phrase mix can place come
+  // first and carry `phrase_ready`, nothing is dropped. null = off, and not
+  // set on the request path.
+  phraseReadyBars: number | null;
   // Union of a strict playlist-anchored show's pinned Navidrome playlists; every
   // tool's candidates are intersected with it, HARD with no never-starve to
   // off-playlist, because a playlist is an exact set and showPlaylistTracks is
@@ -127,6 +135,7 @@ const NO_SCOPE: PickerScope = {
   maxTrackSec: null,
   excludeExplicit: false,
   tempoWindow: null,
+  phraseReadyBars: null,
   playlistLock: null,
   playlistTracks: null,
   showPool: null,
@@ -277,6 +286,11 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       const matches = (s: any) => (s.energy ?? library.get(s.id)?.energy) === opts.preferredEnergy;
       pool = [...pool.filter(matches), ...pool.filter(s => !matches(s))];
     }
+    // Hot Mix's phrase-ready preference, last, so it outranks the orders above
+    // and keeps each within its tier; before the cap, so the tracks a phrase
+    // mix can place survive it.
+    let tiers: Map<string, PhraseReadyTier> | null = null;
+    if (scope.phraseReadyBars != null) ({ tracks: pool, tiers } = orderPhraseReady(pool, scope.phraseReadyBars));
     const accepted = filterPickerCandidates(pool, {
       recentIds,
       recentKeys,
@@ -296,7 +310,8 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       const similarity = opts.similarity && typeof score === 'number' && Number.isFinite(score)
         && score >= -1 && score <= 1
         ? { ...opts.similarity, score: Math.round(score * 10000) / 10000 } : null;
-      const slimmed = slim({ ...s, ...(similarity ? { similarity } : {}) }, { hotMix: !!tempoWindow });
+      const slimmed: Record<string, unknown> = slim({ ...s, ...(similarity ? { similarity } : {}) }, { hotMix: !!tempoWindow });
+      if (tiers?.get(s.id) === 0) slimmed[PHRASE_READY_FLAG] = true;
       seen.set(s.id, slimmed);
       out.push(slimmed);
     }

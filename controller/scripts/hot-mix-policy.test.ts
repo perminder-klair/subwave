@@ -236,7 +236,7 @@ test('a Hot Mix show closes requests by default; the toggle opens them', () => {
 
 const ctx = { personaIds: null, moodNames: null, themeIds: null, minTrackSeconds: null };
 const parse = (extra: Record<string, unknown>) => showSchema(ctx).safeParse({ name: 'Mix', personaId: 'p', ...extra });
-const OFF = { enabled: false, maxStepPct: 3, curve: [], closeRequests: true };
+const OFF = { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 16, phraseMix: true, preferPhraseReady: true };
 
 test('a show saved before the field keeps no block; a block without the new fields reads the defaults', () => {
   const r = parse({});
@@ -249,7 +249,7 @@ test('a show saved before the field keeps no block; a block without the new fiel
 test('save: numeric strings are read, the curve is ordered and de-duplicated by position', () => {
   const r = parse({ hotMix: { enabled: true, maxStepPct: '4', curve: [{ at: '100', bpm: 124 }, { at: 0, bpm: '118' }, { at: 100, bpm: 126 }], closeRequests: false } });
   assert.ok(r.success);
-  assert.deepEqual(r.data.hotMix, { enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 100, bpm: 126 }], closeRequests: false });
+  assert.deepEqual(r.data.hotMix, { ...OFF, enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 100, bpm: 126 }], closeRequests: false });
   // Only an explicit false opens requests.
   assert.equal(parse({ hotMix: { enabled: true, closeRequests: 'no' } }).data?.hotMix?.closeRequests, true);
 });
@@ -260,15 +260,29 @@ test('save REFUSES an out-of-bounds step or curve point; load drops or defaults 
   assert.equal(parse({ hotMix: { enabled: true, curve: [{ at: 50, bpm: 400 }] } }).success, false);
   assert.equal(parse({ hotMix: { enabled: true, curve: Array.from({ length: 9 }, (_, i) => ({ at: i * 10, bpm: 120 })) } }).success, false);
   assert.deepEqual(repairHotMix({ enabled: true, maxStepPct: 50, curve: [{ at: 120, bpm: 128 }, { at: 50, bpm: 126 }, 'x'] }),
-    { enabled: true, maxStepPct: 3, curve: [{ at: 50, bpm: 126 }], closeRequests: true });
+    { ...OFF, enabled: true, curve: [{ at: 50, bpm: 126 }] });
   assert.deepEqual(repairHotMix('on'), OFF);
+});
+
+test('the phrase settings: on at 16 bars by default, an explicit false kept, another length refused on save and repaired on load', () => {
+  const full = { ...OFF, enabled: true };
+  const off = { phraseMix: false, preferPhraseReady: false };
+  for (const read of [(hotMix: object) => parse({ hotMix }).data?.hotMix, repairHotMix]) {
+    assert.deepEqual(read({ enabled: true }), full, 'a block from before the keys is the whole feature');
+    assert.deepEqual(read({ enabled: true, phraseMix: null, preferPhraseReady: 'no' }), full);
+    assert.deepEqual(read({ enabled: true, ...off, phraseBars: '32' }), { ...full, ...off, phraseBars: 32 });
+  }
+  for (const phraseBars of [12, 0, 64, 'x']) {
+    assert.equal(parse({ hotMix: { enabled: true, phraseBars } }).success, false, String(phraseBars));
+    assert.equal(repairHotMix({ enabled: true, phraseBars }).phraseBars, 16);
+  }
 });
 
 test('the load path repairs before the schema, so a stale block costs the value, not the show', () => {
   const repaired = repairShowForLoad({ name: 'Mix', personaId: 'p', hotMix: { enabled: true, maxStepPct: 99, curve: [{ at: 'x', bpm: 1 }] } }, null);
   const r = showSchema(ctx).safeParse(repaired);
   assert.ok(r.success);
-  assert.deepEqual(r.data.hotMix, { enabled: true, maxStepPct: 3, curve: [], closeRequests: true });
+  assert.deepEqual(r.data.hotMix, { ...OFF, enabled: true });
   assert.equal(repairShowForLoad({ name: 'Mix', personaId: 'p' }, null).hotMix, undefined);
 });
 

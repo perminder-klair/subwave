@@ -60,28 +60,40 @@ export const PICK_SCHEMA_NO_FX = PICK_SCHEMA.extend({
   transition: z.enum(['normal', 'blend', 'sweep', 'washout', 'dissolve', 'chop', 'loop']).nullable().describe('always set to null — transition effects are not available for this persona'),
 });
 
+// Same again for a pick that airs in a DJ Hot Mix show (settings.
+// pickEffectsActive): the mixer beat-mixes every seam of that show and strips
+// any gesture, so the field is left null. Its own wording, so the DJ-mode-off
+// schema's bytes (a prompt-cache prefix) stay as they were.
+export const PICK_SCHEMA_HOT_MIX = PICK_SCHEMA.extend({
+  transition: z.enum(['normal', 'blend', 'sweep', 'washout', 'dissolve', 'chop', 'loop']).nullable().describe('always set to null — this show is DJ Hot Mix: the station beat-mixes every transition itself'),
+});
+
 // The picker response deliberately contains no listener-facing speech. The
 // selected song crosses into generateLink only after the tool run is complete,
 // so selection context cannot become DJ copy. Keep this wrapper because
 // constrained re-picks extend the plain schema before tolerance is applied.
-export function pickSchemaBase() {
-  return settings.effectsActive() ? PICK_SCHEMA : PICK_SCHEMA_NO_FX;
+// `show`: the show the pick airs in (resolvePickShow at the pick's showAt), the
+// same one its system prompt's effectsGuidance reads, so the field and the
+// guidance agree. Omitted (benches, tests), the show on air now.
+export function pickSchemaBase(show: unknown = settings.resolvePickShow()) {
+  if (!settings.effectsActive()) return PICK_SCHEMA_NO_FX;
+  return settings.pickEffectsActive(show) ? PICK_SCHEMA : PICK_SCHEMA_HOT_MIX;
 }
 
-export function pickSchema() {
+export function pickSchema(show?: unknown) {
   // modelTolerant repairs GLM's malformed nullable spellings ("null"-the-
   // string, an omitted key) at the object level, on every parse path (done-
   // tool args, text salvage) — the wire schema stays identical to the plain
   // object's, all fields still required. See core/pure.ts.
-  return modelTolerant(pickSchemaBase());
+  return modelTolerant(pickSchemaBase(show));
 }
 
 // The Agentic tool loop is discovery only when a presenter has Musical
 // Leanings. Its final choice is made later from the candidates it actually
 // surfaced, so this contract must not ask the discovery model to make or
 // explain a Leanings provenance claim.
-export function agenticDiscoverySchema() {
-  return modelTolerant(pickSchemaBase().omit({
+export function agenticDiscoverySchema(show?: unknown) {
+  return modelTolerant(pickSchemaBase(show).omit({
     usedMusicalLeanings: true,
     leaningsTieBreak: true,
   }));
@@ -125,7 +137,7 @@ export function transitionChoiceNudge(recentTransitions: string[] | undefined): 
 
 export const NO_AGENTIC_LEANINGS_INFLUENCE = 'NO_LEANINGS_INFLUENCE';
 
-export function agenticLeaningsReviewSchema(ids: string[], leaningsOptions: string[], baselineId: string) {
+export function agenticLeaningsReviewSchema(ids: string[], leaningsOptions: string[], baselineId: string, show?: unknown) {
   const choices = [...new Set(ids)];
   if (choices.length < 2) throw new Error('cannot review an Agentic pick without multiple candidates');
   if (!choices.includes(baselineId)) throw new Error('Agentic Leanings baseline must be one of the reviewed candidates');
@@ -144,7 +156,7 @@ export function agenticLeaningsReviewSchema(ids: string[], leaningsOptions: stri
       challengerFacts: z.array(z.object({ field: z.enum(EDITORIAL_LEANINGS_FIELDS), value: z.string().min(1).max(160) })).min(1).max(4),
       comparison: z.string().trim().min(32).max(480),
     }).nullable().describe('Only for a preference listed in context.interpretableLeaningsOptions: quote supplied facts for BOTH tracks and explain why the challenger better serves the exact preference. Copy field/value pairs literally and mention the exact preference and quoted facts from both tracks in comparison. A genre label does not prove a specific vocal or instrumental technique. Null when keeping the baseline or using an exact leaningsAdvantage.'),
-    transition: pickSchemaBase().shape.transition,
+    transition: pickSchemaBase(show).shape.transition,
   }), { objectFallbacks: { editorialEvidence: null, leaningsBasis: NO_AGENTIC_LEANINGS_INFLUENCE, musicalReason: MUSICAL_REASON_UNAVAILABLE } });
 }
 
@@ -416,7 +428,7 @@ ${instruction('picker', nativeShortlist ? 'shortlist-listener-text' : 'listener-
 
 ${findingCandidates}
 
-${pickerPersonaLine(persona)}${djModeLine}${dj.effectsGuidance()}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}${showLine}${musicLean}${playlistLean}${editorialLeaningsPrompt}`;
+${pickerPersonaLine(persona)}${djModeLine}${dj.effectsGuidance(settings.resolvePickShow(showAt ?? new Date()))}${pickNoteLanguageClause(noteLanguage === undefined ? pickNoteLanguage(persona) : noteLanguage, nativeShortlist ? '"musicalReason"' : 'the "reason" field')}${showLine}${musicLean}${playlistLean}${editorialLeaningsPrompt}`;
 }
 
 // Who the picker chooses for. The talk prompts' full persona preamble

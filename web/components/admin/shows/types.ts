@@ -104,10 +104,12 @@ export interface Show {
    *  curve's tempo where it airs, or of the track before it with no curve; the
    *  controller beat-matches the transitions, the incoming track synced by up
    *  to the step (twice it split between the two), the safe transition
-   *  elsewhere; requests close unless `closeRequests` is false. Absent on a
-   *  show that never had it, which reads as off; numbers are held as typed
-   *  while editing. */
-  hotMix?: Omit<HotMixConfig, 'maxStepPct' | 'curve' | 'closeRequests'> & {
+   *  elsewhere; requests close unless `closeRequests` is false. `phraseBars`
+   *  is each overlap, `phraseMix` places it on the tracks' measured kicks and
+   *  `preferPhraseReady` offers the tracks it can place first. Absent reads as
+   *  off; numbers are held as typed while editing. */
+  hotMix?: Pick<HotMixConfig, 'enabled'> & Partial<Pick<HotMixConfig, 'phraseMix' | 'preferPhraseReady'>> & {
+    phraseBars?: number | string;
     maxStepPct: number | string;
     curve?: Array<{ at: number | string; bpm: number | string }>;
     closeRequests?: boolean;

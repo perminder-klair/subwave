@@ -74,7 +74,19 @@ export type HotMixCurvePoint = { at: number; bpm: number };
 // `closeRequests` is the block's own toggle, on by default: a listener's ask is
 // a tempo jump or an unmixable pair by nature, so a mixed show starts closed
 // and the operator may open it (util/requests-open.ts).
-export type HotMixConfig = { enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean };
+// `phraseBars` is how many bars two tracks overlap at a beat mix. `phraseMix`
+// places that overlap on the tracks' measured hard kicks instead of searching
+// for a window (music/phrase-mix-policy.ts), and `preferPhraseReady`
+// (meaningful only with it) offers the DJ the tracks it can place first
+// (music/phrase-ready-policy.ts). A show that turns Hot Mix on gets the whole
+// feature: both are on, and an absent key reads as on. A transition whose
+// tracks have no usable structure is searched for instead.
+export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
+export const HOT_MIX_PHRASE_BARS_DEFAULT = 16;
+export type HotMixConfig = {
+  enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
+  phraseBars: number; phraseMix: boolean; preferPhraseReady: boolean;
+};
 
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
 // Era and pre-filled from the title (music/album-kind.ts). Declared here, not
@@ -295,10 +307,16 @@ function orderCurve(points: HotMixCurvePoint[]): HotMixCurvePoint[] {
   return [...byAt.entries()].sort((a, b) => a[0] - b[0]).map(([at, bpm]) => ({ at, bpm }));
 }
 
+const isPhraseBars = (v: number): boolean => (HOT_MIX_PHRASE_BARS as readonly number[]).includes(v);
+
+// A Hot Mix toggle that is on by default: absent is on, only an explicit false
+// turns it off.
+const onUnlessFalse = () => z.unknown().optional().transform((v) => v !== false);
+
 // Absent stays absent: a show saved before the field, or never switched on,
 // keeps its bytes. Present, the switch reads `=== true` like every show
-// boolean and an out-of-bounds step or curve point is REFUSED on save; the
-// load twin (repairHotMix) repairs it instead.
+// boolean and an out-of-bounds step, phrase length or curve point is REFUSED
+// on save; the load twin (repairHotMix) repairs it instead.
 const hotMixField = z.preprocess(
   nullToUndefined,
   z
@@ -312,9 +330,15 @@ const hotMixField = z.preprocess(
           .default(HOT_MIX_STEP_PCT_DEFAULT),
       ),
       curve: hotMixCurve,
-      // Tri-state on the wire, boolean once parsed: absent reads as the default
-      // (closed), only an explicit false opens requests.
-      closeRequests: z.unknown().optional().transform((v) => v !== false),
+      closeRequests: onUnlessFalse(),
+      phraseBars: z.preprocess(
+        (v) => numberLike(nullToUndefined(v)),
+        z.number({ error: 'phrase length must be a number' })
+          .refine(isPhraseBars, `phrase length must be ${HOT_MIX_PHRASE_BARS.join(', ')} bars`)
+          .default(HOT_MIX_PHRASE_BARS_DEFAULT),
+      ),
+      phraseMix: onUnlessFalse(),
+      preferPhraseReady: onUnlessFalse(),
     })
     .optional(),
 );
@@ -649,13 +673,13 @@ export function repairShowTags(raw: unknown): string[] | undefined {
 }
 
 /** The Hot Mix block, repaired: anything malformed reads as off and an
- *  out-of-bounds or unreadable step as the default. Also how the planner
+ *  out-of-bounds or unreadable step or phrase length as the default. Also how the planner
  *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
  *  disagree about what a saved show means. */
 export function repairHotMix(raw: unknown): HotMixConfig {
-  if (!raw || typeof raw !== 'object') return { enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT, curve: [], closeRequests: true };
-  const rec = raw as { enabled?: unknown; maxStepPct?: unknown; curve?: unknown; closeRequests?: unknown };
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof HotMixConfig]?: unknown };
   const step = Number(numberLike(rec.maxStepPct));
+  const phraseBars = Number(numberLike(rec.phraseBars));
   // A curve point out of bounds is dropped, never fatal.
   const points: HotMixCurvePoint[] = [];
   if (Array.isArray(rec.curve)) {
@@ -673,6 +697,9 @@ export function repairHotMix(raw: unknown): HotMixConfig {
       ? step : HOT_MIX_STEP_PCT_DEFAULT,
     curve: orderCurve(points).slice(0, HOT_MIX_CURVE_POINTS_MAX),
     closeRequests: rec.closeRequests !== false,
+    phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
+    phraseMix: rec.phraseMix !== false,
+    preferPhraseReady: rec.preferPhraseReady !== false,
   };
 }
 

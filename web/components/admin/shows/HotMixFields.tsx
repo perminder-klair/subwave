@@ -1,9 +1,10 @@
 'use client';
 
-// DJ Hot Mix for one show: the switch, the tempo step, the BPM curve over the
-// show's running time, and the requests toggle. What they do on air is the
-// controller's music/hot-mix-policy.ts (the picks, the requests) and
-// music/hot-mix-seam.ts (the transitions); this only edits the saved block
+// DJ Hot Mix for one show: the switch, the tempo step, the overlap, the phrase
+// mix and its pick preference, the BPM curve over the show's running time, and
+// the requests toggle. What they do on air is the controller's
+// music/hot-mix-policy.ts (the picks, the requests), music/hot-mix-seam.ts and
+// music/phrase-mix-policy.ts (the transitions); this only edits the saved block
 // (lib.ts hotMixPayload decides what is sent).
 
 import type { ChangeEvent } from 'react';
@@ -15,16 +16,19 @@ import { FieldDescription, FieldError } from '../../ui/field';
 import { Btn } from '../ui';
 import { ShowFieldHelp } from './ShowEditorLayout';
 import { fieldAria } from '@/lib/form';
-import { SwitchField } from '@/lib/form-fields';
+import { SelectField, SwitchField } from '@/lib/form-fields';
 import {
   HOT_MIX_BPM_MAX,
   HOT_MIX_BPM_MIN,
   HOT_MIX_CURVE_POINTS_MAX,
+  HOT_MIX_PHRASE_BARS,
   HOT_MIX_STEP_PCT_DEFAULT,
   HOT_MIX_STEP_PCT_MAX,
   HOT_MIX_STEP_PCT_MIN,
 } from '@/lib/schemas.generated';
 import type { ShowsFormValues } from './types';
+
+const PHRASE_BAR_OPTIONS = HOT_MIX_PHRASE_BARS.map(n => ({ value: String(n), label: `${n} bars` }));
 
 type CurvePoint = { at: number | string; bpm: number | string };
 
@@ -53,6 +57,7 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
   const uid = useId();
   const base = `shows.${index}.hotMix` as const;
   const enabled = useWatch({ control, name: `${base}.enabled` }) === true;
+  const phraseMix = useWatch({ control, name: `${base}.phraseMix` }) !== false;
   const stepCtl = useController({ control, name: `${base}.maxStepPct` });
   const curveCtl = useController({ control, name: `${base}.curve` });
   const stepAria = fieldAria(`${uid}-step`, stepCtl.fieldState.error, { hasDescription: true });
@@ -72,7 +77,7 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
         control={control}
         name={`${base}.enabled`}
         label="DJ Hot Mix"
-        description="Mixes this show like a DJ set: each track the DJ picks stays close to the tempo curve below (or, with no curve, to the track before it), and each transition is beat-matched: the incoming track starts on a downbeat, synced to the outgoing one's tempo, and the two play together for eight bars. Meant for electronic shows."
+        description="Mixes this show like a DJ set: each track the DJ picks stays close to the tempo curve below (or, with no curve, to the track before it), and each transition is beat-matched: the incoming track starts on a downbeat, synced to the outgoing one's tempo, and the two play together over the overlap below. Meant for electronic shows."
       />
       <ShowFieldHelp title="What it needs, and what airs otherwise">
         Each transition needs both tracks&apos; whole-track beat grids (Settings → Library → Beat grids), with a tempo
@@ -113,6 +118,38 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
             yourself, and a playlist you steer to, still plays.
           </ShowFieldHelp>
           <FieldError {...stepAria.errorProps} errors={stepCtl.fieldState.error ? [stepCtl.fieldState.error] : undefined} />
+        </div>
+
+        <SelectField
+          control={control}
+          name={`${base}.phraseBars`}
+          label="overlap (bars)"
+          disabled={!enabled}
+          options={PHRASE_BAR_OPTIONS}
+          description="How long the two tracks play together at a beat-matched transition. 16 suits radio; 8 is quicker."
+        />
+
+        <div className="grid gap-5">
+          <SwitchField
+            control={control}
+            name={`${base}.phraseMix`}
+            label="Phrase mix"
+            disabled={!enabled}
+            description="Places each transition on the music: the outgoing track leaves after its last hard kick, and the incoming one enters one overlap before its first, so its kick and bass land exactly as the outgoing track ends."
+          />
+          <SwitchField
+            control={control}
+            name={`${base}.preferPhraseReady`}
+            label="Prefer phrase-ready tracks"
+            disabled={!enabled || !phraseMix}
+            description="Offers the DJ the tracks a phrase mix can place first; nothing is left out."
+          />
+          <ShowFieldHelp title="Which transitions it changes">
+            It needs the bar structure of both tracks (Library → Prepare beat grids, &ldquo;Place bar lines and
+            measure bar structure&rdquo;) and at least eight bars before the incoming track&apos;s first hard kick; a
+            shorter intro takes a shorter overlap, eight bars at a time. Any other pair is beat-matched near the end of
+            the outgoing track instead, and the booth log says why.
+          </ShowFieldHelp>
         </div>
 
         <SwitchField

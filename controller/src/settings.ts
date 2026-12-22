@@ -286,6 +286,7 @@ export {
   onAirRosterClause,
   personaLanguages,
   personaMusicLeanings,
+  pickEffectsActive,
   pickOnAirSpeaker,
   renderDjPrompt,
   resolveActiveShow,

@@ -14,6 +14,7 @@ import test, { after, beforeEach } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { barsOf, storeBarsOf } from './test-utils/hot-mix-track.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const root = createTempDir(join(tmpdir(), 'subwave-hot-mix-planner-'));
@@ -131,7 +132,9 @@ test('turning Hot Mix on writes "true" in the ACTIVE station dir and asks for a 
   assert.equal(liq.LIQ_HOTMIX_PATH, HOTMIX_FILE);
   assert.equal(readFileSync(HOTMIX_FILE, 'utf8'), 'true');
   assert.equal(existsSync(join(root, 'liquidsoap_hotmix.txt')), false, 'never in the shared root');
-  assert.deepEqual(settings.get().shows[0].hotMix, { enabled: true, maxStepPct: 3, curve: [], closeRequests: true }, 'the step defaults to 3 %');
+  assert.deepEqual(settings.get().shows[0].hotMix, {
+    enabled: true, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 16, phraseMix: true, preferPhraseReady: true,
+  }, 'the whole feature, at a 3 % step');
   const again = await showsWith({ enabled: true, maxStepPct: 4 });
   assert.equal(again.requiresRestart, false, 'a step change needs no restart');
   const off = await showsWith({ enabled: false, maxStepPct: 4 });
@@ -152,7 +155,7 @@ test('a malformed block loads as off; a bad step is refused on save and repaired
   await assert.rejects(showsWith({ enabled: true, maxStepPct: 40 }), /step must be between 1 and 20/);
   const repaired = normalizeShows([{ id: 'x', name: 'X', topic: '', personaId: settings.get().personas[0].id,
     hotMix: { enabled: 'yes', maxStepPct: 99 } }], [settings.get().personas[0].id]);
-  assert.deepEqual(repaired[0].hotMix, { enabled: false, maxStepPct: 3, curve: [], closeRequests: true });
+  assert.deepEqual(repaired[0].hotMix, { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 16, phraseMix: true, preferPhraseReady: true });
 });
 
 // ── The planner at the pair drain ─────────────────────────────────────────────
@@ -186,7 +189,7 @@ test('a mixer that did not build the stretch or the safe transition: no plan at 
 });
 
 test('trusted grids within the step: a beat-matched seam, armed with its safe fallback, on the annotation too', async () => {
-  await showsWith({ enabled: true });
+  await showsWith({ enabled: true, phraseBars: 8 });
   const { item, successor } = pairOf(A, B);
   await plan(item, successor);
   assert.ok(item.mixOut && successor.mixIn, booth());
@@ -255,6 +258,60 @@ test('anything the fitted grids do not trust, or a gap past twice the step, take
   assert.equal(item.mixOut, undefined);
   assert.ok(item.safeOut);
   assert.match(booth(), /whole-track beat grids are off/);
+});
+
+test('the phrase mix places the seam on both tracks\' measured kicks, and says why when it searches instead', async () => {
+  await showsWith({ enabled: true });
+  // Bars of 2 s: A's full section on bars 20-100; B's first hard kick on bar 33.
+  const a = track('phrase-120', 120, 500);
+  const b = track('phrase-121', 121, 200);
+  await storeBarsOf(a.id, 120, barsOf(120, 149, 20, 100, 500));
+  queue._hotMixPotsBuilt = async () => true;
+  const run = async (hotMix: Record<string, unknown> = {}) => {
+    await showsWith({ enabled: true, ...hotMix });
+    queue.djLog.length = 0;
+    const { item, successor } = pairOf(a, b);
+    await plan(item, successor);
+    assert.ok(item.mixOut && successor.mixIn, booth());
+    return { out: item.mixOut, inn: successor.mixIn, cross: item.track.crossSec };
+  };
+  // One side unmeasured: searched for, over the show's 16 bars, near A's end.
+  const searched = await run();
+  assert.match(booth(), /phrase mix not used for .*\(incoming track: bar structure not measured\): searching for the seam instead/);
+  assert.equal(searched.out.leadSec, 32);
+  assert.equal(searched.out.outCueSec, 298.5);
+  assert.equal(searched.inn.inCueSec, 0.2);
+
+  await storeBarsOf(b.id, 121, barsOf(121, 148, 33, 140, 200));
+  const placed = await run();
+  assert.match(booth(), /phrase mix: out after bar 100 \(last hard kick\) \+16 bars, in at bar 17, first hard kick bar 33 at \+32s/);
+  assert.equal(placed.out.outCueSec, 232.5, 'cut 16 bars after bar 100');
+  assert.ok(Math.abs(placed.inn.inCueSec - (0.2 + 16 * 4 * 60 / 121)) < 1e-3, `${placed.inn.inCueSec}`);
+  assert.equal(placed.cross, 32);
+  // B's bass swaps in on its first hard kick, where A is cut, after A's was tamed for 8 bars.
+  assert.equal(placed.inn.punchSec, 32);
+  assert.equal(placed.out.bassBuild?.buildSec, 16);
+  assert.deepEqual(placed.out.safeFallback, { barSec: 2, leadSec: 2 }, 'the late partner\'s fallback is measured to this cut');
+  // The show's length, up to what the intro holds.
+  assert.equal((await run({ phraseBars: 32 })).out.leadSec, 64);
+  assert.equal((await run({ phraseBars: 8 })).out.outCueSec, 216.5);
+
+  await storeBarsOf(b.id, 121, barsOf(121, 148, 9, 140, 200));
+  const short = await run();
+  assert.equal(short.out.leadSec, 16, 'an 8-bar intro takes 8 bars, so its kick still lands on the cut');
+  assert.equal(short.inn.punchSec, 16);
+  await storeBarsOf(b.id, 121, barsOf(121, 148, 33, 140, 200));
+
+  // Switched off, nothing is said; without the bass pots, the seam is searched for.
+  assert.equal((await run({ phraseMix: false })).out.outCueSec, 298.5);
+  assert.doesNotMatch(booth(), /phrase mix/);
+  queue._hotMixPotsBuilt = async () => false;
+  assert.equal((await run()).out.outCueSec, 298.5);
+  assert.match(booth(), /phrase mix not used for .*the mixer has not built the bass pots/);
+  // Bars measured on a grid measured again since are not read.
+  queue._hotMixPotsBuilt = async () => true;
+  track('phrase-121', 121, 200);
+  assert.equal((await run()).out.outCueSec, 298.5);
 });
 
 test('a held bar line still times the safe transition: cut and entry on the fitted line, never a beat mix', async () => {

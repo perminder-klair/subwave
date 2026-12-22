@@ -31,7 +31,7 @@ test('Track Shortlist is controller-led with one bounded model choice', () => {
   assert.doesNotMatch(shortlistRoute, /pickerAgent\.run/, 'Shortlist must not instantiate the picker tool loop');
   assert.match(picker, /shortlistClauseSelectionReason\(song, object\.musicalReason, noteLanguage\)/,
     'the final queued shortlist track must rebuild its Booth reason from verified identity');
-  assert.match(djAgent, /shortlistRepick\s+\? shortlistPickSchema\(ids\)/,
+  assert.match(djAgent, /shortlistRepick\s+\? shortlistPickSchema\(ids(?:, pickShow)?\)/,
     'a shortlist corrective re-pick must use the shortlist selection schema');
   assert.match(djAgent, /prompt: shortlistRepick\s+\? shortlistPickPrompt/,
     'a shortlist corrective re-pick must use the shortlist prompt');

@@ -24,6 +24,8 @@ import { AIRING_RANK_WEIGHT, freshness, freshnessBiasedOrder, lastAiredMsOf, una
 import { normGenre, genreMatches, genreResolutionWarningOnce, preferGenre, preferEra, inYearRange, preferEnergy, preferEnergyStrict, preferMood, preferVocals, applyStrictLocks, hasEraBound, eraSpan, type YearRange, type VocalMode } from './show-filter.js';
 import { explicitGate } from './explicit-policy.js';
 import { describeTempoWindow, hotMixOf, hotMixRankTarget, nearestTempoFallback, tempoWindowFor, type TempoWindow } from './hot-mix-policy.js';
+import { PHRASE_READY_FLAG, phraseReadyBarsOf } from './phrase-ready-policy.js';
+import { orderPhraseReady, phraseReadyTiers } from './phrase-ready.js';
 import { showRunPosition } from '../broadcast/show-boundary.js';
 import { resolveShowPlaylistPool, resolveExcludedPlaylistIds, type PlaylistPool } from './show-playlist.js';
 import { allowsMoodPlaylistDiscovery } from './discovery-policy.js';
@@ -180,7 +182,7 @@ function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key:
 // attribute, AND across them (#929); empty list = no constraint. `enforced` is what
 // the strict steps may apply of moods, energies and vocals once coverage is judged
 // (filter-coverage-policy.ts); the soft leans keep reading the show's own lists.
-type ShowFilter = { moods: string[]; genres: string[]; eras: YearRange[]; energies: string[]; vocals: VocalMode; strict?: boolean; excludeExplicit?: boolean; enforced?: EnforcedFilters | null; tempoWindow?: TempoWindow | null } | null;
+type ShowFilter = { moods: string[]; genres: string[]; eras: YearRange[]; energies: string[]; vocals: VocalMode; strict?: boolean; excludeExplicit?: boolean; enforced?: EnforcedFilters | null; tempoWindow?: TempoWindow | null; phraseReadyBars?: number | null } | null;
 export type StrictGenreResolution = { genres: string[]; warnings: string[] };
 
 // Exported for the in-order walk (music/playlist-order-next.ts), which needs the
@@ -597,7 +599,11 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
     mixable = fit.tracks;
     tempoRelaxed = fit.relaxed && longEnough.length > 0;
   }
-  const final = filterPickerCandidates(softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), hotMix), {
+  // Hot Mix's phrase-ready preference (music/phrase-ready-policy.ts): after the
+  // soft re-rank, which it keeps within each tier, and before the cap.
+  const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), hotMix);
+  const phraseReadyBars = showFilter?.phraseReadyBars ?? null;
+  const final = filterPickerCandidates(phraseReadyBars == null ? ranked : orderPhraseReady(ranked, phraseReadyBars).tracks, {
     recentIds,
     recentKeys,
     recentArtistRoots,
@@ -741,6 +747,8 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
         // Hot Mix: around the curve's tempo at the pick's air time, else the
         // predecessor this pick follows (music/hot-mix-policy.ts).
         tempoWindow: hotMixWindow(activeShow, currentTrack, pickAt),
+        // Its phrase-ready preference: a ranking, never a filter.
+        phraseReadyBars: phraseReadyBarsOf(activeShow),
       }
     : null;
   const playlistPool = activeShow ? await resolveShowPlaylistPool(activeShow) : null;
@@ -862,6 +870,9 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
   const airedNow = library.lastAiredInfo();
   // A DJ Hot Mix pick: every tempo the model reads is the Hot Mix resolver's.
   const mixPick = !!showFilter?.tempoWindow;
+  // The phrase-ready flag, on a show with the preference only (absent, never
+  // false, everywhere else).
+  const phraseReady = showFilter?.phraseReadyBars != null ? phraseReadyTiers(candidates, showFilter.phraseReadyBars) : null;
 
   const recentPlays = summariseRecent(queue);
   // Guarded: picker-test.mjs uses a stub queue with no such method.
@@ -889,6 +900,9 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
             energies: activeShow.energies,
             vocals: activeShow.vocals,
             filtersStrict: activeShow.filtersStrict,
+            // Read by the effects gate only (settings.pickEffectsActive): a
+            // Hot Mix show's seams are the mixer's, never the DJ's gestures.
+            hotMix: activeShow.hotMix,
           }
         : null,
       candidates: candidates.map(c => {
@@ -926,6 +940,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
           source: c._source || null,
           // Cosine similarity to the expected predecessor, KNN sources only.
           similarity: c._similarity != null ? Math.round(c._similarity * 100) / 100 : undefined,
+          ...(c.id && phraseReady?.get(c.id) === 0 ? { [PHRASE_READY_FLAG]: true } : {}),
         };
       }),
       recentPlays,

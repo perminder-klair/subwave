@@ -4,6 +4,7 @@ import { SHOW_COLORS } from '../schedule/lib';
 import { eraLabelOf } from './types';
 import type { Persona, PlaylistIndexStatus, Schedule, Show } from './types';
 import {
+  HOT_MIX_PHRASE_BARS_DEFAULT,
   HOT_MIX_STEP_PCT_DEFAULT,
   migrateLegacyShowFields,
   repairHotMix,
@@ -24,11 +25,14 @@ type HotMixPayload = {
   maxStepPct: number | string;
   curve: Array<{ at: unknown; bpm: unknown }>;
   closeRequests: boolean;
+  phraseBars: number | string;
+  phraseMix: boolean;
+  preferPhraseReady: boolean;
 };
 
 // The Hot Mix block as the controller stores it: sent while the switch is on,
 // or while it holds anything other than the defaults (a step, a curve, open
-// requests), so turning it back on finds them; otherwise left out, and a show
+// requests, a phrase setting), so turning it back on finds them; otherwise left out, and a show
 // that never used it saves the bytes it always did (absent reads as off). The
 // curve goes ordered by position, each number typed as text sent as a number.
 export function hotMixPayload(hm: Show['hotMix']): { hotMix?: HotMixPayload } {
@@ -38,8 +42,12 @@ export function hotMixPayload(hm: Show['hotMix']): { hotMix?: HotMixPayload } {
     .map(p => ({ at: typedNumber(p?.at, p?.at), bpm: typedNumber(p?.bpm, p?.bpm) }))
     .sort((a, b) => (typeof a.at === 'number' && typeof b.at === 'number' ? a.at - b.at : 0));
   const closeRequests = hm.closeRequests !== false;
-  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT && !curve.length && closeRequests) return {};
-  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests } };
+  const phraseBars = typedNumber(hm.phraseBars, HOT_MIX_PHRASE_BARS_DEFAULT) as number | string;
+  const phraseMix = hm.phraseMix !== false;
+  const preferPhraseReady = hm.preferPhraseReady !== false;
+  if (hm.enabled !== true && step === HOT_MIX_STEP_PCT_DEFAULT && !curve.length && closeRequests
+    && phraseBars === HOT_MIX_PHRASE_BARS_DEFAULT && phraseMix && preferPhraseReady) return {};
+  return { hotMix: { enabled: hm.enabled === true, maxStepPct: step, curve, closeRequests, phraseBars, phraseMix, preferPhraseReady } };
 }
 
 export function clientMintId() {
@@ -82,8 +90,10 @@ export function hydrateShow(s: Partial<Show>): Show {
     // Only an explicit true closes, as on the controller (util/requests-open.ts).
     closeRequests: m.closeRequests === true,
     // The controller's own load repair, so the editor reads a saved block
-    // exactly as the planner does; a show without one stays without.
-    hotMix: m.hotMix != null ? repairHotMix(m.hotMix) : undefined,
+    // exactly as the planner does. A show without one holds the defaults, off,
+    // so its toggles read as what turning Hot Mix on would give; the payload
+    // leaves them out again.
+    hotMix: repairHotMix(m.hotMix),
     programme: m.programme ?? false,
     segmentSkill: m.segmentSkill ?? '',
     preparationSkill: m.preparationSkill ?? '',

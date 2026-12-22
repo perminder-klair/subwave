@@ -16,12 +16,22 @@
 // stretch.
 //
 // Where. The incoming track starts on its first downbeat, at a downbeat of the
-// outgoing one, and the outgoing track is cut OVERLAP_BEATS (eight bars) later,
-// on a bar line, so both fade over the same bars (the overlap, `leadSec`). The
+// outgoing one, and the outgoing track is cut `overlapBeats` later (the show's
+// phrase length, in bars), on a bar line, so both fade over the same bars (the
+// overlap, `leadSec`). The
 // incoming one holds the outgoing tempo while that lasts, then glides back to
 // its own over GLIDE_SEC. Every window sits inside ONE grid segment whose
 // period agrees with the track's tempo: a seam laid across a segment change,
 // or on a double-time stretch of the grid, has no beat to trust.
+//
+// A phrase window (music/phrase-mix-policy.ts) names both downbeats instead of
+// searching for them: the overlap starts on the outgoing downbeat at
+// `aStartSec` and the incoming track on its downbeat at `bEntrySec`, past the
+// 30 s cue-in search (the window skips an intro on purpose, within its own
+// guards). Every other rule stands, and a window the grids do not hold is
+// refused, never moved: the caller then searches. Its bars are counted in the
+// incoming track's own beat, so an incoming tempo folded an octave would put
+// its first hard kick off the cut, and is refused too.
 //
 // Timelines. Liquidsoap stretches by OUTPUT seconds since the track started
 // (the factor is a function of what the stretch has emitted, never of input
@@ -46,6 +56,9 @@ export interface SeamSegment { anchorMs: number; periodUs: number; beats: number
 export const SYNC_MAX_PCT = 6;
 export const OVERLAP_BEATS = 32;
 export const RAMP_BEATS = 16;
+// A phrase window's times (the structure's bars, to the ms) find their grid
+// downbeat within this.
+export const WINDOW_MATCH_SEC = 0.03;
 export const GLIDE_SEC = 16;
 // The incoming track's first usable downbeat must come within this of where
 // it would otherwise start: past it the seam would skip the record's opening.
@@ -76,8 +89,13 @@ export function looseFit(side: Pick<SeamSide, 'residualMs'>): boolean {
   return r != null && Number.isFinite(r) && r > MAX_RESIDUAL_MS;
 }
 
+// File seconds of the two downbeats a phrase window names.
+export interface SeamWindow { aStartSec: number; bEntrySec: number }
+
 export interface SeamInput {
   stepPct: number;
+  overlapBeats?: number;        // the overlap, in beats of A (default OVERLAP_BEATS)
+  window?: SeamWindow | null;   // a phrase window: both downbeats named
   a: SeamSide & {
     cueInSec: number;           // where the outgoing track started (its own trim)
     endSec: number;             // its effective end: duration, trim, cap
@@ -211,25 +229,27 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
   if (!bSegs.length) return { ok: false, reason: 'no trusted beat grid on the incoming track' };
   const aBar = input.a.beatsPerBar && input.a.beatsPerBar > 0 ? input.a.beatsPerBar : 4;
   const bBar = input.b.beatsPerBar && input.b.beatsPerBar > 0 ? input.b.beatsPerBar : 4;
+  const overlapBeats = input.overlapBeats && input.overlapBeats > 0 ? Math.round(input.overlapBeats) : OVERLAP_BEATS;
+  const win = input.window ?? null;
 
   // The incoming side first: its trusted downbeats at or after its cue-in,
-  // within IN_DOWNBEAT_MAX_SEC, earliest first. Each is tried in turn and the
-  // first whose plan stands is taken: a beat tracker often splits an intro
-  // into a short first segment (10-30 beats) before the main one, so the first
-  // downbeat cannot hold the overlap in its segment while the main segment's,
-  // a few seconds on, can (12 of 35 unsynced seams on one station's Hot Mix
-  // shows were that case).
+  // within IN_DOWNBEAT_MAX_SEC, earliest first, or the one the window names.
+  // Each is tried in turn and the first whose plan stands is taken: a beat
+  // tracker often splits an intro into a short first segment (10-30 beats)
+  // before the main one, so the first downbeat cannot hold the overlap in its
+  // segment while the main segment's, a few seconds on, can (12 of 35 unsynced
+  // seams on one station's Hot Mix shows were that case).
   const bCue = Math.max(0, input.b.cueInSec);
   const picks: Array<{ seg: SeamSegment; at: number }> = [];
   for (const seg of bSegs) {
     for (const at of downbeats(seg, bBar)) {
-      if (at >= bCue - 1e-6 && at - bCue <= IN_DOWNBEAT_MAX_SEC) picks.push({ seg, at });
+      if (win ? Math.abs(at - win.bEntrySec) <= WINDOW_MATCH_SEC + 1e-9 : at >= bCue - 1e-6 && at - bCue <= IN_DOWNBEAT_MAX_SEC) picks.push({ seg, at });
     }
   }
   if (!picks.length) {
-    return { ok: false, reason: 'no downbeat near the incoming track\'s start' };
+    return { ok: false, reason: win ? 'the phrase window\'s incoming downbeat is not on a trusted grid' : 'no downbeat near the incoming track\'s start' };
   }
-  picks.sort((x, y) => x.at - y.at);
+  picks.sort((x, y) => (win ? Math.abs(x.at - win.bEntrySec) - Math.abs(y.at - win.bEntrySec) : x.at - y.at));
 
   // The outgoing tempo at its end: the last trusted segment before its end.
   const aEnd = input.a.endSec;
@@ -256,6 +276,9 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
       ? 'incoming'
       : Math.abs(gapPct) <= 2 * syncPct + 1e-9 ? 'split' : null;
     if (!kind) return { ok: false, reason: `tempo gap ${round(gapPct, 1)} % is past twice the ${syncPct} % sync limit` };
+    if (win && Math.abs(bBpm / bBpmNative - 1) > 1e-9) {
+      return { ok: false, reason: 'the phrase window\'s incoming tempo is an octave from the outgoing one: its bars are not the outgoing one\'s' };
+    }
     // Factors: the outgoing track ends at q, the incoming one starts at r, and
     // both then play one beat every pA / q output seconds.
     const q = kind === 'split' ? Math.sqrt(bBpm / aBpm) : 1;
@@ -264,7 +287,7 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
     if (r < FACTOR_MIN || r > FACTOR_MAX || q < FACTOR_MIN || q > FACTOR_MAX) {
       return { ok: false, reason: 'stretch past the mixer\'s range' };
     }
-    const overlapSrc = OVERLAP_BEATS * pA;
+    const overlapSrc = overlapBeats * pA;
     const leadSec = overlapSrc / q;
     const rampOut = kind === 'split' ? RAMP_BEATS * pA : 0;
     const rampSrc = rampOut * (1 + q) / 2;
@@ -272,8 +295,9 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
     const startDoneOut = startProfile[startProfile.length - 1].e;
     // The latest downbeat D of this segment whose window fits: the ramp and
     // the overlap inside the segment, the cut before the track's end, the ramp
-    // after the outgoing track's own start stretch.
-    const dbs = downbeats(aSeg, aBar).reverse();
+    // after the outgoing track's own start stretch. A window names its D.
+    const dbs = downbeats(aSeg, aBar).reverse()
+      .filter((D) => !win || Math.abs(D - win.aStartSec) <= WINDOW_MATCH_SEC + 1e-9);
     for (const D of dbs) {
       if (D + overlapSrc > aEnd + 1e-6) continue;
       if (D + overlapSrc > segEnd(aSeg) + pA + 1e-6) continue;
@@ -308,7 +332,7 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
           leadSec: round(leadSec, 4),
           bStart: { tempo: round(r, 6), holdSec: round(leadSec, 4), glideSec: GLIDE_SEC },
           aEnd: end,
-          aOverlapBeats: Array.from({ length: OVERLAP_BEATS + 1 }, (_, k) => round(D + k * pA, 4)),
+          aOverlapBeats: Array.from({ length: overlapBeats + 1 }, (_, k) => round(D + k * pA, 4)),
           bOverlapBeats: Array.from({ length: Math.floor((leadSec * r) / pB) + 1 }, (_, k) => round(bPick.at + k * pB, 4)),
         },
       };
@@ -316,7 +340,9 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
   }
   return {
     ok: false,
-    reason: 'no downbeat window for the overlap in the outgoing track\'s grid',
+    reason: win
+      ? 'the phrase window\'s outgoing downbeat is not on a trusted grid, or its overlap does not fit there'
+      : 'no downbeat window for the overlap in the outgoing track\'s grid',
   };
   }
 }

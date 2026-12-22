@@ -18,7 +18,7 @@ import { useAdminAuth } from '../../lib/adminAuth';
 import { notify, errorMessage } from '../../lib/notify';
 import { AdminResponseError, adminJson, useAdminMutation } from '../../lib/admin-query';
 import { useZodForm, applyServerFieldErrors } from '@/lib/form';
-import { showSchema, type ShowSchemaContext } from '@/lib/schemas.generated';
+import { repairHotMix, showSchema, type ShowSchemaContext } from '@/lib/schemas.generated';
 import { Button } from '../ui/button';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/select';
 import { Card, Btn, Pill, Eyebrow, Metric } from './ui';
@@ -305,7 +305,7 @@ export default function ShowsPanel() {
       fadeAtShowEnd: null,
       playlistIds: [], playlistStrict: false, playlistExhaust: false, playlistInOrder: false, excludedPlaylistIds: [], excludedAlbumKinds: [],
       excludeExplicit: false,
-      closeRequests: false,
+      closeRequests: false, hotMix: repairHotMix(undefined),
       programme: false, segmentSkill: '', preparationSkill: '', tags: [],
       allowedJingles: [], allowedBeds: [], description: '',
     });
