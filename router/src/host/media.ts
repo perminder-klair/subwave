@@ -33,11 +33,15 @@ export function isTextual(contentType: string): boolean {
   return t.includes('json') || t.includes('xml') || t.startsWith('text/') || t.includes('html');
 }
 
+// fetch() unpacks a compressed body but keeps the packed Content-Length, which
+// would cut the file short for the client. Media does not compress anyway.
+const IDENTITY = { 'Accept-Encoding': 'identity' };
+
 async function fetchHeadersOnly(url: string, headers: Record<string, string>): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`no response within ${HEADERS_TIMEOUT_MS}ms`)), HEADERS_TIMEOUT_MS);
   try {
-    return await fetch(url, { headers, redirect: 'follow', signal: controller.signal });
+    return await fetch(url, { headers: { ...IDENTITY, ...headers }, redirect: 'follow', signal: controller.signal });
   } finally {
     // Cleared once headers are in: the abort must not cut a long body short.
     clearTimeout(timer);
@@ -149,6 +153,8 @@ function fromResponse(resp: Response): ResolvedStream {
     const v = resp.headers.get(h);
     if (v) headers[h] = v;
   }
+  // An upstream that compressed regardless: its length is not this body's.
+  if ((resp.headers.get('content-encoding') ?? 'identity') !== 'identity') delete headers['content-length'];
   return { status: resp.status, headers, body: resp.body ? fromWeb(resp.body) : null };
 }
 
@@ -187,22 +193,39 @@ async function drain(body: AsyncIterable<Uint8Array>): Promise<void> {
   }
 }
 
-export async function resolveArt(result: CoverArt): Promise<ResolvedArt | undefined> {
-  if ('url' in result) {
-    const resp = await fetchHeadersOnly(result.url, result.headers ?? {});
-    if (!resp.ok) {
-      void resp.body?.cancel().catch(() => {});
-      return undefined;
-    }
+/** What a backend answers for an item it has no picture of; anything else is the backend failing. */
+const NO_ART_STATUS = new Set([400, 404, 410]);
+
+// A picture is small, so unlike a track the whole of it is on the clock, and
+// the read stops at the size cap instead of after it.
+async function fetchArt(url: string, headers: Record<string, string>): Promise<ResolvedArt | undefined> {
+  const signal = AbortSignal.timeout(HEADERS_TIMEOUT_MS);
+  try {
+    const resp = await fetch(url, { headers: { ...IDENTITY, ...headers }, redirect: 'follow', signal });
     const contentType = resp.headers.get('content-type') ?? 'image/jpeg';
-    if (isTextual(contentType)) {
+    if (!resp.ok || isTextual(contentType) || Number(resp.headers.get('content-length')) > MAX_ART_BYTES) {
       void resp.body?.cancel().catch(() => {});
+      if (!resp.ok && !NO_ART_STATUS.has(resp.status)) throw new MediaError(`upstream answered HTTP ${resp.status}`);
       return undefined;
     }
-    const data = new Uint8Array(await resp.arrayBuffer());
-    if (!data.byteLength || data.byteLength > MAX_ART_BYTES) return undefined;
-    return { contentType, data };
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    // Leaving the loop early cancels the download.
+    for await (const chunk of resp.body ?? []) {
+      size += chunk.byteLength;
+      if (size > MAX_ART_BYTES) return undefined;
+      chunks.push(chunk);
+    }
+    return size ? { contentType, data: Buffer.concat(chunks) } : undefined;
+  } catch (err) {
+    if (signal.aborted) throw new MediaError(`no picture within ${HEADERS_TIMEOUT_MS}ms`);
+    throw err;
   }
+}
+
+/** Undefined when there is no usable picture; throws when the backend failed to say. */
+export async function resolveArt(result: CoverArt): Promise<ResolvedArt | undefined> {
+  if ('url' in result) return fetchArt(result.url, result.headers ?? {});
   if (!result.data || !result.data.byteLength || result.data.byteLength > MAX_ART_BYTES) return undefined;
   if (isTextual(result.contentType)) return undefined;
   return { contentType: result.contentType || 'image/jpeg', data: result.data };

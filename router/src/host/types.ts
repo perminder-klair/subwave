@@ -100,6 +100,9 @@ export interface SubPlaylist {
   owner: string;
   created: string;
   changed: string;
+  songCount: number;
+  duration: number;
+  /** Empty in a listing whose source gave counts alone; read one playlist for its songs. */
   songs: SubSong[];
 }
 
