@@ -37,6 +37,8 @@ type Status = {
     cueSkipped: number;
     cueFailed: number;
     cueError: string | null;
+    lastGridMs?: number | null;
+    lastCueMs?: number | null;
     waiting: boolean;
     paused: boolean;
     device: 'cpu' | 'gpu' | null;
@@ -131,12 +133,22 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
 
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
+  return <BeatGridJobStatus adminFetch={adminFetch} ready={ready} />;
+}
+
+export function BeatGridJobStatus({ adminFetch, ready }: { adminFetch: AdminFetch; ready: boolean }) {
   const { data, action } = useBeatGrids(adminFetch, ready);
-  return <>
-    <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
+  if (!data?.job) return null;
+  const active = data.job.status === 'running' || data.job.status === 'cancelling';
+  return <section aria-label="Beat grid preparation job"
+    className={`grid gap-2 border p-3 ${active ? 'border-[var(--accent)] bg-field' : 'border-separator-strong'}`}>
+    <h3 className="flex items-center gap-2 text-[13px] font-bold text-ink">
+      <Activity size={15} /> Beat grid and transition preparation
+    </h3>
+    <BeatGridProgress job={data.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
       onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
     {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
-  </>;
+  </section>;
 }
 
 function BeatGridProgress({ job, onPause, onCancel, pending }: {
@@ -172,9 +184,12 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
         <b>{statusLabel}</b>
         {job.kind === 'stem-beats'
           ? <span>{job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed} / {job.total} · {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} skipped · {job.cueFailed} failed</span>
-          : <span>{finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
-        {job.prepareCues && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+          : <span>Grids: {finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
+        {job.prepareCues && job.kind !== 'stem-beats' && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
+        {job.status === 'complete' && job.total === 0 && <span>No eligible tracks were found for this job.</span>}
         {job.prepareBlend && <span>Stem Blend uses the shared grid and existing Acoustic Analysis outro cue; pair checks and extraction are at pick time</span>}
+        {job.lastGridMs != null && <span>Last grid prep {(job.lastGridMs / 1000).toFixed(1)}s</span>}
+        {job.lastCueMs != null && <span>Last cue fit {(job.lastCueMs / 1000).toFixed(1)}s</span>}
         {job.device && <span>Last measured on {job.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
         {job.fallbackReason && <span>CPU fallback · {job.fallbackReason}</span>}
         {job.cueError && <span>Stem Beats cue preparation paused · {job.cueError}</span>}

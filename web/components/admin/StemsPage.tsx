@@ -1,17 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+
 import { AudioLines, Disc3, Settings2, type LucideIcon } from 'lucide-react';
 import { adminJson, useAdminQuery } from '../../lib/admin-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { Button } from '../ui/button';
-import { Card, Btn } from './ui';
+import { Card } from './ui';
 import { settingsHref } from './settings/settings-link';
 import { settingsKeys } from './settings/queries';
 import StemBeatsCueReadyList, { type StemBeatsCandidate } from './StemBeatsCueReadyList';
 import { MixingDeskStatusIcon } from './stems/MixingDeskStatusIcon';
-import { BeatGridAdvanced } from './library/BeatGridControls';
+import { BeatGridAdvanced, BeatGridJobStatus } from './library/BeatGridControls';
 
 type SettingsResponse = {
   values?: {
@@ -93,37 +93,8 @@ export default function StemsPage() {
   const outgoingRows = scannedRows.filter(item => item.outgoingReady).length;
   const bothRows = scannedRows.filter(item => item.incomingReady && item.outgoingReady).length;
   const noCueRows = scannedRows.length - scannedRows.filter(item => item.incomingReady || item.outgoingReady).length;
-  const [cancelBusy, setCancelBusy] = useState(false);
-  const [cancelError, setCancelError] = useState('');
-
   const refreshAfterSelection = async () => {
-    await Promise.all([grids.refetch(), candidates.refetch()]);
-  };
-  const cancelJob = async () => {
-    setCancelBusy(true);
-    setCancelError('');
-    try {
-      await adminJson(adminFetch, '/library/beat-grids/cancel', { method: 'POST' });
-      await grids.refetch();
-    } catch (reason) {
-      setCancelError(reason instanceof Error ? reason.message : 'The job could not be cancelled.');
-    } finally {
-      setCancelBusy(false);
-    }
-  };
-  const pauseJob = async (paused: boolean) => {
-    setCancelBusy(true);
-    setCancelError('');
-    try {
-      await adminJson(adminFetch, '/library/beat-grids/backfill', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paused }),
-      });
-      await grids.refetch();
-    } catch (reason) {
-      setCancelError(reason instanceof Error ? reason.message : 'The job could not be paused.');
-    } finally {
-      setCancelBusy(false);
-    }
+    await grids.refetch();
   };
 
   if (!ready || settings.isPending) return null;
@@ -194,30 +165,7 @@ export default function StemsPage() {
       {settings.isError && <p role="alert" className="text-sm text-destructive">Stem settings are unavailable.</p>}
     </>}
 
-    {activeJob && <Card title={activeJob.status === 'running' ? (activeJob.paused ? 'Paused after this track' : activeJob.waiting ? 'Waiting for the analyzer' : activeJob.kind === 'retagged-refresh' ? 'Refreshing retagged tracks' : activeJob.kind === 'stem-beats' ? 'Preparing Stem Beats cues' : activeJob.kind === 'stem-beats-selection' ? 'Preparing selected tracks' : 'Preparing Beat This grids') : activeJob.status === 'cancelling' ? 'Cancelling after the current track' : activeJob.status === 'complete' ? (activeJob.kind === 'stem-beats' ? 'Stem Beats cue prep complete' : activeJob.kind === 'retagged-refresh' ? 'Retagged-track refresh complete' : 'Last grid job complete') : activeJob.status === 'cancelled' ? (activeJob.kind === 'stem-beats' ? 'Stem Beats cue prep cancelled' : activeJob.kind === 'retagged-refresh' ? 'Retagged-track refresh cancelled' : 'Last grid job cancelled') : (activeJob.kind === 'stem-beats' ? 'Stem Beats cue prep failed' : activeJob.kind === 'retagged-refresh' ? 'Retagged-track refresh failed' : 'Last grid job failed')} sub="Preparation job">
-      <div className="grid gap-3 text-xs text-muted" role="status">
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {activeJob.kind === 'stem-beats'
-            ? <span>{activeJob.cuesPrepared + activeJob.noCues + activeJob.cueSkipped + activeJob.cueFailed} / {activeJob.total} · {activeJob.cuesPrepared} cue-ready · {activeJob.noCues} no cues · {activeJob.cueSkipped} skipped · {activeJob.cueFailed} failed</span>
-            : <span>{activeJob.ready + activeJob.sparse + activeJob.skipped + activeJob.failed} / {activeJob.total} · {activeJob.ready} ready · {activeJob.sparse} sparse · {activeJob.skipped} skipped · {activeJob.failed} failed</span>}
-          {activeJob.prepareCues && activeJob.kind !== 'stem-beats' && <span>{activeJob.cuesPrepared} cue-ready · {activeJob.noCues} not eligible · {activeJob.cueFailed} cue failures</span>}
-          {activeJob.lastGridMs != null && <span>Last grid prep {formatMs(activeJob.lastGridMs)}</span>}
-          {activeJob.lastCueMs != null && <span>Last cue fit {formatMs(activeJob.lastCueMs)}</span>}
-          {activeJob.device && <span>Last grid on {activeJob.device === 'gpu' ? 'CUDA' : 'CPU'}</span>}
-        </div>
-        {activeJob.cueError && <p>{activeJob.cueError}</p>}
-        {activeJob.error && <p>{activeJob.error}</p>}
-        <div className="flex flex-wrap gap-2 border-t border-dashed border-separator-strong pt-3">
-          {jobRunning && activeJob.status === 'running' && <Btn sm disabled={cancelBusy} onClick={() => void pauseJob(!activeJob.paused)}>
-            {cancelBusy ? 'Updating…' : activeJob.paused ? 'Resume job' : 'Pause job'}
-          </Btn>}
-          {jobRunning && <Btn sm disabled={cancelBusy || activeJob.status === 'cancelling'} onClick={() => void cancelJob()}>
-            {cancelBusy ? 'Updating…' : 'Cancel job'}
-          </Btn>}
-          {cancelError && <p role="alert" className="text-sm text-destructive">{cancelError}</p>}
-        </div>
-      </div>
-    </Card>}
+    <BeatGridJobStatus adminFetch={adminFetch} ready={ready} />
 
     <Card title="Retagged-track refresh" sub="Library maintenance">
       <BeatGridAdvanced adminFetch={adminFetch} ready={ready} analysisOff={false} busy={jobRunning}
