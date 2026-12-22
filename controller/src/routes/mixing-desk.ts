@@ -15,7 +15,7 @@ import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { trackPeaks, DEFAULT_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
-import { pendingStemCueInSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
+import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
 import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
 import { regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
@@ -476,9 +476,11 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
   } : null;
   const nextId = pairTiming?.outgoingId === id ? pairTiming.incomingId : queue.upcoming[0]?.track?.id;
   const stemStatus = stemReadiness(id, nextId ?? undefined, pairTiming);
+  const stationCrossSec = Number(settings.get()?.crossfadeDuration) || 0;
   const deckAudio = [queue.upcoming[0], queue.current, ...queue.history.slice(0, 4)].flatMap((item, index, rows) => {
     if (!item?.track?.id) return [];
     const preceding = rows[index + 1];
+    const following = index === 0 ? queue.upcoming[1] : rows[index - 1];
     const blend = preceding?.stemBlend;
     const clip = item.stemSeam && blend && typeof blend.clipSec === 'number' && blend.clipSec > 0
       && (blend.incomingTrackId ?? blend.preview?.incomingTrackId) === item.track.id
@@ -488,7 +490,7 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     const lead = item.stemBlend?.leadPath && item.stemBlend.entryPath
       ? { file: path.basename(item.stemBlend.leadPath), seconds: stemOutgoingLeadSec(item) } : undefined;
     return [{ id: item.track.id, lead, startedAt: item.startedAt, sourceIn: item.cueInSec ?? item.stemCueInSec ?? 0,
-      sourceOut: item.cueOutSec, crossSec: item.gridCrossSec ?? item.track.crossSec ?? settings.get().crossfadeDuration, clip }];
+      sourceOut: item.cueOutSec, crossSec: seamOverlapSec(item, following, stationCrossSec), clip }];
   });
   res.set('Cache-Control', 'no-store').json({
     jingle: Number.isFinite(jingleStartedAt) && jingleStartedAt > 0 && jingleDuration > 0

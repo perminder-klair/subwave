@@ -39,6 +39,30 @@ test('absent tracks and unprepared pairs cannot expose audio', async () => {
   }
 });
 
+test('the desk overlaps two tracks by the seam the queue forecasts', async () => {
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  // The on-air track's exit, as visual-events reports it for the desk.
+  const overlap = async (outgoing: Record<string, unknown>, incoming: Record<string, unknown> = {}) => {
+    queue.current = { track: { id: 'a', crossSec: 6 }, ...outgoing } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, ...incoming }] as unknown as typeof queue.upcoming;
+    const response = await get('visual-events?id=a');
+    assert.equal(response.status, 200);
+    const body = await response.json() as { deckAudio: { id: string; crossSec: number }[] };
+    return body.deckAudio.find(row => row.id === 'a')?.crossSec;
+  };
+  try {
+    assert.equal(await overlap({ gridCrossSec: 4 }), 4, 'a grid cross shorter than the stamp');
+    assert.equal(await overlap({ gridCrossSec: 9 }), 6, 'the mixer takes the shorter of grid and stamp');
+    assert.equal(await overlap({ gridCrossSec: 0 }), 6, 'a grid cross of 0 is no grid cross');
+    assert.equal(await overlap({}, { bedded: true, bedDelaySec: 3 }), 0, 'a bed before the next track');
+    assert.equal(await overlap({}, { pauseDelaySec: 12 }), 0, 'a pause-and-talk break before it');
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
 test('waveforms use the stored curve and report missing measurements', async () => {
   db.upsertTrackMeta('a', { title: 'A' });
   db.upsertTrackMeta('b', { title: 'B' });
