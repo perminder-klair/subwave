@@ -3,13 +3,14 @@
 //
 // `bar-lines` is the drop-only run (controller music/beat-grid-backfill.ts,
 // kind `half-bar-drops`): it measures the half-bar drop and the kicks of grids
-// already stored that want them, and never measures a grid again. The route
+// already stored that want them, then the bar structure on the line they leave,
+// and never measures a grid again. The route
 // takes only a limit with it and refuses anything else, so its body carries
 // nothing more.
 
 export type BeatGridJobChoice = 'prepare' | 'remeasure' | 'bar-lines';
 
-export const BAR_LINES_JOB_LABEL = 'Place bar lines (half-bar drop and kicks)';
+export const BAR_LINES_JOB_LABEL = 'Place bar lines and measure bar structure';
 
 export type BeatGridBackfillRequest =
   | { limit: number; refresh: boolean }

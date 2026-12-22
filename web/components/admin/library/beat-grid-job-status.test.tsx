@@ -53,3 +53,10 @@ test('a finished run that found nothing to do says so', () => {
   assert.match(card(job('complete', { total: 0, ready: 0, failed: 0 })), /No eligible songs were found for this run/);
   assert.doesNotMatch(card(job('complete')), /No eligible songs/);
 });
+
+test('the bar-line run has its own words and counts on the card', () => {
+  const card = renderToStaticMarkup(createElement(StemsJob, { adminFetch, onChanged: async () => {},
+    job: job('running', { kind: 'half-bar-drops', clearDrops: 2, kicksMeasured: 3, structuresMeasured: 4 }) }));
+  assert.match(card, /Placing bar lines/);
+  assert.match(card, /4 measured · 2 with a clear drop · 3 with kicks · 4 with structure · 1 failed/);
+});

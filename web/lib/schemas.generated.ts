@@ -214,6 +214,30 @@ export const kickBeatsSchema = z.object({
   hits: z.string().regex(/^[01]+$/).max(100_000),
 });
 
+// The per-bar structure of a track (analyze_worker.py measure_structure):
+// one value per bar, the levels in dB against the track's own loud bars, and
+// `runs` ([startMs, barUs, count]: `count` equal bars from startMs) mapping the
+// bars to seconds. The version is part of the stamp a stored one is read by
+// (music/bar-structure.ts), so a new one makes every stored row due again.
+export const BAR_STRUCTURE_VERSION = 1;
+const barLevelsSchema = z.array(z.number().min(-200).max(200));
+export const barStructureSchema = z.object({
+  structure_version: z.literal(BAR_STRUCTURE_VERSION),
+  runs: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive(), z.number().int().positive()])).min(1),
+  kick: barLevelsSchema,
+  kicks: z.array(z.number().int().min(0).max(4)),
+  beatKicks: z.array(z.number().int().min(0).max(15)),
+  bass: barLevelsSchema,
+  mid: barLevelsSchema,
+  high: barLevelsSchema,
+  level: barLevelsSchema,
+  melody: barLevelsSchema,
+}).refine(({ structure_version: _, runs, ...arrays }) => {
+  const bars = runs.reduce((n, [, , count]) => n + count, 0);
+  return Object.values(arrays).every(a => a.length === bars);
+});
+export type BarStructure = z.infer<typeof barStructureSchema>;
+
 export const beatGridSourceSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   bytes: z.number().int().positive(),

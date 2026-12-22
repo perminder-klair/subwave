@@ -35,6 +35,7 @@ type Status = {
     failed: number;
     clearDrops?: number;
     kicksMeasured?: number;
+    structuresMeasured?: number;
     prepareCues: boolean;
     prepareBlend: boolean;
     cuesPrepared: number;
@@ -185,7 +186,7 @@ function BeatGridProgress({ job, onPause, onCancel, pending }: {
         {job.kind === 'stem-beats'
           ? <span>{job.cuesPrepared + job.noCues + job.cueSkipped + job.cueFailed} / {job.total} · {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} skipped · {job.cueFailed} failed</span>
           : job.kind === 'half-bar-drops'
-          ? <span>{finished} / {job.total} · {job.ready} measured · {job.clearDrops ?? 0} clear drops · {job.kicksMeasured ?? 0} with kicks · {job.skipped} skipped · {job.failed} failed</span>
+          ? <span>{finished} / {job.total} · {job.ready} measured · {job.clearDrops ?? 0} clear drops · {job.kicksMeasured ?? 0} with kicks · {job.structuresMeasured ?? 0} structures · {job.skipped} skipped · {job.failed} failed</span>
           : <span>Grids: {finished} / {job.total} · {job.ready} ready · {job.sparse} no usable grid · {job.skipped} skipped · {job.failed} failed</span>}
         {job.prepareCues && job.kind !== 'stem-beats' && <span>Stem Beats: {job.cuesPrepared} cue-ready · {job.noCues} no cues · {job.cueSkipped} not eligible · {job.cueFailed} failed</span>}
         {job.status === 'complete' && job.total === 0 && <span>No eligible tracks were found for this job.</span>}
@@ -305,7 +306,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         </label>
         <label className="flex items-start gap-2">
           <input className="accent-[var(--accent)]" type="radio" name="beat-grid-job" checked={barLines} onChange={() => setChoice('bar-lines')} />
-          <span><b>{BAR_LINES_JOB_LABEL}</b><br /><span className="text-muted">For saved grids whose bar line is unsure: measure where the low end drops and where the kicks come back. No grid is measured again, and Hot Mix uses the result at once.</span></span>
+          <span><b>{BAR_LINES_JOB_LABEL}</b><br /><span className="text-muted">For saved grids: where the bar line is unsure, measure where the low end drops and where the kicks come back, and Hot Mix uses the result at once. Then measure the kick, bass and level of every bar. No grid is measured again, but the first run reads every recording whose bar line Hot Mix trusts.</span></span>
         </label>
       </fieldset>}
       {!retaggedRefresh && data?.prepareBlend && data.counts && <p className="text-muted">

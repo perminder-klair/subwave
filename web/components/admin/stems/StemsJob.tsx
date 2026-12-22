@@ -19,6 +19,7 @@ export type Job = {
   failed: number;
   clearDrops?: number;
   kicksMeasured?: number;
+  structuresMeasured?: number;
   prepareCues: boolean;
   cuesPrepared: number;
   noCues: number;
@@ -69,7 +70,8 @@ export function jobFigures(job: Job): { done: number; parts: string[] } {
   if (job.kind === 'half-bar-drops') return {
     done: job.ready + job.sparse + job.skipped + job.failed,
     parts: [`${job.ready.toLocaleString()} measured`, `${(job.clearDrops ?? 0).toLocaleString()} with a clear drop`,
-      `${(job.kicksMeasured ?? 0).toLocaleString()} with kicks`, ...some(job.skipped, 'skipped'), ...some(job.failed, 'failed')],
+      `${(job.kicksMeasured ?? 0).toLocaleString()} with kicks`,
+      `${(job.structuresMeasured ?? 0).toLocaleString()} with structure`, ...some(job.skipped, 'skipped'), ...some(job.failed, 'failed')],
   };
   return {
     done: job.ready + job.sparse + job.skipped + job.failed,

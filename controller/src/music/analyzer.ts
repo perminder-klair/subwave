@@ -308,6 +308,8 @@ interface WorkerMessage {
   // Tail answers carry the tail's short-term loudness curve (tail v3). Absent
   // on workers that predate it.
   tail_loudness_curve_capable?: boolean;
+  // The `bar_structure` request. Absent on workers that predate it.
+  bar_structure_capable?: boolean;
   loudness_curve?: unknown;
   loudness_curve_unavailable?: unknown;
   fine_levels?: unknown;
@@ -325,6 +327,7 @@ interface WorkerMessage {
   whole_beat_grid?: unknown;
   stem_beats_cues?: unknown;
   half_bar_drop?: unknown;
+  bar_structure?: unknown;
   stem_beats_window?: unknown;
   stem_beats_audition?: unknown;
   beat_grid_source?: unknown;
@@ -397,6 +400,7 @@ let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
 let _localFineLevelsCapable: boolean | null = null;
 let _localTailCurveCapable: boolean | null = null;
+let _localBarStructureCapable = false;
 let _localTextCapable: boolean | null = null;
 // Local twins of _sidecarAudioError / _sidecarVocalError — see there.
 let _localAudioError: string | null = null;
@@ -478,6 +482,7 @@ function startWorker(): Promise<void> {
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
           _localFineLevelsCapable = typeof msg.fine_levels_capable === 'boolean' ? msg.fine_levels_capable : null;
           _localTailCurveCapable = typeof msg.tail_loudness_curve_capable === 'boolean' ? msg.tail_loudness_curve_capable : null;
+          _localBarStructureCapable = msg.bar_structure_capable === true;
         }
         // After the ready assignments, so a reported loss always wins.
         noteLocalCapabilityLoss(msg);
@@ -713,6 +718,7 @@ let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
 let _sidecarFineLevelsCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
+let _sidecarBarStructureCapable = false;
 let _sidecarWholeFileConcurrency: number | null = null;
 // The sidecar's analysis pool size (ANALYZE_CONCURRENCY); null on a sidecar
 // that predates the field.
@@ -744,6 +750,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_loudness_curve_capable?: boolean | null;
       analyze_fine_levels_capable?: boolean | null;
       analyze_tail_loudness_curve_capable?: boolean | null;
+      analyze_bar_structure_capable?: boolean | null;
       analyze_whole_file_concurrency?: number | null;
       analyze_concurrency?: number | null;
       analyze_audio_error?: string | null;
@@ -760,6 +767,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
       _sidecarFineLevelsCapable = typeof body.analyze_fine_levels_capable === 'boolean' ? body.analyze_fine_levels_capable : null;
       _sidecarTailCurveCapable = typeof body.analyze_tail_loudness_curve_capable === 'boolean' ? body.analyze_tail_loudness_curve_capable : null;
+      _sidecarBarStructureCapable = body.analyze_bar_structure_capable === true;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
         ? (body.analyze_whole_file_concurrency as number) : null;
       _sidecarConcurrency = Number.isInteger(body.analyze_concurrency) && (body.analyze_concurrency as number) > 0
@@ -1440,7 +1448,7 @@ const readsWholeFile = (body: Record<string, unknown>) =>
 // reach it), so it needs the URL and the whole-file timeout too.
 const readsStream = (body: Record<string, unknown>) => readsWholeFile(body) || body.tail_window != null
   || (Array.isArray(body.facets) && body.facets.some(f => f === 'beat_grid' || f === 'beat_grid_source' || f === 'stem_beats_cues'
-    || f === 'half_bar_drop'));
+    || f === 'half_bar_drop' || f === 'bar_structure'));
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1541,6 +1549,21 @@ export async function facetsAvailable(): Promise<boolean | null> {
     return _localFacetsCapable;
   }
   return null;
+}
+
+// Whether the analyzer is there and measures the bar structure, asked of it now
+// (a sidecar's /health, the local worker's ready line) rather than of the flag
+// read when the backend was found, so an updated analyzer is used without a
+// controller restart. Never throws.
+export async function barStructureAvailable(): Promise<boolean> {
+  try {
+    const backend = await resolveBackend();
+    if (backend === 'sidecar') return await probeSidecar(_sidecarBase) && _sidecarBarStructureCapable;
+    if (backend === 'local' && !ready) await startWorker();
+    return backend === 'local' && _localBarStructureCapable;
+  } catch {
+    return false;
+  }
 }
 
 const FACET_STATUSES: readonly string[] = ['ok', 'unmeasurable', 'unavailable', 'failed'];
@@ -1682,15 +1705,42 @@ export async function requestHalfBarDrop(
   deadlineMs?: number,
   kicks = false,
 ): Promise<WorkerFacetAnswer | undefined> {
-  if (deadlineMs === undefined && !await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
-  const body = {
-    ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
-    facets: ['half_bar_drop'],
-    whole_beat_grid_opt_in: true,
+  return requestOnStoredGrid(songId, 'half_bar_drop', {
     half_bar_drop_line: { source, ...line },
     // The kicks on the same line too (analyze_worker.py beat_kicks); an
     // analyzer from before them answers without.
     ...(kicks ? { half_bar_drop_kicks: true } : {}),
+  }, localPath, deadlineMs);
+}
+
+// The per-bar structure on a stored grid's trusted bar line (analyze_worker.py
+// measure_structure), read from the audio like the drop.
+export function requestBarStructure(
+  songId: string,
+  grid: Pick<WholeTrackBeatGrid, 'source' | 'durationMs'>,
+  line: { beatsPerBar: number; segments: readonly unknown[] },
+  localPath?: string,
+): Promise<WorkerFacetAnswer | undefined> {
+  return requestOnStoredGrid(songId, 'bar_structure', {
+    bar_structure_grid: {
+      source: grid.source, beats_per_bar: line.beatsPerBar, decoded_ms: grid.durationMs, segments: line.segments,
+    },
+  }, localPath);
+}
+
+async function requestOnStoredGrid(
+  songId: string,
+  facet: 'half_bar_drop' | 'bar_structure',
+  fields: Record<string, unknown>,
+  localPath?: string,
+  deadlineMs?: number,
+): Promise<WorkerFacetAnswer | undefined> {
+  if (deadlineMs === undefined && !await resolveBackend()) return { status: 'unavailable', reason: 'The analyzer is not ready. Try again shortly.' };
+  const body = {
+    ...(localPath ? { path: localPath, complete: true } : { url: subsonic.getRawStreamUrl(songId) }),
+    facets: [facet],
+    whole_beat_grid_opt_in: true,
+    ...fields,
   };
   let result: WorkerMessage;
   try {
@@ -1699,7 +1749,7 @@ export async function requestHalfBarDrop(
     if (!localPath || !(err instanceof AnalyzerPathUnavailableError)) throw err;
     result = await rawFacetRequest({ ...body, path: undefined, complete: undefined, url: subsonic.getRawStreamUrl(songId) }, { deadlineMs });
   }
-  return result.facets?.half_bar_drop;
+  return result.facets?.[facet];
 }
 
 export interface StemBeatsWindowRequest {

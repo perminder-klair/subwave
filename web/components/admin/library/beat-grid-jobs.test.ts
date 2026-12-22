@@ -10,7 +10,7 @@ import { BAR_LINES_JOB_LABEL, beatGridBackfillBody } from './beat-grid-jobs';
 test('the bar-line run sends its limit and halfBarDropsOnly, nothing else', () => {
   assert.deepEqual(beatGridBackfillBody('bar-lines', 500), { limit: 500, halfBarDropsOnly: true });
   assert.deepEqual(beatGridBackfillBody('bar-lines', 0), { limit: 0, halfBarDropsOnly: true });
-  assert.equal(BAR_LINES_JOB_LABEL, 'Place bar lines (half-bar drop and kicks)');
+  assert.equal(BAR_LINES_JOB_LABEL, 'Place bar lines and measure bar structure');
 });
 
 test('prepare and re-measure keep the bodies they always sent', () => {
