@@ -608,7 +608,13 @@ def t_whole_grid_measure_gate_takes_only_a_current_model():
                 return aw.whole_beat_grid_facet(_FakeLibrosa(), request, "beat_grid")
 
         assert facet(grid.FINAL0_RELEASE_SHA256) == {"status": "failed", "reason": "past the gate"}
-        for sha in (grid.SMALL0_SHA256, grid.FINAL0_SHA256, "0" * 64):
+        # An older file is named as one, so the operator knows to mount a
+        # current file rather than look for a missing or broken one.
+        older = facet(grid.SMALL0_SHA256)
+        assert older["status"] == "unavailable", older
+        assert older["reason"].startswith("The mounted Beat This model is an older small0 file"), older
+        assert grid.SMALL0_SHA256[:12] in older["reason"], older
+        for sha in (grid.FINAL0_SHA256, "0" * 64):
             got = facet(sha)
             assert got == {"status": "unavailable", "reason": "A supported Beat This model is unavailable"}, (sha, got)
 
