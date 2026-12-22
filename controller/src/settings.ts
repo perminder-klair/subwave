@@ -143,6 +143,7 @@ import {
   type JingleRotateOwner,
   type TtsPatch,
   stripSecretControlChars,
+  ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
@@ -157,6 +158,7 @@ import {
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
   normalizeMicMaxSeconds,
+  normalizeYearRetryDays,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -225,8 +227,7 @@ export {
   POCKET_TTS_COMMUNITY_LANGUAGE_LABELS,
   POCKET_TTS_PROFILES,
   POCKET_TTS_VOICE_LANGUAGES,
-  resolvePocketTtsLanguage,
-  resolvePocketTtsSelection,
+  POCKET_TTS_GATED_SOURCE_VOICES,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -613,12 +614,6 @@ export async function load() {
         typeof stored.stream?.bitrate === 'number' && MP3_BITRATE_SET.has(stored.stream.bitrate)
           ? stored.stream.bitrate
           : DEFAULTS.stream.bitrate,
-      // Legacy wire/storage key: it now controls only Opus. Preserve every
-      // stored boolean; FLAC's native metadata policy lives in radio.liq.
-      oggIcyMetadata:
-        typeof stored.stream?.oggIcyMetadata === 'boolean'
-          ? stored.stream.oggIcyMetadata
-          : DEFAULTS.stream.oggIcyMetadata,
       // Bounded against the SAME constant the save path checks
       // (schemas/settings.ts streamSchema), so a value update() accepted always
       // survives a restart. Omitting this line is what made the setting revert
@@ -969,8 +964,8 @@ export async function load() {
             || CHATTERBOX_VOICE_RE.test(stored.tts.pocketTts.voice))
             ? stored.tts.pocketTts.voice
             : DEFAULTS.tts.pocketTts.voice,
-        // Empty follows the built-in voice's language; custom reference WAVs
-        // fall back to the English model because their language is unknown.
+        // Empty = no override: the speaking persona's language picks the model
+        // (audio/pocket-tts-language.ts).
         lang: pocketTtsLanguage,
       },
       gemini: {
@@ -1362,6 +1357,8 @@ export async function load() {
           typeof stored.embedding?.enrichment?.originalYear === 'boolean'
             ? stored.embedding.enrichment.originalYear
             : DEFAULTS.embedding.enrichment.originalYear,
+        originalYearRetryDays:
+          normalizeYearRetryDays(stored.embedding?.enrichment?.originalYearRetryDays),
       },
     },
     skills: {
@@ -1726,7 +1723,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
-      'oggIcyMetadata',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
@@ -2104,6 +2100,10 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         if (!(POCKET_TTS_PROFILES as readonly string[]).includes(v)) {
           throw new Error(`tts.pocketTts.profile must be one of: ${POCKET_TTS_PROFILES.join(', ')}`);
         }
+        // A language belongs to its model: one the new model can't speak goes,
+        // rather than staying saved as an override that does nothing.
+        const speaks = v === POCKET_TTS_COMMUNITY_PROFILE ? POCKET_TTS_COMMUNITY_LANGUAGE_RE : POCKET_TTS_LANGUAGE_RE;
+        if (!speaks.test(next.tts.pocketTts.lang)) next.tts.pocketTts.lang = '';
         next.tts.pocketTts.profile = v;
       }
       if (pt.voice !== undefined) {
@@ -2674,6 +2674,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.originalYear !== undefined) {
         next.embedding.enrichment.originalYear = !!en.originalYear;
+      }
+      if (en.originalYearRetryDays !== undefined) {
+        const { min, max } = ORIGINAL_YEAR_RETRY_DAYS_BOUNDS;
+        const v = Number(en.originalYearRetryDays);
+        if (en.originalYearRetryDays === null || en.originalYearRetryDays === '' || !Number.isInteger(v) || v < min || v > max) {
+          throw new Error(`embedding.enrichment.originalYearRetryDays must be an integer ${min}-${max} (0 = never)`);
+        }
+        next.embedding.enrichment.originalYearRetryDays = v;
       }
     }
   }

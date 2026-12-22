@@ -15,10 +15,10 @@
 // So the reset on `playing` is provisional. A connection that closes within
 // STAYED_UP_MS of it takes the reset back and counts as one more failure; one
 // that closes later stands as a success. The judge is wall-clock time since the
-// connection's first `playing`, never currentTime: on Opus ICY a mid-stream join
-// starts the clock far above 0 (measured t=705.16). It is also not reset by the
-// `playing` that ends each `waiting`, or a slow link would look like a new
-// connection every few seconds.
+// connection's first `playing`, never currentTime: on a mid-stream Ogg-Opus join
+// the clock starts above 0 (measured t=705.16 on an unchained mount). It is also
+// not reset by the `playing` that ends each `waiting`, or a slow link would look
+// like a new connection every few seconds.
 //
 // The threshold sits between what it has to catch and what it has to leave alone.
 // A connection cut just past it cycles in about STAYED_UP_MS + 0.6 s, the base

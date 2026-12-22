@@ -44,6 +44,8 @@ import {
   TAGGER_AUTO_LIMIT_BOUNDS,
   TAGGER_AUTO_STEP_KEYS,
   TAGGER_AUTO_TIME_RE,
+  ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
+  ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
   type TaggerAutoMode,
   type TaggerAutoSettings,
   type TaggerAutoSteps,
@@ -105,6 +107,14 @@ export function normalizeBackups(backups: any): ScheduledBackupSettings {
 // value never disarms the others, and an unreadable mode reads as `off`: a run
 // the operator did not clearly ask for spends LLM calls and CPU. A bad time or
 // limit falls back to the default rather than switching a schedule off.
+// A hand-edited value out of range, or not a whole number, reads as the default.
+export function normalizeYearRetryDays(raw: unknown): number {
+  const { min, max } = ORIGINAL_YEAR_RETRY_DAYS_BOUNDS;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max
+    ? raw
+    : ORIGINAL_YEAR_RETRY_DAYS_DEFAULT;
+}
+
 export function normalizeTaggerAuto(auto: any): TaggerAutoSettings {
   const d = DEFAULTS.tagger.auto;
   const mode: TaggerAutoMode = (SETTINGS_TAGGER_AUTO_MODES as readonly unknown[]).includes(auto?.mode)

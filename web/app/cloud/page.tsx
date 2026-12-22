@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import Masthead from '@/components/landing/Masthead';
-import StationFooter from '@/components/landing/StationFooter';
+import DialFooter from '@/components/landing/DialFooter';
 import { pageMeta } from '@/lib/seo';
 import { IS_OFFICIAL_HOST } from '@/lib/site';
 import {
@@ -15,7 +15,7 @@ import {
 // stations, and hosted stations), described here and sold on the portal
 // (lib/cloud.ts). It exists only on the project's own site: every install
 // serves this app, and another operator's domain has no business selling it
-// (the same rule as components/landing/Classified.tsx), so elsewhere it 404s.
+// (the same rule as the landing footer, components/landing/Sections.tsx), so elsewhere it 404s.
 export const metadata = pageMeta({
   title: 'SUB/WAVE — Cloud',
   description:
@@ -142,9 +142,8 @@ export default async function CloudPage() {
             .
           </p>
         </div>
-
-        <StationFooter />
       </main>
+      <DialFooter />
     </div>
   );
 }

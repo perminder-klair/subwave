@@ -2084,6 +2084,20 @@ export const TTS_POCKET_LANGUAGE_VALUES = [
 export const TTS_POCKET_COMMUNITY_LANGUAGE_VALUES = [
   'english', 'hindi', 'marathi', 'kannada', 'tamil', 'malayalam', 'telugu',
 ] as const;
+// The PocketTTS languages a slot may name: its model's, or either model's when it
+// follows the station's (the station decides which, and can change it later).
+function pocketSlotLanguages(profile: string): readonly string[] {
+  if (profile === TTS_POCKET_COMMUNITY_PROFILE) return TTS_POCKET_COMMUNITY_LANGUAGE_VALUES;
+  if (profile) return TTS_POCKET_LANGUAGE_VALUES;
+  return [...new Set<string>([...TTS_POCKET_LANGUAGE_VALUES, ...TTS_POCKET_COMMUNITY_LANGUAGE_VALUES])];
+}
+// A slot's own PocketTTS choice, stored only where there is one. An empty model
+// with an empty language is "follow the station", which is how a slot clears an
+// earlier choice; a model with an empty language keeps the '' ("automatic").
+function pocketSlotChoice(profile: string, lang: string): { pocketTtsProfile?: string; pocketTtsLang?: string } {
+  if (profile) return { pocketTtsProfile: profile, pocketTtsLang: lang };
+  return lang ? { pocketTtsLang: lang } : {};
+}
 // Piper voices are `.onnx` filenames in the shared voice folder.
 export const TTS_PIPER_VOICE_RE = /^[A-Za-z0-9_.-]{1,100}\.onnx$/;
 
@@ -2236,37 +2250,21 @@ export function ttsVoiceSlotSchema(where: string, opts?: { allowInherit?: boolea
       }
     }
 
-    const pocketTtsProfileRaw = t.pocketTtsProfile;
-    const pocketTtsProfile = pocketTtsProfileRaw === undefined
-      ? undefined
-      : String(pocketTtsProfileRaw).trim();
-    if (
-      pocketTtsProfile !== undefined
-      && !(TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(pocketTtsProfile)
-    ) {
-      return fail(`${where}.pocketTtsProfile must be one of: ${TTS_POCKET_PROFILE_VALUES.join(', ')}`);
+    const pocketTtsProfile = String(t.pocketTtsProfile ?? '').trim();
+    if (pocketTtsProfile && !(TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(pocketTtsProfile)) {
+      return fail(`${where}.pocketTtsProfile must be empty or one of: ${TTS_POCKET_PROFILE_VALUES.join(', ')}`);
     }
-    const pocketTtsLangRaw = t.pocketTtsLang;
-    const pocketTtsLang = pocketTtsLangRaw === undefined
-      ? undefined
-      : String(pocketTtsLangRaw).trim().toLowerCase();
-    const pocketLanguageValues = pocketTtsProfile === TTS_POCKET_COMMUNITY_PROFILE
-      ? TTS_POCKET_COMMUNITY_LANGUAGE_VALUES
-      : TTS_POCKET_LANGUAGE_VALUES;
-    if (
-      pocketTtsLang !== undefined
-      && pocketTtsLang !== ''
-      && !(pocketLanguageValues as readonly string[]).includes(pocketTtsLang)
-    ) {
-      return fail(`${where}.pocketTtsLang must be empty or one of: ${pocketLanguageValues.join(', ')}`);
+    const pocketTtsLang = String(t.pocketTtsLang ?? '').trim().toLowerCase();
+    const pocketLanguages = pocketSlotLanguages(pocketTtsProfile);
+    if (pocketTtsLang && !pocketLanguages.includes(pocketTtsLang)) {
+      return fail(`${where}.pocketTtsLang must be empty or one of: ${pocketLanguages.join(', ')}`);
     }
 
     return {
       engine,
       cloudProvider,
       voice,
-      ...(pocketTtsProfile !== undefined ? { pocketTtsProfile } : {}),
-      ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
+      ...pocketSlotChoice(pocketTtsProfile, pocketTtsLang),
       gainDb: clampTtsGain(t.gainDb),
       speed: clampTtsSpeed(t.speed),
     };
@@ -2305,18 +2303,9 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
   }
   const pocketTtsProfile = (TTS_POCKET_PROFILE_VALUES as readonly string[]).includes(
     r.pocketTtsProfile as string,
-  ) ? r.pocketTtsProfile as string : undefined;
-  const pocketLanguageValues = pocketTtsProfile === TTS_POCKET_COMMUNITY_PROFILE
-    ? TTS_POCKET_COMMUNITY_LANGUAGE_VALUES
-    : TTS_POCKET_LANGUAGE_VALUES;
-  const pocketTtsLangRaw = typeof r.pocketTtsLang === 'string'
-    ? r.pocketTtsLang.trim().toLowerCase()
-    : '';
-  const pocketTtsLang = typeof r.pocketTtsLang !== 'string'
-    ? undefined
-    : pocketTtsLangRaw === '' || pocketLanguageValues.includes(pocketTtsLangRaw as never)
-      ? pocketTtsLangRaw
-      : undefined;
+  ) ? r.pocketTtsProfile as string : '';
+  const pocketTtsLangRaw = typeof r.pocketTtsLang === 'string' ? r.pocketTtsLang.trim().toLowerCase() : '';
+  const pocketTtsLang = pocketSlotLanguages(pocketTtsProfile).includes(pocketTtsLangRaw) ? pocketTtsLangRaw : '';
   // A Kokoro-shaped id under piper is PRESERVED, not wiped — see the schema.
   if (
     engine === 'piper' &&
@@ -2347,8 +2336,7 @@ export function repairTtsVoiceSlot(raw: unknown, opts?: { allowInherit?: boolean
     engine,
     cloudProvider,
     voice,
-    ...(pocketTtsProfile ? { pocketTtsProfile } : {}),
-    ...(pocketTtsLang !== undefined ? { pocketTtsLang } : {}),
+    ...pocketSlotChoice(pocketTtsProfile, pocketTtsLang),
     gainDb: clampTtsGain(r.gainDb),
     speed: clampTtsSpeed(r.speed),
   };
@@ -2909,8 +2897,6 @@ export function resolvePersonaVoiceSlot(
       // provider, and its own voice belongs to another id-space.
       cloudProvider: typeof cloud.provider === 'string' && cloud.provider ? cloud.provider : 'openai',
       voice: typeof cloud.voice === 'string' ? cloud.voice : '',
-      ...(slot.pocketTtsProfile !== undefined ? { pocketTtsProfile: slot.pocketTtsProfile } : {}),
-      ...(slot.pocketTtsLang !== undefined ? { pocketTtsLang: slot.pocketTtsLang } : {}),
       gainDb,
       speed,
     };
@@ -2925,8 +2911,6 @@ export function resolvePersonaVoiceSlot(
     // Only piper/kokoro share the seed roster's id-space; elsewhere '' is the
     // engine's own default.
     voice: CARRIES_VOICE.includes(engine) && typeof slot.voice === 'string' ? slot.voice : '',
-    ...(slot.pocketTtsProfile !== undefined ? { pocketTtsProfile: slot.pocketTtsProfile } : {}),
-    ...(slot.pocketTtsLang !== undefined ? { pocketTtsLang: slot.pocketTtsLang } : {}),
     gainDb,
     speed,
   };
@@ -5176,6 +5160,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -5260,7 +5249,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(

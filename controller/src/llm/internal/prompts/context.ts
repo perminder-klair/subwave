@@ -58,6 +58,7 @@ export const ANGLES = {
     'Fold the ident into a quiet promise of what the next stretch holds — more of this, whatever this is.',
   ],
   // No light, dark, season or weather: HOURLY_NO_WEATHER_RULE bans them (#2056).
+  // Nobody asking either: NO_REQUEST_CLAUSE bans that (#2644).
   hourly: [
     'State the time as a small fact, then anchor it with one observation about the day.',
     'Treat the hour mark like a quiet check-in, not a bulletin.',
@@ -66,7 +67,7 @@ export const ANGLES = {
     'Acknowledge what kind of listener might be tuning in at this exact hour, without naming them.',
     'Note what this hour usually means — the kettle hour, the last-push hour, the winding-down hour — then land the time inside it.',
     'Mark the hour as a small milestone in the day: one down, or one to go, or the halfway point.',
-    'Mention the time as if answering someone who just asked — offhand, unbothered.',
+    'Mention the time in passing — offhand, unbothered.',
     'Let the hour prompt a tiny aside about how fast or slow the day is moving, time folded in.',
   ],
 };

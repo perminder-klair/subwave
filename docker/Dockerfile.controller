@@ -134,6 +134,8 @@ RUN if [ "$WITH_CHATTERBOX" = "1" ]; then \
 # gated; without it the pre-warm loads the open weights and cloned .wav voices
 # revert to a built-in. Runtime env also works (lazy download); a build-arg
 # token lands in image history, so prefer runtime unless you control the image.
+# Pinned to the set Dockerfile.tts-heavy installs, tokenizers below 1.0 included
+# (#2683: 1.0.0 dropped methods pocket-tts calls at model load).
 ARG WITH_POCKETTTS=0
 ARG HF_TOKEN=""
 RUN if [ "$WITH_POCKETTTS" = "1" ]; then \
@@ -143,7 +145,7 @@ RUN if [ "$WITH_POCKETTTS" = "1" ]; then \
       /opt/pocket-tts/venv/bin/pip install --no-cache-dir \
         --index-url https://download.pytorch.org/whl/cpu \
         --extra-index-url https://pypi.org/simple \
-        torch scipy pocket-tts==4.0.1 && \
+        torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 "tokenizers<1" && \
       HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN" \
         /opt/pocket-tts/venv/bin/python -c \
         "from pocket_tts import TTSModel; m = TTSModel.load_model(language='english'); print('voice_cloning=' + str(getattr(m, 'has_voice_cloning', None)))" && \

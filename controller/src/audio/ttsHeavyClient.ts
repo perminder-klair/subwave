@@ -185,11 +185,7 @@ export async function speakRemote(req: RemoteSpeakRequest): Promise<string> {
         : {}),
       out: req.out,
     }),
-    // The first community-profile request can download and load its pinned
-    // snapshot. Give that opt-in path time without changing official TTS waits.
-    timeoutMs: req.engine === 'pocket-tts' && req.modelProfile === 'community-multilingual'
-      ? Math.max(config.ttsHeavy.requestTimeoutMs, 600_000)
-      : config.ttsHeavy.requestTimeoutMs,
+    timeoutMs: config.ttsHeavy.requestTimeoutMs,
   });
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');

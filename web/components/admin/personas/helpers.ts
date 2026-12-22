@@ -337,3 +337,54 @@ export function engineLabel(p: Persona, data: SettingsResponse | null = null): s
   if (t?.engine === 'gemini') return `gemini / ${voice || 'station default'}${suffix}`;
   return `piper / ${voice || 'built-in'}${suffix}`;
 }
+
+/** A persona as the save posts it. The whole roster is replaced on every save, so
+ *  a stored field missing here is erased by it. */
+export function personaForSave(p: Persona) {
+  return {
+    id: p.id,
+    name: p.name.trim(),
+    tagline: p.tagline.trim(),
+    frequency: p.frequency,
+    scriptLength: p.scriptLength,
+    identMode: p.identMode,
+    identLines: p.identLines.map(line => line.trim()).filter(Boolean),
+    djMode: p.djMode,
+    linkStyle: p.linkStyle,
+    humour: p.humour,
+    localColour: p.localColour,
+    warmth: p.warmth,
+    soul: p.soul.trim(),
+    musicLean: p.musicLean.trim(),
+    language: p.language.trim(),
+    voiceStyle: p.voiceStyle?.trim() || '',
+    alsoSpeaks: p.alsoSpeaks.trim(),
+    avatar: p.avatar || '',
+    tts: {
+      engine: p.tts.engine,
+      cloudProvider: p.tts.cloudProvider,
+      // `voice` is shared across engines; a leftover id from the
+      // previous engine fails the server's validator.
+      voice: voiceForSave(p.tts.engine, p.tts.voice.trim()),
+      pocketTtsProfile: p.tts.pocketTtsProfile,
+      pocketTtsLang: p.tts.pocketTtsLang,
+      // dB trim; server clamps to ±12.
+      gainDb: p.tts.gainDb ?? 0,
+      // Rate multiplier; server clamps to 0.5–2.0×.
+      speed: p.tts.speed ?? 1,
+    },
+    // Listed explicitly like every field here: leaving it out would
+    // erase the persona's rescue voice on every save.
+    fallbackVoice: p.fallbackVoice
+      ? {
+          engine: p.fallbackVoice.engine,
+          cloudProvider: p.fallbackVoice.cloudProvider,
+          voice: voiceForSave(p.fallbackVoice.engine, p.fallbackVoice.voice.trim()),
+          pocketTtsProfile: p.fallbackVoice.pocketTtsProfile,
+          pocketTtsLang: p.fallbackVoice.pocketTtsLang,
+        }
+      : null,
+    skills: p.skills,
+    tags: p.tags || [],
+  };
+}

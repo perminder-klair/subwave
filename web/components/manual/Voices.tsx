@@ -40,8 +40,9 @@ export default function Voices() {
             <strong>PocketTTS</strong> is a small, multilingual model from kyutai-labs that
             runs about six times faster than real time on CPU, with 27 built-in voice
             presets across English, French, German, Italian, Spanish, Portuguese and Dutch.
-            Choose the language separately from the voice; the voice list keeps its labels
-            focused on the speaker name and gender. It sits between Piper (fast, robotic)
+            Any of them can speak any of those languages, in its own accent: the language
+            set on the DJ decides which one is spoken, and English is used when that is blank
+            or not on the list. No built-in voice needs a Hugging Face token on these models. It sits between Piper (fast, robotic)
             and Chatterbox (heavy, expressive), in the same{' '}
             <code className="bs-code-inline">tts-heavy</code> sidecar.
           </li>
@@ -106,10 +107,9 @@ docker compose up -d`}</CodeBlock>
           <code className="bs-code-inline">state/voices/</code>{' '}
           (legacy <code className="bs-code-inline">state/chatterbox-voices/</code> is
           still read). Chatterbox reference voices are available in its voice selector,
-          including persona voice settings. PocketTTS custom voices appear in the main
-          voice picker when the community multilingual profile is selected, as well as in
-          persona and fallback PocketTTS pickers. Without a custom voice, each engine uses
-          its built-in default.
+          including persona voice settings. PocketTTS lists them under
+          Custom in every voice picker. Without a custom voice, each engine uses its
+          built-in default.
           PocketTTS also exposes a curated set of built-in
           voice ids (<code className="bs-code-inline">alba</code>,{' '}
           <code className="bs-code-inline">anna</code>,{' '}
@@ -129,14 +129,14 @@ docker compose up -d`}</CodeBlock>
           <code className="bs-code-inline">.env</code>, then recreate the controller and
           sidecar so they read the setting:
         </p>
-        <CodeBlock>{`POCKET_TTS_MULTILINGUAL=1
-docker compose --profile tts-heavy up -d --force-recreate controller tts-heavy`}</CodeBlock>
+        <CodeBlock>{`docker compose --profile tts-heavy up -d controller tts-heavy`}</CodeBlock>
         <p>
-          In Admin &rarr; TTS voice, choose <strong>Community multilingual</strong>, then
-          select the language and a built-in or cloned voice. The language choice sets the
-          sample preview language; on-air speech follows the language of its script and is
-          not translated. The pinned model downloads on first use to persistent station
-          state, so the first sample can take longer.
+          In Admin &rarr; TTS voice, or on one persona, choose{' '}
+          <strong>Community multilingual</strong> as the PocketTTS model. On air it follows the
+          language of the script, so set the DJ&rsquo;s language on the Personas page. The first
+          line or sample starts a download of about 418 MB; until it finishes, lines air in the
+          rescue voice. Giovanni, Lola, Juergen, Rafael and Daan need a Hugging Face token on this
+          model only, and the picker marks them when there is none.
         </p>
         <p>
           Both engines load when the sidecar starts, but each is a separate PyTorch

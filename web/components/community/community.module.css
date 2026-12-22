@@ -28,10 +28,10 @@
 .heroTitle {
     margin: 0;
     font-family: var(--font-display);
-    font-size: clamp(40px, 7vw, 92px);
-    line-height: 0.86;
-    letter-spacing: -0.02em;
-    font-weight: 900;
+    font-size: clamp(56px, 9.6vw, 136px);
+    line-height: 0.9;
+    letter-spacing: 0;
+    font-weight: 400;
     text-transform: uppercase;
     /* Never split a word mid-letter; the phone size below keeps each line whole. */
     overflow-wrap: break-word;
@@ -106,7 +106,7 @@
         font-size: 38px;
     }
     .heroTitle {
-        font-size: clamp(30px, 9.5vw, 64px);
+        font-size: clamp(44px, 14vw, 84px);
     }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -131,8 +131,7 @@
     gap: 12px 24px;
     margin: 0 0 clamp(32px, 5vw, 56px);
     padding: 20px clamp(16px, 3vw, 28px);
-    border: 2px dashed var(--line);
-    background: var(--surface);
+    border: 2px solid var(--ink);
 }
 .slipScissors {
     position: absolute;
@@ -143,15 +142,18 @@
     font-size: 18px;
     line-height: 1;
     color: var(--muted);
+    /* The slip is a ruled box now, not a coupon to cut out. */
+    display: none;
 }
 .slipCopy {
     margin: 0;
     flex: 1 1 260px;
     font-family: var(--font-display);
-    font-size: clamp(19px, 2.2vw, 26px);
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    line-height: 1.15;
+    font-size: clamp(24px, 2.6vw, 36px);
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.02;
+    text-transform: uppercase;
 }
 .slipActions {
     display: flex;
@@ -163,29 +165,24 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 16px;
+    min-height: 48px;
+    padding: 0 22px;
     background: var(--ink);
     color: var(--bg);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
+    font-size: 15px;
+    font-weight: 800;
     text-decoration: none;
-    box-shadow: 4px 4px 0 var(--accent);
-    transition: transform 120ms ease, box-shadow 120ms ease;
+    transition: background 120ms ease, color 120ms ease;
 }
 .slipPrimary:hover,
 .slipPrimary:focus-visible {
-    transform: translate(-2px, -2px);
-    box-shadow: 6px 6px 0 var(--accent);
+    background: var(--accent);
+    color: var(--ink);
 }
 .slipSecondary {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--muted);
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink);
 }
 
 /* ---- Install steps ------------------------------------------------------ */

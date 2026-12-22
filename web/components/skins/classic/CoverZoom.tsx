@@ -3,7 +3,7 @@
 // The classic skin's enlarged cover: a press on the stage's cover grows it out
 // of the thumbnail into a large cover centred over the player, with the title
 // and artist under it; a press anywhere, or Escape, shrinks it back. The
-// decisions live in coverZoom.ts.
+// decisions live in coverZoomPolicy.ts.
 //
 // - It renders inside the skin, not in a portal, so the station gate's
 //   `inert` wrapper covers it like the rest of the skin (web/CLAUDE.md). Its
@@ -18,7 +18,7 @@
 // - Focus moves to the close target on open and back to the thumbnail after.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { zoomFrom, zoomTransform } from './coverZoom';
+import { zoomFrom, zoomTransform } from './coverZoomPolicy';
 
 export interface CoverZoomProps {
   src: string;

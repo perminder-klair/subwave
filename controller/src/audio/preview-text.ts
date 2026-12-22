@@ -2,7 +2,8 @@
 // Keep SUB/WAVE untranslated (#349). Static samples need no working LLM.
 
 interface PreviewEntry {
-  // Normalized match keys: english name, native name(s), ISO 639-1 code.
+  // Normalized match keys: English name FIRST (languageName returns it), then
+  // native name(s) and the ISO 639-1 code.
   keys: string[];
   sample: string;
 }
@@ -93,13 +94,46 @@ function normalizeLanguage(raw: string): string {
     .trim();
 }
 
-const LOOKUP = new Map<string, string>();
+const LOOKUP = new Map<string, PreviewEntry>();
+// Names only, for finding a language inside a longer phrase: a two-letter code
+// is also an ordinary word ("it", "no", "de"), so codes match whole or not at all.
+const BY_WORD = new Map<string, PreviewEntry>();
 for (const entry of ENTRIES) {
-  for (const key of entry.keys) LOOKUP.set(normalizeLanguage(key), entry.sample);
+  for (const key of entry.keys) {
+    const k = normalizeLanguage(key);
+    LOOKUP.set(k, entry);
+    if (!/^[a-z]{2}(-[a-z]{2})?$/.test(k)) BY_WORD.set(k, entry);
+  }
+}
+
+// The one entry a free-text language names, or null. Whole text first, then a
+// code with a region ("fr-CA", "de_AT"), then the single language named in a
+// phrase ("Brazilian Portuguese", "English (UK)"). A phrase naming two is not
+// placed: "English and French" says nothing about which one a line is in.
+function placeLanguage(language: unknown): PreviewEntry | null {
+  if (typeof language !== 'string') return null;
+  const text = normalizeLanguage(language);
+  if (!text) return null;
+  const whole = LOOKUP.get(text);
+  if (whole) return whole;
+  const code = /^([a-z]{2})[-_][a-z0-9_-]+$/.exec(text);
+  if (code) return LOOKUP.get(code[1]) ?? null;
+  const named = new Set<PreviewEntry>();
+  for (const word of text.match(/[\p{L}\p{M}]+/gu) ?? []) {
+    const entry = BY_WORD.get(word);
+    if (entry) named.add(entry);
+  }
+  return named.size === 1 ? [...named][0] : null;
+}
+
+/** The lowercase English name of the language, or null when it can't be placed.
+ *  PocketTTS picks its model from this (audio/pocket-tts-language.ts), so the
+ *  preview sentence and the model that reads it always agree. */
+export function languageName(language: unknown): string | null {
+  return placeLanguage(language)?.keys[0] ?? null;
 }
 
 // The localized preview sentence, or null when empty/unrecognized.
 export function localizedPreviewText(language?: string): string | null {
-  if (!language || typeof language !== 'string') return null;
-  return LOOKUP.get(normalizeLanguage(language)) ?? null;
+  return placeLanguage(language)?.sample ?? null;
 }

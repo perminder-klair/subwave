@@ -1,7 +1,6 @@
 'use client';
 import type { ChangeEvent, ReactNode } from 'react';
 import Link from 'next/link';
-import type { VoiceOption } from '../personas/types';
 import type { AdminAuth } from '../../../lib/adminAuth';
 import { CLOUD_VOICES } from '../../../lib/cloudVoices';
 import {
@@ -18,6 +17,8 @@ import { resolveKeyPresence } from './cloudProviderMeta';
 import { VoicePreviewButton } from './VoicePreviewButton';
 import { GeminiVoiceLibrary } from './GeminiVoiceLibrary';
 import { VoicePicker, type VoicePickerGroup } from './VoicePicker';
+import { PocketVoiceFields } from './PocketVoiceFields';
+import { pocketPreview, type PocketModelChoice, type PocketVoiceSource } from './pocketVoices';
 import { ENGINES, GEMINI_CLOUD_PROVIDER, INHERIT_ENGINE, PERSONA_ENGINES, type EngineAvailability } from './engineMeta';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
@@ -88,19 +89,11 @@ export const ENGINE_UNAVAILABLE: Record<string, ReactNode> = {
 export interface EngineVoiceData {
   // Which provider keys the controller can see; feeds the Cloud provider badge.
   env?: Record<string, unknown>;
-  tts?: {
+  tts?: PocketVoiceSource & {
     kokoroVoices?: string[];
     kokoroVoiceLanguages?: Record<string, string>;
     piperVoices?: string[];
     chatterboxVoices?: string[];
-    pocketTtsVoices?: VoiceOption[];
-    pocketTtsLanguages?: Array<{ id: string; label: string }>;
-    pocketTtsCommunityLanguages?: Array<{ id: string; label: string }>;
-    pocketTtsVoiceLanguages?: Record<string, string>;
-    pocketTtsCustomVoices?: string[];
-    pocketTtsMultilingualEnabled?: boolean;
-    pocketTtsProfile?: string;
-    pocketTtsLang?: string;
     available?: EngineAvailability;
     cloudProviders?: string[];
   };
@@ -119,6 +112,11 @@ interface EngineVoiceFieldsProps {
   previewSpeed?: number;
   previewLanguage?: string;
   previewVoiceStyle?: string;
+  // The station's PocketTTS model and language where the page holds unsaved ones,
+  // so a slot following the station auditions them. Omitted: the saved ones.
+  pocketStation?: PocketModelChoice;
+  // Off where the slot can't carry a PocketTTS model of its own (a skill's voice).
+  pocketModel?: boolean;
   // Body of the red notice when `engine` can't speak; wording is caller-supplied.
   unavailableNote: (engine: string) => ReactNode;
   // Cloud-specific "this won't play" notice (missing key, disabled engine).
@@ -140,7 +138,7 @@ interface EngineVoiceFieldsProps {
 
 export function EngineVoiceFields({
   value, onChange, data, adminFetch,
-  previewSpeed, previewLanguage, previewVoiceStyle,
+  previewSpeed, previewLanguage, previewVoiceStyle, pocketStation, pocketModel = true,
   unavailableNote, cloudIssue, engineHint, previewHint,
   allowInherit = false, inheritNote, inheritResolvesTo,
 }: EngineVoiceFieldsProps) {
@@ -156,7 +154,6 @@ export function EngineVoiceFields({
     : value.engine;
   const kokoroVoices: string[] = data?.tts?.kokoroVoices || [];
   const kokoroLanguages = data?.tts?.kokoroVoiceLanguages || {};
-  const pocketTtsVoices = data?.tts?.pocketTtsVoices || [];
   // Mirrors the controller's TTS_CLOUD_PROVIDERS, so a payload predating the
   // field still offers every provider the server accepts.
   const cloudProviders = [...new Set([
@@ -390,133 +387,28 @@ export function EngineVoiceFields({
         );
       })()}
 
-      {voiceEngine === 'pocket-tts' && (() => {
-        const ptAvailable = data?.tts?.available?.['pocket-tts'] !== false;
-        const customVoices: string[] = data?.tts?.pocketTtsCustomVoices || [];
-        const selected = value.voice || 'alba';
-        const modelProfile = value.pocketTtsProfile || data?.tts?.pocketTtsProfile || 'official';
-        const modelLang = value.pocketTtsLang ?? data?.tts?.pocketTtsLang ?? '';
-        const communityProfile = modelProfile === 'community-multilingual';
-        const voiceLanguages = data?.tts?.pocketTtsVoiceLanguages || {};
-        const languageLabels = new Map(
-          (data?.tts?.pocketTtsLanguages || []).map(({ id, label }) => [id, label]),
-        );
-        const voiceLanguage = voiceLanguages[selected] || 'english';
-        const voiceLanguageIds = Object.keys(voiceLanguages).length
-          ? [...new Set(Object.values(voiceLanguages))]
-          : ['english'];
-        const builtInVoices = Object.keys(voiceLanguages).length
-          ? pocketTtsVoices.filter(v => voiceLanguages[v.id] === voiceLanguage)
-          : pocketTtsVoices;
-        const isBuiltin = pocketTtsVoices.some(v => v.id === selected);
-        const isCustom = customVoices.includes(selected);
-        // null/undefined = not yet known (sidecar still booting). Only false
-        // means the engine confirmed it can't clone (issue #238).
-        const ptCloning = modelProfile === 'community-multilingual'
-          && data?.tts?.pocketTtsMultilingualEnabled
-          ? true
-          : data?.tts?.available?.pocketTtsCloning;
-        const usingClone = isCustom || /\.wav$/i.test(selected);
-        return (
-          <div className="field w-full">
-            {!ptAvailable && notice('pocket-tts')}
-            {ptAvailable && ptCloning === false && usingClone && (
-              <div className="mb-2.5 border border-[var(--danger)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--danger)]">
-                Voice <strong>cloning is unavailable</strong> in this build, so this
-                cloned voice won’t play; PocketTTS reverts to a built-in voice. The
-                cloning model (<code>kyutai/pocket-tts</code>) is gated on Hugging Face:
-                accept its terms, then set <code>HF_TOKEN</code> in your <code>.env</code>{' '}
-                and restart <code>tts-heavy</code>. Built-in voices below work without a token.
-              </div>
-            )}
-            <div className="field mb-3 w-full">
-              <Label>PocketTTS model</Label>
-              <Select
-                value={modelProfile}
-                onValueChange={profile => onChange({ pocketTtsProfile: profile, pocketTtsLang: '' })}
-              >
-                <SelectTrigger aria-label="PocketTTS model"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="official">Kyutai PocketTTS (Official)</SelectItem>
-                    <SelectItem value="community-multilingual" disabled={!data?.tts?.pocketTtsMultilingualEnabled}>
-                      Community multilingual
-                    </SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="field mb-3 w-full">
-              <Label>{communityProfile ? 'PocketTTS language' : 'Model language override'}</Label>
-              <Select
-                value={modelLang || (communityProfile ? 'english' : '__auto__')}
-                onValueChange={lang => onChange({ pocketTtsLang: lang === '__auto__' ? '' : lang })}
-              >
-                <SelectTrigger aria-label={communityProfile ? 'PocketTTS language' : 'PocketTTS model language override'}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {!communityProfile && <SelectItem value="__auto__">Natural, voice default</SelectItem>}
-                    {(communityProfile
-                      ? (data?.tts?.pocketTtsCommunityLanguages || [])
-                      : (data?.tts?.pocketTtsLanguages || [])).map(({ id, label }) => (
-                      <SelectItem key={id} value={id}>{label}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-            {!communityProfile && <div className="field mb-3">
-                <Label>PocketTTS voice language</Label>
-                <Select
-                  value={voiceLanguage}
-                  onValueChange={lang => {
-                    const first = pocketTtsVoices.find(v => voiceLanguages[v.id] === lang);
-                    if (first) onChange({ voice: first.id });
-                  }}
-                >
-                  <SelectTrigger aria-label="PocketTTS voice language"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {voiceLanguageIds.map(id => (
-                        <SelectItem key={id} value={id}>{languageLabels.get(id) || id}</SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-            </div>}
-            <Label>PocketTTS voice</Label>
-            <VoicePicker
-              value={selected}
-              onChange={val => onChange({ voice: val })}
-              groups={[
-                { label: 'Built-in', voices: builtInVoices.map(v => ({ id: v.id, label: v.label })) },
-                ...(customVoices.length > 0
-                  ? [{
-                    label: `Custom (cloned)${ptCloning === false ? ', cloning unavailable' : ''}`,
-                    voices: customVoices.map(v => ({ id: v, label: v })),
-                  }]
-                  : []),
-                // Voice not present: keep it visible so a save round-trips
-                // without rewriting, but flag it.
-                ...(!isBuiltin && !isCustom && value.voice
-                  ? [{
-                    label: 'Unknown',
-                    voices: [{ id: value.voice, label: value.voice, hint: 'missing' }],
-                  }]
-                  : []),
-              ]}
-              title="PocketTTS voice"
-              preview={{ engine: 'pocket-tts', speed: previewSpeed, lang: modelLang, modelProfile, language: previewLanguage, adminFetch }}
-            />
-            <div className="field-hint">
-              To clone one,{' '}
-              <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
-              {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>;
-              see above).
-            </div>
+      {voiceEngine === 'pocket-tts' && (
+        <div className="field max-w-[360px]">
+          {data?.tts?.available?.['pocket-tts'] === false && notice('pocket-tts')}
+          <PocketVoiceFields
+            value={value.voice}
+            onChange={voice => onChange({ voice })}
+            tts={data?.tts}
+            model={pocketModel ? value : {}}
+            onModelChange={pocketModel ? onChange : undefined}
+            station={pocketStation ?? { pocketTtsProfile: data?.tts?.pocketTtsProfile }}
+            stationUnsaved={!!pocketStation}
+            preview={{ speed: previewSpeed, language: previewLanguage, adminFetch }}
+          />
+          <div className="field-hint">
+            CPU-only, ~6× real-time. Any voice can speak any of the model’s languages, in its
+            own accent. {!pocketModel && <>The skill uses the DJ’s PocketTTS model, or the
+            station’s when the DJ speaks with another engine. </>}To clone a voice,{' '}
+            <Link href="/admin/imaging?tab=voices" className="underline">import a ~5s clip on the Voices page</Link>
+            {' '}and it’ll appear under <em>Custom</em> (cloning needs <code>HF_TOKEN</code>).
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {voiceEngine === 'remote' && (() => {
         const remoteAvail = data?.tts?.available?.remote;
@@ -691,6 +583,7 @@ export function EngineVoiceFields({
           voice={effective.voice}
           cloudProvider={effective.cloudProvider}
           speed={previewSpeed}
+          {...(effective.engine === 'pocket-tts' ? pocketPreview(pocketModel ? effective : {}, pocketStation) : {})}
           language={previewLanguage}
           voiceStyle={previewVoiceStyle}
           adminFetch={adminFetch}

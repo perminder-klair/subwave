@@ -485,33 +485,62 @@ alongside `engines: [...]` (what it can speak with right now), so you can
 confirm the selection took. An empty or all-typo value falls back to loading
 both, so a bad entry never silently disables all heavy TTS.
 
+### PocketTTS languages
+
+PocketTTS speaks English, French, German, Italian, Spanish, Portuguese and
+Dutch, with one model for each. The **language set on the DJ** (Personas) picks
+the model; a blank language, or one not on that list, uses English. The voice
+doesn't matter here: any built-in voice can speak any of them, in its own accent.
+To force one language for every PocketTTS line, set **Settings → Voice → Model
+language override**. A DJ, a rescue voice or the station's Fallback voice can also
+pick its own PocketTTS model and language, which then replace the station's.
+
+The first line in a new language downloads its model (about 220 MB), and that one
+line may air in the rescue voice while it does. Each language in use takes about
+420 MB of RAM, up to three at once.
+
+On these models none of the 27 built-in voices needs a Hugging Face token. Only a voice you clone
+from your own `.wav` does (`HF_TOKEN`).
+
 ### Optional community multilingual PocketTTS
 
-The default Kyutai PocketTTS profile is unchanged. To enable the pinned
-community multilingual checkpoint, add this to the root `.env`:
+A community finetune adds Hindi, Marathi, Kannada, Tamil, Malayalam and Telugu
+alongside English, in one model. It is off by default and changes nothing about the
+models above. To turn it on, add this to the root `.env`:
 
 ```ini
 POCKET_TTS_MULTILINGUAL=1
 ```
 
-Restart the controller and `tts-heavy` services. The model snapshot downloads
-on the first multilingual render into persistent station state at
-`cache/pocket-tts-community`; turning the flag off hides the option but does
-not delete the cached files. In Settings → Voice, choose **Community
-multilingual**, then choose the language for **Play sample**. The community
-model has no separate language override: it follows the language and script in
-the text it receives. The selected language controls the localized preview and
-does not translate or force on-air speech. Existing uploaded WAV voices continue through the normal
-PocketTTS voice-conditioning path, and built-in voice names are conditioned from
-their source WAVs instead of reusing embeddings made for Kyutai's weights.
+then recreate the two containers that read it (a plain `restart` keeps the old
+value):
 
-The selected checkpoint is the community finetune
-`Thanushttk/pocket-tts-multilingual`, pinned to a model revision and licensed
-CC BY 4.0. It supports English, Hindi, Marathi, Kannada, Tamil, Malayalam and
-Telugu. Punjabi, Bengali, Gujarati and Odia are not supported by this model.
-This profile is optional and does not alter the official PocketTTS voices or
-language selection. The first sample can take longer while the approximately
-418 MB snapshot downloads.
+```bash
+docker compose --profile tts-heavy up -d controller tts-heavy
+```
+
+Choose **Community multilingual** as the PocketTTS model in Settings → Voice, or on
+one DJ, rescue voice or the Fallback voice.
+
+- **Download.** The first line or sample starts a download of about 418 MB, into
+  `cache/pocket-tts-community` in the state folder, where it stays. No line waits for
+  it: until it finishes, lines air in the rescue voice and **Play sample** says it is
+  still downloading. Play a sample first and you won't hear that on air.
+- **Language.** On air the model follows the script, so set the DJ's language on the
+  Personas page. **Sample language** only picks the sample sentence; left on
+  Automatic, that is the DJ's language, or English when the model doesn't speak it.
+- **Voices.** This model clones every built-in voice from its recording. Five of
+  those recordings (Giovanni, Lola, Juergen, Rafael and Daan) are in a gated Hugging
+  Face repo, so here, unlike on the models above, those five need `HF_TOKEN` and the
+  terms of `kyutai/pocket-tts` accepted. Without a token the picker marks them, and a
+  line in one airs in the rescue voice. Your own cloned `.wav` voices need no token on
+  this model.
+- **Memory.** It counts as one of the three models kept loaded.
+
+The checkpoint is
+[`Thanushttk/pocket-tts-multilingual`](https://huggingface.co/Thanushttk/pocket-tts-multilingual),
+pinned to one revision and licensed CC BY 4.0. It does not support Punjabi, Bengali,
+Gujarati or Odia. Turning the flag off again leaves the files in place.
 
 ### A house Chatterbox voice for personas that have none
 

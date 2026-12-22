@@ -799,9 +799,8 @@ export function canonicalKokoroLang(lang: string): string {
 // by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
 // aligned with the worker's validation in pocket_tts_runtime.py.
 export const POCKET_TTS_LANGUAGES = TTS_POCKET_LANGUAGE_VALUES;
-// The community multilingual checkpoint uses one shared tokenizer and model
-// config, with language chosen by the text itself. Keep its advertised preview
-// languages separate from Kyutai's bundled language-model IDs.
+// The community checkpoint is one model that follows the script it is given, so
+// its languages are kept apart from Kyutai's per-language model ids.
 export const POCKET_TTS_PROFILES = TTS_POCKET_PROFILE_VALUES;
 export const POCKET_TTS_COMMUNITY_PROFILE = TTS_POCKET_COMMUNITY_PROFILE;
 export const POCKET_TTS_COMMUNITY_LANGUAGES = TTS_POCKET_COMMUNITY_LANGUAGE_VALUES;
@@ -864,52 +863,17 @@ const POCKET_TTS_VOICE_CATALOG = [
 ] as const satisfies readonly { id: string; label: string; language: PocketTtsLanguage }[];
 
 export const POCKET_TTS_VOICES = POCKET_TTS_VOICE_CATALOG.map(({ id, label }) => ({ id, label }));
-// Empty model-language override follows the selected voice; custom reference
-// WAVs use English because their language cannot be inferred from a filename.
+// The language each voice was recorded in. It groups the picker and nothing
+// else: every voice speaks every model language, and which model speaks is
+// audio/pocket-tts-language.ts's decision.
 export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
   POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
 ) as Record<string, PocketTtsLanguage>;
-
-export function resolvePocketTtsLanguage(profile: unknown, override: unknown, voice: unknown): string {
-  const forced = typeof override === 'string' ? override.trim().toLowerCase() : '';
-  if (profile === POCKET_TTS_COMMUNITY_PROFILE) {
-    if (!forced) return 'english';
-    // Preserve an invalid explicit value for the worker to reject. Turning an
-    // unsupported language into English would make an operator's selection
-    // appear to work while speaking the wrong language.
-    return forced;
-  }
-  if (POCKET_TTS_LANGUAGE_RE.test(forced)) return forced;
-  const selectedVoice = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
-  return POCKET_TTS_VOICE_LANGUAGES[selectedVoice] || 'english';
-}
-
-/** Resolve a slot's PocketTTS model/language against station defaults. An
- * explicit empty language means natural/voice-default for the official model
- * (or English for the community profile), so it must not inherit the station's
- * forced language. */
-export function resolvePocketTtsSelection(input: {
-  profile?: unknown;
-  language?: unknown;
-  voice?: unknown;
-  stationProfile?: unknown;
-  stationLanguage?: unknown;
-  stationVoice?: unknown;
-}): { profile: string; language: string } {
-  const profile = typeof input.profile === 'string'
-    ? input.profile
-    : typeof input.stationProfile === 'string' && input.stationProfile
-      ? input.stationProfile
-      : 'official';
-  const languageOverride = input.language !== undefined ? input.language : input.stationLanguage;
-  const voice = typeof input.voice === 'string' && input.voice
-    ? input.voice
-    : input.stationVoice;
-  return {
-    profile,
-    language: resolvePocketTtsLanguage(profile, languageOverride, voice),
-  };
-}
+// Voices whose source recording is in the gated kyutai/pocket-tts repo. The
+// official model ships ready-made states for them and needs no token; the
+// community model clones every built-in voice from its recording, so there these
+// need HF_TOKEN. The worker finds the same five from pocket-tts's own table.
+export const POCKET_TTS_GATED_SOURCE_VOICES = ['giovanni', 'lola', 'juergen', 'rafael', 'daan'] as const;
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
 // Empty is valid (use the built-in default voice). Used by chatterbox and

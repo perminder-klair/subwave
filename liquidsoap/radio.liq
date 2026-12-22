@@ -95,6 +95,20 @@ mic_hold_cancelled = ref([])
 mic_hold_skip_id = ref("")
 mic_hold_skip = ref(fun () -> ())
 
+# TALK-OVER (S20 stage two, #2684): the live mic over a playing track, with no
+# hold. The controller opens it with `mic_over_open <p> <seconds>` BEFORE it
+# connects the harbor, so the mic layer's duck (smooth_add_track reads `p` as
+# the layer comes in) leaves p of the music up, and closes it with
+# `mic_over_close` after the harbor drops. Jingles stay off while it is open,
+# as they do for a hold. A deadline, not a flag: a controller that dies with
+# the mic open loses the relay (the voice stops with it), and the jingle gates
+# reopen by themselves at the mic's limit, never latched shut.
+mic_over_until = ref(0.)
+mic_over_duck = ref(0.22)
+def mic_over_on_air() =
+  time() < mic_over_until()
+end
+
 # Voice-on-air DEADLINE for the jingle gates, keeping the rotate from handing a
 # stinger to the music chain while a DJ clip is on air (#997 covered only the
 # other direction). Must stay a deadline, not a boolean:
@@ -128,7 +142,6 @@ flac_enabled = ref(false)
 aac_enabled = ref(false)
 aac_bitrate = ref(192)
 stream_bitrate = ref(192)
-ogg_icy_metadata = ref(true)
 station_name = ref("SUB/WAVE")
 
 # DJ TRANSITION EFFECTS (sweep / washout / dissolve / chop / exit loop) — built
@@ -269,19 +282,12 @@ if file.exists("#{state_dir}/liquidsoap_flac_enabled.txt") then
   flac_enabled := (raw == "true")
 end
 
-# Legacy ICY (out-of-band) per-track titles for the Opus mount. ON by default —
-# only an explicit "false" disables. FLAC always uses native chained Ogg tags.
-if file.exists("#{state_dir}/liquidsoap_ogg_icy_metadata.txt") then
-  raw = string.trim(file.contents("#{state_dir}/liquidsoap_ogg_icy_metadata.txt"))
-  ogg_icy_metadata := (raw != "false")
-end
-
 if file.exists("#{state_dir}/liquidsoap_station_name.txt") then
   raw = string.trim(file.contents("#{state_dir}/liquidsoap_station_name.txt"))
   if raw != "" then station_name := raw end
 end
 
-log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} opus_icy_metadata=#{ogg_icy_metadata()} flac_metadata=native station_name=#{station_name()}")
+log("settings loaded: jingle_ratio=#{jingle_ratio()} crossfade_duration=#{crossfade_duration()} duck_voice=#{duck_voice()} duck_intro=#{duck_intro()} archive_enabled=#{archive_enabled()} archive_bitrate=#{archive_bitrate()} stream_bitrate=#{stream_bitrate()} opus_enabled=#{opus_enabled()} opus_bitrate=#{opus_bitrate()} flac_enabled=#{flac_enabled()} aac_enabled=#{aac_enabled()} aac_bitrate=#{aac_bitrate()} ogg_metadata=native station_name=#{station_name()}")
 
 # subhttp:<full-url> — whole-file download via curl (http.get.stream returns
 # spurious 522s on the Cloudflare-fronted Navidrome origin).
@@ -2313,7 +2319,7 @@ music =
     # bug 7, measured on the baked image). Once it latches the gate is asked
     # every cycle again, as before, and cuts the clip on air.
     jingles = source.available(jingles, track_sensitive={rotate_jingle_on_air() and not music_starved()}, {
-      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not jingle_now_on_air() and
+      not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and not jingle_now_on_air() and
       time() > voice_until() and not music_starved()
     })
     # Mark a stinger for dj_transition's JINGLE SEAMS rule, and as the rotate's
@@ -2347,7 +2353,7 @@ music = switch(
   id="music_with_jingle_now",
   track_sensitive=true,
   [
-    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and time() > voice_until()}, jingle_now),
+    ({not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and time() > voice_until()}, jingle_now),
     ({true}, music)
   ]
 )
@@ -2613,7 +2619,7 @@ intro_queue = request.queue(id="intro_queue")
 # checked once, when the offer is consumed (jingle_overlay_safe, below).
 def jingle_overlay_live_safe() =
   stream_on() and not idle_mode() and not music_starved() and
-  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and
+  source.is_ready(music_meta) and not bed_on_air() and not pause_talk_on_air() and not mic_hold_on_air() and not mic_over_on_air() and
   source.remaining(voice_queue) <= 0. and list.length(voice_queue.queue()) == 0
 end
 
@@ -3135,8 +3141,8 @@ radio = smooth_add_track(
 )
 # LIVE MIC (S20) on top: the DJ's own voice from input.harbor, through the
 # same mic_chain as the host's clips. The controller connects only while a
-# mic hold is on air, so between breaks the layer is silent and the music is
-# never ducked by it. Built only when the mic is enabled. A small buffer: the
+# mic hold is on air or a talk-over is open, so the rest of the time the layer
+# is silent and the music is never ducked by it. Built only when the mic is enabled. A small buffer: the
 # spike (getsubwave/desktop#25) measured no dropouts at 0.1 s locally, so
 # 0.25 s leaves room for a real network's jitter; a source that runs dry is
 # simply unready, so a stalled mic never stops the streaming thread.
@@ -3153,9 +3159,11 @@ radio =
     )
     live_mic.on_connect(synchronous=false, fun (_) -> log("live mic: connected"))
     live_mic.on_disconnect(synchronous=false, fun () -> log("live mic: disconnected"))
+    # A talk-over leaves the depth the controller named; under a hold the
+    # music is silence, so the station's own voice duck is as good as any.
     smooth_add_track(
       duration=0.3,
-      p={duck_voice()},
+      p={if mic_over_on_air() then mic_over_duck() else duck_voice() end},
       clock=music_bus,
       normal=radio,
       special=mic_chain(live_mic)
@@ -3610,9 +3618,9 @@ def make_stream_outputs() =
         opus_enc,
         id="stream_opus",
         fallible=true,
-        # Legacy Opus compatibility toggle. False selects the encoder's native
-        # chained-Ogg metadata path; true keeps the existing external ICY mode.
-        send_icy_metadata=ogg_icy_metadata(),
+        # Ogg-Opus metadata must stay in the encoder: Icecast does not apply
+        # external ICY updates to this codec, while false emits native chained tags.
+        send_icy_metadata=false,
         host=environment.get(default="icecast", "ICECAST_HOST"),
         port=7702,
         password=environment.get("ICECAST_SOURCE_PASSWORD"),
@@ -4122,6 +4130,47 @@ server.register(
   fun(_) -> json.stringify(compact=true, {
     enabled = mic_enabled(),
     holdOnAir = mic_hold_on_air(),
-    holdId = mic_hold_id()
+    holdId = mic_hold_id(),
+    # This mixer takes a talk-over (`mic_over_open`). An older one says
+    # nothing here, which the controller reads as no.
+    over = true,
+    overOnAir = mic_over_on_air()
   })
+)
+
+# TALK-OVER (S20 stage two, #2684). `mic_over_open <p> <seconds>` sets the mic
+# layer's duck to p (the fraction of the music left up) and keeps the jingles
+# off for at most `seconds`, the mic's limit; the controller sends it before it
+# connects the harbor. `mic_over_close` ends it early. Out-of-range is refused,
+# not clamped: the controller bounds both.
+server.register(
+  "mic_over_open",
+  description="Live mic over the music: its duck depth and its limit",
+  usage="mic_over_open <p> <seconds>",
+  fun(arg) -> begin
+    parts = string.split(separator=" ", string.trim(arg))
+    p = float_of_string(default=-1., list.nth(default="", parts, 0))
+    secs = float_of_string(default=-1., list.nth(default="", parts, 1))
+    if not mic_enabled() then
+      "OFF"
+    elsif p < 0.0 or p > 1.0 or secs <= 0. or secs > 900. then
+      "BAD_ARGS"
+    else
+      mic_over_duck := p
+      mic_over_until := time() + secs
+      log("Live mic over the music: duck #{p}, up to #{secs}s")
+      "OK"
+    end
+  end
+)
+
+server.register(
+  "mic_over_close",
+  description="End the live mic over the music",
+  usage="mic_over_close",
+  fun(_) -> begin
+    if mic_over_on_air() then log("Live mic over the music closed") end
+    mic_over_until := 0.
+    "OK"
+  end
 )

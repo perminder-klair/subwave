@@ -71,6 +71,7 @@ import * as stemBlendStore from './stem-blend.js';
 import * as doctor from '../doctor.js';
 import * as backup from '../backup/scheduled.js';
 import { scheduledTagTick } from './tag-schedule.js';
+import { yearJobTick } from './year-job.js';
 import { autoEnableRealPath, realPathOptedIn } from '../music/navidrome-players.js';
 import { onLibraryMountLost, proveLibraryMount } from '../music/library-mount.js';
 
@@ -1743,7 +1744,12 @@ export function startScheduler() {
   // :59, clear of the */5 janitors, the :02 cleanup, :23 backup, :41 real-path
   // tick and the 04:17 / 04:47 nightly jobs; the policy starts the day's run on
   // the first tick at or after the set time (broadcast/tag-schedule.ts).
-  cron.schedule('4-59/5 * * * *', scheduledTagTick, { noOverlap: true });
+  // The daily original-year lookups (#2681) take their turn after it, so a tag
+  // run due on the same tick gets the slot first (broadcast/year-job.ts).
+  cron.schedule('4-59/5 * * * *', async () => {
+    await scheduledTagTick();
+    await yearJobTick();
+  }, { noOverlap: true });
 
   syncSkillCrons();
   // Each task bakes the zone in at registration, so a live timezone change has

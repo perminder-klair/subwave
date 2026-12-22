@@ -348,8 +348,8 @@ services:
       - TTS_HEAVY_DEVICE=\${TTS_HEAVY_DEVICE:-cpu}
       # Default PocketTTS voice when a persona doesn't override it.
       - POCKET_TTS_VOICE=\${POCKET_TTS_VOICE:-alba}
-      # Download the pinned community multilingual checkpoint on first use.
-      # Disabled by default; its snapshot is stored in the PocketTTS cache.
+      # Community multilingual checkpoint, off by default. The first request for
+      # it starts the download in the background, into the state folder.
       - POCKET_TTS_MULTILINGUAL=\${POCKET_TTS_MULTILINGUAL:-0}
       - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated). Each costs RAM + a first-boot
@@ -1941,8 +1941,9 @@ SITE_URL=
 # CHATTERBOX_TARGET_RMS=0.135
 # POCKET_TTS_TARGET_RMS=0.245
 # Optional community multilingual PocketTTS profile. 0 = disabled (default);
-# set to 1 to expose the model in Settings → Voice. Its pinned snapshot is
-# downloaded into the persistent PocketTTS cache on first use.
+# set to 1 to offer the model in Settings → Voice, then recreate the controller
+# and tts-heavy containers. Its pinned snapshot (about 418 MB) downloads into the
+# state folder in the background the first time it is asked for.
 POCKET_TTS_MULTILINGUAL=0
 #
 # Own TTS server? There's nothing to set here — the *Remote* engine points the
@@ -1983,4 +1984,4 @@ POCKET_TTS_MULTILINGUAL=0
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.37.0`; // x-release-please-version
+export const CLI_VERSION = `1.38.0`; // x-release-please-version

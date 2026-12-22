@@ -339,8 +339,8 @@ services:
       - TTS_HEAVY_DEVICE=${TTS_HEAVY_DEVICE:-cpu}
       # Default PocketTTS voice when a persona doesn't override it.
       - POCKET_TTS_VOICE=${POCKET_TTS_VOICE:-alba}
-      # Download the pinned community multilingual checkpoint on first use.
-      # Disabled by default; its snapshot is stored in the PocketTTS cache.
+      # Community multilingual checkpoint, off by default. The first request for
+      # it starts the download in the background, into the state folder.
       - POCKET_TTS_MULTILINGUAL=${POCKET_TTS_MULTILINGUAL:-0}
       - POCKET_TTS_COMMUNITY_CACHE=/var/sub-wave/cache/pocket-tts-community
       # Which engines to load (comma-separated). Each costs RAM + a first-boot

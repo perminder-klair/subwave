@@ -27,7 +27,8 @@ The model is bundled into the controller image only when it is built with
 `--build-arg WITH_POCKETTTS=1` (see docker/Dockerfile.controller). Weights live
 under the Hugging Face cache (HF_HOME), pre-warmed at image build time for the
 official profile. The optional community multilingual snapshot is downloaded
-on first use only when POCKET_TTS_MULTILINGUAL=1.
+in the background, started by the first request for it, and only when
+POCKET_TTS_MULTILINGUAL=1.
 """
 
 import json
@@ -36,46 +37,64 @@ import sys
 import traceback
 from pathlib import Path
 
-from pocket_tts_runtime import LanguageModelCache, SUPPORTED_LANGUAGES
+from pocket_tts_runtime import (
+    BackgroundDownload, COMMUNITY_LANGUAGES, COMMUNITY_PROFILE, LanguageModelCache, NotReady,
+    SUPPORTED_LANGUAGES,
+)
 
 DEFAULT_VOICE = os.environ.get("POCKET_TTS_VOICE", "alba")
-COMMUNITY_PROFILE = "community-multilingual"
 COMMUNITY_REPO = "Thanushttk/pocket-tts-multilingual"
 COMMUNITY_REVISION = "e54d1f7aeaee166f8f5de18c120da61595e50939"
-COMMUNITY_LANGUAGES = {"english", "hindi", "marathi", "kannada", "tamil", "malayalam", "telugu"}
+COMMUNITY_FILES = ("config.yaml", "model.safetensors", "tokenizer.model")
+# Kyutai's gated repo. Five built-in voices have their source recording there.
+GATED_REPO = "hf://kyutai/pocket-tts/"
 
 
 def multilingual_enabled():
     return os.environ.get("POCKET_TTS_MULTILINGUAL", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def community_config_path():
-    """Download the pinned snapshot into persistent storage and resolve
-    its relative weights/tokenizer paths for PocketTTS.
-    """
-    from huggingface_hub import snapshot_download
-
+def community_dir():
+    """Where the pinned snapshot lives: persistent station storage."""
     cache_root = os.environ.get("POCKET_TTS_COMMUNITY_CACHE", "").strip()
     if cache_root:
-        model_dir = Path(cache_root) / COMMUNITY_REVISION
-    elif os.environ.get("STATE_DIR", "").strip():
-        model_dir = Path(os.environ["STATE_DIR"]) / "cache" / "pocket-tts-community" / COMMUNITY_REVISION
-    else:
-        hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-        model_dir = hf_home / "pocket-tts-community" / COMMUNITY_REVISION
+        return Path(cache_root) / COMMUNITY_REVISION
+    if os.environ.get("STATE_DIR", "").strip():
+        return Path(os.environ["STATE_DIR"]) / "cache" / "pocket-tts-community" / COMMUNITY_REVISION
+    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
+    return hf_home / "pocket-tts-community" / COMMUNITY_REVISION
+
+
+def community_downloaded():
+    return all((community_dir() / name).is_file() for name in COMMUNITY_FILES)
+
+
+def download_community():
+    from huggingface_hub import snapshot_download
+
+    model_dir = community_dir()
     model_dir.mkdir(parents=True, exist_ok=True)
-    required = ("config.yaml", "model.safetensors", "tokenizer.model")
-    if not all((model_dir / name).is_file() for name in required):
-        log(f"downloading opt-in community model {COMMUNITY_REPO}@{COMMUNITY_REVISION[:7]}")
+    log(f"downloading community model {COMMUNITY_REPO}@{COMMUNITY_REVISION[:7]} (about 418 MB)")
+    try:
         snapshot_download(
             repo_id=COMMUNITY_REPO,
             revision=COMMUNITY_REVISION,
             local_dir=str(model_dir),
-            allow_patterns=list(required),
+            allow_patterns=list(COMMUNITY_FILES),
         )
-    missing = [name for name in required if not (model_dir / name).is_file()]
-    if missing:
-        raise RuntimeError(f"community PocketTTS snapshot is incomplete: {', '.join(missing)}")
+        if not community_downloaded():
+            raise RuntimeError("the snapshot is incomplete")
+    except Exception as e:
+        log(f"community model download failed: {e}")
+        raise
+    log("community model downloaded")
+
+
+def community_config_path():
+    """The snapshot's config, with its relative weight and tokenizer paths made
+    absolute so PocketTTS can load it from any working directory.
+    """
+    model_dir = community_dir()
 
     import yaml
     source = yaml.safe_load((model_dir / "config.yaml").read_text(encoding="utf-8"))
@@ -119,29 +138,22 @@ def main():
 
     voice_states = {}
 
-    def clear_voice_states(language):
-        stale = [key for key in voice_states if key[0] == f"official:{language}"]
+    def clear_voice_states(model_key):
+        stale = [key for key in voice_states if key[0] == model_key]
         for key in stale:
             del voice_states[key]
 
-    def load_model(language):
-        log(f"loading TTSModel language={language}")
-        return TTSModel.load_model(language=language)
+    def load_model(model_key):
+        log(f"loading TTSModel {model_key}")
+        if model_key == COMMUNITY_PROFILE:
+            # One decode step: guidance is baked into this checkpoint.
+            return TTSModel.load_model(
+                config=community_config_path(), temp=0.3, sampler_decode_steps=1,
+            )
+        return TTSModel.load_model(language=model_key)
 
     model_cache = LanguageModelCache(load_model, on_evict=clear_voice_states)
-    community_model = None
-
-    def load_community_model():
-        if not multilingual_enabled():
-            raise RuntimeError(
-                "community multilingual PocketTTS is disabled; set POCKET_TTS_MULTILINGUAL=1 and restart"
-            )
-        log("loading pinned community multilingual PocketTTS model (first use may download about 418 MB)")
-        return TTSModel.load_model(
-            config=community_config_path(),
-            temp=0.3,
-            sampler_decode_steps=1,
-        )
+    community_download = BackgroundDownload(community_downloaded, download_community)
 
     try:
         default_model = model_cache.get("english")
@@ -159,6 +171,7 @@ def main():
     # so we can (a) advertise it in the ready message and (b) short-circuit
     # clone requests with a precise reason instead of a generic stack trace.
     default_voice_cloning = bool(getattr(default_model, "has_voice_cloning", True))
+    del default_model  # the cache owns it, so an eviction really frees it
     if default_voice_cloning:
         log("voice cloning available")
     else:
@@ -203,25 +216,26 @@ def main():
             model_language = (req.get("model_language") or "english").strip().lower()
             model_profile = (req.get("model_profile") or "official").strip().lower()
             if model_profile == COMMUNITY_PROFILE:
-                if model_language not in COMMUNITY_LANGUAGES:
-                    raise ValueError(
-                        f"unsupported community PocketTTS language {model_language!r}; "
-                        f"choose one of: {', '.join(sorted(COMMUNITY_LANGUAGES))}"
-                    )
-                if community_model is None:
-                    community_model = load_community_model()
-                model = community_model
-                model_key = COMMUNITY_PROFILE
+                languages, model_key = COMMUNITY_LANGUAGES, COMMUNITY_PROFILE
             elif model_profile == "official":
-                if model_language not in SUPPORTED_LANGUAGES:
-                    raise ValueError(
-                        f"unsupported PocketTTS model language {model_language!r}; "
-                        f"choose one of: {', '.join(SUPPORTED_LANGUAGES)}"
-                    )
-                model = model_cache.get(model_language)
-                model_key = f"official:{model_language}"
+                languages, model_key = SUPPORTED_LANGUAGES, model_language
             else:
                 raise ValueError(f"unsupported PocketTTS profile {model_profile!r}")
+            if model_language not in languages:
+                raise ValueError(
+                    f"unsupported PocketTTS model language {model_language!r}; "
+                    f"choose one of: {', '.join(languages)}"
+                )
+            if model_profile == COMMUNITY_PROFILE:
+                if not multilingual_enabled():
+                    raise ValueError(
+                        "the community PocketTTS model is off; set POCKET_TTS_MULTILINGUAL=1 "
+                        "and recreate the containers"
+                    )
+                community_download.require()
+            # Released first: the previous request's model may be the one evicted.
+            model = state = None
+            model = model_cache.get(model_key)
             has_voice_cloning = bool(getattr(model, "has_voice_cloning", True))
             ref = (req.get("reference_wav") or "").strip()
             out = req.get("out")
@@ -238,12 +252,28 @@ def main():
             fell_back_reason = None
             voice_used = voice
             if model_profile == COMMUNITY_PROFILE and not ref:
-                # Kyutai's packaged voice states are tied to its own weights.
-                # Re-condition from each voice's source audio instead, then
-                # cache that state under this checkpoint's model key.
-                ref = _ORIGINS_OF_PREDEFINED_VOICES.get(voice, "")
-                if not ref:
-                    raise ValueError(f"voice {voice!r} has no PocketTTS source audio prompt")
+                # Kyutai's ready-made voice states only fit its own weights, so
+                # this checkpoint clones each built-in voice from its recording.
+                # One it can't fetch is an error, never another voice: the
+                # controller's rescue voice takes the line and says so.
+                origin = _ORIGINS_OF_PREDEFINED_VOICES.get(voice, "")
+                if not origin:
+                    raise ValueError(f"voice {voice!r} is not available on the community model")
+                try:
+                    state = voice_state(model_key, model, origin)
+                except Exception as e:
+                    if origin.startswith(GATED_REPO):
+                        raise NotReady(
+                            f"voice {voice!r} needs HF_TOKEN on the community model: its recording "
+                            f"is in the gated kyutai/pocket-tts repo ({(str(e) or repr(e)).splitlines()[0]})"
+                        ) from e
+                    raise
+
+            def base_voice_key(name):
+                if model_profile != COMMUNITY_PROFILE:
+                    return name
+                return _ORIGINS_OF_PREDEFINED_VOICES[name]
+
             if ref:
                 # Prefer a reference WAV when one is supplied — but cloning needs
                 # the gated weights (see has_voice_cloning above). Short-circuit
@@ -256,7 +286,7 @@ def main():
                         "weights; set HF_TOKEN to enable)"
                     )
                     log(f"reference_wav {ref!r} ignored: {fell_back_reason}; using {voice!r}")
-                elif not ref.startswith(("hf://", "http://", "https://")) and not os.path.exists(ref):
+                elif not os.path.exists(ref):
                     fell_back = True
                     fell_back_reason = f"reference_wav not found: {ref}"
                     log(f"{fell_back_reason}; falling back to {voice!r}")
@@ -270,13 +300,7 @@ def main():
                         log(f"reference_wav {ref!r} failed ({e}); falling back to {voice!r}")
             if state is None:
                 try:
-                    fallback_key = (
-                        _ORIGINS_OF_PREDEFINED_VOICES.get(voice, "")
-                        if model_profile == COMMUNITY_PROFILE else voice
-                    )
-                    if not fallback_key:
-                        raise ValueError(f"voice {voice!r} has no PocketTTS source audio prompt")
-                    state = voice_state(model_key, model, fallback_key)
+                    state = voice_state(model_key, model, base_voice_key(voice))
                     voice_used = voice
                 except Exception as e:
                     # Unknown / unfetchable voice id — fall back to the default
@@ -288,13 +312,7 @@ def main():
                         fell_back_reason = f"voice {voice!r} failed: {e}"
                     log(f"voice {voice!r} failed ({e}); using default {DEFAULT_VOICE!r}")
                     voice = DEFAULT_VOICE
-                    fallback_key = (
-                        _ORIGINS_OF_PREDEFINED_VOICES.get(voice, "")
-                        if model_profile == COMMUNITY_PROFILE else voice
-                    )
-                    if not fallback_key:
-                        raise ValueError(f"default voice {voice!r} has no PocketTTS source audio prompt")
-                    state = voice_state(model_key, model, fallback_key)
+                    state = voice_state(model_key, model, base_voice_key(voice))
                     voice_used = voice
 
             audio = model.generate_audio(state, text)
@@ -326,6 +344,9 @@ def main():
                 "fell_back": fell_back,
                 "fell_back_reason": fell_back_reason,
             })
+        except NotReady as e:
+            log(f"request refused: {e}")
+            emit({"id": req_id, "ok": False, "error": str(e)})
         except Exception as e:
             log(f"request failed: {e}\n{traceback.format_exc()}")
             emit({"id": req_id, "ok": False, "error": str(e)})

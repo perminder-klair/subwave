@@ -224,6 +224,8 @@ export interface EmbeddingEnrichmentForm {
   /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
   discogsTags: boolean;
   lyrics: boolean;
+  /** Days before a not-found original year is asked again; '0' = never. */
+  originalYearRetryDays: string;
 }
 
 /** Energy from the measured audio (music/propagated-energy.ts); fillEmpty is on by default, overruleLlm opt-in. */
@@ -318,7 +320,6 @@ export interface StreamForm {
   aacBitrate: string;
   bitrate: string;
   bufferSeconds: string;
-  oggIcyMetadata: boolean;
   idleWhenEmpty: boolean;
   idleAfterMinutes: string;
   maxListeners: string;
@@ -532,7 +533,6 @@ export interface SettingsData {
       aacBitrate?: number;
       bitrate?: number;
       bufferSeconds?: number;
-      oggIcyMetadata?: boolean;
       idleWhenEmpty?: boolean;
       idleAfterMinutes?: number;
       maxListeners?: number;
@@ -613,7 +613,7 @@ export interface SettingsData {
       audioFusionWeight?: number;
       audioEnergy?: Partial<AudioEnergyForm>;
       batchSize?: number;
-      enrichment?: Partial<EmbeddingEnrichmentForm>;
+      enrichment?: Partial<Omit<EmbeddingEnrichmentForm, 'originalYearRetryDays'>> & { originalYearRetryDays?: number };
     };
     sfx?: { enabled?: boolean };
     beds?: { enabled?: boolean; requestIntros?: boolean; thresholdSec?: number; crossSec?: number; tailSec?: number };
@@ -676,7 +676,7 @@ export interface SettingsData {
     pocketTtsCustomVoices?: string[];
     pocketTtsMultilingualEnabled?: boolean;
     pocketTtsProfile?: string;
-    pocketTtsLang?: string;
+    pocketTtsGatedSourceVoices?: string[];
     cloudProviders?: string[];
   };
   llm?: {
