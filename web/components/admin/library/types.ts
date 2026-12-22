@@ -219,7 +219,7 @@ export interface SettingsResponse {
   // The whole-file lane as it runs: `env` means ANALYZE_WHOLE_FILE decides and
   // the toggle is locked. Absent on an older controller, which has no toggle.
   wholeFileLane?: { on: boolean; source: 'env' | 'setting' | 'default' };
-  // The music server's address from Settings → Navidrome (the Music server tile's link).
+  // The music server's address from Settings → Navidrome (the Music server figure's link).
   navidrome?: { url?: string | null };
 }
 

@@ -131,13 +131,13 @@ function AlexaStreamUrlField({
   return (
     <div className="grid gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 border border-ink bg-[var(--ink-softer)] px-2 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 border border-input bg-field px-2 py-1.5">
           <code className="min-w-0 truncate text-[12px]">{origin}</code>
           <select
             aria-label="Alexa stream format"
             value={streamMount}
             onChange={event => onMountChange(event.target.value)}
-            className="min-w-[8rem] cursor-pointer border border-ink bg-bg px-2 py-1 font-mono text-[12px] text-ink outline-none"
+            className="min-w-[8rem] cursor-pointer border border-input bg-field px-2 py-1 font-mono text-[12px] text-ink outline-none"
           >
             {streamOptions.map(option => (
               <option key={option.mount} value={option.mount} disabled={!option.enabled}>
@@ -373,7 +373,7 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
                   aria-label="Alexa signed-stream lifetime"
                   value={tokenTtlHours}
                   onChange={event => { setDirectTouched(true); setTestResult(null); setTestedDraftKey(null); setTokenTtlHours(event.target.value); }}
-                  className="w-[18rem] max-w-full border border-ink bg-[var(--ink-softer)] px-2 py-1.5 text-[12px] text-ink outline-none"
+                  className="w-[18rem] max-w-full border border-input bg-field px-2 py-1.5 text-[12px] text-ink outline-none"
                 >
                   {[1, 6, 12, 24, 48, 72, 168].map(hours => <option key={hours} value={hours}>{hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'}` : `${hours / 24} day${hours === 24 ? '' : 's'}`}</option>)}
                 </select>
@@ -384,7 +384,7 @@ export default function AlexaTab({ adminFetch }: { adminFetch: AdminFetch }) {
                     disabled
                     value={tokenTtlHours}
                     onChange={() => undefined}
-                    className="w-[18rem] max-w-full cursor-not-allowed border border-ink bg-[var(--ink-softer)] px-2 py-1.5 text-[12px] text-ink opacity-50 outline-none"
+                    className="w-[18rem] max-w-full cursor-not-allowed border border-input bg-field px-2 py-1.5 text-[12px] text-ink opacity-50 outline-none"
                   >
                     {[1, 6, 12, 24, 48, 72, 168].map(hours => <option key={hours} value={hours}>{hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'}` : `${hours / 24} day${hours === 24 ? '' : 's'}`}</option>)}
                   </select>

@@ -75,7 +75,7 @@ export function Rack({ system }: { system: SystemResponse | null }) {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[640px] border-collapse">
                   <thead>
-                    <tr className="border-b border-separator-strong font-mono text-[10px] font-bold tracking-[0.14em] uppercase">
+                    <tr className="border-b border-separator-strong bg-bar font-mono text-[10px] font-bold tracking-[0.14em] uppercase">
                       <th className="w-[34px] py-2.5 pl-[18px] text-left font-bold">unit</th>
                       <th className="px-3.5 py-2.5 text-left font-bold">service</th>
                       <th className="w-[210px] px-3.5 py-2.5 text-left font-bold">cpu</th>

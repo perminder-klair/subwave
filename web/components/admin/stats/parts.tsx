@@ -63,7 +63,7 @@ export function Panel({ children, className }: { children: ReactNode; className?
 
 export function PanelHead({ title, sub, right }: { title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-2.5 border-b border-ink px-[18px] py-3.5">
+    <div className="flex flex-wrap items-center gap-2.5 border-b border-ink bg-bar px-[18px] py-3.5">
       <span className={LABEL}>{title}</span>
       {sub && <span className={NOTE}>{sub}</span>}
       {right && <span className="ml-auto flex flex-wrap gap-1.5">{right}</span>}
