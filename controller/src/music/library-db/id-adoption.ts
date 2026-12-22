@@ -6,6 +6,7 @@ import { requireDb } from './handle.js';
 import { stemBeatsCuesReady } from './schema.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { touchGenreInputs } from './genre-inputs.js';
+import { adoptNewTrackMark } from './new-tracks.js';
 import { canonicalId } from '../id-canonical.js';
 import { matchByMetadata as matchByMetadata_, type TrackIdentityRow } from '../source-switch.js';
 import { SEARCH_KEY_DDL } from './search-keys.js';
@@ -270,6 +271,7 @@ export function adoptRotatedIds(
   const hasGrid = d.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?');
   const moveCues = cueTable ? d.prepare('UPDATE OR IGNORE stem_beats_cues SET track_id = ? WHERE track_id = ?') : null;
   const dropCues = cueTable ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
+  const adoptMark = adoptNewTrackMark(d);
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -327,6 +329,7 @@ export function adoptRotatedIds(
       // losing grid and go with it.
       dropBeatGrid.run(old);
       dropCues?.run(old);
+      adoptMark(old, neu);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the

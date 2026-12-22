@@ -49,15 +49,16 @@
 
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import {
-  cachedWholeBeatGridEvidence, gridEvidenceOf, gridEvidenceRowFor, storedGridEvidencePage, wholeBeatGridEnabled,
+  cachedWholeBeatGridEvidence, evidenceWanted, gridEvidenceOf, gridEvidenceRowFor, storedGridEvidencePage, wholeBeatGridEnabled,
   type GridEvidenceRow, type WholeBeatGridEvidence,
 } from './whole-beat-grid.js';
 import { fitStoredGrid, fittedGridForRow, storedBytes } from './fitted-grid.js';
 import { mixTempoOf } from './hot-mix-policy.js';
 import { MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 import type { SeamSide } from './hot-mix-seam.js';
-import { readBarStructure, type BarStructureRead } from './bar-structure.js';
+import { barStructureOwed, readBarStructure, trustedBarLine, type BarStructureRead } from './bar-structure.js';
 import { barStructureRow } from './library-db/bar-structure.js';
+import { getDbNonce } from './library-db/handle.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 
@@ -124,7 +125,7 @@ export function hotMixStructureKey(trackId: string, headBpm: number | null): str
 // The tempo memo (header): track id -> the key it was decided on and the
 // tempo, or null for unknown. Bounded, oldest first out.
 export const TEMPO_MEMO_MAX = 100_000;
-const tempoMemo = new Map<string, { key: string; bpm: number | null }>();
+const tempoMemo = new Map<string, { key: string; bpm: number | null; wants?: { evidence: boolean; stamp: string | null } }>();
 
 function tempoKey(row: GridEvidenceRow, headBpm: number | null): string {
   return [row.revision ?? '', row.bytes ?? '', row.sourceBytes ?? '', headBpm ?? '', storedBytes(row)].join('\u0000');
@@ -158,40 +159,76 @@ export function hotMixTempoFor(trackId: string, headBpm: number | null): number 
   }
 }
 
+// Whether a stored grid still wants the bar-line job (whole-beat-grid.ts
+// gridEvidenceDue with structures, the same answer): its drop or kicks, or the
+// structure and phase of the line it is trusted on. What the grid alone
+// decides is kept with its tempo, so only a first count fits it.
+function barLinesOwed(trackId: string, row: GridEvidenceRow, headBpm: number | null): boolean {
+  const entry = tempoMemo.get(trackId);
+  if (!entry) return false;
+  if (!entry.wants) {
+    const evidence = gridEvidenceOf(trackId, row);
+    const fit = evidence && (evidence.stored ? fittedGridForRow(evidence.stored) : fitStoredGrid(evidence.grid));
+    const { drop, kicks } = fit ? evidenceWanted(evidence.grid, headBpm, fit) : { drop: false, kicks: false };
+    entry.wants = { evidence: drop || kicks, stamp: trustedBarLine(row.revision ?? '', hotMixSideOf(fit, headBpm))?.stamp ?? null };
+  }
+  return entry.wants.evidence || (entry.wants.stamp !== null && barStructureOwed(trackId, entry.wants.stamp));
+}
+
 // The whole library's Hot Mix tempos (track id -> tempo, trusted ones only),
-// as of `at`. `tracks` counts the grids read.
-export interface HotMixTempoCensus { at: number; tracks: number; tempos: Map<string, number> }
+// as of `at`. `tracks` counts the grids read, `barLinesOwed` those that still
+// want the bar-line job, `library` names the open library.
+export interface HotMixTempoCensus { at: number; library: string; tracks: number; barLinesOwed: number; tempos: Map<string, number> }
 const CENSUS_PAGE = 200;
 // A census this old is counted again on the next ask.
 export const CENSUS_MAX_AGE_MS = 10 * 60_000;
 let census: HotMixTempoCensus | null = null;
 let counting: Promise<HotMixTempoCensus> | null = null;
+let expired = 0;
+
+// The last count's figure for the open library, or null before one. A pure read.
+export function countedBarLinesOwed(): number | null {
+  return census?.library === getDbNonce() ? census.barLinesOwed : null;
+}
+
+// A job that measured grids ended: the next ask counts again, and a count
+// under way is not kept.
+export function expireHotMixCensus(): void {
+  census = null;
+  expired++;
+}
 
 // Count every stored grid once, a page at a time, yielding between pages so a
 // first count over a large library never holds the event loop.
 export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
+  const library = getDbNonce();
+  const asked = expired;
   const tempos = new Map<string, number>();
   let tracks = 0;
+  let owed = 0;
   let after = '';
   for (;;) {
     const page = storedGridEvidencePage(after, CENSUS_PAGE);
     if (!page.length) break;
     for (const row of page) {
       tracks++;
-      const bpm = memoTempo(row.trackId, row, hotMixHeadBpm(row.headBpm));
+      const head = hotMixHeadBpm(row.headBpm);
+      const bpm = memoTempo(row.trackId, row, head);
       if (bpm != null) tempos.set(row.trackId, bpm);
+      if (barLinesOwed(row.trackId, row, head)) owed++;
     }
     after = page[page.length - 1].trackId;
     await yieldToLoop();
   }
-  census = { at: Date.now(), tracks, tempos };
-  return census;
+  const counted = { at: Date.now(), library, tracks, barLinesOwed: owed, tempos };
+  if (asked === expired && library === getDbNonce()) census = counted;
+  return counted;
 }
 
 // The last census, counting a new one first when there is none or it is
 // stale. One count at a time; a failed count leaves the last one.
 export async function hotMixTempoCensus(now = Date.now()): Promise<HotMixTempoCensus> {
-  if (census && now - census.at < CENSUS_MAX_AGE_MS) return census;
+  if (census && census.library === getDbNonce() && now - census.at < CENSUS_MAX_AGE_MS) return census;
   if (!counting) counting = countHotMixTempos().finally(() => { counting = null; });
   return counting;
 }

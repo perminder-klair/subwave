@@ -113,17 +113,21 @@ interface QuietConfig {
   minutes: number;
 }
 
-async function readQuietConfig(): Promise<QuietConfig> {
-  let audio: any = null;
+// The settings as saved now, for a run in its own process.
+export async function savedSettings(): Promise<any> {
   try {
-    audio = JSON.parse(await readFile(`${config.stateDir}/settings.json`, 'utf8'))?.audio;
+    return JSON.parse(await readFile(`${config.stateDir}/settings.json`, 'utf8'));
   } catch {
     try {
-      audio = settings.get()?.audio;
+      return settings.get();
     } catch {
-      audio = null;
+      return null;
     }
   }
+}
+
+async function readQuietConfig(): Promise<QuietConfig> {
+  const audio = (await savedSettings())?.audio ?? null;
   const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
   return { enabled, minutes: quietAfterMinutes(audio) };
 }
@@ -138,7 +142,7 @@ interface QuietGate {
 
 // Block until the gate allows the next track. Sits BETWEEN tracks, so only the
 // next compute waits. Unbounded by design (Stop button / admin toggle).
-async function waitForQuiet(gate: QuietGate, progress: { done: number; total: number }): Promise<void> {
+async function waitForQuiet(gate: QuietGate, progress: { done: number; total: number }, label = 'Analysing audio'): Promise<void> {
   for (;;) {
     const quiet = await readQuietConfig();
     // Skip the probe while off; the pure helper still resets the quiet clock.
@@ -155,7 +159,7 @@ async function waitForQuiet(gate: QuietGate, progress: { done: number; total: nu
         gate.paused = false;
         logEvent('info', 'Stream is quiet — resuming analysis');
         // The per-track reporter only fires every 25 tracks, so restore now.
-        reportProgress({ phase: 'analyze', label: 'Analysing audio', done: progress.done, total: progress.total });
+        reportProgress({ phase: 'analyze', label, done: progress.done, total: progress.total });
       }
       return;
     }
@@ -176,6 +180,12 @@ async function waitForQuiet(gate: QuietGate, progress: { done: number; total: nu
     });
     await new Promise((r) => setTimeout(r, QUIET_POLL_MS));
   }
+}
+
+// The same gate for another per-track step of a run (beat-grid-run.ts).
+export function createQuietWait(label: string): (progress: { done: number; total: number }) => Promise<void> {
+  const gate: QuietGate = { state: { quietSince: null }, paused: false };
+  return (progress) => waitForQuiet(gate, progress, label);
 }
 
 export interface AnalyzeStats {

@@ -10,7 +10,7 @@ import {
   barStructureSchema, beatGridSourceSchema, halfBarDropSchema, wholeTrackBeatGridSchema, type BeatGridSource, type WholeTrackBeatGrid,
 } from '../schemas/beat-grid.js';
 import { barStructureAvailable, requestBarStructure, requestHalfBarDrop, requestStemBeatsCues, requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
-import { halfBarDropLine, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
+import { halfBarDropWanted, kickLineOf, mainSegmentLine, sameKickLine, type HalfBarDrop, type HalfBarDropLine, type KickBeats } from './grid-fit.js';
 import { fitStoredGrid, type StoredGridRow } from './fitted-grid.js';
 import { kickEvidenceDue } from './fitted-grid-policy.js';
 import { barStructureDue, percussionPhaseDue, storeBarStructure, type BarStructureOutcome, type TrustedBarLine } from './bar-structure.js';
@@ -585,10 +585,12 @@ export async function prepareWholeBeatGrid(
 // drop (in the half-bar case, none yet) and the kicks (kickEvidenceDue), or
 // null when neither.
 interface EvidenceDue { line: HalfBarDropLine; drop: boolean; kicks: boolean }
+export function evidenceWanted(grid: WholeTrackBeatGrid, headBpm: number | null, fit = fitStoredGrid(grid)): { drop: boolean; kicks: boolean } {
+  if (grid.status !== 'ready' || !fit.ok) return { drop: false, kicks: false };
+  return { drop: !grid.halfBarDrop && halfBarDropWanted(fit.grid), kicks: kickEvidenceDue(fit.grid, headBpm) };
+}
 function evidenceDueFor(grid: WholeTrackBeatGrid, headBpm: number | null, fit = fitStoredGrid(grid)): EvidenceDue | null {
-  if (grid.status !== 'ready') return null;
-  const drop = !grid.halfBarDrop && halfBarDropLine(grid) !== null;
-  const kicks = fit.ok && kickEvidenceDue(fit.grid, headBpm);
+  const { drop, kicks } = evidenceWanted(grid, headBpm, fit);
   const line = drop || kicks ? mainSegmentLine(grid) : null;
   return line ? { line, drop, kicks } : null;
 }

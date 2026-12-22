@@ -12,8 +12,9 @@ import {
 } from './whole-beat-grid.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { halfBarDropClear } from './grid-fit.js';
+import { countedBarLinesOwed, expireHotMixCensus } from './hot-mix-grid.js';
 
-import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 // The run's pacing: how long it sleeps while it waits (paused, not quiet, a
 // maintenance run, a busy grid or stems), and the pause after each track that
 // gives the now-playing watcher a chance to claim the slot. Tests shorten both.
@@ -74,7 +75,7 @@ export function beatGridStatus() {
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
     prepareCues: newStyle && transitions.newStyleStemBeats === true,
     prepareBlend: newStyle && transitions.newStyleStemBlends === true,
-    counts: beatGridCounts(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
+    counts: beatGridCounts(), barLinesOwed: countedBarLinesOwed(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
   };
 }
 
@@ -119,8 +120,7 @@ export function startBeatGridBackfill(
   if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues && !halfBarDropsOnly) return false;
   const cueMissing = `(${currentGrid}) AND g.status = 'ready'
     AND NOT ${currentCuesSql()}`;
-  const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' :
-    `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
+  const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' : MISSING_GRID_SQL;
   const cueEligible = prepareCues ? (cuesOnly && refreshCues
     ? `(${currentGrid}) AND g.status = 'ready'`
     : cueMissing) : '0';
@@ -423,6 +423,7 @@ export function startBeatGridBackfill(
       run.endedAt = Date.now();
       run.waiting = false;
       requestBeatGridCoverageRefresh({ now: true });
+      expireHotMixCensus();
     }
   })();
   return true;

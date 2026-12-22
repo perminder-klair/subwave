@@ -3,6 +3,7 @@ import { spawn, ChildProcess } from 'node:child_process';
 import { queue } from './queue.js';
 import * as coverage from '../music/library-coverage.js';
 import { requestBeatGridCoverageRefresh } from '../music/beat-grid-coverage.js';
+import { expireHotMixCensus } from '../music/hot-mix-grid.js';
 import * as subsonic from '../music/subsonic.js';
 import * as library from '../music/library.js';
 import * as libraryDb from '../music/library-db.js';
@@ -620,6 +621,7 @@ function spawnChild(
     coverage.refresh().catch(() => {});
     // The run walked, pruned and analysed: the Beat Grids figure moved too.
     requestBeatGridCoverageRefresh({ now: true });
+    expireHotMixCensus();
     // Apply even after Stop/failure: adoption may already have committed.
     // Recipes must be migrated before sync can classify a playlist as missing.
     // Await an early build before the exit fallback; otherwise an older build

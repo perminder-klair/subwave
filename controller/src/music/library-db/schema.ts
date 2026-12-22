@@ -4,6 +4,8 @@ import Database from 'better-sqlite3';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureBarStructures } from './bar-structure.js';
+import { ensureGridAttempts } from './grid-attempts.js';
+import { ensureNewTracks } from './new-tracks.js';
 import { ensureFacetStatus } from './facets.js';
 import { ensureYearReasks } from './year-reasks.js';
 import { ensureGenreInputs, touchGenreInputs } from './genre-inputs.js';
@@ -725,6 +727,8 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   ensureStemBeatsCues(d);
   // The per-bar structures, held to the grid rows by triggers on their table.
   ensureBarStructures(d);
+  ensureGridAttempts(d);
+  ensureNewTracks(d);
   return effectiveDim;
 }
 

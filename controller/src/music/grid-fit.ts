@@ -459,6 +459,17 @@ export function halfBarDropLine(g: { beatsMs: readonly number[]; downbeatsMs: re
   return m ? { anchorS: m.anchorS, periodS: m.periodS, lastK: m.lastK } : null;
 }
 
+// The same answer from a grid already fitted (halfBarSegment's test, on the
+// rounded figures it reads): in the half-bar case with no drop applied. For a
+// reader of the whole library, which cannot pay a second fit per track.
+export function halfBarDropWanted(g: Pick<FittedGrid, 'beatsPerBar' | 'downbeatAgreement' | 'downbeatHalfbar' | 'downbeatPhase' | 'segments'>): boolean {
+  if (g.downbeatPhase !== null || g.beatsPerBar !== 4 || g.downbeatAgreement == null || g.downbeatHalfbar == null
+    || g.downbeatAgreement >= HALF_BAR_MAX_AGREEMENT || g.downbeatHalfbar < HALF_BAR_MIN_SHARE) return false;
+  let main = g.segments[0];
+  for (const s of g.segments) if (s.beats > main.beats) main = s;
+  return main.downbeatMs != null;
+}
+
 // THE TWO-BEAT FOLD. Beat This! reads some 4/4 tracks with its downbeats on
 // beat 1 and beat 3 so evenly that the fit's most common downbeat spacing is
 // two beats, and it settles on 2 beats a bar: the half-bar case read the other

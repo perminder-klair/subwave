@@ -60,6 +60,15 @@ export function percussionPhaseDue(trackId: string, gridRevision: string, side: 
   }
 }
 
+// Whether the line with this stamp still wants its structure or its percussion
+// phase: the two rules above on a stamp a reader remembers, bars not decoded.
+export function barStructureOwed(trackId: string, stamp: string): boolean {
+  const row = barStructureRow(trackId);
+  if (row?.stamp !== stamp) return true;
+  if (row.status === 'failed') return analysisRetryAllowed(row.attempts);
+  return row.status === 'ok' && !!row.bars && !parseStoredPhase(row.phase) && (row.phaseAttempts === 0 || analysisRetryAllowed(row.phaseAttempts));
+}
+
 function barsOf(blob: NonNullable<BarStructureRow['bars']>): BarStructure {
   return barStructureSchema.parse(JSON.parse(inflateRawSync(blob).toString('utf8')));
 }

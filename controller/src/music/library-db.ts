@@ -23,5 +23,7 @@ export * from './library-db/plays.js';
 export * from './library-db/stem-scan.js';
 export * from './library-db/facets.js';
 export * from './library-db/bar-structure.js';
+export * from './library-db/grid-attempts.js';
+export * from './library-db/new-tracks.js';
 export * from './library-db/year-reasks.js';
 export * from './library-db/lyrics.js';

@@ -43,6 +43,7 @@ import * as embeddings from './embeddings.js';
 import { loadSecretsIntoEnv } from '../setup/secrets.js';
 import { loadNavidromeConfig } from '../setup/config.js';
 import { runAnalysisPass } from './analyze.js';
+import { markTracksThisWalkAdds, measureForHotMix } from './beat-grid-run.js';
 import { adoptAndPrune } from './id-rotation.js';
 import * as analyzer from './analyzer.js';
 import { reportProgress, makeEventLogger } from './tagger-progress.js';
@@ -248,6 +249,7 @@ async function main() {
     // tag, analysis and vector on them. An incomplete walk keeps the metadata
     // it refreshed, prunes nothing and lets the analysis pass run.
     let walkComplete = true;
+    await markTracksThisWalkAdds();
     try {
       for await (const song of subsonic.iterateAllSongs({ requireComplete: true })) {
         db.upsertTrackMeta(song.id, {
@@ -310,6 +312,13 @@ async function main() {
   // not at the next tag run (#2313). Skipped, with the marks kept, unless the
   // embedding provider answers with the index's own model.
   await reembedNewlyMarked(dirtyBefore, logEvent);
+  // Last, since a first import can take hours: what DJ Hot Mix reads of each
+  // new track, while a show has it on (beat-grid-run.ts). --re-analyze redoes
+  // the analysis alone.
+  if (!reAnalyze) {
+    await measureForHotMix({ limit });
+    analyzer.shutdown();
+  }
   process.exit(stats.available ? 0 : 0);
 }
 

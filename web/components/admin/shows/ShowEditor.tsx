@@ -1009,7 +1009,7 @@ export function ShowEditor({
           title="Hot Mix"
           description="Tempo-stepped picks and beat-matched transitions, like a DJ set."
         >
-          <HotMixFields control={control} index={index} />
+          <HotMixFields control={control} index={index} adminFetch={adminFetch} />
         </ShowEditorSection>
 
         <ShowEditorSection

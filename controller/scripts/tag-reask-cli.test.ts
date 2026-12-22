@@ -11,7 +11,9 @@
 //   run asks nothing;
 // - a stopped run asks nothing more, and the next run's mood tagging asks it;
 // - a track the seed budget left unasked waits for the next run, though its old
-//   mark is stale.
+//   mark is stale;
+// - with a Hot Mix show the run ends by measuring the tracks it added, and
+//   only those (music/beat-grid-run.ts; beat-grid-run.test.ts pins the step).
 //
 // The fake LLM can tell a track only once its Sound: part is in the prompt. The
 // fake embedding places a track by its Sound: words: none sits apart from every
@@ -23,7 +25,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -80,7 +82,9 @@ function parseBatch(prompt: string): Array<{ id: string; sound: boolean }> {
   return out;
 }
 
-const requestSchema = z.object({ path: z.string().optional(), url: z.string().optional(), embed: z.boolean().optional() });
+const requestSchema = z.object({ path: z.string().optional(), url: z.string().optional(), embed: z.boolean().optional(), facets: z.array(z.string()).min(1).optional() });
+// The tracks a facet (a beat grid) was asked for.
+const facetsAsked: string[] = [];
 function trackIdOf(r: z.infer<typeof requestSchema>): string {
   if (r.path) return decodeURIComponent(r.path.split('/').pop()!.replace(/\.(audio|flac)$/, ''));
   return new URL(r.url!).searchParams.get('id') ?? '';
@@ -157,6 +161,10 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
   if (url.pathname === '/analyze') {
     const r = requestSchema.parse(JSON.parse(raw));
     const id = trackIdOf(r);
+    if (r.facets) {
+      facetsAsked.push(id);
+      return json({ ok: true, facets: { [r.facets[0]]: { status: 'failed', reason: 'fixture' } } });
+    }
     if (holdIds.has(id)) {
       if (holdPassed == null) holdPassed = id;
       else await new Promise<void>(resolve => waiting.set(id, resolve));
@@ -404,4 +412,21 @@ test('a track the seed budget left unasked waits for the next run, though its ol
   calls.length = 0;
   await tagRun();
   assert.deepEqual(asked().map(c => c.id).sort(), waiting, 'the next run asks them');
+});
+
+test('with a Hot Mix show the run ends by measuring the track it added, never the older ones', async () => {
+  songs.push('zz-new');
+  const without = await tagRun();
+  assert.doesNotMatch(without, /Hot Mix/);
+  assert.deepEqual(facetsAsked, []);
+
+  await settings.update({ audio: { wholeTrackBeatGrids: true } } as never);
+  const file = join(state, 'settings.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), shows: [{ id: 's_mix', name: 'Mix', hotMix: { enabled: true } }] }));
+  songs.push('zz-newer');
+  const out = await tagRun();
+  assert.match(out, /\d+ older tracks have no beat grid.*“Prepare beat grids” on the Library page/, out);
+  assert.match(out, /bar structure\): 1 new track\./, out);
+  assert.deepEqual([...new Set(facetsAsked)], ['zz-newer'], out);
+  assert.ok(out.indexOf('Hot Mix measuring') > out.indexOf('Audio analysed'), out);
 });

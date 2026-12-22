@@ -22,6 +22,8 @@
 //     bars, by the controller itself, in the same preparation or run, and for
 //     bars stored without it; it is cleared with its bars, and its own failures
 //     stop after three without touching them;
+//   - the count the show editor shows (countedBarLinesOwed) is the tracks that
+//     run would take, before it, after it and after a grid changed;
 //   - nothing is measured or read with whole-track grids off.
 // Run: npm test -- bar-structure
 import assert from 'node:assert/strict';
@@ -105,7 +107,7 @@ process.env.ANALYZE_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo)
 const db = await import('../src/music/library-db.js');
 const settings = await import('../src/settings.js');
 const whole = await import('../src/music/whole-beat-grid.js');
-const { hotMixStructureFor } = await import('../src/music/hot-mix-grid.js');
+const { countedBarLinesOwed, expireHotMixCensus, hotMixStructureFor, hotMixTempoCensus } = await import('../src/music/hot-mix-grid.js');
 const backfill = await import('../src/music/beat-grid-backfill.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
 await db.open({ embeddingDim: 8 });
@@ -325,6 +327,31 @@ test('the row goes where its grid goes, with foreign_keys on or off', async () =
     sql().prepare('DELETE FROM whole_track_beat_grids').run();
     sql().prepare('DELETE FROM tracks').run();
   }
+});
+
+test('the count of grids still wanting the bar-line run is the tracks that run would take', async () => {
+  store('owed-agree', agreeing);
+  store('owed-half', halfBar);
+  store('owed-threes', threes);
+  store('owed-wrong-head', agreeing, {}, 87);
+  const ids = sql().prepare('SELECT track_id FROM whole_track_beat_grids').pluck().all() as string[];
+  const due = () => ids.filter(id => whole.gridEvidenceDue(id, true)).length;
+  const check = async (when: string) => {
+    expireHotMixCensus();
+    assert.equal(countedBarLinesOwed(), null, 'nothing is claimed before a count');
+    await hotMixTempoCensus();
+    assert.equal(countedBarLinesOwed(), due(), when);
+    return due();
+  };
+  const before = await check('before the run');
+  assert.ok(before >= 3, String(before));
+  answer = measured;
+  await run();
+  assert.equal(countedBarLinesOwed(), null, 'a run that measured ends the last count');
+  const after = await check('after the run');
+  assert.ok(after <= before - 3, `${before} -> ${after}`);
+  store('owed-agree', halfBar);
+  assert.equal(await check('a grid stored again'), after + 1);
 });
 
 test('nothing is measured or read with whole-track grids off', async () => {
