@@ -362,9 +362,10 @@ test('a dropped socket closes the mic', async () => {
   mixerState.onAir = holdId;
   await c.next(s => s.state === 'open');
   c.ws.terminate();
-  await new Promise(resolve => setTimeout(resolve, 200));
-  assert.equal(_micSessionForTests(), null);
-  assert.ok(commands.includes(`mic_hold_end ${holdId}`));
+  // Sooner than the no-audio watchdog (5 s), so only the drop can have closed it.
+  await until(() => _micSessionForTests() === null, 2_000);
+  // The session clears before the mixer is told, so the command is waited for too.
+  await until(() => commands.includes(`mic_hold_end ${holdId}`), 2_000);
 });
 
 test('a close before the change takes the hold out of the mixer\'s queue', async () => {
@@ -441,7 +442,8 @@ test('a console that stops answering pings is closed as disconnected', async () 
   await arm(quiet);
   const holdId = _micSessionForTests()!.holdId;
   await until(() => _micSessionForTests() === null, 2_000);
-  assert.ok(commands.includes(`mic_hold_cancel ${holdId}`));
+  // The session clears before the mixer is told, so the cancel is waited for too (#2702).
+  await until(() => commands.includes(`mic_hold_cancel ${holdId}`), 2_000);
   assert.equal(autoVoiceAllowed(), true, 'the host may talk again');
 
   // A console that does answer has its pongs counted: the deadline moves on.
