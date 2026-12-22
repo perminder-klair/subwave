@@ -15,6 +15,7 @@ import { recordHttpAttempt } from './subsonic-log.js';
 import { warnLimiter } from '../util/warn-limiter.js';
 import { describeFetchError, fetchWithTimeout } from '../util/fetch-timeout.js';
 import { envInt } from '../util/env.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseFineLevels, type FineLevels } from './fine-levels.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
@@ -368,7 +369,14 @@ interface WorkerMessage {
   qa?: unknown;
 }
 
-type Pending = { resolve: (m: WorkerMessage) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+// `worker` is the process the request line was written to: only that worker's
+// exit fails it, never a later one's.
+type Pending = {
+  resolve: (m: WorkerMessage) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+  worker: ChildProcessWithoutNullStreams | null;
+};
 
 let proc: ChildProcessWithoutNullStreams | null = null;
 let ready = false;
@@ -418,6 +426,14 @@ function noteLocalCapabilityLoss(msg: WorkerMessage): void {
   }
 }
 
+// Clears the module's worker state only while `p` is still the current
+// worker. shutdown() lets a request spawn a replacement before the old
+// worker's last events land, and those must never clear the replacement.
+function clearIfCurrent(p: ChildProcessWithoutNullStreams): void {
+  if (proc !== p) return;
+  ready = false; proc = null; booting = null;
+}
+
 function startWorker(): Promise<void> {
   if (booting) return booting;
   booting = new Promise<void>((resolve, reject) => {
@@ -437,6 +453,15 @@ function startWorker(): Promise<void> {
         if (!line) continue;
         let msg: WorkerMessage;
         try { msg = JSON.parse(line); } catch { continue; }
+        // A ready line read after shutdown() stopped this worker must not
+        // mark the module ready with no current worker: every later request
+        // would skip startWorker() and wait out its timeout. Its own boot
+        // fails instead.
+        if (msg.ready && proc !== p) {
+          clearTimeout(readyTimer);
+          reject(new Error('analyze worker stopped before it was ready'));
+          continue;
+        }
         if (msg.ready) {
           ready = true;
           // The ready line overwrites, except where a model was already seen
@@ -473,11 +498,38 @@ function startWorker(): Promise<void> {
       const t = c.toString('utf8').trimEnd();
       if (t) console.error(`[analyze] ${t}`);
     });
-    p.on('exit', (code) => {
-      ready = false; proc = null; booting = null;
-      const err = new Error(`analyze worker exited (${code})`);
-      for (const { reject: rej, timer } of pending.values()) { clearTimeout(timer); rej(err); }
-      pending.clear();
+    stopWorkerOnStdinError(p, 'analyze');
+    // A spawn that never starts (an interpreter that is not executable) emits
+    // 'error' and no 'exit', and an unheard 'error' event crashes the
+    // controller (#2711). Clear this worker's state as an exit would, so the
+    // next request spawns afresh instead of reusing a boot that never ends.
+    p.on('error', (err: Error) => {
+      if (p.pid !== undefined) {
+        console.error(`[analyze] worker error: ${err.message}`);
+        return;
+      }
+      console.error(`[analyze] worker spawn failed: ${err.message}`);
+      clearTimeout(readyTimer);
+      clearIfCurrent(p);
+      reject(err);
+    });
+    // Only this worker's own state and requests. shutdown() lets a request
+    // spawn a replacement before the old worker's exit lands, and clearing the
+    // module state then orphaned the replacement and failed its requests.
+    p.on('exit', (code, signal) => {
+      clearIfCurrent(p);
+      const err = new Error(`analyze worker exited (${code ?? signal})`);
+      // A worker gone during its boot (an exit with no fatal line, or
+      // shutdown() mid-boot) fails its boot now, not at the ready timeout.
+      // After ready the boot has settled and this changes nothing.
+      clearTimeout(readyTimer);
+      reject(err);
+      for (const [id, waiter] of pending) {
+        if (waiter.worker !== p) continue;
+        clearTimeout(waiter.timer);
+        pending.delete(id);
+        waiter.reject(err);
+      }
     });
   });
   return booting;
@@ -582,7 +634,7 @@ function localRequestRaw(req: object, timeoutMs = config.analyzer.requestTimeout
       pending.delete(id);
       reject(new Error('analyze request timed out'));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject, timer, worker: proc });
     proc?.stdin.write(JSON.stringify({ id, ...req }) + '\n');
   });
 }
@@ -993,6 +1045,7 @@ function localEmbedTexts(texts: string[], timeoutMs: number, signal?: AbortSigna
         reject(err);
       },
       timer,
+      worker: proc,
     });
     signal?.addEventListener('abort', onAbort, { once: true });
     proc?.stdin.write(JSON.stringify({ id, texts }) + '\n');
@@ -1201,6 +1254,7 @@ function localRenderTransition(payload: RenderTransitionPayload, timeoutMs: numb
       resolve: (msg: WorkerMessage) => resolve(coerceRenderResult({ ...msg, ok: true })),
       reject, // a worker {ok:false} rejects here — caller maps to null
       timer,
+      worker: proc,
     });
     proc?.stdin.write(JSON.stringify({ id, op: 'render_transition', ...payload }) + '\n');
   });

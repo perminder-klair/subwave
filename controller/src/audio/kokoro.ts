@@ -19,6 +19,7 @@ import { config } from '../config.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { cachedHealthProbe } from '../util/health-probe.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 const READY_TIMEOUT_MS = 60_000;        // first call may include model load
 // Generous because Kokoro under Rosetta (amd64 image on an arm64 host) can take
@@ -81,6 +82,7 @@ class KokoroWorker {
       this.failReady(err);
     });
 
+    stopWorkerOnStdinError(this.proc, 'kokoro');
     this.proc.stdout.on('data', (chunk: Buffer) => this.onStdout(chunk));
     this.proc.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trimEnd();

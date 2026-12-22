@@ -11,6 +11,7 @@ import {
   startProbeLoop,
 } from './ttsHeavyClient.js';
 import { resolveTtsOutPath } from './tts-out.js';
+import { stopWorkerOnStdinError } from '../util/worker-stdin.js';
 
 // The first call still imports torch and warms the Hugging Face cache.
 const READY_TIMEOUT_MS = 60_000;
@@ -74,6 +75,7 @@ class PocketTtsWorker {
       this.failReady(err);
     });
 
+    stopWorkerOnStdinError(this.proc, 'pocket-tts');
     this.proc.stdout.on('data', (chunk: Buffer) => this.onStdout(chunk));
     this.proc.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trimEnd();
