@@ -217,6 +217,12 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
   };
 }
 
+// The library row's tempo, null before the library is loaded: get(id)?.bpm
+// without the rest of the row.
+export function storedBpm(id: string): number | null {
+  return loaded ? db.getTrackBpm(id) : null;
+}
+
 // The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
 // mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
 // Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
@@ -224,7 +230,7 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
 // library row, no id, or no trusted grid.
 export function mixTempoFor(track: any): number | null {
   if (!loaded || !track?.id) return null;
-  return hotMixTempoFor(track.id, hotMixHeadBpm(get(track.id)?.bpm, track.bpm));
+  return hotMixTempoFor(track.id, hotMixHeadBpm(storedBpm(track.id), track.bpm));
 }
 
 // bpmKeyFor for a pick: in a Hot Mix pick (`hotMix` true) the tempo is

@@ -42,16 +42,16 @@ test('an explicit strict energy lock remains hard even when the preferred band i
   assert.ok(rows.every((s: any) => s.energy === 'high'));
 });
 
-test('cosine evidence retains kind, reference and zero; invalid or unlabelled scores are omitted', () => {
+test('cosine evidence retains kind, reference and zero; invalid or unlabelled scores are omitted', async () => {
   const ctx = buildPickerContext(pickerScope());
-  const rows = ctx.collect([
+  const rows = await ctx.collect([
     { id: 'valid', title: 'Valid', artist: 'A', _similarity: 0 },
     { id: 'invalid', title: 'Invalid', artist: 'B', _similarity: NaN },
     { id: 'out-of-range', title: 'Invalid', artist: 'C', _similarity: 4 },
   ], 8, { similarity: { kind: 'audio', reference: 'seed' } });
   assert.deepEqual(rows.find(s => s.id === 'valid')?.similarity, { kind: 'audio', reference: 'seed', score: 0 });
   assert.ok(rows.filter(s => s.id !== 'valid').every(s => !s.similarity));
-  const unlabelled = ctx.collect([{ id: 'unlabelled', _similarity: 0.9 }]);
+  const unlabelled = await ctx.collect([{ id: 'unlabelled', _similarity: 0.9 }]);
   assert.equal(unlabelled[0].similarity, undefined);
   const prompt = shortlistPickPrompt(rows);
   assert.match(prompt, /"similarity":\{"kind":"audio","reference":"seed","score":0\}/);
@@ -59,7 +59,7 @@ test('cosine evidence retains kind, reference and zero; invalid or unlabelled sc
   assert.match(prompt, /same kind and reference/);
 });
 
-test('an audio seed rescued by the text index labels its actual evidence as text', () => {
+test('an audio seed rescued by the text index labels its actual evidence as text', async () => {
   for (const [id, text, audio] of [['text-seed', true, false], ['both', true, true], ['text-neighbour', true, false]] as const) {
     db.upsertTrackMeta(id, { title: id === 'text-seed' ? 'Seed Title' : 'Neighbour Title', artist: 'Seed Artist' });
     db.upsertTrackTags(id, { moods: ['calm'], energy: 'low', source: 'manual' });
@@ -68,7 +68,7 @@ test('an audio seed rescued by the text index labels its actual evidence as text
   }
   db.invalidateStats();
   const ctx = buildPickerContext(pickerScope());
-  const rescued = ctx.seedSimilarity('text-seed', 'audio');
+  const rescued = await ctx.seedSimilarity('text-seed', 'audio');
   assert.equal(rescued.fellBack, true);
   assert.doesNotMatch(JSON.stringify(rescued.tracks.map(s => s.similarity)), /text-seed/);
   assert.ok(rescued.tracks.length > 0);

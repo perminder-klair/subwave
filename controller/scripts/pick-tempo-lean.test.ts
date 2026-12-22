@@ -29,9 +29,9 @@ const songs = Array.from({ length: 60 }, (_, i) => ({
 }));
 const bpmOf = (song: { bpm: number }) => song.bpm;
 const close = (list: Array<{ bpm?: number }>) => list.filter(song => song.bpm === ANCHOR).length;
-const average = (runs: number, draw: () => number) => {
+const average = async (runs: number, draw: () => Promise<number>) => {
   let sum = 0;
-  for (let i = 0; i < runs; i++) sum += draw();
+  for (let i = 0; i < runs; i++) sum += await draw();
   return sum / runs;
 };
 
@@ -77,30 +77,30 @@ for (const song of songs) {
 // Rows as a server source hands them over: no tempo, so the library's is read.
 const rows = songs.map(({ bpm: _bpm, ...row }) => row);
 
-test('a tool leans only when the scope carries a tempo, and reads the library’s measurement', () => {
-  const shown = (scope: object) => average(150, () =>
-    buildPickerContext(pickerScope(scope)).collect(rows).filter((s: any) => s.bpm === ANCHOR).length);
-  const plain = shown({});
-  const leaned = shown({ tempoAnchorBpm: ANCHOR });
+test('a tool leans only when the scope carries a tempo, and reads the library’s measurement', async () => {
+  const shown = (scope: object) => average(150, async () =>
+    (await buildPickerContext(pickerScope(scope)).collect(rows)).filter((s: any) => s.bpm === ANCHOR).length);
+  const plain = await shown({});
+  const leaned = await shown({ tempoAnchorBpm: ANCHOR });
   assert.ok(plain > 1.4 && plain < 2.6, `off must stay a plain shuffle: ${plain}`);
   assert.ok(leaned > 4, `on must lean: ${leaned}`);
 });
 
-test('the show and recency rules still decide what may be shown', () => {
+test('the show and recency rules still decide what may be shown', async () => {
   const banned = new Set(songs.filter(s => s.bpm === ANCHOR).map(s => s.id));
   for (const scope of [{ excludedIds: banned }, { hardRecentIds: banned }]) {
-    const out = buildPickerContext(pickerScope({ ...scope, tempoAnchorBpm: ANCHOR })).collect(rows);
+    const out = await buildPickerContext(pickerScope({ ...scope, tempoAnchorBpm: ANCHOR })).collect(rows);
     assert.equal(out.length, 8);
     assert.ok(out.every((s: any) => !banned.has(s.id)));
   }
-  const low = buildPickerContext(pickerScope({ energyLock: ['low'], tempoAnchorBpm: ANCHOR })).collect(rows);
+  const low = await buildPickerContext(pickerScope({ energyLock: ['low'], tempoAnchorBpm: ANCHOR })).collect(rows);
   assert.ok(low.length === 8 && low.every((s: any) => s.energy === 'low'));
-  const mood = buildPickerContext(pickerScope({ tempoAnchorBpm: ANCHOR })).collect(rows, 8, { preferredEnergy: 'high' });
+  const mood = await buildPickerContext(pickerScope({ tempoAnchorBpm: ANCHOR })).collect(rows, 8, { preferredEnergy: 'high' });
   assert.ok(mood.every((s: any) => s.energy === 'high'), 'the asked energy still leads the tempo');
 });
 
-test('a source-ordered answer keeps its order', () => {
-  const out = buildPickerContext(pickerScope({ tempoAnchorBpm: ANCHOR })).collect(rows, 8, { order: 'source' });
+test('a source-ordered answer keeps its order', async () => {
+  const out = await buildPickerContext(pickerScope({ tempoAnchorBpm: ANCHOR })).collect(rows, 8, { order: 'source' });
   assert.deepEqual(out.map((s: any) => s.id), rows.slice(0, 8).map(s => s.id));
 });
 

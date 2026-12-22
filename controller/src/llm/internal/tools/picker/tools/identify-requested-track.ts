@@ -391,7 +391,7 @@ export default definePickerTool({
           guess = await identify(blob);
           if (guess && evidenceSupportsGuess(guess, blob)) {
             const modelSongs = await resolveGuess(guess, blob);
-            const modelCandidates = collect(await verifyCandidate(guess, modelSongs));
+            const modelCandidates = await collect(await verifyCandidate(guess, modelSongs));
             if (modelCandidates.length) return { candidates: modelCandidates };
           }
         }
@@ -400,7 +400,7 @@ export default definePickerTool({
         // unavailable, or could not prove its guess. The local lookup remains
         // the authority, so web text can never inject an arbitrary id.
         for (const hint of hints) {
-          const hintedCandidates = collect(await resolveHint(hint));
+          const hintedCandidates = await collect(await resolveHint(hint));
           if (hintedCandidates.length) return { candidates: hintedCandidates };
         }
 
@@ -448,7 +448,7 @@ export default definePickerTool({
           }
         }
 
-        const candidates = collect(verifiedSongs);
+        const candidates = await collect(verifiedSongs);
         if (!candidates.length) return { candidates, note: 'could not find the described song in this library' };
         return { candidates };
       } catch (err) {

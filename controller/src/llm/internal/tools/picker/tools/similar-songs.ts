@@ -11,7 +11,7 @@ export default definePickerTool({
     execute: async ({ songId }) => {
       try {
         const list = await subsonic.getSimilarSongs(songId, { count: candidateLimit(20) });
-        const out = collect(list);
+        const out = await collect(list);
         return out.length ? out : emptyResult(list.length, 'no similarity data for that track — choose from your other tool results this round');
       }
       catch (err) { return { error: (err as Error).message }; }

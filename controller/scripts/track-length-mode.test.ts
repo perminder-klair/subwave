@@ -37,10 +37,10 @@ const { buildShowCandidateDiagnostic } = await import('../src/music/show-candida
 const { showNoRepeatGuard } = await import('../src/music/show-recency.js');
 const tracks = [1199, 1200, 1201, 2700].map((duration, i) => ({ id: `t${i}`, title: `Track ${i}`, artist: `Artist ${i}`, duration }));
 
-test('discovery, diagnostics and strict rotation share the eligible universe', () => {
+test('discovery, diagnostics and strict rotation share the eligible universe', async () => {
   const scope = pickerScope({ maxTrackSec: 1200 });
-  assert.deepEqual(buildPickerContext(scope).collect(tracks).map((t: any) => t.id).sort(), ['t0', 't1']);
-  assert.equal(buildPickerContext(pickerScope()).collect(tracks).length, 4, 'request scope is unconstrained');
+  assert.deepEqual((await buildPickerContext(scope).collect(tracks)).map((t: any) => t.id).sort(), ['t0', 't1']);
+  assert.equal((await buildPickerContext(pickerScope()).collect(tracks)).length, 4, 'request scope is unconstrained');
   const diagnostic = buildShowCandidateDiagnostic({ show: null, libraryRows: tracks, playlistRows: null, excludedIds: null, locks: { genres: [], eras: [], moods: [], energies: [], vocals: null }, maxTrackSec: 1200 });
   assert.equal(diagnostic.library.effective, 2);
   assert.equal(showNoRepeatGuard(10, 4, { show: { playlistStrict: true, playlistExhaust: true }, playlistTracks: tracks, excludedIds: null, maxTrackSec: 1200 }).window, 0);

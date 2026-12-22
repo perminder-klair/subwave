@@ -24,8 +24,9 @@ import { AIRING_RANK_WEIGHT, freshness, freshnessBiasedOrder, lastAiredMsOf, una
 import { normGenre, genreMatches, genreResolutionWarningOnce, preferGenre, preferEra, inYearRange, preferEnergy, preferEnergyStrict, preferMood, preferVocals, applyStrictLocks, hasEraBound, eraSpan, type YearRange, type VocalMode } from './show-filter.js';
 import { explicitGate } from './explicit-policy.js';
 import { describeTempoWindow, hotMixOf, hotMixRankTarget, nearestTempoFallback, tempoWindowFor, type TempoWindow } from './hot-mix-policy.js';
-import { PHRASE_READY_FLAG, phraseReadyBarsOf } from './phrase-ready-policy.js';
-import { orderPhraseReady, phraseReadyTiers } from './phrase-ready.js';
+import { PHRASE_READY_FLAG, phraseReadyBarsOf, preferPhraseReady } from './phrase-ready-policy.js';
+import { phraseReadyTiers } from './phrase-ready.js';
+import { chooseOnHotMix, type HotMixFacts } from './hot-mix-facts.js';
 import { showRunPosition } from '../broadcast/show-boundary.js';
 import { resolveShowPlaylistPool, resolveExcludedPlaylistIds, type PlaylistPool } from './show-playlist.js';
 import { allowsMoodPlaylistDiscovery } from './discovery-policy.js';
@@ -159,14 +160,14 @@ function analysisFor(t: Candidate, hotMix = false): { bpm: number | null; key: s
 
 // Soft re-rank, never a filter: random base nudged up for tempo/harmonic
 // compatibility and freshness. Key compares the pair the transition meets.
-function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex, hotMix = false): Candidate[] {
+function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex, analysisOf: (t: Candidate) => ReturnType<typeof analysisFor>): Candidate[] {
   const now = Date.now();
   const hasAnchor = current.bpm != null || current.key != null;
   return pool
     .map((t) => {
       const compat = hasAnchor
         ? (() => {
-            const a = analysisFor(t, hotMix);
+            const a = analysisOf(t);
             return 0.4 * bpmCompat(current.bpm, a.bpm) + 0.3 * keyCompat(current.keyEnd ?? current.key, a.keyStart ?? a.key);
           })()
         : 0;
@@ -572,7 +573,6 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
 
   // Cap per artist; a strict playlist anchor is intentionally single-artist.
   const MAX_PER_ARTIST = episodeSource || strictPlaylist ? Infinity : 3;
-  const perArtist = new Map<string, number>();
   // Soft re-rank runs BEFORE the cap so compatible tracks survive the slice. In
   // a Hot Mix pick it aims at the window's anchor tempo (the curve's, with one)
   // and the predecessor's key, every tempo through the Hot Mix resolver.
@@ -588,42 +588,50 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // Hot Mix: the window, or never-starve to the nearest tempos (compatible key
   // first among near-equals). This is the wider scope behind the agent's hard
   // window, so it keeps the music going rather than leaving the slot empty.
-  let mixable = longEnough;
-  let tempoRelaxed = false;
-  if (tempoWindow) {
-    const anchorKey = predecessorAnalysis ? (predecessorAnalysis.keyEnd ?? predecessorAnalysis.key) : null;
-    const fit = nearestTempoFallback(longEnough, tempoWindow, (t) => {
-      const a = analysisFor(t, true);
-      return { bpm: a.bpm, key: a.keyStart ?? a.key };
-    }, anchorKey);
-    mixable = fit.tracks;
-    tempoRelaxed = fit.relaxed && longEnough.length > 0;
-  }
-  // Hot Mix's phrase-ready preference (music/phrase-ready-policy.ts): after the
-  // soft re-rank, which it keeps within each tier, and before the cap.
-  const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), hotMix);
   const phraseReadyBars = showFilter?.phraseReadyBars ?? null;
-  const final = filterPickerCandidates(phraseReadyBars == null ? ranked : orderPhraseReady(ranked, phraseReadyBars).tracks, {
-    recentIds,
-    recentKeys,
-    recentArtistRoots,
-    // The SAME queue.recentAlbumKeys set the agent path's guard uses.
-    recentAlbums,
-    // Pool sources are mostly raw Subsonic children with no compilation flag.
-    albumKeyOf: albumKeyFor,
-    hardRecentIds,
-    hardRecentKeys,
-    artistCounts: perArtist,
-    maxPerArtist: MAX_PER_ARTIST,
-    cap: CANDIDATE_CAP,
-    // Empty except on the agent path's artist-guard rescue (#1187). Enforced
-    // inside the filter so the relaxation cascade keeps walking.
-    blockedArtists,
-    // The spacing rescue (#2688) stops where artist spacing would relax. Both
-    // flags: the cascade's last stage drops the track guard AND spacing.
-    allowArtistRelaxation: !requireFreshArtist,
-    allowTrackRelaxation: !requireFreshArtist,
-  });
+  const choose = (facts: HotMixFacts | null) => {
+    const analysisOf = (t: Candidate) => (hotMix ? { ...analysisFor(t), bpm: facts!.tempoOf(t) } : analysisFor(t));
+    let mixable = longEnough;
+    let tempoRelaxed = false;
+    if (tempoWindow) {
+      const anchorKey = predecessorAnalysis ? (predecessorAnalysis.keyEnd ?? predecessorAnalysis.key) : null;
+      const fit = nearestTempoFallback(longEnough, tempoWindow, (t) => {
+        const a = analysisOf(t);
+        return { bpm: a.bpm, key: a.keyStart ?? a.key };
+      }, anchorKey);
+      mixable = fit.tracks;
+      tempoRelaxed = fit.relaxed && longEnough.length > 0;
+    }
+    // Hot Mix's phrase-ready preference (music/phrase-ready-policy.ts): after the
+    // soft re-rank, which it keeps within each tier, and before the cap.
+    const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), analysisOf);
+    const final = filterPickerCandidates(phraseReadyBars == null ? ranked : preferPhraseReady(ranked, facts!.tierOf), {
+      recentIds,
+      recentKeys,
+      recentArtistRoots,
+      // The SAME queue.recentAlbumKeys set the agent path's guard uses.
+      recentAlbums,
+      // Pool sources are mostly raw Subsonic children with no compilation flag.
+      albumKeyOf: albumKeyFor,
+      hardRecentIds,
+      hardRecentKeys,
+      artistCounts: new Map<string, number>(),
+      maxPerArtist: MAX_PER_ARTIST,
+      cap: CANDIDATE_CAP,
+      // Empty except on the agent path's artist-guard rescue (#1187). Enforced
+      // inside the filter so the relaxation cascade keeps walking.
+      blockedArtists,
+      // The spacing rescue (#2688) stops where artist spacing would relax. Both
+      // flags: the cascade's last stage drops the track guard AND spacing.
+      allowArtistRelaxation: !requireFreshArtist,
+      allowTrackRelaxation: !requireFreshArtist,
+    });
+    return { final, tempoRelaxed };
+  };
+  // Never-starve scope: an answer whose tempos were still changing is kept.
+  const { final, tempoRelaxed } = hotMix || phraseReadyBars != null
+    ? await chooseOnHotMix(longEnough, { tempo: hotMix, bars: phraseReadyBars }, choose, (a) => a.final, (a) => a)
+    : choose(null);
 
   // Strict-genre diagnostics; `resolved` is null when no genre mapped to a tag.
   let strictInfo: { requested: string; resolved: string | null; matched: number; total: number; warnings: string[] } | null = null;

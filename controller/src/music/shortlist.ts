@@ -7,7 +7,8 @@ import { PICKER_TOOL_TIMEOUT_MS } from '../llm/internal/tools/picker/defs.js';
 import { buildPickerTools, type PickerScope } from '../llm/tools.js';
 import { SHORTLIST_PASSES_BOUNDS, SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import * as library from './library.js';
-import { orderPhraseReady } from './phrase-ready.js';
+import { chooseOnHotMix, type HotMixFacts } from './hot-mix-facts.js';
+import { preferPhraseReady } from './phrase-ready-policy.js';
 import { mixCompat, type Analysis } from './mix.js';
 import { artistCreditsOverlap, artistRootKey, creditInRoots, filterPickerCandidates } from './recency.js';
 import { type YearRange, hasEraBound } from './show-filter.js';
@@ -370,17 +371,25 @@ export async function buildShortlist(context: ShortlistPlanningContext, offers: 
     offers,
   });
   const bars = context.scope.phraseReadyBars;
-  if (!context.transitionTarget) {
-    return bars == null ? result : { ...result, candidates: orderPhraseReady(result.candidates, bars).tracks };
-  }
-  // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
-  const fit = orderByTransitionFit(result.candidates, context.transitionTarget, (candidate) => library.pickAnalysisFor(candidate, !!context.scope.tempoWindow), offers);
-  return {
-    ...result,
+  const hotMix = !!context.scope.tempoWindow;
+  const target = context.transitionTarget;
+  if (!target && bars == null) return result;
+  const order = (facts: HotMixFacts | null) => {
+    // A Hot Mix pick orders on the Hot Mix resolver's tempo (library.mixTempoFor).
+    const fit = target ? orderByTransitionFit(result.candidates, target, (candidate) => {
+      const analysis = library.pickAnalysisFor(candidate, false);
+      return hotMix ? { ...analysis, bpm: facts!.tempoOf(candidate) } : analysis;
+    }, offers) : result.candidates;
     // Then, with the show's phrase-ready preference, the tracks a phrase mix
     // can place first, each tier in fit order (music/phrase-ready-policy.ts).
-    candidates: bars == null ? fit : orderPhraseReady(fit, bars).tracks,
+    return bars == null ? fit : preferPhraseReady(fit, facts!.tierOf);
   };
+  // An order, not a filter: one whose facts were still changing is kept. The
+  // head of the list is what the order is for, so that is what is checked.
+  const candidates = hotMix || bars != null
+    ? await chooseOnHotMix(result.candidates, { tempo: hotMix, bars }, order, list => list.slice(0, 8), list => list)
+    : order(null);
+  return { ...result, candidates };
 }
 
 // How many sources journeyCompanions runs: what the Shortlist's default plan

@@ -27,7 +27,7 @@ export default definePickerTool({
         try {
           await library.load();
           const moodRows = moodPool(mood);
-          const out = collect(moodRows, 8, { preferredEnergy: energy ?? undefined });
+          const out = await collect(moodRows, 8, { preferredEnergy: energy ?? undefined });
           if (out.length) return out;
           if (moodRows.length === 0) {
             const covered = Object.keys(library.stats().byMood || {}).join(', ');

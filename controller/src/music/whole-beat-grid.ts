@@ -30,7 +30,7 @@ import {
 } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid, parseStoredWholeBeatGrid } from './beat-grid-codec.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrackLite, requireDb, stemBeatsCuesReady, barStructuresReady } from './library-db.js';
+import { getDb, getDbNonce, getTrackLite, requireDb, statementFor, stemBeatsCuesReady, barStructuresReady } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
@@ -163,7 +163,7 @@ const EVIDENCE_COLUMNS = `t.file_size AS bytes, g.revision, g.grid_json AS gridJ
 // while the switch is off or the library is not open.
 export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined {
   if (!wholeBeatGridEnabled() || !getDb()) return undefined;
-  return requireDb().prepare(`
+  return statementFor(`
     SELECT ${EVIDENCE_COLUMNS}
     FROM tracks t LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id WHERE t.id = ?
   `).get(trackId) as GridEvidenceRow | undefined;

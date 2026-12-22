@@ -19,7 +19,7 @@
 // grid) makes the stamp differ, and the row is then unread and due again.
 
 import type Database from 'better-sqlite3';
-import { requireDb } from './handle.js';
+import { requireDb, statementFor } from './handle.js';
 
 export interface BarStructureRow {
   stamp: string;
@@ -75,7 +75,7 @@ export function ensureBarStructures(d: Database.Database): void {
 }
 
 export function barStructureRow(trackId: string): BarStructureRow | undefined {
-  return requireDb().prepare('SELECT stamp, status, reason, attempts, bars, phase, phase_attempts AS phaseAttempts FROM track_bar_structures WHERE track_id = ?')
+  return statementFor('SELECT stamp, status, reason, attempts, bars, phase, phase_attempts AS phaseAttempts FROM track_bar_structures WHERE track_id = ?')
     .get(trackId) as BarStructureRow | undefined;
 }
 

@@ -47,7 +47,6 @@
 // is the same read over the whole library, for the show editor's count, paged
 // and yielding between pages, kept as a snapshot.
 
-import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import {
   cachedWholeBeatGridEvidence, evidenceWanted, gridEvidenceOf, gridEvidenceRowFor, storedGridEvidencePage, wholeBeatGridEnabled,
   type GridEvidenceRow, type WholeBeatGridEvidence,
@@ -59,6 +58,7 @@ import type { SeamSide } from './hot-mix-seam.js';
 import { barStructureOwed, readBarStructure, trustedBarLine, type BarStructureRead } from './bar-structure.js';
 import { barStructureRow } from './library-db/bar-structure.js';
 import { getDbNonce } from './library-db/handle.js';
+import { sliceYielder } from '../util/slice-yielder.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 
@@ -179,7 +179,7 @@ function barLinesOwed(trackId: string, row: GridEvidenceRow, headBpm: number | n
 // as of `at`. `tracks` counts the grids read, `barLinesOwed` those that still
 // want the bar-line job, `library` names the open library.
 export interface HotMixTempoCensus { at: number; library: string; tracks: number; barLinesOwed: number; tempos: Map<string, number> }
-const CENSUS_PAGE = 200;
+const CENSUS_PAGE = 50;
 // A census this old is counted again on the next ask.
 export const CENSUS_MAX_AGE_MS = 10 * 60_000;
 let census: HotMixTempoCensus | null = null;
@@ -198,8 +198,10 @@ export function expireHotMixCensus(): void {
   expired++;
 }
 
-// Count every stored grid once, a page at a time, yielding between pages so a
-// first count over a large library never holds the event loop.
+// Count every stored grid once, a page at a time, yielding by elapsed time (a
+// first count fits every grid) so it never holds the event loop. A row is
+// judged as its page read it, and its memo entry is keyed on that row, so one
+// that changed meanwhile is judged again by its next reader.
 export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
   const library = getDbNonce();
   const asked = expired;
@@ -207,7 +209,9 @@ export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
   let tracks = 0;
   let owed = 0;
   let after = '';
-  for (;;) {
+  const pause = sliceYielder();
+  // Another library opened meanwhile: the pages left would be its own.
+  while (library === getDbNonce()) {
     const page = storedGridEvidencePage(after, CENSUS_PAGE);
     if (!page.length) break;
     for (const row of page) {
@@ -215,10 +219,11 @@ export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
       const head = hotMixHeadBpm(row.headBpm);
       const bpm = memoTempo(row.trackId, row, head);
       if (bpm != null) tempos.set(row.trackId, bpm);
+      if (pause.due()) await pause.now();
       if (barLinesOwed(row.trackId, row, head)) owed++;
+      if (pause.due()) await pause.now();
     }
     after = page[page.length - 1].trackId;
-    await yieldToLoop();
   }
   const counted = { at: Date.now(), library, tracks, barLinesOwed: owed, tempos };
   if (asked === expired && library === getDbNonce()) census = counted;

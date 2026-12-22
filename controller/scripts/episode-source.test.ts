@@ -301,7 +301,7 @@ test('a server without albumArtists credits the artist through the album record\
 test('every picker discovery result intersects the artist source before seen; artist caps yield and track recency holds', async () => {
   const source = await resolveArtistEpisodeSource('artist', show(), 'episode-picker');
   const context = buildPickerContext(pickerScope({ episodeSource: source, hardRecentIds: new Set(['one']) }));
-  assert.deepEqual(context.collect([...source.tracks, { id: 'outsider', title: 'Other', artist: 'Artist Junior' }]).map(row => row.id), ['two']);
+  assert.deepEqual((await context.collect([...source.tracks, { id: 'outsider', title: 'Other', artist: 'Artist Junior' }])).map(row => row.id), ['two']);
   assert.equal(context.seen.has('outsider'), false);
   const tools = buildPickerTools({ episodeSource: source });
   assert.ok(tools.tools.episodeArtistTracks);

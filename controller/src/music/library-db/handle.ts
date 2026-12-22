@@ -55,6 +55,19 @@ export function requireDb(): Database.Database {
   return db;
 }
 
+// One prepared statement per SQL text and handle, for a read made once per
+// candidate: a prepare() per call left thousands of statements to finalise, and
+// that alone paused a pick for ~30 ms at a time (hot-mix-facts.ts).
+const statements = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+export function statementFor(sql: string): Database.Statement {
+  const d = requireDb();
+  let known = statements.get(d);
+  if (!known) statements.set(d, known = new Map());
+  let s = known.get(sql);
+  if (!s) known.set(sql, s = d.prepare(sql));
+  return s;
+}
+
 export function getEmbeddingDim(): number | null {
   return currentEmbeddingDim;
 }

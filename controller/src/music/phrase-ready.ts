@@ -11,7 +11,7 @@
 import { hotMixHeadBpm, hotMixStructureFor, hotMixStructureKey } from './hot-mix-grid.js';
 import * as library from './library.js';
 import { resolveSilenceTrim } from './silence-trim.js';
-import { phraseReadyVerdict, preferPhraseReady, type PhraseReadyTier } from './phrase-ready-policy.js';
+import { phraseReadyVerdict, type PhraseReadyTier } from './phrase-ready-policy.js';
 
 const VERDICTS_MAX = 20_000;
 const verdicts = new Map<string, { key: string; tier: PhraseReadyTier }>();
@@ -30,7 +30,7 @@ export function phraseReadyTierOf(track: unknown, bars: number): PhraseReadyTier
   const id = typeof c?.id === 'string' ? c.id : '';
   if (!id) return 2;
   try {
-    const head = hotMixHeadBpm(library.get(id)?.bpm, c!.bpm);
+    const head = hotMixHeadBpm(library.storedBpm(id), c!.bpm);
     const measured = hotMixStructureKey(id, head);
     if (measured == null) return 2;
     // The cue-in the queue plans the seam with: the trim of the track as a
@@ -58,10 +58,4 @@ export function phraseReadyTiers(tracks: readonly unknown[], bars: number): Map<
     if (typeof id === 'string' && id && !out.has(id)) out.set(id, phraseReadyTierOf(t, bars));
   }
   return out;
-}
-
-// The list in tier order, with the tiers it was ordered on. A fresh array.
-export function orderPhraseReady<T>(tracks: readonly T[], bars: number): { tracks: T[]; tiers: Map<string, PhraseReadyTier> } {
-  const tiers = phraseReadyTiers(tracks, bars);
-  return { tracks: preferPhraseReady(tracks, (t) => tiers.get((t as Candidate)?.id as string) ?? 2), tiers };
 }
