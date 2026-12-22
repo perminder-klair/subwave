@@ -17,7 +17,6 @@ import {
   beatThisPreprocessingState,
   parseBeatGridProvenance,
   wholeGridModelReadable,
-  wholeGridModelState,
   wholeGridPreprocessingReadable,
   wholeTrackBeatGridSchema,
   wholeTrackBeatGridSchemaFor,
@@ -142,13 +141,6 @@ test('a preprocessing upgrade keeps older grids readable; only a revoked version
   assert.equal(wholeGridPreprocessingReadable(1, after('older')), true);
   assert.equal(wholeGridPreprocessingReadable(1, after('revoked')), false);
   assert.equal(readStored({ ...base, preprocessingVersion: 1.5 }), false);
-});
-
-test('a parsed grid names its model state, so a consumer can tell current from older', () => {
-  const parsed = wholeTrackBeatGridSchema.parse(base);
-  assert.equal(wholeGridModelState(parsed), 'current');
-  const older = BEAT_THIS_MODEL_REGISTER.map(e => (e.sha256 === FINAL0_RELEASE ? { ...e, state: 'older' as const } : e));
-  assert.equal(wholeGridModelState(parsed, older), 'older');
 });
 
 test('window provenance reads any registered, non-revoked preprocessing version', () => {

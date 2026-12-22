@@ -101,18 +101,6 @@ export function wholeGridPreprocessingReadable(
   return readableState(beatThisPreprocessingState(version, register));
 }
 
-/**
- * The model state of a parsed grid, so a consumer can tell a grid the current
- * model measured from one an older model did ('current' or 'older'; a grid
- * that parsed is never 'revoked' or unregistered under the same register).
- */
-export function wholeGridModelState(
-  grid: { model: string; modelSha256: string },
-  register: readonly BeatThisModelEntry[] = BEAT_THIS_MODEL_REGISTER,
-): BeatThisRegisterState | null {
-  return beatThisModelState(grid.model, grid.modelSha256, register);
-}
-
 export const beatGridProvenanceSchema = z.object({
   version: z.literal(1),
   backend: z.literal('beat-this-onnx'),

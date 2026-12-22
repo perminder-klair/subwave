@@ -45,41 +45,38 @@ READABLE_STATES = ("current", "older")
 PREPROCESSING_VERSION = next(version for version, state in PREPROCESSING_REGISTER if state == "current")
 
 
-# Each helper reads the module's register at call time (register=None), so a
-# test can stand a different register in for an upgrade with patch.object.
-def model_state(sha256, register=None):
+# Each helper reads the module's register at call time, so a test can stand a
+# different register in for an upgrade with patch.object.
+def model_state(sha256):
     """The register's (model, state) for this file, or None when unregistered."""
-    entries = MODEL_REGISTER if register is None else register
-    return next(((name, state) for name, digest, state in entries if digest == sha256), None)
+    return next(((name, state) for name, digest, state in MODEL_REGISTER if digest == sha256), None)
 
 
-def model_name_for_sha256(sha256, register=None):
+def model_name_for_sha256(sha256):
     """The model name of a registered, non-revoked file (labels and
     provenance), else None."""
-    found = model_state(sha256, register)
+    found = model_state(sha256)
     return found[0] if found and found[1] in READABLE_STATES else None
 
 
-def model_may_measure(sha256, register=None):
+def model_may_measure(sha256):
     """Only a current file measures a whole-track grid."""
-    found = model_state(sha256, register)
+    found = model_state(sha256)
     return bool(found) and found[1] == "current"
 
 
-def grid_model_readable(model, sha256, register=None):
+def grid_model_readable(model, sha256):
     """A stored grid from this model file is read: registered under that
     model name and not revoked."""
-    entries = MODEL_REGISTER if register is None else register
     return any(name == model and digest == sha256 and state in READABLE_STATES
-               for name, digest, state in entries)
+               for name, digest, state in MODEL_REGISTER)
 
 
-def preprocessing_readable(version, register=None):
+def preprocessing_readable(version):
     """A stored grid from this preprocessing version is read: registered and
     not revoked. A bool is not a version."""
-    entries = PREPROCESSING_REGISTER if register is None else register
     return type(version) is int and any(
-        v == version and state in READABLE_STATES for v, state in entries)
+        v == version and state in READABLE_STATES for v, state in PREPROCESSING_REGISTER)
 
 
 BT_SR = 22050
