@@ -485,6 +485,22 @@ alongside `engines: [...]` (what it can speak with right now), so you can
 confirm the selection took. An empty or all-typo value falls back to loading
 both, so a bad entry never silently disables all heavy TTS.
 
+### PocketTTS languages
+
+PocketTTS speaks English, French, German, Italian, Spanish, Portuguese and
+Dutch, with one model for each. The **language set on the DJ** (Personas) picks
+the model; a blank language, or one not on that list, uses English. The voice
+doesn't matter here: any built-in voice can speak any of them, in its own accent.
+To force one language for every PocketTTS line, set **Settings → Voice → Model
+language override**.
+
+The first line in a new language downloads its model (about 220 MB), and that one
+line may air in the rescue voice while it does. Each language in use takes about
+420 MB of RAM, up to three at once.
+
+None of the 27 built-in voices needs a Hugging Face token. Only a voice you clone
+from your own `.wav` does (`HF_TOKEN`).
+
 ### A house Chatterbox voice for personas that have none
 
 Chatterbox clones a voice from a reference WAV, and normally each persona

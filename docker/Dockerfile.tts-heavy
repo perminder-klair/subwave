@@ -158,6 +158,7 @@ COPY docker/tts-heavy/server.py /app/server.py
 # including the on-air leveller both import from beside them.
 COPY controller/scripts/chatterbox_worker.py /app/workers/chatterbox_worker.py
 COPY controller/scripts/pocket_tts_worker.py /app/workers/pocket_tts_worker.py
+COPY controller/scripts/pocket_tts_runtime.py /app/workers/pocket_tts_runtime.py
 COPY controller/scripts/voice_level.py /app/workers/voice_level.py
 # Import check against the FINAL system libraries: each venv's own smoke test
 # runs before the toolchain purge, so a runtime library the purge's

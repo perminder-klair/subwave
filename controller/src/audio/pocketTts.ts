@@ -210,7 +210,11 @@ function resolveVoice(value?: string): { voice: string; referenceWav: string } {
 
 export async function speak(
   text: string,
-  { outPath: customPath, voice }: { outPath?: string; voice?: string } = {},
+  { outPath: customPath, voice, modelLanguage }: {
+    outPath?: string;
+    voice?: string;
+    modelLanguage?: string;
+  } = {},
 ): Promise<string> {
   const { id, outPath } = await resolveTtsOutPath(text, customPath);
 
@@ -223,6 +227,7 @@ export async function speak(
       out: outPath,
       voice: resolvedVoice,
       referenceWav,
+      modelLanguage,
     });
   }
 
@@ -230,6 +235,7 @@ export async function speak(
   const msg = await w.send(id, {
     text: text.trim(),
     voice: resolvedVoice,
+    model_language: modelLanguage || 'english',
     reference_wav: referenceWav,
     out: outPath,
   });

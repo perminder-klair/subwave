@@ -635,6 +635,7 @@ class SpeakRequest(BaseModel):
     text: str
     voice: str = ""
     reference_wav: str = ""
+    model_language: str = "english"
     out: str
 
 
@@ -735,6 +736,7 @@ async def speak(req: SpeakRequest):
             "id": "1",
             "text": text,
             "voice": req.voice or POCKET_TTS_DEFAULT_VOICE,
+            "model_language": req.model_language or "english",
             # Reference WAV for zero-shot cloning (#213); the worker treats an
             # empty value as "use the built-in voice".
             "reference_wav": req.reference_wav or "",

@@ -148,7 +148,7 @@ RUN if [ "$WITH_POCKETTTS" = "1" ]; then \
         torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 "tokenizers<1" && \
       HF_TOKEN="$HF_TOKEN" HUGGING_FACE_HUB_TOKEN="$HF_TOKEN" \
         /opt/pocket-tts/venv/bin/python -c \
-        "from pocket_tts import TTSModel; m = TTSModel.load_model(); print('voice_cloning=' + str(getattr(m, 'has_voice_cloning', None)))" && \
+        "from pocket_tts import TTSModel; m = TTSModel.load_model(language='english'); print('voice_cloning=' + str(getattr(m, 'has_voice_cloning', None)))" && \
       find /opt/pocket-tts/venv -depth -type d -name __pycache__ -exec rm -rf {} + && \
       SP=/opt/pocket-tts/venv/lib/python3.11/site-packages && \
       rm -rf "$SP/torch/include" "$SP/torch/test" ; \
