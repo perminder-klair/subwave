@@ -10,7 +10,8 @@ import * as queueEdit from './queue-edit-policy.js';
 import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
 import { basename } from 'node:path';
 import { config, STATE_DIR } from '../config.js';
-import { writeFileAtomic } from '../util/atomic-file.js';
+import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
+import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
@@ -877,7 +878,16 @@ class Queue {
 
   persistNow() {
     if (this._persistTimer) { clearTimeout(this._persistTimer); this._persistTimer = null; }
-    return this.writeQueue(JSON.stringify({
+    this._queueWrites++;
+    return this.writeQueue(this.serializeQueue()).finally(() => { this._queueWrites--; });
+  }
+
+  // Async saves in flight, which an exit would lose.
+  private _queueWrites = 0;
+  private _recentPlaysWrites = 0;
+
+  private serializeQueue(): string {
+    return JSON.stringify({
       upcoming: this.upcoming,
       current: this.current,
       history: this.history,
@@ -886,7 +896,21 @@ class Queue {
       tracksSinceOverlay: this._tracksSinceOverlay,
       lastRotateJingle: this._lastRotateJingle,
       savedAt: new Date().toISOString(),
-    }, null, 2));
+    }, null, 2);
+  }
+
+  /** Write the saves still waiting on their debounce, at exit
+   *  (state-flush.ts). Nothing pending writes nothing: a stop before recover()
+   *  has run must not replace queue.json with an empty queue. */
+  flushOnExit(): void {
+    if (this._persistTimer || this._queueWrites > 0) {
+      if (this._persistTimer) { clearTimeout(this._persistTimer); this._persistTimer = null; }
+      writeFileAtomicSync(config.queue.file, this.serializeQueue());
+    }
+    if (this._recentPlaysTimer || this._recentPlaysWrites > 0) {
+      if (this._recentPlaysTimer) { clearTimeout(this._recentPlaysTimer); this._recentPlaysTimer = null; }
+      writeFileAtomicSync(config.queue.recentPlaysFile, JSON.stringify(this._recentPlays, null, 2));
+    }
   }
 
   // Write the rolling recent-plays sidecar. Separate from `persist()` because
@@ -896,11 +920,14 @@ class Queue {
     if (this._recentPlaysTimer) return;
     this._recentPlaysTimer = setTimeout(async () => {
       this._recentPlaysTimer = null;
+      this._recentPlaysWrites++;
       try {
         await writeFileAtomic(config.queue.recentPlaysFile,
           JSON.stringify(this._recentPlays, null, 2));
       } catch (err) {
         console.error('[queue] recent-plays persist failed:', (err as Error).message);
+      } finally {
+        this._recentPlaysWrites--;
       }
     }, 500);
   }
@@ -7661,6 +7688,22 @@ class Queue {
     return this.stemOutputStarts.get(clipPath);
   }
 
+  // One watcher step that must not cost the steps after it: a throw while
+  // handling a track start used to skip that tick's drain, deadline pick and
+  // auto-return. Logged at most once a minute per step, since a fault that
+  // stays would otherwise repeat every 1.5s.
+  private watcherStep(name: string, step: () => void) {
+    try {
+      step();
+    } catch (err) {
+      let limiter = this._watcherWarnings.get(name);
+      if (!limiter) this._watcherWarnings.set(name, limiter = warnLimiter(60_000));
+      const line = `Now-playing watcher: ${name} failed: ${(err as Error)?.message ?? String(err)}`;
+      if (limiter.warn(`[queue] ${line}\n${(err as Error)?.stack ?? ''}`)) this.log('error', line);
+    }
+  }
+  private readonly _watcherWarnings = new Map<string, WarnLimiter>();
+
   startWatcher() {
     const tick = async () => {
       this._nowPlaying = await this.readNowPlayingFromDisk();
@@ -7677,25 +7720,25 @@ class Queue {
           this.persist();
         }
       }
-      this.onTrackStarted(this._nowPlaying);
-      this.recheckJingleSeam();
+      this.watcherStep('track start', () => this.onTrackStarted(this._nowPlaying));
+      this.watcherStep('jingle seam', () => this.recheckJingleSeam());
       // Beds ride the same tick rather than a poller of their own — a bed's
       // start is a track-boundary event like any other, and the 1.5s cadence is
       // already inside the head budget bed-policy sizes the bed with.
-      this.onBedStarted();
-      this.onPauseTalkStarted();
+      this.watcherStep('bed start', () => this.onBedStarted());
+      this.watcherStep('pause-talk start', () => this.onPauseTalkStarted());
       void this.maybeAirJingleOverlay();
       // Pair-aware transitions: the deadline pick + a drain re-run every
       // tick. Drain holds are time-gated, and push() only fires the drain on
       // mutation — the clock advancing past a deadline has to re-trigger it
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       void this.maybePrepareQueuedBeatGrid().catch(() => {}); // Optional work stays off the handoff path.
-      this.maybeDeadlinePick();
+      this.watcherStep('deadline pick', () => this.maybeDeadlinePick());
       void this.drainToLiquidsoap();
       // Auto-return (S19) rides this tick rather than a timer of its own: the
       // deadline moves with every press and every queue change, and 1.5s is
       // well inside a clock counted in minutes.
-      this.maybeAutoReturn();
+      this.watcherStep('auto-return', () => this.maybeAutoReturn());
     };
     void tick();
     setInterval(tick, NOW_PLAYING_POLL_MS);

@@ -55,7 +55,7 @@ import { VERBATIM_META } from './prompt-memory.js';
 import { scheduledTalkAir, talkOnlyBetweenTracks, withTalkAir } from './talk-air.js';
 import { mayReplacePendingTalk, type PendingTalk } from './queue/kinds.js';
 import { talkTickPlan, type TalkAir, type TalkKind, type TalkPlan } from './talk-scheduler.js';
-import { djCallsAllowed } from './listeners.js';
+import { djCallsAllowed, trimHistory as trimListenerHistory } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { optionalSegmentsAllowed } from './dj-budget.js';
 import { agenticTick, skillCatalog, runCapability } from '../skills/_agent.js';
@@ -1321,6 +1321,12 @@ async function cleanup() {
     if (removed) queue.log('scheduler', `Cleanup: pruned ${removed} old event log file(s)`);
   } catch (err) {
     queue.log('error', `Event log prune failed: ${err.message}`);
+  }
+  try {
+    const removed = await trimListenerHistory();
+    if (removed) queue.log('scheduler', `Cleanup: dropped ${removed} listener-history row(s) past their retention`);
+  } catch (err) {
+    queue.log('error', `Listener history trim failed: ${err.message}`);
   }
   // Archive retention. 0 (the default) keeps everything.
   try {
