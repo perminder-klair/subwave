@@ -15,7 +15,9 @@ import { Advanced } from './section-chrome';
 import { ProviderPicker } from '../llm/ProviderPicker';
 import { ModelCombobox } from '../llm/ModelCombobox';
 import { EMBED_MODEL_SUGGESTIONS, LLM_ENV_VARS, llmProviderLabel } from '../llm/providerMeta';
-import { EMBEDDING_PROVIDER_IDS } from '../../../lib/schemas.generated';
+import {
+  EMBEDDING_PROVIDER_IDS, ORIGINAL_YEAR_RETRY_DAYS_BOUNDS, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
+} from '../../../lib/schemas.generated';
 import { cn } from '../../../lib/cn';
 import { HeaderRowsEditor } from './LlmSection';
 import { effectiveCompatMode } from './compat-mode';
@@ -116,6 +118,10 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
           discogsTags: e.enrichment.discogsTags,
           lyrics: e.enrichment.lyrics,
+          // A cleared box is the default; 0 is a value (never ask again).
+          originalYearRetryDays: e.enrichment.originalYearRetryDays.trim() === ''
+            ? ORIGINAL_YEAR_RETRY_DAYS_DEFAULT
+            : Number(e.enrichment.originalYearRetryDays),
         },
         // Write only when typed; getRedacted()'s 'set' sentinel is ignored
         // server-side, so it never overwrites the stored key.
@@ -991,6 +997,37 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           </div>
 
           <div className="field">
+            <Label htmlFor="original-year-retry-days">Ask again for missing original years</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="original-year-retry-days"
+                type="number"
+                min={ORIGINAL_YEAR_RETRY_DAYS_BOUNDS.min}
+                max={ORIGINAL_YEAR_RETRY_DAYS_BOUNDS.max}
+                step={1}
+                value={e.enrichment.originalYearRetryDays}
+                onChange={(ev: ChangeEvent<HTMLInputElement>) => {
+                  const v = ev.target.value;
+                  setForm(f => ({
+                    ...f,
+                    embedding: {
+                      ...f.embedding,
+                      enrichment: { ...f.embedding.enrichment, originalYearRetryDays: v },
+                    },
+                  }));
+                }}
+                className="max-w-[100px]"
+              />
+              <span className="text-[14px] text-muted">days</span>
+            </div>
+            <div className="field-hint">
+              When no source knew a song&rsquo;s original year, ask again after this many days: MusicBrainz
+              and Discogs add releases all the time. The station does this by itself, up to 200 songs a day.
+              0 means never ask again.
+            </div>
+          </div>
+
+          <div className="field">
             <Label>Discogs token (original years, Discogs tags)</Label>
             <div className="flex flex-wrap items-center gap-2">
               <Input
@@ -1011,8 +1048,9 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
               <code>MUSICBRAINZ_URL</code>) for each song&rsquo;s original year.
               With a token, Discogs is asked when MusicBrainz has none. Create one
               under Discogs &rarr; Settings &rarr; Developers (free). Stored in{' '}
-              <code>state/secrets.env</code>. Tracks already marked &ldquo;not
-              found&rdquo; are asked again only by{' '}
+              <code>state/secrets.env</code>. A new token does not re-ask tracks
+              already marked &ldquo;not found&rdquo;: they wait out the days above, or
+              ask now with{' '}
               <code>npm run analyze -- --facets year --where unmeasurable:not-found</code>.
             </div>
             {discogsTest && <KeyTestResult result={discogsTest} />}

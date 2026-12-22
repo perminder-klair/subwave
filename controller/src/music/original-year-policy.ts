@@ -8,7 +8,8 @@
 //              a confident original year → stored with its source, facet ok
 //   not-found  every source answered and none had a confident match → the track is
 //              checked (original_year_checked_at) and the facet is
-//              'unmeasurable / not-found', terminal at this version
+//              'unmeasurable / not-found'. An observation with a date, not a
+//              property of the track (#2681): it expires, and yearDue says when
 //   error      the question was never answered (timeout, network, HTTP 5xx or
 //              a 503 rate limit) → nothing is stamped on the track, the facet
 //              is 'failed' and the lookup is retried on a widening schedule
@@ -45,7 +46,8 @@ export type OriginalYearOutcome =
 // attempt: the first retry an hour later (a blip), then a day (an outage),
 // then a week (a long one). YEAR_MAX_ATTEMPTS counts the first failure plus
 // one per delay, so the week-long retry does run; after that many failures the
-// automatic passes stop asking and the track waits for an explicit run
+// track waits out the expiry a not-found answer has (`retryDays`), then starts
+// the same schedule again. With expiry off it waits for an explicit run
 // (`--facets year --where failed`, `--where all`, or `--re-enrich` over it).
 export const YEAR_RETRY_DELAYS_MS: readonly number[] = [
   60 * 60_000,
@@ -57,12 +59,70 @@ export const YEAR_MAX_ATTEMPTS = YEAR_RETRY_DELAYS_MS.length + 1;
 // May a track whose lookup failed `attempts` times, the last at `lastAt`, be
 // asked again automatically at `now`? An unreadable timestamp is not a reason
 // to wait forever: the track is due.
-export function yearRetryDue(attempts: number, lastAt: string | null | undefined, now: number): boolean {
+export function yearRetryDue(
+  attempts: number,
+  lastAt: string | null | undefined,
+  now: number,
+  retryDays = 0,
+): boolean {
   if (!Number.isFinite(attempts) || attempts <= 0) return true;
-  if (attempts >= YEAR_MAX_ATTEMPTS) return false;
-  const last = lastAt ? Date.parse(lastAt) : NaN;
-  if (!Number.isFinite(last)) return true;
-  return now - last >= YEAR_RETRY_DELAYS_MS[attempts - 1];
+  if (attempts >= YEAR_MAX_ATTEMPTS && !(retryDays > 0)) return false;
+  const step = attempts % YEAR_MAX_ATTEMPTS;
+  return elapsed(lastAt, step === 0 ? retryDays * DAY_MS : YEAR_RETRY_DELAYS_MS[step - 1], now);
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+function elapsed(at: string | null | undefined, ms: number, now: number): boolean {
+  const t = at ? Date.parse(at) : NaN;
+  return !Number.isFinite(t) || now - t >= ms;
+}
+
+// The year row's source on a miss stamped before #2288, when a network error
+// was stored as "not found" (library-db/year-reasks.ts marks them, once). The
+// next answer overwrites it, so each is asked again once, expiry on or off.
+export const LEGACY_MISS_SOURCE = 'legacy';
+
+// The most settled answers ('reask' below) the automatic passes ask again in
+// one station day, together: thousands can expire at once, and MusicBrainz
+// allows one request a second. New tracks and failed lookups are not counted.
+export const YEAR_REASKS_PER_DAY = 200;
+
+// A year row (track_facet_status) plus the track's original_year_checked_at.
+export interface YearRowFacts {
+  status: string;
+  version: number;
+  attempts: number;
+  at?: string | null;
+  source?: string | null;
+  checkedAt?: string | null;
+}
+
+// Why an era-suspect track with no year is owed a lookup, in the order the
+// automatic passes ask: never asked, a failure past its delay, then an answer
+// that is asked again (expired, legacy, from an older facet version, or a
+// failure that had used up its retries).
+export type YearDue = 'new' | 'failed' | 'reask';
+export const YEAR_DUE_ORDER: readonly YearDue[] = ['new', 'failed', 'reask'];
+
+// The one rule for which lookups are due: the due query (library-db/facets.ts
+// yearLookupDueIds) and the planner (acoustics-plan.ts) both ask it. null = not
+// owed. A miss's age is the track's checked stamp, never the row's `at`: an
+// upgrade or an era verdict that rewrites the row would restart the clock.
+export function yearDue(
+  row: YearRowFacts | null | undefined,
+  o: { now: number; version: number; retryDays?: number },
+): YearDue | null {
+  if (!row) return 'new';
+  const retryDays = o.retryDays ?? 0;
+  if (row.status === 'failed') {
+    if (row.version < o.version) return 'failed';
+    if (!yearRetryDue(row.attempts, row.at, o.now, retryDays)) return null;
+    return row.attempts > 0 && row.attempts % YEAR_MAX_ATTEMPTS === 0 ? 'reask' : 'failed';
+  }
+  if (row.status !== 'unmeasurable') return null;
+  if (row.version < o.version || row.source === LEGACY_MISS_SOURCE) return 'reask';
+  return retryDays > 0 && elapsed(row.checkedAt, retryDays * DAY_MS, o.now) ? 'reask' : null;
 }
 
 // How long to wait before asking a rate-limited request once more, or null

@@ -974,6 +974,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
