@@ -12,6 +12,7 @@ function bpmReviewWork(db: Database.Database): boolean {
   const hasColumn = (table: string, column: string) =>
     !!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column);
   return !has('table', 'bpm_upgrade') || !has('table', 'bpm_scan')
+    || !hasColumn('bpm_upgrade', 'deferred_json')
     || !has('table', 'bpm_review') || !hasColumn('bpm_review', 'preview_json')
     || !has('table', 'bpm_listening_evidence') || !hasColumn('bpm_listening_evidence', 'choice')
     || !has('index', 'bpm_listening_token');
@@ -37,6 +38,9 @@ export function ensureBpmReviewTable(db: Database.Database) {
         bpm REAL NOT NULL, prior TEXT, token TEXT
       );
       CREATE INDEX IF NOT EXISTS bpm_upgrade_batch ON bpm_upgrade(batch)`);
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('bpm_upgrade') WHERE name='deferred_json'").get()) {
+        db.exec('ALTER TABLE bpm_upgrade ADD COLUMN deferred_json TEXT');
+      }
       db.exec(`CREATE TABLE IF NOT EXISTS bpm_review (
         track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
         stamp TEXT NOT NULL, original_bpm REAL NOT NULL, proposed_bpm REAL NOT NULL,

@@ -161,7 +161,7 @@ test('edge-only apply and undo retain a real outro and reject a stale token', as
   assert.equal(sql.prepare("SELECT outro_json FROM tracks WHERE id='edge'").pluck().get(), outro);
 });
 
-test('conflicting edges without a qualified Track require review and stale decisions are rejected', async () => {
+test('conflicting edges are deferred and an earlier matching review can be restored by undo', async () => {
   const id = 'conflicting-edges';
   db.upsertTrackMeta(id, { title: id, duration: 200 });
   sql.prepare('UPDATE tracks SET bpm=120 WHERE id=?').run(id);
@@ -169,11 +169,27 @@ test('conflicting edges without a qualified Track require review and stale decis
   try {
     assert.ok(review.startBpmReview('preview', 0, [id], () => false));
     await waitForJob();
-    const row = (review.listBpmReviews(0, 500, false, 'review').rows as {id:string; token:string}[]).find(r => r.id === id)!;
-    assert.ok(row);
+    assert.equal(review.bpmReviewJob()?.manual, 0);
+    assert.equal(review.bpmReviewJob()?.deferred, 1);
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
     assert.equal(review.bpmApprovalBatch(0, [id]).count, 0);
-    sql.prepare('UPDATE tracks SET head_bpm=113 WHERE id=?').run(id);
-    assert.equal(review.decideBpm(id, true, 120, 120, true, row.token), false);
+    const previous = JSON.stringify({ reason: 'Head and Tail disagree without a qualified Track', token: 'old' });
+    sql.prepare(`INSERT INTO bpm_review (track_id,stamp,original_bpm,proposed_bpm,origin,preview_json)
+      SELECT id,json_array(rowid,file_size,file_path,duration_sec),bpm,bpm,'librosa',? FROM tracks WHERE id=?`).run(previous, id);
+    sql.prepare(`INSERT INTO bpm_upgrade (track_id,stamp,version,batch,outcome,state,bpm,token)
+      SELECT id,json_array(rowid,file_size,file_path,duration_sec),4,'old','review',
+        json_array(track_bpm,head_bpm,tail_bpm,CASE WHEN json_valid(outro_json) THEN json_extract(outro_json,'$.bpm') END,
+          edge_tail_ms,decoded_duration_ms),bpm,'old' FROM tracks WHERE id=?`).run(id);
+    assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.deferred, 1);
+    assert.equal(db.getTrack(id)?.bpm, 120);
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
+    const saved = sql.prepare('SELECT outcome, deferred_json FROM bpm_upgrade WHERE track_id=?').get(id) as {outcome:string; deferred_json:string};
+    assert.equal(saved.outcome, 'deferred');
+    assert.deepEqual(JSON.parse(saved.deferred_json).values, { track: null, head: 120, tail: 60 });
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+    assert.equal(sql.prepare('SELECT preview_json FROM bpm_review WHERE track_id=?').pluck().get(id), previous);
   } finally {
     comparisonOverride = undefined;
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
@@ -409,7 +425,7 @@ test('new Library tracks assess independent windows without a qualified Track', 
   const outcome = sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck();
   const cases = [
     ['agree', 107.2, 107, undefined, 'current'],
-    ['conflict', 107.2, 150, undefined, 'review'],
+    ['conflict', 107.2, 150, undefined, 'deferred'],
     ['weak', null, null, undefined, 'unavailable'],
     ['silent', null, null, undefined, 'unavailable'],
     ['head-only', 107.2, null, undefined, 'unavailable'],
@@ -472,9 +488,10 @@ test('Library analysis uses the same fresh assessment and preserves individually
     review.startBpmReview('upgrade', 0, [id], () => false);
     await waitForJob();
     assert.equal(review.bpmReviewJob()?.total, 0);
-    comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 121 }, tail: { candidate: 150 } };
-    await measure(id, () => {});
-    const row = (review.listBpmReviews(0, 100, false, 'review').rows as {id: string; token: string}[]).find(r => r.id === id)!;
+    comparisonOverride = { track: { bpm: 121, support: .95 }, head: { candidate: 121 }, tail: { candidate: 121 } };
+    assert.ok(review.startBpmReview('preview', 0, [id], () => false));
+    await waitForJob();
+    const row = (review.listBpmReviews(0, 100, false, 'eligible').rows as {id: string; token: string}[]).find(r => r.id === id)!;
     assert.ok(row);
     assert.ok(review.decideBpm(id, true, 120, 121, true, row.token, undefined, true));
     const count = pulseRequests;
@@ -657,7 +674,7 @@ test('batch undo restores the previous pending review as well as the old reading
   sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
   const read = () => sql.prepare('SELECT preview_json FROM bpm_review WHERE track_id=?').pluck().get(id);
   try {
-    comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: 120 }, tail: { candidate: 60 } };
+    comparisonOverride = { track: { bpm: 119, support: .95 }, head: { candidate: 118 }, tail: { candidate: 120 } };
     assert.ok(review.startBpmReview('preview', 0, [id], () => false));
     await waitForJob();
     const original = read();

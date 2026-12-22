@@ -27,7 +27,7 @@ type Job = {
   mode: 'preview' | 'apply' | 'upgrade' | 'remeasure'; total: number; processed: number; suggested: number;
   protectedGrid: number;
   pulseScored?: number; pulseRefined?: number; pulseFailed?: number;
-  staleTail?: number; durationReconciled?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number;
+  staleTail?: number; durationReconciled?: number; rejectionReasons?: Record<string, number>; reviewed: number; unchanged: number; rejected: number; manual: number; deferred?: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
 type Trust = { categories: Record<string, { total: number; errors: number; halves: number; doubles: number; upper: number; trusted: boolean }>;
@@ -161,6 +161,7 @@ export default function SuspectBpmTab() {
                   ? <>{job.suggested - job.manual} eligible to apply · No BPMs saved</>
                   : <>{job.applied} updated</>}
                 {job.mode !== 'apply' && <> · {job.manual} need manual review · {job.rejected} unavailable</>}
+                {job.deferred != null && job.deferred > 0 && <> · {job.deferred} deferred</>}
                 {job.failed > 0 && <> · {job.failed} failed</>}
               </div>
               {job.waiting && <div>Waiting for quiet time or library maintenance</div>}

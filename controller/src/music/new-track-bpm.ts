@@ -50,6 +50,6 @@ export async function assessFreshLibrosa(id: string, result: LibrosaTempos) {
   const reason = !values.track && values.head && values.tail
     && Math.abs(values.head / values.tail - 1) > .05 ? 'Head and Tail disagree without a qualified Track' : null;
   // A single edge describes its own window. It cannot establish Track BPM.
-  const catalogue = values.track ?? (values.head && values.tail ? values.head : null);
+  const catalogue = values.track ?? (!reason && values.head && values.tail ? values.head : null);
   return { values, score, reason, correction, catalogue };
 }

@@ -298,20 +298,22 @@ type Job = {
   protectedGrid: number;
   staleTail: number; durationReconciled: number; rejectionReasons: Record<string, number>;
   pulseScored: number; pulseRefined: number; pulseFailed: number; tailRejectionReasons: Record<string, number>;
-  reviewed: number; unchanged: number; rejected: number; manual: number;
+  reviewed: number; unchanged: number; rejected: number; manual: number; deferred: number;
   applied: number; skipped: number; failed: number; waiting: boolean; error: string | null;
 };
 let job: Job | null = null;
 
 // A version belongs to the recording and the actual saved readings. A new
 // file, changed grid or later acoustic write invalidates it without a reset.
-const BPM_VERSION = 4;
-// Version 3 results with a qualified Track, or with no automatic change,
-// already follow the missing-edge policy. Revisit only its Track fallbacks.
-const currentUpgrade = `(u.version = ${BPM_VERSION} OR (u.version = 3
-  AND (t.track_bpm IS NOT NULL OR u.outcome != 'current'))) AND u.stamp = ${BPM_STAMP_SQL}
+const BPM_VERSION = 5;
+// A valid saved state can still be undone after a policy version changes.
+const currentUpgrade = `u.version IN (3, 4, ${BPM_VERSION}) AND u.stamp = ${BPM_STAMP_SQL}
   AND u.revision IS g.revision AND u.bpm = t.bpm AND u.state = ${state}
   AND (u.token IS NULL OR u.token = json_extract(r.preview_json, '$.token'))`;
+// Revisit conflicting reviews and version 3 Track fallbacks under the new policy.
+const currentPolicy = `(${currentUpgrade}) AND (u.version = ${BPM_VERSION}
+  OR (u.version = 4 AND (u.outcome != 'review' OR coalesce(json_extract(r.preview_json, '$.reason'), '') != 'Head and Tail disagree without a qualified Track'))
+  OR (u.version = 3 AND u.outcome != 'review' AND (t.track_bpm IS NOT NULL OR u.outcome != 'current')))`;
 
 function upgradeScope(limit: number, ids: string[] | null, force: boolean) {
   const served = servedFilter();
@@ -321,7 +323,7 @@ function upgradeScope(limit: number, ids: string[] | null, force: boolean) {
     LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
     WHERE t.bpm > 0 AND r.decision IS NULL AND NOT ${protectedGrid()}
       ${ids ? 'AND t.id IN (SELECT value FROM json_each(?))' : ''}
-      ${force ? '' : `AND NOT coalesce((${currentUpgrade}), 0)`}
+      ${force ? '' : `AND NOT coalesce((${currentPolicy}), 0)`}
     ORDER BY t.rowid`).all(...(ids ? [JSON.stringify(ids)] : [])) as { id: string }[];
   const available = served ? rows.filter(row => served(row.id)) : rows;
   return limit ? available.slice(0, limit) : available;
@@ -354,6 +356,37 @@ export function bpmScanHistory() {
 function matches(s: Snapshot, now: Snapshot | undefined) {
   return !!now && !now.protectedGrid && now.stamp === s.stamp && now.state === s.state
     && now.bpm === s.bpm && now.revision === s.revision && !isHeld(s.id) && !hasDecision(review(s.id));
+}
+
+// Keep unresolved evidence available for a future targeted measurement.
+// A deferred result never writes catalogue tempos or creates a listening task.
+function commitDeferred(s: Snapshot, result: LibrosaTempos,
+  assessment: NonNullable<Awaited<ReturnType<typeof assessFreshLibrosa>>>, run: Job) {
+  const db = requireDb();
+  return db.transaction(() => {
+    if (!matches(s, snapshot(s.id))) return false;
+    const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL')
+      .get(s.id) as { preview_json: string | null } | undefined;
+    if (priorReview) {
+      let previousReason: string | null = null;
+      try { previousReason = JSON.parse(priorReview.preview_json ?? '{}').reason ?? null; } catch { return false; }
+      if (previousReason !== assessment.reason) return false;
+    }
+    if (run.library && priorReview) db.prepare('INSERT OR IGNORE INTO bpm_scan (id, summary) VALUES (?, ?)')
+      .run(run.batch, JSON.stringify(run));
+    const prior = priorReview ? JSON.stringify({
+      bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, review: priorReview,
+    }) : null;
+    const evidence = JSON.stringify({
+      reason: assessment.reason, values: assessment.values, sourceSha: result.source_sha256,
+    });
+    db.prepare('DELETE FROM bpm_review WHERE track_id = ? AND decision IS NULL').run(s.id);
+    db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
+      (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token, deferred_json)
+      VALUES (?, ?, ?, ?, 'deferred', ?, ?, ?, ?, NULL, ?)`)
+      .run(s.id, s.stamp, BPM_VERSION, run.batch, s.revision, s.state, s.bpm ?? 0, prior, evidence);
+    return true;
+  }).immediate();
 }
 
 function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null,
@@ -488,7 +521,7 @@ export function cancelBpmReview() {
 function newRun(mode: Job['mode']): Job {
   return { batch: randomUUID(), status: 'running', mode, total: 0, processed: 0, suggested: 0,
     protectedGrid: 0, staleTail: 0, durationReconciled: 0, rejectionReasons: {}, tailRejectionReasons: {},
-    pulseScored: 0, pulseRefined: 0, pulseFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0,
+    pulseScored: 0, pulseRefined: 0, pulseFailed: 0, reviewed: 0, unchanged: 0, rejected: 0, manual: 0, deferred: 0,
     applied: 0, skipped: 0, failed: 0, waiting: false, error: null };
 }
 
@@ -525,6 +558,13 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
   if (run.status !== 'running') { run.skipped++; return; }
+  if (assessment?.reason) {
+    if (upgrade && !commitDeferred(s, result, assessment, run)) { run.skipped++; return; }
+    run.pulseScored++;
+    if (assessment.score.switched) run.pulseRefined++;
+    run.deferred++;
+    return;
+  }
   if (!assessment || assessment.catalogue == null) {
     run.rejected++;
     const reason = assessment?.values.tail ? 'tail-only' : assessment?.values.head ? 'head-only'
@@ -633,6 +673,10 @@ export function libraryBpmPass() {
       }).immediate();
       if (!saved) return;
       const now = snapshot(id);
+      if (now && !now.protectedGrid && result && assessment?.reason) {
+        commitDeferred(now, result, assessment, run);
+        return;
+      }
       if (now && !now.protectedGrid && result && !valid(result.track?.bpm) && now.bpm && !result.reason) {
         await measureBpm(now, run, stats, completePath, result);
         return;
