@@ -20,7 +20,7 @@ import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import { dedicationSpeech } from '../alexa/dedications.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowLibraryPoolSliced } from '../music/show-recency.js';
+import { hardRecentFor, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
@@ -31,7 +31,7 @@ import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/ge
 import { ownsPickDirection } from '../music/discovery-policy.js';
 import { genreKeysFor } from '../music/genre-facts.js';
 import { albumKeyFor } from '../music/album-facts.js';
-import { hasEraBound, genreResolutionWarningOnce, type VocalMode } from '../music/show-filter.js';
+import { hasEraBound, genreResolutionWarningOnce } from '../music/show-filter.js';
 import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
@@ -394,26 +394,6 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     genreLock = resolved.length ? resolved : null;
   }
   const eraLock = strict && hasEraBound(activeShow?.eras) ? activeShow!.eras : null;
-  // Mood / energy locks only bite when the tagger / analyzer has actually run:
-  // an un-tagged / un-analysed library carries no mood / energy on ANY track,
-  // so a hard lock would empty every tool for the whole show and trip the
-  // breaker with a misleading "model can't handle tools" diagnosis. Gate on
-  // library coverage (byMood / byEnergy vocab) — the same spirit as the genre
-  // drop-out. With coverage, a specific thin value still filters hard; the pool
-  // fallback (never-starve per dimension) is the dead-air backstop behind it.
-  const hasMoodCoverage = stats.hasMoodCoverage;
-  const hasEnergyCoverage = stats.hasEnergyCoverage;
-  const moodLock = strict && activeShow?.moods?.length && hasMoodCoverage ? activeShow.moods : null;
-  const energyLock = strict && activeShow?.energies?.length && hasEnergyCoverage ? activeShow.energies : null;
-  // Same coverage gate, one dimension further out: vocal ranges come from the
-  // OPT-IN heavy analyzer, so "no track has been measured" is the norm rather
-  // than the exception, and a hard lock would empty every tool for the whole
-  // show. Counted lazily — only a show that actually pins vocal steering pays
-  // for the query.
-  const vocalLock = strict && activeShow?.vocals && timePhase('pick.vocalAnalyzedCount', () => library.vocalAnalyzedCount()) > 0
-    ? (activeShow.vocals as VocalMode)
-    : null;
-
   // The show's own minimum track length (#1573) — resolved here rather than at
   // the pickerScope call below because the guard counts the rotation this floor
   // has already thinned; the scope reads the same value further down.
@@ -426,15 +406,25 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // clamp to its real identity count using the same resolved genre lock as the
   // tools; 0 leaves the relaxable window in charge.
   // A strict-filter show's own catalogue, read once: it sizes the hard window
-  // below and, when small, becomes the showPoolTracks source.
-  const showLibraryPool = await timePhase('pick.showLibraryPool', () => strictShowLibraryPoolSliced(library.candidateFilterTrackBatches(), {
-    show: activeShow, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
+  // below, decides the locks and, when small, becomes the showPoolTracks source.
+  const showCatalogue = await timePhase('pick.showLibraryPool', () => strictShowCatalogueSliced(library.candidateFilterTrackBatches(), {
+    show: activeShow, playlistTracks, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
   }, library.candidateFilterTracks));
+  const showLibraryPool = showCatalogue?.pool ?? null;
+  // Mood, energy and vocal locks bite only when enough of the tracks the show can
+  // draw from carry the data (music/filter-coverage-policy.ts, #2701):
+  // otherwise a hard lock empties every tool for the whole show and trips the
+  // breaker with a misleading "model can't handle tools" diagnosis. A covered
+  // show whose moods match nothing still filters hard; the pool fallback
+  // (never-starve per dimension) is the dead-air backstop behind it.
+  const moodLock = showCatalogue?.enforced.moods.length ? showCatalogue.enforced.moods : null;
+  const energyLock = showCatalogue?.enforced.energies.length ? showCatalogue.enforced.energies : null;
+  const vocalLock = showCatalogue?.enforced.vocals || null;
   const noRepeat = timePhase('pick.noRepeatGuard', () => showNoRepeatGuard(
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow,
+      show: activeShow && { ...activeShow, ...showCatalogue?.enforced },
       playlistTracks,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,

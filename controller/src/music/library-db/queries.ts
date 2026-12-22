@@ -453,6 +453,15 @@ export function candidateFilterTracks(): Array<{
   return rows.map(candidateFilterTrack);
 }
 
+// The same rows for a bounded set of ids (a pinned playlist), by primary key.
+export function candidateFilterTracksByIds(ids: readonly string[]): ReturnType<typeof candidateFilterTracks> {
+  const rows = requireDb().prepare(`SELECT id, title, artist, year, original_year,
+    is_compilation, era_untrusted, genres, genre, moods, audio_moods, energy, duration_sec,
+    vocal_ranges_json, ${SQL_TAIL_VOCAL_RANGES} AS tail_vocal_ranges_json, explicit_status
+    FROM tracks WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as CandidateFilterRow[];
+  return rows.map(candidateFilterTrack);
+}
+
 function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candidateFilterTracks>[number] {
   return {
     id: row.id,
@@ -491,7 +500,7 @@ export const CANDIDATE_FILTER_PAGE_ROWS = 500;
 // the whole catalogue. Pages are not one snapshot. A restore or reset between
 // pages swaps or closes the handle, and the next page throws rather than read
 // a closed statement or splice two libraries: the caller falls back to the
-// whole synchronous read (strictShowLibraryPoolSliced).
+// whole synchronous read (strictShowCatalogueSliced).
 export async function* candidateFilterTrackBatches(): AsyncGenerator<ReturnType<typeof candidateFilterTracks>> {
   const handle = requireDb();
   const stmt = handle.prepare(`SELECT rowid AS candidate_rowid, id, title, artist, year, original_year,
