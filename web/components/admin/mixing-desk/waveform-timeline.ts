@@ -66,6 +66,13 @@ export function segmentOffsets(sourceIn: number, clip?: 'entry' | 'lead', entryS
   return { fileStart: sourceIn, gridStart: sourceIn };
 }
 
+/** A stored reading (the loudness curve, or the 25 ms levels on the `rms`
+ *  scale) comes as a fixed number of bars across the track, so the desk
+ *  fills them out to its bar spacing; decoded sample peaks need no filling. */
+export function storedWaveformScale(scale: string | undefined) {
+  return scale === 'loudness' || scale === 'rms';
+}
+
 // Match the 100 ms spacing of decoded peaks, with extra samples on wide
 // displays. Interpolation fills bar positions without adding audio detail.
 export function displayWaveformPeaks(peaks: ArrayLike<number>, durationSec: number, pxPerSec: number): Float32Array {

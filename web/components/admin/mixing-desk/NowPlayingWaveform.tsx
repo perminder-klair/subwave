@@ -10,7 +10,7 @@ import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
-  trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
+  storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
 import { LiveStemPreview } from './LiveStemPreview';
 import { PlayheadLens } from './PlayheadLens';
 import { cueStatusLabel, gridStatusLabel, MixingDeskStatusIcon, pairStatusLabel, showsStemBeatsCues } from './MixingDeskStatusIcon';
@@ -162,7 +162,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
     // setOptions redraws the previous buffer. Reload local peaks only if a
     // wider layout has exhausted the samples available to the renderer.
     const buffer = instance.getDecodedData();
-    if (data?.scale === 'loudness' && buffer && buffer.length < Math.ceil(data.durationSec * pxPerSec / 5)) {
+    if (storedWaveformScale(data?.scale) && data && buffer && buffer.length < Math.ceil(data.durationSec * pxPerSec / 5)) {
       const peaks = displayWaveformPeaks(data.peaks, data.durationSec, pxPerSec);
       void instance.load('', [peaks], data.durationSec).catch(() => {
         if (player.current === instance) onError();
@@ -212,7 +212,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
           barRadius: 2,
           interact: false,
           hideScrollbar: true,
-          peaks: [waveform.scale === 'loudness' ? displayWaveformPeaks(waveform.peaks, waveform.durationSec, options.pxPerSec) : Float32Array.from(waveform.peaks)],
+          peaks: [storedWaveformScale(waveform.scale) ? displayWaveformPeaks(waveform.peaks, waveform.durationSec, options.pxPerSec) : Float32Array.from(waveform.peaks)],
           duration: waveform.durationSec,
         });
         player.current = instance;

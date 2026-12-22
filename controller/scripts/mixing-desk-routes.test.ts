@@ -9,6 +9,7 @@ process.env.ADMIN_PASS = 'desk-test-password';
 const express = (await import('express')).default;
 const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
+const { fineLevelsBlob } = await import('../src/music/fine-levels.js');
 await library.load();
 const { queue } = await import('../src/broadcast/queue.js');
 const { router } = await import('../src/routes/mixing-desk.js');
@@ -92,6 +93,28 @@ test('queue readiness answers only for pairs still adjacent, and only an armed c
   } finally {
     queue.current = current;
     queue.upcoming = upcoming;
+  }
+});
+
+test('a track with stored 25 ms levels draws them, so its kicks show', async () => {
+  db.upsertTrackMeta('fa', { title: 'FA' });
+  // 10 s: a kick every 500 ms (frame 0, 20, 40, …) 25 dB over the body.
+  const levels = new Uint8Array(400).map((_, frame) => frame % 20 === 0 ? 230 : 150);
+  db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ?, decoded_duration_ms = ?, fine_levels = ? WHERE id = ?')
+    .run(JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: Array(8).fill(-100) } }), 10_000,
+      fineLevelsBlob({ frameMs: 25, floorDb: -80, levels }), 'fa');
+  const current = queue.current;
+  try {
+    queue.current = { track: { id: 'fa' } } as typeof queue.current;
+    const result = await (await get('waveform-peaks?id=fa')).json() as { peaks: number[]; scale: string; durationSec: number };
+    assert.equal(result.scale, 'rms');
+    assert.equal(result.durationSec, 10);
+    assert.equal(result.peaks.length, 2000);
+    // 5 ms a bar: the kick at 0 ms, and the body 250 ms later.
+    assert.ok(result.peaks[0]! > 0.9, `kick ${result.peaks[0]}`);
+    assert.ok(result.peaks[50]! < 0.2, `body ${result.peaks[50]}`);
+  } finally {
+    queue.current = current;
   }
 });
 

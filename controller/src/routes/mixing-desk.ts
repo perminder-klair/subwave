@@ -13,7 +13,7 @@ import { queue } from '../broadcast/queue.js';
 import type { QueueItem } from '../broadcast/queue/types.js';
 import * as subsonic from '../music/subsonic.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
-import { trackPeaks, DEFAULT_BARS } from '../music/track-peaks.js';
+import { detailedTrackPeaks, MAX_BARS } from '../music/track-peaks.js';
 import * as settings from '../settings.js';
 import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
@@ -630,8 +630,15 @@ router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {
   if (!id || !visibleTrack(id)) return res.status(404).json({ peaks: null, reason: 'not-on-desk' });
   res.set('Cache-Control', 'no-store');
   try {
+    // The whole track as a range, at the most bars a read gives, so the stored
+    // 25 ms levels answer (scale 'rms') and the deck shows its kicks; a track
+    // without them gets the loudness curve over the same span. Both are read
+    // by id from what the whole-file pass stored, never decoded
+    // (music/track-peaks.ts detailedTrackPeaks, as GET /library/track/:id/peaks?from=0).
     const src = libraryDb.trackPeaksSource(id);
-    const answer = src ? trackPeaks(src, DEFAULT_BARS) : { peaks: null, reason: 'not-in-library' };
+    const answer = src
+      ? detailedTrackPeaks(src, MAX_BARS, { fromMs: 0, toMs: null }, () => libraryDb.getFineLevels(id))
+      : { peaks: null, reason: 'not-in-library' };
     const grid = cachedWholeBeatGrid(id);
     const beats = { beatsMs: grid?.beatsMs ?? [], downbeatsMs: grid?.downbeatsMs ?? [] };
     if (answer.peaks !== null) {

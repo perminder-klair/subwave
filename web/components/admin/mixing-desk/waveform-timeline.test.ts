@@ -44,3 +44,11 @@ test('reduced motion steps the deck once a second; otherwise it glides', async (
   assert.equal(waveformSnapPosition(deckElapsedSeconds(12.1, true)).playheadPercent,
     waveformSnapPosition(deckElapsedSeconds(12.9, true)).playheadPercent);
 });
+
+test('the 25 ms levels fill the desk bar spacing like the loudness curve; decoded peaks pass through', async () => {
+  const { storedWaveformScale } = await import('./waveform-timeline');
+  assert.equal(storedWaveformScale('rms'), true);
+  assert.equal(storedWaveformScale('loudness'), true);
+  assert.equal(storedWaveformScale('sample-peak'), false);
+  assert.equal(storedWaveformScale(undefined), false);
+});
