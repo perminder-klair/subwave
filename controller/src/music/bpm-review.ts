@@ -28,7 +28,7 @@ const outroTempo = "CASE WHEN json_valid(t.outro_json) THEN json_extract(t.outro
 const state = `json_array(t.track_bpm, t.head_bpm, t.tail_bpm, ${outroTempo}, t.edge_tail_ms, t.decoded_duration_ms)`;
 const freshPreview = `(r.preview_json IS NULL OR (r.grid_revision IS g.revision AND json_extract(r.preview_json, '$.state') = ${state}))`;
 const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGrid()} AND ${freshPreview}
-  AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
+  AND r.origin != 'grid' AND r.decision IS NULL AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL
   AND t.bpm = r.original_bpm AND (r.origin != 'opening' OR t.track_bpm IS NULL)
   AND (r.origin != 'grid' OR r.grid_revision = g.revision)`;
 interface Values { track: number | null; head: number | null; tail: number | null }
@@ -240,6 +240,7 @@ function writeTempos(id: string, bpm: number, values?: Values) {
 }
 
 function checkedPreview(r: Review, s: Snapshot, token?: string): Preview | null | false {
+  if (!r.decision && r.origin === 'grid') return false;
   if (!r.preview_json) return token ? false : null;
   const preview: Preview = JSON.parse(r.preview_json);
   return preview.token === token && preview.state === s.state && r.grid_revision === s.revision ? preview : false;
@@ -255,7 +256,7 @@ export function listBpmReviews(offset: number, limit: number, decided = false, v
       AND ${decided ? '1' : fresh}
       AND ${decided
       ? "r.decision IN ('accept', 'keep') AND t.bpm = r.chosen_bpm"
-      : `r.decision IS NULL
+      : `r.decision IS NULL AND r.origin != 'grid'
         ${view === 'eligible' ? "AND r.preview_json IS NOT NULL AND json_extract(r.preview_json, '$.reason') IS NULL"
           : view === 'review' ? "AND (r.preview_json IS NULL OR json_extract(r.preview_json, '$.reason') IS NOT NULL)" : ''} AND t.bpm = r.original_bpm
         AND (r.origin != 'opening' OR t.track_bpm IS NULL)

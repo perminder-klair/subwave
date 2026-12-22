@@ -105,7 +105,7 @@ export default function SuspectBpmTab() {
     <div className="grid min-w-0 gap-4">
       <Card title="BPM upgrades" sub="Scan once to save confident changes automatically.">
         <div className="grid gap-3 text-sm">
-          <p className="text-muted">Scan &amp; upgrade checks tracks due for an update. It measures the whole track (Track), opening (Head) and ending (Tail). Uncertain changes go to Manual review. Your decisions and protected beat grids stay in place.</p>
+          <p className="text-muted">Scan &amp; upgrade checks tracks due for an update. It measures the whole track (Track), opening (Head) and ending (Tail). Uncertain changes go to Manual review. Your decisions and protected values stay in place.</p>
           <label className="flex flex-wrap items-center gap-2">
             <span>Tracks to scan</span>
             <select value={scope} onChange={e => { setScope(e.target.value); setConfirmApply(false); }} disabled={running || pending}
@@ -178,7 +178,7 @@ export default function SuspectBpmTab() {
               <summary className="cursor-pointer">Scan details</summary>
               <div>{job.skipped} skipped · {job.failed} failed</div>
               {job.mode !== 'apply' && <div>
-                {job.protectedGrid} grid values protected · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
+                {job.protectedGrid} protected tracks · {job.reviewed} previously reviewed · {job.unchanged} unchanged · {job.rejected} without usable measurements
                 </div>}
               {job.mode !== 'apply' && job.pulseScored != null && <div>
                 {job.pulseScored} pulse scores · {job.pulseRefined ?? 0} refined · {job.pulseFailed ?? 0} unavailable
@@ -239,7 +239,7 @@ export default function SuspectBpmTab() {
                   {row.previousTrack != null && <div>Acoustic pulse refined from {row.previousTrack} BPM</div>}
                   {!!row.fastPulse && !reviewed && <div>Unusually fast tempo · check for double time</div>}
                   {row.correctedEdge && <div>Adjusted {row.correctedEdge === 'head' ? 'Head' : 'Tail'} from {row.originalEdge} BPM using timing from all three sections.</div>}
-                  {row.reason ?? (row.origin === 'grid' ? 'Whole-track grid' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
+                  {row.reason ?? (row.origin === 'grid' ? 'Earlier proposal' : row.origin === 'opening' ? 'Earlier opening preview' : null)}
                 </div>
               </div>
               {reviewed ? <Btn sm disabled={pending || running} onClick={() => void post('/undo', { id: row.id, token: row.token, bpm: row.bpm, releaseOnly: !!row.stale })}>
