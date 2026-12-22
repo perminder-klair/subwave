@@ -539,6 +539,66 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   assert.equal(measured, before + 1);
 });
 
+// A stored grid row as coverage and the Backfill see it: the indexed columns,
+// with a grid of the given model file behind them.
+function putModelGrid(id: string, sha256: string | null) {
+  db.requireDb().prepare(`INSERT INTO whole_track_beat_grids
+    (track_id, revision, grid_json, status, source_bytes, model, model_sha256) VALUES (?, ?, ?, 'ready', 123, 'small0', ?)`)
+    .run(id, `rev-${id}`, JSON.stringify({ ...playbackGrid, durationMs: 2000, beatsMs: [0, 500, 1000, 1500],
+      downbeatsMs: [0, 1000], modelSha256: sha256 ?? playbackGrid.modelSha256, source: current }), sha256);
+}
+
+test('coverage and a normal Backfill count a grid from an unregistered model file as missing', async (t) => {
+  const { beatGridStatus, startBeatGridBackfill, _setBackfillPacingForTests } = await import('../src/music/beat-grid-backfill.js');
+  _setBackfillPacingForTests({ waitMs: 20, yieldMs: 20 });
+  t.after(() => _setBackfillPacingForTests(null));
+  const settings = await import('../src/settings.js');
+  await settings.update({ audio: { beatGridBackgroundPaused: true } });
+  const sql = db.requireDb();
+  sql.prepare('DELETE FROM tracks').run();
+  sql.prepare('DELETE FROM whole_track_beat_grids').run();
+  for (const id of ['model-registered', 'model-unregistered', 'model-unrecorded', 'model-no-grid']) db.upsertTrackMeta(id, file);
+  putModelGrid('model-registered', playbackGrid.modelSha256);
+  putModelGrid('model-unregistered', 'f'.repeat(64));
+  // No model_sha256 on the row: the size rule alone, as before the register.
+  putModelGrid('model-unrecorded', null);
+  await refreshBeatGridCoverage();
+  assert.equal(beatGridStatus().counts?.whole, 2, 'a grid no reader accepts counted as covered');
+
+  const before = measured;
+  assert.equal(startBeatGridBackfill(0, false, () => false), true);
+  for (let i = 0; i < 200 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  assert.equal(beatGridStatus().job?.status, 'complete');
+  assert.equal(beatGridStatus().job?.total, 2, 'the unregistered grid and the missing one');
+  assert.equal(measured, before + 2);
+  assert.equal(sql.prepare('SELECT model_sha256 FROM whole_track_beat_grids WHERE track_id = ?').pluck()
+    .get('model-unregistered'), playbackGrid.modelSha256);
+  for (let i = 0; i < 50 && beatGridStatus().counts?.whole !== 4; i++) await delay(20);
+  assert.equal(beatGridStatus().counts?.whole, 4);
+});
+
+test('coverage reads an older model file\'s grids as done and a revoked one\'s as missing', async () => {
+  const { BEAT_THIS_MODEL_REGISTER } = await import('../src/schemas/beat-grid.js');
+  const { GRID_LIBRARY_ROWS_SQL, currentGridSqlFor } = await import('../src/music/beat-grid-coverage.js');
+  const [small0, final0First, final0Release] = BEAT_THIS_MODEL_REGISTER;
+  const upgraded = [{ ...small0, state: 'older' as const }, { ...final0First, state: 'revoked' as const }, final0Release];
+  const sql = db.requireDb();
+  sql.prepare('DELETE FROM tracks').run();
+  sql.prepare('DELETE FROM whole_track_beat_grids').run();
+  const rows: Array<[string, string | null]> = [
+    ['grid-older', small0.sha256], ['grid-revoked', final0First.sha256], ['grid-current', final0Release.sha256],
+    ['grid-unregistered', 'f'.repeat(64)], ['grid-unrecorded', null],
+  ];
+  for (const [id, sha] of rows) {
+    db.upsertTrackMeta(id, file);
+    putModelGrid(id, sha);
+  }
+  const done = (models?: typeof upgraded) => sql.prepare(`SELECT t.id ${GRID_LIBRARY_ROWS_SQL}
+    WHERE ${currentGridSqlFor(models)} ORDER BY t.id`).pluck().all();
+  assert.deepEqual(done(upgraded), ['grid-current', 'grid-older', 'grid-unrecorded']);
+  assert.deepEqual(done(), ['grid-current', 'grid-older', 'grid-revoked', 'grid-unrecorded'], 'the shipped register');
+});
+
 test('retagged transition refresh re-measures the grid and clears its due marker', async (t) => {
   const id = 'retagged-refresh-target';
   const settings = await import('../src/settings.js');

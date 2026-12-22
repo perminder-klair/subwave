@@ -17,18 +17,20 @@
 // loads, so a release that dropped the previous model's hash would make every
 // stored grid unreadable the moment the station restarted on it, mid-show if
 // one is on air, and every feature reading grids would fall back to legacy
-// timing. Nothing would measure them again: the Backfill counts a grid by its
-// row and its file size, not its model (beat-grid-coverage.ts), so they would
-// come back one by one at pick time or through a refresh Backfill, days of GPU
-// on a large library. A newer model does not make old timestamps wrong.
+// timing until each was measured again: one by one at pick time, or by a
+// Backfill, which counts a grid from an unregistered file as missing
+// (beat-grid-coverage.ts) and would measure them all, days of GPU on a large
+// library. A newer model does not make old timestamps wrong.
 //
 //   current  the analyzer may measure with it, and its grids are read;
 //   older    superseded: the analyzer refuses to measure with it, and the
 //            grids it measured are still read. A model upgrade moves the
 //            previous model here, never out of the register;
 //   revoked  found faulty: refused for measuring, and its stored grids are
-//            refused too. The one deliberate way to drop grids, which then
-//            need a refresh Backfill.
+//            refused too. The one deliberate way to drop grids. Coverage
+//            counts a revoked file's grids as missing (by model_sha256), so
+//            a normal Backfill measures them again; a revoked preprocessing
+//            version has no column, so its grids need a refresh Backfill.
 //
 // Preprocessing versions follow the same states: the analyzer writes the
 // current one, and a stored grid reads when its version is registered and not

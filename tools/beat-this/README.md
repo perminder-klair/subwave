@@ -253,11 +253,11 @@ The register is read on every grid load, which is why a hash is never deleted
 to retire a model. Deleting it makes every grid that model measured unreadable
 the moment the station restarts on the new release, mid-show if one is on
 air, and the features that read grids fall back to their legacy timing.
-Nothing measures those tracks again by itself: the Backfill counts a grid by
-its row and its file size, not its model (`CURRENT_GRID_SQL` in
-`controller/src/music/beat-grid-coverage.ts`), so they come back one by one at
-pick time or through a refresh Backfill, which takes days of GPU on a large
-library. A newer model does not make the old timestamps wrong.
+They come back one by one at pick time, or through a Backfill, which counts a
+grid from an unregistered file as missing (`CURRENT_GRID_SQL` in
+`controller/src/music/beat-grid-coverage.ts`) and would measure every one of
+them again: days of GPU on a large library. A newer model does not make the
+old timestamps wrong.
 
 ### Publishing a new model version
 
@@ -290,9 +290,10 @@ This is the one place the steps are written down.
    previous one to `older` the same way.
 
    `revoked` is only for a file (or preprocessing version) found faulty. Its
-   grids are dropped at the next restart and need a refresh Backfill to be
-   measured again, because the Backfill does not see a revoked grid as
-   missing. Re-measuring `older` grids in the background is the planned
+   grids are dropped at the next restart. Coverage counts a revoked file's
+   grids as missing by their `model_sha256`, so a normal Backfill measures
+   them again; a preprocessing version is not stored in a column, so a
+   revoked one's grids need a refresh Backfill. Re-measuring `older` grids in the background is the planned
    follow-up; it should exist before a release that matters moves a model to
    `older`, so the library drifts to the new model without an operator
    having to start a refresh.
