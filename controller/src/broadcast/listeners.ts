@@ -2,11 +2,13 @@
 // time from the admin feed; public status supplies the fallback sum. Unknown counts leave DJ
 // calls enabled.
 
-import { appendFile, readFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { appendFile, open, readFile, stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
+import { writeFileAtomic } from '../util/atomic-file.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
 
 let lastCount: number | null = null;        // null = unknown (not yet polled, or this poll failed)
@@ -77,6 +79,18 @@ export function gatedCount(
 // JSONL of {t, count}, one row per minute (not per 15s poll) — ~1440 rows/day.
 const HISTORY_FILE = join(config.stateDir, 'listeners.jsonl');
 let lastPersistedMinute = -1;
+// history() reads the whole file, so its age is what a Stats read costs: a year
+// of rows blocked the event loop for ~230 ms. The longest reader is the weekly
+// recap, which wants 14 full days (stats-recap.ts).
+export const HISTORY_KEEP_DAYS = 30;
+// The appends and the trim's rewrite take turns, or a row appended while the
+// kept rows are being written would go with the old file.
+let historyWrites: Promise<unknown> = Promise.resolve();
+function inHistoryTurn<T>(run: () => Promise<T>): Promise<T> {
+  const next = historyWrites.then(run);
+  historyWrites = next.catch(() => {});
+  return next;
+}
 
 // Icecast exposes samplerate/channels either as top-level numeric fields or
 // inside the semicolon-delimited `audio_info` string, depending on build and
@@ -207,7 +221,7 @@ async function pollCount(persistHistory: boolean) {
     if (minute !== lastPersistedMinute) {
       lastPersistedMinute = minute;
       const line = JSON.stringify({ t: now.toISOString(), count: lastCount }) + '\n';
-      appendFile(HISTORY_FILE, line).catch(() => {});  // best-effort
+      inHistoryTurn(() => appendFile(HISTORY_FILE, line)).catch(() => {});  // best-effort
     }
   }
   return lastCount;
@@ -369,6 +383,38 @@ export async function history({
     } catch {}
   }
   return out;
+}
+
+// A row's time, or NaN for a line that isn't one.
+function rowMs(line: string): number {
+  try { return Date.parse(JSON.parse(line).t); } catch { return NaN; }
+}
+
+// Drop rows older than HISTORY_KEEP_DAYS. Run by the hourly cleanup, and cheap
+// when nothing is due: it reads the first row alone, and waits for a full day of
+// old rows so the file is rewritten daily, not hourly. Answers the rows removed.
+export function trimHistory(now = Date.now()): Promise<number> {
+  return inHistoryTurn(async () => {
+    if (!existsSync(HISTORY_FILE)) return 0;
+    const cutoff = now - HISTORY_KEEP_DAYS * 86_400_000;
+    const fh = await open(HISTORY_FILE, 'r');
+    try {
+      const { buffer, bytesRead } = await fh.read(Buffer.alloc(256), 0, 256, 0);
+      if (rowMs(buffer.toString('utf8', 0, bytesRead).split('\n', 1)[0]!) >= cutoff - 86_400_000) return 0;
+    } finally {
+      await fh.close();
+    }
+    // Line by line, so a first trim of years of rows doesn't hold the event loop.
+    const kept: string[] = [];
+    let removed = 0;
+    for await (const line of createInterface({ input: createReadStream(HISTORY_FILE), crlfDelay: Infinity })) {
+      if (!line) continue;
+      if (rowMs(line) >= cutoff) kept.push(line);
+      else removed++;
+    }
+    await writeFileAtomic(HISTORY_FILE, kept.map(line => line + '\n').join(''));
+    return removed;
+  });
 }
 
 // Size of the persisted history file, for the admin debug view.

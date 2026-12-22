@@ -1,4 +1,5 @@
 import { showPreparation } from './broadcast/show-preparation.js';
+import { flushPendingState } from './state-flush.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
@@ -112,6 +113,7 @@ function shutdown(signal: string): void {
   } catch (err: any) {
     console.error('[shutdown] library close failed:', err.message);
   }
+  flushPendingState();
   process.exit(0);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

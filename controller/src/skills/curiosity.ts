@@ -2,8 +2,8 @@
 // brief rather than requiring silence. ISS data remains unavailable until implemented.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { config } from '../config.js';
+import { createSerialFileWriter, writeFileAtomicSync } from '../util/atomic-file.js';
 import { zonedParts, zonedISODate } from '../time.js';
 
 const ON_THIS_DAY_TTL_MS = 12 * 60 * 60 * 1000; // 12h — events for a date are stable
@@ -116,6 +116,7 @@ type CuriosityLedgerEntry = { hash: string; text: string; at: string; aired: boo
 let ledger: CuriosityLedgerEntry[] = [];
 let seenHashes = new Set<string>();
 let persistTimer: NodeJS.Timeout | null = null;
+const writeLedger = createSerialFileWriter(config.curiosity.seenFile);
 
 // Pure: drop entries older than `maxAgeMs` and keep at most `maxEntries`
 // (newest first). Side-effect-free so it can be reasoned about / unit-pinned.
@@ -165,11 +166,19 @@ function schedulePersist() {
   persistTimer = setTimeout(async () => {
     persistTimer = null;
     try {
-      await writeFile(config.curiosity.seenFile, JSON.stringify(ledger, null, 2));
+      await writeLedger(JSON.stringify(ledger, null, 2));
     } catch (err: any) {
       console.error('[curiosity] ledger persist failed:', err.message);
     }
   }, 500);
+}
+
+/** Write a save still waiting on its debounce, at exit (state-flush.ts). */
+export function flushCuriosityOnExit(): void {
+  if (!persistTimer) return;
+  clearTimeout(persistTimer);
+  persistTimer = null;
+  writeFileAtomicSync(config.curiosity.seenFile, JSON.stringify(ledger, null, 2));
 }
 
 // Has this exact curiosity text already been surfaced or aired? Used by the

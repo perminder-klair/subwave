@@ -23,6 +23,18 @@ written by one helper, `write_state_marker`.
 Covers: the analyzer service and its two flavours, public persona disclosure,
 real listener IPs, the non-fatal state bootstrap, and multi-station profiles.
 
+**State that a stop or a crash must not lose.** `audience.json` and `likes.json`
+start empty when their file will not load, so the unreadable one is first
+renamed to `<file>.corrupt-<ms>` (`util/set-aside.ts`): the next save used to
+write over it, and `audience.json` was not written atomically, so a crash part
+way through a save cost all 60 days. Saves are debounced (0.5 s for the queue,
+20 s for the audience), and `state-flush.ts` writes what is still waiting before
+either `process.exit`, the shutdown's and the station switch's. It writes only
+what is pending: a stop before `queue.recover()` must not save an empty queue.
+`listeners.jsonl` keeps 30 days (`HISTORY_KEEP_DAYS`), trimmed by the hourly
+cleanup, because every read parses the whole file; the weekly recap needs 14.
+`scripts/state-persistence.test.ts`.
+
 `settings.stream.bufferSeconds` is the single source of truth for listener
 delay. Both Icecast renderers read the controller-written handoff file; neither
 accepts an environment override. One would silently outrank the operator's

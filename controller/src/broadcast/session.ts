@@ -270,6 +270,15 @@ function schedulePersist() {
   _writeTimer = setTimeout(() => { _writeTimer = null; persist(); }, PERSIST_DEBOUNCE_MS);
 }
 
+/** Write a save still waiting on its debounce, at exit (state-flush.ts).
+ *  persist() writes synchronously, so it has landed when this returns. */
+export function flushOnExit(): void {
+  if (!_writeTimer) return;
+  clearTimeout(_writeTimer);
+  _writeTimer = null;
+  void persist();
+}
+
 async function archive(s: Session | null) {
   if (!s?.id) return;
   try {
