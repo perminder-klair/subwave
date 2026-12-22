@@ -117,6 +117,15 @@ export function backgroundStartVeto(facts: {
   return null;
 }
 
+// Whether the drain keeps waiting for a render prepared in the background,
+// judged on the time left now, never when the render started: a skip or a fade
+// can take the clock under the render's own reserve long before the deadline it
+// was started with. Above the reserve, a render on an unmoved clock is still
+// inside its own budget, so the wait is exactly as long as before.
+export function preparedRenderWaitable(remainingSec: number | null): boolean {
+  return remainingSec != null && remainingSec > STEM_BEATS_RENDER_RESERVE_SEC;
+}
+
 type Source = { sha256: string; bytes: number };
 type Recipe = { timing: unknown; style: unknown; brightness: unknown };
 

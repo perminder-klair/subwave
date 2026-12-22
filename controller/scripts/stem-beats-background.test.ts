@@ -158,6 +158,20 @@ test('a successor removed while the render runs abandons it, and its files go wh
   assert.equal(q._backgroundBeats.get(x), undefined);
 });
 
+test('a skip that leaves too little time stops the wait: the pair is sent and the render discarded when it lands', async () => {
+  const x = await queuePair();
+  // The drain is waiting on the render. A skip: the on-air track now ends in 30 s.
+  q.current.startedAt = new Date(Date.now() - 370_000).toISOString();
+  await until(() => x.sent, 'X to be sent without the render');
+  assert.equal(x.stemBlend, undefined);
+  assert.ok(booth.includes('[mix] Stem Beats fallback: stopped waiting for the prepared render for X → Y: too little time left before it airs'),
+    booth.join('\n'));
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
+  assert.equal(renders.length, 1);
+});
+
 test('a background start that throws never costs the push', async () => {
   q.startBackgroundBeats = () => { throw new Error('fixture: background start failed'); };
   try {

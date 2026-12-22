@@ -10,6 +10,7 @@ import { HARD_DEADLINE_SEC } from '../src/broadcast/drain-policy.js';
 import {
   backgroundStartVeto,
   preparedRenderVeto,
+  preparedRenderWaitable,
   STEM_BEATS_MIN_BUDGET_SEC,
   STEM_BEATS_MIN_RUNWAY_SEC,
   STEM_BEATS_RENDER_RESERVE_SEC,
@@ -132,4 +133,11 @@ test('a prepared render is armed only while everything it was made from still ho
   assert.equal(preparedRenderVeto(render, now({ outCueInSec: 99.5 })), 'splice-conflict');
   assert.equal(preparedRenderVeto(render, now({ gainsDb: [-2, -2.5] })), 'gain-changed');
   assert.equal(preparedRenderVeto(render, now({ gainsDb: [0, -3] })), 'gain-changed');
+});
+
+test('the drain waits for a prepared render only while the time left now is above its reserve', () => {
+  assert.equal(preparedRenderWaitable(null), false, 'an unknown clock waits for nothing');
+  assert.equal(preparedRenderWaitable(STEM_BEATS_RENDER_RESERVE_SEC), false);
+  assert.equal(preparedRenderWaitable(STEM_BEATS_RENDER_RESERVE_SEC + 0.1), true);
+  assert.equal(preparedRenderWaitable(300), true);
 });

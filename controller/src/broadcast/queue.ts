@@ -132,6 +132,7 @@ import {
   backgroundStartVeto,
   PREPARED_RENDER_VETO_WORDS,
   preparedRenderVeto,
+  preparedRenderWaitable,
   STEM_BEATS_SEAM_VETO_WORDS,
   stemBeatsEvidenceBudgetMs,
   stemBeatsOccurrence,
@@ -567,6 +568,9 @@ const PENDING_JINGLE_TTL_MS = 30 * 60 * 1000;
 // complete handoff pair, or an as-yet-unrendered handoff, become a detached
 // greeting several minutes into that show.
 const HANDOFF_BOUNDARY_WAIT_MS = 2 * 60_000;
+// How often a wait on a background Stem Beats render reads the clock again
+// (whileRunway): a skip or a fade moves it, and the reserve is 50 s.
+const RUNWAY_POLL_MS = 500;
 
 const STEM_BLEND_EXIT_KEYS = ['washout', 'washoutAuto', 'washoutDelay', 'loop', 'loopBar', 'crossSec'] as const;
 
@@ -2646,7 +2650,6 @@ class Queue {
     }) != null) return;
     const trim = silenceTrim.resolveSilenceTrim(item.track);
     const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
-    const remaining = this.remainingUntilItemAirs(item);
     const maxDurationSec = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;
     const durSec = knownDurationSec(item.track);
     if (stemBeatsSeamVeto({
@@ -2667,7 +2670,8 @@ class Queue {
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
-        const budget = stemBeatsEvidenceBudgetMs(remaining);
+        // The clock now, not at push: a skip may have moved it meanwhile.
+        const budget = stemBeatsEvidenceBudgetMs(this.remainingUntilItemAirs(item));
         if (budget > 0 && adjacent()) {
           await prepareStemPairEvidence([outgoing, successor.track], Date.now() + budget, adjacent,
             (kind, message) => this.log(kind, message));
@@ -2693,6 +2697,26 @@ class Queue {
       }
       return result;
     });
+  }
+
+  // Wait for PROMISE while ENOUGH holds for the time left before ITEM airs,
+  // read afresh every RUNWAY_POLL_MS. Null when the time ran out first; a
+  // promise that has already settled is still taken.
+  private async whileRunway<T>(
+    item: QueueItem,
+    promise: Promise<T>,
+    enough: (remainingSec: number | null) => boolean,
+  ): Promise<{ value: T } | null> {
+    const settled = promise.then(value => ({ value }));
+    for (;;) {
+      const runway = enough(this.remainingUntilItemAirs(item));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tick = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), runway ? RUNWAY_POLL_MS : 0); });
+      const result = await Promise.race([settled, tick]);
+      clearTimeout(timer);
+      if (result) return result;
+      if (!runway) return null;
+    }
   }
 
   private abandonBackgroundBeats(item: QueueItem) {
@@ -2992,7 +3016,12 @@ class Queue {
               }
               let beats: Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>> = null;
               if (canRenderStemBeats && pairStillAdjacent() && reusable && background) {
-                beats = await background.result;
+                const settled = await this.whileRunway(item, background.result, preparedRenderWaitable);
+                if (!settled) {
+                  this.log('mix', `Stem Beats fallback: stopped waiting for the prepared render for ${item.track.title || item.track.id} → ${successor.track.title || successor.track.id}: too little time left before it airs`);
+                  this.abandonBackgroundBeats(item);
+                }
+                beats = settled?.value ?? null;
                 this._backgroundBeats.delete(item);
                 if (beats) {
                   // Settings and evidence may have changed while the render ran.
