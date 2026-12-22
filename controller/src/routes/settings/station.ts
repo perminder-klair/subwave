@@ -127,6 +127,7 @@ router.post('/settings/search/test-searxng', requireAdmin, async (req, res) => {
     const r = await fetchWithTimeout(url, {
       headers: { 'User-Agent': 'SUB-WAVE radio controller (probe)' },
       timeoutMs: 8000,
+      bodyDeadline: true,
     });
 
     if (!r.ok) return res.json({ ok: false, error: `HTTP ${r.status}` });

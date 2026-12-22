@@ -212,6 +212,7 @@ export class SubwaveClient {
       res = await fetchWithTimeout(url, {
         method: init.method ?? "GET",
         timeoutMs: 15_000,
+        bodyDeadline: true,
         headers: {
           ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
           ...(this.config.forwardIp ? { "x-forwarded-for": this.config.forwardIp } : {}),
@@ -231,7 +232,11 @@ export class SubwaveClient {
     let body: unknown;
     try {
       body = await res.json();
-    } catch {
+    } catch (err) {
+      // Not JSON is an answer the status still describes; no body in time is not.
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new SubwaveError(`The SUB/WAVE controller at ${url} stopped answering part-way through its reply.`);
+      }
       body = undefined;
     }
     const field = (key: string): string | undefined => {

@@ -53,6 +53,7 @@ import { djPick } from '../broadcast/dj-agent/shortlist-pick.js';
 import { SHORTLIST_PASSES_DEFAULT } from '../schemas/settings.js';
 import { icecastDebugSnapshot, type IcecastSource, type IcecastStats } from './debug-icecast.js';
 import { createSessionArchiveReader } from '../util/session-archives.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 import { sessionArchivePageQuery } from '../schemas/session-archives.js';
 
 export const router = express.Router();
@@ -282,7 +283,7 @@ async function buildDebugSnapshot(req: express.Request): Promise<any> {
   // (one status-json fetch, not two).
   let icecastSources: IcecastSource[] = [];
   try {
-    const r = await fetch(config.icecast.statusUrl);
+    const r = await fetchWithTimeout(config.icecast.statusUrl, { timeoutMs: 3000, bodyDeadline: true });
     const ic = (await r.json() as { icestats: IcecastStats }).icestats;
     const snapshot = icecastDebugSnapshot(ic);
     icecastSources = snapshot.sources;

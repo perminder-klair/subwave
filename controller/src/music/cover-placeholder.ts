@@ -43,7 +43,7 @@ async function learn(size: number): Promise<void> {
       const url = new URL(subsonic.getCoverArtUrl('x', size));
       url.searchParams.set('id', '');
       recordHttpAttempt('getCoverArt', 'cover');
-      const r = await fetchWithTimeout(url.toString(), { timeoutMs: 5000 });
+      const r = await fetchWithTimeout(url.toString(), { timeoutMs: 5000, bodyDeadline: true });
       if (r.ok && isImageType(r.headers.get('content-type'))) {
         return hashOf(Buffer.from(await r.arrayBuffer()));
       }

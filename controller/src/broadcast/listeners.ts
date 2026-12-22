@@ -158,7 +158,9 @@ async function pollCount(persistHistory: boolean) {
   let channels: number | null = null;
   let rawCount = 0; // un-deduped status sum — the fallback when admin is unreachable
   try {
-    const r = await fetchWithTimeout(config.icecast.statusUrl, { timeoutMs: STATUS_TIMEOUT_MS });
+    // Over the body too: every poll shares this one run (singleFlight), so a
+    // reply stalled after its headers would freeze the count the gates read.
+    const r = await fetchWithTimeout(config.icecast.statusUrl, { timeoutMs: STATUS_TIMEOUT_MS, bodyDeadline: true });
     const icestats = ((await r.json()) as any)?.icestats;
     const broadcastSources = broadcastMountSources(icestats);
     online = broadcastSources.length > 0;
@@ -521,6 +523,7 @@ export async function getConnections(): Promise<ListenerConnection[]> {
     const r = await fetchWithTimeout(`${config.icecast.adminUrl}?mount=${encodeURIComponent(mount)}`, {
       headers: { Authorization: auth },
       timeoutMs: 2000,
+      bodyDeadline: true,
     });
     // A wrong password fails the same way on every mount — surface it.
     if (r.status === 401) {

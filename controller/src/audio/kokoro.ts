@@ -245,6 +245,7 @@ async function speakRemote(text: string, outPath: string, payload: { voice: stri
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: text.trim(), ...payload }),
     timeoutMs: REQUEST_TIMEOUT_MS,
+    bodyDeadline: true, // the audio is the body: a stall there must reach the rescue chain
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

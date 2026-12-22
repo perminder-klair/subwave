@@ -6,6 +6,19 @@ the matching section here before changing any of them.
 
 **Controller startup readiness.** The HTTP socket opens before asynchronous initialization, but `middleware/startup.ts` returns uncached HTTP 503 with `Retry-After: 1` until persisted settings, blocklist, session/queue recovery, orphaned tagger recovery and listener initialization have completed. `/health` uses the same barrier as the API, so Docker cannot advertise a ready controller that still accepts jobs ahead of its recovery pass. CORS preflight remains available. Do not open only the job routes early: settings writes and reads of privacy defaults also race hydration. Startup recovery must still terminate an actual old worker; ignoring a live pidfile would permit two writers. A held-read integration test in `scripts/startup-readiness.test.ts` proves early requests leave that pidfile alone and a post-ready managed reconciliation completes.
 
+**A shared upstream call carries its deadline over the body.** `fetchWithTimeout`
+stops its timer at the headers unless `bodyDeadline: true`, and undici then
+allows the body about 300 seconds. One stalled reply is one slow request until
+the call is shared, and these are: the forecast fetch behind every
+`/now-playing` poll and pick, the four cover-art slots, the single-flight
+Icecast poll. Measured against a server that sends headers and stops, each held
+its callers for 300 s under a 10, 5 and 3 s timeout. So a caller that reads the
+body passes `bodyDeadline`, and one that reads only the status cancels the body
+(`webhooks.ts`). A forecast past its 30 minutes is also handed out as it is for
+up to ten more while one refresh runs behind it, so listeners never wait on
+Open-Meteo; past that a caller waits, because on a station nobody polls the next
+caller is the DJ about to say the temperature. `scripts/stalled-upstream-body.test.ts`.
+
 The recurring trap: **`docker/broadcast-entrypoint.sh` and the AIO supervisor's
 `render_icecast()` / `bootstrap_state_dirs` must stay in lockstep.** Six things
 live in both — per-mount burst/queue sizing (with the `stream-mounts.json`
