@@ -92,6 +92,8 @@ export async function runMenu(): Promise<void> {
     if (e !== MENU_BACK) throw e;
     // Esc inside a command — just loop back.
   }
+  // A failed action was shown on screen; quitting the menu later is no failure.
+  process.exitCode = 0;
   console.log();
   return runMenu();
 }

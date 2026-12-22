@@ -44,7 +44,7 @@ export async function runOpenWebCommand(
   header(TITLES[target]);
   info(`opening ${url}`);
 
-  if (!openUrl(url)) {
+  if (!(await openUrl(url))) {
     warn('could not launch a browser — open the URL above yourself.');
   } else if (env === 'dev') {
     muted('dev: if the page does not load, start the web UI with `npm --prefix web run dev`.');

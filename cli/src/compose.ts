@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { resolveSubwaveHome } from './home.ts';
+import { composeFileArgs } from './docker.ts';
 import { getSubwaveHome, readEnvValue } from './util.ts';
 
 // `prod-byo` is prod without the bundled Caddy: a prod sibling everywhere except
@@ -191,11 +192,13 @@ export function inferEnvFromFilesystem(): Exclude<ComposeEnv, 'down'> | null {
   return null;
 }
 
-// Declared services, so the operator can pick one that isn't running.
+// Declared services, so the operator can pick one that isn't running. Asked with
+// the install's COMPOSE_FILE overlays, or a service only an overlay adds would
+// be unknown to `logs` and `restart`.
 export function listDeclaredServices(file: ComposeFile): string[] {
   const r = spawnSync(
     'docker',
-    ['compose', '-f', file.file, 'config', '--services'],
+    ['compose', ...composeFileArgs(file), 'config', '--services'],
     { cwd: getSubwaveHome(), encoding: 'utf8' },
   );
   if (r.status !== 0) return [];

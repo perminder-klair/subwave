@@ -9,14 +9,14 @@
 // (`--prune`, or SUBWAVE_PRUNE_ON_UPDATE=1), keeping the running release and
 // the one before it for a rollback. A cleanup that fails never fails the update.
 
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { detectCompose, type ComposeFile } from '../compose.ts';
 import { composeFileArgs } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { resolveInstallMode, detectDrift, hasDrift } from '../compose-sync.ts';
-import { getSubwaveHome, readEnvValue } from '../util.ts';
+import { getSubwaveHome, readEnvValue, runInherited } from '../util.ts';
 import { readInventory, removeCandidates, stationProject } from '../image-cleanup.ts';
 import {
   formatBytes,
@@ -29,7 +29,7 @@ import {
   type UpdateCleanup,
 } from '../image-prune.ts';
 import { isCloneMode } from '../home.ts';
-import { cliImageTag, movePinInEnv } from '../version.ts';
+import { cliImageTag, movePinInEnv, pinAhead } from '../version.ts';
 import { banner, header, ok, warn, err, info, muted, pauseForEnter } from '../ui.ts';
 import { reportTunnelRepair } from './tunnel.ts';
 
@@ -42,8 +42,10 @@ export async function runUpdateCommand(opts: UpdateOptions = {}): Promise<void> 
 
   const compose = detectCompose();
   if (compose.env === 'down' || !compose.file) {
-    warn('stack is not running.');
-    muted('Bring it up first with `subwave start`, then re-run `subwave update`.');
+    if (!reportDockerProblem()) {
+      warn('stack is not running.');
+      muted('Bring it up first with `subwave start`, then re-run `subwave update`.');
+    }
     process.exitCode = 1;
     await pauseForEnter();
     return;
@@ -191,13 +193,22 @@ function cleanUpImages(file: ComposeFile, cleanup: UpdateCleanup): PruneCandidat
 }
 
 // No-op on a dev build (no published tag), with no .env, or with no concrete
-// pin to move: a pre-pin install stays on :latest.
+// pin to move: a pre-pin install stays on :latest. Never moves one backward.
 function moveVersionPin(home: string): void {
   const target = cliImageTag();
   if (!target) return;
   const envPath = resolve(home, '.env');
   if (!existsSync(envPath)) return;
-  const moved = movePinInEnv(readFileSync(envPath, 'utf8'), target);
+  const text = readFileSync(envPath, 'utf8');
+  const ahead = pinAhead(text, target);
+  if (ahead) {
+    header('version pin');
+    warn(`.env pins SUBWAVE_VERSION ${ahead}, newer than this CLI (${target}) — left as it is.`);
+    muted('  Run `subwave self-update` so the CLI and its compose files match the station.');
+    console.log();
+    return;
+  }
+  const moved = movePinInEnv(text, target);
   if (!moved) return;
   writeFileSync(envPath, moved.text);
   header('version pin');
@@ -206,8 +217,5 @@ function moveVersionPin(home: string): void {
 }
 
 function run(cmd: string, args: string[], cwd: string): Promise<number> {
-  return new Promise((resolveP) => {
-    const child = spawn(cmd, args, { cwd, stdio: 'inherit' });
-    child.on('exit', (code) => resolveP(code ?? 1));
-  });
+  return runInherited(cmd, args, { cwd });
 }

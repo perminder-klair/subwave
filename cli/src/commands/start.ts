@@ -1,5 +1,6 @@
 // `subwave start [dev|prod|prod-byo]` — bring the stack up. The target env is
-// resolved silently rather than prompted for; see resolveEnv().
+// resolved silently rather than prompted for; see resolveEnv(). Exits 1 when the
+// stack didn't come up, so a script or the installer can tell.
 
 import {
   getComposeFiles,
@@ -10,7 +11,8 @@ import {
   type ComposeEnv,
   type ComposeFile,
 } from '../compose.ts';
-import { composeUp, dockerSocketPermissionDenied } from '../docker.ts';
+import { composeUp } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { reportTunnelRepair } from './tunnel.ts';
 import { waitForHealth, checkNeedsSetup } from '../api.ts';
 import { loadConfig, saveConfig } from '../config.ts';
@@ -35,8 +37,17 @@ export async function runStartCommand(opts: StartOpts = {}): Promise<void> {
     return;
   }
 
+  if (reportDockerProblem()) {
+    process.exitCode = 1;
+    await pauseForEnter();
+    return;
+  }
+
   const target = resolveEnv(opts.envArg);
-  if (!target) return;
+  if (!target) {
+    process.exitCode = 1;
+    return;
+  }
 
   // Future no-arg invocations default to this.
   const cfg = loadConfig();
@@ -58,16 +69,8 @@ export async function runStartCommand(opts: StartOpts = {}): Promise<void> {
   console.log();
   if (code !== 0) {
     err(`docker compose exited ${code}`);
-    // A user not in the `docker` group gets EACCES on docker.sock (#156).
-    if (dockerSocketPermissionDenied()) {
-      console.log();
-      warn(`can't talk to /var/run/docker.sock — your user isn't in the docker group`);
-      muted('  fix it once with:');
-      muted(`    ${pc.bold('sudo usermod -aG docker $USER')}`);
-      muted('  then either log out + back in, or run `newgrp docker` in this shell, then re-run `subwave start`.');
-    } else {
-      muted('→ `subwave logs <service>` to inspect.');
-    }
+    muted('→ `subwave logs <service>` to inspect.');
+    process.exitCode = 1;
     await pauseForEnter();
     return;
   }

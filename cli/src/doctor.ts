@@ -2,10 +2,11 @@
 // "first hour": Docker alive, stack up, controller answering, Icecast serving,
 // state dirs writable.
 
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { detectCompose, isProdEnv, streamUrlFor, webBaseFor, type ComposeStatus } from './compose.ts';
-import { dockerDaemonOk, composeExec } from './docker.ts';
+import { composeExec } from './docker.ts';
+import { dockerProblem } from './docker-problem.ts';
 import { makeClient, checkNeedsSetup } from './api.ts';
 import { getLegacyControllerEnv, getRootEnv, parseEnvFile, getStateDir, getSubwaveHome, fetchErrorReason } from './util.ts';
 import { whoHolds7700, readWebDevPid, getWebDevLog, isWebDevCommand } from './web-dev.ts';
@@ -41,12 +42,19 @@ export async function runDoctor(): Promise<DoctorReport> {
 
   sections.push({ name: 'Host', findings: checkHost(compose) });
   sections.push({ name: 'Compose', findings: checkCompose(compose) });
-  sections.push({ name: 'Controller', findings: await checkController(compose) });
-  sections.push({ name: 'Icecast', findings: await checkIcecast(compose) });
-  // In prod the web server is a compose service, already covered above.
-  if (compose.env === 'dev') {
-    sections.push({ name: 'Web (dev)', findings: await checkWebDev() });
-  }
+  // Together, since each only waits on HTTP. No docker call may run beside them:
+  // those are synchronous, and one that blocked past a request's timeout would
+  // fail it. checkWebDev() goes first because it asks who holds the port, which
+  // blocks too, before its own request. In prod the web server is a compose
+  // service, already covered above.
+  const [web, controller, icecast] = await Promise.all([
+    compose.env === 'dev' ? checkWebDev() : null,
+    checkController(compose),
+    checkIcecast(compose),
+  ]);
+  sections.push({ name: 'Controller', findings: controller });
+  sections.push({ name: 'Icecast', findings: icecast });
+  if (web) sections.push({ name: 'Web (dev)', findings: web });
   if (compose.env === 'prod') {
     const tunnel = checkTunnel();
     if (tunnel.length > 0) sections.push({ name: 'Tunnel', findings: tunnel });
@@ -74,14 +82,14 @@ function checkHost(compose: ComposeStatus): Finding[] {
     hint: major < 20 ? 'controller requires Node 20+' : undefined,
   });
 
-  const dockerOk = dockerDaemonOk();
+  const problem = dockerProblem();
   out.push({
     label: 'docker daemon',
-    status: dockerOk ? 'ok' : 'fail',
-    detail: dockerOk ? 'reachable' : 'no response',
-    hint: dockerOk ? undefined : 'Start Docker Desktop / dockerd, then re-run.',
+    status: problem ? 'fail' : 'ok',
+    detail: problem?.problem ?? 'reachable',
+    hint: problem?.fix.join(' '),
   });
-  if (dockerOk) out.push(oldImagesFinding(compose));
+  if (!problem) out.push(oldImagesFinding(compose));
 
   return out;
 }
@@ -146,7 +154,7 @@ function checkCompose(compose: ComposeStatus): Finding[] {
       label: 'services',
       status: 'warn',
       detail: 'compose detected but `ps` returned no rows',
-      hint: 'docker compose may be in an odd state; try `subwave restart`.',
+      hint: 'docker compose may be in an odd state; try `subwave restart all`.',
     });
     return out;
   }
@@ -190,7 +198,13 @@ async function checkController(compose: ComposeStatus): Promise<Finding[]> {
   } else {
     const client = makeClient(compose.env);
 
-    const health = await client.get<{ status?: string }>('/health', { timeoutMs: 2000 });
+    // An unconfigured stack starves the picker and cascades into unrelated-
+    // looking warnings, so needsSetup names the root cause explicitly.
+    const [health, np, needsSetup] = await Promise.all([
+      client.get<{ status?: string }>('/health', { timeoutMs: 2000 }),
+      client.get<{ streamOnline?: boolean; listeners?: { current?: number } }>('/now-playing', { timeoutMs: 2000 }),
+      checkNeedsSetup(compose.env),
+    ]);
     if (health.ok && health.body?.status === 'on-air') {
       out.push({ label: '/health', status: 'ok', detail: 'on-air' });
     } else if (health.ok) {
@@ -208,10 +222,6 @@ async function checkController(compose: ComposeStatus): Promise<Finding[]> {
       });
     }
 
-    const np = await client.get<{ streamOnline?: boolean; listeners?: { current?: number } }>(
-      '/now-playing',
-      { timeoutMs: 2000 },
-    );
     if (np.ok && np.body) {
       const online = np.body.streamOnline === true;
       const listeners = np.body.listeners?.current ?? 0;
@@ -233,9 +243,6 @@ async function checkController(compose: ComposeStatus): Promise<Finding[]> {
       });
     }
 
-    // An unconfigured stack starves the picker and cascades into unrelated-
-    // looking warnings, so name the root cause explicitly.
-    const needsSetup = await checkNeedsSetup(compose.env);
     if (needsSetup === true) {
       out.push({
         label: 'setup',
@@ -298,14 +305,16 @@ async function checkIcecast(compose: ComposeStatus): Promise<Finding[]> {
       detail: `${res.status} · ${ct || 'no content-type'}`,
     }];
   } catch (e) {
-    // An abort is ambiguous: hanging up on the endless body looks like a stall.
-    // Warn rather than fail, since a connection did open.
+    // A refused connection fails at once, so a timeout means something is there
+    // but slow: warn rather than fail. The error's name says so, never its text.
     const reason = fetchErrorReason(e);
-    if (reason === 'TimeoutError' || reason === 'AbortError') {
+    const name = e instanceof Error ? e.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
       return [{
         label: '/stream.mp3',
         status: 'warn',
-        detail: 'connection opened but headers not parsed in time',
+        detail: 'no answer within 3 s',
+        hint: 'Icecast may still be starting. Check `subwave logs broadcast`.',
       }];
     }
     return [{
@@ -494,11 +503,7 @@ function checkLogs(compose: ComposeStatus): Finding[] {
   let tail: string | null = null;
 
   try {
-    if (existsSync(radioLog)) {
-      const size = statSync(radioLog).size;
-      const fd = readFileSync(radioLog);
-      tail = fd.subarray(fd.length - Math.min(size, TAIL_BYTES)).toString('utf8');
-    }
+    if (existsSync(radioLog)) tail = readTail(radioLog, TAIL_BYTES);
   } catch {
     // radio.log is mode 0600 owned by Liquidsoap's in-container uid, so the
     // host read can EACCES. `exec` runs as that uid and can read its own file.
@@ -537,6 +542,20 @@ function checkLogs(compose: ComposeStatus): Finding[] {
     detail: `${errors.length} error-shaped line(s) in last 200`,
     hint: errors.slice(0, 2).join(' | '),
   }];
+}
+
+// The last `bytes` of a file. radio.log is only rotated at boot, so on a
+// long-running station it can be far too big to read whole.
+export function readTail(path: string, bytes: number): string {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, bytes));
+    const n = readSync(fd, buf, 0, buf.length, size - buf.length);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function isWritable(path: string): boolean {
