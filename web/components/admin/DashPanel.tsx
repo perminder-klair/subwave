@@ -10,21 +10,8 @@ import { FILE_FORMAT_RETRY_MS } from '../../lib/schemas.generated';
 import type { QueueEntry } from '../../lib/types';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
-import { Card, Seg } from './ui';
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-  type PromptInputMessage,
-} from '../ai-elements/prompt-input';
-import { Suggestion, Suggestions } from '../ai-elements/suggestion';
-import type { ChatStatus } from 'ai';
-import { RefreshCw } from 'lucide-react';
+import { Card } from './ui';
 import StationHeader, { type HealthMetrics } from './StationHeader';
-import { cn } from '../../lib/cn';
 import { RequestsCard } from './dash/RequestsCard';
 import { AppsCard } from './dash/AppsCard';
 import { TakeoverCard } from './dash/TakeoverCard';
@@ -33,6 +20,7 @@ import { SegmentsCard, skillPad, type FirePad } from './dash/SegmentsCard';
 import { firableSkills } from './dash/fire-pads';
 import { skillRunToast, type SkillRunToast } from './skills/skill-run';
 import { useInstalledSkillsQuery } from './skills/queries';
+import { TalkDesk } from './dash/TalkDesk';
 import { SeamCard } from './dash/SeamCard';
 import { BoothLogCard } from './dash/BoothLogCard';
 import { BroadcastCard } from './dash/BroadcastCard';
@@ -63,8 +51,6 @@ import type {
 } from './dash/types';
 import {
   BANTER_SEGMENT,
-  SAY_KINDS,
-  SAY_MODES,
   SAY_SUGGESTIONS,
   SEGMENTS,
 } from './dash/types';
@@ -104,11 +90,6 @@ export default function DashPanel() {
   // Stats' health lamps link to cards here by hash (#llm-recent-calls).
   useCardHashJump();
 
-  const [sayText, setSayText] = useState('');
-  const [sayMode, setSayMode] = useState('raw');
-  const [sayKind, setSayKind] = useState('dj-speak');
-  // Drives the PromptInputSubmit glyph: ready → submitted → error flash → ready.
-  const [sayStatus, setSayStatus] = useState<ChatStatus>('ready');
   const [confirmSkip, setConfirmSkip] = useState(false);
 
 
@@ -193,7 +174,7 @@ export default function DashPanel() {
     },
   });
 
-  // Asks the station LLM for a fresh batch; failure leaves the current chips.
+  // Asks the station LLM for a fresh batch; failure leaves the current cards.
   const refreshSuggestions = async () => {
     try {
       await refreshSuggestionsMutation.mutateAsync();
@@ -250,26 +231,6 @@ export default function DashPanel() {
     const label = sk.label || sk.name;
     return skillPad(sk, () => void act(`skill:${sk.name}`, '/dj/skill', { name: sk.name }, label, (j) => skillRunToast(label, j)));
   });
-
-  const sendVoice = async (text: string) => {
-    setSayStatus('submitted');
-    const j = await act('say', '/dj/say', { text, mode: sayMode, kind: sayKind }, 'manual voice');
-    if (j?.ok) {
-      setSayText('');
-      setSayStatus('ready');
-    } else {
-      // act() already toasted the message; the text stays for a retry.
-      setSayStatus('error');
-      window.setTimeout(() => setSayStatus('ready'), 1500);
-    }
-  };
-
-  // Guards empty text and double-submits (Enter while a send is in flight).
-  const onSaySubmit = (message: PromptInputMessage) => {
-    const text = message.text.trim();
-    if (!text || busy) return;
-    void sendVoice(text);
-  };
 
   // The Skip dialog (dash/never-play): one button for a skip, a never-play
   // block, or both. The track is captured at open time, so a track change
@@ -646,76 +607,19 @@ export default function DashPanel() {
         </NowPlayingWaveform>
       </Card>
 
+      {/* The microphone, and the booth's own account beside it, so a line sent
+          to air is read back in the log. The row stretches both: the log takes
+          the desk's height and scrolls inside it. */}
       <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <Card title="Manual voice DJ" sub="speak now">
-          <div className="mb-2.5 flex items-center gap-1.5">
-            <div className="min-w-0 flex-1">
-              <Suggestions className="gap-1.5">
-                {saySuggestions.map(s => (
-                  <Suggestion
-                    key={s}
-                    suggestion={s}
-                    onClick={text => {
-                      setSayText(text);
-                      setSayMode('styled');
-                    }}
-                    // min-h-9 is a thumb-sized target on a phone.
-                    className="h-auto min-h-9 rounded-none border-separator-strong px-3 py-[3px] text-[9px] font-medium tracking-[0.04em] text-muted normal-case hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0 sm:px-2"
-                  />
-                ))}
-              </Suggestions>
-            </div>
-            <button
-              type="button"
-              onClick={refreshSuggestions}
-              disabled={refreshSuggestionsMutation.isPending}
-              title="New prompts — written by the station LLM for right now"
-              aria-label="Generate new prompts"
-              className="shrink-0 border border-separator-strong p-3 text-muted transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:p-[5px]"
-            >
-              <RefreshCw className={cn('h-3 w-3', refreshSuggestionsMutation.isPending && 'animate-spin')} />
-            </button>
-          </div>
-          <PromptInput onSubmit={onSaySubmit}>
-            <PromptInputBody>
-              <PromptInputTextarea
-                className="min-h-[88px] text-[13px]"
-                value={sayText}
-                onChange={e => setSayText(e.target.value)}
-                maxLength={500}
-                placeholder={
-                  sayMode === 'raw'
-                    ? 'Exact words the DJ will speak, verbatim…'
-                    : 'An instruction or topic. The DJ writes it in persona…'
-                }
-              />
-            </PromptInputBody>
-            <PromptInputFooter className="flex-col items-stretch gap-2.5">
-              <PromptInputTools className="grid w-full grid-cols-2 items-end gap-3 [&_[role=group]]:w-full [&_[role=group]]:flex-nowrap [&_button]:flex-1 [&_button]:px-2 [&_button]:tracking-normal">
-                <div className="grid min-w-0 gap-1.5">
-                  <span className="caption">mode</span>
-                  <Seg aria-label="Voice mode" value={sayMode} options={SAY_MODES} onChange={setSayMode} />
-                </div>
-                <div className="grid min-w-0 gap-1.5">
-                  <span className="caption">duck</span>
-                  <Seg aria-label="Voice ducking" value={sayKind} options={SAY_KINDS} onChange={setSayKind} />
-                </div>
-              </PromptInputTools>
-              <PromptInputSubmit
-                status={sayStatus}
-                variant="accent"
-                size="sm"
-                disabled={!!busy || !sayText.trim()}
-                className="w-full rounded-none px-3"
-              >
-                {sayStatus === 'ready' ? 'Send to air →' : undefined}
-              </PromptInputSubmit>
-            </PromptInputFooter>
-          </PromptInput>
-        </Card>
+        <TalkDesk
+          suggestions={saySuggestions}
+          refreshing={refreshSuggestionsMutation.isPending}
+          onRefresh={() => { void refreshSuggestions(); }}
+          busy={!!busy}
+          onSend={async line => !!(await act('say', '/dj/say', { ...line }, 'manual voice'))?.ok}
+        />
+        <BoothLogCard turns={booth} tz={tz} locale={locale} />
       </div>
-
-      <BoothLogCard turns={booth} tz={tz} locale={locale} />
 
       {/* The operator's hand on the music and the talk: steer it, fire a
           segment, or pin a show. */}
@@ -727,7 +631,7 @@ export default function DashPanel() {
       </div>
 
       {/* Who runs the station, and who is in the room: neither fills the page
-          alone. The Queue row's split, so the gutters meet. */}
+          alone. The voice row's split, so the gutters meet. */}
       <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
         <BroadcastCard
           mode={q.mode}
