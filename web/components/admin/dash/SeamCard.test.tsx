@@ -81,3 +81,17 @@ test('the join out of the last seam row sits under that row, not under the whole
   assert.ok(out > body.indexOf('Title u4 — Artist u4'), 'after the fourth row');
   assert.ok(out < body.indexOf('Title u5 — Artist u5'), 'before the fifth row');
 });
+
+test('a row says why it cannot move, and Next transition says what it reads', () => {
+  const pinned: RowControls = {
+    editable: true, movable: false, next: false, up: false, down: false,
+    why: 'In Auto the DJ\'s own picks keep their places: switch to Manual to move them',
+  };
+  const html = render({ read: read([seamItem('u1')]), queue: [entry('u1')], controls: [pinned] });
+  assert.match(html, /title="In Auto the DJ&#x27;s own picks keep their places: switch to Manual to move them"/);
+  // Under pair-aware drain no seam is armed for most of a track: the dash is
+  // the normal reading, and the hint says so.
+  assert.match(html, /title="Not armed yet — the seam is decided when the next track is handed to the mixer"/);
+  const armed = render({ read: read([seamItem('u1')]), queue: [entry('u1')], nextTransition: 'Stem Blend' });
+  assert.match(armed, /title="How the on-air track hands over to the first queued track"/);
+});

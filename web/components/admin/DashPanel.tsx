@@ -570,7 +570,6 @@ export default function DashPanel() {
   // The controller publishes a label only after the incoming item has drained
   // and its transition flags are final. Never reconstruct it from raw queue
   // flags: an unsent proposal can still be vetoed or replaced.
-  const nextTransition = q.nextTransition ?? '—';
   // Which edits each row offers (dash/queue-edit.ts); the station still
   // decides, and a refusal says why.
   const controls = upcoming.map((_, i) => rowControls(upcoming, i, {
@@ -636,7 +635,7 @@ export default function DashPanel() {
             controls={controls}
             queueBusy={queueBusy}
             busy={busy}
-            nextTransition={nextTransition}
+            nextTransition={q.nextTransition ?? undefined}
             canClear={!!q.queueRev && upcoming.length > 0}
             onClear={() => setConfirmClear(true)}
             onMove={moveQueued}

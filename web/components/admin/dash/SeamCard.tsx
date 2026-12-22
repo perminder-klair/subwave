@@ -238,7 +238,7 @@ export function SeamCard({
             {track.artist ? <span className="text-muted"> — {track.artist}</span> : null}
           </span>
         </div>
-        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-0.5')}>
+        <span className={cn(ROW_SIDE, 'flex items-center justify-end gap-0.5')} title={rowControls?.why}>
           {track.subsonic_id && <>
             {rowControls?.movable && <>
               <button type="button" onClick={() => onMove(track, 'next')} disabled={!rowControls.next || queueBusy}
@@ -285,6 +285,13 @@ export function SeamCard({
     );
   };
 
+  // Under pair-aware drain the first upcoming item is held unsent for most of
+  // each track, so the dash is the NORMAL reading rather than a fault. The
+  // armed hint names the pair the label describes: the seam out of the on-air
+  // track, not out of the queue row it sits above.
+  const nextTransitionHint = nextTransition
+    ? 'How the on-air track hands over to the first queued track'
+    : 'Not armed yet — the seam is decided when the next track is handed to the mixer';
   const previewOpen = previewJoin >= 0 && shownOpen === previewJoin;
   const tape = (
     <div className="@container">
@@ -308,7 +315,7 @@ export function SeamCard({
           <Rail node={null} />
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-y border-separator-strong py-1.5 text-[9px] font-bold tracking-[0.16em] uppercase">
             <span className="text-muted">{queueUpcoming.length} upcoming</span>
-            <span className="text-muted">Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
+            <span className="text-muted" title={nextTransitionHint}>Next transition: <span className="text-ink">{nextTransition || '—'}</span></span>
             {canClear && <button type="button" onClick={onClear} disabled={queueBusy}
               title="Remove every upcoming track the mixer can give back"
               className="inline-flex items-center justify-center border border-ink/25 px-1.5 py-0.5 text-muted hover:text-vermilion disabled:opacity-50">Clear</button>}
