@@ -2,11 +2,11 @@
 // beds through settings. Generate instrumental music with the Music API because beds need at
 // least 30 seconds.
 
-import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { BED_MIN_SEC } from '../schemas/imaging.js';
 import { refreshBundled } from './bundled-refresh.js';
+import { offeredField, offeredList, starterStep } from './starter-offer-policy.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { generateBed, BED_GEN_MAX_SEC } from '../audio/bed-gen.js';
 import { escAnnotate } from '../music/subsonic.js';
@@ -21,8 +21,8 @@ export const MIN_DURATION_SEC = BED_MIN_SEC;
 const DIR = `${STATE_DIR}/beds`;
 const META = `${STATE_DIR}/beds.json`;
 
-// Baked into the images. `starter` beds go only to a brand-new station (no
-// sidecar yet) and can be deleted: an upgrade must not add beds to a running one.
+// Baked into the images. `starter` beds can be deleted, and each one reaches
+// every station once, new or running (starter-offer-policy.ts).
 const DEFAULT_BEDS: { name: string; description: string; bundled: string; starter?: boolean }[] = [
   {
     name: 'ambient-room',
@@ -47,7 +47,7 @@ async function loadMeta(): Promise<any> {
   // A legacy sidecar may carry a `retired` array; deliberately not read back.
   try {
     const m = JSON.parse(await readFile(META, 'utf8'));
-    return { items: m.items || {} };
+    return { items: m.items || {}, ...offeredField(offeredList(m.offered)) };
   } catch {
     return { items: {} };
   }
@@ -244,16 +244,20 @@ export async function remove(name: string) {
 
 // Called from server startup. Idempotent; an item that exists but isn't flagged
 // builtin is upgraded in place rather than re-copied, and one still on an older
-// bundled version is moved to this release's (bundled-refresh.ts).
+// bundled version is moved to this release's (bundled-refresh.ts). A starter goes
+// in once per station (starter-offer-policy.ts).
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
-  const newStation = !existsSync(META);
   const meta = await loadMeta();
+  const offered = offeredList(meta.offered);
   let changed = 0;
 
   for (const def of DEFAULT_BEDS) {
-    // A file already there is the operator's (a lost sidecar looks like a new station).
-    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
+    if (def.starter) {
+      const step = starterStep(def.name, offered, !!(await statOrNull(`${DIR}/${def.name}.mp3`)));
+      if (step === 'skip') continue;
+      if (step === 'adopt') { offered.push(def.name); changed++; continue; }
+    }
     const existing = meta.items[def.name];
     if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
       if (!existing.builtin) { existing.builtin = true; changed++; }
@@ -292,6 +296,7 @@ export async function ensureDefaults() {
         builtin: !def.starter,
         createdAt: new Date().toISOString(),
       };
+      if (def.starter) offered.push(def.name);
       changed++;
       console.log(`[beds] installed bundled default bed → ${def.name}`);
     } catch (err) {
@@ -299,5 +304,5 @@ export async function ensureDefaults() {
     }
   }
 
-  if (changed) await saveMeta(meta);
+  if (changed) await saveMeta({ items: meta.items, ...offeredField(offered) });
 }

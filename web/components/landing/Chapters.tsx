@@ -19,6 +19,7 @@ const CHAPTERS = [
   { id: 'desktop', label: 'Studio' },
   { id: 'console', label: 'Console' },
   { id: 'box', label: 'How it works' },
+  { id: 'doctor', label: 'DJ Doc' },
   { id: 'tune-in', label: 'Get it' },
 ] as const;
 

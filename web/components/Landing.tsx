@@ -11,6 +11,7 @@ import {
   Studio,
   TheBox,
   TheDJ,
+  TheDoctor,
   TuneIn,
   YourStack,
 } from './landing/Sections';
@@ -39,6 +40,7 @@ export default function Landing({ stations = [] }: { stations?: ShowcaseStation[
         <Studio />
         <Console />
         <TheBox />
+        <TheDoctor />
         {/* A town of receivers standing on the closing section's top edge. */}
         <div className={styles.skyBand}>
           <Skyline />

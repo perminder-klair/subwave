@@ -31,6 +31,7 @@
   --color-scrollbar: var(--scrollbar);
   --color-scrollbar-hover: var(--scrollbar-hover);
   --color-field: var(--field);
+  --color-bar: var(--bar-bg);
 
   /* Depth + hierarchy tokens (theme foundation): surface, a third ink rung under
      ink → muted, a crisp hairline vs the soft border, a second accent + tint.
@@ -155,6 +156,12 @@
        gets a real value, and so the sidebar's mobile drawer resolves its fills
        even though Radix portals it to <body>, outside .admin-root. */
     --card-bg: var(--surface);
+    /* Header and footer bars (dialog and card heads, table heads, save bars):
+       one step of ink off the surface they sit on, so a bar reads as chrome and
+       not as content. Mixed from --surface, which is what a card's body is, so
+       it lifts in dark themes and shades in light ones. Opaque, because sticky
+       bars have rows scrolling under them. */
+    --bar-bg: color-mix(in oklab, var(--surface) 90%, var(--ink));
     --page-bg: color-mix(in oklab, var(--bg) 90%, var(--ink));
     /* The sidebar rail sits ~6% darker than the admin page. "Darker" flips
        direction per mode: toward --ink in light, toward black in the dark
@@ -2325,8 +2332,24 @@ html.lite .sw-ripple-circle {
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
     --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
+    /* Form controls: a clean fill with a softened outline that firms up under the
+       pointer. The theme's own --field is a grey step off --bg, which on a card
+       reads as a disabled control; the listener skins keep it, and so do the
+       meter troughs that read var(--field) directly. The outline stays at 3:1 or
+       better against the fill and the card. */
+    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
+    --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
-       the note there) and are inherited; only --muted is overridden locally. */
+       the note there) and are inherited. */
+}
+/* Dark: a well cut into the card rather than a pale box on it. */
+:root[data-theme="dark"] .admin-root {
+    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .admin-root {
+        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+    }
 }
 
 .admin-root.paper {
@@ -2489,7 +2512,16 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     gap: 10px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--ink);
+    background: var(--bar-bg);
     flex-wrap: wrap;
+}
+/* A bar is a step darker than the card (lighter in dark themes), so the quiet
+   text on it steps toward the ink to stay readable. --muted-foreground is the
+   theme's own muted, which .admin-root does not override. */
+.bg-bar,
+.admin-root .card-head,
+.sw-seg .sw-head {
+    --color-muted: color-mix(in oklab, var(--muted-foreground) 65%, var(--ink));
 }
 .admin-root .card-head .title {
     font-size: 11px;
@@ -2691,20 +2723,20 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     height: 5px;
     transform: translateY(-50%);
 }
-/* Flat — used inside EditorDialog so stacked sections read as one continuous form
-   separated by hairline rules. No side padding: the dialog supplies the gutter. */
+/* Flat — used inside EditorDialog so stacked sections read as one continuous form.
+   Each section opens with a filled title strip, which is what separates it from the
+   one above. No side padding: the dialog supplies the gutter. */
 .admin-root .card.is-flat {
     border: 0;
     background: transparent;
-    border-top: 1px solid var(--soft-border);
-    padding: 26px 0;
+    padding: 14px 0;
 }
 .admin-root .card.is-flat:first-child {
-    border-top: 0;
     padding-top: 0;
 }
 .admin-root .card.is-flat > .card-head {
-    padding: 0 0 14px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
     border-bottom: 0;
 }
 .admin-root .card.is-flat > .card-body {
@@ -3198,57 +3230,60 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     background: var(--accent);
     transition: width 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-/* counts line (LibraryCounts.tsx): six equal tiles, one theme colour each */
-.admin-root .lib-counts {
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-    margin-top: 12px; border: 1px solid var(--line);
-}
-@media (max-width: 1100px) { .admin-root .lib-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .admin-root .lib-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.admin-root .lib-count {
+/* counts readout (LibraryCounts.tsx): the sum, the band that draws it to scale,
+   and the band's key. One theme colour a figure. */
+.admin-root .lib-tally { display: grid; gap: 7px; }
+.admin-root .lib-tally-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
+.admin-root .lib-tally-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.admin-root .lib-tally-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 20px; }
+.admin-root .lib-tally-key { justify-content: flex-start; }
+/* the sign wraps with the figure after it */
+.admin-root .lib-tally-term { display: inline-flex; align-items: baseline; gap: 10px; }
+.admin-root .lib-tally-op { font-size: 16px; color: var(--muted); }
+.admin-root .lib-fig {
     --c: var(--ink);
-    display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0;
-    padding: 10px 12px; border-left: 3px solid var(--c); box-shadow: inset 1px 0 0 var(--line);
-    text-align: left; cursor: help; background: transparent; color: var(--ink);
+    display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0; border: 0;
+    background: transparent; color: var(--ink); font-family: inherit; font-size: 11px; line-height: 1.5;
+    text-align: left; text-decoration: none; cursor: help;
 }
-.admin-root .lib-count.lib-count-link { cursor: pointer; }
-.admin-root a.lib-count { text-decoration: none; }
-.admin-root .lib-count.lib-count-link:hover, .admin-root .lib-count:focus-visible { background: color-mix(in oklab, var(--c) 8%, transparent); outline: none; }
-.admin-root .lib-count--library { --c: var(--ink); }
-.admin-root .lib-count--air { --c: var(--accent); }
-.admin-root .lib-count--never { --c: var(--accent-2); }
-.admin-root .lib-count--aired { --c: color-mix(in oklab, var(--accent) 55%, var(--ink)); }
-.admin-root .lib-count--needs { --c: var(--danger); }
-.admin-root .lib-count--needs-clear { --c: var(--muted); }
-.admin-root .lib-count--server { --c: var(--ink-faint); }
-.admin-root .lib-count-k {
-    display: flex; align-items: center; gap: 6px; max-width: 100%;
-    font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--c);
-}
-.admin-root .lib-count-k svg { flex: none; }
-.admin-root .lib-count-k span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-root .lib-count-n { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; color: var(--c); }
-.admin-root .lib-count-s { font-size: 11px; line-height: 1.4; color: var(--muted); }
-.admin-root .lib-count-s b { color: var(--ink); }
+.admin-root .lib-fig > svg { flex: none; align-self: center; color: var(--c); }
+.admin-root .lib-fig-link { cursor: pointer; }
+.admin-root .lib-fig-link:hover .lib-fig-k { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.admin-root .lib-fig:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.admin-root .lib-fig--air { --c: var(--accent); }
+.admin-root .lib-fig--never { --c: var(--accent-2); }
+.admin-root .lib-fig--needs { --c: var(--danger); }
+.admin-root .lib-fig--needs-clear { --c: var(--muted); }
+.admin-root .lib-fig-k { color: var(--muted); white-space: nowrap; }
+.admin-root .lib-fig-n { font-weight: 700; color: var(--c); }
+.admin-root .lib-fig-s { color: var(--muted); }
+.admin-root .lib-tally-sum .lib-fig-n { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+.admin-root .lib-swatch { flex: none; align-self: center; width: 8px; height: 8px; }
+.admin-root .lib-swatch.seg-ready { height: 3px; }
 /* portalled out of .admin-root by Radix, so not scoped under it */
 .lib-count-tip {
     max-width: 300px; border-radius: 0; border: 1px solid var(--ink); background: var(--surface);
     color: var(--ink); box-shadow: 2px 2px 0 var(--ink); font-size: 11.5px; line-height: 1.5; padding: 8px 10px;
 }
-.admin-root .lib-counts-bar {
-    display: flex; height: 8px; margin-top: 12px; background: var(--field); border: 1px solid var(--separator-strong); overflow: hidden;
+.admin-root .lib-band {
+    display: flex; height: 12px; background: var(--field); border: 1px solid var(--separator-strong); overflow: hidden;
 }
-.admin-root .lib-counts-bar > span { display: block; height: 100%; transition: width 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.admin-root .lib-counts-bar .seg-never { min-width: 3px; }
+.admin-root .lib-band > span, .admin-root .lib-band-ready > span { display: block; height: 100%; transition: width 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
+/* a few blocked tracks in a big library still show */
+.admin-root .lib-band .seg-some { min-width: 3px; }
+/* DJ-ready, on the band's own scale */
+.admin-root .lib-band-ready { height: 3px; margin-top: -4px; background: var(--separator-soft); }
 .admin-root .seg-aired { background: var(--accent); }
 .admin-root .seg-rest { background: color-mix(in oklab, var(--accent) 35%, transparent); }
 .admin-root .seg-never { background: var(--accent-2); }
-.admin-root .lib-counts-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 11px; color: var(--muted); }
-.admin-root .lib-counts-legend b { color: var(--ink); }
-.admin-root .lib-counts-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+.admin-root .seg-ready { background: var(--ink); }
 /* Library jobs board: one button per job, its state on the second line. Ink
    border and tracked caps, the admin's own button face, so they read as buttons. */
-.admin-root .lib-doors { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); flex: 1 1 520px; }
+.admin-root .lib-doors-wrap { container-type: inline-size; }
+/* Four doors: one, two or four a row by the card's own width, never three and an orphan. */
+.admin-root .lib-doors { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 420px) { .admin-root .lib-doors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 820px) { .admin-root .lib-doors { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .admin-root .lib-door {
     display: flex; align-items: center; gap: 10px; text-align: left; font-family: inherit; cursor: pointer;
     padding: 8px 12px; border: 1px solid var(--ink); background: var(--card-bg); color: var(--ink);
@@ -3533,8 +3568,8 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     background: color-mix(in oklab, var(--danger) 12%, transparent);
 }
 /* Blocked tab: the entry's kind, one theme colour each so a track, an album
-   and an artist entry tell apart at a glance. The counts line's own palette
-   (.lib-count--*): never play is accent-2, so a track entry takes it; an
+   and an artist entry tell apart at a glance. The counts readout's own palette
+   (.lib-fig--*): never play is accent-2, so a track entry takes it; an
    album the accent; an artist the ink. One width for all three, so the
    titles line up whatever the kind. */
 .admin-root .lib-ktag { font-weight: 600; min-width: 52px; justify-content: center; }
@@ -4309,7 +4344,7 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .obs-stack { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
 .observatory-root .obs-card { background: var(--bg); }
 .observatory-root .ad-card { border: 1px solid var(--ink); }
-.observatory-root .ad-card-head { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid var(--ink); flex-wrap: wrap; }
+.observatory-root .ad-card-head { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid var(--ink); background: var(--bar-bg); flex-wrap: wrap; }
 .observatory-root .ad-card-title { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; font-weight: 700; }
 .observatory-root .ad-card-sub { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
 .observatory-root .ad-card-right { margin-left: auto; }
@@ -4730,9 +4765,14 @@ html.lite .observatory-root .sleeve-art .sleeve-disc { animation: none !importan
     font-size: 2.7em; font-weight: 800; float: left; line-height: 0.74;
     color: var(--accent); padding: 4px 9px 0 0;
 }
-/* Hairline dividers matching .card.is-flat, so the editor reads as one form. */
-.sw-seg .sw-section { border-top: 1px solid var(--soft-border); padding: 26px 0; }
-.sw-seg .sw-section:first-child { border-top: 0; padding-top: 0; }
+/* Sections and their title strips, matching .card.is-flat. */
+.sw-seg .sw-section { padding: 14px 0; }
+.sw-seg .sw-section:first-child { padding-top: 0; }
+.sw-seg .sw-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+    padding: 10px 14px; background: var(--bar-bg); color: var(--ink);
+    font-size: 11px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+}
 
 /* SITE REFRESH — the public pages under the shared header (manual, setup, news,
    stations, apps, the community pages, cloud, 404) in the landing page's

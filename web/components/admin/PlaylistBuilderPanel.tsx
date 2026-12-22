@@ -830,7 +830,7 @@ export default function PlaylistBuilderPanel() {
         />
 
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink px-4 pt-1.5 pb-2.5 sm:px-6">
+          <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-ink bg-bar px-4 pt-1.5 pb-2.5 sm:px-6">
             <Button variant="solid" size="sm" className="h-8" onClick={() => setScreen('crate')} title="back to every playlist · this set is kept">
               <ArrowLeft data-icon="inline-start" />All playlists
             </Button>
@@ -1108,7 +1108,7 @@ export default function PlaylistBuilderPanel() {
                 </ScrollArea>
 
                 {previewing && player && (
-                  <div className="flex-none border-t border-ink px-4 py-2 sm:px-6">
+                  <div className="flex-none border-t border-ink bg-bar px-4 py-2 sm:px-6">
                     <div className="mb-1 truncate font-mono text-[10px] text-muted">
                       previewing <b className="text-ink">{previewing.title}</b>{previewing.artist ? ` · ${previewing.artist}` : ''}
                     </div>
@@ -1255,7 +1255,7 @@ export default function PlaylistBuilderPanel() {
             tabIndex={-1}
             className="w-full max-w-[480px] border border-ink bg-bg shadow-drawer outline-none"
           >
-            <div className="flex items-center justify-between border-b border-ink px-5 py-4">
+            <div className="flex items-center justify-between border-b border-ink bg-bar px-5 py-4">
               <div>
                 <div className="font-mono text-[10px] font-bold tracking-[0.18em] text-muted uppercase">
                   {tracks.length} tracks · {fmtRun(totalSec)}
@@ -1344,7 +1344,7 @@ export default function PlaylistBuilderPanel() {
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink bg-bar px-5 py-3.5">
               <span className="font-mono text-[10px] text-muted">
                 Then pin it to a show in <a href="/admin/shows" className="text-vermilion hover:text-ink">Shows</a> →
               </span>

@@ -42,10 +42,14 @@ import { CAP_CENTRE, CAP_CENTRE_16 } from '../capCentre';
 import { useLyricsPreference, useTrackLyrics } from '../lyrics';
 import LyricsSettings, { usePopoverDismiss } from '../LyricsSettings';
 import { useDjOnAir, useRequestSlip, useSkinMotion, useTrackLike, useVolumeNudge } from '../sharedHooks';
+import { useVolumeDial } from '../useDial';
 import type { SkinProps } from '../types';
 
 /** Focus mode is a listener's own preference, remembered per browser. */
 const FOCUS_KEY = 'subwave:platter-focus';
+/** How near the fader's level a press counts as on its cap. */
+const FADER_CAP_PX = 12;
+
 /** Tailwind's lg: the width the deck and the column sit side by side from. */
 const DESKTOP = '(min-width: 64rem)';
 
@@ -256,17 +260,18 @@ export default function PlatterSkin(_props: SkinProps) {
   const adjustVolume = useVolumeNudge();
   const like = useTrackLike();
 
-  const faderRef = useRef<HTMLDivElement | null>(null);
-  const setVolFromPointer = useCallback(
-    (clientY: number) => {
-      const el = faderRef.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const frac = 1 - (clientY - r.top) / r.height;
-      setVolume(Math.min(1, Math.max(0, Math.round(frac * 100) / 100)));
+  const fader = useVolumeDial<HTMLDivElement>(volume, setVolume, {
+    axis: 'y',
+    dragPx: el => el.getBoundingClientRect().height / 100,
+    // A press on the slot goes there; one on the cap picks it up where it is.
+    jump: e => {
+      const r = e.currentTarget.getBoundingClientRect();
+      const at = (1 - (e.clientY - r.top) / r.height) * 100;
+      const offCap = Math.abs(at - volume * 100) * (r.height / 100);
+      return offCap > FADER_CAP_PX ? at : null;
     },
-    [setVolume],
-  );
+  });
+  const faderRef = fader.node;
 
   // Progress and volume ride CSS vars (never an inline style attr), each set
   // on the element whose children read it: on the skin's root, the progress
@@ -556,21 +561,11 @@ export default function PlatterSkin(_props: SkinProps) {
 
             <div className="flex flex-col items-center gap-2 lg:absolute lg:right-6 lg:bottom-6">
               <div
-                ref={faderRef}
-                role="slider"
-                aria-label="Volume"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(volume * 100)}
-                tabIndex={0}
-                onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setVolFromPointer(e.clientY); }}
-                onPointerMove={e => { if (e.buttons) setVolFromPointer(e.clientY); }}
-                onKeyDown={e => {
-                  if (e.key === 'ArrowUp') { e.preventDefault(); adjustVolume(0.05); }
-                  else if (e.key === 'ArrowDown') { e.preventDefault(); adjustVolume(-0.05); }
-                }}
-                className={cn('v3-focus relative h-16 w-7 cursor-pointer touch-none border border-ink bg-bg lg:h-36', styles.slab)}
+                {...fader.props}
+                className={cn('v3-focus relative h-24 w-7 cursor-pointer touch-none border border-ink bg-bg select-none lg:h-36', styles.slab)}
               >
+                {/* A fingertip's width and a little past each end; the slab owns ::before. */}
+                <span className="absolute -inset-x-3 -inset-y-3" aria-hidden="true" />
                 <span className="pointer-events-none absolute top-2 bottom-2 left-1/2 w-px -translate-x-1/2 bg-soft-border" aria-hidden="true" />
                 <span className="pointer-events-none absolute top-2 left-1 h-px w-[3px] bg-[var(--accent)]" aria-hidden="true" />
                 <span className="pointer-events-none absolute bottom-2 left-1 h-px w-[3px] bg-[var(--accent)]" aria-hidden="true" />

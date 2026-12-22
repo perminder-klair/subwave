@@ -617,7 +617,7 @@ function NotOnAir({ target, onAir, combined, sameLibrary, onAdd, addLabel }: { t
 
 function ActionBar({ note, problem, label, busy, disabled, onClick }: { note: string; problem: boolean; label: string; busy: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bg px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
+    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bar px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
       <span role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12.5px] leading-[1.5]', problem ? 'text-[var(--danger)]' : 'text-muted')}>
         {note}
       </span>

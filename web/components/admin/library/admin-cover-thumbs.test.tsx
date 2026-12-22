@@ -30,6 +30,7 @@ test('every admin surface that renders a track cover takes its src from useCover
     .map(f => relative(web, f))
     .sort();
   assert.deepEqual(renderers, [
+    'components/admin/OnAirBuddy.tsx',
     'components/admin/library/bits.tsx',
     'components/admin/playlist-builder/Crate.tsx',
     'components/admin/playlist-builder/TrackRow.tsx',
