@@ -55,7 +55,7 @@ import { useElapsed } from '@/hooks/useElapsed';
 import { useGlassOn } from '@/hooks/useGlassOn';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
-import { useClock } from '@/lib/hooks';
+import { useClock, useIsIOS } from '@/lib/hooks';
 import { REQUEST_NAME_MAX } from '@/lib/schemas.generated';
 import { fmtTime, normalizeStationLocale } from '@/lib/format';
 import { createColorProbe, readThemeRgb, watchTheme } from '@/lib/theme-rgb';
@@ -72,6 +72,7 @@ import {
 import { useLyricsPreference, useTrackLyrics } from '../lyrics';
 import LyricsSettings, { usePopoverDismiss } from '../LyricsSettings';
 import { useRequestSlip, useSkinCalm, useTrackLike, useVolumeNudge } from '../sharedHooks';
+import { useWheelSteps } from '../useDial';
 import type { SkinProps } from '../types';
 import GlassLyrics from './GlassLyrics';
 import { sleeveIds, type Point } from './motion';
@@ -318,6 +319,9 @@ export default function GlassSkin(_props: SkinProps) {
   const lyricsPopoverRef = useRef<HTMLDivElement | null>(null);
   const closeLyrics = useCallback(() => setLyricsOpen(false), []);
   usePopoverDismiss(lyricsOpen, closeLyrics, lyricsPopoverRef, lyricsButtonRef);
+
+  const ios = useIsIOS();
+  const volumeWheel = useWheelSteps<HTMLDivElement>(steps => { if (!ios) adjustVolume(steps / 100); }, 20);
 
   useKeyboardShortcuts({
     space: handleTune,
@@ -638,10 +642,16 @@ export default function GlassSkin(_props: SkinProps) {
                 )}
                 {dock}
               </div>
-              <div className="min-w-0 flex-1">
-                {glass ? (
+              <div ref={volumeWheel} className={cn('min-w-0 flex-1', styles.volume)}>
+                {ios ? (
+                  // The page can't move the level there (#298): say what does.
+                  <p className="m-0 flex items-center gap-2 text-xs text-muted">
+                    <Volume2 className="size-4 shrink-0" aria-hidden="true" />
+                    Use your device’s volume buttons
+                  </p>
+                ) : glass ? (
                   <RangeSlider
-                    label=""
+                    label="Volume"
                     showValue={false}
                     size="sm"
                     value={Math.round(volume * 100)}
@@ -655,8 +665,9 @@ export default function GlassSkin(_props: SkinProps) {
                     max={100}
                     value={Math.round(volume * 100)}
                     onChange={e => setVolume(Number(e.target.value) / 100)}
+                    aria-valuetext={`${Math.round(volume * 100)}%`}
                     aria-label="Volume"
-                    className="w-full accent-[var(--accent)]"
+                    className="h-11 w-full cursor-pointer accent-[var(--accent)]"
                   />
                 )}
               </div>
