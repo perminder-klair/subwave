@@ -31,6 +31,7 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 
 const settings = await import('../src/settings.js');
+const { claimAnalyzerJob, releaseAnalyzerJob } = await import('../src/music/analyzer-job-slot.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
@@ -170,6 +171,34 @@ test('a skip that leaves too little time stops the wait: the pair is sent and th
   renders[0].settle(render);
   await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
   assert.equal(renders.length, 1);
+});
+
+test('the next pair\'s render waits for an abandoned one to free the analyzer, instead of being refused', async () => {
+  // Like maybeRenderStemBeats: each render holds the analyzer slot until it settles.
+  const claims: boolean[] = [];
+  q._renderStemBeats = (out: { id: string }, inn: { id: string }) => new Promise(settle => {
+    const claimed = claimAnalyzerJob('pick-time-stems');
+    claims.push(claimed);
+    renders.push({ out: out.id, in: inn.id, settle: (value: Render | null) => {
+      if (claimed) releaseAnalyzerJob('pick-time-stems');
+      settle(value);
+    } });
+  });
+  const x = await queuePair();
+  assert.deepEqual(claims, [true]);
+  // A skip abandons X → Y, still running on the analyzer, and X goes out.
+  q.current.startedAt = new Date(Date.now() - 370_000).toISOString();
+  await until(() => x.sent, 'X to be sent');
+  // Y is held now, with X's four minutes ahead of it: plenty for Y → Z.
+  await queue.push({ track: track('Z') });
+  await delay(300);
+  assert.equal(renders.length, 1, 'Y → Z waits while X → Y still holds the analyzer');
+  renders[0].settle(null);
+  await until(() => renders.length === 2, 'the Y → Z render');
+  assert.deepEqual([renders[1].out, renders[1].in], ['Y', 'Z']);
+  assert.deepEqual(claims, [true, true], 'Y → Z got the analyzer');
+  renders[1].settle(null);
+  await until(() => q.upcoming.find((item: { track: { id: string } }) => item.track.id === 'Y')?.sent, 'Y to be sent');
 });
 
 test('a background start that throws never costs the push', async () => {

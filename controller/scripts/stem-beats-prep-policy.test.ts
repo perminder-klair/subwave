@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HARD_DEADLINE_SEC } from '../src/broadcast/drain-policy.js';
 import {
+  abandonedRenderWaitable,
   backgroundStartVeto,
   preparedRenderVeto,
   preparedRenderWaitable,
@@ -140,4 +141,10 @@ test('the drain waits for a prepared render only while the time left now is abov
   assert.equal(preparedRenderWaitable(STEM_BEATS_RENDER_RESERVE_SEC), false);
   assert.equal(preparedRenderWaitable(STEM_BEATS_RENDER_RESERVE_SEC + 0.1), true);
   assert.equal(preparedRenderWaitable(300), true);
+});
+
+test('a new render waits for an abandoned one only while it could still have its minimum budget', () => {
+  assert.equal(abandonedRenderWaitable(null), false);
+  assert.equal(abandonedRenderWaitable(STEM_BEATS_MIN_RUNWAY_SEC), false);
+  assert.equal(abandonedRenderWaitable(STEM_BEATS_MIN_RUNWAY_SEC + 0.1), true);
 });

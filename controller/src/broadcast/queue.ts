@@ -129,6 +129,7 @@ import {
   STEM_BLEND_PICK_LEAD_SEC,
 } from './drain-policy.js';
 import {
+  abandonedRenderWaitable,
   backgroundStartVeto,
   PREPARED_RENDER_VETO_WORDS,
   preparedRenderVeto,
@@ -682,6 +683,9 @@ class Queue {
     result: Promise<Awaited<ReturnType<typeof stemBeats.maybeRenderStemBeats>>>;
     abandoned: boolean;
   }>();
+  // Background renders abandoned while still running, until each settles
+  // (settleAbandonedBeats).
+  private _settlingBeats = new Set<Promise<unknown>>();
   _preparedBlends = new WeakMap<QueueItem, { successor: QueueItem; track: NonNullable<QueueItem['stemBlend']>['originalExit'] }>();
   _introRenders = new IntroRenderTracker<QueueItem>(); // timed-out pre-renders stay reusable by airIntro
   private _introPublications = new WeakMap<QueueItem, Promise<void>>();
@@ -2670,6 +2674,7 @@ class Queue {
         // the actual track and deciding whether the seam can be published.
         const outgoing = { ...item.track };
         await this.applyLoudnessGain(outgoing);
+        await this.settleAbandonedBeats(item);
         // The clock now, not at push: a skip may have moved it meanwhile.
         const budget = stemBeatsEvidenceBudgetMs(this.remainingUntilItemAirs(item));
         if (budget > 0 && adjacent()) {
@@ -2724,7 +2729,19 @@ class Queue {
     if (!job) return;
     job.abandoned = true;
     this._backgroundBeats.delete(item);
-    void job.result.then(result => result && this.removeStemRenderFiles(result));
+    const settling = job.result.then(result => result && this.removeStemRenderFiles(result));
+    this._settlingBeats.add(settling);
+    void settling.finally(() => this._settlingBeats.delete(settling));
+  }
+
+  // Before a new render for ITEM's pair: let any abandoned render settle first,
+  // since one still running holds the analyzer slot and the stem extraction
+  // and would get the new one refused. Bounded by the time left now
+  // (abandonedRenderWaitable), so the new render keeps its minimum budget and
+  // the drain is never made late; past that the render is tried anyway.
+  private async settleAbandonedBeats(item: QueueItem): Promise<void> {
+    if (!this._settlingBeats.size) return;
+    await this.whileRunway(item, Promise.allSettled([...this._settlingBeats]), abandonedRenderWaitable);
   }
 
   private async removeStemRenderFiles(blend: NonNullable<QueueItem['stemBlend']>) {
@@ -3010,6 +3027,9 @@ class Queue {
               const background = this._backgroundBeats.get(item);
               const reusable = background?.successor === successor && !background.abandoned;
               if (background && (!reusable || !canRenderStemBeats)) this.abandonBackgroundBeats(item);
+              // This pass renders the pair itself, so an abandoned render must
+              // not be holding the analyzer when it starts.
+              if (!reusable) await this.settleAbandonedBeats(item);
               if (!reusable && canRenderStemBeats && prepBudgetMs > 0 && !this.drainIneligible(successor)) {
                 await prepareStemPairEvidence([item.track, successor.track], Date.now() + prepBudgetMs,
                   pairStillAdjacent, (kind, message) => this.log(kind, message));

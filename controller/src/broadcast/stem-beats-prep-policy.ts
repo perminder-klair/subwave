@@ -126,6 +126,16 @@ export function preparedRenderWaitable(remainingSec: number | null): boolean {
   return remainingSec != null && remainingSec > STEM_BEATS_RENDER_RESERVE_SEC;
 }
 
+// Whether a new render waits for one that was abandoned while still running.
+// Nothing can cancel the abandoned one (the analyzer request has no caller
+// abort, and the worker finishes a job it has started), and until it settles
+// it holds the analyzer slot and the stem extraction, so a render started
+// beside it is refused. The wait lasts only while a render started after it
+// could still have its minimum budget, judged on the time left now.
+export function abandonedRenderWaitable(remainingSec: number | null): boolean {
+  return remainingSec != null && remainingSec > STEM_BEATS_MIN_RUNWAY_SEC;
+}
+
 type Source = { sha256: string; bytes: number };
 type Recipe = { timing: unknown; style: unknown; brightness: unknown };
 
