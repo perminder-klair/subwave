@@ -6,7 +6,7 @@
 // upkeep most stations never need.
 
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Settings2 } from 'lucide-react';
 import { adminJson, useAdminQuery } from '../../lib/admin-query';
 import { useAdminAuth } from '../../lib/adminAuth';
@@ -73,14 +73,23 @@ export default function StemsPage() {
     refetchInterval: query => (jobActive(query.state.data?.job) ? 1_500 : 15_000),
     request: (fetcher, signal) => adminJson(fetcher, '/library/beat-grids', undefined, signal), toastOnError: false,
   });
+  // Never polled: the list is read when the page opens and again once each
+  // time a preparation job finishes, which is what changes it.
   const candidates = useAdminQuery<{ tracks: StemBeatsCandidate[] }>({
     key: ['library', 'stem-beats', 'candidates'], adminFetch, enabled: ready && beatsOn,
-    refetchInterval: 30_000,
     request: (fetcher, signal) => adminJson(fetcher, '/library/stem-beats/candidates', undefined, signal), toastOnError: false,
   });
   const usage = useStemUsageQuery({ adminFetch, enabled: ready });
   const [ask, setAsk] = useState<PairAsk>({ outgoing: null, seed: 0 });
   const tryPair = useRef<HTMLDivElement>(null);
+  const lastFinishedJob = useRef<number | undefined>(undefined);
+  const finishedJob = grids.data?.job && !jobActive(grids.data.job) ? grids.data.job.startedAt : undefined;
+  const refetchCandidates = candidates.refetch;
+  useEffect(() => {
+    if (finishedJob === undefined || !ready || !beatsOn || lastFinishedJob.current === finishedJob) return;
+    lastFinishedJob.current = finishedJob;
+    void refetchCandidates();
+  }, [finishedJob, ready, beatsOn, refetchCandidates]);
 
   if (!ready || settings.isPending) return null;
 

@@ -24,6 +24,7 @@ type Status = {
   pickTimeDevice: 'cpu' | 'gpu';
   counts: { total: number; whole: number; legacy: number; blendOutgoing?: number } | null;
   job: {
+    startedAt: number;
     kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
     status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
     total: number;

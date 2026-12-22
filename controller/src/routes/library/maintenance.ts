@@ -91,8 +91,8 @@ router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridB
     || settings.get().transitions.newStyleStemBeats !== true)) {
     return res.status(409).json({ error: 'Enable New Style Stem Beats to prepare its cues.' });
   }
-  const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds ?? [];
-  if (retaggedOnly && !refreshIds.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
+  const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
+  if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
   if (!startBeatGridBackfill(limit, refresh, () => tagger.running, refreshIds, retaggedOnly || refreshCues,
     (kind, message) => queue.log(kind, message), cuesOnly, retaggedOnly)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });

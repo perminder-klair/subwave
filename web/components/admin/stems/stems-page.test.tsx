@@ -88,7 +88,7 @@ test('a failed mix gives the analyzer’s reason, never the request path', () =>
 });
 
 test('a job reads in words and leaves out the counts that are zero', () => {
-  const job: Job = { kind: 'stem-beats', status: 'running', total: 10, ready: 0, sparse: 0, skipped: 0, failed: 0, prepareCues: true,
+  const job: Job = { startedAt: 0, kind: 'stem-beats', status: 'running', total: 10, ready: 0, sparse: 0, skipped: 0, failed: 0, prepareCues: true,
     cuesPrepared: 3, noCues: 2, cueSkipped: 0, cueFailed: 0, cueError: null, waiting: false, paused: false, device: null, fallbackReason: null, error: null };
   assert.equal(jobTitle(job), 'Looking for mix points');
   assert.deepEqual(jobFigures(job), { done: 5, parts: ['3 with mix points', '2 without'] });

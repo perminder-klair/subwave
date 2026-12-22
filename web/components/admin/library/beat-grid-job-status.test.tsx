@@ -18,7 +18,7 @@ const Provider = LibraryProvider as FunctionComponent<{ adminFetch: AdminFetch; 
 const adminFetch = async (): Promise<Response> => { throw new Error('a cached status makes no request'); };
 
 const job = (status: Job['status'], extra: Partial<Job> = {}): Job => ({
-  kind: 'beat-grid', status, total: 10, ready: 4, sparse: 0, skipped: 0, failed: 1,
+  startedAt: 1234, kind: 'beat-grid', status, total: 10, ready: 4, sparse: 0, skipped: 0, failed: 1,
   prepareCues: false, cuesPrepared: 0, noCues: 0, cueSkipped: 0, cueFailed: 0, cueError: null,
   waiting: false, paused: false, device: 'cpu', fallbackReason: null,
   error: status === 'failed' ? 'The analyzer stopped answering' : null, ...extra,

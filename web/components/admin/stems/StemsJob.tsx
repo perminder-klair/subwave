@@ -9,6 +9,7 @@ import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { Btn, Card } from '../ui';
 
 export type Job = {
+  startedAt: number;
   kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   total: number;
