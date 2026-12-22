@@ -23,7 +23,7 @@ https://github.com/getsubwave/community/issues/new/choose (no PR needed here).
 ## How tested
 <!--
 How did you verify this works? e.g.
-- `cd docker && docker compose up -d --build controller` and watched logs
+- `docker compose up -d --build controller` and watched logs
 - played the stream for ~5 min, confirmed no doubling on crossfades
 - N/A — docs/config only
 -->

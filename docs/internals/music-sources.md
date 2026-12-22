@@ -1,6 +1,6 @@
 # Music sources and the router
 
-How SUB/WAVE plays from something other than Navidrome (#692): the music router, its plugin contract, how the controller selects it, and how a library survives a switch. Plugin authors want [`docs/music-source-plugins.md`](../music-source-plugins.md); the design history is [`docs/plans/692-music-source-router.md`](../plans/692-music-source-router.md).
+How SUB/WAVE plays from something other than Navidrome (#692): the music router, its plugin contract, how the controller selects it, and how a library survives a switch. Plugin authors want [`docs/music-source-plugins.md`](../music-source-plugins.md).
 
 ## The shape
 
@@ -14,6 +14,12 @@ router mode:               controller ──Subsonic──► router ──► p
 The router (`router/`) speaks exactly the Subsonic dialect `controller/src/music/subsonic.ts` uses. In router mode the controller's `config.navidrome` connection simply points at the router with credentials the controller generated, so **nothing downstream of `subsonic.ts` knows which mode is live**: the picker, the agent's tools, the library walk, `getAnnotatedUri`, Liquidsoap's `subhttp` protocol and its #1405 probe, the analyzer's download, `/cover/:id`. That is the whole reason it is a sidecar and not a facade inside the controller (the approach PR #843 took): the Subsonic wire was already the contract, and every path that would have needed a source branch already went through it.
 
 `subsonic_id` stays the frozen wire name for "track id" in `radio.liq`, `now-playing.json`, the Connect API and the apps.
+
+Decided with it, and still so:
+
+- **No YouTube Music**, in core or as a maintained plugin: rebroadcasting its audio in public is a licensing and terms-of-service problem.
+- **One source first.** A merged set is an explicit choice (`merge`), because merging brings duplicates and paging costs. Nothing is deduplicated across sources, and the admin page says so.
+- **No community plugin catalogue.** A plugin is code, so an operator installs it by hand or confirms its digest.
 
 ## Selection and IPC
 
