@@ -25,6 +25,7 @@ import { DjBrainVoiceNote } from './DjBrainFields';
 import { CloudProviderSelector } from '../tts/CloudProviderSelector';
 import { cloudProviderLabel, resolveKeyPresence } from '../tts/cloudProviderMeta';
 import { EngineVoiceFields, ENGINE_UNAVAILABLE } from '../tts/EngineVoiceFields';
+import { PocketVoiceFields } from '../tts/PocketVoiceFields';
 import { VoicePreviewButton } from '../tts/VoicePreviewButton';
 import { defaultEngineVoice } from '../tts/defaultVoice';
 import { ENGINE_META, GEMINI_CLOUD_PROVIDER, engineCategory } from '../tts/engineMeta';
@@ -869,7 +870,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     </>;
   } else if (savedEngine === 'pocket-tts') {
     activeDetail = <>
-      Voice <code>{savedPocketTtsVoice || 'alba'}</code> · model <code>{savedTts.pocketTts?.lang || 'voice language'}</code>.
+      Voice <code>{savedPocketTtsVoice || 'alba'}</code> · language <code>{savedTts.pocketTts?.lang || 'each DJ’s own'}</code>.
       CPU-only; falls back to Piper if the worker isn’t installed.
     </>;
   } else if (savedEngine === 'cloud') {
@@ -1154,79 +1155,31 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
         {!hosted && form.tts.defaultEngine === 'pocket-tts' && (
           <>
             <div className="field mt-4">
-              <Label>PocketTTS voice</Label>
               {available['pocket-tts'] === false ? (
-                <HeavyEngineSetupGuide engine="PocketTTS" buildArg="WITH_POCKETTTS=1" />
+                <>
+                  <Label>PocketTTS voice</Label>
+                  <HeavyEngineSetupGuide engine="PocketTTS" buildArg="WITH_POCKETTTS=1" />
+                </>
               ) : (data.tts?.pocketTtsVoices?.length || 0) > 0 ? (
                 <>
-                  {(() => {
-                    const voices = data.tts?.pocketTtsVoices || [];
-                    const voiceLanguages = data.tts?.pocketTtsVoiceLanguages || {};
-                    const selected = form.tts.pocketTts?.voice ?? 'alba';
-                    const voiceLanguage = voiceLanguages[selected] || 'english';
-                    const languageLabels = new Map(
-                      (data.tts?.pocketTtsLanguages || []).map(({ id, label }) => [id, label]),
-                    );
-                    const voiceLanguageIds = Object.keys(voiceLanguages).length
-                      ? [...new Set(Object.values(voiceLanguages))]
-                      : ['english'];
-                    const filtered = Object.keys(voiceLanguages).length
-                      ? voices.filter(v => voiceLanguages[v.id] === voiceLanguage)
-                      : voices;
-                    return (
-                      <>
-                        <div className="field mt-3">
-                          <Label>PocketTTS voice language</Label>
-                          <Select
-                            value={voiceLanguage}
-                            onValueChange={lang => {
-                              const first = voices.find(v => voiceLanguages[v.id] === lang);
-                              if (first) setForm(f => ({
-                                ...f,
-                                tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, voice: first.id } },
-                              }));
-                            }}
-                          >
-                            <SelectTrigger aria-label="PocketTTS voice language"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                {voiceLanguageIds.map(id => (
-                                  <SelectItem key={id} value={id}>{languageLabels.get(id) || id}</SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="field mt-3">
-                          <Label>PocketTTS voice</Label>
-                          <Select
-                            value={selected}
-                            onValueChange={val => setForm(f => ({
-                              ...f,
-                              tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, voice: val } },
-                            }))}
-                          >
-                            <SelectTrigger aria-label="PocketTTS voice"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                {!filtered.some(v => v.id === selected) && (
-                                  <SelectItem value={selected}>{selected}</SelectItem>
-                                )}
-                                {filtered.map(v => (
-                                  <SelectItem key={v.id} value={v.id}>{v.label} — {v.id}</SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </>
-                    );
-                  })()}
+                  <PocketVoiceFields
+                    value={form.tts.pocketTts?.voice ?? ''}
+                    onChange={voice => setForm(f => ({
+                      ...f, tts: { ...f.tts, pocketTts: { ...f.tts.pocketTts, voice } },
+                    }))}
+                    tts={data.tts}
+                    preview={{
+                      speed: form.tts.speed?.['pocket-tts'] ?? 1,
+                      lang: form.tts.pocketTts?.lang ?? '',
+                      adminFetch,
+                    }}
+                  />
                   <div className="field-hint">
-                    100M-param CPU-only model from kyutai-labs. To clone a voice,{' '}
+                    100M-param CPU-only model from kyutai-labs. The language filters the list;
+                    any voice can speak any PocketTTS language, in its own accent. To clone a voice,{' '}
                     <Link href="/admin/imaging?tab=voices" className="underline">import a ~5-second clip on the Voices page</Link>
-                    {' '}and select it on the Personas page. The official Dutch model is
-                    available in the override below, but Subwave has no Dutch voice preset.
+                    {' '}and it will appear under <em>Custom</em>. Personas can override this
+                    on the Personas page.
                   </div>
                 </>
               ) : (
@@ -1245,7 +1198,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 <SelectTrigger aria-label="PocketTTS model language override"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="__auto__">Natural, voice default</SelectItem>
+                    <SelectItem value="__auto__">Automatic, each DJ’s language</SelectItem>
                     {(data.tts?.pocketTtsLanguages || []).map(({ id, label }) => (
                       <SelectItem key={id} value={id}>{label}</SelectItem>
                     ))}
@@ -1253,9 +1206,10 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
                 </SelectContent>
               </Select>
               <div className="field-hint">
-                Natural uses the selected built-in voice&apos;s language model; custom voices use English.
-                Choose a language to force that model for every PocketTTS voice. A voice from another
-                language can sound accented. The first use of a model downloads its weights.
+                PocketTTS has one model per language. Automatic uses the language set on the DJ speaking,
+                and English when that is blank or not one of these. The voice never changes it. Choose a
+                language to force its model for every PocketTTS line; a script in another language then
+                comes out garbled. The first line in a language downloads its model (about 220 MB).
               </div>
             </div>
             <TtsGainField engineId="pocket-tts" form={form} setForm={setForm} />
@@ -1771,6 +1725,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
               }))}
               data={data}
               adminFetch={adminFetch}
+              previewPocketLang={form.tts.pocketTts?.lang ?? ''}
               engineHint={<>
                 Pick something that’s reliably up — a local engine is the safest
                 rescue, since the usual reason to need one is a sidecar or cloud

@@ -63,7 +63,9 @@ function stationPreview(tts: NonNullable<CorrectionTestSettings['values']>['tts'
     cloudProvider: t.cloud?.provider,
     cloudModel: engine === 'cloud' ? t.cloud?.model : undefined,
     speed: t.speed?.[engine],
-    lang: t.kokoro?.lang || undefined,
+    // Kokoro's phonemizer code. PocketTTS reads the same field as its model
+    // language, so it is left out there and the server uses the saved override.
+    lang: engine === 'pocket-tts' ? undefined : t.kokoro?.lang || undefined,
   };
 }
 
