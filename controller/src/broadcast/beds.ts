@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { BED_MIN_SEC } from '../schemas/imaging.js';
+import { refreshBundled } from './bundled-refresh.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { generateBed, BED_GEN_MAX_SEC } from '../audio/bed-gen.js';
 import { escAnnotate } from '../music/subsonic.js';
@@ -242,7 +243,8 @@ export async function remove(name: string) {
 }
 
 // Called from server startup. Idempotent; an item that exists but isn't flagged
-// builtin is upgraded in place rather than re-copied.
+// builtin is upgraded in place rather than re-copied, and one still on an older
+// bundled version is moved to this release's (bundled-refresh.ts).
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
   const newStation = !existsSync(META);
@@ -250,10 +252,20 @@ export async function ensureDefaults() {
   let changed = 0;
 
   for (const def of DEFAULT_BEDS) {
-    if (def.starter && !newStation) continue;
+    // A file already there is the operator's (a lost sidecar looks like a new station).
+    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
     const existing = meta.items[def.name];
     if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
       if (!existing.builtin) { existing.builtin = true; changed++; }
+      // Measured first: a bed whose length is unknown cannot be placed.
+      const measured = await probeDurationSec(def.bundled);
+      if (measured != null && measured >= MIN_DURATION_SEC
+        && await refreshBundled(`${DIR}/${existing.file}`, def.bundled)) {
+        existing.description = def.description;
+        existing.durationSec = measured;
+        changed++;
+        console.log(`[beds] updated bundled default bed → ${def.name}`);
+      }
       continue;
     }
     if (!(await statOrNull(def.bundled))) continue;

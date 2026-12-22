@@ -16,6 +16,7 @@ import { speak } from '../audio/tts.js';
 import type { TtsVoiceSlot } from '../schemas/persona.js';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
+import { refreshBundled } from './bundled-refresh.js';
 import { reloadJinglesPlaylist } from './liquidsoap-control.js';
 import { rotatePlaylistFilenames, rotatePlaylistText, rotatePlaylistView } from './jingle-playlist-policy.js';
 import {
@@ -277,6 +278,8 @@ export async function remove(filename: string) {
 // One that fails to copy is skipped: the ident alone is a working rotate.
 async function addStarterJingles(meta: any) {
   for (const { filename, text } of STARTER_JINGLES) {
+    // The operator's own file (a lost sidecar looks like a new station).
+    if (existsSync(`${DIR}/${filename}`)) continue;
     try {
       await copyFile(`${SOUNDS_DIR}/jingles/${filename}`, `${DIR}/${filename}`);
       meta.items[filename] = { text, createdAt: new Date().toISOString(), builtin: false, source: 'bundled' };
@@ -287,7 +290,8 @@ async function addStarterJingles(meta: any) {
 }
 
 // Called from server.js startup. Idempotent; upgrades an older TTS-rendered
-// builtin to the bundled asset exactly once (keyed on `source: 'builtin'`).
+// builtin to the bundled asset exactly once (keyed on `source: 'builtin'`), and an
+// older bundled asset to this release's (bundled-refresh.ts).
 export async function ensureDefaultIdent() {
   const filePath = `${DIR}/${DEFAULT_IDENT.filename}`;
   const newStation = !existsSync(META);
@@ -297,6 +301,11 @@ export async function ensureDefaultIdent() {
 
   // Already the bundled asset, or a render with no asset to upgrade to.
   if (existsSync(filePath) && existing && (existing.source === 'builtin' || !havePrebaked)) {
+    if (havePrebaked && await refreshBundled(filePath, PREBAKED_IDENT)) {
+      existing.text = DEFAULT_IDENT.text;
+      await saveMeta(meta);
+      console.log('[jingles] updated the default station ident');
+    }
     // Rewrite the playlist anyway: entries are absolute paths under the active
     // station dir, and a multi-station move/copy leaves stale ones behind.
     await rewritePlaylist(Object.keys(meta.items));

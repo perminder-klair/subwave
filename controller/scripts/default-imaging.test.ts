@@ -3,6 +3,8 @@
 //  - A brand-new station (no sidecar yet) gets the built-ins and the starters.
 //  - A running station gets no starter on upgrade: they would join its jingle
 //    rotate, its bed draw and the effects its DJ is offered.
+//  - A running station's built-in moves to this release's audio only from a
+//    version we shipped; its own audio stays.
 //  - A starter is deletable, and a deleted one stays deleted at the next boot.
 //
 // Run: `npm test -- default-imaging`.
@@ -25,6 +27,7 @@ mkdirSync(state, { recursive: true });
 const beds = await import('../src/broadcast/beds.js');
 const sfx = await import('../src/broadcast/sfx.js');
 const jingles = await import('../src/broadcast/jingles.js');
+const { RETIRED_SOUNDS, soundHash } = await import('../src/broadcast/bundled-refresh.js');
 const { hasFfmpeg } = await import('../src/audio/audio-import.js');
 const skip = (await hasFfmpeg()) ? false : 'beds are measured with ffprobe';
 
@@ -68,8 +71,15 @@ test('a new station rotates the ident and the starter jingles', async () => {
   assert.deepEqual(rotate(), ['jingle_signal_lock.wav', 'station_ident_default.wav']);
 });
 
-test('a running station gets no starter and keeps the audio it has', { skip }, async () => {
-  const own = Buffer.from('the station\'s own audio');
+const SOUNDS = process.env.SOUNDS_DIR!;
+const BUILTINS = [
+  ['sfx/whoosh.mp3', 'sfx/whoosh.mp3'],
+  ['beds/ambient-room.mp3', 'bed.mp3'],
+  ['jingles/station_ident_default.wav', 'station_ident_default.wav'],
+] as const;
+
+// A station that already runs, every built-in holding `own`.
+async function bootRunningStation(own: Buffer) {
   for (const [dir, file] of [['sfx', 'whoosh.mp3'], ['beds', 'ambient-room.mp3'], ['jingles', 'station_ident_default.wav']]) {
     mkdirSync(join(state, dir!), { recursive: true });
     writeFileSync(join(state, dir!, file!), own);
@@ -80,11 +90,45 @@ test('a running station gets no starter and keeps the audio it has', { skip }, a
   await sfx.ensureDefaults();
   await beds.ensureDefaults();
   await jingles.ensureDefaultIdent();
+}
+
+test('a running station gets no starter and keeps the audio it has', { skip }, async () => {
+  const own = Buffer.from('the station\'s own audio');
+  await bootRunningStation(own);
   assert.deepEqual(builtins(await sfx.list(), 'name', false), []);
   assert.deepEqual(builtins(await beds.list(), 'name', false), []);
   assert.deepEqual(rotate(), ['station_ident_default.wav']);
   assert.ok(!existsSync(join(state, 'jingles', 'jingle_three_note.wav')));
-  for (const f of ['sfx/whoosh.mp3', 'beds/ambient-room.mp3', 'jingles/station_ident_default.wav']) {
-    assert.deepEqual(readFileSync(join(state, f)), own, f);
+  for (const [f] of BUILTINS) assert.deepEqual(readFileSync(join(state, f)), own, f);
+});
+
+test('a built-in still on a version we shipped moves to this release\'s, with its details', { skip }, async () => {
+  const shipped = Buffer.from('a version an older release shipped');
+  RETIRED_SOUNDS.add(soundHash(shipped));
+  await bootRunningStation(shipped);
+  for (const [f, src] of BUILTINS) assert.deepEqual(readFileSync(join(state, f)), readFileSync(join(SOUNDS, src)), f);
+  assert.ok((await beds.list()).find(r => r.name === 'ambient-room')!.durationSec > 80, 'the bed\'s length is the new file\'s');
+  assert.equal((await jingles.list()).find((r: any) => r.filename === 'station_ident_default.wav')!.text, "You're listening to Sub Wave.");
+  assert.ok((await sfx.list()).find(r => r.name === 'whoosh')!.durationSec > 0);
+  assert.deepEqual(builtins(await sfx.list(), 'name', false), [], 'still no starters');
+  assert.deepEqual(rotate(), ['station_ident_default.wav']);
+});
+
+test('a starter never overwrites a file already there, even with the sidecar lost', { skip }, async () => {
+  const own = Buffer.from('the station\'s own audio');
+  const files = ['sfx/soft-chime.mp3', 'beds/late-night.mp3', 'jingles/jingle_three_note.wav'];
+  for (const f of files) {
+    mkdirSync(join(state, f, '..'), { recursive: true });
+    writeFileSync(join(state, f), own);
+  }
+  await sfx.ensureDefaults();
+  await beds.ensureDefaults();
+  await jingles.ensureDefaultIdent();
+  for (const f of files) assert.deepEqual(readFileSync(join(state, f)), own, f);
+});
+
+test('no sound we ship today is listed as retired', () => {
+  for (const f of ['bed.mp3', 'station_ident_default.wav', ...['airhorn', 'applause', 'drum-roll', 'record-scratch', 'vinyl-stop', 'whoosh'].map(n => `sfx/${n}.mp3`)]) {
+    assert.ok(!RETIRED_SOUNDS.has(soundHash(readFileSync(join(SOUNDS, f)))), f);
   }
 });

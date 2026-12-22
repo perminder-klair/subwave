@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile, unlink, mkdir, stat, copyFile } from 'node:fs/promises';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { SFX_MAX_SEC } from '../schemas/imaging.js';
+import { refreshBundled } from './bundled-refresh.js';
 import { generateSfx, isConfigured } from '../audio/sfx-gen.js';
 import { transcodeAudio, hasFfmpeg, extOf, isAcceptedAudio, probeDurationSec } from '../audio/audio-import.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -301,24 +302,35 @@ async function installDefault(def, meta) {
   return true;
 }
 
-// Called from server.js startup; idempotent. With neither a bundled file nor a
+// Called from server.js startup; idempotent. A built-in still on an older bundled
+// version is moved to this release's (bundled-refresh.ts). With neither a bundled file nor a
 // key the library stays empty and the feature is invisible to the agent.
 export async function ensureDefaults() {
   await mkdir(DIR, { recursive: true });
   const newStation = !existsSync(META);
   const meta = await loadMeta();
-  let installed = 0;
+  let changed = 0;
   for (const def of DEFAULT_SFX) {
-    if (def.starter && !newStation) continue;
+    // A file already there is the operator's (a lost sidecar looks like a new station).
+    if (def.starter && (!newStation || await statOrNull(`${DIR}/${def.name}.mp3`))) continue;
     const existing = meta.items[def.name];
-    if (existing && (await statOrNull(`${DIR}/${existing.file}`))) continue;
+    if (existing && (await statOrNull(`${DIR}/${existing.file}`))) {
+      const path = `${DIR}/${existing.file}`;
+      if (await refreshBundled(path, `${BUNDLE_DIR}/${def.name}.mp3`)) {
+        const { durationSec: _old, ...kept } = existing;
+        meta.items[def.name] = { ...kept, description: def.description, prompt: def.prompt, ...withLength(await measureSec(path)) };
+        changed++;
+        console.log(`[sfx] updated bundled default effect → ${def.name}`);
+      }
+      continue;
+    }
     try {
-      if (await installDefault(def, meta)) installed++;
+      if (await installDefault(def, meta)) changed++;
     } catch (err) {
       console.error(`[sfx] default "${def.name}" install failed:`, err.message);
     }
   }
-  if (installed) await saveMeta(meta);
+  if (changed) await saveMeta(meta);
   if (!Object.keys(meta.items).length) {
     console.log('[sfx] no default sound effects available (no bundled files, no ElevenLabs key)');
   }
