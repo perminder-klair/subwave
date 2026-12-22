@@ -106,6 +106,7 @@ export const LLMS_SECTIONS: LlmsSection[] = [
       { title: 'Apps', href: { page: '/apps' }, note: 'players, bots and other clients built for SUB/WAVE' },
       { title: 'Plugins', href: { page: '/plugins' }, note: 'community music-source plugins: servers beyond Navidrome, Jellyfin and Plex' },
       { title: 'Dispatches', href: { page: '/news' }, note: 'release news and how-tos' },
+      { title: 'Changelog', href: { page: '/changelog' }, note: 'every change in every release, a page a month' },
       { title: 'Private station mode', href: { repo: 'docs/private-station.md' } },
       { title: 'Multi-station profiles', href: { repo: 'docs/multi-station.md' } },
       { title: 'Heavy voices and analysis', href: { repo: 'docs/tts-heavy.md' } },

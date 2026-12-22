@@ -40,6 +40,11 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - Resources with several projections update through one shared reconciler: takeovers, Shows rosters, installed skills, playlists (`admin/playlist-cache.ts`) and themes (`reconcileAdminThemesAfterWrite`). A new consumer joins its reconciler in the same change. `library/queries.ts`'s `['library','rows']` family holds only Track lists, and `patchAllRows` handles all three cache shapes.
 - Before finishing an admin server-state change, run `node web/scripts/audit-admin-query.mjs` from the repo root and `npm test -- audit-admin-query` in `web/`. Never hide a retained read by renaming its helper. After touching the Library page, also run `verify-library-search.py` and `verify-query-cache.py` against the verify stack.
 
+## Changelog page
+
+- `/changelog` prints the root `CHANGELOG.md` (release-please's own file, never a copy kept by hand) as player-piano rolls, one a month. Both web image builds copy it to `content/CHANGELOG.md`, so a change to one Dockerfile is a change to both. A new commit scope joins a column in `lib/changelog.ts` `LANES`, always twelve of them, one per key; an unlisted one prints in Station.
+- Every height on the paper is a multiple of 20 px, because the paper turns at a constant speed and the heights are the rhythm (`components/changelog/changelog.module.css`). The tune is pure (`score.ts`), and nothing sounds until Play is pressed.
+
 ## Drawings
 
 - The isometric kit (`components/iso/`) is shared by AXO, Platter and the landing and admin figures. Construction lines mean not built, not checked or nothing yet; ink means real. A figure's resting CSS is its finished still frame: motion layers on only under `prefers-reduced-motion: no-preference`, and `html.lite` kills it. Words a reader needs go in HTML beside the drawing, never in SVG text.

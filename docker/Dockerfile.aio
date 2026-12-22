@@ -18,6 +18,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# /changelog reads the repo's own changelog (web/lib/changelog.ts).
+COPY CHANGELOG.md ./content/CHANGELOG.md
 ENV NEXT_TELEMETRY_DISABLED=1
 # Source builds only — absolute URLs render per-request off the RUNTIME env.
 ARG SITE_URL
@@ -301,8 +303,8 @@ WORKDIR /app
 COPY --from=webbuild /web/.next/standalone /web
 COPY --from=webbuild /web/.next/static /web/.next/static
 COPY --from=webbuild /web/public /web/public
-# /news + sitemap read the dispatch markdown at runtime — the standalone trace
-# doesn't include it.
+# /news, /changelog + sitemap read their markdown at runtime — the standalone
+# trace doesn't include it.
 COPY --from=webbuild /web/content /web/content
 
 # --- Broadcast + edge config + bundled audio --------------------------------
