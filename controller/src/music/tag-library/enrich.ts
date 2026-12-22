@@ -5,7 +5,7 @@
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
-import { runYearLookups } from '../original-year.js';
+import { dueYearIds, runYearLookups, yearLookupSettings } from '../original-year.js';
 import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
@@ -137,7 +137,7 @@ export async function phaseEnrich(
   });
 
   enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
-  enrichedYears = await backfillOriginalYears(yearIds, reEnrich, concurrency);
+  enrichedYears = await backfillOriginalYears(yearIds, concurrency);
   if (discogsScope) await backfillDiscogsTags(discogsScope);
 
   // A remembered refusal already said why at info level; only a key refused this
@@ -216,16 +216,15 @@ export async function backfillLastfmTrackTags(
 // Ids owed a MusicBrainz original-year lookup (#842). Keyless, so default-on;
 // [] when settings.embedding.enrichment.originalYear is false.
 //
-// Always the year facet's due set: tracks never asked, and failed lookups past
-// their retry delay (original-year-policy.ts), library-wide. An answered "not
-// found" is settled and is re-asked only by `--facets year --where
-// unmeasurable` — or, with `retryMisses` (--re-enrich), for the misses inside
-// `scope`, the run's own tracks. With --limit that is a bounded set; without
-// it the run's scope is the whole library, and so are its misses.
+// Always the year facet's due set (original-year.dueYearIds), library-wide:
+// tracks never asked, failed lookups past their retry delay, and up to the
+// day's cap of answers old enough to ask again. With `retryMisses`
+// (--re-enrich), also every miss inside `scope`, the run's own tracks. With
+// --limit that is a bounded set; without it the run's scope is the whole
+// library, and so are its misses.
 export function pendingOriginalYearIds(retryMisses: boolean, scope: readonly string[] = []): string[] {
-  const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
-  if (enrichCfg.originalYear === false) return [];
-  const due = db.yearLookupDueIds(Date.now());
+  if (!yearLookupSettings().enabled) return [];
+  const due = dueYearIds();
   if (!retryMisses) return due;
   const inScope = new Set(scope);
   const seen = new Set(due);
@@ -236,13 +235,8 @@ export function pendingOriginalYearIds(retryMisses: boolean, scope: readonly str
 // Original-year backfill (#842) for era-suspect tracks whose `year` is the
 // reissue's release date. Also run by --reconcile-only: that walk stamps
 // era_untrusted and clears stale album-tag years, so it must answer the tracks
-// it has just made suspect (#1418). `retryMisses` lets the run's own misses be
-// asked again (see pendingOriginalYearIds). Returns the number resolved.
-export async function backfillOriginalYears(
-  yearIds: string[],
-  retryMisses: boolean,
-  concurrency: number,
-): Promise<number> {
-  const stats = await runYearLookups(yearIds, { force: retryMisses, concurrency });
+// it has just made suspect (#1418). Returns the number resolved.
+export async function backfillOriginalYears(yearIds: string[], concurrency: number): Promise<number> {
+  const stats = await runYearLookups(yearIds, { automatic: true, concurrency });
   return stats.found;
 }
