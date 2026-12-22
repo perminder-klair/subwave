@@ -7,6 +7,7 @@ import { applyEdgeFades } from './wav-edges.js';
 import { measureClipLevel, voiceLevellingEnabled } from './clip-level.js';
 import * as chatterbox from './chatterbox.js';
 import * as pocketTts from './pocketTts.js';
+import { pocketTtsOverride, resolvePocketTtsLanguage } from './pocket-tts-language.js';
 import { heavyColdEngines, heavyEnabledEngines } from './ttsHeavyClient.js';
 import * as remoteTts from './remoteTts.js';
 import * as gemini from './gemini.js';
@@ -270,16 +271,13 @@ async function speakWith(engine: string, text: string, opts: any, personaTts: an
   }
   if (engine === 'pocket-tts') {
     // PocketTTS voice is a built-in id (alba, anna, …); persona override wins.
-    // The selected model follows that voice unless the station forces one.
-    // Custom reference WAVs have no trustworthy language signal, so Natural
-    // resolves them to the model's English default.
+    // The language model follows the station override, then the persona's
+    // language, never the voice (pocket-tts-language.ts).
     const voice = (personaTts && personaTts.engine === 'pocket-tts' && personaTts.voice)
       ? personaTts.voice
       : settings.get().tts?.pocketTts?.voice;
-    const languageOverride = typeof opts.lang === 'string'
-      ? opts.lang
-      : settings.get().tts?.pocketTts?.lang;
-    const modelLanguage = settings.resolvePocketTtsLanguage(languageOverride, voice);
+    const override = pocketTtsOverride(opts.lang, settings.get().tts?.pocketTts?.lang);
+    const modelLanguage = resolvePocketTtsLanguage(override, opts.language);
     return pocketTts.speak(text, { ...opts, voice, modelLanguage });
   }
   if (engine === 'cloud') {

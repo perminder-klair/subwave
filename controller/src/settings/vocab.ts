@@ -846,18 +846,12 @@ const POCKET_TTS_VOICE_CATALOG = [
 ] as const satisfies readonly { id: string; label: string; language: PocketTtsLanguage }[];
 
 export const POCKET_TTS_VOICES = POCKET_TTS_VOICE_CATALOG.map(({ id, label }) => ({ id, label }));
-// Empty model-language override follows the selected voice; custom reference
-// WAVs use English because their language cannot be inferred from a filename.
+// The language each voice was recorded in. It groups the picker and nothing
+// else: every voice speaks every model language, and which model speaks is
+// audio/pocket-tts-language.ts's decision.
 export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
   POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
 ) as Record<string, PocketTtsLanguage>;
-
-export function resolvePocketTtsLanguage(override: unknown, voice: unknown): string {
-  const forced = typeof override === 'string' ? override.trim().toLowerCase() : '';
-  if (POCKET_TTS_LANGUAGE_RE.test(forced)) return forced;
-  const selectedVoice = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
-  return POCKET_TTS_VOICE_LANGUAGES[selectedVoice] || 'english';
-}
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
 // Empty is valid (use the built-in default voice). Used by chatterbox and

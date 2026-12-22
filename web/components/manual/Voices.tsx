@@ -40,8 +40,9 @@ export default function Voices() {
             <strong>PocketTTS</strong> is a small, multilingual model from kyutai-labs that
             runs about six times faster than real time on CPU, with 27 built-in voice
             presets across English, French, German, Italian, Spanish, Portuguese and Dutch.
-            Choose the language separately from the voice; the voice list keeps its labels
-            focused on the speaker name and gender. It sits between Piper (fast, robotic)
+            Any of them can speak any of those languages, in its own accent: the language
+            set on the DJ decides which one is spoken, and English is used when that is blank
+            or not on the list. No built-in voice needs a Hugging Face token. It sits between Piper (fast, robotic)
             and Chatterbox (heavy, expressive), in the same{' '}
             <code className="bs-code-inline">tts-heavy</code> sidecar.
           </li>

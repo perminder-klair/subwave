@@ -217,7 +217,6 @@ export {
   POCKET_TTS_LANGUAGES,
   POCKET_TTS_LANGUAGE_LABELS,
   POCKET_TTS_VOICE_LANGUAGES,
-  resolvePocketTtsLanguage,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -941,8 +940,8 @@ export async function load() {
             || CHATTERBOX_VOICE_RE.test(stored.tts.pocketTts.voice))
             ? stored.tts.pocketTts.voice
             : DEFAULTS.tts.pocketTts.voice,
-        // Empty follows the built-in voice's language; custom reference WAVs
-        // fall back to the English model because their language is unknown.
+        // Empty = no override: the speaking persona's language picks the model
+        // (audio/pocket-tts-language.ts).
         lang:
           typeof stored.tts?.pocketTts?.lang === 'string' &&
           (!stored.tts.pocketTts.lang.trim() ||
