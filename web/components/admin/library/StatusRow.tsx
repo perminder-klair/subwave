@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Check, CircleAlert, RefreshCw, TriangleAlert } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 
-// One line of the Library page's status list, under the count tiles. Each row is
+// One line of the Library page's status list, under the counts readout. Each row is
 // one fact: a title that can be read on its own, the detail behind it, and at
 // most one action. The tone says whose move it is, so a glance down the glyph
 // column separates what is fine from what waits on the operator:
