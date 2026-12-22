@@ -43,7 +43,9 @@
 // "Publishing a new model version").
 import { z } from 'zod';
 
-export type BeatThisModelName = 'small0' | 'final0';
+// The model names the register files each export under.
+export const beatThisModelSchema = z.enum(['small0', 'final0']);
+export type BeatThisModelName = z.infer<typeof beatThisModelSchema>;
 export type BeatThisRegisterState = 'current' | 'older' | 'revoked';
 export interface BeatThisModelEntry {
   readonly model: BeatThisModelName;
@@ -136,9 +138,8 @@ export const beatGridSourceSchema = z.object({
 
 export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
 
-// The model names, and each one's current files: the files the analyzer may
-// measure with today. Reading goes by the whole register (wholeGridModelReadable).
-export const beatThisModelSchema = z.enum(['small0', 'final0']);
+// Each model's current files: the files the analyzer may measure with today.
+// Reading goes by the whole register (wholeGridModelReadable).
 export const beatThisModelSha256: Readonly<Record<BeatThisModelName, readonly string[]>> = {
   small0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'small0' && e.state === 'current').map(e => e.sha256),
   final0: BEAT_THIS_MODEL_REGISTER.filter(e => e.model === 'final0' && e.state === 'current').map(e => e.sha256),
