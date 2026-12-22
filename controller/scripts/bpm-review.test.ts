@@ -591,10 +591,12 @@ test('Library analysis shares the upgrade engine and preserves individually chos
   sql.prepare('UPDATE tracks SET bpm=117.5 WHERE id=?').run(id);
   try {
     const measure = review.libraryBpmPass();
+    lastPulseStored = undefined;
     await measure(id, () => {
       assert.equal(db.getTrack(id)?.bpm, 117.5);
       db.upsertTrackAnalysis(id, { bpm: 93, trackBpm: 95 });
     });
+    assert.equal(lastPulseStored, null);
     assert.equal(db.getTrack(id)?.bpm, 120);
     assert.equal(db.getTrack(id)?.tailBpm, 124);
     review.startBpmReview('upgrade', 0, [id], () => false);
@@ -644,6 +646,21 @@ test('failed scoring leaves an upgrade retryable and a no-op scan preserves batc
   } finally {
     pulseFailure = false;
     [measured, measuredHead, measuredTail] = tempos;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('a library re-scan keeps the BPM baseline and timing until replacement is assessed', () => {
+  const id = 'rescan-preserves-bpm';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=117.5, track_bpm=118, head_bpm=119, tail_bpm=120, outro_json=? WHERE id=?')
+    .run(JSON.stringify({ bpm: 120, startMs: 180000 }), id);
+  try {
+    db.clearAnalysis({ preserveBpm: true });
+    const row = sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm, outro_json FROM tracks WHERE id=?').get(id);
+    assert.deepEqual(row, { bpm: 117.5, track_bpm: 118, head_bpm: 119, tail_bpm: 120,
+      outro_json: JSON.stringify({ bpm: 120, startMs: 180000 }) });
+  } finally {
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });

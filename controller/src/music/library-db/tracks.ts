@@ -1789,7 +1789,7 @@ export function analysisFailures(limit = 200): AnalysisFailureRow[] {
 // columns ride the outro decode and share its rule.
 // `clearStems` is the mirror: only a pass that will rewrite stems may reset the
 // stamps, or the whole library re-separates when the cache is next enabled.
-export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean } = {}): void {
+export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean; preserveBpm?: boolean } = {}): void {
   const d = requireDb();
   const vocalCol = opts.keepVocal ? '' : ' vocal_ranges_json = NULL,';
   // keepVocal keeps the tail with the vocal evidence it carries (#2255). A tail
@@ -1797,11 +1797,12 @@ export function clearAnalysis(opts: { keepVocal?: boolean; clearStems?: boolean 
   // whole-file loudness: a flat analysis can only re-measure the end-of-file
   // window.
   const keepPlacedTail = (col: string) => ` ${col} = CASE WHEN ${SQL_PLACED_TAIL_STAMP} THEN ${col} END,`;
-  const tailCols = opts.keepVocal ? '' : ['tail_bpm', 'outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
+  const tailCols = opts.keepVocal || opts.preserveBpm ? '' : ['tail_bpm', 'outro_json', 'tail_silence_ms', 'tail_start_ms', 'tail_version'].map(keepPlacedTail).join('');
   const stemsCol = opts.clearStems ? ' stems_at = NULL, stems_tail_misses = NULL,' : '';
   d.transaction(() => {
+  const bpmCols = opts.preserveBpm ? '' : ' bpm = NULL, head_bpm = NULL, track_bpm = NULL,';
   d.prepare(
-    `UPDATE tracks SET bpm = NULL, head_bpm = NULL, track_bpm = NULL, musical_key = NULL, intro_ms = NULL,
+    `UPDATE tracks SET${bpmCols} musical_key = NULL, intro_ms = NULL,
       analysis_confidence = NULL,
       -- Whole-file loudness (v2) is not the analysis being redone: kept, like
       -- the edges columns, which this clear does not touch.

@@ -3,7 +3,7 @@
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, scoreLibrosaPulse, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
-import { newTrackBpm } from './new-track-bpm.js';
+import { librosaPulseContext, newTrackBpm } from './new-track-bpm.js';
 import { exitTail, fallbackHead, refinedPulseReadings, reviewTrack } from './bpm-pulse-refinement.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
@@ -609,12 +609,9 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     if (!change.grid) {
       try {
         if (!result.pulse_evidence) throw new Error('Pulse evidence unavailable');
-        const score = await scoreLibrosaPulse(id, result.pulse_evidence, {
-          base: change.bpm, stored: s.bpm, head: result.head?.candidate ?? null,
-          tail: result.tail?.candidate ?? null, vanilla: result.vanilla_full ?? null,
-          support: result.track?.support ?? 0, headAccent: result.head?.accent ?? 0,
-          tailAccent: result.tail?.accent ?? 0,
-        });
+        const context = librosaPulseContext(result);
+        if (!context) throw new Error('Pulse context unavailable');
+        const score = await scoreLibrosaPulse(id, result.pulse_evidence, context);
         const preview = change.preview;
         const wasManual = !!preview.reason;
         if (wasManual) {
@@ -629,7 +626,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
             preview.reason = null;
             run.pulseRefined++;
           }
-        } else if (score.switched) {
+        } else if (score.switched && result.track?.bpm === change.bpm) {
           const previousTrack = change.bpm;
           const after = change.preview.after;
           const tail = after.tail ?? change.preview.previousTail;
@@ -696,11 +693,7 @@ export function libraryBpmPass() {
         result = await compareLibrosaTempos(id, window, true, completePath);
         const base = valid(result.track?.bpm);
         if (!result.reason && result.source_sha256 && base && result.pulse_evidence) {
-          score = await scoreLibrosaPulse(id, result.pulse_evidence, {
-            base, stored: null, head: result.head?.candidate ?? null, tail: result.tail?.candidate ?? null,
-            vanilla: result.vanilla_full ?? null, support: result.track?.support ?? 0,
-            headAccent: result.head?.accent ?? 0, tailAccent: result.tail?.accent ?? 0,
-          });
+          score = await scoreLibrosaPulse(id, result.pulse_evidence, librosaPulseContext(result)!);
         }
       } catch {
         // Let the Library's existing failure and retry handling retain the
