@@ -12,11 +12,16 @@
 //
 // A track is asked again only when all of these hold:
 //   - it is in this run's new-track scope (the caller passes that list);
-//   - it is still without moods: a track the spread or the LLM tagged since is
-//     never traded for an answer that may be empty (an empty answer leaves the
-//     row untagged, recordTagAnswer, so it would lose its spread moods);
-//   - it carries an untaggable mark: a track never asked is not "could not
-//     tell", and the next run's mood tagging takes it as usual;
+//   - the model could not tell it: this run asked and got no mood, or the run
+//     held it back at the start because an earlier answer still stood. A mark
+//     that was already stale for another reason (another model, a vocabulary or
+//     metadata change) on a track the seed budget or the round cap left unasked
+//     is not one of these: the next run's mood tagging takes it, so the second
+//     ask never spends past those limits;
+//   - it still carries its untaggable mark. Only a row without moods has one, so
+//     a track the spread or the LLM tagged since is never traded for an answer
+//     that may be empty (an empty answer leaves the row untagged,
+//     recordTagAnswer, so it would lose its spread moods);
 //   - that mark no longer matches what the run would ask now. The match is the
 //     tagger's own staleness rule (`tag-input.ts` `untaggableMarkHolds`, the
 //     one `rememberedUntaggable` and the schedule's work count use), passed in
@@ -26,16 +31,12 @@
 // Pure: the caller reads the rows and the marks. Pinned by
 // scripts/tag-reask-policy.test.ts; the run itself by scripts/tag-reask-cli.test.ts.
 
-export interface ReaskTrack {
-  // The row has usable moods (`hasTags`).
-  hasMoods: boolean;
-  // Its untaggable mark, null when it has none.
-  untaggableKey: string | null;
-}
-
 export function selectReask(
   scope: readonly string[],
-  trackOf: (id: string) => ReaskTrack | null,
+  // Marked untaggable by this run, or held back from the LLM at its start.
+  couldNotTell: ReadonlySet<string>,
+  // The untaggable marks as they stand now; a row with moods has none.
+  marks: ReadonlyMap<string, string>,
   markStillHolds: (id: string, key: string) => boolean,
 ): string[] {
   const out: string[] = [];
@@ -43,9 +44,9 @@ export function selectReask(
   for (const id of scope) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const t = trackOf(id);
-    if (!t || t.hasMoods || t.untaggableKey == null) continue;
-    if (markStillHolds(id, t.untaggableKey)) continue;
+    if (!couldNotTell.has(id)) continue;
+    const key = marks.get(id);
+    if (key == null || markStillHolds(id, key)) continue;
     out.push(id);
   }
   return out;

@@ -141,16 +141,14 @@ export function rememberedUntaggable(promptHash: string, models: string[]): Set<
 
 // The tracks of `scope` a run asks again after its analysis (reask-policy.ts),
 // read from the library as it stands now.
-export function reaskAfterAnalysis(scope: readonly string[], promptHash: string, models: string[]): string[] {
-  // Marks are read off rows without moods only (untaggableMarks), so a marked
-  // id has none; an unmarked one is skipped by the policy whatever its moods.
+export function reaskAfterAnalysis(
+  scope: readonly string[], couldNotTell: ReadonlySet<string>, promptHash: string, models: string[],
+): string[] {
   const marks = new Map(db.untaggableMarks().map(m => [m.id, m.key]));
   return selectReask(
     scope,
-    (id) => {
-      const key = marks.get(id);
-      return key == null ? { hasMoods: db.hasTags(id), untaggableKey: null } : { hasMoods: false, untaggableKey: key };
-    },
+    couldNotTell,
+    marks,
     (id, key) => {
       const t = db.getTrack(id);
       return !t || untaggableMarkHolds(t, key, promptHash, models);
