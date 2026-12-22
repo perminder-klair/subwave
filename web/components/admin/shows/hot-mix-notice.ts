@@ -3,6 +3,7 @@
 // reads, their automatic preparation, the grids themselves, or the bar lines of
 // grids already saved. Library runs measure only new tracks, so what the rest of
 // the library lacks is the operator's to start, and each line names the job.
+// One line is advice, not a lack: which beat model measured the saved grids.
 // Pure. The figures are the controller's (GET /library/beat-grids?hotMix=1).
 
 import { BAR_LINES_JOB_LABEL } from '../library/beat-grid-jobs';
@@ -12,14 +13,15 @@ export interface HotMixGridStatus {
   paused: boolean;
   /** Saved grids that still want the bar-line job; null until counted. */
   barLinesOwed: number | null;
-  /** The library's coverage; null until counted. */
-  counts: { total: number; missing: number } | null;
+  /** The library's coverage; null until counted. `small0`: how many of the
+   *  `whole` current grids that model measured. */
+  counts: { total: number; missing: number; whole: number; small0: number } | null;
   /** New Style Stem Beats or Blends are on: the grid jobs are on the Stems page. */
   prepareCues: boolean;
   prepareBlend: boolean;
 }
 
-export interface HotMixNoticeLine { key: 'off' | 'paused' | 'no-grid' | 'bar-lines'; text: string; link: 'settings' | 'library' | 'stems' }
+export interface HotMixNoticeLine { key: 'off' | 'paused' | 'no-grid' | 'bar-lines' | 'model'; text: string; link: 'settings' | 'library' | 'stems' | 'models' }
 
 const number = new Intl.NumberFormat('en-GB');
 
@@ -52,6 +54,12 @@ export function hotMixNoticeLines(s: HotMixGridStatus | undefined): HotMixNotice
     lines.push({
       key: 'bar-lines', link: jobs,
       text: `${number.format(s.barLinesOwed)} saved beat ${one ? 'grid still needs its' : 'grids still need their'} bar line or bar structure measured, and no phrase mix can use ${one ? 'it' : 'them'} until then: run “${BAR_LINES_JOB_LABEL}”.`,
+    });
+  }
+  if (s.counts && s.counts.small0 * 2 > s.counts.whole) {
+    lines.push({
+      key: 'model', link: 'models',
+      text: 'Hot Mix works with this library’s beat grids, which were mostly measured by the small0 model. The larger final0 model gives more beat-matched transitions. To change it, set BEAT_THIS_MODEL on the analyzer and measure the grids again.',
     });
   }
   return lines;
