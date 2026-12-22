@@ -1075,10 +1075,13 @@ html.lite .sw-ripple-circle {
     --fz-dim: color-mix(in oklab, var(--ink) 55%, transparent);
     /* Top edge of the bar — lighter than full ink so it reads as a soft rule. */
     --fz-edge: color-mix(in oklab, var(--ink) 70%, transparent);
-    /* Shelf fill for the deck + the recessed well behind each dial, so the
-       instruments sit in matching wells on every theme. */
-    --fz-panel: color-mix(in oklab, var(--ink) 10%, var(--bg));
-    --fz-well: color-mix(in oklab, var(--ink) 18%, var(--bg));
+    /* Shelf fill for the deck. Opaque, so no cover wash reaches the labels, and
+       light enough that they keep their contrast with the waveform's glow at
+       its loudest on top (TransportBar's underglow). */
+    --fz-panel: color-mix(in oklab, var(--ink) 6%, var(--bg));
+    /* The recessed well behind each dial: ink over the shelf and its glow, so
+       the instruments sit in matching wells on every theme. */
+    --fz-well: color-mix(in oklab, var(--ink) 9%, transparent);
 }
 
 /* Power. The ring sits dim until tuned in, lights to accent on air, and pulses
@@ -1097,7 +1100,7 @@ html.lite .sw-ripple-circle {
     transition: background 0.15s;
 }
 .fz-power:hover {
-    background: color-mix(in oklab, var(--ink) 24%, var(--bg));
+    background: color-mix(in oklab, var(--ink) 16%, transparent);
 }
 .fz-power:disabled {
     cursor: not-allowed;
