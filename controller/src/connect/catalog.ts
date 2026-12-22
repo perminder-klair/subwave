@@ -1110,15 +1110,28 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '`durationMs`, to sit under a seek bar. `scale` names what a bar ' +
           'measures: `loudness` is the track\'s loudness second by second (the ' +
           'loudest moment is 1, 6 dB under it is 0.5, silence is 0), so the bars ' +
-          'show its shape rather than each drum hit. ' +
+          'show its shape rather than each drum hit. `rms` is the finer series ' +
+          'for a close view (the loudest 25 ms in each bar, against the track\'s ' +
+          'loudest 25 ms), and it does show the hits. `from` and `to` pick a ' +
+          'stretch of the track, and the answer then says which in `fromMs` and ' +
+          '`toMs`. Ask for more bars than the loudness has points there (one a ' +
+          'second) and you get `rms`, with its frame length as `frameMs`, on a ' +
+          'track measured for it; otherwise `loudness`. Without `from` or `to` ' +
+          'it is always `loudness`, whatever `n` is; `from=0` asks for the ' +
+          'whole track as a stretch. ' +
           'They come from the whole-file loudness measurement the analyzer ' +
           'stores; nothing is decoded for this call. A track that measurement ' +
           'has not read answers `{ id, peaks: null, reason }` with reason ' +
-          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 404 for ' +
-          'an id the library does not hold.',
+          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 400 for a ' +
+          'range that is not whole milliseconds, ends before it starts, or ' +
+          'starts past the end; 404 for an id the library does not hold.',
         auth: 'admin',
         pathParams: [{ name: 'id', required: true, description: 'Track id from any library listing', example: 'a1b2c3' }],
-        queryParams: [{ name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 }],
+        queryParams: [
+          { name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 },
+          { name: 'from', description: 'Start of the stretch, in whole ms (default: the start of the track)', example: 60_000 },
+          { name: 'to', description: 'End of the stretch, in whole ms (default, and at most: the end of the track)', example: 75_000 },
+        ],
         responseExample: {
           id: 'a1b2c3',
           peaks: [0.071, 0.224, 0.447, 0.562, 0.794, 1, 0.891, 0.708, 0.316, 0.05],

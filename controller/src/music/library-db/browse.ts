@@ -1,7 +1,7 @@
 // The admin library browse panel's filter query and the Observatory's
 // wide-row projection.
 
-import { SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
+import { SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb, wideTrackColumns } from './handle.js';
 import { instrumentalFromJson } from '../lyric-vocal.js';
 import type { FilterOpts, TrackRecord, TrackRow } from './types.js';
 import { parsePaceSpans, rowToTrack, safeParseArray } from './rows.js';
@@ -121,7 +121,7 @@ export function filter(opts: FilterOpts = {}): { total: number; rows: TrackRecor
   ).map(r => r.id);
   if (ids.length === 0) return { total, rows: [], ...(reindexing !== undefined && { reindexing }) };
   const byId = new Map(
-    (d.prepare(`SELECT * FROM tracks WHERE id IN (${ids.map(() => '?').join(', ')})`)
+    (d.prepare(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id IN (${ids.map(() => '?').join(', ')})`)
       .all(...ids) as TrackRow[]).map(r => [r.id, r]),
   );
   const rows = ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined);

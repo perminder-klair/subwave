@@ -1072,6 +1072,10 @@ function ensureNamedColumns(d: Database.Database): void {
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
     ['grid_provenance_json', 'TEXT'],
+    // The whole-file pass's 25 ms levels (loudness v3, music/fine-levels.ts),
+    // or its unavailable marker. NULL = the figure predates them, or none.
+    // Never in a wide row read (handle.ts wideTrackColumns).
+    ['fine_levels', 'BLOB'],
     // 1 = transition grids/cues need refreshing after an accepted replacement.
     ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];

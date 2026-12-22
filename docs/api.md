@@ -262,7 +262,8 @@ needs the station password.
 }
 ```
 
-- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives:
+- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives
+  when it names no range (its close view, `scale: "rms"`, is never answered here):
   `n` bars (default 200, 1–2000) from 0 to 1 across the **whole file**, 0 to
   `durationMs`. `scale: "loudness"` means a bar is short-term loudness as an
   amplitude against the track's own loudest point, so it shows the track's

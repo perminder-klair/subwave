@@ -133,6 +133,7 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
       tailVocal: available ? analyzer.tailVocalAvailable() : null,
       wholeFile: available ? analyzer.wholeFileAvailable() : null,
       loudnessCurve: available ? analyzer.loudnessCurveAvailable() : null,
+      fineLevels: available ? analyzer.fineLevelsAvailable() : null,
       tailLoudnessCurve: available ? analyzer.tailLoudnessCurveAvailable() : null,
       yearLookups: years.enabled,
       yearRetryDays: years.retryDays,

@@ -71,6 +71,10 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // loudness, true peak, sample peak, LRA); v1 = the analysis window's figure,
 // which every head analysis still writes. The stored version is the
 // measurement's own (`loudness_version`, NULL = 1), never assumed.
+// v3 = the same figures with the pass's 25 ms levels beside them (#2691,
+// fine-levels.ts). A v2 figure is just as good for gain and stays in use
+// (MIN_WHOLE_FILE_LOUDNESS_VERSION); it is due once more for the levels, on an
+// analyzer that says it gives them (`no-fine`).
 // edges = silence at both ends against the absolute floor + the decoded length,
 // from the same whole-file decode.
 // tail v3 = a placed window (v2) whose outro carries the short-term loudness
@@ -82,7 +86,7 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // and the regular run's tail retake (analyze.ts tailRetakePlan).
 export const FACET_VERSIONS: Readonly<Record<Facet, number>> = {
   head: 1,
-  loudness: 2,
+  loudness: 3,
   tail: 3,
   clap: 1,
   vocal: 2,
@@ -206,8 +210,8 @@ export function isWholeFileLoudnessVersion(version: number | null | undefined): 
   return (version ?? 1) >= MIN_WHOLE_FILE_LOUDNESS_VERSION;
 }
 // Written only with a whole-file figure, and dropped with it: a window figure
-// (or none) in its place leaves all four NULL.
-export const WHOLE_FILE_LOUDNESS_EXTRAS = ['loudness_version', 'sample_peak_db', 'loudness_range_lu', 'loudness_curve_json'] as const;
+// (or none) in its place leaves them all NULL.
+export const WHOLE_FILE_LOUDNESS_EXTRAS = ['loudness_version', 'sample_peak_db', 'loudness_range_lu', 'loudness_curve_json', 'fine_levels'] as const;
 
 export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 
@@ -216,7 +220,8 @@ export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'musicbrainz' | 'discogs' | 'legacy';
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags
-// in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads.
+// in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads (or,
+// asked for its type alone, the levels BLOB).
 export interface FacetSourceRow {
   analysis_version: number | null;
   has_loudness: number;      // loudness_lufs IS NOT NULL
@@ -227,6 +232,7 @@ export interface FacetSourceRow {
   has_stems: number;         // stems_at IS NOT NULL
   loudness_version: number;  // COALESCE(loudness_version, 1): which measurement loudness_lufs is
   has_loudness_curve?: number; // loudness_curve_json IS NOT NULL (the whole-file pass's curve, or its unavailable marker)
+  has_fine_levels?: number;  // fine_levels is set (the same pass's 25 ms levels, or their unavailable marker)
   has_edges: number;         // decoded_duration_ms IS NOT NULL
   edge_tail_ms: number | null;
   tail_version: number | null; // 2 = a tail window the analyzer placed from the edges, 3 = with the loudness curve; 1 = placed for an end that has moved
@@ -248,6 +254,7 @@ export const FACET_SOURCE_SELECT =
    stems_at IS NOT NULL                               AS has_stems,
    COALESCE(loudness_version, 1)                      AS loudness_version,
    loudness_curve_json IS NOT NULL                    AS has_loudness_curve,
+   typeof(fine_levels) <> 'null'                      AS has_fine_levels,
    decoded_duration_ms IS NOT NULL                    AS has_edges,
    edge_tail_ms, tail_version,
    analyze_fail_count, analyze_error,
@@ -322,6 +329,9 @@ export function deriveFacetRows(
     // counts as the curve column set: settled, never re-read for nothing.
     const v = row.loudness_version || 1;
     if (isWholeFileLoudnessVersion(v) && !row.has_loudness_curve) ok('loudness', 'no-curve', v - 1);
+    // The same rule for the 25 ms levels (loudness v3): one version below
+    // until an analyzer that gives them has read the file once.
+    else if (isWholeFileLoudnessVersion(v) && !row.has_fine_levels) ok('loudness', 'no-fine', Math.min(v, FACET_VERSIONS.loudness - 1));
     else ok('loudness', null, v);
     out[out.length - 1]!.measuredVersion = true;
   }
@@ -512,7 +522,7 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     // re-measure the facet keeps it. Vocal reasons describe the current
     // columns instead, so a previously lost tail cannot retain a stale null
     // reason. A failure's reason is the latest error.
-    // An ok loudness or tail row's reason (`no-curve`) describes the columns too.
+    // An ok loudness or tail row's reason (`no-curve`, `no-fine`) describes the columns too.
     if (!isFresh && prev && prev.status === r.status && r.status !== 'failed' && r.facet !== 'vocal' && r.facet !== 'year' &&
       !((r.facet === 'loudness' || r.facet === 'tail') && r.status === 'ok')) r.reason = prev.reason;
     // Measuring edges re-decides which window a stored tail sits on (the
@@ -524,8 +534,13 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     // A year lookup that failed again was asked under the current version: kept
     // at the older one, it would be due at once on every pass, with no backoff.
     const failedNow = r.facet === 'year' && opts.yearFailed != null;
+    // Loudness v3 adds levels to a figure. An "unmeasurable" the whole-file
+    // version already gave (a silent file) has no figure and no levels, so it is
+    // final at v3 too, instead of one more read of each such file.
+    const settled = !!opts.rederive && r.facet === 'loudness' && r.status === 'unmeasurable' &&
+      prev?.status === r.status && isWholeFileLoudnessVersion(prev.version);
     const version =
-      isFresh || promoted || failedNow || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
+      isFresh || promoted || failedNow || settled || !prev || (prev.status !== r.status && unmeasurable[r.facet] == null)
         ? r.version : Math.min(prev.version, r.version);
     // 'seed' is reserved for rows the seed wrote; a live write that creates a
     // row without measuring it (a failure, a re-derive) records what it knows.
@@ -541,7 +556,7 @@ function syncTrackFacetsOn(d: Database.Database, id: string, opts: SyncOpts): vo
     ) {
       continue;
     }
-    const answerHeld = prev && !isFresh && prev.status === r.status && r.status !== 'failed' && prev.version === version;
+    const answerHeld = prev && !isFresh && prev.status === r.status && r.status !== 'failed' && (settled || prev.version === version);
     upsert.run(id, r.facet, version, r.status, r.reason, r.attempts, source, answerHeld ? prev.at : now, unmeasurable[r.facet] ?? null);
   }
   // Whatever the columns no longer support (cleared, or a failure wiped by a
@@ -575,6 +590,7 @@ export function facetDerivationStamp(): string {
   // re-opens a 'capped-download' tail an earlier derivation had settled.
   // Revision 5 settles the tail of a file the edges scan found silent.
   // Revision 6 marks a placed tail without its loudness curve `no-curve`.
+  // Loudness v3 changes FACET_VERSIONS, so it needed no revision of its own.
   // Adding a facet changes FACET_VERSIONS, so the year facet's rows were
   // derived for every track on the first open after it landed.
   return JSON.stringify({ revision: 6, analysis: ANALYSIS_VERSION, facets: FACET_VERSIONS });

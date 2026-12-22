@@ -743,6 +743,9 @@ async def health():
         # Whole-file loudness answers carry the short-term loudness curve
         # (`loudness_curve`). None on older workers, which never emit the key.
         "analyze_loudness_curve_capable": analyzer_pool.capability("loudness_curve_capable", "whole_file"),
+        # They also carry the 25 ms level series (`fine_levels`, loudness v3).
+        # None on older workers, which never emit the key.
+        "analyze_fine_levels_capable": analyzer_pool.capability("fine_levels_capable", "whole_file"),
         # Tail answers carry the tail's short-term loudness curve (tail v3).
         # None on older workers, which never emit the key.
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
