@@ -106,3 +106,10 @@ test('tempo, progress and countdown say nothing they do not know', () => {
   assert.equal(countdownText(60_000, 60_000), null);
   assert.equal(countdownText(undefined, 60_000), null);
 });
+
+test('a rendered arrival names its clip from the track before it, never from stemSeam alone', async () => {
+  const { stemArrival } = await import('./seam');
+  assert.equal(stemArrival(undefined, true), null);
+  assert.equal(stemArrival(true, undefined), 'Stem Blend');
+  assert.equal(stemArrival(true, true), 'Stem Beats');
+});

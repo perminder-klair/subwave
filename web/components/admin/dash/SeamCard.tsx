@@ -44,6 +44,7 @@ import {
   lapsedText,
   seamLabel,
   sideChoices,
+  stemArrival,
   tempoText,
   type JointAsk,
   type SeamChoice,
@@ -219,6 +220,7 @@ export function SeamCard({
     const rowControls = controls[index];
     const outgoingId = index === 0 ? current?.id : queueUpcoming[index - 1]?.subsonic_id;
     const status = queueStatuses.find(item => item.id === track.subsonic_id && item.outgoingId === outgoingId);
+    const arrival = stemArrival(track.stemSeam, track.stemBeatsIn);
     const useBeatsCues = status?.stemBeats === 'verified'
       || (status?.blend !== 'verified' && status?.stemBeats === 'suitable');
     const queueTime = [
@@ -252,8 +254,9 @@ export function SeamCard({
 
         <div className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px]', compact && 'text-[8px]')}>
           {queueTime && <span className="mono-num shrink-0 text-muted">{queueTime}</span>}
-          {track.stemSeam && <span className="shrink-0 font-bold text-muted uppercase" title="Rendered Stem Blend">Blend</span>}
-          {track.stemBeatsIn && <span className="shrink-0 font-bold text-muted uppercase" title="Rendered Stem Beats">Beats</span>}
+          {arrival && <span className="shrink-0 font-bold text-muted uppercase" title={`Rendered ${arrival}`}>
+            {arrival === 'Stem Beats' ? 'Beats' : 'Blend'}
+          </span>}
           {track.block && queueUpcoming.findIndex(item => item.block?.id === track.block?.id) === index && (
             <button type="button" onClick={() => onCancelBlock({ id: track.block!.id, label: track.block!.label })}
               disabled={busy === `block:${track.block.id}`} title="Cancel the rest of this block"
@@ -448,6 +451,7 @@ function Joint({
   const drops = to ? dropLines(to) : [];
   const lapsed = to ? lapsedText(to) : null;
   const label = to ? seamLabel(to) : `Out of ${from?.title || 'the last track'}`;
+  const arrival = stemArrival(to?.stemSeam, from?.stemBeats);
   const canOpen = asks.length > 0 || hasPreview;
   const metadata = (
     <div className="mono-num flex flex-wrap gap-x-2 text-[10px] text-muted">
@@ -479,7 +483,7 @@ function Joint({
               <span className={cn('text-[10px] font-bold tracking-[0.14em] uppercase', shape.inked ? 'text-ink' : 'text-muted')}>
                 {label}
               </span>
-              {to?.stemSeam ? <span className="text-[10px] text-vermilion/80">rendered stem blend</span> : null}
+              {arrival ? <span className="text-[10px] text-vermilion/80">rendered {arrival}</span> : null}
               {from?.showFade ? <span className="text-[10px] text-muted">show change: plain fade out</span> : null}
             </div>
             {metadata}

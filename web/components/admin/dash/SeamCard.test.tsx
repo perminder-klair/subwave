@@ -1,0 +1,70 @@
+// The Mixing Desk's queue and seams (dash/SeamCard.tsx), rendered from a seam
+// read and a queue already in the cache, so nothing is fetched.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { SeamItem, SeamRead } from '../../../lib/schemas.generated';
+import type { QueueEntry } from '../../../lib/types';
+import { SeamCard } from './SeamCard';
+import { dashKeys } from './queries';
+import type { RowControls } from './queue-edit';
+
+const seamItem = (id: string, extra: Partial<SeamItem> = {}): SeamItem => ({
+  id, title: `Title ${id}`, artist: `Artist ${id}`, sent: true, armed: null, mixDrops: [],
+  seamIn: { label: null, source: 'armed' }, ...extra,
+});
+const entry = (id: string, extra: Partial<QueueEntry> = {}): QueueEntry => ({
+  qid: `q-${id}`, subsonic_id: id, title: `Title ${id}`, artist: `Artist ${id}`, sent: true, ...extra,
+} as QueueEntry);
+const movable: RowControls = { editable: true, movable: true, next: true, up: true, down: true };
+
+function render({ read, queue, controls, nextTransition, history = [] }: {
+  read: SeamRead | null;
+  queue: QueueEntry[];
+  controls?: RowControls[];
+  nextTransition?: string;
+  history?: QueueEntry[];
+}) {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: Infinity } } });
+  client.setQueryData(dashKeys.seam(), read);
+  client.setQueryData(dashKeys.queueStatus(), []);
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(SeamCard, {
+    onAir: null, renderStemPreview: () => null, queueUpcoming: queue, history,
+    controls: controls ?? queue.map(() => movable), queueBusy: false, busy: null, nextTransition,
+    canClear: true, onClear: () => {}, onMove: () => {}, onRemove: () => {}, onCancelBlock: () => {},
+    steerQueued: new Set<string>(),
+  })));
+  client.clear();
+  return html;
+}
+const read = (upcoming: SeamItem[], current: SeamItem | null = seamItem('c')): SeamRead => ({
+  asOf: Date.now(), switchedOff: [], current, upcoming, markers: {},
+});
+// The text of each queue row, in order (a row is the li that holds its number).
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+test('a Stem Beats arrival is labelled Stem Beats, a Stem Blend arrival Stem Blend', () => {
+  // The controller stamps stemSeam on every rendered arrival; stemBeatsIn and
+  // the seam read's stemBeats on the track before say which kind it is.
+  const html = render({
+    read: read(
+      [seamItem('u1', { stemSeam: true, stemBeats: true }), seamItem('u2', { stemSeam: true })],
+      seamItem('c', { stemBlend: true }),
+    ),
+    queue: [entry('u1', { stemSeam: true, stemBeats: true }), entry('u2', { stemSeam: true, stemBeatsIn: true })],
+  });
+  const body = text(html);
+  const u1 = body.indexOf('Title u1 — Artist u1');
+  const u2 = body.indexOf('Title u2 — Artist u2');
+  // The joint into u1 (c carries a Stem Blend clip) sits above u1, the joint
+  // into u2 (u1 carries a Stem Beats clip) between u1 and u2.
+  assert.ok(body.indexOf('rendered Stem Blend') >= 0 && body.indexOf('rendered Stem Blend') < u1);
+  assert.ok(body.indexOf('rendered Stem Beats') > u1 && body.indexOf('rendered Stem Beats') < u2);
+  assert.equal(body.match(/rendered stem/gi)?.length, 2);
+  // One chip a row, the right one.
+  assert.deepEqual(html.match(/title="Rendered Stem (Blend|Beats)"/g), [
+    'title="Rendered Stem Blend"', 'title="Rendered Stem Beats"',
+  ]);
+});
