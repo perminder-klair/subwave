@@ -522,11 +522,11 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   }
   if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
   if (run.status !== 'running') { run.skipped++; return; }
-  if (!assessment) {
+  if (!assessment || assessment.catalogue == null) {
     run.rejected++;
-    const reason = result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
+    const reason = assessment?.values.tail ? 'tail-only' : result.reason || (!result.source_sha256 ? 'missing-source-hash' : 'no-qualified-tempo');
     const known = ['source-not-complete', 'recording-too-long', 'duration-mismatch',
-      'missing-source-hash', 'no-qualified-tempo'];
+      'missing-source-hash', 'no-qualified-tempo', 'tail-only'];
     const key = known.includes(reason) ? reason : 'other';
     run.rejectionReasons[key] = (run.rejectionReasons[key] ?? 0) + 1;
     if (upgrade && !review(id) && (reason === 'recording-too-long' || (!result.reason && result.source_sha256))) {
@@ -620,12 +620,11 @@ export function libraryBpmPass() {
         const track = current.trackBpm ?? values.track;
         const head = current.head ?? values.head;
         const tail = current.tail ?? values.tail;
-        const written = snapshot(id);
-        const catalogue = track ?? valid(written?.bpm) ?? valid(result?.head?.candidate);
+        const catalogue = track ?? values.head;
         db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=? WHERE id=?')
-          .run(catalogue, track, head, valid(result?.track?.bpm) ? tail : current.tail, id);
+          .run(catalogue, track, head, tail, id);
         db.prepare("UPDATE tracks SET outro_json=json_set(outro_json, '$.bpm', ?) WHERE id=? AND json_valid(outro_json)")
-          .run(valid(result?.track?.bpm) ? tail : current.outro, id);
+          .run(values.tail ?? current.outro, id);
         return true;
       }).immediate();
       if (!saved) return;

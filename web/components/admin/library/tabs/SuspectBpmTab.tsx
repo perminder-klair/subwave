@@ -140,7 +140,7 @@ export default function SuspectBpmTab() {
           </details>}
           <details onToggle={e => { setAdvanced(e.currentTarget.open); setConfirmApply(null); }}>
             <summary className="cursor-pointer">Advanced scan options</summary>
-            <p className="my-2 text-xs text-muted">Re-measure includes current and unavailable tracks and saves confident changes. Preview measures the selected scope without saving BPMs. Apply saves eligible previews only.</p>
+            <p className="my-2 text-xs text-muted">Re-measure retries current and unavailable tracks in the selected scope. Conflicting readings need review. Unavailable tracks keep their existing BPM. Preview measures the selected scope without saving BPMs. Apply saves eligible previews only.</p>
             <div className="flex flex-wrap gap-2">
               <Btn sm disabled={pending || running || !validScope} onClick={() => scan('remeasure')}>Re-measure &amp; upgrade</Btn>
               <Btn sm disabled={pending || running || !validScope} onClick={() => scan('preview')}>Preview only</Btn>
@@ -189,7 +189,8 @@ export default function SuspectBpmTab() {
                 <div>{Object.entries(job.rejectionReasons).map(([reason, count]) =>
                   ` ${count} ${({ 'source-not-complete': 'incomplete source', 'recording-too-long': 'over 15 minutes',
                     'duration-mismatch': 'duration mismatch', 'stale-tail-window': 'stale Tail',
-                    'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
+                    'missing-source-hash': 'missing source hash', 'no-qualified-tempo': 'no qualified tempo',
+                    'tail-only': 'Tail only, no catalogue tempo', other: 'other' } as Record<string, string>)[reason] ?? reason}`
                 ).join(' · ')}</div>}
             </details>
           </div>}

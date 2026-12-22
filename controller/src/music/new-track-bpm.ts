@@ -40,5 +40,5 @@ export async function assessFreshLibrosa(id: string, result: LibrosaTempos) {
   // Without a qualified whole-track pulse, conflicting edges need a listener.
   const reason = !values.track && values.head && values.tail
     && Math.abs(values.head / values.tail - 1) > .05 ? 'Head and Tail disagree without a qualified Track' : null;
-  return { values, score, reason };
+  return { values, score, reason, catalogue: values.track ?? values.head };
 }

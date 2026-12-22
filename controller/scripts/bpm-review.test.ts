@@ -674,3 +674,43 @@ test('library upgrades are undoable and a no-op remeasurement keeps the original
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });
+
+test('Tail-only measurements stay unavailable and preserve the existing catalogue', async () => {
+  const id = 'tail-only-unavailable';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  sql.prepare('UPDATE tracks SET bpm=90, track_bpm=90, head_bpm=90, tail_bpm=90 WHERE id=?').run(id);
+  comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: null }, tail: { candidate: 120 } };
+  try {
+    assert.ok(review.startBpmReview('upgrade', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(review.bpmReviewJob()?.rejected, 1);
+    assert.equal(review.bpmReviewJob()?.rejectionReasons['tail-only'], 1);
+    assert.equal(review.bpmReviewJob()?.manual, 0);
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get(id),
+      { bpm: 90, track_bpm: 90, head_bpm: 90, tail_bpm: 90 });
+    assert.equal(sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck().get(id), 'unavailable');
+    comparisonOverride = undefined;
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.equal(db.getTrack(id)?.bpm, measured);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('fresh Tail-only tagging retains the edge without inventing a catalogue BPM', async () => {
+  const id = 'fresh-tail-only';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: null }, tail: { candidate: 120 } };
+  try {
+    await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: 99, trackBpm: 99 }));
+    assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get(id),
+      { bpm: null, track_bpm: null, head_bpm: null, tail_bpm: 120 });
+    assert.equal(sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck().get(id), 'unavailable');
+    assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
