@@ -135,8 +135,11 @@ export function featureKindsClause(skillKinds: { kind: string; desc: string }[] 
   }\nA feature whose topic needs specific facts — dates, credits, releases, news, anything the host would otherwise have to recall — must name a capability. Leave "kind" null only for a topic the host can honestly carry from the brief and the moment alone.`;
 }
 
-export function programmePlanSystem(): string {
-  return `You are the producer of a radio programme on a personal internet radio station. Given the show's standing brief and the moment, write today's episode plan: the angle this airing takes, what the opening establishes, one feature segment per hour, and how the sign-off wraps. Notes are for the host — concrete, specific, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
+export function programmePlanSystem(language?: string): string {
+  const langClause = language
+    ? ` Write all text fields (angle, introNote, topic, outroNote) in natural ${language} radio editorial language — never use untranslated English jargon like "feature" or "deep cut" (for Russian, use natural words like «рубрика», «история альбома», «редкая пластинка из фонотеки»).`
+    : "";
+  return `You are the producer of an author's music radio programme. Given the show's standing brief and the moment, write today's episode plan: the mood/theme of this airing, what the opening sets up, one editorial story or music rubric per hour, and how the sign-off wraps.${langClause} Notes are for a live human-sounding host — concrete, natural, grounded in the brief. Never invent listener messages, callers, or events. Vary the angle from episode to episode.\n\n${onAirLocationGrounding()}`;
 }
 
 // `skillKinds` is the capability menu the plan may build features from
@@ -158,7 +161,7 @@ export async function generateProgrammePlan({
 
   const kindsClause = featureKindsClause(skillKinds, pinnedKind);
 
-  const system = programmePlanSystem();
+  const system = programmePlanSystem(host?.language || 'Russian');
 
   const promptLines = [
     `The show: "${show.name}"${spanHours > 1 ? ` — ${spanHours} hours on air` : ' — one hour on air'}.`,

@@ -400,7 +400,7 @@ export async function runIntro(
         // rendered, the rest of the dialog pipelining behind it — the atomic
         // render of a five-line exchange put the first word minutes into the
         // hour (queue.ts deliverExchangeStreaming).
-        if (lines && await queue.announceExchange(lines, 'programme-intro', { castNames, streamLines: true })) {
+        if (lines && await queue.announceExchange(lines, 'programme-intro', { castNames })) {
           return exchangeText(lines, castNames);
         }
       } catch (err) {
