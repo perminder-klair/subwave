@@ -42,7 +42,6 @@ export async function runMenu(): Promise<void> {
   }
   console.log();
 
-  // Built from stack state so the operator only sees what makes sense now.
   const options: Array<{ value: string; label: string; hint?: string }> = [];
 
   options.push({ value: 'status', label: 'status', hint: 'compose + now-playing + recent events' });

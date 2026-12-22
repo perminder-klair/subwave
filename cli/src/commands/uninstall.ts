@@ -13,7 +13,7 @@ import { planCleanup, removeCandidates, stationProject } from '../image-cleanup.
 import { removeTunnelContainer } from '../tunnel.ts';
 import { banner, header, ok, warn, err, info, muted, p, pc, exitIfCancelled } from '../ui.ts';
 
-export interface UninstallOptions {
+interface UninstallOptions {
   yes?: boolean;
   purge?: boolean;
   images?: boolean;
