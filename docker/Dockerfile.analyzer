@@ -21,7 +21,8 @@
 # reports the reason on /health rather than degrading silently.
 #
 # Every build includes the ~10 MB Beat This! ONNX model. ANALYZE_DOWNBEATS=beat-this
-# opts in to CPU inference for window and whole-track grids.
+# opts in to CPU inference for the head and tail window grids; whole-track grids
+# are the audio.wholeTrackBeatGrids setting's.
 
 FROM python:3.11-slim-bookworm
 
