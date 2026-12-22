@@ -65,6 +65,9 @@ interface PxMC {
   machineIdentifier?: string;
 }
 
+/** How long the genre lists read from Plex are kept, so an edit there shows up. */
+const GENRES_TTL_MS = 10 * 60_000;
+
 const TYPE_ARTIST = 8;
 const TYPE_ALBUM = 9;
 const TYPE_TRACK = 10;
@@ -129,20 +132,21 @@ export default defineSource((ctx) => {
     return machinePromise;
   }
 
-  const genreMaps = new Map<number, Promise<Map<string, { key: string; title: string }>>>();
+  const genreMaps = new Map<number, { at: number; map: Promise<Map<string, { key: string; title: string }>> }>();
   function genreMap(type: number) {
-    let p = genreMaps.get(type);
-    if (!p) {
-      p = (async () => {
+    let held = genreMaps.get(type);
+    if (!held || Date.now() - held.at > GENRES_TTL_MS) {
+      const map = (async () => {
         const mc = await px(`/library/sections/${await sectionId()}/genre`, { type });
         return new Map(
           (mc.Directory ?? []).filter((d): d is PxDir & { title: string } => Boolean(d.title)).map((d) => [norm(d.title), { key: d.key, title: d.title }]),
         );
       })();
-      p.catch(() => genreMaps.delete(type));
-      genreMaps.set(type, p);
+      map.catch(() => genreMaps.delete(type));
+      held = { at: Date.now(), map };
+      genreMaps.set(type, held);
     }
-    return p;
+    return held.map;
   }
 
   // Plex only paginates when X-Plex-Container-Start is present.
@@ -157,21 +161,33 @@ export default defineSource((ctx) => {
 
   // Tracks carry no Genre of their own, so a song inherits its album's. One
   // listing of the section's albums yields every album's genres at once.
-  let albumGenrePromise: Promise<Map<string, string[]>> | null = null;
-  function albumGenres(): Promise<Map<string, string[]>> {
-    albumGenrePromise ??= sectionItems({ type: TYPE_ALBUM }).then(
-      (albums) => new Map(albums.map((a) => [a.ratingKey, (a.Genre ?? []).map((g) => g.tag)])),
-    );
-    albumGenrePromise.catch(() => (albumGenrePromise = null));
-    return albumGenrePromise;
+  // That is the whole album list, so it is not read again lightly.
+  type AlbumGenres = Promise<Map<string, string[]>>;
+  let albumGenresHeld: { at: number; map: AlbumGenres } | null = null;
+  /** `not`: a map found wanting, to be replaced unless another caller already has. */
+  function albumGenres(not?: AlbumGenres): AlbumGenres {
+    if (albumGenresHeld && albumGenresHeld.map !== not && Date.now() - albumGenresHeld.at < GENRES_TTL_MS) return albumGenresHeld.map;
+    const map = sectionItems({ type: TYPE_ALBUM }).then((albums) => new Map(albums.map((a) => [a.ratingKey, (a.Genre ?? []).map((g) => g.tag)])));
+    const held = { at: Date.now(), map };
+    albumGenresHeld = held;
+    map.catch(() => {
+      if (albumGenresHeld === held) albumGenresHeld = null;
+    });
+    return map;
   }
 
+  // Albums a fresh map still lacked: their tracks are in another section (a
+  // playlist can hold any), so looking again finds nothing.
+  const elsewhere = new Set<string>();
+
   async function songs(list: PxItem[]): Promise<Song[]> {
-    let gmap = await albumGenres();
+    const held = albumGenres();
+    let gmap = await held;
     // An album added since the map was built: one rebuild picks it up.
-    if (list.some((i) => i.parentRatingKey && !gmap.has(i.parentRatingKey))) {
-      albumGenrePromise = null;
-      gmap = await albumGenres();
+    const unknown = list.map((i) => i.parentRatingKey).filter((k): k is string => k !== undefined && !gmap.has(k) && !elsewhere.has(k));
+    if (unknown.length) {
+      gmap = await albumGenres(held);
+      for (const k of unknown) if (!gmap.has(k)) elsewhere.add(k);
     }
     return list.map((i) => song(i, gmap));
   }
@@ -241,17 +257,18 @@ export default defineSource((ctx) => {
     return item?.type === 'playlist' ? item : undefined;
   }
 
+  const playlistHead = (item: PxItem): Omit<Playlist, 'songs'> => ({
+    id: item.ratingKey,
+    name: item.title ?? '',
+    comment: item.summary,
+    public: false,
+    owner: 'plex',
+    created: isoFromUnix(item.addedAt),
+    changed: isoFromUnix(item.updatedAt ?? item.addedAt),
+  });
+
   async function playlistFrom(item: PxItem): Promise<Playlist> {
-    return {
-      id: item.ratingKey,
-      name: item.title ?? '',
-      comment: item.summary,
-      public: false,
-      owner: 'plex',
-      created: isoFromUnix(item.addedAt),
-      changed: isoFromUnix(item.updatedAt ?? item.addedAt),
-      songs: await songs(await playlistTracks(item.ratingKey)),
-    };
+    return { ...playlistHead(item), songs: await songs(await playlistTracks(item.ratingKey)) };
   }
 
   const metadataUri = async (ids: string[]) =>
@@ -331,9 +348,9 @@ export default defineSource((ctx) => {
 
     async search(query, limits) {
       const term = query.trim() || undefined;
-      const bucket = (type: number, limit: number) => sectionItems({ type, title: term, 'X-Plex-Container-Size': Math.max(1, limit) });
+      const bucket = async (type: number, limit: number) => (limit > 0 ? sectionItems({ type, title: term, 'X-Plex-Container-Size': limit }) : []);
       const [a, b, c] = await Promise.all([bucket(TYPE_ARTIST, limits.artistCount), bucket(TYPE_ALBUM, limits.albumCount), bucket(TYPE_TRACK, limits.songCount)]);
-      return { artists: a.map(artist), albums: b.map(album), songs: await songs(c) };
+      return { artists: a.map(artist), albums: b.map(album), songs: c.length ? await songs(c) : [] };
     },
 
     async similarSongs(id, count) {
@@ -375,7 +392,15 @@ export default defineSource((ctx) => {
     },
 
     async playlists() {
-      return Promise.all(((await px('/playlists', { playlistType: 'audio' })).Metadata ?? []).map(playlistFrom));
+      const all = (await px('/playlists', { playlistType: 'audio' })).Metadata ?? [];
+      // Plex sends the totals with the list; an entry without them is read for its songs.
+      return Promise.all(
+        all.map((item) =>
+          item.leafCount === undefined
+            ? playlistFrom(item)
+            : { ...playlistHead(item), songCount: item.leafCount, duration: item.duration ? Math.round(item.duration / 1000) : 0, songs: [] },
+        ),
+      );
     },
 
     async playlist(id) {

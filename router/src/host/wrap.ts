@@ -13,7 +13,7 @@
 // (NAVIDROME_TIMEOUT_MS), so a slow backend surfaces as a router error the
 // controller can log, rather than as the controller giving up first.
 
-import type { PlaylistPatch, SourceLogger, SourcePlugin } from '../sdk/types.js';
+import type { AlbumListType, PlaylistPatch, SourceLogger, SourcePlugin } from '../sdk/types.js';
 import type { IdCodec } from './ids.js';
 import { resolveArt, resolveStream } from './media.js';
 import {
@@ -26,10 +26,12 @@ import {
   normPlaylist,
   normSong,
 } from './normalize.js';
-import { UnsupportedError, type Capabilities, type HostSource } from './types.js';
+import { UnsupportedError, type Capabilities, type HostSource, type SubAlbum } from './types.js';
 
 export const OP_TIMEOUT_MS = Number(process.env.ROUTER_OP_TIMEOUT_MS || 25_000);
 const STARRED_TTL_MS = 30_000;
+/** Calls one album page may take to fill. Reached only by a backend that answers a few rows at a time. */
+const MAX_PAGE_CALLS = 100;
 const WARN_WINDOW_MS = 60_000;
 
 export interface WrapOptions {
@@ -110,11 +112,46 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
     return (fn as (...a: unknown[]) => unknown).bind(plugin) as NonNullable<SourcePlugin[K]>;
   }
 
+  // Nearly every read asks for the favourites, to mark the songs it returns.
+  // So readers share one backend call, a failure is remembered as long as an
+  // answer is, and a star drops both: before the write, and after it, because
+  // a read that began in between saw the old list (`starredGen`).
   let starredCache: { at: number; map: Map<string, string> } | null = null;
+  let starredFailure: { at: number; error: unknown } | null = null;
+  let starredRead: Promise<Map<string, string>> | null = null;
+  let starredGen = 0;
+
+  function forgetStarred(): void {
+    starredGen++;
+    starredCache = null;
+    starredFailure = null;
+    starredRead = null;
+  }
 
   async function starredMap(): Promise<Map<string, string>> {
     if (!plugin.starred) return new Map();
     if (starredCache && Date.now() - starredCache.at < STARRED_TTL_MS) return starredCache.map;
+    if (starredFailure && Date.now() - starredFailure.at < STARRED_TTL_MS) throw starredFailure.error;
+    if (starredRead) return starredRead;
+    const gen = starredGen;
+    const read = readStarred();
+    starredRead = read;
+    try {
+      const map = await read;
+      if (gen === starredGen) {
+        starredCache = { at: Date.now(), map };
+        starredFailure = null;
+      }
+      return map;
+    } catch (error) {
+      if (gen === starredGen) starredFailure = { at: Date.now(), error };
+      throw error;
+    } finally {
+      if (starredRead === read) starredRead = null;
+    }
+  }
+
+  async function readStarred(): Promise<Map<string, string>> {
     const raw = await timed('starred', () => plugin.starred!());
     const entries = raw instanceof Map ? [...raw.entries()] : Object.entries(raw ?? {});
     const map = new Map<string, string>();
@@ -124,8 +161,43 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
       const d = new Date(String(at));
       map.set(id, Number.isNaN(d.getTime()) ? new Date(0).toISOString() : d.toISOString());
     }
-    starredCache = { at: Date.now(), map };
     return map;
+  }
+
+  async function writeStars(op: 'star' | 'unstar', ids: string[]): Promise<void> {
+    const fn = require(op);
+    const own = natives(op, ids);
+    if (!own.length) return;
+    forgetStarred();
+    try {
+      await timed(op, () => fn(own));
+    } finally {
+      forgetStarred();
+    }
+  }
+
+  // A page shorter than `size` means "that was the last one" to whoever pages:
+  // the controller's library walk stops there and prunes what it did not see.
+  // The plugin's page can be short for other reasons (a row dropped for its id,
+  // a backend that caps its page size), so a page is filled before it is
+  // returned. Offsets count the plugin's rows, so after a dropped row the next
+  // page repeats an album rather than skipping one.
+  async function albumPage(type: AlbumListType, size: number, offset: number): Promise<SubAlbum[]> {
+    const out = new Map<string, SubAlbum>();
+    let at = offset;
+    for (let calls = 0; out.size < size; calls++) {
+      // Failing beats a short page, which would read as the end of the library.
+      if (calls >= MAX_PAGE_CALLS) throw new Error(`${name}.albumList gave ${out.size} of ${size} albums in ${calls} calls`);
+      const raw: unknown = await plugin.albumList(type, size - out.size, at);
+      if (!Array.isArray(raw) || !raw.length) break;
+      at += raw.length;
+      const before = out.size;
+      const page = list(raw, album);
+      for (const a of page) if (!out.has(a.id)) out.set(a.id, a);
+      // Nothing new: a plugin that ignores `offset`.
+      if (page.length && out.size === before) break;
+    }
+    return [...out.values()];
   }
 
   const source: HostSource = {
@@ -182,7 +254,9 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
     },
 
     async albumList(type, size, offset) {
-      return list(await timed('albumList', () => plugin.albumList(type, size, offset)), album);
+      // A random page has no next one, so there is nothing to fill it from.
+      if (type === 'random') return list(await timed('albumList', () => plugin.albumList(type, size, offset)), album);
+      return timed('albumList', () => albumPage(type, size, offset));
     },
 
     async songsByGenre(genre, count, offset) {
@@ -227,19 +301,8 @@ export function wrapPlugin(plugin: SourcePlugin, opts: WrapOptions): HostSource 
       return list(await timed('starredSongs', () => plugin.starredSongs!()), song);
     },
 
-    async star(ids) {
-      const fn = require('star');
-      const own = natives('star', ids);
-      starredCache = null;
-      if (own.length) await timed('star', () => fn(own));
-    },
-
-    async unstar(ids) {
-      const fn = require('unstar');
-      const own = natives('unstar', ids);
-      starredCache = null;
-      if (own.length) await timed('unstar', () => fn(own));
-    },
+    star: (ids) => writeStars('star', ids),
+    unstar: (ids) => writeStars('unstar', ids),
 
     async playlists() {
       if (!plugin.playlists) return [];

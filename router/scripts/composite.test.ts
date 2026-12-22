@@ -148,3 +148,45 @@ test('scan status: wrap passes a plugin’s missing song total through as absent
   assert.deepEqual(await wrapped(async () => ({ scanning: false, count: 0 })), { scanning: false, count: 0 }, 'a real 0 stays 0');
   assert.deepEqual(await wrapped(async () => ({ scanning: false, count: 42.4 })), { scanning: false, count: 42 });
 });
+
+// A backend that answers at most 500 rows whatever it is asked, as Navidrome does.
+function genreSource(name: string, n: number, counted = true): { src: HostSource; asked: number[] } {
+  const asked: number[] = [];
+  const all = Array.from({ length: n }, (_, i) => ({ id: `${name}-${i}` }));
+  const src = {
+    name, label: name, rawIds: false, capabilities: {}, owns: (id: string) => id.startsWith(`${name}-`),
+    genres: async () => [{ value: 'Rock', songCount: counted ? n : 0, albumCount: 0 }],
+    songsByGenre: async (_g: string, count: number, offset: number) => (asked.push(count), all.slice(offset, offset + Math.min(count, 500))),
+  } as unknown as HostSource;
+  return { src, asked };
+}
+
+test('a deep page of a merged genre has songs, and paging reaches each one once', async () => {
+  const a = genreSource('aa', 3000);
+  const b = genreSource('bb', 200);
+  const c = createComposite([a.src, b.src]);
+  assert.equal((await c.songsByGenre('rock', 20, 2500)).length, 20);
+  assert.ok(Math.max(...a.asked) <= 20, `asked one source for ${Math.max(...a.asked)} songs to answer 20`);
+  const seen: string[] = [];
+  for (let offset = 0; ; offset += 130) {
+    const page = await c.songsByGenre('Rock', 130, offset);
+    seen.push(...page.map((s) => s.id));
+    if (page.length < 130) break;
+  }
+  assert.equal(seen.length, 3200);
+  assert.equal(new Set(seen).size, 3200);
+  // A source that does not count its genres still leaves the page full.
+  const u = createComposite([a.src, genreSource('bb', 200, false).src]);
+  assert.equal((await u.songsByGenre('Rock', 20, 2000)).length, 20);
+});
+
+test('a short discovery list does not read the whole of every library', async () => {
+  const m = await mock();
+  const asked: number[] = [];
+  const counted: HostSource = { ...m, albumList: async (t, size, offset) => (asked.push(size), m.albumList(t, size, offset)) };
+  const c = createComposite([counted, await good()]);
+  const page = await c.albumList('newest', 8, 4);
+  assert.deepEqual(asked, [12]);
+  const whole = await c.albumList('newest', 500, 0);
+  assert.deepEqual(page.map((a) => a.id), whole.slice(4, 12).map((a) => a.id));
+});

@@ -52,6 +52,8 @@ interface State {
   active: HostSource | null;
   entries: ActiveEntry[];
   configError?: string;
+  /** The selection `configError` is about, '' when it is not about one. */
+  failedSpec: string;
 }
 
 const state: State = {
@@ -61,6 +63,7 @@ const state: State = {
   appliedSpec: '',
   active: null,
   entries: [],
+  failedSpec: '',
 };
 
 export function logger(scope: string): SourceLogger {
@@ -173,7 +176,12 @@ function effectiveSources(config: RouterConfig): SourceEntry[] {
 async function apply(config: RouterConfig, force = false): Promise<void> {
   const selection = effectiveSources(config);
   const spec = JSON.stringify({ merge: config.merge, selection });
-  if (!force && spec === state.appliedSpec) return;
+  if (!force && spec === state.appliedSpec) {
+    // Back to what is running: a failed attempt at another selection is over.
+    if (state.failedSpec !== spec) state.configError = undefined;
+    return;
+  }
+  state.failedSpec = spec;
 
   if (selection.length > 1 && !config.merge) {
     state.configError = 'several sources are selected but merging is off';
@@ -210,8 +218,38 @@ async function apply(config: RouterConfig, force = false): Promise<void> {
   state.entries = built;
   state.appliedSpec = spec;
   state.configError = undefined;
+  state.failedSpec = '';
   console.log(`[router] serving ${next ? `${next.label} (${next.name})` : 'nothing — no source selected'}`);
-  if (previous && previous !== next) void previous.close();
+  if (previous && previous !== next) retire(previous);
+}
+
+// A swapped-out source is closed when the last request holding it ends: a save
+// or a Rescan rebuilds the source that is on air, and closing it at once would
+// cut off a track Liquidsoap is part-way through downloading. A request that
+// never ends holds it no longer than RETIRE_MAX_MS.
+const RETIRE_MAX_MS = 10 * 60_000;
+const holds = new Map<HostSource, number>();
+const retired = new Map<HostSource, ReturnType<typeof setTimeout>>();
+
+function closeRetired(source: HostSource): void {
+  clearTimeout(retired.get(source));
+  if (retired.delete(source)) void source.close();
+}
+
+function retire(source: HostSource): void {
+  retired.set(source, setTimeout(() => closeRetired(source), RETIRE_MAX_MS).unref());
+  if (!holds.has(source)) closeRetired(source);
+}
+
+/** Keep a source open for one request. Call the returned function once, when the request is over. */
+export function holdSource(source: HostSource): () => void {
+  holds.set(source, (holds.get(source) ?? 0) + 1);
+  return () => {
+    const left = holds.get(source)! - 1;
+    if (left > 0) return void holds.set(source, left);
+    holds.delete(source);
+    closeRetired(source);
+  };
 }
 
 // Reloads run one at a time. The poll, POST /internal/reload and a failed
@@ -237,6 +275,7 @@ async function reloadNow(force: boolean): Promise<void> {
   state.configStamp = read.stamp;
   if (read.error) {
     state.configError = read.error;
+    state.failedSpec = '';
     console.warn(`[router] ${read.error} — keeping the running source`);
     return;
   }
