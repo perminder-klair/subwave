@@ -1,7 +1,8 @@
 // One decode shared by everyone waiting for it (util/shared-work.ts), driven
 // through the Mixing Desk's waveform route: GET /now-playing/waveform-peaks
-// with decode=1, for a track the whole-file pass has not read. The music server
-// here counts what is asked of it and answers when the test says so.
+// with decode=1, for a track the whole-file pass has not read; and which stored
+// readings that route decodes past (#2735). The music server here counts what is
+// asked of it and answers when the test says so.
 //
 // Run: `npm test -- desk-shared-decode`. Needs ffmpeg on PATH for the decodes.
 import test, { after, beforeEach } from 'node:test';
@@ -50,10 +51,11 @@ const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { router } = await import('../src/routes/mixing-desk.js');
+const { fineLevelsBlob } = await import('../src/music/fine-levels.js');
 const { SharedWork } = await import('../src/util/shared-work.js');
 
 await library.load();
-const ids = ['on-air', 'shared', 'alone'];
+const ids = ['on-air', 'shared', 'alone', 'curve', 'levels', 'broken', 'long'];
 for (const id of ids) db.upsertTrackMeta(id, { title: id, artist: 'A', album: 'B', duration: 2 });
 
 const app = express();
@@ -75,10 +77,10 @@ beforeEach(() => {
 });
 
 const headers = { Authorization: `Basic ${Buffer.from('admin:admin-pass').toString('base64')}` };
-async function lane(id: string, leaves?: AbortSignal) {
+async function lane(id: string, leaves?: AbortSignal, query = 'decode=1&') {
   // A held stream would hold the test with it.
   const signal = AbortSignal.any([AbortSignal.timeout(10_000), ...(leaves ? [leaves] : [])]);
-  const res = await fetch(`${desk.url}/now-playing/waveform-peaks?decode=1&id=${id}`, { headers, signal });
+  const res = await fetch(`${desk.url}/now-playing/waveform-peaks?${query}id=${id}`, { headers, signal });
   return { status: res.status, body: await res.json() as any };
 }
 async function until(what: string, ready: () => boolean) {
@@ -118,6 +120,50 @@ test('nobody left stops the download, and the next page starts afresh', { skip: 
   await until('it is asked for again', () => held.length === 2);
   send(held[1]!);
   assert.equal((await again).status, 200);
+});
+
+// What the whole-file pass stored: the curve, a point a second, and with
+// `levels` the 25 ms levels beside it.
+function measured(id: string, sec: number, levels = false) {
+  const curve = JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: Array(sec - 2).fill(-100) } });
+  const fine = levels ? fineLevelsBlob({ frameMs: 25, floorDb: -80, levels: new Uint8Array(sec * 40).fill(150) }) : null;
+  db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ?, decoded_duration_ms = ?, fine_levels = ? WHERE id = ?')
+    .run(curve, sec * 1000, fine, id);
+}
+
+test('a curve alone is decoded past, and only when asked', { skip: noFfmpeg }, async () => {
+  measured('curve', 240);
+  assert.equal((await lane('curve', undefined, '')).body.scale, 'loudness');
+  assert.equal(held.length, 0, 'an ordinary read never decodes');
+  const asked = lane('curve');
+  await until('the stream is asked for', () => held.length === 1);
+  send(held[0]!);
+  const { status, body } = await asked;
+  assert.deepEqual([status, body.scale, body.peaks.length], [200, 'sample-peak', 20]);
+});
+
+test('stored 25 ms levels answer without a decode', async () => {
+  measured('levels', 240, true);
+  assert.equal((await lane('levels')).body.scale, 'rms');
+  assert.equal(held.length, 0);
+});
+
+test('a failed decode falls back to the curve', async () => {
+  measured('broken', 240);
+  const asked = lane('broken');
+  await until('the stream is asked for', () => held.length === 1);
+  held[0]!.writeHead(500).end();
+  const { status, body } = await asked;
+  assert.deepEqual([status, body.scale, body.durationSec], [200, 'loudness', 240]);
+});
+
+test('a track too long to decode keeps its curve, and nothing is fetched', async () => {
+  for (const levels of [false, true]) {
+    measured('long', 2400, levels);
+    const { status, body } = await lane('long');
+    assert.deepEqual([status, body.scale], [200, 'loudness']);
+  }
+  assert.equal(held.length, 0);
 });
 
 test('shared work: a failure reaches everyone and is not kept', async () => {

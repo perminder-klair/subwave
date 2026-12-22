@@ -31,6 +31,9 @@ const BIN_SAMPLES = 800;
 const FRAME_BYTES = 4;
 const MAX_INPUT_BYTES = 256 * 1024 * 1024;
 const MAX_PCM_BYTES = 64 * 1024 * 1024;
+// The longest track decodePeaks can finish (about 35 min): past it the PCM
+// limit stops the decode after the whole of that has been read for nothing.
+const MAX_DECODE_SEC = MAX_PCM_BYTES / (RATE * FRAME_BYTES);
 const MAX_CACHE = 128;
 type Peaks = { durationSec: number; peaks: number[]; beatsMs?: number[]; downbeatsMs?: number[] };
 
@@ -628,7 +631,7 @@ router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {
     // The whole track as a range, at the most bars a read gives, so the stored
     // 25 ms levels answer (scale 'rms') and the deck shows its kicks; a track
     // without them gets the loudness curve over the same span. Both are read
-    // by id from what the whole-file pass stored, never decoded
+    // by id from what the whole-file pass stored
     // (music/track-peaks.ts detailedTrackPeaks, as GET /library/track/:id/peaks?from=0).
     const src = libraryDb.trackPeaksSource(id);
     const answer = src
@@ -636,16 +639,23 @@ router.get('/now-playing/waveform-peaks', requireAdmin, async (req, res) => {
       : { peaks: null, reason: 'not-in-library' };
     const grid = cachedWholeBeatGrid(id);
     const beats = { beatsMs: grid?.beatsMs ?? [], downbeatsMs: grid?.downbeatsMs ?? [] };
-    if (answer.peaks !== null) {
-      return res.json({ durationSec: answer.durationMs / 1000, peaks: answer.peaks, scale: answer.scale, ...beats });
-    }
-    // The desk can request a bounded audio waveform when a track has no
-    // whole-file reading. Ordinary reads remain inexpensive.
-    if (req.query.decode !== '1') return res.json({ ...answer, ...beats });
+    const stored = answer.peaks === null ? null
+      : { durationSec: answer.durationMs / 1000, peaks: answer.peaks, scale: answer.scale, ...beats };
+    // Only `decode=1` decodes, and only for a track with nothing finer than the
+    // curve, whose 3 s points draw flat in a lane a few seconds wide (#2735).
+    // One too long to decode keeps its curve, levels stored or not: at MAX_BARS
+    // a track past 33 min gets the curve either way.
+    if (req.query.decode !== '1') return res.json(stored ?? { ...answer, ...beats });
+    if (stored && (stored.scale === 'rms' || stored.durationSec > MAX_DECODE_SEC)) return res.json(stored);
     const abort = new AbortController();
     res.on('close', () => { if (!res.writableEnded) abort.abort(); });
-    const waveform = await loadPeaks(id, abort.signal);
-    if (!abort.signal.aborted) return res.json({ ...waveform, scale: 'sample-peak', ...beats });
+    const waveform = await loadPeaks(id, abort.signal).catch((error: unknown) => {
+      if (!stored) throw error;
+      return null;
+    });
+    if (abort.signal.aborted) return;
+    if (!waveform) return res.json(stored);
+    return res.json({ ...waveform, scale: 'sample-peak', ...beats });
   } catch {
     if (!res.destroyed) return res.status(503).json({ peaks: null, reason: 'waveform-unavailable' });
   }
