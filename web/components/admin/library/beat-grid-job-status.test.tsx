@@ -3,12 +3,16 @@
 // page shows it while a job runs and after one fails; the Stems page always.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createElement } from 'react';
+import { createElement, type FunctionComponent, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BeatGridJobStatus, BeatGridLibraryJob } from './BeatGridControls';
 import { LibraryProvider } from './LibraryContext';
 import { beatGridsQueryKey } from '../settings/queries';
+import type { AdminFetch } from '../../../lib/admin-query';
+
+// LibraryProvider takes its children as an argument here, not a prop.
+const Provider = LibraryProvider as FunctionComponent<{ adminFetch: AdminFetch; ready: boolean; children?: ReactNode }>;
 
 type JobStatus = 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
 const status = (jobStatus: JobStatus) => ({
@@ -27,7 +31,7 @@ function render(jobStatus: JobStatus, libraryPage: boolean) {
   const adminFetch = async () => { throw new Error('a cached status makes no request'); };
   // The Library page renders BeatGridLibraryJob; the Stems page BeatGridJobStatus.
   const card = libraryPage
-    ? createElement(LibraryProvider, { adminFetch, ready: false, children: createElement(BeatGridLibraryJob) })
+    ? createElement(Provider, { adminFetch, ready: false }, createElement(BeatGridLibraryJob))
     : createElement(BeatGridJobStatus, { adminFetch, ready: false });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, card));
   client.clear();
