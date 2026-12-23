@@ -61,6 +61,20 @@ function applyKeywordAttrs(html: HTMLElement, tokens: Record<string, string>): v
   }
 }
 
+const OPTIONAL_TOKEN_KEYS = new Set(THEME_TOKENS.filter(t => t.optional).map(t => t.key));
+
+/** Lay an AI-generated palette over the editor's draft. Fonts and texture stay as
+ *  the operator set them, but an optional override goes back to its default: it was
+ *  chosen for the old palette, and a dark admin field under a new light theme's
+ *  dark ink can't be read. */
+export function applyGeneratedTokens(
+  draft: Record<string, string>,
+  generated: Record<string, string>,
+): Record<string, string> {
+  const kept = Object.entries(draft).filter(([key]) => !OPTIONAL_TOKEN_KEYS.has(key));
+  return { ...Object.fromEntries(kept), ...generated };
+}
+
 /** Curated font id → family stack; anything else passes through unchanged. */
 export function resolveFont(id: string): string {
   return FONT_STACKS[id as DisplayFontId | MonoFontId] ?? id;
