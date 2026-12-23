@@ -6,8 +6,8 @@
 // air right now and who set it. Then the two things the DJ does by
 // itself, each a lamp key that is a switch, and the fallback playlist's
 // rebuild. A key is filled from the station's answer, never on the press: the
-// poll after the write moves it. The two halves stack in the Dash's half-width
-// card and sit side by side where the card is wide.
+// poll after the write moves it. The two halves always stack: at its widest on
+// the Dash the card is under 800 px, where side by side the switches' labels wrap.
 
 import type { ReactNode } from 'react';
 import { Bot, Hand, Handshake, ListMusic, MessageSquareText, RefreshCw, type LucideIcon } from 'lucide-react';
@@ -58,7 +58,7 @@ export function BroadcastCard({
   const locked = !!busy || !ready || manual;
   return (
     <Card title="Broadcast" sub="who runs the station" bodyClass="@container">
-      <div className="grid gap-4 @min-[760px]:grid-cols-[1.25fr_1fr] @min-[760px]:gap-6">
+      <div className="grid gap-4">
         {mode ? (
           <div className="grid content-start gap-2">
             <span className="text-[9px] font-bold tracking-[0.2em] text-muted uppercase">Mode</span>
@@ -106,7 +106,7 @@ export function BroadcastCard({
           </div>
         ) : null}
 
-        <div className={cn('grid content-start gap-2', !mode && '@min-[760px]:col-span-2')}>
+        <div className="grid content-start gap-2">
           <span className="text-[9px] font-bold tracking-[0.2em] text-muted uppercase">
             By itself{manual ? ' · off while the station is in Manual' : ''}
           </span>

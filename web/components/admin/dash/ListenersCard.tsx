@@ -123,7 +123,7 @@ export function ListenersCard({
                   <SortableTh label="Connected" col="connectedSeconds" sort={sort} onSort={setSort} className={STICKY_TH + ' w-[32%] pr-3'} />
                   <SortableTh label="Client" col="client" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
                   <SortableTh label="Country" col="country" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
-                  <SortableTh label="Mount" col="mount" sort={sort} onSort={setSort} className={STICKY_TH + ' hidden pr-3 @min-[560px]:table-cell'} />
+                  <SortableTh label="Mount" col="mount" sort={sort} onSort={setSort} className={STICKY_TH + ' hidden pr-3 @min-[500px]:table-cell'} />
                   <SortableTh label="IP" col="ip" sort={sort} onSort={setSort} className={STICKY_TH} />
                 </tr>
               </thead>
@@ -165,7 +165,7 @@ export function ListenersCard({
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted @min-[560px]:table-cell">
+                    <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted @min-[500px]:table-cell">
                       {c.mount}
                     </td>
                     <td className="py-1.5 font-mono whitespace-nowrap text-muted" title={revealIps ? undefined : 'Masked: press Show IPs'}>
