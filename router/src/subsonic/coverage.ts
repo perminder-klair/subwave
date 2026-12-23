@@ -64,6 +64,7 @@ export const ENDPOINT_COVERAGE: EndpointCoverage[] = [
   { endpoint: 'deletePlaylist', group: 'Playlists', needs: 'playlists', whenMissing: 'unsupported', feature: 'saving playlists to the server' },
 
   always('stream', 'Media'),
+  always('download', 'Media'),
   always('getCoverArt', 'Media'),
   { endpoint: 'getLyricsBySongId', group: 'Media', needs: 'lyrics', whenMissing: 'degraded', feature: 'lyrics' },
   { endpoint: 'scrobble', group: 'Media', needs: 'scrobble', whenMissing: 'degraded', feature: 'play counts on the server' },

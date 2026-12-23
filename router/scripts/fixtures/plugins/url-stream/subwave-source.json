@@ -1,0 +1,8 @@
+{
+  "name": "url-stream",
+  "label": "URL stream",
+  "version": "1",
+  "apiVersion": 1,
+  "idPrefix": "us",
+  "config": [{ "key": "url", "label": "File URL", "type": "string" }]
+}
