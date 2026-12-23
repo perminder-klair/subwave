@@ -269,6 +269,20 @@ export default function DashPanel() {
     }
   };
 
+  // No confirm: it exists to be quick, and the song plays on. The controller
+  // refuses with its reason when nothing is being said.
+  const stopSpeech = async () => {
+    setBusy('stop-speech');
+    try {
+      await actionMutation.mutateAsync({ path: '/dj/speech/stop', body: {} });
+      notify.ok('Speech stopped. Listeners hear it end in a few seconds.');
+    } catch (e) {
+      notify.err(`stop speech: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   // The same block write and cache reconciliation the Library page uses
   // (library/block-actions), so its Blocked tab and loaded lists show the
   // entry whether or not they are mounted.
@@ -584,6 +598,7 @@ export default function DashPanel() {
         pickerBusy={!!q.pickerBusy}
         busy={busy}
         onSkip={openSkip}
+        onStopSpeech={() => void stopSpeech()}
         fileFormat={fileFormat}
       />
 

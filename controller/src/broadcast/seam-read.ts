@@ -249,6 +249,12 @@ export function noteSpokenClip(clip: {
   if (spokenClips.length > SPOKEN_MAX) spokenClips.splice(0, spokenClips.length - SPOKEN_MAX);
 }
 
+/** The operator stopped this clip `heardMs` in (#2759). */
+export function cutSpokenClip(voiceId: string, heardMs: number): void {
+  const clip = spokenClips.find(c => c.voiceId === voiceId);
+  if (clip) clip.durationSec = tenth(heardMs / 1000);
+}
+
 // Test seam: forget every recorded clip.
 export function resetSpokenClips(): void {
   spokenClips.length = 0;

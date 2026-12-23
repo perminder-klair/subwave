@@ -13,6 +13,7 @@ import { fmtClock } from '../../../lib/format';
 import {
   eventTurnSummary,
   isCarriedTurn,
+  isCutTurn,
   isOperatorTurn,
   isShowBoundary,
   showBoundaryLabel,
@@ -153,7 +154,10 @@ function BoothTurn({ row, tz, locale, last }: { row: BoothRow; tz?: string; loca
           </div>
         ) : lane === 'said' ? (
           <div className="border-l-2 border-vermilion bg-[var(--accent-soft)] px-2.5 py-1.5">
-            <KindTag kind={turn.kind} accent />
+            <div className="flex items-baseline gap-2">
+              <KindTag kind={turn.kind} accent />
+              {isCutTurn(turn) ? <KindTag kind="cut short" /> : null}
+            </div>
             <p className="mt-0.5 text-[12.5px] leading-relaxed break-words text-ink">{text}</p>
           </div>
         ) : (

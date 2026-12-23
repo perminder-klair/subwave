@@ -31,7 +31,7 @@ process.env.FAKE_PIPER_WAV = fakePiperWav;
 const { config } = await import('../src/config.js');
 const { PAUSE_TALK_COMMIT_FILE, writePauseTalkCommit, writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { exchangeWindowMs, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
+const { endSpeechHold, exchangeWindowMs, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
 const { silenceDurationMs } = await import('../src/broadcast/pause-talk.js');
 const settings = await import('../src/settings.js');
 const { withTalkAir } = await import('../src/broadcast/talk-air.js');
@@ -147,6 +147,35 @@ test('a two-line exchange arms ONE silence for both lines and releases them in o
     'Hana: Here is the news, read by Gus.',
     'Gus: Thank you Hana. The headlines.',
   ], 'each line is booked once, in order, under its own speaker');
+});
+
+test('stopping the speech gives the break up, with nothing booked, retried or logged as a failure', async () => {
+  clearPauseProtocol();
+  booked.length = 0;
+  (queue as any)._pendingVoice = null;
+  queue.djLog = [];
+  assert.equal(queue.holdForNextTrack('news', lines(), { exchange: true, pauseTalk: true }), true);
+  assert.equal(await queue.maybePushPauseTalk(item()), true);
+  const p = (queue as any)._pendingVoice;
+  p.pauseIncomingCrossMs = 0;
+  let completed: boolean | null = null;
+  p.onCompleted = (aired: boolean) => { completed = aired; };
+  rmSync(config.liquidsoap.queueFile, { force: true });
+
+  silenceStarts(p.pauseId);
+  queue.onPauseTalkStarted();
+  await waitFor(() => say().includes(`subwave_pause_delivery="${p.pauseId}"`), 10_000, 'line 1 publication');
+  mixerTakes(p.pauseId, { start: false });
+  await waitFor(() => say().includes(`subwave_pause_delivery="${p.pauseId}-1"`), 10_000, 'line 2 publication');
+  mixerTakes(`${p.pauseId}-1`, { start: false });
+  // What queue.stopSpeech does once the mixer has dropped the clips (#2759).
+  endSpeechHold();
+
+  await waitFor(() => queue.pendingVoiceTalk() === null, 2_000, 'the slot to clear');
+  await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+  assert.equal(completed, false);
+  assert.deepEqual(booked, []);
+  assert.equal(queue.djLog.some((e: { kind: string }) => e.kind === 'error'), false);
 });
 
 test('a restart after line 1 started publishes only line 2', async () => {

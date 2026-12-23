@@ -645,6 +645,20 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       },
       {
         method: 'POST',
+        path: '/dj/speech/stop',
+        summary: 'Stop what the DJ is saying',
+        description:
+          'Fade out the speech on air and drop the rest of that segment. The song ' +
+          'plays on; a pause-and-talk break or an instrumental bed gives way to the ' +
+          'next song. Sound effects are left alone. No body. 409 with a `reason` ' +
+          '(no-speech, programme-paused) and nothing stopped, or 503 ' +
+          'mixer-too-old on a broadcast image without the command.',
+        auth: 'admin',
+        mutatesAir: true,
+        responseExample: { ok: true },
+      },
+      {
+        method: 'POST',
         path: '/dj/queue-track',
         summary: 'Queue an exact track',
         description:

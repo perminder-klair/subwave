@@ -2972,13 +2972,30 @@ def edge_fade(s) =
   fade.in(duration=0.04, s)
 end
 
+# STOP SPEECH (#2759, POST /dj/speech/stop): the operator fades out the clip on
+# air and the music comes back up. One gain on both speech layers, after the mic
+# chain so the compressor can't lift the tail back up: 1 except while a stop
+# runs, when it ramps to 0 and holds there until the `speech_stop` command has
+# dropped the clips. Its own gain, never fade.out (edge_fade, above). The clock is
+# the wall's, as the operator fade's is.
+SPEECH_STOP_FADE_SEC = 0.3
+speech_stop_at = ref(-1.)
+
+def speech_stop_gain() =
+  if speech_stop_at() < 0. then
+    1.
+  else
+    max(0., 1. - (time() - speech_stop_at()) / SPEECH_STOP_FADE_SEC)
+  end
+end
+
 # Per-segment voice trim: the controller stamps `liq_amplify` per spoken clip
 # (settings.tts.gainDb + audio/tts.ts:voiceGainDb, plus the opt-in clip trim from
 # audio/clip-level.ts), the same mechanism as the
 # music bus. BEFORE mic_chain so the fixed-threshold compressor sees a levelled
 # input; the un-annotated lead-in plays at unity.
-voice = mic_chain(amplify(override="liq_amplify", 1., edge_fade(voice_queue)))
-intro = mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override=null, intro_overlay_gain, intro_queue))))
+voice = amplify(override=null, speech_stop_gain, mic_chain(amplify(override="liq_amplify", 1., edge_fade(voice_queue))))
+intro = amplify(override=null, speech_stop_gain, mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override=null, intro_overlay_gain, intro_queue)))))
 
 # SAFETY — the dead-air guard. `emergency` is an always-ready, non-silent
 # single, so the broadcast never has nothing to pull.
@@ -4098,6 +4115,74 @@ server.register(
           fade_out_skip()
         end
       end)
+      "OK"
+    end
+  end
+)
+
+# Stop speech (#2759): fade out the clip on air, then drop it and whatever is
+# queued behind it. The controller hands over one segment at a time across both
+# speech layers, so what is behind it is the rest of the same segment, the other
+# speakers' lines. An over-music jingle ID rides intro_queue but is not speech,
+# so it is left alone.
+#
+# The song plays on, except under a pause-and-talk break or a bed: those are on
+# air only to carry the words, so the next song starts.
+#
+# OK once the fade has started, IDLE when nothing is being said, PAUSED while the
+# programme is frozen, as `skip`.
+def voice_waiting() =
+  source.remaining(voice_queue) > 0. or list.length(voice_queue.queue()) > 0
+end
+
+def intro_waiting() =
+  m = intro_overlay_metadata()
+  overlay = m["subwave_jingle_overlay"] == "true"
+  waiting = source.remaining(intro_queue) > 0. or list.length(intro_queue.queue()) > 0
+  waiting and not overlay
+end
+
+def drop_speech(name, drop) =
+  try
+    drop()
+  catch err do
+    log(label="subwave", "speech_stop: #{name} not dropped (#{err})")
+  end
+end
+
+def finish_speech_stop(in_voice, in_intro) =
+  if in_voice then
+    drop_speech("voice", fun () -> begin voice_queue.set_queue([]) voice_queue.skip() end)
+  end
+  if in_intro then
+    drop_speech("intro", fun () -> begin intro_queue.set_queue([]) intro_queue.skip() end)
+  end
+  # Nothing is being said any more, so the jingle gate opens: the one place it is
+  # shortened, because both layers are silent now.
+  voice_until := time() + 2.
+  if pause_talk_on_air() or bed_on_air() then skip_music() end
+  # Longer than a frame, shorter than the 0.5 s poll and the lead-in before the
+  # next clip's first word.
+  thread.run(delay=0.3, fun () -> speech_stop_at := -1.)
+end
+
+server.register(
+  "speech_stop",
+  description="Fade out the speech on air and drop the rest of its segment",
+  usage="speech_stop",
+  fun(_) -> begin
+    in_voice = voice_waiting()
+    in_intro = intro_waiting()
+    if programme_paused() then
+      "PAUSED"
+    elsif speech_stop_at() >= 0. then
+      "OK"
+    elsif not in_voice and not in_intro then
+      "IDLE"
+    else
+      log("Speech stopped via server command")
+      speech_stop_at := time()
+      thread.run(delay=SPEECH_STOP_FADE_SEC, fun () -> finish_speech_stop(in_voice, in_intro))
       "OK"
     end
   end

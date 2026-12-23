@@ -77,6 +77,9 @@ const PUBLIC_TURN_META_KEYS = [
   // Which operator press a `kind: 'operator'` line records
   // (broadcast/operator-lines.ts). An enum, never a name.
   'action',
+  // A spoken line the operator stopped mid-way, so a booth doesn't show it as
+  // said in full (session.ts cutSpokenTurn).
+  'cut',
 ] as const;
 
 export interface PublicTurn {
