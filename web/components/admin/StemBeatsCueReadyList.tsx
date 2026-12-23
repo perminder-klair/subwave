@@ -12,6 +12,7 @@ import { PreviewBar, PreviewButton, usePreviewControls } from './library/Preview
 import { CUE_FILTERS, cueCounts, filterCueTracks, type CueFilter } from './stems/cue-filter';
 import { MixingDeskStatusIcon } from './stems/MixingDeskStatusIcon';
 import { refreshPlaylistCatalogues } from './playlist-cache';
+import { landedCount, leftOut, type PlaylistReceipt } from './playlist-receipt';
 
 const PAGE_SIZE = 25;
 // Matches the backfill endpoint's explicit trackIds limit.
@@ -137,12 +138,12 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
     setFeedback('');
     try {
       const latest = await playlists.refetch();
-      if (latest.isError) throw new Error('Navidrome playlists could not be loaded.');
+      if (latest.isError) throw new Error('Playlists could not be loaded.');
       const existing = saveTarget === NEW_PLAYLIST_TARGET
         ? latest.data?.find(item => item.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
         : latest.data?.find(item => item.id === saveTarget);
       if (saveTarget !== NEW_PLAYLIST_TARGET && !existing) {
-        throw new Error('That Navidrome playlist is no longer available. Refresh the page and choose it again.');
+        throw new Error('That playlist is no longer available. Refresh the page and choose it again.');
       }
       if (existing?.synced && saveTarget !== NEW_PLAYLIST_TARGET) {
         throw new Error(`“${existing.name}” is managed by a saved recipe and cannot be replaced here.`);
@@ -151,7 +152,7 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
         throw new Error(`“${name}” already exists. Choose it from the playlist list to replace its contents.`);
       }
       const targetName = existing?.name || name;
-      const result = await adminJson<{ playlist?: { id?: string } | null }>(adminFetch, '/playlists', {
+      const result = await adminJson<PlaylistReceipt & { playlist?: { id?: string } | null }>(adminFetch, '/playlists', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: targetName,
@@ -162,7 +163,8 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
       });
       const savedPlaylistId = existing?.id || result.playlist?.id;
       await refreshPlaylistCatalogues(queryClient, savedPlaylistId ? [savedPlaylistId] : []);
-      setFeedback(`Saved ${tracksToSave.length.toLocaleString()} songs to “${targetName}”.`);
+      const missed = leftOut(result);
+      setFeedback(`Saved ${landedCount(result, tracksToSave.length).toLocaleString()} songs to “${targetName}”.${missed ? ` ${missed}` : ''}`);
     } catch (reason) {
       setFeedback(reason instanceof Error ? reason.message : 'The playlist could not be saved.');
     } finally {
@@ -235,7 +237,7 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
       </span>
     </div>
 
-    {playlists.isError && <p className="text-sm text-destructive" role="alert">Navidrome playlists could not be loaded.</p>}
+    {playlists.isError && <p className="text-sm text-destructive" role="alert">Playlists could not be loaded.</p>}
     {playlistError && <p className="text-sm text-destructive" role="alert">Tracks from this playlist could not be loaded.</p>}
     {playlistLoading && <p className="text-sm text-muted" role="status">Loading playlist tracks…</p>}
     {error && <p className="text-sm text-destructive" role="alert">The list of songs could not be loaded.</p>}

@@ -353,7 +353,7 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
               Build a set, hear how it flows, save it to the music server.
             </h1>
             <p className="mt-1 max-w-[62ch] text-[11px] leading-[1.6] text-muted">
-              Every playlist on Navidrome is here. Describe a vibe and the station assembles an ordered set from
+              Every playlist on your music server is here. Describe a vibe and the station assembles an ordered set from
               its library; reshape it by hand, then pin it to a show or put it straight on air.
             </p>
           </div>
@@ -428,7 +428,7 @@ export function Crate({ adminFetch, enabled, draft, onOpen, onNew, onResumeDraft
           <section className="card">
             <EmptyState
               title="The music server did not answer"
-              description="Playlists live on Navidrome, so the crate is empty until it does. You can still build a set and save it once it is back."
+              description="Playlists live on the music server, so the crate is empty until it does. You can still build a set and save it once it is back."
               action={<Btn onClick={() => { void index.refetch(); }}>Try again</Btn>}
             />
           </section>

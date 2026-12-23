@@ -243,7 +243,7 @@ export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 's
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
-// One row of GET /dj/playlists — the Navidrome playlist index the Add-to-playlist
+// One row of GET /dj/playlists — the music server's playlist index the Add-to-playlist
 // bar offers.
 export interface PlaylistSummary {
   id: string;

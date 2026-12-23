@@ -20,7 +20,7 @@ export default function MusicSources() {
         <ul className="bs-list">
           <li><strong>Navidrome</strong> — the recommended source: the station talks to it directly over the Subsonic API, as it always has. Any Subsonic-compatible server works the same way.</li>
           <li><strong>Jellyfin</strong> — favourites become stars, playlists are shared both ways. Needs the server URL and an API key (Dashboard → API Keys).</li>
-          <li><strong>Plex</strong> — a 10-star rating is a star; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
+          <li><strong>Plex</strong> — a 10-star rating is a star, playlists are shared both ways; Plex&rsquo;s sonic analysis drives similar tracks when the server has it. Needs the server URL and a token.</li>
           <li><strong>Installed plugins</strong> — any other backend, such as the example <em>Music folder</em> plugin that plays files straight from disk.</li>
           <li><strong>Demo library</strong> — generated tones, no server. Hear the DJ, jingles and mixer working, then connect your real library.</li>
         </ul>
@@ -38,7 +38,8 @@ export default function MusicSources() {
         <p>
           A new source does not have to replace your library. <em>Add to my library instead</em>{' '}
           (or <em>Combine libraries into one station</em>) serves two or more sources as one
-          station. Nothing is de-duplicated, so an album both servers hold appears twice. Your own
+          station. Nothing is de-duplicated, so an album both servers hold appears twice. A playlist lives on one
+          server and only holds that server&rsquo;s tracks; a save tells you how many it left out. Your own
           Navidrome joins a combined station through the router, starting from the connection the
           station already has and keeping every track id; the Navidrome card&rsquo;s{' '}
           <em>Advanced · connection</em> setting does the same for Navidrome alone.
@@ -83,7 +84,7 @@ export default function MusicSources() {
         </p>
         <ul className="bs-list">
           <li>Tracks the new library doesn&rsquo;t have are <strong>kept out of picks, not deleted</strong>, with their tags. Switch back and they return; when you&rsquo;re sure they&rsquo;re gone, press <strong>Remove them</strong> on the Library page.</li>
-          <li>Show playlist pins and playlist recipes point at the old server&rsquo;s playlists, so re-pick those.</li>
+          <li>Show playlist pins and playlist recipes point at the old server&rsquo;s playlists, so re-pick those. The old ones are kept, and work again if you switch back.</li>
         </ul>
         <div className="bs-callout">
           <div className="bs-eyebrow">WHAT A SOURCE CAN DO</div>

@@ -100,6 +100,7 @@ import {
 } from '@/lib/schemas.generated';
 import { useSettingsQuery } from './settings/queries';
 import { refreshPlaylistCatalogues } from './playlist-cache';
+import { leftOut, type PlaylistReceipt } from './playlist-receipt';
 import {
   fetchDeckFlow,
   fetchPlaylistDetail,
@@ -644,9 +645,8 @@ export default function PlaylistBuilderPanel() {
     return () => restoreTo?.focus?.();
   }, [saveOpen]);
 
-  const savePlaylistMutation = useAdminMutation<{
+  const savePlaylistMutation = useAdminMutation<PlaylistReceipt & {
     playlist?: { id?: string } | null;
-    added?: number;
     // Absent from an older controller, which stored whatever recipe it was sent.
     synced?: boolean;
   }, {
@@ -703,10 +703,14 @@ export default function PlaylistBuilderPanel() {
       if (!overwrite) setUsedBy([]);
       setSavedSig(deckSignature(values.name, saved));
       setSaveOpen(false);
+      const missed = leftOut(j);
+      if (missed) {
+        notify.info(`Saved “${values.name}”. ${missed}`);
+      }
       if (values.keepInSync && !synced) {
         notify.info(`Saved “${values.name}”, without sync: the recipe has nothing to match on. Add a vibe, a seed or a filter and save again.`);
-      } else {
-        notify.ok(`Saved “${values.name}” to Navidrome${synced ? ' · sync on' : ''}`);
+      } else if (!missed) {
+        notify.ok(`Saved “${values.name}” to the music server${synced ? ' · sync on' : ''}`);
       }
     } catch (err) {
       if (err instanceof AdminResponseError && applyServerFieldErrors(saveForm, err.body.fieldErrors)) {
@@ -850,7 +854,7 @@ export default function PlaylistBuilderPanel() {
               )}
               <IconBtn onClick={doUndo} disabled={!deck.past.length} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></IconBtn>
               <IconBtn onClick={doRedo} disabled={!deck.future.length} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></IconBtn>
-              <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save to Navidrome">
+              <Button variant="accent" size="sm" className="h-8" disabled={saveDisabled} onClick={openSave} title="save to the music server">
                 <Save data-icon="inline-start" />{existingId ? 'Update' : 'Save'}
               </Button>
             </div>
@@ -1133,7 +1137,7 @@ export default function PlaylistBuilderPanel() {
                     Nothing in the set yet.
                   </h2>
                   <p className="mb-[26px] text-sm leading-[1.55] text-muted">
-                    The station reads its music library and returns an ordered set you can hear, reshape by hand and save to Navidrome.
+                    The station reads its music library and returns an ordered set you can hear, reshape by hand and save to your music server.
                   </p>
                   <div className="grid gap-3">
                     <div className="flex gap-3.5 border border-ink p-4">
@@ -1316,8 +1320,8 @@ export default function PlaylistBuilderPanel() {
               <SwitchField
                 control={saveControl}
                 name="public"
-                label="Visible to every Navidrome user"
-                description="Off keeps it to the station's own Navidrome account."
+                label="Visible to every user of the music server"
+                description="Off keeps it to the station's own account, on a server with private playlists."
               />
               <SwitchField
                 control={saveControl}

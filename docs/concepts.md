@@ -149,7 +149,7 @@ They sound like alternatives. They're layers — a show can *use* playlists.
 | **Has a persona / theme / topic** | No | Yes |
 | **Where** | Admin → Playlists | Admin → Shows, Admin → Shows → Schedule |
 
-A **playlist** is just tracks. You can build one by hand in Navidrome, or let
+A **playlist** is just tracks. You can build one by hand on your music server, or let
 the playlist builder assemble one from a description ("late-night driving,
 mostly instrumental, 90 minutes") — it merges candidates from the same vector,
 mood and similarity machinery the picker uses, then makes one model call to
@@ -169,8 +169,8 @@ A show can be **anchored** to one or more playlists. Then:
 - **Anchored + strict** — the playlist union is the show's entire universe.
   Every off-playlist candidate is dropped before ranking.
 
-If a show pins playlists that resolve to nothing (deleted and recreated in
-Navidrome, so the id moved), the anchor is **ignored and logged** — including a
+If a show pins playlists that resolve to nothing (deleted and recreated on
+the music server, so the id moved), the anchor is **ignored and logged** — including a
 note that the strict toggle had no effect. The show still airs; it just airs
 unanchored. Re-select the playlists in the show editor to fix it.
 

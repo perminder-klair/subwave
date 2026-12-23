@@ -156,7 +156,7 @@ interface PlaylistOpt {
   songCount: number | null;
 }
 
-// The picker's words. The default is the Navidrome playlist wording; the
+// The picker's words. The default is the playlist wording; the
 // show's Imaging lists reuse the same picker over the jingle and bed library.
 interface PickerCopy {
   loading: string;
@@ -170,13 +170,13 @@ interface PickerCopy {
 }
 
 const PLAYLIST_PICKER_COPY: PickerCopy = {
-  loading: 'Loading Navidrome playlists',
-  unreachable: "Couldn't reach Navidrome to list playlists, so this show's pinned playlists are left as they are. Reopen this panel to try again.",
-  empty: 'No Navidrome playlists found yet. Create some in Navidrome, then reopen this panel.',
+  loading: 'Loading playlists',
+  unreachable: "Couldn't reach the music server to list playlists, so this show's pinned playlists are left as they are. Reopen this panel to try again.",
+  empty: 'No playlists found yet. Make one under Playlists or on your music server, then reopen this panel.',
   find: 'Find a playlist…',
   missingLabel: '(missing)',
-  missingHint: 'deleted in Navidrome',
-  missingTitle: id => `Playlist ${id} no longer exists in Navidrome. Uncheck to remove it from this show.`,
+  missingHint: 'not on this music server',
+  missingTitle: id => `Playlist ${id} isn't on the current music server. Uncheck to remove it from this show.`,
   noMatch: 'No playlists match this search.',
 };
 
@@ -205,7 +205,7 @@ export function AllowlistSkipNotice(props: {
 // Checkbox list for the show's playlist anchor / exclusion sets.
 //
 // Pinned ids that no longer resolve get a row of their own: a playlist deleted
-// in Navidrome leaves its id behind on the show, and rendering only the live
+// on the server leaves its id behind on the show, and rendering only the live
 // index left it with no checkbox — invisible and unremovable, while failing to
 // resolve on every pick cycle.
 //

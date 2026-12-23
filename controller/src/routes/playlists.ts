@@ -1,4 +1,4 @@
-// Admin-gated Navidrome playlist management. Thin wrappers over the Subsonic
+// Admin-gated playlist management on the music server. Thin wrappers over the Subsonic
 // playlist API; everything reads live (no memo) so the UI reflects mutations at
 // once — the picker's own 30-min playlist memo catches up on its own.
 import express from 'express';
@@ -39,7 +39,7 @@ const RECENT_PLAY_HOURS = 24;
 // Stand-ins offered for one deck track.
 const SIMILAR_LIMIT = 8;
 
-// One deck row: what Navidrome says about the song, filled from the library
+// One deck row: what the music server says about the song, filled from the library
 // record with what only the station measured. `blockedBy` flags a never-play
 // track instead of hiding it (see subsonic.getPlaylistDetail).
 function deckRow(s: any) {
@@ -133,6 +133,24 @@ router.get('/playlists/:id', requireAdmin, async (req, res) => {
   }
 });
 
+// A write the music source refused outright is the operator's news, not a
+// fault: a 409 that says so. Never a 5xx, which clients read as "it may have
+// saved anyway".
+function writeFailed(res: express.Response, err: any, write: 'save' | 'append'): void {
+  const refused = subsonic.playlistRefusal(err, write);
+  res.status(refused ? 409 : 500).json({ error: refused ?? err.message });
+}
+
+// What landed of what was sent (subsonic.missingFromPlaylist): `skipped` is the
+// songs the playlist's server could not take, 0 when that could not be read.
+async function landed(playlistId: string | undefined, songIds: string[]): Promise<{ added: number; skipped: number }> {
+  const missing = playlistId && songIds.length ? await subsonic.missingFromPlaylist(playlistId, songIds) : null;
+  const added = missing ? songIds.filter((id) => !missing.has(id)).length : songIds.length;
+  return { added, skipped: songIds.length - added };
+}
+
+const skippedNote = (skipped: number) => (skipped ? `, ${skipped} left out: not in the playlist's library` : '');
+
 // Create, or OVERWRITE an existing playlist's tracks + name when playlistId is
 // present.
 router.post('/playlists', requireAdmin, validateBody(playlistSaveSchema), async (req, res) => {
@@ -162,11 +180,12 @@ router.post('/playlists', requireAdmin, validateBody(playlistSaveSchema), async 
       else if (playlistHasIntent(recipe)) { recipes.upsert({ playlistId: id, name, recipe, perSyncCap }); synced = true; }
       else if (existing) { recipes.upsert({ playlistId: id, name, recipe: existing.recipe, perSyncCap }); synced = true; }
     }
-    queue.log('info', `playlist "${name}" ${playlistId ? 'overwritten' : 'created'} (${songIds.length} tracks)${synced ? ' [synced]' : ''}`);
-    res.json({ playlist: playlist || null, added: songIds.length, synced });
+    const { added, skipped } = await landed(id, songIds);
+    queue.log('info', `playlist "${name}" ${playlistId ? 'overwritten' : 'created'} (${added} tracks${skippedNote(skipped)})${synced ? ' [synced]' : ''}`);
+    res.json({ playlist: playlist || null, added, skipped, synced });
   } catch (err: any) {
     queue.log('error', `playlist ${playlistId ? 'overwrite' : 'create'} failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    writeFailed(res, err, 'save');
   }
 });
 
@@ -175,7 +194,7 @@ router.post('/playlists/:id/sync', requireAdmin, async (req, res) => {
   if (!entry) return res.status(404).json({ error: 'this playlist is not sync-enabled' });
   try {
     const r = await syncRecipe(entry);
-    if (r.prunedMissing) { recipes.remove(req.params.id); return res.status(404).json({ error: 'playlist no longer exists in Navidrome' }); }
+    if (r.missing) return res.status(404).json({ error: "this playlist isn't on the current music source" });
     queue.log('info', `playlist "${entry.name}" synced (+${r.added})`);
     res.json({ added: r.added });
   } catch (err: any) {
@@ -199,7 +218,7 @@ function finishGenerate(result: Awaited<ReturnType<typeof generatePlaylist>>) {
   return result;
 }
 
-// Returns an UNSAVED candidate list; never mutates Navidrome. Synchronous and
+// Returns an UNSAVED candidate list; never writes to the music server. Synchronous and
 // can take minutes, so anything behind Cloudflare (~100s origin cutoff) must use
 // the jobs flow below.
 router.post('/playlists/generate', requireAdmin, validateBody(playlistGenerateSchema), async (req, res) => {
@@ -322,11 +341,11 @@ router.post('/playlists/match', requireAdmin, validateBody(playlistMatchSchema),
 router.post('/playlists/:id/tracks', requireAdmin, validateBody(playlistAppendSchema), async (req, res) => {
   const { songIds } = req.body as { songIds: string[] };
   try {
-    const added = await subsonic.addToPlaylist(String(req.params.id), songIds);
-    res.json({ added });
+    await subsonic.addToPlaylist(String(req.params.id), songIds);
+    res.json(await landed(String(req.params.id), songIds));
   } catch (err: any) {
     queue.log('error', `playlist append failed: ${err.message}`);
-    res.status(500).json({ error: err.message });
+    writeFailed(res, err, 'append');
   }
 });
 

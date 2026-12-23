@@ -1,5 +1,5 @@
 // The playlist builder's routes (routes/playlists.ts), driven against a faked
-// Navidrome. Pins the four things the builder's editor rests on:
+// Navidrome. Pins the things the builder's editor rests on:
 //
 //  * an opened playlist is the whole playlist: a never-play track stays, and is
 //    flagged, because the editor saves back the list it was shown;
@@ -8,6 +8,9 @@
 //    "the whole library");
 //  * a save says what it was told about the comment and the visibility, and
 //    nothing new when it was told nothing;
+//  * a write answers what landed, not what was sent, and a source that refuses it
+//    is a 409, never a 5xx a client reads as "it may have saved";
+//  * a sync never deletes a recipe, whatever the music server answers;
 //  * the flow read speaks in positions, so a deck holding a track twice works.
 //
 // Run: npm test -- playlists-routes
@@ -29,12 +32,18 @@ process.env.NAVIDROME_URL = 'http://playlists-library.invalid';
 // Every Subsonic call the routes make, recorded, and answered from here.
 const calls: Array<{ method: string; params: URLSearchParams }> = [];
 let playlistEntries: Array<Record<string, unknown>> = [];
+// Set by a test: what a method answers instead of the default.
+const answers = new Map<string, () => Response>();
+const subsonicError = (code: number, message: string) => () =>
+  Response.json({ 'subsonic-response': { status: 'failed', version: '1.16.1', error: { code, message } } });
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input));
   if (url.hostname !== 'playlists-library.invalid') return realFetch(input, init);
   const method = url.pathname.split('/').at(-1)!.replace(/\.view$/, '');
   calls.push({ method, params: url.searchParams });
+  const answer = answers.get(method);
+  if (answer) return answer();
   const ok = (body: Record<string, unknown> = {}) =>
     Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...body } });
   if (method === 'getPlaylist') {
@@ -80,6 +89,7 @@ after(async () => {
 });
 beforeEach(() => {
   calls.length = 0;
+  answers.clear();
   for (const r of recipes.list()) recipes.remove(r.playlistId);
 });
 
@@ -214,4 +224,62 @@ test('the match count is the library\'s own filter, and an empty filter is the w
   // Two energies are not one filter library.db can apply: counted as none.
   const two = await call<{ total: number }>('POST', '/playlists/match', { knobs: { energies: ['low', 'high'], moods: 'garbage' } });
   assert.equal(two.body.total, 5);
+});
+
+test('a write answers what landed: songs the playlist cannot hold are counted out', async () => {
+  // A combined library keeps only the ids the playlist's own server holds.
+  playlistEntries = [{ id: 't-120' }, { id: 't-blocked' }];
+  const made = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Mixed', songIds: ['t-120', 'plex-1', 't-blocked', 'plex-2'] });
+  assert.equal(made.status, 200);
+  assert.deepEqual([made.body.added, made.body.skipped], [2, 2], 'a never-play track that landed is not counted out');
+  const more = await call<{ added: number; skipped: number }>('POST', '/playlists/pl-1/tracks', { songIds: ['t-120', 'plex-3'] });
+  assert.deepEqual([more.body.added, more.body.skipped], [1, 1]);
+});
+
+test('a save that cannot be read back still succeeds, and claims nothing was left out', async () => {
+  answers.set('getPlaylist', () => new Response('busy', { status: 503 }));
+  const made = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Fine', songIds: ['t-120', 't-123'] });
+  assert.equal(made.status, 200);
+  assert.deepEqual([made.body.added, made.body.skipped], [2, 0]);
+});
+
+test('a source that refuses the write is a 409 in plain words; any other failure stays a 500', async () => {
+  const save = () => call<{ error: string }>('POST', '/playlists', { name: 'No', songIds: ['t-120'] });
+  answers.set('createPlaylist', subsonicError(0, 'createPlaylist is not supported by the folder music source'));
+  const none = await save();
+  assert.equal(none.status, 409);
+  assert.match(none.body.error, /can't save playlists/);
+  answers.set('createPlaylist', subsonicError(0, 'none of these tracks are in Jellyfin, so its playlist cannot hold them'));
+  const foreign = await save();
+  assert.equal(foreign.status, 409);
+  assert.match(foreign.body.error, /None of these tracks are in Jellyfin/);
+  answers.set('createPlaylist', subsonicError(0, 'internal error'));
+  assert.equal((await save()).status, 500);
+
+  // Unsupported after the create landed: the playlist exists, so never "nothing was saved".
+  answers.clear();
+  answers.set('updatePlaylist', subsonicError(0, 'updatePlaylist is not supported by the thing music source'));
+  assert.equal((await save()).status, 500);
+  // An append is that one call, so there nothing was written.
+  assert.equal((await call('POST', '/playlists/pl-1/tracks', { songIds: ['t-120'] })).status, 409);
+});
+
+// A source switch leaves every recipe pointing at the old server's playlists,
+// and an outage answers nothing at all. Both used to delete the recipe.
+test('a sync never deletes a recipe', async () => {
+  const { syncAllAfterTag } = await import('../src/music/playlist-sync.js');
+  const recipe = { prompt: 'night roads', seedTrackIds: [], knobs: {}, sources: {} };
+  recipes.upsert({ playlistId: 'pl-old', name: 'Old server', recipe });
+
+  answers.set('getPlaylist', subsonicError(70, 'Playlist not found'));
+  await syncAllAfterTag();
+  assert.ok(recipes.get('pl-old'), 'not on this source: skipped and kept');
+  assert.equal((await call('POST', '/playlists/pl-old/sync')).status, 404);
+  assert.ok(recipes.get('pl-old'));
+
+  answers.set('getPlaylist', () => new Response('down', { status: 502 }));
+  await syncAllAfterTag();
+  assert.equal((await call('POST', '/playlists/pl-old/sync')).status, 500, 'an outage is not "gone"');
+  assert.ok(recipes.get('pl-old'));
+  assert.equal(recipes.get('pl-old')!.lastSyncedAt, null, 'nothing was synced, so the cutoff stands');
 });

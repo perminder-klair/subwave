@@ -1015,6 +1015,48 @@ export async function createPlaylist(
   return playlist;
 }
 
+// A write answers ok even when some of its songs did not land: a combined
+// library keeps only the ids the playlist's own server can hold
+// (router/src/host/composite.ts), and a server skips an id it does not know.
+// So the ids sent are checked against the playlist as it now stands. Best
+// effort, because the write has already happened: a read that fails or stalls
+// answers null, "not known", and never fails or holds up a save that worked.
+const PLAYLIST_READBACK_MS = 5_000;
+export async function missingFromPlaylist(playlistId: string, songIds: string[]): Promise<Set<string> | null> {
+  try {
+    const r = await call('getPlaylist', { id: playlistId }, { signal: AbortSignal.timeout(PLAYLIST_READBACK_MS) });
+    if (!r.playlist) return null;
+    const held = new Set((r.playlist.entry || []).map((s: any) => s?.id));
+    return new Set(songIds.filter((id) => !held.has(id)));
+  } catch {
+    return null;
+  }
+}
+
+/** The server answered that this id does not exist, as opposed to not answering. */
+export function isNotFound(err: unknown): boolean {
+  return Number((err as { subsonicCode?: unknown } | null)?.subsonicCode) === 70;
+}
+
+/**
+ * Why the router refused a playlist write outright, in the operator's words, or
+ * null when it failed some other way. It says nothing was saved, so it must only
+ * answer for the write that comes first: a save's follow-up `updatePlaylist` can
+ * be unsupported after its `createPlaylist` landed, and an append's cannot. The
+ * router has no error code for these, so its two sentences are matched
+ * (host/types.ts UnsupportedError, host/composite.ts playlistIds);
+ * scripts/playlists-routes.test.ts and the router's composite test pin them.
+ */
+export function playlistRefusal(err: unknown, write: 'save' | 'append'): string | null {
+  const message = String((err as Error | null)?.message ?? '');
+  const op = /(\w+) is not supported by the .+ music source$/.exec(message)?.[1];
+  if (op && (write === 'append' || op !== 'updatePlaylist')) {
+    return "This music source can't save playlists, so nothing was saved.";
+  }
+  const library = /none of these tracks are in (.+), so its playlist cannot hold them$/.exec(message)?.[1];
+  return library ? `None of these tracks are in ${library}, so its playlist can't hold them. Nothing was saved.` : null;
+}
+
 // Appends songs to an existing playlist. Returns how many ids were sent.
 export async function addToPlaylist(playlistId: string, songIds: string[]) {
   for (const ids of chunk(songIds, PLAYLIST_CHUNK)) {
