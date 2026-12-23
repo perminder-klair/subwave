@@ -19,6 +19,10 @@ import { tagger, startTagger, stopTagger } from '../broadcast/tagger.js';
 
 export const router = express.Router();
 
+router.get('/jingles/status', requireAdmin, (_req, res) => {
+  res.json(queue.jinglePlaybackStatus());
+});
+
 router.get('/jingles', requireAdmin, async (req, res) => {
   try {
     res.json({ jingles: await jingles.list() });
@@ -88,6 +92,7 @@ router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, 
       const names = (await jingles.list()).map(j => j.filename).join(', ');
       return res.status(404).json({ error: `unknown jingle: ${req.params.filename}${names ? `. Available: ${names}` : ''}` });
     }
+    const queuedAt = Date.now();
     const result = await queue.playJingle(req.params.filename);
     if (!result.ok) {
       // Not a rate limit: the priority queue has no remove path, so a retried
@@ -98,7 +103,7 @@ router.post('/jingles/:filename/play', requireAdmin, operatorOnAir, async (req, 
       return res.status(409).json({ error: msg, reason: result.reason });
     }
     recordOperatorPress({ action: 'jingle' });
-    res.json({ ok: true, filename: req.params.filename });
+    res.json({ ok: true, filename: req.params.filename, queuedAt });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

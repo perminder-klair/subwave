@@ -53,6 +53,7 @@ import { useAdminAuth } from '../../lib/adminAuth';
 import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
 import AdminQueryProvider from './AdminQueryProvider';
+import { DashLayoutControls, DashLayoutProvider } from './dash/DashLayoutControls';
 import { AdminLoading } from './AdminLoading';
 import { useStationFeed } from '../../hooks/useStationFeed';
 import { useTalking } from '../../hooks/useTalking';
@@ -323,6 +324,7 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
 
   return (
     <AdminQueryProvider key={auth}>
+      <DashLayoutProvider pathname={pathname}>
       <div className="admin-root paper admin-booth">
         <SidebarProvider defaultOpen={defaultOpen} style={{ '--sidebar-width': '13rem' } as CSSProperties}>
           <AdminSidebar pathname={pathname} onSignOut={signOut} adminFetch={adminFetch} />
@@ -363,6 +365,7 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
         </SidebarProvider>
         <AdminCommandMenu />
       </div>
+      </DashLayoutProvider>
     </AdminQueryProvider>
   );
 }
@@ -754,6 +757,7 @@ function TopBar({
         )}
         <span className="h-4 w-px bg-separator-strong" />
         {!onDoctorPage && <DoctorBadge buddy={buddy} summary={summaryQuery.data ?? null} nowPlaying={nowPlaying} />}
+        <DashLayoutControls available={pathname === '/admin/dash'} />
         <ThemeSwitcher variant="admin" />
         <ListenMenu />
       </span>

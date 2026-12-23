@@ -504,7 +504,7 @@ export function jingleAiredAtMs(filename: string): number {
 // The latest jingle marker as queue/pure.ts heardDelayMs reads it, or null when
 // the file is absent, unreadable or carries no usable stamp. One read, not a
 // window: the caller judges the stamp against the track's own.
-export function readJingleMarker(): JingleSeamMarker | null {
+export function readJingleMarker(): (JingleSeamMarker & { filename?: string }) | null {
   try {
     const m = JSON.parse(readFileSync(config.liquidsoap.jinglePlayingFile, 'utf8'));
     const startedAtMs = Number(m?.startedAt) * 1000; // liquidsoap time() is unix seconds
@@ -513,6 +513,7 @@ export function readJingleMarker(): JingleSeamMarker | null {
     const queuedSec = Number(m?.queuedSec);
     return {
       startedAtMs,
+      filename: typeof m?.filename === 'string' ? m.filename.split('/').pop() : undefined,
       durationSec: Number.isFinite(durationSec) ? durationSec : null,
       queuedSec: Number.isFinite(queuedSec) ? queuedSec : null,
       placement: m?.placement === 'over' ? 'over' : 'between',

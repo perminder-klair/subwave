@@ -11,6 +11,9 @@ import type { QueueEntry } from '../../lib/types';
 import { V3AlertDialog } from '../ui/alert-dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Card } from './ui';
+import { DashGrid } from './dash/DashGrid';
+import { useDashLayout } from './dash/DashLayoutControls';
+import { CustomDashCard } from './dash/CustomDashCard';
 import StationHeader, { type HealthMetrics } from './StationHeader';
 import { RequestsCard } from './dash/RequestsCard';
 import { AppsCard } from './dash/AppsCard';
@@ -85,6 +88,7 @@ import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWa
 
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
+  const { layouts } = useDashLayout();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   // Stats' health lamps link to cards here by hash (#llm-recent-calls).
@@ -571,69 +575,55 @@ export default function DashPanel() {
 
   return (
     <div className="grid gap-4">
-      <StationHeader
-        metrics={healthMetrics}
-        np={np}
-        djName={djName}
-        showName={showName}
-        weatherText={weatherText}
-        pickerBusy={!!q.pickerBusy}
-        busy={busy}
-        onSkip={openSkip}
-        fileFormat={fileFormat}
-      />
-
       {err && <ErrorState error={err} />}
-
-      <Card title="Mixing Desk" right={<MixingDeskStatus />}>
-        <NowPlayingWaveform>
-          {desk => <SeamCard
-            {...desk}
-            tz={tz}
-            locale={locale}
-            queueUpcoming={upcoming}
-            history={history}
-            controls={controls}
-            queueBusy={queueBusy}
-            busy={busy}
-            nextTransition={q.nextTransition ?? undefined}
-            canClear={!!q.queueRev && upcoming.length > 0}
-            onClear={() => setConfirmClear(true)}
-            onMove={moveQueued}
-            onRemove={track => { void cancelQueued(track); }}
-            onCancelBlock={cancelBlock}
-            steerQueued={steerQueued}
-          />}
-        </NowPlayingWaveform>
-      </Card>
-
-      {/* The microphone, and the booth's own account beside it, so a line sent
-          to air is read back in the log. The row stretches both: the log takes
-          the desk's height and scrolls inside it. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <TalkDesk
+      <DashGrid
+        renderCustom={card => <CustomDashCard card={card} track={np} show={status?.activeShow} dj={status?.dj}
+          adminFetch={adminFetch} ready={ready} />}
+        boxes={[
+        { id: 'station', label: 'Station header', content: <StationHeader
+          metrics={healthMetrics}
+          np={np}
+          djName={djName}
+          showName={showName}
+          weatherText={weatherText}
+          pickerBusy={!!q.pickerBusy}
+          busy={busy}
+          onSkip={openSkip}
+          fileFormat={fileFormat}
+        /> },
+        { id: 'mixing', label: 'Mixing Desk', content: <Card title="Mixing Desk" right={<MixingDeskStatus />}>
+          <NowPlayingWaveform playheadStyle={layouts.playhead}>
+            {desk => <SeamCard
+              {...desk}
+              tz={tz}
+              locale={locale}
+              queueUpcoming={upcoming}
+              history={history}
+              controls={controls}
+              queueBusy={queueBusy}
+              busy={busy}
+              nextTransition={q.nextTransition ?? undefined}
+              canClear={!!q.queueRev && upcoming.length > 0}
+              onClear={() => setConfirmClear(true)}
+              onMove={moveQueued}
+              onRemove={track => { void cancelQueued(track); }}
+              onCancelBlock={cancelBlock}
+              steerQueued={steerQueued}
+            />}
+          </NowPlayingWaveform>
+        </Card> },
+        { id: 'voice', label: 'Manual voice DJ', content: <TalkDesk
           suggestions={saySuggestions}
           refreshing={refreshSuggestionsMutation.isPending}
           onRefresh={() => { void refreshSuggestions(); }}
           busy={!!busy}
           onSend={async line => !!(await act('say', '/dj/say', { ...line }, 'manual voice'))?.ok}
-        />
-        <BoothLogCard turns={booth} tz={tz} locale={locale} />
-      </div>
-
-      {/* The operator's hand on the music and the talk: steer it, fire a
-          segment, or pin a show. */}
-      <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
-      {/* Side by side at one height (the row stretches both). */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
-        <SteerCard tz={tz} locale={locale} />
-        <TakeoverCard tz={tz} locale={locale} />
-      </div>
-
-      {/* Who runs the station, and who is in the room: neither fills the page
-          alone. The voice row's split, so the gutters meet. */}
-      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
-        <BroadcastCard
+        /> },
+        { id: 'segments', label: 'DJ segments', content: <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} className="flex-1" /> },
+        { id: 'booth', label: 'Booth log', content: <BoothLogCard turns={booth} tz={tz} locale={locale} /> },
+        { id: 'steer', label: 'Steer', content: <SteerCard tz={tz} locale={locale} /> },
+        { id: 'takeover', label: 'Takeover', content: <TakeoverCard tz={tz} locale={locale} /> },
+        { id: 'broadcast', label: 'Broadcast', content: <BroadcastCard
           mode={q.mode}
           modeRecord={modeRecord ?? null}
           autoPick={!!q.autoPick}
@@ -646,13 +636,11 @@ export default function DashPanel() {
           onRefresh={() => { void act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh'); }}
           tz={tz}
           locale={locale}
-        />
-        <ListenersCard conns={conns} err={connErr} />
-      </div>
-
-      <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
-
-      <AppsCard />
+        /> },
+        { id: 'listeners', label: 'Listeners', content: <ListenersCard conns={conns} err={connErr} /> },
+        { id: 'requests', label: 'Requests', content: <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} /> },
+        { id: 'apps', label: 'Apps', content: <AppsCard /> },
+      ]} />
 
       {!status && !err && <div className="text-muted italic">connecting…</div>}
 

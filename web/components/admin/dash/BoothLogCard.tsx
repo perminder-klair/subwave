@@ -67,7 +67,7 @@ export function BoothLogCard({
               </button>
             ))}
           </div>
-          <div className="relative min-h-[420px] flex-1">
+          <div data-dash-fill className="relative min-h-[420px] flex-1">
             <div className="absolute inset-0">
               <div className="h-full overflow-y-auto" role="log" aria-live="polite">
                 {rows.length === 0 ? (

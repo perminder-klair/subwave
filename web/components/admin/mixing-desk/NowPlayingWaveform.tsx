@@ -278,8 +278,9 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
   </div>;
 }
 
-export default function NowPlayingWaveform({ children }: {
+export default function NowPlayingWaveform({ children, playheadStyle = 'magnifier' }: {
   children: (desk: MixingDeskRender) => ReactNode;
+  playheadStyle?: 'magnifier' | 'plain';
 }) {
   const { nowPlaying, trackStartedAt, leadMs, session, state } = useStationFeed();
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
@@ -288,7 +289,8 @@ export default function NowPlayingWaveform({ children }: {
   const eventTimeline = useRef<HTMLDivElement>(null);
   const stemsTimeline = useRef<HTMLDivElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
-  const glass = useGlassOn();
+  const glassAvailable = useGlassOn();
+  const glass = glassAvailable && playheadStyle === 'magnifier';
   const leadingPadding = useRef<HTMLDivElement>(null);
   const trailingPadding = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
