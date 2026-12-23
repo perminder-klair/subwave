@@ -127,9 +127,7 @@ def _write(path, x, codec_args):
 
 
 
-# track_bpm is the whole-file Track reading (ANALYZE_LIBROSA_TEMPO_V2): only a
-# complete file of 30-900 s has one, and it rides the head facet.
-HEAD_KEYS = ("bpm", "track_bpm", "key", "intro_ms", "confidence", "lead_silence_ms", "sections",
+HEAD_KEYS = ("bpm", "key", "intro_ms", "confidence", "lead_silence_ms", "sections",
              "pace_curve", "beats", "bars", "key_ranges")
 LOUDNESS_KEYS = ("loudness_lufs", "peak_db")
 TAIL_KEYS = ("tail_silence_ms", "tail_start_ms", "outro")
@@ -146,14 +144,16 @@ def facet_parity(flat, facets):
         want = pick(keys)
         cell = facets.get(facet) or {}
         data = cell.get("data") or {}
-        if facet == "loudness" and cell.get("status") == "ok" and data.get("loudness_version") == 2:
-            # A complete file's loudness is the whole-file measurement (v2),
+        if facet == "loudness" and cell.get("status") == "ok" and (data.get("loudness_version") or 1) >= 2:
+            # A complete file's loudness is the whole-file measurement (v3),
             # which the flat response never makes: check its shape, not parity.
             whole = {"loudness_lufs", "peak_db", "sample_peak_db", "lra_lu", "loudness_version"}
             # The same pass's short-term curve rides along (whole + both ends).
             curve = data.get("loudness_curve")
             curve_ok = isinstance(curve, dict) and isinstance((curve.get("whole") or {}).get("lufs"), list)
-            if set(data) != whole | {"loudness_curve"} or not curve_ok or \
+            # And its 25 ms levels (v3), one byte a frame in base64.
+            fine_ok = isinstance((data.get("fine_levels") or {}).get("data"), str)
+            if set(data) != whole | {"loudness_curve", "fine_levels"} or not curve_ok or not fine_ok or \
                     not all(isinstance(data[k], (int, float)) for k in whole):
                 problems.append(f"whole-file loudness malformed: {data}")
             continue

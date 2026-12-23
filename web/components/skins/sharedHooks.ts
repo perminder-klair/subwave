@@ -14,6 +14,8 @@ import { requestsClosedMessage } from '@/lib/requestsOpen';
 import { lastVoiceLine, voiceOnAirMs } from './shared';
 import { crossfadeSettled, crossfadeStart, crossfadeTo, type Crossfade } from './crossfade';
 import { fitSvgTexts } from './svgTextFit';
+import { sayDeviceVolume } from './useDial';
+import { useIsIOS } from '@/lib/hooks';
 
 /** Whether a skin may run a JS-driven (motion) transition right now. Lite
  *  mode's `animation: none !important` reaches only CSS keyframes, so a skin
@@ -21,7 +23,7 @@ import { fitSvgTexts } from './svgTextFit';
  *
  *  Reduced motion is not this hook's job: MotionConfig's reducedMotion="user"
  *  drops transforms app-wide. It preserves opacity-only transitions, so those
- *  must also call useReducedMotion() (see subamp's LCD latch). */
+ *  must also call useReducedMotion() (Subamp's LCD latch did, before Glass replaced it). */
 export function useSkinMotion(): boolean {
   const { lite } = useLiteMode();
   return !lite;
@@ -296,13 +298,17 @@ export function useCrossfade<T>(value: T, fadeMs: number): Crossfade<T> {
   return next;
 }
 
-/** Keyboard/button volume nudge — clamps to [0, 1] on whole-percent steps. */
+/** Keyboard/button volume nudge — clamps to [0, 1] on whole-percent steps. On
+ *  iOS, where the page can't move the level, it says so instead. */
 export function useVolumeNudge(): (delta: number) => void {
   const { setVolume } = usePlayerActions();
+  const ios = useIsIOS();
   return useCallback(
-    (delta: number) =>
-      setVolume(v => Math.min(1, Math.max(0, Math.round((v + delta) * 100) / 100))),
-    [setVolume],
+    (delta: number) => {
+      if (ios) sayDeviceVolume();
+      else setVolume(v => Math.min(1, Math.max(0, Math.round((v + delta) * 100) / 100)));
+    },
+    [setVolume, ios],
   );
 }
 

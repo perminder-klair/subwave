@@ -18,7 +18,7 @@
 // the station gate's `inert` all work as on any other skin, and the canvas
 // is aria-hidden, with the same facts kept as text beside it.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import type { Frame } from 'tui';
 import {
   usePlayerActions,
@@ -48,6 +48,8 @@ import {
 import {
   useDjOnAir, useRequestSlip, useSkinCalm, useTrackLike, useVolumeNudge,
 } from '../sharedHooks';
+import { RepeatButton } from '../RepeatButton';
+import { useVolumeDial, useWheelSteps } from '../useDial';
 import type { SkinProps } from '../types';
 import type { StageInfo } from './focus';
 import {
@@ -77,10 +79,10 @@ const SCENE_ORDER: readonly ScenePick[] = ['auto', ...SCENES.map(s => s.id)];
 const ttyFont = (w: number): number => (w < 520 ? 11 : w < 1000 ? 12 : 13);
 const LINE_HEIGHT = 1.3;
 /** Rows a wheel notch, or an arrow key on a focused log, scrolls. */
-const WHEEL_ROWS = 3;
+const WHEEL_ROW_PX = 33;
 const SCROLL_NAMES: Record<ScrollId, string> = { booth: 'Booth log', history: 'Recently played' };
 
-const EMPTY_LAYOUT: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, scene: null, request: null };
+const EMPTY_LAYOUT: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, volume: null, scene: null, request: null };
 
 /** The hour on the station's clock, for picking a scene when the feed hasn't
  *  named the day period. */
@@ -131,6 +133,42 @@ type Rect = { x: number; y: number; columns: number; rows: number };
 
 const CELL = 'absolute top-[calc(var(--y)*var(--ch))] left-[calc(var(--x)*var(--cw))] h-[calc(var(--h)*var(--ch))] w-[calc(var(--w)*var(--cw))]';
 
+/** A scrolling region: its wheel reads by distance (useWheelSteps). */
+function WheelBox({ boxRef, onTurn, ...rest }: HTMLAttributes<HTMLDivElement> & {
+  boxRef: (el: HTMLElement | null) => void;
+  onTurn: (steps: number) => void;
+}) {
+  const wheelRef = useWheelSteps<HTMLDivElement>(onTurn, WHEEL_ROW_PX);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    boxRef(el);
+    return wheelRef(el);
+  }, [boxRef, wheelRef]);
+  return <div ref={ref} {...rest} />;
+}
+
+/** The meter the view draws, as a fader: press along it, drag or scroll. */
+function VolumeMeter({ boxRef, volume, setVolume }: {
+  boxRef: (el: HTMLElement | null) => void;
+  volume: number;
+  setVolume: (v: number) => void;
+}) {
+  const { props, node } = useVolumeDial<HTMLDivElement>(volume, setVolume, {
+    axis: 'x',
+    dragPx: el => el.getBoundingClientRect().width / 100,
+    jump: e => {
+      const r = e.currentTarget.getBoundingClientRect();
+      return ((e.clientX - r.left) / r.width) * 100;
+    },
+  });
+  useLayoutEffect(() => { boxRef(node.current); }, [boxRef, node]);
+  return (
+    <div
+      {...props}
+      className={cn(CELL, "v3-focus cursor-pointer touch-none select-none before:absolute before:inset-x-0 before:-inset-y-3 before:content-['']")}
+    />
+  );
+}
+
 /** The overlay's own box and cell size, from the painter's layout. */
 const onGrid = (g: GridLayout) => (el: HTMLElement | null) => {
   if (!el) return;
@@ -151,7 +189,7 @@ export default function TtySkin(_props: SkinProps) {
     trackStartedAt, timezone, stationTimezone, locale,
   } = usePlayerFeed();
   const { tunedIn, status, volume, muted, offline, signal } = usePlayerAudio();
-  const { toggleMute } = usePlayerActions();
+  const { toggleMute, setVolume } = usePlayerActions();
   const { showTuneIn, showOverlay, tuneInFromOverlay, handleTune } = useTuneInGate();
 
   const elapsed = useElapsed(trackStartedAt);
@@ -489,15 +527,16 @@ export default function TtySkin(_props: SkinProps) {
             className="absolute top-(--gy) left-(--gx) h-(--gh) w-(--gw) text-(length:--fs) leading-(--ch)"
           >
             {layout.scrolls.map(s => (
-              <div
+              <WheelBox
                 key={s.id}
-                ref={cellRef(s.rect)}
+                boxRef={cellRef(s.rect)}
+                // Turning a wheel away from you goes back up the page.
+                onTurn={steps => scrollBy(s.id, -steps)}
                 role="region"
                 tabIndex={0}
                 aria-label={`${SCROLL_NAMES[s.id]}: the arrow keys scroll it`}
                 onKeyDown={onScrollKey(s.id, s.rows)}
                 className={cn(CELL, 'v3-focus touch-none')}
-                onWheel={e => scrollBy(s.id, Math.sign(e.deltaY) * WHEEL_ROWS)}
                 onPointerDown={e => { drag.current = { id: s.id, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); }}
                 onPointerMove={e => {
                   const d = drag.current;
@@ -514,7 +553,20 @@ export default function TtySkin(_props: SkinProps) {
               <img ref={cellRef(layout.cover)} src={coverUrl} alt="" className={cn(CELL, 'object-cover')} />
             )}
 
-            {layout.targets.filter(t => t.id !== 'boot').map((t, i) => (
+            {layout.volume && <VolumeMeter boxRef={cellRef(layout.volume)} volume={volume} setVolume={setVolume} />}
+
+            {layout.targets.filter(t => t.id !== 'boot').map((t, i) => (t.id === 'vol-down' || t.id === 'vol-up' ? (
+              <RepeatButton
+                key={t.id}
+                aria-label={t.label}
+                onStep={actions[t.id]}
+                onPointerEnter={() => setHover(t.id)}
+                onPointerLeave={() => setHover(h => (h === t.id ? null : h))}
+                buttonRef={cellRef(t.rect)}
+                // One cell drawn, a fingertip to press.
+                className={cn(CELL, "v3-focus cursor-pointer border-0 bg-transparent p-0 before:absolute before:-inset-x-2.5 before:-inset-y-3 before:content-['']")}
+              />
+            ) : (
               <button
                 key={`${t.id}-${i}`}
                 type="button"
@@ -528,7 +580,7 @@ export default function TtySkin(_props: SkinProps) {
                 ref={cellRef(t.rect)}
                 className={cn(CELL, 'v3-focus cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default')}
               />
-            ))}
+            )))}
 
             {layout.theme && (
               <div ref={cellRef(layout.theme)} className={cn(CELL, 'flex items-center justify-end')}>

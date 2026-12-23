@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { config } from '../../../config.js';
 import * as settings from '../../../settings.js';
 import { recordRawRequest, rawDebugEnabled } from '../telemetry/raw-debug.js';
-import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort, ollamaBehindCompatible } from './capabilities.js';
+import { capabilitiesFor, appliedRepeatPenalty, appliedNumCtx, thinkingMandatoryModel, openRouterReasoningEffort, ollamaBehindCompatible, DROPPED_TOP_P_HEADER } from './capabilities.js';
 import { openaiCompatibleGateway } from '../../../schemas/providers.js';
 import { resolveCompatibleMode } from './compat-detect.js';
 import { llmBodyParamsBody, llmToolCallOverrides } from '../../../settings/compat-params.js';
@@ -172,7 +172,7 @@ export function openAICompatibleFetch(cfg: any, baseFetch: any = fetch, forceNoT
 // DeepSeek R1 variants, the thinking-mandatory Claude generations) and must be
 // minimised with `effort:'minimal'` instead. Deliberately broad at openai/* —
 // harmless on non-reasoning openai models.
-export function reasoningMandatoryModel(id: string): boolean {
+function reasoningMandatoryModel(id: string): boolean {
   return /^openai\//i.test(id) || /(^|\/)deepseek-r1/i.test(id) || thinkingMandatoryModel(id);
 }
 
@@ -188,9 +188,22 @@ export function mandatoryReasoningFloor(): { effort: 'minimal' } {
 // "Reasoning is mandatory for this endpoint and cannot be disabled."
 const REASONING_MANDATORY_RE = /\breasoning is mandatory\b[^"]{0,80}\bcannot be disabled\b/i;
 
-// Model ids already logged as needing the retry below, so a station on a model
-// that always needs it gets one line, not one per call.
+// A model that sets top_p itself from its reasoning effort (#2632): OpenRouter
+// relays the provider's 400, e.g. "[Mistral] top_p is controlled by
+// reasoning_effort for this model; omit it or use 1.0." The same model accepts
+// the request without top_p.
+const TOP_P_CONTROLLED_RE = /\btop_p\b[^"]{0,80}\bomit it\b/i;
+
+// Model ids already logged as needing one of the retries below, so a station on
+// a model that always needs it gets one line, not one per call.
 const reasoningMandatoryLogged = new Set<string>();
+const topPControlledLogged = new Set<string>();
+
+function logOnce(seen: Set<string>, model: string, line: string): void {
+  if (seen.has(model)) return;
+  seen.add(model);
+  console.log(line);
+}
 
 // Fetch wrapper for the openrouter provider. reasoningMandatoryModel covers the
 // families known by id, but no id list can cover a router id (`openrouter/free`
@@ -198,26 +211,54 @@ const reasoningMandatoryLogged = new Set<string>();
 // mandatory model it has not met yet, so OpenRouter's rejection is answered
 // here: the same request is sent once more with mandatoryReasoningFloor() in
 // place of `enabled:false`. Only that rejection of a body that asked for
-// reasoning off triggers it; every other request and response passes through
-// untouched, and a successful response is never read. Nothing is remembered,
-// because the next request may land on a model that can switch reasoning off,
-// and the operator's "reasoning off" should still reach it.
+// reasoning off triggers it. Likewise a model that rejects any top_p it does not
+// set itself (#2632) gets the request once more without top_p. Each rewrite is
+// applied at most once, so a model that needs both (reasoning off and top_p are
+// both refused) takes three requests. Every other request and response passes
+// through untouched, and a successful response is never read. Nothing is
+// remembered, because the next request may land on a model that accepts the
+// original body, and the operator's settings should still reach it.
+// The answer to a request sent without the caller's top_p, marked so the call
+// record can leave that top_p out. A response whose headers cannot be copied is
+// returned as it came: the record then overstates, the call still succeeds.
+function markDroppedTopP(res: any): any {
+  try {
+    const headers = new Headers(res.headers);
+    headers.set(DROPPED_TOP_P_HEADER, '1');
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  } catch { return res; }
+}
+
 export function openRouterFetch(baseFetch: any = fetch) {
   return async (url: any, init: any) => {
-    const res = await baseFetch(url, init);
+    let res = await baseFetch(url, init);
     if (res?.ok !== false || typeof init?.body !== 'string') return res;
     let body: any;
     try { body = JSON.parse(init.body); } catch { return res; }
-    if (body?.reasoning?.enabled !== false) return res;
-    let text = '';
-    try { text = await res.clone().text(); } catch { return res; }
-    if (!REASONING_MANDATORY_RE.test(text)) return res;
-    const model = String(body.model || '');
-    if (!reasoningMandatoryLogged.has(model)) {
-      reasoningMandatoryLogged.add(model);
-      console.log(`[llm] openrouter: ${model} cannot switch reasoning off — retrying such requests at minimal effort`);
+    let floored = false;
+    let droppedTopP = false;
+    for (;;) {
+      if (res?.ok !== false) return droppedTopP ? markDroppedTopP(res) : res;
+      const canFloor = !floored && body?.reasoning?.enabled === false;
+      const canDropTopP = !droppedTopP && body?.top_p != null;
+      if (!canFloor && !canDropTopP) return res;
+      let text = '';
+      try { text = await res.clone().text(); } catch { return res; }
+      const model = String(body.model || '');
+      if (canFloor && REASONING_MANDATORY_RE.test(text)) {
+        floored = true;
+        logOnce(reasoningMandatoryLogged, model, `[llm] openrouter: ${model} cannot switch reasoning off — retrying such requests at minimal effort`);
+        body = { ...body, reasoning: mandatoryReasoningFloor() };
+      } else if (canDropTopP && TOP_P_CONTROLLED_RE.test(text)) {
+        droppedTopP = true;
+        logOnce(topPControlledLogged, model, `[llm] openrouter: ${model} sets top_p itself — retrying such requests without top_p`);
+        const { top_p: _dropped, ...rest } = body;
+        body = rest;
+      } else {
+        return res;
+      }
+      res = await baseFetch(url, { ...init, body: JSON.stringify(body) });
     }
-    return baseFetch(url, { ...init, body: JSON.stringify({ ...body, reasoning: mandatoryReasoningFloor() }) });
   };
 }
 
@@ -292,7 +333,7 @@ function openAICompatibleModel(cfg: any, id: string, baseURL: string, name: stri
 // (settings llm.bodyParams / llm.toolCallBodyParams, #2296). Only the
 // openai-compatible transport does, as with custom headers: every other
 // provider has a typed SDK that owns its body.
-export function readsBodyParams(cfg: any): boolean {
+function readsBodyParams(cfg: any): boolean {
   return cfg?.provider === 'openai-compatible' || cfg?.provider === 'locca';
 }
 
@@ -314,14 +355,14 @@ function toolCallOverrides(cfg: any): Record<string, unknown> {
 // Whether the leg has tool-call overrides, i.e. whether its no-think client
 // must be its own instance even where it otherwise shares the normal one
 // (hosted mode, which has no body injection to tell the two apart).
-export function hasToolCallOverrides(cfg: any): boolean {
+function hasToolCallOverrides(cfg: any): boolean {
   return Object.keys(toolCallOverrides(cfg)).length > 0;
 }
 
 // Cache-signature form of both lists: captured at construction like headers,
 // so an edit must build a fresh client. '' when the leg reads neither or both
 // are empty. Fingerprinted, because a value can be a credential.
-export function bodyParamsSig(cfg: any): string {
+function bodyParamsSig(cfg: any): string {
   if (!readsBodyParams(cfg)) return '';
   const req = llmBodyParamsBody(cfg.bodyParams);
   const over = toolCallOverrides(cfg);
@@ -332,7 +373,7 @@ export function bodyParamsSig(cfg: any): string {
 // Adds the operator's fields to a JSON request body, never overwriting a key
 // the SDK already set: the model, messages, tools, tool choice and output cap
 // are the station's, whatever a list says. Anything else passes through.
-export function operatorBodyFetch(params: Record<string, unknown>, baseFetch: any = fetch) {
+function operatorBodyFetch(params: Record<string, unknown>, baseFetch: any = fetch) {
   return (url: any, init: any) => {
     if (init?.body && typeof init.body === 'string') {
       try {
@@ -371,7 +412,7 @@ export function customHeaders(cfg: any): Record<string, string> | undefined {
 // they must key the cache or an edit — or a failover to a leg with different
 // headers — keeps hitting the old client until restart. Fingerprinted, because
 // a header value can be a credential.
-export function headersSig(cfg: any): string {
+function headersSig(cfg: any): string {
   const h = customHeaders(cfg);
   if (!h) return '';
   return credentialSig(JSON.stringify(Object.keys(h).sort().map((k) => [k, h[k]])));

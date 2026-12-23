@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gridSeamDecision, gridTransitionPolicy, type GridSeamFacts } from '../src/broadcast/grid-transition-policy.js';
+import { gridSeamDecision, type GridSeamFacts } from '../src/broadcast/grid-transition-policy.js';
 
 const beatsMs = Array.from({ length: 242 }, (_, i) => 250 + i * 500);
 const grid = {
@@ -23,7 +23,7 @@ const plain: GridSeamFacts = {
 
 function decide(change: Partial<GridSeamFacts>) {
   let reads = 0;
-  const decision = gridTransitionPolicy({ ...plain, ...change }, () => {
+  const { decision } = gridSeamDecision({ ...plain, ...change }, () => {
     reads++;
     return grid;
   });
@@ -97,7 +97,7 @@ test('a cross or loop shorter than the stamp names the overlap the forecast read
 });
 
 test('no grid, no proposal', () => {
-  assert.equal(gridTransitionPolicy(plain, () => null), null);
+  assert.equal(gridSeamDecision(plain, () => null).decision, null);
 });
 
 test('a refused seam names the rule that refused it, for the drain log', () => {

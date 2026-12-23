@@ -85,6 +85,13 @@ export async function recordPlay(p: db.PlayWrite): Promise<void> {
   }
 }
 
+// The decoded length the whole-file analysis measured, in ms, or null (not
+// loaded, no row, never measured). music/track-duration.ts's length ladder.
+export function decodedDurationMs(songId: string): number | null {
+  if (!loaded) return null;
+  return db.decodedDurationMsOf(songId);
+}
+
 export function get(songId: string): any {
   if (!loaded) return null;
   const t = db.getTrack(songId);
@@ -118,7 +125,7 @@ export function get(songId: string): any {
     promptHash: t.promptHash,
     model: t.model,
     taggedAt: t.taggedAt,
-    bpm: t.bpm, headBpm: t.headBpm, tailBpm: t.tailBpm,
+    bpm: t.bpm,
     musicalKey: t.musicalKey,
     introMs: t.introMs,
     // queue.applyLoudnessGain's library-lookup fallback; absent = unity gain.
@@ -196,15 +203,13 @@ export function realBpm(v: any): number | null {
 // a per-caller "carries analysis?" guard lets Navidrome's bpm 0 skip the DB
 // lookup and mask the analysed value (#862). Boundary keys fall back to the
 // dominant key.
-export function bpmKeyFor(track: any, side: 'track' | 'head' | 'tail' = 'track'): { bpm: number | null; key: string | null; keyStart: string | null; keyEnd: string | null } {
+export function bpmKeyFor(track: any): { bpm: number | null; key: string | null; keyStart: string | null; keyEnd: string | null } {
   const rec = track?.id ? get(track.id) : null;
   const key = rec?.musicalKey ?? track?.musicalKey ?? null;
   const durSec = rec?.durationSec ?? (Number(track?.duration) || 0);
   const durMs = typeof durSec === 'number' && durSec > 0 ? durSec * 1000 : null;
   return {
-    bpm: (side === 'head' ? realBpm(rec?.headBpm ?? track?.headBpm)
-      : side === 'tail' ? realBpm(rec?.tailBpm ?? rec?.outro?.bpm ?? track?.outro?.bpm) : null)
-      ?? realBpm(rec?.bpm) ?? realBpm(track?.bpm),
+    bpm: realBpm(rec?.bpm) ?? realBpm(track?.bpm),
     key,
     keyStart: openingKeyFrom(rec?.keyRanges, key),
     keyEnd: endingKeyFrom(rec?.keyRanges, durMs, key),
@@ -258,6 +263,11 @@ export function candidateFilterTracks() {
   return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
+// candidateFilterTracks for these ids alone, held rows left out as there.
+export function candidateFilterTracksByIds(ids: readonly string[]) {
+  return loaded ? rejectHeld(db.candidateFilterTracksByIds(ids)) : [];
+}
+
 // The rows candidateFilterTracks walks, as id, title and artist only.
 export function trackTitles() {
   return loaded ? rejectHeld(db.trackTitles()) : [];
@@ -291,17 +301,6 @@ export function slimById(songId: string): any {
 // below. null (a Subsonic-only track) reads as "no evidence".
 export function getAlbumFacts(songId: string) {
   return loaded ? db.getAlbumFacts(songId) : null;
-}
-
-// Capture both edges once for the seam display without loading beat arrays.
-export function queueTempoStamp(id: string) {
-  const rec = loaded ? db.getQueueTempos(id) : null;
-  if (!rec) return undefined;
-  const headBpm = realBpm(rec.head_bpm);
-  const tailBpm = realBpm(rec.tail);
-  if (!headBpm && !tailBpm && rec.bpm == null && rec.musical_key == null) return undefined;
-  return { bpm: rec.bpm, musicalKey: rec.musical_key,
-    ...(headBpm && { headBpm }), ...(tailBpm && { tailBpm }) };
 }
 
 // Lean metadata for /now-playing and picker history, avoiding the heavy
@@ -386,7 +385,7 @@ export function songsByMood(mood: string | null | undefined): any[] {
 
 // Mean of the pace curve (0..1), null when un-analysed. Shared by slimTrack
 // and get() so both pick paths see the same scalar.
-export function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
+function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
   return pace && pace.length
     ? Math.round((pace.reduce((s, p) => s + p.value, 0) / pace.length) * 1000) / 1000
     : null;
@@ -608,7 +607,7 @@ function invalidateArtistPlayStats(): void {
   artistPlayCache = null;
 }
 
-export function artistPlayStats(): Map<string, db.ArtistPlayStats> {
+function artistPlayStats(): Map<string, db.ArtistPlayStats> {
   if (!loaded) return new Map();
   if (artistPlayCache && Date.now() - artistPlayCache.at < ARTIST_PLAY_TTL_MS) {
     return artistPlayCache.val;
@@ -641,7 +640,7 @@ export function artistPlayStatsFor(artist: string | null | undefined): db.Artist
 const KNOWN_ACTS_TTL_MS = 10 * 60 * 1000;
 let knownActsCache: { at: number; val: Set<string> } | null = null;
 
-export function knownActKeys(): ReadonlySet<string> {
+function knownActKeys(): ReadonlySet<string> {
   if (!loaded) return new Set();
   if (knownActsCache && Date.now() - knownActsCache.at < KNOWN_ACTS_TTL_MS) return knownActsCache.val;
   try {
@@ -695,7 +694,7 @@ export function deepCuts(days: number = DEEP_CUT_DAYS, k = 60): any[] {
 // this on the pick path; stats() is the dashboard's full aggregate.
 export function pickStats(): db.PickStats {
   if (!loaded) {
-    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, hasMoodCoverage: false, hasEnergyCoverage: false, byMood: {} };
+    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, byMood: {} };
   }
   return db.pickStats();
 }
@@ -771,11 +770,6 @@ export function labelOnlyShare(): number | null {
 // How many tracks have had a vocal pass at all. A stored "[]" is a measured
 // absence of spans and counts as done. Not folded into stats() — only
 // the vocal show filter needs it, so only its callers pay for the COUNT.
-export function vocalAnalyzedCount(): number {
-  if (!loaded) return 0;
-  try { return db.vocalAnalyzedCount(); } catch { return 0; }
-}
-
 // Filter contract for the admin Library browse panel; the SQL is in library-db.
 export interface FilterOpts {
   moods?: string[];

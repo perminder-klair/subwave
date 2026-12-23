@@ -189,3 +189,19 @@ test('liquidsoap/radio.liq: the gesture curve follows the equal-power switch and
   assert.ok(radio.indexOf('  eq_gesture =') > radio.indexOf('  b_delay ='));
   assert.ok(radio.indexOf('  eq_blend =') > radio.indexOf('  blending = b.metadata["liq_blend"]'));
 });
+
+test('liquidsoap/radio.liq: the DESK BASS POT is built on tracks', () => {
+  const radio = code(join(repo, 'liquidsoap', 'radio.liq'));
+  const pot = radio.slice(radio.indexOf('def bass_pot_stage_t('), radio.indexOf('def dj_transition('));
+  assert.ok(pot.includes('def bass_pot(~level, s) ='), 'the four defs sit together, before dj_transition');
+  assert.ok(pot.includes('source.tracks(filter.iir.butterworth.low(frequency=bass_pot_corner_hz, order=1, source({audio = x}))).audio'),
+    'one metadata-free source per low-pass');
+  for (const def of ['bass_pot_min', 'bass_pot_lows', 'bass_pot']) {
+    const at = pot.indexOf(`def ${def}(`);
+    const body = pot.slice(at, pot.indexOf('\nend', at));
+    assert.ok(body.includes('t = source.tracks(s)'), `${def} takes the tracks once`);
+    assert.ok(body.includes('source(t.{audio = '), `${def}: one muxer for the metadata`);
+  }
+  assert.doesNotMatch(pot, SOURCE_LEVEL, 'no source-level amplify left in the pot');
+  assert.doesNotMatch(pot, /(^|[^.\w])add\(/m, 'no source-level add left in the pot');
+});

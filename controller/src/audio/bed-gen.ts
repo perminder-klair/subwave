@@ -5,7 +5,7 @@
 
 import { writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { elevenLabsKey } from './elevenlabs.js';
+import { elevenLabsKey, postForAudio } from './elevenlabs.js';
 
 // mp3 to match the rest of the library; 44.1kHz is the broadcast source rate.
 const ENDPOINT = 'https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128';
@@ -21,6 +21,8 @@ export { BED_GEN_MAX_SEC } from '../schemas/imaging.js';
 const API_MIN_MS = 3_000;
 const API_MAX_MS = 600_000;
 const DEFAULT_SEC = 45;
+// A stall guard, not a pace: about what undici allowed for the headers alone.
+const TIMEOUT_MS = 300_000;
 
 // Generate an instrumental bed from a text prompt and write it to outPath (mp3).
 // durationSec is the desired length in seconds (defaults to 45); it is converted
@@ -47,17 +49,7 @@ export async function generateBed(
     music_length_ms: musicLengthMs,
   };
 
-  const res = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: { 'xi-api-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs music generation failed (${res.status}): ${detail.slice(0, 200)}`);
-  }
-
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await postForAudio(ENDPOINT, { key, body, timeoutMs: TIMEOUT_MS, label: 'ElevenLabs music generation' });
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, buf);
   return outPath;

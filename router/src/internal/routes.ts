@@ -4,7 +4,7 @@
 // through Caddy — only the controller talks to it, over the internal network.
 //
 // The response shapes here are mirrored by controller/src/schemas/music-source.ts
-// (routerStatusSchema / routerTestSchema); change both together.
+// (routerStatusSchema / routerTestResultSchema); change both together.
 
 import express, { type Router } from 'express';
 import { z } from 'zod';
@@ -90,7 +90,7 @@ function pluginInfos(): PluginInfo[] {
   });
 }
 
-export async function status(): Promise<RouterStatus> {
+async function status(): Promise<RouterStatus> {
   const serving = getSource();
   const active = await Promise.all(
     activeEntries().map(async (e): Promise<ActiveInfo> => ({

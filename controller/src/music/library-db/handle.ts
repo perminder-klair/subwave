@@ -76,3 +76,20 @@ export function setHandle(next: {
 }
 
 
+
+// Columns no wide row read carries: up to a megabyte on a DJ set, and read by
+// one route, by id (tracks.ts getFineLevels).
+const NOT_IN_WIDE_ROWS = new Set(['fine_levels']);
+const wideColumns = new WeakMap<Database.Database, string>();
+
+// What a read of whole `tracks` rows selects, in place of `*`: every column but
+// those. `table_xinfo`, not `table_info`, which leaves out the generated `genre`.
+export function wideTrackColumns(d: Database.Database): string {
+  let sql = wideColumns.get(d);
+  if (sql === undefined) {
+    sql = (d.pragma('table_xinfo(tracks)') as Array<{ name: string }>)
+      .filter(c => !NOT_IN_WIDE_ROWS.has(c.name)).map(c => `"${c.name}"`).join(', ');
+    wideColumns.set(d, sql);
+  }
+  return sql;
+}

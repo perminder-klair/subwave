@@ -13,7 +13,7 @@ export function micHoldCrossAllowanceSec(crossfadeSec: number): number {
 /** now-playing.json tick — how long the marker can sit before we see it. */
 export const PAUSE_TALK_MARKER_POLL_MS = 1_500;
 /** radio.liq's say.txt poll. */
-export const PAUSE_TALK_SAY_POLL_MS = 500;
+const PAUSE_TALK_SAY_POLL_MS = 500;
 /** Marker observation plus the mixer picking the clip up. */
 export const PAUSE_TALK_RELEASE_LATENCY_MS = PAUSE_TALK_MARKER_POLL_MS + PAUSE_TALK_SAY_POLL_MS;
 /** Slack on top of every measured term. A little extra silence is recoverable;

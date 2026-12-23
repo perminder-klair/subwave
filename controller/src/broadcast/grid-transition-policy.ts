@@ -131,10 +131,3 @@ export function gridSeamDecision(
   const seconds = mix.downbeatCrossSeconds(grid, { ...window, nextIntroMs: facts.nextIntroMs });
   return accept(seconds == null ? null : { transition: { kind: 'cross', source: grid.source, seconds }, ...shortens(seconds) });
 }
-
-export function gridTransitionPolicy(
-  facts: GridSeamFacts,
-  readGrid: () => WholeTrackBeatGrid | null,
-): GridDecision | null {
-  return gridSeamDecision(facts, readGrid).decision;
-}

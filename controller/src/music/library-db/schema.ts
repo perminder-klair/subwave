@@ -1,10 +1,10 @@
 // Schema migrations, versioned by PRAGMA user_version; run in order on open.
 
 import Database from 'better-sqlite3';
-import { ensureBpmReviewTable } from './bpm-review.js';
 import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureFacetStatus } from './facets.js';
+import { ensureYearReasks } from './year-reasks.js';
 import { ensureGenreInputs, touchGenreInputs } from './genre-inputs.js';
 
 // Returns the dim track_vectors is actually created at (stored dim when
@@ -713,11 +713,15 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // it, so it never takes a number from upstream's migration sequence. Runs
   // last because the seed reads track_audio_vectors.
   ensureFacetStatus(d);
+  // Reads the year rows the line above derives.
+  ensureYearReasks(d);
   // Whole-track beat grids: outside the user_version chain like the facet
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
-  ensureBpmReviewTable(d);
+  // Stem Beats cues and the transition-refresh seed: by name and never
+  // throwing, like the grids above.
+  ensureStemBeatsCues(d);
   return effectiveDim;
 }
 
@@ -725,6 +729,70 @@ const WHOLE_BEAT_GRID_COLUMNS: Array<[string, string]> = [
   ['grid_blob', 'BLOB'], ['encoding_version', 'INTEGER'], ['status', 'TEXT'],
   ['source_bytes', 'INTEGER'], ['model', 'TEXT'], ['model_sha256', 'TEXT'], ['measured_at', 'TEXT'],
 ];
+
+const STALE_GRID_SOURCE_SEED = 'stale-grid-source-size-v1';
+
+function tableExists(d: Database.Database, name: string): boolean {
+  return !!d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name);
+}
+
+// Whether the Stem Beats cue table exists yet. Its readers and writers ask
+// first: ensureStemBeatsCues never throws, so an open that could not create
+// it (another process held the write lock) leaves a library without it until
+// the next open, and that library must still read and write its grids.
+export function stemBeatsCuesReady(d: Database.Database = requireDb()): boolean {
+  return tableExists(d, 'stem_beats_cues');
+}
+
+// What an open owes the Stem Beats tables, read without a write lock: the cue
+// table, the seed marker table, and the one-time seed itself, which needs the
+// whole-track grid table (a failed ensureWholeTrackBeatGrids defers it).
+function stemBeatsCuesWork(d: Database.Database): boolean {
+  if (!tableExists(d, 'stem_beats_cues') || !tableExists(d, 'transition_refresh_migrations')) return true;
+  if (!tableExists(d, 'whole_track_beat_grids')) return false;
+  if (!d.prepare('SELECT 1 FROM transition_refresh_migrations WHERE name = ?').get(STALE_GRID_SOURCE_SEED)) return true;
+  return !!d.prepare(`SELECT 1 FROM stem_beats_cues WHERE ${ORPHAN_CUES_WHERE} LIMIT 1`).get();
+}
+
+// Cue rows whose grid row is gone. The table's declared cascade fires only on
+// a connection with foreign_keys on (the controller's: better-sqlite3's
+// default), not on one with it off (the sqlite3 CLI, the maintenance rebuild
+// around its copy); every path that deletes or moves a grid also takes its
+// cues by hand, and this sweep removes what a connection without it left.
+const ORPHAN_CUES_WHERE = 'NOT EXISTS (SELECT 1 FROM whole_track_beat_grids g WHERE g.track_id = stem_beats_cues.track_id)';
+
+// Outside the user_version chain, like the grid table. Reads first and takes
+// the write lock only when work is owed; never throws, so a busy first open
+// leaves the work to the next one. The seed marks once every track whose saved
+// grid was measured on another file size (tracks.transition_refresh_due, a
+// named column ensureNamedColumns added before this runs).
+function ensureStemBeatsCues(d: Database.Database): void {
+  try {
+    if (!stemBeatsCuesWork(d)) return;
+    d.transaction(() => {
+      // Recheck under the lock: another opener may have done it meanwhile.
+      if (!stemBeatsCuesWork(d)) return;
+      d.exec(`CREATE TABLE IF NOT EXISTS stem_beats_cues (
+        track_id TEXT NOT NULL PRIMARY KEY REFERENCES whole_track_beat_grids(track_id)
+          ON UPDATE CASCADE ON DELETE CASCADE,
+        grid_revision TEXT NOT NULL,
+        cues_json TEXT NOT NULL
+      )`);
+      d.exec('CREATE TABLE IF NOT EXISTS transition_refresh_migrations (name TEXT PRIMARY KEY)');
+      if (!tableExists(d, 'whole_track_beat_grids')) return;
+      const removed = d.prepare(`DELETE FROM stem_beats_cues WHERE ${ORPHAN_CUES_WHERE}`).run().changes;
+      if (removed) console.log(`[library-db] removed ${removed} orphan Stem Beats cue row(s)`);
+      if (!d.prepare('INSERT OR IGNORE INTO transition_refresh_migrations(name) VALUES (?)').run(STALE_GRID_SOURCE_SEED).changes) return;
+      d.prepare(`UPDATE tracks SET transition_refresh_due = 1
+        WHERE file_size IS NOT NULL AND EXISTS (
+          SELECT 1 FROM whole_track_beat_grids g
+          WHERE g.track_id = tracks.id AND g.source_bytes IS NOT NULL AND g.source_bytes != tracks.file_size
+        )`).run();
+    }).immediate();
+  } catch (err) {
+    console.warn(`[library-db] Stem Beats cue tables not ensured (${(err as Error).message}); the next open tries again`);
+  }
+}
 
 // What an open owes the whole-track grid table, read without a write lock: the
 // table, its added columns, its status index, legacy JSON rows whose indexed
@@ -1003,8 +1071,13 @@ function ensureNamedColumns(d: Database.Database): void {
     // answer for it yet (a failure, a pass that ended early, --limit): later
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
-    ['tail_bpm', 'REAL'], ['head_bpm', 'REAL'], ['track_bpm', 'REAL'],
     ['grid_provenance_json', 'TEXT'],
+    // The whole-file pass's 25 ms levels (loudness v3, music/fine-levels.ts),
+    // or its unavailable marker. NULL = the figure predates them, or none.
+    // Never in a wide row read (handle.ts wideTrackColumns).
+    ['fine_levels', 'BLOB'],
+    // 1 = transition grids/cues need refreshing after an accepted replacement.
+    ['transition_refresh_due', 'INTEGER NOT NULL DEFAULT 0'],
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

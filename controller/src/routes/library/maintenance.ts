@@ -1,5 +1,7 @@
 import express from 'express';
 import path from 'node:path';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { requireAdmin } from '../../middleware/auth.js';
 import * as library from '../../music/library.js';
 import * as blocklist from '../../music/blocklist.js';
@@ -33,14 +35,12 @@ import {
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
-import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
-import { anyAnalyzerJobActive } from '../../music/analyzer-job-slot.js';
+import { withStemBeatsWindows } from '../../music/stem-beats-extraction.js';
+import { requestStemBeatsAudition } from '../../music/analyzer.js';
+import { planStemBeatsPair } from '../../music/stem-beats-pair.js';
+import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
-import { bpmReviewBusy, bpmReviewJob, cancelBpmReview, decideBpm, hasEligibleBpmPreview, listBpmReviews, startBpmReview, undoBpmDecision } from '../../music/bpm-review.js';
-import {
-  bpmAvailabilityBodySchema, bpmDecisionBodySchema, bpmScanBodySchema, bpmUndoBodySchema,
-  type BpmAvailabilityBody, type BpmDecisionBody, type BpmScanBody, type BpmUndoBody,
-} from '../../schemas/bpm-review.js';
+import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -61,66 +61,17 @@ interface LibrarySong {
 
 export const router = express.Router();
 
-// tagger.running is the one single-flight slot for the tagger, the analysis
-// pass (startAnalyzer) and reconcile, so it covers every analysis pass.
-function libraryMaintenanceBusy() {
-  const phase = beatGridStatus().job?.status;
-  return tagger.running || phase === 'running' || phase === 'cancelling';
-}
+router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json({
+  ...beatGridStatus(), latestStemPreparation: queue.latestStemPreparation(),
+}));
 
-// What a BPM run waits for between tracks: library maintenance, and any
-// analyzer job (a background whole-track grid, pick-time stems), so its whole
-// file decodes never compete with them for the analyzer. Decisions only wait
-// on maintenance: a short stem job must not refuse an operator's click.
-function bpmReviewMustWait() {
-  return libraryMaintenanceBusy() || anyAnalyzerJobActive();
-}
-
-router.get('/library/suspect-bpm', requireAdmin, (req, res) => {
-  const offset = Math.max(0, parseIntSafe(req.query.offset, 0) ?? 0);
-  const limit = Math.min(100, Math.max(1, parseIntSafe(req.query.limit, 50) ?? 50));
-  return res.json({ ...listBpmReviews(offset, limit, req.query.reviewed === '1',
-    req.query.view === 'eligible' ? 'eligible' : req.query.view === 'review' ? 'review' : 'all'), job: bpmReviewJob() });
-});
-
-router.post('/library/suspect-bpm/availability', requireAdmin, validateBody(bpmAvailabilityBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { limit, ids } = req.body as BpmAvailabilityBody;
-  return res.json({ canApply: hasEligibleBpmPreview(limit, ids ?? null) });
-});
-
-router.post('/library/suspect-bpm/scan', requireAdmin, validateBody(bpmScanBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { mode, limit, ids } = req.body as BpmScanBody;
-  if (mode === 'apply' && !hasEligibleBpmPreview(limit, ids ?? null)) {
-    return res.status(409).json({ error: 'No eligible pending previews in this scope. Run a BPM preview first.' });
+router.get('/library/stem-beats/candidates', requireAdmin, (_req, res) => {
+  try {
+    return res.json({ tracks: listStemBeatsCandidates() });
+  } catch {
+    return res.status(503).json({ error: 'Stem Beats candidates could not be read.' });
   }
-  if (!startBpmReview(mode, limit, ids ?? null, libraryMaintenanceBusy, bpmReviewMustWait)) {
-    return res.status(409).json({ error: 'Library maintenance is already running or unavailable.' });
-  }
-  return res.status(202).json({ job: bpmReviewJob() });
 });
-
-router.post('/library/suspect-bpm/cancel', requireAdmin, (_req, res) => {
-  if (!cancelBpmReview()) return res.status(409).json({ error: 'No BPM scan is running.' });
-  return res.json({ job: bpmReviewJob() });
-});
-
-router.post('/library/suspect-bpm/decision', requireAdmin, validateBody(bpmDecisionBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { id, accept, bpm, proposed, token, choices } = req.body as BpmDecisionBody;
-  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
-  if (!decideBpm(id, accept, bpm, proposed, true, token ?? undefined, choices, true)) {
-    return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
-  }
-  return res.json({ ok: true });
-});
-
-router.post('/library/suspect-bpm/undo', requireAdmin, validateBody(bpmUndoBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { id, bpm, token, releaseOnly } = req.body as BpmUndoBody;
-  if (libraryMaintenanceBusy() || bpmReviewBusy()) return res.status(409).json({ error: 'Library maintenance is running.' });
-  if (!undoBpmDecision(id, bpm, token ?? undefined, releaseOnly === true)) return res.status(409).json({ error: 'This track changed. Refresh the BPM suggestions.' });
-  return res.json({ ok: true });
-});
-
-router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json(beatGridStatus()));
 
 router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsBodySchema, { messages: 'verbatim' }), async (req, res) => {
   const { paused, enabled, pickTimeDevice } = req.body as BeatGridSettingsBody;
@@ -133,9 +84,17 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 });
 
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { limit, refresh } = req.body as BeatGridBackfillBody;
+  const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
-  if (!startBeatGridBackfill(limit, refresh, () => tagger.running || bpmReviewBusy())) {
+  if (((trackIds || cuesOnly) && !retaggedOnly) && (settings.get().transitions.stemsEnabled === false
+    || settings.get().transitions.stemsStyle !== 'new-style'
+    || settings.get().transitions.newStyleStemBeats !== true)) {
+    return res.status(409).json({ error: 'Enable New Style Stem Beats to prepare its cues.' });
+  }
+  const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
+  if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
+  if (!startBeatGridBackfill(limit, refresh, () => tagger.running, refreshIds, retaggedOnly || refreshCues,
+    (kind, message) => queue.log(kind, message), cuesOnly, retaggedOnly)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }
   return res.status(202).json(beatGridStatus());
@@ -160,11 +119,90 @@ router.post('/library/track/:id/beat-grid', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'device must be auto, cpu or gpu' });
   }
   try {
-    const result = await prepareWholeBeatGrid(String(req.params.id), device);
+    const id = String(req.params.id);
+    const track = library.get(id);
+    const name = track ? [track.title, track.artist].filter(Boolean).join(' — ') : id;
+    queue.log('analyze', `Whole-track beat grid: preparing ${name}`);
+    const result = await prepareWholeBeatGrid(id, device);
+    queue.log(result.outcome === 'failed' || result.outcome === 'unavailable' ? 'warn' : 'analyze',
+      result.outcome === 'measured' || result.outcome === 'reused'
+        ? `Whole-track beat grid ${result.grid.status} for ${name}${'device' in result && result.device ? ` (${result.device})` : ''}`
+        : `Whole-track beat grid ${result.outcome} for ${name}${'reason' in result ? `: ${result.reason}` : ''}`);
     const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
     return res.status(status[result.outcome]).json(result);
   } catch {
     return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare the beat grid.' });
+  }
+});
+
+router.post('/library/track/:id/stem-beats-cues', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const track = library.get(id);
+    const name = track ? [track.title, track.artist].filter(Boolean).join(' — ') : id;
+    queue.log('analyze', `Stem Beats cues: preparing ${name}`);
+    const result = await prepareStemBeatsCues(id);
+    if (result.outcome === 'measured' || result.outcome === 'reused') {
+      queue.log('analyze', result.cues.incoming.length || result.cues.outgoing.length
+        ? `Stem Beats cues ready for ${name} (${result.cues.incoming.length} incoming, ${result.cues.outgoing.length} outgoing)`
+        : `Stem Beats cue scan found no cues for ${name}`);
+    } else {
+      queue.log(result.outcome === 'failed' || result.outcome === 'unavailable' ? 'warn' : 'analyze',
+        `Stem Beats cue prep ${result.outcome} for ${name}${'reason' in result ? `: ${result.reason}` : ''}`);
+    }
+    const status = { measured: 200, reused: 200, missing: 404, unavailable: 503, conflict: 409, failed: 502 };
+    return res.status(status[result.outcome]).json(result);
+  } catch {
+    return res.status(502).json({ outcome: 'failed', reason: 'Could not prepare Stem Beats cues.' });
+  }
+});
+
+router.get('/library/track/:id/stem-beats-pair/:incomingId', requireAdmin, async (req, res) => {
+  return res.json(planStemBeatsPair(String(req.params.id), String(req.params.incomingId)));
+});
+
+// Exercise the exact windows before the live renderer consumes them.
+router.post('/library/track/:id/stem-beats-pair/:incomingId/extract', requireAdmin, async (req, res) => {
+  const plan = planStemBeatsPair(String(req.params.id), String(req.params.incomingId));
+  if (plan.outcome !== 'ready') return res.status(409).json(plan);
+  try {
+    const result = await withStemBeatsWindows(plan, Date.now() + 240_000,
+      async ({ outgoing, incoming }) => ({
+        outcome: 'extracted',
+        outgoingSamples: outgoing.endSample - outgoing.startSample,
+        incomingSamples: incoming.endSample - incoming.startSample,
+        model: outgoing.model,
+      }));
+    return res.json(result);
+  } catch (error) {
+    return res.status(502).json({ outcome: 'failed', reason: (error as Error).message });
+  }
+});
+
+router.post('/library/track/:id/stem-beats-pair/:incomingId/audition', requireAdmin, async (req, res) => {
+  const plan = planStemBeatsPair(String(req.params.id), String(req.params.incomingId));
+  if (plan.outcome !== 'ready') return res.status(409).json(plan);
+  try {
+    const deadlineMs = Date.now() + 240_000;
+    await withStemBeatsWindows(plan, deadlineMs, async ({ outgoing, incoming }) => {
+      const destination = path.join(path.dirname(outgoing.directory), 'audition.wav');
+      const answer = await requestStemBeatsAudition({
+        timing: plan.timing,
+        mix_style: plan.style,
+        brightness: plan.brightness,
+        outgoing, incoming, output: destination,
+      }, deadlineMs);
+      const clip = answer?.data?.stem_beats_audition as { path?: unknown; clip_sec?: unknown } | undefined;
+      if (answer?.status !== 'ok' || clip?.path !== destination || typeof clip.clip_sec !== 'number') {
+        throw new Error(answer?.reason ?? 'Stem Beats audition render failed.');
+      }
+      res.type('audio/wav');
+      res.setHeader('Cache-Control', 'no-store');
+      await pipeline(createReadStream(destination), res);
+    });
+  } catch (error) {
+    if (!res.headersSent) return res.status(502).json({ outcome: 'failed', reason: (error as Error).message });
+    res.destroy(error as Error);
   }
 });
 

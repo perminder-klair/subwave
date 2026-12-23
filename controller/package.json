@@ -1,6 +1,6 @@
 {
   "name": "sub-wave-controller",
-  "version": "1.37.0",
+  "version": "1.38.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -76,6 +76,6 @@
     "typescript-eslint": "^8.71.1"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.24.0 || ^24.24.0 || >=26.5.0"
   }
 }

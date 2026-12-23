@@ -239,7 +239,7 @@ export function requestSchema() {
 // request turn for ~40 turns / 4h — so a later pick's spoken link is just as
 // much a listener-text-to-air path as the request intro is, and used to be the
 // only one with no framing at all behind it.
-export const LISTENER_TEXT_CLAUSE = instruction('shared', 'listener-text');
+const LISTENER_TEXT_CLAUSE = instruction('shared', 'listener-text');
 
 // Ultra-minimal — persona + editorial criteria, nothing else. The AI SDK already
 // conveys the rest through its own channels: tool descriptions, the done-tool

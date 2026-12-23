@@ -26,6 +26,8 @@ export default defineConfig([
     'node_modules/**',
     'next-env.d.ts',
     'public/sw.js',
+    // Vendored Liquid Glass (components/liquid-glass/README.md): kept verbatim.
+    'components/liquid-glass/**',
   ]),
 
   // Strict styling rules — scoped to TypeScript files only so PR1 lands with
@@ -229,8 +231,7 @@ export default defineConfig([
 
   // ModelCombobox is here because its dropdown is portalled to <body> and
   // absolutely positioned from a runtime getBoundingClientRect (top/left/width),
-  // so the position style is intrinsically dynamic. It was previously inline in
-  // SettingsPanel (already exempt) before being extracted for reuse.
+  // so the position style is intrinsically dynamic.
   {
     files: ['components/admin/SettingsPanel.tsx', 'components/admin/llm/ModelCombobox.tsx'],
     rules: {

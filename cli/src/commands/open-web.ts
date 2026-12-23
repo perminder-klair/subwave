@@ -5,14 +5,14 @@ import { detectCompose, webBaseFor, type ComposeEnv } from '../compose.ts';
 import { openUrl } from '../util.ts';
 import { exitIfCancelled, header, info, warn, muted, p, pauseForEnter } from '../ui.ts';
 
-export type WebTarget = 'listen' | 'admin';
+type WebTarget = 'listen' | 'admin';
 
 const PATHS: Record<WebTarget, string> = { listen: '/listen', admin: '/admin' };
 const TITLES: Record<WebTarget, string> = { listen: 'Web player', admin: 'Admin console' };
 
 type OpenableEnv = Exclude<ComposeEnv, 'down'>;
 
-export interface OpenWebOpts {
+interface OpenWebOpts {
   envArg?: OpenableEnv;
 }
 
@@ -44,7 +44,7 @@ export async function runOpenWebCommand(
   header(TITLES[target]);
   info(`opening ${url}`);
 
-  if (!openUrl(url)) {
+  if (!(await openUrl(url))) {
     warn('could not launch a browser — open the URL above yourself.');
   } else if (env === 'dev') {
     muted('dev: if the page does not load, start the web UI with `npm --prefix web run dev`.');

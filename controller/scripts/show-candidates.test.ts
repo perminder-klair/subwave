@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as showCandidates from '../src/music/show-candidates.js';
-
-const { buildShowCandidateDiagnostic } = showCandidates;
+import { buildShowCandidateDiagnostic } from '../src/music/show-candidates.js';
 
 const rows = [
   { id: 'jazz-calm', title: 'One', artist: 'A', genre: 'Jazz', year: 1994, moods: ['calm'], audioMoods: [], energy: 'low' },
@@ -36,13 +34,4 @@ test('soft filters remain advisory while the filter-fit count stays visible', ()
   assert.equal(result.library.matchingFilters, 2);
   assert.equal(result.library.effective, 3);
   assert.equal(result.playlist?.effective, 2);
-});
-
-test('candidate coverage includes audio-derived moods and preserves vocal tri-state', () => {
-  const coverage = showCandidates.candidateCoverage([
-    { id: 'audio-calm', moods: [], audioMoods: ['calm'], energy: null, vocalRanges: null },
-    { id: 'sung', moods: [], audioMoods: [], energy: 'medium', vocalRanges: [{ startMs: 1_000, endMs: 9_000 }] },
-  ]);
-
-  assert.deepEqual(coverage, { mood: true, energy: true, vocal: true });
 });

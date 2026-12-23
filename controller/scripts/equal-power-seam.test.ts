@@ -63,7 +63,7 @@ test('both sides span the full buffer and keep the linear fade otherwise', () =>
     // equals d on every seam that is not a clip seam, so on every equal-power one.
     'outgoing: equal-power over d, else the unchanged linear fade.out');
   assert.match(radio,
-    /b_source =\s+(?:if jingle_in or jingle_out then\s+b\.source\s+els)?if equal_power_seam(?: or eq_blend or eq_loop)? then\s+equal_power_fade\(span=b_fade, rising=true, b\.source\)\s+else\s+fade\.in\(duration=b_fade, initial_metadata=b\.metadata, b\.source\)\s+end/,
+    /b_source =\s+if jingle_in or jingle_out then\s+b\.source\s+elsif aligned then\s+clip_fade\(rising=true, b\.source\)\s+elsif equal_power_seam(?: or eq_blend or eq_loop)? then\s+equal_power_fade\(span=b_fade, rising=true, b\.source\)\s+else\s+fade\.in\(duration=b_fade, initial_metadata=b\.metadata, b\.source\)\s+end/,
     // A jingle seam's raw b.source branch may come first (#2372): that seam is a
     // sequence and never reads the faded b_source.
     'incoming: equal-power over b_fade, else the unchanged linear fade.in');

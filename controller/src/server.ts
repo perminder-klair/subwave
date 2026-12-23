@@ -1,4 +1,5 @@
 import { showPreparation } from './broadcast/show-preparation.js';
+import { flushPendingState } from './state-flush.js';
 // Controller HTTP API — thin entry point: wires middleware, mounts routes/ and
 // starts the background services.
 import express from 'express';
@@ -23,7 +24,7 @@ import { startScheduler, flushPendingAutoPlaylist, refreshAutoPlaylist } from '.
 import { initJingleShowList, startJingleShowSync } from './broadcast/jingle-show-sync.js';
 import { showKeyAt } from './broadcast/show-boundary.js';
 import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
-import { autoPlaylistReady, skipTrack } from './broadcast/liquidsoap-control.js';
+import { autoPlaylistReady, skipTrack, streamState } from './broadcast/liquidsoap-control.js';
 import * as geminiTts from './audio/gemini.js';
 import * as geminiLibrary from './audio/gemini-library.js';
 import { startListenerMonitor } from './broadcast/listeners.js';
@@ -72,6 +73,7 @@ import { router as mcpRoutes } from './routes/mcp.js';
 import { router as nowPlayingFileRoutes } from './routes/now-playing-file.js';
 import { router as accessRoutes } from './routes/access.js';
 import { attachMicSocket, router as micRoutes } from './routes/mic.js';
+import { router as mixingDeskRoutes } from './routes/mixing-desk.js';
 import { loadSecretsIntoEnv } from './setup/secrets.js';
 import { loadNavidromeConfig, loadSetupConfig } from './setup/config.js';
 import { readSelection, writeRouterConfig } from './setup/music-source.js';
@@ -111,6 +113,7 @@ function shutdown(signal: string): void {
   } catch (err: any) {
     console.error('[shutdown] library close failed:', err.message);
   }
+  flushPendingState();
   process.exit(0);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -173,6 +176,7 @@ app.use(doctorRoutes);
 app.use(connectRoutes);
 app.use(mcpRoutes);
 app.use(nowPlayingFileRoutes);
+app.use(mixingDeskRoutes);
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(httpErrorHandler);
 
@@ -440,6 +444,10 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   void library.load()
     .then(() => { queue.backfillLibraryMix(); })
     .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
+  // A controller-only restart while the station is off air: the mixer still is.
+  // Before the idle monitor, whose live boot drops a stale pause stamp. Only a
+  // mixer that says so is off air: an unreachable or booting one comes up on air.
+  if (await streamState().catch(() => null) === 'off') queue.noteStreamStopped();
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

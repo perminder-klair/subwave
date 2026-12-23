@@ -2,6 +2,7 @@
 // lack them, resumably. Shared by the `npm run tag` phase and `npm run analyze`.
 // The DSP lives in music/analyzer.ts; with no backend this is a clean no-op.
 
+import { claimStemCacheGate } from './stem-cache-gate.js';
 import { readFile, rm } from 'node:fs/promises';
 import * as db from './library-db.js';
 import * as analyzer from './analyzer.js';
@@ -30,6 +31,7 @@ import { sweepKeepLastFromDisk } from '../broadcast/pick-stems.js';
 import {
   planAcoustics, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
+import { regularStemWorkingMode, stemsEnabled } from '../broadcast/regular-stem-mode.js';
 import { servedFilter } from './held-rows.js';
 
 // Status events for the panel, mirrored to the `[analyze] …` console line.
@@ -268,7 +270,7 @@ export async function wholeFileBackfillPlan(
     ids: ids ? [...ids] : db.allTrackIdsOrdered(),
     facets,
     state: db.loadFacetState(facets),
-    capabilities: { clap: null, demucs: null, tailVocal: null, wholeFile: capable, loudnessCurve: analyzer.loudnessCurveAvailable() },
+    capabilities: { clap: null, demucs: null, tailVocal: null, wholeFile: capable, loudnessCurve: analyzer.loudnessCurveAvailable(), fineLevels: analyzer.fineLevelsAvailable() },
     limit,
   });
 }
@@ -343,6 +345,16 @@ function hasMeasuredTail(t: { outro?: unknown; tailSilenceMs?: number | null } |
 }
 
 export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<AnalyzeStats> {
+  const release = claimStemCacheGate();
+  if (!release) throw new Error('Stem cache cleanup is running. Retry analysis after it finishes.');
+  try {
+    return await runAnalysisPassWithGate(opts);
+  } finally {
+    release();
+  }
+}
+
+async function runAnalysisPassWithGate(opts: AnalyzeOptions): Promise<AnalyzeStats> {
   if (opts.plan) return runAnalysisPassOnce(opts);
   // The whole-file facets ride a regular run while the lane is on (the default),
   // as facet plans (same quiet gate, same failure rules). The regular pass
@@ -438,7 +450,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // disk, LRU-swept below. Same three-way capability question as audio/vocal.
   const stemDecision = backfillDecision({
     dimension: 'stem',
-    wanted: settings.get()?.audio?.stemCache === true,
+    wanted: stemsEnabled() && !regularStemWorkingMode() && settings.get()?.audio?.stemCache === true,
     capable: analyzer.vocalActivityAvailable(),
     error: analyzer.vocalActivityError(),
     backend,
@@ -812,7 +824,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       const r = a.result;
       if (f === 'head') {
         w.head = {
-          bpm: r.bpm, trackBpm: r.trackBpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
+          bpm: r.bpm, musicalKey: r.musicalKey, introMs: r.introMs, confidence: r.confidence,
           sections: r.sections, pace: r.paceCurve, beats: r.beats, bars: r.bars, gridProvenance: r.gridProvenance, keyRanges: r.keyRanges,
           leadSilenceMs: r.leadSilenceMs,
         };
@@ -829,6 +841,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           samplePeakDb: r.samplePeakDb ?? null, loudnessRangeLu: r.loudnessRangeLu ?? null,
           version: r.loudnessVersion ?? null, curve: r.wholeLoudnessCurve ?? null,
           curveUnavailable: r.loudnessCurveUnavailable ?? null,
+          fineLevels: r.fineLevels ?? null, fineLevelsUnavailable: r.fineLevelsUnavailable ?? null,
         };
       } else if (f === 'edges') {
         if (r.edgeLeadMs == null || r.edgeTailMs == null || r.decodedDurationMs == null) {
@@ -967,7 +980,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
           priorTailMisses: db.trackStemTailMisses(id),
         });
         db.upsertTrackAnalysis(id, {
-          bpm: a.bpm, trackBpm: a.trackBpm,
+          bpm: a.bpm,
           musicalKey: a.musicalKey,
           introMs: lyricVocal?.introMs != null ? lyricVocal.introMs : a.introMs,
           confidence: a.confidence,

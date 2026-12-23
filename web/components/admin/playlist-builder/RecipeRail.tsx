@@ -633,7 +633,7 @@ export function RecipeRail({
         </div>
       </ScrollArea>
 
-      <div className="flex-none border-t border-ink px-5 py-3.5">
+      <div className="flex-none border-t border-ink bg-bar px-5 py-3.5">
         {match && (
           <div className="mb-2 font-mono text-[10px] leading-[1.5] text-muted" role="status">
             About <b className="text-ink">{match.total.toLocaleString()}</b> of {match.library.toLocaleString()} library tracks fit the mood, energy, year and vocal filters.

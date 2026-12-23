@@ -80,6 +80,7 @@ export function restorePaths(form: FormState, baseline: FormState, paths: readon
 const FORM_KEY_ALIASES: Record<string, readonly string[]> = {
   transitions: ['audio'],
   'transitions.stemCache': ['audio.stemCache'],
+  'transitions.beatGridPickTimeDevice': ['audio.beatGridPickTimeDevice'],
   'transitions.stemCacheGb': ['audio.stemCacheGb'],
 };
 

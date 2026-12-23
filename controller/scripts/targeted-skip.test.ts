@@ -43,6 +43,7 @@ delete process.env.ADMIN_PASS;
 
 const { config } = await import('../src/config.js');
 const { queue } = await import('../src/broadcast/queue.js');
+const { setStreamIdle } = await import('../src/broadcast/listeners.js');
 const { skipJingleCrossSec, songFedAtMs, targetedSkipRefusal } = await import('../src/broadcast/skip-policy.js');
 const { skipBodySchema } = await import('../src/schemas/dj.js');
 const { default: express } = await import('express');
@@ -370,6 +371,21 @@ test('MCP client: a refused targeted skip is an answer (ok: false), not a thrown
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'jingle-on-air');
   assert.deepEqual(received.map(x => x.body), [{ expectId: 'A' }]);
+  assert.deepEqual(commands, []);
+});
+
+test('MCP client: a paused programme refuses the bare skip as an answer too', async () => {
+  const c = new SubwaveClient({ baseUrl: http.url });
+  setStreamIdle(true);
+  try {
+    for (const expectId of [undefined, 'A']) {
+      const r = await c.skipTrack(expectId);
+      assert.equal(r.ok, false);
+      assert.equal(r.reason, 'programme-paused');
+    }
+  } finally {
+    setStreamIdle(false);
+  }
   assert.deepEqual(commands, []);
 });
 

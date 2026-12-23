@@ -814,11 +814,14 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  // stemBlends is documented as needing pairDrain, but that dependency is
-  // resolved at drain time in broadcast/drain-policy.ts and has never been a
-  // save-time refusal. Do not add one here.
+  stemsEnabled: settingsBoolLike(),
+  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
+  newStyleStemBlends: settingsBoolLike(),
+  cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
+  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
   stemBlends: settingsBoolLike(),
+  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
   pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
@@ -971,6 +974,11 @@ export const backupsPatchSchema = settingsBlockOf({
   ),
 });
 
+// Days before a "no source knows this year" answer (or a lookup that failed
+// every retry) is asked again (#2681). 0 = never on its own.
+export const ORIGINAL_YEAR_RETRY_DAYS_BOUNDS: SettingsNumericBound = { min: 0, max: 3650 };
+export const ORIGINAL_YEAR_RETRY_DAYS_DEFAULT = 90;
+
 // Scheduled tagging (#2282): a daily tagger run at a set station-clock time,
 // so new music reaches the air without an operator pressing Start. `off` is
 // the default and MUST be first: a station that upgrades and changes nothing
@@ -1055,7 +1063,6 @@ export const taggerAutoFormSchema = z.object({
 export const streamPatchSchema = settingsBlockOf({
   opusEnabled: settingsBoolLike(),
   flacEnabled: settingsBoolLike(),
-  oggIcyMetadata: settingsBoolLike(),
   aacEnabled: settingsBoolLike(),
   idleWhenEmpty: settingsBoolLike(),
   opusBitrate: settingsIntOneOf(

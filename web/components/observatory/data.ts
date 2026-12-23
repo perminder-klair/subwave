@@ -3,7 +3,7 @@
    is derived deterministically from the discrete `energy` band. */
 
 // seeded RNG (mulberry32)
-export function mulberry32(a: number) {
+function mulberry32(a: number) {
   return function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -13,7 +13,7 @@ export function mulberry32(a: number) {
   };
 }
 
-export function gauss(rng: () => number): number {
+function gauss(rng: () => number): number {
   // Box-Muller
   let u = 0;
   let v = 0;
@@ -24,7 +24,7 @@ export function gauss(rng: () => number): number {
 
 // Stable string → uint32 seed (FNV-1a), so per-track positions and energy
 // jitter are identical across reloads.
-export function hashStr(s: string): number {
+function hashStr(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -95,15 +95,6 @@ export function embeddingVector(seed: number, dim: number): number[] {
     out[i] = Math.max(-1, Math.min(1, v));
   }
   return out;
-}
-
-// Scale a real embedding to [-1,1] by peak magnitude; raw cosine-normalised
-// vectors cluster near 0 and show no contrast.
-export function normaliseFingerprint(vec: number[]): number[] {
-  let max = 0;
-  for (const v of vec) max = Math.max(max, Math.abs(v));
-  if (max === 0) return vec;
-  return vec.map((v) => Math.max(-1, Math.min(1, v / max)));
 }
 
 // Chromatic tonic -> hue for the SONG SHAPE key bands; major lighter, minor

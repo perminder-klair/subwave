@@ -16,7 +16,7 @@
 // Plays a listener can still be hearing besides the one on air. The player
 // caps its buffer offset at 60s, and a track shorter than that can pass inside
 // it, so one is not enough.
-export const RECENT_PLAYS = 3;
+const RECENT_PLAYS = 3;
 
 export interface PlayRecord {
   track?: { id?: string | null } | null;

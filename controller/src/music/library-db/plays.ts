@@ -1,6 +1,6 @@
 // Play history: what actually went to air, appended by the queue.
 
-import { requireDb } from './handle.js';
+import { requireDb, wideTrackColumns } from './handle.js';
 import { rowToTrack } from './rows.js';
 import type { TrackRecord, TrackRow } from './types.js';
 import type { MixDropReason } from '../../schemas/transitions.js';
@@ -127,7 +127,7 @@ export function deepCutTracks(cutoffIso: string, limit: number): TrackRecord[] {
   `).all(cutoffIso, Math.min(500, Math.max(1, Math.floor(limit)))) as Array<{ id: string }>).map((r) => r.id);
   if (!ids.length) return [];
   const rows = d.prepare(
-    `SELECT * FROM tracks WHERE id IN (${ids.map(() => '?').join(',')})`,
+    `SELECT ${wideTrackColumns(d)} FROM tracks WHERE id IN (${ids.map(() => '?').join(',')})`,
   ).all(...ids) as TrackRow[];
   // IN () answers in storage order, so restore the sampled order or the caller's
   // slice isn't the random draw it asked for.

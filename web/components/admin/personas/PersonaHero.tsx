@@ -34,7 +34,7 @@ export function PersonaHero({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 bg-[var(--ink-softer)] p-3.5">
+      <div className="flex flex-wrap items-center gap-3 bg-bar p-3.5">
         <span className="caption text-vermilion">● on air</span>
         <span className="text-[13px] font-bold">
           {onAirPersona ? (onAirPersona.name.trim() || 'Persona') : '—'}

@@ -54,6 +54,14 @@ export function originForStation(siteUrl: string): StationOrigin {
   };
 }
 
+/** The address a listener types into the apps to add this station: the site the
+ *  API hangs off. A controller on a host of its own (dev) has no such site, so
+ *  the page's origin stands in. */
+export function stationAddress(origin: StationOrigin, pageOrigin: string): string {
+  if (!origin.apiUrl.endsWith('/api')) return pageOrigin;
+  return new URL(origin.apiUrl.slice(0, -'/api'.length) || '/', pageOrigin).href.replace(/\/$/, '');
+}
+
 const StationOriginContext = createContext<StationOrigin>(DEFAULT_STATION_ORIGIN);
 
 export const StationOriginProvider = StationOriginContext.Provider;

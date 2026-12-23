@@ -534,7 +534,7 @@ export default function WebhooksPanel() {
             <code> controller/src/routes/webhooks.ts </code> for the payload shapes.
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 bg-[var(--ink-softer)] p-3.5">
+        <div className="flex flex-wrap items-center gap-3 bg-bar p-3.5">
           <span className="caption">{fields.length} hook{fields.length === 1 ? '' : 's'}</span>
           <span className="caption text-vermilion">
             {form.watch('webhooks').filter(h => h.enabled).length} enabled

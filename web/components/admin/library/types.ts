@@ -219,11 +219,11 @@ export interface SettingsResponse {
   // The whole-file lane as it runs: `env` means ANALYZE_WHOLE_FILE decides and
   // the toggle is locked. Absent on an older controller, which has no toggle.
   wholeFileLane?: { on: boolean; source: 'env' | 'setting' | 'default' };
-  // The music server's address from Settings → Navidrome (the Music server tile's link).
+  // The music server's address from Settings → Navidrome (the Music server figure's link).
   navidrome?: { url?: string | null };
 }
 
-export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'suspect-bpm' | 'era' | 'genres' | 'history' | 'blocked';
+export type Tab = 'tracks' | 'browse' | 'albums' | 'artists' | 'mixes' | 'search' | 'era' | 'genres' | 'history' | 'blocked';
 // TableVariant keys TrackTable's per-view behaviour (empty-state copy, accent Tag
 // button) on what's actually shown, independent of the tab's All / Needs-tags toggle.
 export type TrackMode = 'all' | 'needs' | 'liked';
@@ -239,7 +239,7 @@ export type SearchMode = 'library' | 'sound';
 export const PAGE_SIZE = 50;
 export const SEARCH_PAGE = 30;
 
-export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'suspect-bpm', 'era', 'genres', 'history', 'blocked'];
+export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 'search', 'era', 'genres', 'history', 'blocked'];
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 

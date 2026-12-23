@@ -6,7 +6,7 @@
 // keeping /stream.flac connected. Known limit: FLAC's burst then holds ~139 s
 // of idle dither (radio.liq's idle_gate comment, liquidsoap/CLAUDE.md).
 //
-// The check reads the source idle_mode() selects rather than pinning its text:
+// The check reads the source programme_paused() selects rather than pinning its text:
 // it follows a bound name to its expression, and accepts any amplify() call,
 // named arguments in any order, whose gain is a small positive literal over
 // noise().
@@ -61,7 +61,7 @@ function splitTopLevel(inner: string): string[] {
   return out.filter((s) => s.length > 0);
 }
 
-/** The expression idle_mode() selects in the idle_gate switch, with a bound
+/** The expression programme_paused() selects in the idle_gate switch, with a bound
  *  name followed to the last binding before the switch. */
 function idleSource(source: string): string {
   const code = stripComments(source);
@@ -74,10 +74,10 @@ function idleSource(source: string): string {
 
   const list = args.find((a) => a.startsWith('['));
   assert.ok(list, 'idle_gate must take a list of cases');
-  const idleCase = splitTopLevel(list.slice(1, -1)).find((c) => /^\(\s*\{\s*idle_mode\s*\(\s*\)\s*\}/.test(c));
-  assert.ok(idleCase, 'idle_gate must have an idle_mode() case');
+  const idleCase = splitTopLevel(list.slice(1, -1)).find((c) => /^\(\s*\{\s*programme_paused\s*\(\s*\)\s*\}/.test(c));
+  assert.ok(idleCase, 'idle_gate must have a programme_paused() case');
   const [, target] = splitTopLevel(idleCase.slice(1, -1));
-  assert.ok(target, 'the idle_mode() case must select a source');
+  assert.ok(target, 'the programme_paused() case must select a source');
 
   if (!/^[A-Za-z_][\w.]*$/.test(target)) return target;
   const bindings = [...code.slice(0, switchStart).matchAll(new RegExp(`(?:^|\\n)\\s*${target}\\s*=\\s*`, 'g'))];
@@ -117,8 +117,8 @@ test('idle_gate uses low-level dither instead of blank() so Ogg-FLAC stays conne
 
 test('accepts an equivalent rewrite: inline source, named arguments reordered', () => {
   const inline = RADIO.replace(
-    /\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
-    '({idle_mode()}, amplify(0.00003, override=null, id="x", noise()))',
+    /\(\{\s*programme_paused\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
+    '({programme_paused()}, amplify(0.00003, override=null, id="x", noise()))',
   );
   assert.notEqual(inline, RADIO, 'fixture must rewrite the idle case');
   assertIdleGateUsesDither(inline);
@@ -130,8 +130,8 @@ test('rejects blank() in idle_gate on the blank check itself', () => {
   assert.throws(() => assertIdleGateUsesDither(bound), /must not feed blank\(\)/);
 
   const inline = RADIO.replace(
-    /\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
-    '({idle_mode()}, blank(id="idle_silence"))',
+    /\(\{\s*programme_paused\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
+    '({programme_paused()}, blank(id="idle_silence"))',
   );
   assert.notEqual(inline, RADIO, 'fixture must rewrite the idle case');
   assert.throws(() => assertIdleGateUsesDither(inline), /must not feed blank\(\)/);

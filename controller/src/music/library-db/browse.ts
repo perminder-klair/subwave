@@ -1,7 +1,7 @@
 // The admin library browse panel's filter query and the Observatory's
 // wide-row projection.
 
-import { SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.js';
+import { SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, requireDb, wideTrackColumns } from './handle.js';
 import { instrumentalFromJson } from '../lyric-vocal.js';
 import type { FilterOpts, TrackRecord, TrackRow } from './types.js';
 import { parsePaceSpans, rowToTrack, safeParseArray } from './rows.js';
@@ -132,7 +132,7 @@ export function filter(opts: FilterOpts = {}): { total: number; rows: TrackRecor
   ).map(r => r.id);
   if (ids.length === 0) return { total, rows: [], ...(reindexing !== undefined && { reindexing }) };
   const byId = new Map(
-    (d.prepare(`SELECT * FROM tracks WHERE id IN (${ids.map(() => '?').join(', ')})`)
+    (d.prepare(`SELECT ${wideTrackColumns(d)} FROM tracks WHERE id IN (${ids.map(() => '?').join(', ')})`)
       .all(...ids) as TrackRow[]).map(r => [r.id, r]),
   );
   const rows = ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined);
@@ -188,9 +188,9 @@ export function downloadRowsByIds(ids: readonly string[]): Map<string, DownloadR
 // is always present, so the counts add up to the request's own total and a
 // client draws a fixed rail. `<60` and `180+` are the tails either side (the
 // analyzer reports 30 to 300), and `unknown` is a track with no measured tempo.
-export const BPM_BUCKET_FROM = 60;
-export const BPM_BUCKET_TO = 180;
-export const BPM_BUCKET_STEP = 3;
+const BPM_BUCKET_FROM = 60;
+const BPM_BUCKET_TO = 180;
+const BPM_BUCKET_STEP = 3;
 const BPM_STEPS = (BPM_BUCKET_TO - BPM_BUCKET_FROM) / BPM_BUCKET_STEP;
 // The bucket as a small integer: the step's index, -1 below the first step,
 // BPM_STEPS for the tail, and -2 for a stored tempo that is not one (`bpm > 0`,
@@ -313,13 +313,10 @@ export function rowToObservatory(row: ObservatorySourceRow): ObservatoryTrackRow
 }
 
 // Every tagged track in one read: the Observatory map needs all nodes at once.
-// Ordered by id for a stable layout seed; `limit` caps a huge library and the
-// route stamps `truncated`. Separate from filter() so the 200-row browse cap
-// can't be confused with this contract.
-export function allTagged(limit?: number): ObservatoryTrackRow[] {
-  const sql =
-    `SELECT ${OBSERVATORY_COLS} FROM tracks WHERE ${SQL_HAS_MOODS} ORDER BY id` +
-    (limit && limit > 0 ? ` LIMIT ${Math.floor(limit)}` : '');
+// Ordered by id for a stable layout seed. Separate from filter() so the 200-row
+// browse cap can't be confused with this contract.
+export function allTagged(): ObservatoryTrackRow[] {
+  const sql = `SELECT ${OBSERVATORY_COLS} FROM tracks WHERE ${SQL_HAS_MOODS} ORDER BY id`;
   return (requireDb().prepare(sql).all() as ObservatorySourceRow[]).map(rowToObservatory);
 }
 

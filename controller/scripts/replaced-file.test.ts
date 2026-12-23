@@ -247,6 +247,8 @@ test('an accepted file keeps its analysis, stores its size, and is not found aga
 
   // The walk's candidates: the size signal's size, and null from the change time.
   assert.equal(db.acceptReplacedFiles(new Map<string, number | null>([['accepted', 4_000], ['dated', null]])), 1);
+  assert.ok(db.transitionRefreshDueIds().includes('accepted'), 'accepted replacements owe a transition refresh');
+  assert.ok(!db.transitionRefreshDueIds().includes('dated'), 'a time-only change does not invalidate transition data');
 
   const t = sql(`SELECT file_size, bpm, stems_at FROM tracks WHERE id = 'accepted'`).get() as Record<string, unknown>;
   assert.equal(t.file_size, 4_000);
@@ -320,7 +322,7 @@ test('a replaced file: its audio analysis is due again, its metadata and year st
   // The whole-file pass's figures too: left set, the clear's own facet sync
   // would mark loudness v2 and edges measured again on the new file.
   sql(`UPDATE tracks SET loudness_version = 2, loudness_range_lu = 6, sample_peak_db = -1,
-         loudness_curve_json = '[]', edge_lead_ms = 40, edge_tail_ms = 900, decoded_duration_ms = 200000
+         loudness_curve_json = '[]', fine_levels = x'01195000', edge_lead_ms = 40, edge_tail_ms = 900, decoded_duration_ms = 200000
        WHERE id = 'swap'`).run();
   db.setTrackAudioDescriptorScoresBulk([{ id: 'swap', scores: { piano: 0.4 } }]);
   db.setTrackAudioDescriptorLabelsBulk([{ id: 'swap', labels: ['piano'] }]);
@@ -328,7 +330,7 @@ test('a replaced file: its audio analysis is due again, its metadata and year st
   db.clearTrackAudio('swap', 2_000);
   const t = sql('SELECT * FROM tracks WHERE id = ?').get('swap') as Record<string, unknown>;
   for (const col of ['bpm', 'musical_key', 'analysis_version', 'loudness_lufs', 'peak_db',
-    'loudness_version', 'loudness_range_lu', 'sample_peak_db', 'loudness_curve_json',
+    'loudness_version', 'loudness_range_lu', 'sample_peak_db', 'loudness_curve_json', 'fine_levels',
     'edge_lead_ms', 'edge_tail_ms', 'decoded_duration_ms',
     'outro_json', 'vocal_ranges_json', 'stems_at', 'audio_moods', 'audio_descriptors',
     'audio_descriptor_scores_json', 'map_x']) {

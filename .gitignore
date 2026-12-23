@@ -45,6 +45,9 @@ docs/screenshots/
 docker-compose.override.yml
 scripts/.fx-render/
 
+# imaging-takes.mjs output: ElevenLabs test audio, not ours to redistribute
+scripts/.imaging-takes/
+
 # llm-bench reports (local benchmark artifacts)
 controller/scripts/llm-bench/reports/
 # tts-bench reports: report.json plus a WAV per render

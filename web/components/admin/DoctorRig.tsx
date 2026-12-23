@@ -92,10 +92,15 @@ interface DoctorRigProps {
   report: DoctorReport | null;
   review: DoctorReview | null;
   running: boolean;
+  /** The part under the pointer or the keyboard, null when it leaves: DJ Doc
+   *  looks over at it (it finds the part by `data-rig-part`). */
+  onPoint?: (id: RigPartId | null) => void;
+  /** Whether its parts link to their rows in a rundown on the same page. */
+  jumps?: boolean;
   className?: string;
 }
 
-export default function DoctorRig({ report, review, running, className }: DoctorRigProps) {
+export default function DoctorRig({ report, review, running, onPoint, jumps = true, className }: DoctorRigProps) {
   const states = rigStates(report, running);
   const circled = fixFirstPart(report, review, states);
   const complete = !!report && !running && report.sections.length > 0;
@@ -109,7 +114,11 @@ export default function DoctorRig({ report, review, running, className }: Doctor
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     document.getElementById(sectionAnchor(name))?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
-  const interactive = complete;
+  const interactive = complete && jumps;
+  const pointing = (id: RigPartId) => ({
+    onPointerEnter: () => onPoint?.(id),
+    onPointerLeave: () => onPoint?.(null),
+  });
 
   return (
     <div className={cn(iso.sheet, className)}>
@@ -128,6 +137,8 @@ export default function DoctorRig({ report, review, running, className }: Doctor
         {RIG_PARTS.map(p => (
           <g
             key={p.id}
+            data-rig-part={p.id}
+            {...pointing(p.id)}
             onClick={interactive ? () => jump(p.id) : undefined}
             className={cn(iso.pen, styles.pen, !inked(states[p.id]) && iso.penOff, states[p.id] === 'measuring' && styles.measuring, interactive && styles.live)}
           >
@@ -149,8 +160,8 @@ export default function DoctorRig({ report, review, running, className }: Doctor
           {circled && <FixFirst id={circled} />}
           {allClean && (
             <>
-              <path d="M150 196l10 10 22-26" />
-              <text x="190" y="210" fontSize={20} fontWeight={600} className={cn(iso.txAcc, iso.display)}>
+              <path d="M-60 178l10 10 22-26" />
+              <text x="-20" y="192" fontSize={20} fontWeight={600} className={cn(iso.txAcc, iso.display)}>
                 clean mix
               </text>
             </>
@@ -172,7 +183,7 @@ export default function DoctorRig({ report, review, running, className }: Doctor
             </>
           );
           return (
-            <li key={p.id}>
+            <li key={p.id} {...pointing(p.id)} onFocus={() => onPoint?.(p.id)} onBlur={() => onPoint?.(null)}>
               {interactive && firstSectionOf(report, p.id) ? (
                 <button
                   type="button"

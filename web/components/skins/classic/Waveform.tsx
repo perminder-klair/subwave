@@ -41,6 +41,55 @@ function stepWalk(levels: Float32Array): void {
 // buys nothing visible and triples the pixels painted.
 const MAX_DPR = 2;
 
+// A bar's height as a fraction of its box, from its 0-1 level.
+function barHeight(level: number): number {
+  return Math.min(1, REST + Math.pow(level, 0.7) * (1 - REST));
+}
+
+// The glow inside the deck (TransportBar): the same bars on a canvas so small
+// that the browser's own smoothing blurs it as CSS stretches it. A
+// backdrop-filter would re-blur the whole strip on every frame. One empty
+// column each side lets the ends fade out too, so TransportBar lays the canvas
+// one column wider than the band at both ends.
+const GLOW_COLS = 40;
+const GLOW_BARS = BARS / GLOW_COLS;
+export const UNDERGLOW_W = GLOW_COLS + 2;
+export const UNDERGLOW_H = 6;
+
+// Ink moves the deck's lightness more than the accent does, and the labels'
+// contrast with it, so the unplayed part glows fainter.
+const GLOW_INK_ALPHA = 0.45;
+
+const glowHeights = new Float32Array(GLOW_COLS);
+
+function paintUnderglow(canvas: HTMLCanvasElement, levels: Float32Array, past: number, palette: Palette): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  for (let c = 0; c < GLOW_COLS; c++) {
+    let sum = 0;
+    for (let i = 0; i < GLOW_BARS; i++) sum += barHeight(levels[c * GLOW_BARS + i] ?? 0);
+    glowHeights[c] = sum / GLOW_BARS;
+  }
+  // Hung from the deck's top edge, as the band's light carrying on down, each
+  // column eased into its neighbours. A part-covered pixel is a softer one.
+  const hang = (from: number, to: number) => {
+    for (let c = Math.floor(from); c < to; c++) {
+      const h = glowHeights[c] ?? 0;
+      const eased = ((glowHeights[c - 1] ?? h) + 2 * h + (glowHeights[c + 1] ?? h)) / 4;
+      const x = Math.max(c, from);
+      ctx.fillRect(x + 1, 0, Math.min(c + 1, to) - x, eased * UNDERGLOW_H);
+    }
+  };
+  const split = past / GLOW_BARS;
+  ctx.clearRect(0, 0, UNDERGLOW_W, UNDERGLOW_H);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = palette.past;
+  hang(0, split);
+  ctx.globalAlpha = GLOW_INK_ALPHA;
+  ctx.fillStyle = palette.bar;
+  hang(split, GLOW_COLS);
+}
+
 interface Palette {
   bar: string;
   past: string;
@@ -80,11 +129,13 @@ export interface WaveformProps {
   trackStartedAt: number | null;
   /** Track length in seconds — 0/undefined parks the progress split at 0. */
   duration: number;
+  /** The small canvas inside the deck, painted with the same bars. */
+  underglowRef?: RefObject<HTMLCanvasElement | null>;
 }
 
 // One canvas paint per frame rather than 120 styled spans: ~0.25 ms/frame
 // against ~2.8 ms, which is what lets the strip run on Pi-class devices.
-export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration }: WaveformProps) {
+export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, underglowRef }: WaveformProps) {
   const { ready, read, sampleRate } = useAnalyser(audioRef, tunedIn);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelsRef = useRef<Float32Array>(new Float32Array(BARS));
@@ -145,11 +196,12 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
     ctx.fillStyle = past > 0 ? paletteRef.current.past : paletteRef.current.bar;
     for (let i = 0; i < BARS; i++) {
       if (i === past) ctx.fillStyle = paletteRef.current.bar;
-      const v = Math.min(1, REST + Math.pow(levels[i] ?? 0, 0.7) * (1 - REST));
-      const bh = Math.max(1, v * H);
+      const bh = Math.max(1, barHeight(levels[i] ?? 0) * H);
       ctx.fillRect(i * slot, (H - bh) / 2, barW, bh);
     }
-  }, []);
+    const under = underglowRef?.current;
+    if (under) paintUnderglow(under, levels, past, paletteRef.current);
+  }, [underglowRef]);
 
   // Repaint on progress flips; the live loops also read the ref every frame.
   useEffect(() => {

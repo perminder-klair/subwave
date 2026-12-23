@@ -42,6 +42,8 @@ import { CAP_CENTRE } from '../capCentre';
 import { useLyricsPreference, useTrackLyrics } from '../lyrics';
 import LyricsSettings, { usePopoverDismiss } from '../LyricsSettings';
 import { useCrossfade, useRequestSlip, useSkinCalm, useSkinMotion, useTrackLike, useVolumeNudge } from '../sharedHooks';
+import { RepeatButton } from '../RepeatButton';
+import { useWheelSteps } from '../useDial';
 import type { SkinProps } from '../types';
 import DriftLyrics from './DriftLyrics';
 import DriftUnfocus from './DriftUnfocus';
@@ -75,6 +77,11 @@ const UNFOCUS_KEY = 'subwave:drift-unfocus';
 
 /* Keep in step with .layer's opacity transition in Drift.module.css. */
 const WASH_FADE_MS = 20_000;
+
+/* The corner's controls are one line of small type. Each takes a fingertip's
+   height, reaching past its own glyphs, without moving the line. */
+const TALL_HIT = "relative touch-manipulation before:absolute before:-inset-x-1 before:-inset-y-4 before:content-['']";
+const VOL_STEP = cn('v3-focus cursor-pointer border-0 bg-transparent px-1.5 py-0 text-muted hover:text-ink', TALL_HIT);
 
 /** One drifting pool of colour. A new colour crossfades in on the box's
  *  hidden layer (see ../crossfade.ts) rather than transitioning the
@@ -178,6 +185,7 @@ export default function DriftSkin(_props: SkinProps) {
   const c2 = colors.average ?? 'var(--muted)';
 
   const adjustVolume = useVolumeNudge();
+  const volumeWheel = useWheelSteps<HTMLSpanElement>(steps => adjustVolume(steps / 100), 20);
   const like = useTrackLike();
 
   // One key per airing: offline and the placeholder collapse to constants so a
@@ -343,6 +351,7 @@ export default function DriftSkin(_props: SkinProps) {
             aria-label={like.liked ? 'Liked' : 'Like this track'}
             className={cn(
               'v3-focus inline-flex items-baseline gap-1 border-0 bg-transparent p-0',
+              TALL_HIT,
               like.liked ? 'text-[var(--accent)]' : 'cursor-pointer text-muted hover:text-ink',
               like.pending && 'opacity-60',
             )}
@@ -384,22 +393,25 @@ export default function DriftSkin(_props: SkinProps) {
           title={unfocus ? 'Back to the room (F)' : 'Unfocus — let the room go (F)'}
           className={cn(
             'v3-focus inline-flex cursor-pointer items-baseline border-0 bg-transparent p-0',
+            TALL_HIT,
             unfocus ? 'text-[var(--accent)]' : 'text-muted hover:text-ink',
           )}
         >
           <Aperture aria-hidden className={cn('size-3', CAP_CENTRE)} strokeWidth={1.5} />
         </button>
-        <button type="button" aria-label="Volume down" onClick={() => adjustVolume(-0.05)}
-          className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">−</button>
-        <button
-          type="button"
-          onClick={toggleMute}
-          className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted uppercase hover:text-ink"
-        >
-          {muted ? 'muted' : `vol ${Math.round(volume * 100)}`}
-        </button>
-        <button type="button" aria-label="Volume up" onClick={() => adjustVolume(0.05)}
-          className="v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted hover:text-ink">+</button>
+        <span ref={volumeWheel} className="inline-flex items-baseline">
+          <RepeatButton aria-label="Volume down" onStep={() => adjustVolume(-0.05)} className={VOL_STEP}>−</RepeatButton>
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? 'Unmute' : `Mute, volume ${Math.round(volume * 100)}%`}
+            className={cn('v3-focus cursor-pointer border-0 bg-transparent p-0 text-muted uppercase hover:text-ink', TALL_HIT)}
+          >
+            {muted ? 'muted' : `vol ${Math.round(volume * 100)}`}
+          </button>
+          <RepeatButton aria-label="Volume up" onStep={() => adjustVolume(0.05)} className={VOL_STEP}>+</RepeatButton>
+        </span>
       </div>
 
       {/* Keep the title clickable without intercepting clicks on the corner controls. */}

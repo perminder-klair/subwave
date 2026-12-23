@@ -72,8 +72,8 @@ export function TagField({
           anywhere in it lands in the input. */}
       <label
         className={cn(
-          'flex min-h-10 cursor-text flex-wrap items-center gap-1.5 border border-ink/50 bg-[var(--ink-soft)] px-2 py-1.5 transition-colors',
-          'focus-within:border-ink',
+          'flex min-h-10 cursor-text flex-wrap items-center gap-1.5 border border-input bg-field px-2 py-1.5 transition-colors hover:border-ink',
+          'focus-within:border-ring',
           err && 'border-vermilion',
           disabled && 'cursor-default opacity-60',
         )}

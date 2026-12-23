@@ -68,7 +68,7 @@ export function EditorDialog({
                 transition={{ duration: 0.22, ease: [0.2, 0.7, 0.2, 1] }}
                 className={cn('fixed inset-0 z-50 flex flex-col bg-bg text-ink outline-none', className)}
               >
-                <div className="flex-none border-b border-ink">
+                <div className="flex-none border-b border-ink bg-bar">
                   <div className={cn(column, 'flex items-center justify-between gap-3 py-3.5')}>
                     <div className="flex min-w-0 flex-1 items-baseline gap-3">
                       <Dialog.Title asChild>
@@ -93,7 +93,7 @@ export function EditorDialog({
                 </div>
 
                 {footer && (
-                  <div className="flex-none border-t border-ink">
+                  <div className="flex-none border-t border-ink bg-bar">
                     <div className={cn(column, 'py-2 sm:py-3')}>
                       {footer}
                     </div>

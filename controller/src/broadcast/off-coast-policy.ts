@@ -141,8 +141,3 @@ export function noteCoastReloaded(contents: CoastContents, reloaded: boolean): v
 export function coastLedger(): CoastLedger {
   return ledger;
 }
-
-/** Tests only. */
-export function resetCoastLedger(): void {
-  ledger = { current: null, replaced: [] };
-}

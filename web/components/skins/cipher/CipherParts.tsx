@@ -11,10 +11,12 @@
 // that part and never the machine round it.
 
 import { memo, useId, useRef } from 'react';
-import type { ButtonHTMLAttributes, PointerEvent, ReactNode, WheelEvent } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import styles from './Cipher.module.css';
 import { cn } from '@/lib/cn';
 import { useDynamicStyle } from '@/hooks/useDynamicStyle';
+import { RepeatButton } from '../RepeatButton';
+import { useDial } from '../useDial';
 import { ROWS, chr, scatter, volGlyph, type Rotors } from './cipher';
 import { litOf, type MachineStore } from './machineStore';
 import { useMachine } from './useCipherMachine';
@@ -135,6 +137,7 @@ export const Rotor = memo(function Rotor({
   value,
   max,
   accent,
+  locked,
   onChange,
 }: {
   name: string;
@@ -142,68 +145,48 @@ export const Rotor = memo(function Rotor({
   value: number;
   max?: number;
   accent?: boolean;
+  /** Set where the wheel can't do anything (the volume, on iOS). */
+  locked?: (() => void) | null;
   onChange: (v: number) => void;
 }) {
   const glyph = (x: number) => (max == null ? chr(x) : x < 0 || x > max ? '' : String(x).padStart(2, '0'));
   const ridgeRef = useRef<HTMLSpanElement | null>(null);
   useDynamicStyle(ridgeRef, { '--ridge': `${value * 2}px` });
 
-  const drag = useRef<{ y: number; v: number } | null>(null);
-  const wheel = useRef(0);
-  const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button > 0) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { y: e.clientY, v: value };
-  };
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (d) onChange(d.v + Math.round((d.y - e.clientY) / 12));
-  };
-  const up = () => { drag.current = null; };
-  // Trackpads send a stream of small deltas; a notch per 40px keeps one
-  // flick from spinning the rotor round twice.
-  const turn = (e: WheelEvent<HTMLDivElement>) => {
-    wheel.current += e.deltaY;
-    if (Math.abs(wheel.current) < 40) return;
-    onChange(value + (wheel.current < 0 ? 1 : -1));
-    wheel.current = 0;
-  };
+  const dial = useDial<HTMLDivElement>({
+    label,
+    value,
+    onChange,
+    min: max == null ? undefined : 0,
+    max,
+    step: 1,
+    pageStep: 5,
+    dragPx: 12,
+    wheelPx: 40,
+    valueText: max == null ? chr(value) : `${value} of ${max}`,
+    locked,
+  });
 
   const arrow = (dir: 1 | -1) => (
-    <button
-      type="button"
+    <RepeatButton
       aria-label={`${label} ${dir > 0 ? 'up' : 'down'}`}
-      onClick={() => onChange(value + dir)}
+      onStep={() => (locked ? locked() : onChange(value + dir))}
       className={cn(styles.rotBtn, 'v3-focus flex cursor-pointer items-center justify-center border-0 bg-transparent p-0')}
     >
       <svg width="14" height="8" viewBox="0 0 14 8" className="block fill-none stroke-current" strokeWidth={1.5} aria-hidden="true">
         <path d={dir > 0 ? 'M1 7L7 1L13 7' : 'M1 1L7 7L13 1'} />
       </svg>
-    </button>
+    </RepeatButton>
   );
 
   return (
     <div className={cn(styles.rotCol, 'flex flex-col items-center')}>
       {arrow(1)}
       <div
-        role="slider"
-        tabIndex={0}
-        aria-label={label}
+        {...dial.props}
         aria-valuemin={0}
         aria-valuemax={max ?? 25}
         aria-valuenow={max == null ? ((value % 26) + 26) % 26 : value}
-        aria-valuetext={max == null ? chr(value) : `${value} of ${max}`}
-        onKeyDown={e => {
-          const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-          if (step != null) { e.preventDefault(); onChange(value + step); }
-          else if (max != null && e.key === 'Home') { e.preventDefault(); onChange(0); }
-          else if (max != null && e.key === 'End') { e.preventDefault(); onChange(max); }
-        }}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onWheel={turn}
         className={cn(styles.rotBody, 'v3-focus flex outline-none')}
       >
         <span className={cn(styles.rotWin, 'relative flex flex-col items-center justify-center gap-1 overflow-hidden')}>

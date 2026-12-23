@@ -6,8 +6,9 @@
 import { join } from 'node:path';
 import { config } from '../config.js';
 import * as settings from '../settings.js';
+import * as library from './library.js';
 import { resolveShowPlaylistPool, resolveExcludedPlaylistIds } from './show-playlist.js';
-import { airableAnchorTracks } from './show-recency.js';
+import { airableAnchorTracks, closedSetFilters } from './show-recency.js';
 import { resolveStrictGenres } from './picker.js';
 import { anchorSignature, cursorFor, isInOrderShow, nextInOrder } from './playlist-order.js';
 import { createPlaylistCursorStore } from './playlist-cursors.js';
@@ -27,7 +28,11 @@ export type InOrderNext =
 //
 // Blocked tracks never reach here: subsonic.getPlaylist already drops them. What
 // is applied here are the show's own hard filters, through the SAME
-// airableAnchorTracks the no-repeat guard counts with.
+// airableAnchorTracks the no-repeat guard counts with, and its mood, energy and
+// vocal filters only where the anchor carries enough data for them, judged on
+// the anchor as both pick paths judge a strict playlist (#2709). Judged by the
+// never-starve locks alone, one tagged track was the whole walk, and it came
+// round again as soon as it left the queue.
 export async function resolveInOrderNext(
   show: any,
   { busyIds = new Set<string>() }: { busyIds?: ReadonlySet<string> } = {},
@@ -37,8 +42,10 @@ export async function resolveInOrderNext(
   if (!pool) return { ok: false, reason: 'its anchor playlist(s) resolved to no tracks', warnings: [] };
   const excludedIds = await resolveExcludedPlaylistIds(show);
   const { genres, warnings } = await resolveStrictGenres({ strict: !!show.filtersStrict, genres: show.genres ?? [] });
+  await library.load();
+  const enforced = closedSetFilters(show, pool.tracks, library.candidateFilterTracksByIds, genres);
   const airable = airableAnchorTracks(pool.tracks, {
-    show,
+    show: { ...show, ...enforced },
     excludedIds,
     resolvedGenres: genres,
     minTrackSec: settings.effectiveMinTrackSec(show),

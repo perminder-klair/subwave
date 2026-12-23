@@ -11,7 +11,6 @@ import {
   PLAYLISTS_PER_SHOW,
   SHOW_FILTER_VALUES_MAX,
   SHOW_GENRE_MAX,
-  SHOW_ID_RE,
   SHOW_ENERGY as SHOW_ENERGY_VALUES,
   SHOW_VOCALS as SHOW_VOCALS_VALUES,
   migrateLegacyShowFields,
@@ -41,8 +40,6 @@ import {
   GEMINI_TTS_MODELS as GEMINI_TTS_MODEL_VALUES,
   GEMINI_TTS_VOICES as GEMINI_TTS_VOICE_VALUES,
   TTS_SPEED_DEFAULT as TTS_SPEED_DEFAULT_VALUE,
-  TTS_SPEED_MAX as TTS_SPEED_MAX_VALUE,
-  TTS_SPEED_MIN as TTS_SPEED_MIN_VALUE,
   clampPersonaDial,
   clampEffectiveTtsSpeed as clampEffectiveTtsSpeedFn,
   clampTtsGain as clampTtsGainFn,
@@ -150,9 +147,8 @@ export function personaToneDirectives(persona: unknown): string {
 // jingle rendering falls back to defaultEngine. The dispatcher gates on
 // isAvailable(), so an engine whose runtime is absent falls back to Piper.
 export const TTS_ENGINES: readonly string[] = TTS_ENGINE_VALUES;
-// The persona-only 'inherit' sentinel. PERSONA_TTS_ENGINES is deliberately not
-// re-exported: ttsVoiceSlotSchema's `allowInherit` is the only way in.
-export { PERSONA_TTS_INHERIT };
+// PERSONA_TTS_ENGINES is deliberately not re-exported: ttsVoiceSlotSchema's
+// `allowInherit` is the only way in.
 
 // DJ-voice trim in dB via Liquidsoap's `liq_amplify` annotation. The operator's
 // manual dial; opt-in clip levelling (audio/clip-level.ts) is added to it,
@@ -175,8 +171,6 @@ export function normalizeTtsGainMap(raw: unknown): Record<string, number> {
 // Speech-rate MULTIPLIER: 1.0 = no change, lower = slower. Per-engine and
 // per-persona speeds compose multiplicatively with programme pacing. Piper,
 // Kokoro, Cloud and Remote honour it; Chatterbox/PocketTTS leave it inert.
-export const TTS_SPEED_MIN = TTS_SPEED_MIN_VALUE;
-export const TTS_SPEED_MAX = TTS_SPEED_MAX_VALUE;
 export const TTS_SPEED_DEFAULT = TTS_SPEED_DEFAULT_VALUE;
 
 // Finite number clamped to [TTS_SPEED_MIN, TTS_SPEED_MAX], rounded to 0.05;
@@ -671,10 +665,10 @@ export const WEATHER_MOOD_DEFAULTS: Record<string, string> = {
 };
 
 export const MOODS_LIMIT = 40;
-export const MOOD_PROMPT_MAX = 200;
+const MOOD_PROMPT_MAX = 200;
 
 // Normalise a raw mood name to the canonical id form (lowercase, [a-z0-9-]).
-export function normalizeMoodName(raw: unknown): string {
+function normalizeMoodName(raw: unknown): string {
   return String(raw ?? '')
     .trim()
     .toLowerCase()
@@ -791,19 +785,67 @@ export function canonicalKokoroLang(lang: string): string {
   return KOKORO_LANG_ALIASES[lang] || lang;
 }
 
-// PocketTTS built-in voices. `tts.voice` for pocket-tts may be one of these (or
-// any id passing POCKET_TTS_VOICE_RE) OR a `.wav` filename in the shared voice
-// folder (#213).
-export const POCKET_TTS_VOICES = [
-  { id: 'alba', label: 'Alba (EN, F)' },
-  { id: 'anna', label: 'Anna (EN, F)' },
-  { id: 'charles', label: 'Charles (EN, M)' },
-  { id: 'estelle', label: 'Estelle (FR, F)' },
-  { id: 'giovanni', label: 'Giovanni (IT, M)' },
-  { id: 'juergen', label: 'Juergen (DE, M)' },
-  { id: 'lola', label: 'Lola (ES, F)' },
-  { id: 'rafael', label: 'Rafael (PT, M)' },
-];
+// PocketTTS 4.0.1 model configs. These are the language identifiers accepted
+// by TTSModel.load_model(language=...), rather than ISO codes. Keep this list
+// aligned with the worker's validation in pocket_tts_runtime.py.
+export const POCKET_TTS_LANGUAGES = [
+  'english', 'french', 'german', 'italian', 'spanish', 'portuguese', 'dutch',
+] as const;
+export const POCKET_TTS_LANGUAGE_LABELS: Record<(typeof POCKET_TTS_LANGUAGES)[number], string> = {
+  english: 'English',
+  french: 'French',
+  german: 'German',
+  italian: 'Italian',
+  spanish: 'Spanish',
+  portuguese: 'Portuguese',
+  dutch: 'Dutch',
+};
+export const POCKET_TTS_LANGUAGE_RE = new RegExp(`^(${POCKET_TTS_LANGUAGES.join('|')})$`);
+type PocketTtsLanguage = (typeof POCKET_TTS_LANGUAGES)[number];
+
+// PocketTTS 4.0.1 predefined voices. The UI has a separate language selector,
+// so labels show only the speaker name and gender. Keep this catalog aligned
+// with pocket_tts.utils.utils._ORIGINS_OF_PREDEFINED_VOICES. Keep entries in
+// POCKET_TTS_LANGUAGES order so the derived language selector stays stable.
+// `tts.voice` may also be another id passing POCKET_TTS_VOICE_RE or a `.wav`
+// filename (#213).
+const POCKET_TTS_VOICE_CATALOG = [
+  { id: 'alba', label: 'Alba (F)', language: 'english' },
+  { id: 'anna', label: 'Anna (F)', language: 'english' },
+  { id: 'azelma', label: 'Azelma (F)', language: 'english' },
+  { id: 'bill_boerst', label: 'Bill Boerst (M)', language: 'english' },
+  { id: 'caro_davy', label: 'Caro Davy (F)', language: 'english' },
+  { id: 'charles', label: 'Charles (M)', language: 'english' },
+  { id: 'cosette', label: 'Cosette (F)', language: 'english' },
+  { id: 'eponine', label: 'Eponine (F)', language: 'english' },
+  { id: 'eve', label: 'Eve (F)', language: 'english' },
+  { id: 'fantine', label: 'Fantine (F)', language: 'english' },
+  { id: 'george', label: 'George (M)', language: 'english' },
+  { id: 'jane', label: 'Jane (F)', language: 'english' },
+  { id: 'javert', label: 'Javert (M)', language: 'english' },
+  { id: 'jean', label: 'Jean (M)', language: 'english' },
+  { id: 'marius', label: 'Marius (M)', language: 'english' },
+  { id: 'mary', label: 'Mary (F)', language: 'english' },
+  { id: 'michael', label: 'Michael (M)', language: 'english' },
+  { id: 'paul', label: 'Paul (M)', language: 'english' },
+  { id: 'peter_yearsley', label: 'Peter Yearsley (M)', language: 'english' },
+  { id: 'stuart_bell', label: 'Stuart Bell (M)', language: 'english' },
+  { id: 'vera', label: 'Vera (F)', language: 'english' },
+  { id: 'estelle', label: 'Estelle (F)', language: 'french' },
+  { id: 'juergen', label: 'Juergen (M)', language: 'german' },
+  { id: 'giovanni', label: 'Giovanni (M)', language: 'italian' },
+  { id: 'lola', label: 'Lola (F)', language: 'spanish' },
+  { id: 'rafael', label: 'Rafael (M)', language: 'portuguese' },
+  { id: 'daan', label: 'Daan (M)', language: 'dutch' },
+] as const satisfies readonly { id: string; label: string; language: PocketTtsLanguage }[];
+
+export const POCKET_TTS_VOICES = POCKET_TTS_VOICE_CATALOG.map(({ id, label }) => ({ id, label }));
+// The language each voice was recorded in. It groups the picker and nothing
+// else: every voice speaks every model language, and which model speaks is
+// audio/pocket-tts-language.ts's decision.
+export const POCKET_TTS_VOICE_LANGUAGES = Object.fromEntries(
+  POCKET_TTS_VOICE_CATALOG.map(({ id, language }) => [id, language]),
+) as Record<string, PocketTtsLanguage>;
 export const POCKET_TTS_VOICE_RE = TTS_POCKET_VOICE_RE;
 // Reference-WAV basenames in config.voices.dir: no path separators, .wav suffix.
 // Empty is valid (use the built-in default voice). Used by chatterbox and
@@ -813,11 +855,7 @@ export const CHATTERBOX_VOICE_RE = TTS_CHATTERBOX_VOICE_RE;
 // rest of the controller imports, mirroring TTS_CLOUD_PROVIDERS above.
 export const GEMINI_TTS_MODELS: readonly string[] = GEMINI_TTS_MODEL_VALUES;
 export const GEMINI_TTS_VOICES: readonly string[] = GEMINI_TTS_VOICE_VALUES;
-// The entity-id pattern shows, personas and skill assignments share. Defined
-// once as SHOW_ID_RE in the shared show schema: a mirrored module may import
-// only 'zod', so it is homed in the first feature that needed it.
-export const ID_RE = SHOW_ID_RE;
-// `<personaId>.(png|jpg|jpeg|webp)`. The id segment reuses ID_RE so an avatar
+// `<personaId>.(png|jpg|jpeg|webp)`. The id segment reuses SHOW_ID_RE so an avatar
 // field can never name a basename outside persona-avatars. Empty = no avatar.
 export const AVATAR_FILENAME_RE = PERSONA_AVATAR_FILENAME_RE;
 // Skill slugs. The skills registry owns which slugs exist; settings only checks
@@ -828,15 +866,13 @@ export const SKILL_SLUG_RE = SKILL_SLUG_PATTERN;
 // Exported for routes/personas.ts, which 409s before update() would throw.
 export const PERSONA_LIMIT = PERSONA_LIMIT_VALUE;
 // Persona `soul` cap. Injected into EVERY free-text DJ call, so it is a
-// recurring per-call token cost; nothing structural depends on the number. Keep
-// in lockstep with SOUL_MAX in web/components/admin/personas/constants.ts and
-// the AI-fill draft schema. Consumers where a soul is not the speaking seat
-// clamp further (soulBrief() in llm/internal/core/pure.ts).
+// recurring per-call token cost; nothing structural depends on the number.
+// Consumers where a soul is not the speaking seat clamp further (soulBrief() in
+// llm/internal/core/pure.ts).
 export const SOUL_MAX = PERSONA_SOUL_MAX;
 export { SHOWS_LIMIT } from '../schemas/show.js';
 // Show `topic` cap. Like SOUL_MAX it is a recurring per-call token cost, not a
-// structural limit, and is matched to it. Keep in lockstep with TOPIC_MAX in
-// web/components/admin/shows/types.ts. Defined in the shared schema.
+// structural limit, and is matched to it. Defined in the shared schema.
 export { SHOW_TOPIC_MAX } from '../schemas/show.js';
 // Guest co-hosts per show. Small on purpose: each is a full persona the speaker
 // rotation can hand a segment to.
@@ -844,11 +880,8 @@ export { GUESTS_PER_SHOW, PLAYLISTS_PER_SHOW, EXCLUDED_PLAYLISTS_PER_SHOW };
 // Values per multi-select music filter (moods / genres / eras). Within one
 // attribute values OR at pick time; across attributes they AND. Generous
 // because genre matching only REFINES, never broadens, so a strict show must
-// name every library tag it wants. Keep in lockstep with FILTER_VALUES_MAX in
-// web/components/admin/shows/types.ts.
+// name every library tag it wants.
 export { SHOW_FILTER_VALUES_MAX };
-// djPrompts text bounds; keep in lockstep with PROMPT_MIN/PROMPT_MAX in
-// web/components/admin/personas/constants.ts.
 export const DJ_PROMPT_LIMIT = DJ_PROMPT_LIMIT_VALUE;
 export const DJ_PROMPT_NAME_MAX = DJ_PROMPT_NAME_MAX_VALUE;
 export const DJ_PROMPT_TEXT_MIN = DJ_PROMPT_TEXT_MIN_VALUE;
@@ -893,7 +926,6 @@ export {
   WEBHOOK_EVENTS,
   WEBHOOKS_LIMIT,
   type Webhook,
-  type WebhookEvent,
 } from '../schemas/webhook.js';
 
 // One saved DJ prompt-template library entry (settings.djPrompts).
@@ -1043,7 +1075,7 @@ export {
   SCHEDULE_HOURS,
   takeoverShowId,
 } from '../schemas/schedule.js';
-export type { ScheduleOverride, ScheduleWeek } from '../schemas/schedule.js';
+export type { ScheduleOverride } from '../schemas/schedule.js';
 
 // Seed roster shipped on a fresh install, and the migration fallback when a
 // legacy `dj` block carries no real souls. Engine is `piper` (local, no key);

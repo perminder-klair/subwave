@@ -10,6 +10,7 @@ import type { Request, Response } from 'express';
 import type { AlbumListType } from '../sdk/types.js';
 import { UnsupportedError, type HostSource, type SubPlaylist, type SubSong } from '../host/types.js';
 import { MediaError } from '../host/media.js';
+import { markRequestFailed } from '../host/activity.js';
 import { respondError, respondOk } from './respond.js';
 
 export type Handler = (req: Request, res: Response, src: HostSource) => void | Promise<void>;
@@ -65,20 +66,37 @@ function qBool(req: Request, key: string): boolean | undefined {
 
 const cap = (n: number, max = 500) => Math.max(0, Math.min(max, Math.floor(n)));
 
+/** How long a read waits for the favourites that would decorate it. */
+const STAR_WAIT_MS = 1_000;
+
 // A song gains `starred` while starred. One starred-map read per request
 // (wrap.ts caches it briefly), then any number of songs decorated.
-async function starDecorator(src: HostSource): Promise<(song: SubSong) => Record<string, unknown>> {
-  let starred: Map<string, string>;
-  try {
-    starred = await src.starred();
-  } catch {
-    // Decoration is cosmetic; a failing favourites query must not fail a read.
-    starred = new Map();
-  }
+//
+// Decoration is cosmetic (the controller reads favourites from getStarred2,
+// never this field), so it runs beside the read it decorates, and favourites
+// that fail or are slow leave the songs plain. Waited for in turn, a hung
+// favourites query added its whole timeout to every pick, which put a source
+// with one slow query past the controller's own cap.
+async function starDecorator(src: HostSource, waitMs = STAR_WAIT_MS): Promise<(song: SubSong) => Record<string, unknown>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const none = new Map<string, string>();
+  const starred = await Promise.race([
+    src.starred().catch(() => none),
+    new Promise<typeof none>((resolve) => {
+      if (Number.isFinite(waitMs)) timer = setTimeout(() => resolve(none), waitMs);
+    }),
+  ]);
+  clearTimeout(timer);
   return (song) => {
     const at = starred.get(song.id);
     return at ? { ...song, starred: at } : { ...song };
   };
+}
+
+/** A read and the decorator for its songs, side by side. */
+async function starring<T>(src: HostSource, read: Promise<T>, waitMs?: number): Promise<[T, (song: SubSong) => Record<string, unknown>]> {
+  const decorator = starDecorator(src, waitMs);
+  return [await read, await decorator];
 }
 
 function playlistMeta(pl: SubPlaylist): Record<string, unknown> {
@@ -88,8 +106,8 @@ function playlistMeta(pl: SubPlaylist): Record<string, unknown> {
     comment: pl.comment,
     owner: pl.owner,
     public: pl.public,
-    songCount: pl.songs.length,
-    duration: pl.songs.reduce((a, s) => a + s.duration, 0),
+    songCount: pl.songCount,
+    duration: pl.duration,
     created: pl.created,
     changed: pl.changed,
   };
@@ -141,7 +159,8 @@ function mediaHandler(endpoint: 'stream' | 'download'): Handler {
     const stop = () => {
       if (closed) return;
       closed = true;
-      void iterator.return?.();
+      // The body can be a plugin's own iterator, and its cleanup may throw.
+      void (async () => iterator.return?.())().catch(() => {});
     };
     res.on('close', stop);
     if (res.destroyed) stop();
@@ -154,6 +173,7 @@ function mediaHandler(endpoint: 'stream' | 'download'): Handler {
       res.end();
     } catch (err) {
       console.warn(`[rest] ${endpoint} ${id} broke mid-body: ${(err as Error).message}`);
+      if (!closed) markRequestFailed(`the source broke off mid-stream: ${(err as Error).message}`);
       res.destroy();
     }
   };
@@ -186,17 +206,17 @@ export const handlers: Record<string, Handler> = {
 
   async getSong(req, res, src) {
     const id = qs(req, 'id');
-    const song = id ? await src.song(id) : undefined;
+    if (!id) return respondError(req, res, src.name, 70, 'Song not found');
+    const [song, withStar] = await starring(src, src.song(id));
     if (!song) return respondError(req, res, src.name, 70, 'Song not found');
-    const withStar = await starDecorator(src);
     respondOk(req, res, src.name, { song: withStar(song) });
   },
 
   async getAlbum(req, res, src) {
     const id = qs(req, 'id');
-    const hit = id ? await src.album(id) : undefined;
+    if (!id) return respondError(req, res, src.name, 70, 'Album not found');
+    const [hit, withStar] = await starring(src, src.album(id));
     if (!hit) return respondError(req, res, src.name, 70, 'Album not found');
-    const withStar = await starDecorator(src);
     respondOk(req, res, src.name, { album: { ...hit.album, song: hit.songs.map(withStar) } });
   },
 
@@ -257,18 +277,19 @@ export const handlers: Record<string, Handler> = {
   async getSongsByGenre(req, res, src) {
     const genre = qs(req, 'genre');
     if (!genre) return respondError(req, res, src.name, 10, "Required parameter 'genre' is missing");
-    const withStar = await starDecorator(src);
-    const songs = await src.songsByGenre(genre, cap(qi(req, 'count', 10)), Math.max(0, Math.floor(qi(req, 'offset', 0))));
+    const [songs, withStar] = await starring(
+      src,
+      src.songsByGenre(genre, cap(qi(req, 'count', 10)), Math.max(0, Math.floor(qi(req, 'offset', 0)))),
+    );
     respondOk(req, res, src.name, { songsByGenre: { song: songs.map(withStar) } });
   },
 
   async getRandomSongs(req, res, src) {
-    const withStar = await starDecorator(src);
-    const songs = await src.randomSongs(cap(qi(req, 'size', 10)), {
+    const [songs, withStar] = await starring(src, src.randomSongs(cap(qi(req, 'size', 10)), {
       genre: qs(req, 'genre'),
       fromYear: qYear(req, 'fromYear'),
       toYear: qYear(req, 'toYear'),
-    });
+    }));
     respondOk(req, res, src.name, { randomSongs: { song: songs.map(withStar) } });
   },
 
@@ -280,12 +301,11 @@ export const handlers: Record<string, Handler> = {
     const artistOffset = Math.max(0, Math.floor(qi(req, 'artistOffset', 0)));
     const albumCount = cap(qi(req, 'albumCount', 20));
     const albumOffset = Math.max(0, Math.floor(qi(req, 'albumOffset', 0)));
-    const { artists, albums, songs } = await src.search(query, {
+    const [{ artists, albums, songs }, withStar] = await starring(src, src.search(query, {
       artistCount: artistOffset + artistCount,
       albumCount: albumOffset + albumCount,
       songCount: songOffset + songCount,
-    });
-    const withStar = await starDecorator(src);
+    }));
     respondOk(req, res, src.name, {
       searchResult3: {
         artist: artists.slice(artistOffset, artistOffset + artistCount),
@@ -300,16 +320,14 @@ export const handlers: Record<string, Handler> = {
   async getSimilarSongs2(req, res, src) {
     const id = qs(req, 'id');
     if (!id) return respondError(req, res, src.name, 10, "Required parameter 'id' is missing");
-    const withStar = await starDecorator(src);
-    const songs = await src.similarSongs(id, cap(qi(req, 'count', 50)));
+    const [songs, withStar] = await starring(src, src.similarSongs(id, cap(qi(req, 'count', 50))));
     respondOk(req, res, src.name, { similarSongs2: { song: songs.map(withStar) } });
   },
 
   async getTopSongs(req, res, src) {
     const artist = qs(req, 'artist');
     if (!artist) return respondError(req, res, src.name, 10, "Required parameter 'artist' is missing");
-    const withStar = await starDecorator(src);
-    const songs = await src.topSongs(artist, cap(qi(req, 'count', 50)));
+    const [songs, withStar] = await starring(src, src.topSongs(artist, cap(qi(req, 'count', 50))));
     respondOk(req, res, src.name, { topSongs: { song: songs.map(withStar) } });
   },
 
@@ -319,11 +337,11 @@ export const handlers: Record<string, Handler> = {
     }
     const id = qs(req, 'id');
     if (!id) return respondError(req, res, src.name, 10, "Required parameter 'id' is missing");
-    const withStar = await starDecorator(src);
+    const [songs, withStar] = await starring(src, src.similarSongs(id, cap(qi(req, 'count', 20))));
     // The plugin returns neighbours in order; the extension wants a score per
     // match, so a descending one is synthesised from the rank. Nothing in the
     // controller thresholds on it.
-    const sonicMatch = (await src.similarSongs(id, cap(qi(req, 'count', 20)))).map((song, i) => ({
+    const sonicMatch = songs.map((song, i) => ({
       entry: withStar(song),
       similarity: Math.max(0.05, Math.round((0.95 - i * 0.03) * 100) / 100),
     }));
@@ -333,8 +351,8 @@ export const handlers: Record<string, Handler> = {
   // --- stars ------------------------------------------------------------------
 
   async getStarred2(req, res, src) {
-    const withStar = await starDecorator(src);
-    const songs = await src.starredSongs();
+    // Here the date is the answer, not decoration, so it is waited for.
+    const [songs, withStar] = await starring(src, src.starredSongs(), Infinity);
     respondOk(req, res, src.name, { starred2: { artist: [], album: [], song: songs.map(withStar) } });
   },
 
@@ -424,14 +442,20 @@ export const handlers: Record<string, Handler> = {
     const id = qs(req, 'id');
     if (!id) return respondError(req, res, src.name, 10, "Required parameter 'id' is missing", 400);
     const size = cap(qi(req, 'size', 300), 2000) || 300;
-    let art = await src.coverArt(id, size);
+    // A failure is held until the album has been asked too; with no picture
+    // from either it is a backend failure, never "this song has no art".
+    let failure: unknown;
+    const ask = (artId: string) => src.coverArt(artId, size).catch((err: unknown) => void (failure = err));
+    let art = await ask(id);
     // The controller asks for art by SONG id (/cover/:id is keyed by the
     // track on air). Many backends only hold an image on the album, so a song
     // without its own art falls back to the art id the source declared for it.
     if (!art) {
       const song = await src.song(id).catch(() => undefined);
-      if (song?.coverArt && song.coverArt !== id) art = await src.coverArt(song.coverArt, size);
+      if (song?.coverArt && song.coverArt !== id) art = await ask(song.coverArt);
     }
+    if (!art && failure instanceof MediaError) return respondError(req, res, src.name, 0, failure.message, failure.httpStatus);
+    if (!art && failure) throw failure;
     if (!art) return respondError(req, res, src.name, 70, 'Cover art not found', 404);
     res.status(200).setHeader('Content-Type', art.contentType);
     res.setHeader('Content-Length', String(art.data.byteLength));

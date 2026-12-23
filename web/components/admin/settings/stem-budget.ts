@@ -12,6 +12,8 @@ export interface StemUsage {
   bytes: number;
   dirs: number;
   estTrackBytes: number;
+  pickWindowBytes?: number;
+  pickWindowDirs?: number;
   measuredAt?: string;
   updatedAt?: string;
   fresh?: boolean;
@@ -37,11 +39,13 @@ export interface StemBudgetImpact {
 export function stemBudgetImpact(usage: StemUsage | null | undefined, budgetGb: number): StemBudgetImpact | null {
   if (!usage || !Number.isFinite(budgetGb) || budgetGb <= 0) return null;
   const budget = budgetGb * GB;
-  if (usage.bytes <= budget) return null;
-  const deleteBytes = usage.bytes - budget;
-  const avg = usage.dirs > 0 ? usage.bytes / usage.dirs : usage.estTrackBytes;
-  const deleteTracks = Math.min(usage.dirs, Math.max(1, Math.round(deleteBytes / Math.max(1, avg))));
-  return { deleteBytes, deleteTracks, keepTracks: Math.max(0, usage.dirs - deleteTracks) };
+  const legacyBytes = usage.bytes - (usage.pickWindowBytes ?? 0);
+  const legacyDirs = usage.dirs - (usage.pickWindowDirs ?? 0);
+  if (legacyBytes <= budget) return null;
+  const deleteBytes = legacyBytes - budget;
+  const avg = legacyDirs > 0 ? legacyBytes / legacyDirs : usage.estTrackBytes;
+  const deleteTracks = Math.min(legacyDirs, Math.max(1, Math.round(deleteBytes / Math.max(1, avg))));
+  return { deleteBytes, deleteTracks, keepTracks: Math.max(0, legacyDirs - deleteTracks) };
 }
 
 /**
@@ -58,7 +62,7 @@ export function pickTimeOvershoot(resp: StemUsageResponse | null | undefined, bu
   const inForce = resp?.budgetBytes;
   if (!usage || typeof allowed !== 'number' || typeof inForce !== 'number') return null;
   if (!Number.isFinite(budgetGb) || budgetGb * GB !== inForce) return null;
-  const over = usage.bytes - inForce;
+  const over = usage.bytes - (usage.pickWindowBytes ?? 0) - inForce;
   return over > 0 && over <= allowed ? over : null;
 }
 

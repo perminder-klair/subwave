@@ -29,7 +29,7 @@ import * as settings from '../settings.js';
 import * as jingles from '../broadcast/jingles.js';
 import { queue } from '../broadcast/queue.js';
 import { refreshAutoPlaylist } from '../broadcast/scheduler.js';
-import { applyNavidromeToLiveConfig, loadSetupConfig, saveSetupConfig, clearSetupConfigCache } from '../setup/config.js';
+import { applyNavidromeToLiveConfig, loadSetupConfig, saveSetupConfig } from '../setup/config.js';
 import { currentSelection, readSelection } from '../setup/music-source.js';
 import { applySelection, prepareSelection } from '../setup/music-source-save.js';
 import { saveSecrets, SECRET_ENV_KEYS, secretValueIssue } from '../setup/secrets.js';
@@ -220,7 +220,6 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
         await saveSetupConfig({ navidrome: nv });
         // Router mode keeps these on file; the router stays the live connection.
         if (currentSelection().mode !== 'router' && music?.ok !== true) applyNavidromeToLiveConfig(nv);
-        clearSetupConfigCache();
       }
     }
 
@@ -269,7 +268,6 @@ router.post('/onboarding/save', requireAdmin, async (req, res) => {
 
     // Mark setup complete so the wizard exits even if Navidrome was skipped.
     await saveSetupConfig({ setupCompletedAt: new Date().toISOString() });
-    clearSetupConfigCache();
 
     // The boot-time refresh ran before creds existed, and the next retry is the
     // 60-minute cron, so kick it here or the stream stays dark. Fire-and-forget.

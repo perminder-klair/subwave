@@ -48,7 +48,7 @@ type TaggerState = {
   startedAt: string | null;
   pid: number | null;
   lastLog: LogEntry[];
-  // Single-flight across all three modes — they contend on the same library DB.
+  // Single-flight across every mode — they contend on the same library DB.
   mode: TaggerMode | null;
   // Latest [progress] sentinel; left in place after exit, UI gates display on `running`.
   progress: TaggerProgress | null;
@@ -186,7 +186,7 @@ type OnExit = (end: TaggerRunEnd) => void;
 // with the output it has. 'close' comes once every pipe has drained, which is
 // normally milliseconds; a grandchild still holding a pipe open must not keep
 // the caller waiting for ever.
-export const RUN_END_CLOSE_GRACE_MS = 60_000;
+const RUN_END_CLOSE_GRACE_MS = 60_000;
 
 /**
  * One run's end, reported once to `onExit`. A hold is read from the child's
@@ -378,6 +378,12 @@ export function startReconcile(opts: { automaticIdRotation?: RotatedIdEvidence; 
   );
 }
 
+// The daily original-year lookups (broadcast/year-job.ts): a few minutes, no
+// walk and no analyzer. Same single-flight slot; caller rejects when running.
+export function startYearLookups(opts: { onExit?: OnExit } = {}) {
+  spawnChild('years', ['src/music/year-lookups.ts'], '', opts);
+}
+
 // The booth line for track blocks a source switch could not place.
 export function switchBlocksMessage(r: SwitchBlocksReport): string {
   const named = r.tracks.map((t) => [t.name, t.artist].filter(Boolean).join(' — ')).filter(Boolean);
@@ -409,7 +415,7 @@ function spawnChild(
   detail: string,
   opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } = {},
 ) {
-  const label = mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
+  const label = modeLabel(mode);
   // detached:true makes the child a process-GROUP leader so stopTagger can signal the
   // whole tree (npx → npm → sh → node tsx); child.pid alone is just the npx wrapper and
   // killing it orphans the real worker. Keep the stdio pipes and never unref().
@@ -423,7 +429,7 @@ function spawnChild(
   const startedAt = new Date().toISOString();
   // Tag and reconcile runs walk the whole catalogue: until one ends cleanly the
   // table may be part-walked (music/library-walk.ts).
-  const walks = mode !== 'analyze';
+  const walks = mode === 'tag' || mode === 'reconcile';
   if (walks) recordWalk(mode, 'running');
   tagger.running = true;
   tagger.startedAt = startedAt;
@@ -469,7 +475,7 @@ function spawnChild(
 
   // A never-counted library nulls every panel percentage for the whole run. Guarded
   // on hasCount() so it fires at most once per install, not on every run.
-  if (!coverage.hasCount()) coverage.refresh().catch(() => {});
+  if (mode !== 'years' && !coverage.hasCount()) coverage.refresh().catch(() => {});
 
   // Cross-restart lock: pid is the detached leader, so recoverFromRestart can
   // SIGTERM the whole group.
@@ -598,6 +604,16 @@ function spawnChild(
       startedAt,
       finishedAt: new Date().toISOString(),
     };
+    // Original years move no count, id or mood, so none of the walks below
+    // follow them. The pools that filter by era are rebuilt; a playlist with an
+    // era rule follows at the next tag run's sync.
+    if (mode === 'years') {
+      clearPoolCache();
+      queue.log('scheduler', `${label} finished (${signal ? `signal ${signal}` : `exit ${code}`})`);
+      resumeSourceSwitch(startedAt, outcome);
+      runEnd.exited(tagger.lastRun);
+      return;
+    }
     // The run just walked the catalogue, and nothing else recounts unattended
     // (#1570), so this is the one moment the total can refresh unasked.
     coverage.refresh().catch(() => {});
@@ -659,11 +675,11 @@ function spawnChild(
 // while), carried what already matched and kept the switch open. Re-walk once
 // the scan is over, so the rest of the library is matched on real tags.
 // Polled, because nothing tells the controller when a backend's scan ends.
-export const SWITCH_SCAN_POLL_MS = 60_000;
-export const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
+const SWITCH_SCAN_POLL_MS = 60_000;
+const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
 let scanWait: { timer: NodeJS.Timeout; since: number } | null = null;
 
-export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
+function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
   if (scanWait) return;
   const tick = async () => {
     scanWait = null;
@@ -693,7 +709,7 @@ export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Dat
 // rightly does not follow). Either way the library is still on the old ids,
 // and picks and analysis are working from rows the source does not serve.
 // So boot owes it one reconcile, once the restart's own cleanup has settled.
-export const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
+const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
 
 export function resumeSourceSwitchAtBoot(delayMs = BOOT_SWITCH_RESUME_DELAY_MS): void {
   if (!pendingSourceSwitch()) return;
@@ -723,7 +739,7 @@ export function recoverFromRestart(): void {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   }, 5000).unref();
-  const mode = (info.mode === 'analyze' || info.mode === 'reconcile' ? info.mode : 'tag') as TaggerMode;
+  const mode = (info.mode === 'analyze' || info.mode === 'reconcile' || info.mode === 'years' ? info.mode : 'tag') as TaggerMode;
   tagger.lastRun = {
     mode,
     outcome: 'stopped',
@@ -734,11 +750,14 @@ export function recoverFromRestart(): void {
     finishedAt: new Date().toISOString(),
   };
   clearPidfile();
-  queue.log('scheduler', `previous ${label(mode)} run (pid ${pid}) terminated after a controller restart`);
+  queue.log('scheduler', `previous ${modeLabel(mode)} run (pid ${pid}) terminated after a controller restart`);
 }
 
-function label(mode: TaggerMode): string {
-  return mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
+const MODE_LABEL: Record<TaggerMode, string> = {
+  tag: 'tagger', analyze: 'analyzer', reconcile: 'reconcile', years: 'original-year lookups',
+};
+function modeLabel(mode: TaggerMode): string {
+  return MODE_LABEL[mode];
 }
 
 // Signals the child; the exit handler above clears `tagger.running`.

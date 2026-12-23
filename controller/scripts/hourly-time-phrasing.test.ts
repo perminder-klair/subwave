@@ -13,7 +13,7 @@ const originalStateDir = process.env.STATE_DIR;
 const stateDir = mkdtempSync(join(tmpdir(), 'subwave-hourly-time-'));
 process.env.STATE_DIR = stateDir;
 
-const { spokenTimePhrase, spokenTimePhrases } = await import('../src/time.js');
+const { spokenTimePhrases } = await import('../src/time.js');
 const { getClockContext } = await import('../src/context.js');
 const { nextHourlyTimeClause } = await import('../src/llm/internal/prompts/scripts.js');
 const settings = await import('../src/settings.js');
@@ -22,7 +22,7 @@ const { ANGLES } = await import('../src/llm/internal/prompts/context.js');
 
 const clockAt = (hour: number, minute: number) => ({
   spokenHour: 'six in the evening',
-  spokenTime: spokenTimePhrase(hour, minute),
+  spokenTime: spokenTimePhrases(hour, minute)[0],
   spokenTimeOptions: spokenTimePhrases(hour, minute),
 });
 

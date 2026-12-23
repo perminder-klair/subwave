@@ -62,7 +62,7 @@ export interface View {
 }
 
 // Point-in-polygon (even-odd ray cast), in the map's own coordinates.
-export function insideLoop(x: number, y: number, loop: ReadonlyArray<{ x: number; y: number }>): boolean {
+function insideLoop(x: number, y: number, loop: ReadonlyArray<{ x: number; y: number }>): boolean {
   let inside = false;
   for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
     const a = loop[i]!;

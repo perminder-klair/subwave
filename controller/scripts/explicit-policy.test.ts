@@ -144,9 +144,9 @@ test('a strict show\'s small-pool catalogue excludes what it cannot air', () => 
 
 test('a journey never heads for a tagged track', () => {
   const show = { genres: ['Jazz'], excludeExplicit: true };
-  const pool = showDestinationPool({ show, playlistTracks: null, libraryRows: () => ROWS, resolvedGenres: ['Jazz'], excludedIds: null });
+  const pool = showDestinationPool({ show, playlistTracks: null, libraryRows: () => ROWS, libraryRowsByIds: () => [], resolvedGenres: ['Jazz'], excludedIds: null });
   assert.deepEqual(ids(pool!), ['c']);
-  const off = showDestinationPool({ show: { genres: ['Jazz'] }, playlistTracks: null, libraryRows: () => ROWS, resolvedGenres: ['Jazz'], excludedIds: null });
+  const off = showDestinationPool({ show: { genres: ['Jazz'] }, playlistTracks: null, libraryRows: () => ROWS, libraryRowsByIds: () => [], resolvedGenres: ['Jazz'], excludedIds: null });
   assert.deepEqual(ids(off!), ['e', 'c']);
 });
 

@@ -22,6 +22,7 @@ import {
   markVectorIfMoodsLandedElseForget,
 } from './tracks.js';
 import { deleteFacetRows } from './facets.js';
+import { stemBeatsCuesReady } from './schema.js';
 import { touchGenreInputs } from './genre-inputs.js';
 
 // Phase one of a calibrated pass: raw cosines only, since the per-mood
@@ -285,12 +286,6 @@ export function needsVocalIds(limit?: number, includeTailMissing = false): strin
   return rows.map(r => r.id);
 }
 
-// The stem-cache backfill scope moved to ./stem-scan.ts when its `ORDER BY id`
-// became a ranking (#1622 FR 14) — needsStemsIds now joins the play history and
-// projects music/stem-priority.ts, which is a page of query rather than a
-// sibling of the two backfill scopes above. Still re-exported from the same
-// library-db barrel.
-
 export function stemsCachedCount(): number {
   return (requireDb().prepare(
     'SELECT COUNT(*) AS n FROM tracks WHERE stems_at IS NOT NULL',
@@ -325,9 +320,11 @@ export function pruneMissingTracks(liveIds: ReadonlySet<string>): number {
   const delVec = d.prepare('DELETE FROM track_vectors WHERE id = ?');
   const delAudioVec = d.prepare('DELETE FROM track_audio_vectors WHERE id = ?');
   const delBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
+  const delCues = stemBeatsCuesReady(d) ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
   const runPrune = d.transaction((ids: string[]) => {
     for (const id of ids) {
       delBeatGrid.run(id);
+      delCues?.run(id);
       delTrack.run(id);
       delVec.run(id);
       delAudioVec.run(id);

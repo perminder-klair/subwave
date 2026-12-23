@@ -5,9 +5,12 @@
 
 import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
+import type { LegacyStemPlayback, RegularStemPlayback } from '../stem-blend.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
+import type { StemBeatsPlayback } from '../stem-beats.js';
+import type { StemBeatsPreview, StemPreparationTiming } from '../../music/stem-beats-extraction.js';
+import type { ClipQa, MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -180,7 +183,7 @@ export interface QueueItem {
   // mix decisions keep resolving through queue.mixAnalysisFor, which reads the
   // library live, so a reanalysis while the track waits still reaches the mix.
   // Absent on a queue.json written before it, and when the library has no row.
-  libraryMix?: { headBpm?: number; tailBpm?: number; bpm: number | null; musicalKey: string | null };
+  libraryMix?: { bpm: number | null; musicalKey: string | null };
   intent?: string | null;
   introScript?: string | null;
   // Persist the one-label pass so retries/recovery cannot eat a second label
@@ -315,6 +318,27 @@ export interface QueueItem {
   // is pre-rendered) and it cues in past the head the clip already played.
   stemBlend?: ClipSeamCues & {
     clipPath: string;
+    leadPath?: string;
+    entryPath?: string;
+    leadOutputAt?: number;
+    entryOutputAt?: number;
+    splitPublicationPending?: boolean;
+    clipSec?: number;
+    // Absent on saved Legacy Stem Blend queue snapshots.
+    kind?: 'stem-blend' | 'stem-beats';
+    // Retain which Stem Blend setting path produced the seam for Desk reporting.
+    // Older persisted blends have no mode and are Legacy by definition.
+    mode?: 'legacy' | 'new-style';
+    regular?: RegularStemPlayback;
+    legacyTiming?: LegacyStemPlayback;
+    beatsPlayback?: StemBeatsPlayback;
+    incomingTrackId?: string;
+    // Source-bound extracted windows retained briefly for the Mixing Desk.
+    preview?: StemBeatsPreview;
+    prepTiming?: StemPreparationTiming;
+    // The clip verifier's reading of this clip (#2636 step 1, log only).
+    // Absent: not measured. Read back through parseClipQa, never trusted raw.
+    qa?: ClipQa;
     // Persist the provisional exit so restart recovery can undo it exactly.
     originalExit?: Pick<Track, 'washout' | 'washoutAuto' | 'washoutDelay' | 'loop' | 'loopBar' | 'crossSec'>;
   } | null;

@@ -150,8 +150,6 @@ function Figure({ n, of, label, danger }: { n: ReactNode; of?: number; label: st
   );
 }
 
-// The Likes card (#991) moved to the Library page's Liked mode in #1253.
-
 function RequestRow({ r, tz, locale }: { r: RequestEntry; tz?: string; locale?: StationLocale }) {
   const ok = requestAnswered(r);
   const trace = [

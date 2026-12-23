@@ -1,6 +1,5 @@
 'use client';
 
-import type { ReactNode } from 'react';
 // The preview player's row controls, shared by every Library list that
 // shows a cover: the cover as the play button, and the bar under the playing
 // row. The store behind them is preview-player.ts.
@@ -67,12 +66,12 @@ export function PreviewButton({ track, snap, onPress, active }: {
 // (a preview often runs with the station in another tab). The level slider
 // hides on narrow screens and where the browser cannot set it (iOS: the
 // hardware buttons own the level), leaving the mute button.
-export function PreviewBar({ track, snap, player, timeline }: { track: Track; snap: PreviewSnapshot; player: PreviewPlayer; timeline?: ReactNode }) {
+export function PreviewBar({ track, snap, player }: { track: Track; snap: PreviewSnapshot; player: PreviewPlayer }) {
   const duration = snap.duration || track.duration || 0;
   return (
     <div className="lib-preview">
       <span className="lib-preview-time">{fmtClock(snap.time)}</span>
-      {timeline ?? <SeekBar track={track} time={snap.time} duration={duration} onSeek={t => player.seek(t)} />}
+      <SeekBar track={track} time={snap.time} duration={duration} onSeek={t => player.seek(t)} />
       <span className="lib-preview-time">{snap.status === 'error' ? 'error' : fmtClock(duration)}</span>
       <VolumeControl snap={snap} player={player} />
       <Btn sm onClick={() => player.stop()} title="Stop the preview" aria-label="Stop the preview">

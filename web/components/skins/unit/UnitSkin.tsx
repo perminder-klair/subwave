@@ -6,8 +6,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
 import { Heart, Play } from 'lucide-react';
@@ -38,6 +36,7 @@ import { CAP_CENTRE, CAP_CENTRE_16 } from '../capCentre';
 import { useAnalyser } from '@/lib/hooks';
 import { useLiteMode } from '@/hooks/useLiteMode';
 import { useRequestSlip, useTrackLike, useVolumeNudge } from '../sharedHooks';
+import { useDial, useVolumeDial, type Dial } from '../useDial';
 import type { SkinProps } from '../types';
 import { BoothWindow, RequestWindow, TimelineWindow, type UnitModal } from './UnitWindows';
 import { useCoverSrc } from '@/hooks/useCoverSrc';
@@ -234,64 +233,29 @@ function Knob({
   innerClass,
   markClass,
   caption,
-  label,
-  valueNow,
-  valueMax,
   angle,
-  onDrag,
-  onStep,
+  dial,
+  readout,
 }: {
   outerClass: string;
   innerClass: string;
   markClass: string;
   caption: string;
-  label: string;
-  valueNow: number;
-  valueMax: number;
   /** Where the pointer sits, as a CSS angle. */
   angle: string;
-  /** Fraction of a full sweep dragged since pointer-down (up = positive). */
-  onDrag: (startValue: number, sweptFrac: number) => void;
-  onStep: (dir: 1 | -1) => void;
+  dial: Dial<HTMLDivElement>;
+  /** Takes the caption's place while the knob is turned. */
+  readout: string;
 }) {
   const faceRef = useRef<HTMLDivElement | null>(null);
   useDynamicStyle(faceRef, { '--rot': angle });
-  const startRef = useRef<{ y: number; value: number } | null>(null);
-  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    startRef.current = { y: e.clientY, value: valueNow };
-  };
-  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = startRef.current;
-    if (!start || !e.buttons) return;
-    onDrag(start.value, (start.y - e.clientY) / 160);
-  };
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      onStep(1);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      onStep(-1);
-    }
-  };
   return (
     <div className="flex min-w-0 flex-col items-center gap-3">
       <div
-        role="slider"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={valueMax}
-        aria-valuenow={Math.round(valueNow)}
-        tabIndex={0}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={() => { startRef.current = null; }}
-        onPointerCancel={() => { startRef.current = null; }}
-        onKeyDown={onKeyDown}
+        {...dial.props}
         className={cn(
           styles.knobOuter,
-          'v3-focus flex cursor-ns-resize touch-none items-center justify-center',
+          'v3-focus flex cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing',
           outerClass,
         )}
       >
@@ -305,7 +269,7 @@ function Knob({
           'font-mono text-[9px] font-bold tracking-[0.16em] whitespace-nowrap uppercase',
         )}
       >
-        {caption}
+        {dial.turning ? readout : caption}
       </span>
     </div>
   );
@@ -449,6 +413,21 @@ export default function UnitSkin(_props: SkinProps) {
   const [logOffset, setLogOffset] = useState(0);
   const maxLogOffset = Math.max(0, history.length + 1 - 4);
   const logAt = Math.min(logOffset, maxLogOffset);
+  const logDial = useDial<HTMLDivElement>({
+    label: 'Play log — turn to scroll history',
+    value: logAt,
+    onChange: setLogOffset,
+    valueText: logAt ? `${logAt} back` : 'now',
+    min: 0,
+    max: maxLogOffset,
+    step: 1,
+    pageStep: 4,
+    dragPx: 24,
+    wheelPx: 40,
+  });
+  // The desk and the phone each draw the volume knob, both always mounted.
+  const deskVolume = useVolumeDial<HTMLDivElement>(volume, setVolume);
+  const phoneVolume = useVolumeDial<HTMLDivElement>(volume, setVolume);
 
   const like = useTrackLike();
   const adjustVolume = useVolumeNudge();
@@ -533,18 +512,15 @@ export default function UnitSkin(_props: SkinProps) {
     </button>
   );
 
-  const volumeKnob = (outer: string, inner: string, mark: string) => (
+  const volumeKnob = (dial: Dial<HTMLDivElement>, outer: string, inner: string, mark: string) => (
     <Knob
       outerClass={outer}
       innerClass={cn(styles.volInner, inner)}
       markClass={cn(styles.knobMarkAccent, mark)}
       caption="volume"
-      label="Volume"
-      valueNow={Math.round(volume * 100)}
-      valueMax={100}
       angle={volAngle}
-      onDrag={(start, frac) => setVolume(clamp01(start / 100 + frac))}
-      onStep={dir => adjustVolume(dir * 0.05)}
+      dial={dial}
+      readout={`${Math.round(volume * 100)}%`}
     />
   );
 
@@ -678,7 +654,7 @@ export default function UnitSkin(_props: SkinProps) {
                 'grid flex-none grid-cols-[108px_minmax(0,1fr)_108px] items-end gap-[22px] px-[22px] py-[18px]',
               )}
             >
-              {volumeKnob('size-[108px]', 'size-[78px]', 'h-2 w-[54px]')}
+              {volumeKnob(deskVolume, 'size-[108px]', 'size-[78px]', 'h-2 w-[54px]')}
               <div className="flex min-w-0 flex-col items-center gap-3 pb-0.5">
                 <Fader slotClass="h-2" capClass="size-8" />
                 {FADER_LABELS}
@@ -688,18 +664,9 @@ export default function UnitSkin(_props: SkinProps) {
                 innerClass={cn(styles.logInner, 'size-[78px]')}
                 markClass={cn(styles.knobMark, 'h-2 w-[54px]')}
                 caption="log"
-                label="Play log — turn to scroll history"
-                valueNow={logAt}
-                valueMax={maxLogOffset}
                 angle={`${24 + logAt * 18}deg`}
-                onDrag={(start, frac) =>
-                  setLogOffset(
-                    Math.min(maxLogOffset, Math.max(0, Math.round(start + frac * 4.5))),
-                  )
-                }
-                onStep={dir =>
-                  setLogOffset(cur => Math.min(maxLogOffset, Math.max(0, cur + dir)))
-                }
+                dial={logDial}
+                readout={logAt ? `${logAt} back` : 'now'}
               />
             </div>
 
@@ -900,7 +867,7 @@ export default function UnitSkin(_props: SkinProps) {
             'mx-4 mt-3.5 grid flex-none grid-cols-[96px_minmax(0,1fr)] items-center gap-[18px] px-[18px] py-4',
           )}
         >
-          {volumeKnob('size-24', 'size-[70px]', 'h-[7px] w-12')}
+          {volumeKnob(phoneVolume, 'size-24', 'size-[70px]', 'h-[7px] w-12')}
           <div className="flex min-w-0 flex-col gap-3.5">
             <Fader slotClass="h-[7px]" capClass="size-[30px]" />
             {FADER_LABELS}

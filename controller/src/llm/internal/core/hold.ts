@@ -77,7 +77,7 @@ interface HoldState {
 }
 
 export const PROBE_EVERY_MS = 60 * 60_000;
-export const FAILING_BASE_MS = 30_000;
+const FAILING_BASE_MS = 30_000;
 export const FAILING_MAX_MS = 15 * 60_000;
 const RETRY_AFTER_MAX_MS = 60 * 60_000;
 // A probe that never reports (its caller was cancelled) frees the slot after this.

@@ -11,15 +11,15 @@ import { zonedISODate } from '../time.js';
 // resolver, the admin knobs and the docs.
 export const FEED_URL_KEY = 'feed';
 export const FEED_MAX_ITEMS_KEY = 'feedMaxItems';
-export const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
+const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
 // Optional further feeds read alongside `feed`, merged into one list.
-export const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
+const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
 type FeedExtraKey = (typeof FEED_EXTRA_URL_KEYS)[number];
 
 // Upper bound on `feedMaxItems`, and the `max` the admin number field enforces.
 export const FEED_MAX_ITEMS_LIMIT = 50;
 // Upper bound on `feedMaxAgeDays`.
-export const FEED_MAX_AGE_LIMIT = 365;
+const FEED_MAX_AGE_LIMIT = 365;
 
 export interface Headline {
   title: string;
@@ -225,10 +225,10 @@ export async function fetchHeadlines({ feedUrl, maxItems, maxAgeDays = null, dea
   // deadline is about liveness. It runs inside the segment director on the
   // autonomous DJ path, where a hung socket would otherwise park the whole
   // segment on undici's ~300s default and eat the agent's own 45s budget many
-  // times over. 15s is generous for an RSS document. `deadlineMs` is for a caller
-  // with less time than that, and it covers the body as well as the headers.
+  // times over. 15s is generous for an RSS document, body included. `deadlineMs`
+  // is for a caller with less time than that.
   try {
-    const res = await fetchWithTimeout(url, deadlineMs ? { timeoutMs: deadlineMs, bodyDeadline: true } : { timeoutMs: 15_000 });
+    const res = await fetchWithTimeout(url, { timeoutMs: deadlineMs || 15_000, bodyDeadline: true });
     if (!res.ok) throw new Error(`News feed HTTP ${res.status}`);
     const doc = parseDocument(await res.text());
     // A lone feed answers this as "no items", which it always has. `requireFeed`

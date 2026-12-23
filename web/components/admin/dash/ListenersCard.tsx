@@ -28,11 +28,11 @@ import {
 } from './types';
 
 // Header cells. `sticky top-0` resolves against the ScrollArea viewport, and
-// the opaque card-bg stops rows showing through. The rule is an inset shadow,
+// the opaque bar fill stops rows showing through. The rule is an inset shadow,
 // not `border-b`: under border-collapse the border belongs to the table, so it
 // would stay behind while the cell scrolls away.
 const STICKY_TH =
-  'sticky top-0 z-[1] bg-[var(--card-bg)] shadow-[inset_0_-1px_0_var(--separator-strong)]';
+  'sticky top-0 z-[1] bg-bar shadow-[inset_0_-1px_0_var(--separator-strong)]';
 
 // A tally's parts step down in ink so neighbours stay apart without a colour
 // per part; the largest takes the accent.
@@ -103,7 +103,7 @@ export function ListenersCard({
         </div>
       ) : (
         <>
-          <div className="grid gap-3 @min-[560px]:grid-cols-3 @min-[560px]:gap-5">
+          <div className="grid gap-3 @min-[440px]:grid-cols-3 @min-[440px]:gap-5">
             <Tally
               label="Where"
               parts={byCountry(rows)}

@@ -125,7 +125,7 @@ export interface TaggerEvent {
 
 // Outcome of the last finished run. 'stopped' (Stop button / restart kill) shows nothing.
 export interface TaggerLastRun {
-  mode: 'tag' | 'analyze' | 'reconcile';
+  mode: 'tag' | 'analyze' | 'reconcile' | 'years';
   outcome: 'ok' | 'failed' | 'stopped';
   exitCode: number | null;
   signal: string | null;
@@ -141,7 +141,7 @@ export interface TaggerState {
 // Raw console lines interleaved with structured events, chronological. Capped at 100 server-side.
   lastLog?: (string | TaggerEvent)[];
   // All three run through the same single-flight child slot.
-  mode?: 'tag' | 'analyze' | 'reconcile' | null;
+  mode?: 'tag' | 'analyze' | 'reconcile' | 'years' | null;
   progress?: TaggerProgress | null;
   lastRun?: TaggerLastRun | null;
   // The current (or last) run's full log id; null before this controller's first run.
@@ -222,7 +222,7 @@ interface TaggingPanelProps {
   onCountLibrary: () => void;
   // Opens a Library tab from a counts tile (Browse, Blocked, History, Era).
   onOpenTab?: (tab: Tab) => void;
-  // The music server's own web UI (Settings → Navidrome), for the Music server tile.
+  // The music server's own web UI (Settings → Navidrome), for the Music server figure.
   musicServerUrl?: string | null;
   countingLibrary: boolean;
   // Queue the vectors built from moods a relabel-all moved for the next run (#2313).
@@ -295,6 +295,7 @@ const PIPELINE: TaggerProgress['phase'][] = [
 function stepsForMode(mode: TaggerState['mode']): TaggerProgress['phase'][] {
   if (mode === 'analyze') return ['analyze'];
   if (mode === 'reconcile') return ['walk'];
+  if (mode === 'years') return ['enrich'];
   return PIPELINE;
 }
 
@@ -591,7 +592,9 @@ export default function TaggingPanel(p: TaggingPanelProps) {
   const showFailBanner =
     !running && lastRun?.outcome === 'failed' && lastRun.finishedAt !== dismissedFailAt;
   const failModeLabel =
-    lastRun?.mode === 'analyze' ? 'analysis' : lastRun?.mode === 'reconcile' ? 'reconcile' : 'tagging';
+    lastRun?.mode === 'analyze' ? 'analysis'
+      : lastRun?.mode === 'reconcile' ? 'reconcile'
+        : lastRun?.mode === 'years' ? 'original-year lookup' : 'tagging';
 
   useDynamicStyle(acousticFillRef, {
     width: !analysisOff && apct != null ? `${Math.min(100, apct)}%` : '0%',
@@ -633,7 +636,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             disabled={scanning || p.countingLibrary || running}
             title={running
               ? 'A tagging run is already walking the music server — it refreshes the count when it finishes.'
-              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server tile and the status line under the tiles.'}
+              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server figure and the status list below.'}
           >
             <RefreshCw size={11} className={scanning ? 'animate-spin' : undefined} />{' '}
             {countLabel}
@@ -650,7 +653,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </h1>
         <p className="lib-hero-sub">
           The DJ reads each track&rsquo;s <b>mood</b> and <b>energy</b> to pick the right song for
-          the moment. New tracks need tagging before they go on air.
+          the moment. An untagged track can still air, but the DJ picks it without knowing either.
         </p>
       </div>
 
@@ -792,7 +795,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             )}
           </span>
         </div>
-        <BeatGridRow openAdvanced={() => openModal('beat-grids')} busy={p.busy || running} analysisOff={analysisOff} />
+        <BeatGridRow openAdvanced={() => openModal('beat-grids')}
+          busy={p.busy || running} analysisOff={analysisOff} />
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
           <span className="caption flex items-center gap-2">
             <Activity size={13} /> Audio fingerprint · sounds-like
@@ -1220,6 +1224,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
                 'Audio analysis in progress…'
               ) : p.tagger?.mode === 'reconcile' ? (
                 'Reconciling with Navidrome…'
+              ) : p.tagger?.mode === 'years' ? (
+                'Looking up original years…'
               ) : (
                 'Tagging in progress…'
               )}
@@ -1273,7 +1279,8 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             </div>
           )}
           <div className="caption !tracking-[0.04em] !normal-case">
-            {(progress && PHASE_HINT[progress.phase]) ||
+            {(p.tagger?.mode === 'years' && 'Asking MusicBrainz, then Discogs if you added a token, when songs on reissues first came out. A few minutes a day at most.') ||
+              (progress && PHASE_HINT[progress.phase]) ||
               (p.tagger?.mode === 'analyze'
                 ? 'The analysis engine is listening to each track: measuring tempo and key, and fingerprinting how it sounds.'
                 : p.tagger?.mode === 'reconcile'
@@ -1338,6 +1345,16 @@ export default function TaggingPanel(p: TaggingPanelProps) {
               <Download size={13} /> Download log
             </button>
           </span>
+        )}
+        {!running && (
+          <button
+            type="button"
+            className="ml-auto text-[11px] font-bold text-muted underline-offset-2 hover:text-[var(--danger)] hover:underline disabled:opacity-50"
+            disabled={p.busy}
+            onClick={() => openModal('reset')}
+          >
+            Reset the library…
+          </button>
         )}
       </div>
 

@@ -41,6 +41,14 @@ import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import type { RequestDedication, RequestReminder, RequestReminderConsent } from '../broadcast/request-ledger.js';
 import { requestsClosureNow } from '../util/requests-open.js';
 
+// Why the line is shut while listeners.djCallsAllowed() is false. Off air there
+// is no stream to tune in to, so tuning in is not what reopens it.
+function requestsPausedMessage(): string {
+  return listeners.isStreamOffAir()
+    ? 'The station is off air — requests reopen when it comes back.'
+    : "The DJ's on autopilot — requests reopen when someone's tuned in.";
+}
+
 export const router = express.Router();
 
 type ListenerRequestEntryStatus = 'pending' | 'resolved' | 'failed' | 'cancelled';
@@ -285,7 +293,7 @@ function statusFromRecord(record: requestLedger.RequestLedgerRecord): ListenerRe
   };
 }
 
-export function getListenerRequestStatus(id: string): ListenerRequestStatus {
+function getListenerRequestStatus(id: string): ListenerRequestStatus {
   const entry = requests.get(id);
   if (entry) return statusFromEntry(entry);
   const record = requestLedger.get(id);
@@ -1425,7 +1433,7 @@ async function admitListenerRequest(input: ListenerRequestInput, replacementId?:
   if (!closure.open) return { accepted: false, statusCode: 503, message: closure.message };
   await listeners.refresh();
   if (!listeners.djCallsAllowed()) {
-    return { accepted: false, statusCode: 503, message: "The DJ's on autopilot — requests reopen when someone's tuned in." };
+    return { accepted: false, statusCode: 503, message: requestsPausedMessage() };
   }
   const reservedNames = ['dj', 'admin', 'host', 'mod', 'moderator', (settings.get() as any)?.station || ''];
   const requester = cleanRequesterName(input.name, reservedNames);
@@ -1769,7 +1777,7 @@ router.post('/request', validatePublicBody(listenerRequestSchema), async (req, r
   if (!listeners.djCallsAllowed()) {
     return res.status(503).json({
       success: false,
-      message: "The DJ's on autopilot — requests reopen when someone's tuned in.",
+      message: requestsPausedMessage(),
     });
   }
 

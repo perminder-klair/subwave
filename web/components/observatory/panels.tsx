@@ -69,7 +69,7 @@ function Bar({
   );
 }
 
-export function Card({
+function Card({
   title,
   sub,
   right,

@@ -1,12 +1,14 @@
 'use client';
 
-import { memo, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useRef, type RefObject } from 'react';
 import { animate as motionAnimate, m, useAnimate } from 'motion/react';
 import { ChevronDown, ChevronUp, Volume2 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useIsIOS } from '@/lib/hooks';
 import { SCALE_MAX, type SignalQuality } from '@/hooks/useSignal';
 import type { PlayerStatus } from '@/hooks/usePlayer';
+import { UNDERGLOW_H, UNDERGLOW_W } from './Waveform';
+import { useVolumeDial } from '../useDial';
 
 export interface TransportBarProps {
   tunedIn: boolean;
@@ -24,21 +26,11 @@ export interface TransportBarProps {
   signalQuality: SignalQuality;
   /** Current station listener count — shown as text in the signal readout. */
   listeners: number | null;
+  /** The waveform paints its bars here too, as the deck's glow. */
+  underglowRef?: RefObject<HTMLCanvasElement | null>;
 }
 
 const SCALE_NUMS = [0, 50, 100, 150, 200, 250];
-
-// Drag distance (px) sweeping the knob across its full 0→1 range. The gesture
-// is relative to the press point, so this sets the dial's resolution rather
-// than the knob's ~40px footprint.
-const KNOB_DRAG_RANGE_PX = 160;
-// Movement (px) before a press counts as a drag, so tap jitter can't jog the
-// level.
-const KNOB_DRAG_DEADZONE_PX = 4;
-
-const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
-// Snap to whole-percent steps so the readout and rotation land on clean values.
-const quantizeVolume = (n: number) => Math.round(clamp01(n) * 100) / 100;
 
 const QUALITY_LABEL: Record<SignalQuality, string> = {
   offline: 'Offline',
@@ -71,6 +63,7 @@ export default memo(function TransportBar({
   latencyMs,
   signalQuality,
   listeners,
+  underglowRef,
 }: TransportBarProps) {
   // iOS Safari makes HTMLMediaElement.volume read-only and ignores a Web Audio
   // GainNode inside an installed PWA, so the on-screen knob can't actually
@@ -109,9 +102,11 @@ export default memo(function TransportBar({
     animateTune(tuneScope.current, { scale: [1, 1.06, 1] }, { duration: 0.25, ease: [0.2, 0.7, 0.2, 1] });
   }, [tunedIn, animateTune, tuneScope]);
 
+  const dial = useVolumeDial<HTMLDivElement>(volume, setVolume);
+  const knobRef = dial.node;
+
   // Scale the WRAPPER: the inner .fz-knob owns the rotate transform and
   // scaling it would clobber that. Skips the initial mount tick.
-  const knobWrapRef = useRef<HTMLDivElement>(null);
   const firstPulseRef = useRef(true);
   useEffect(() => {
     if (firstPulseRef.current) {
@@ -119,11 +114,11 @@ export default memo(function TransportBar({
       return;
     }
     if (volumePulse == null) return;
-    const el = knobWrapRef.current;
+    const el = knobRef.current;
     if (el && !prefersReducedMotion()) {
       motionAnimate(el, { scale: [1, 1.12, 1] }, { duration: 0.12, ease: [0.2, 0.7, 0.2, 1] });
     }
-  }, [volumePulse]);
+  }, [volumePulse, knobRef]);
 
   // Throttled haptic tick on any volume change (drag or keyboard).
   const prevVolumeRef = useRef(volume);
@@ -137,56 +132,6 @@ export default memo(function TransportBar({
       lastVibrateRef.current = now;
     }
   }, [volume]);
-
-  // Movement is measured relative to the press point, and pointer capture
-  // keeps tracking after the finger leaves the 40px target.
-  const dragRef = useRef<{ id: number; startY: number; startVolume: number; engaged: boolean } | null>(null);
-
-  const onKnobPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current) return; // a drag is already live — ignore a second finger
-    if (e.button !== 0 && e.pointerType === 'mouse') return; // primary button only
-    e.currentTarget.setPointerCapture(e.pointerId);
-    e.currentTarget.focus(); // tap focuses the slider for SR/keyboard, even with preventDefault
-    dragRef.current = { id: e.pointerId, startY: e.clientY, startVolume: volume, engaged: false };
-    e.preventDefault();
-  };
-
-  const onKnobPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.id !== e.pointerId) return;
-    const dy = drag.startY - e.clientY; // up = louder
-    // Engage only once the press turns into a deliberate drag, then
-    // re-baseline so the first adjustment starts there with no jump.
-    if (!drag.engaged) {
-      if (Math.abs(dy) < KNOB_DRAG_DEADZONE_PX) return;
-      drag.engaged = true;
-      drag.startY = e.clientY;
-      drag.startVolume = volume;
-      return;
-    }
-    setVolume(quantizeVolume(drag.startVolume + dy / KNOB_DRAG_RANGE_PX));
-  };
-
-  const endKnobDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.id !== e.pointerId) return;
-    dragRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
-  // Up/Down are handled globally (PlayerApp's shortcuts) regardless of focus,
-  // so binding them here too would double-step. Jump keys only.
-  const onKnobKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    let next: number | null = null;
-    if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = 1;
-    else if (e.key === 'PageUp') next = volume + 0.1;
-    else if (e.key === 'PageDown') next = volume - 0.1;
-    if (next == null) return;
-    e.preventDefault();
-    setVolume(quantizeVolume(next));
-  };
 
   const handleTune = () => {
     if (offline) return;
@@ -209,7 +154,14 @@ export default memo(function TransportBar({
       // fills to the screen edge with no page bg peeking through.
       className="absolute inset-x-0 bottom-0 z-20"
     >
-      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--fz-panel)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] [border-top:1px_solid_var(--fz-edge)]">
+      <div className="fz-deck relative grid grid-cols-[auto_1fr_auto] items-stretch bg-[var(--fz-panel)] pt-3 pr-[env(safe-area-inset-right)] pb-[calc(env(safe-area-inset-bottom)_+_0.75rem)] pl-[env(safe-area-inset-left)] shadow-[var(--glass-rim)] [border-top:1px_solid_var(--fz-edge)]">
+        {/* The waveform's light, carried on down. Its sides are the band's, so
+            the played part ends under itself; the canvas is one of its own 40
+            columns wider at each end (see UNDERGLOW_W). One strength in light
+            and dark, unlike the band: the labels sit on this one. */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 left-4 opacity-[0.07] sm:right-32 sm:left-8">
+          <canvas ref={underglowRef} width={UNDERGLOW_W} height={UNDERGLOW_H} className="absolute inset-y-0 -left-[2.5%] h-full w-[105%]" />
+        </div>
         <div className="relative flex flex-col items-center justify-center gap-1.5 px-4 pt-1 pb-2 md:px-5 md:pt-1 md:pb-2.5 lg:gap-2 lg:px-6 lg:pt-1.5 lg:pb-3">
           <span className="v3-caption hidden text-muted lg:block">Power</span>
           <m.button
@@ -266,7 +218,9 @@ export default memo(function TransportBar({
         </div>
 
         <div className="relative flex flex-col items-center justify-center gap-1.5 px-4 pt-1 pb-2 [border-left:1px_solid_var(--fz-line)] md:px-5 md:pt-1 md:pb-2.5 lg:gap-2 lg:px-6 lg:pt-1.5 lg:pb-3">
-          <span className="v3-caption hidden text-muted lg:block">Volume</span>
+          <span className={cn('v3-caption hidden lg:block', dial.turning ? 'v3-tab-num text-ink' : 'text-muted')}>
+            {dial.turning ? `${Math.round(volume * 100)}%` : 'Volume'}
+          </span>
           {iosVolumeLocked ? (
             // iOS: volume is hardware-only (see iosVolumeLocked above), so
             // echo a volume rocker rather than ship a dead knob.
@@ -285,22 +239,22 @@ export default memo(function TransportBar({
             // 50px from lg like the power key, so both captions start on one line.
             <div className="flex items-center gap-3 lg:h-[50px] lg:gap-4">
               <div
-                ref={knobWrapRef}
-                role="slider"
-                tabIndex={0}
-                aria-label="Volume"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(volume * 100)}
-                aria-valuetext={`${Math.round(volume * 100)}%`}
-                aria-orientation="vertical"
-                onPointerDown={onKnobPointerDown}
-                onPointerMove={onKnobPointerMove}
-                onPointerUp={endKnobDrag}
-                onPointerCancel={endKnobDrag}
-                onKeyDown={onKnobKeyDown}
-                className="fz-knob-wrap v3-focus h-10 w-10 cursor-ns-resize touch-none rounded-full select-none lg:h-[48px] lg:w-[48px]"
+                {...dial.props}
+                title="Volume: drag, scroll or use the arrow keys"
+                // The hit area reaches past the drawn knob to a full fingertip.
+                className="fz-knob-wrap v3-focus h-10 w-10 cursor-grab touch-none rounded-full select-none before:absolute before:-inset-x-1.5 before:-inset-y-2.5 before:content-[''] active:cursor-grabbing lg:h-[48px] lg:w-[48px]"
               >
+                {/* Below lg there's no caption to read the level from, and a finger covers the
+                    pointer it is turning, so it shows above the knob. */}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'v3-tab-num pointer-events-none absolute bottom-full left-1/2 z-10 mb-4 -translate-x-1/2 border border-ink bg-bg px-2 py-0.5 font-mono text-[12px] font-bold text-ink transition-opacity duration-150 lg:hidden',
+                    dial.turning ? 'opacity-100' : 'opacity-0',
+                  )}
+                >
+                  {Math.round(volume * 100)}%
+                </span>
                 <div className="fz-knob-ticks" />
                 <div
                   className="fz-knob"
@@ -318,7 +272,7 @@ export default memo(function TransportBar({
                 aria-label={muted ? 'Unmute' : 'Mute'}
                 title={muted ? 'Unmute' : 'Mute'}
                 data-muted={muted ? 'true' : 'false'}
-                className="fz-grille v3-focus h-9 w-9 lg:h-10 lg:w-10"
+                className="fz-grille v3-focus relative h-9 w-9 touch-manipulation before:absolute before:-inset-x-1 before:-inset-y-2.5 before:content-[''] lg:h-10 lg:w-10"
               />
             </div>
           )}
