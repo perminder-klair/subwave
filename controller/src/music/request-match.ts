@@ -1105,6 +1105,13 @@ export function isFramedTitleOnlyRequest(text: string, literal: RequestMatch): b
     && !asksForKindOfMusic(text);
 }
 
+// After an explicit `movie` or `film` marker, a relative clause usually
+// describes the film rather than naming it. Keep those requests on the
+// evidence path instead of querying providers with prose as a title.
+function isDescriptiveReleaseContext(value: string): boolean {
+  return /^(?:with|where|when|who|whose|which)\s+(?:the|a|an)\b/iu.test(value.trim());
+}
+
 export function modelFreeRequest(text: string): RequestMatch {
   const cleaned = stripRequestLead(text).replace(/\s+please[.!?]*$/iu, '').trim();
   const unquote = (s: string) => s.replace(/^["'“‘]|["'”’][.!?]*$/g, '').trim();
@@ -1197,6 +1204,7 @@ export function modelFreeRequest(text: string): RequestMatch {
       kind = /soundtrack|ost/iu.test(trailing[2]) ? 'soundtrack' : 'unknown';
       explicit = /soundtrack|ost/iu.test(trailing[2]);
     }
+    if (explicit && isDescriptiveReleaseContext(contextName)) contextName = '';
     // Keep vague remembered phrasing such as "the song from the new Dune
     // movie" on the existing evidence lane. A request for any song from a
     // named context uses this deterministic lane; a definite remembered song
@@ -1350,7 +1358,10 @@ export function modelFreeRequest(text: string): RequestMatch {
   // the first identity hypothesis and retain the split form as verified
   // soundtrack/album context. The resolver only accepts the split form when
   // the local candidate proves that relationship.
-  const explicitContext = !by && query.match(/^(.+?)\s+from\s+(?:the\s+)?(movie|film|soundtrack|album)\s+(.+?)[.!?]*$/iu);
+  const explicitContextCandidate = !by && query.match(/^(.+?)\s+from\s+(?:the\s+)?(movie|film|soundtrack|album)\s+(.+?)[.!?]*$/iu);
+  const explicitContext = explicitContextCandidate && !isDescriptiveReleaseContext(explicitContextCandidate[3])
+    ? explicitContextCandidate
+    : null;
   const genericContextCandidate = !by && !explicitContext && query.match(/^(.+?)\s+from\s+(.+?)[.!?]*$/iu);
   const genericContext = genericContextCandidate
     && !/\b(?:19|20)\d0s\b|\b(?:the\s+)?(?:eighties|nineties|seventies|sixties|fifties)\b/iu.test(genericContextCandidate[2])
@@ -2439,7 +2450,11 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
   // genre, mood, language, similarity, or starred fallback can substitute an
   // unrelated recording.
   if (match.soundtrackContext && (!match.soundtrackContext.title || match.soundtrackContext.explicit)) {
-    return resolveSoundtrack();
+    const soundtrack = await resolveSoundtrack();
+    // An unqualified `from X` can be an artist request. If external soundtrack
+    // lookup is disabled, preserve the ordinary listener fallback for that
+    // ambiguous form; explicit movie/film/soundtrack requests remain strict.
+    if (match.soundtrackContext.explicit || soundtrack.outcome !== 'unsupported') return soundtrack;
   }
   const identityRefusal = refusal();
   if (identityRefusal) return identityRefusal;
