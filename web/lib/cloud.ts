@@ -6,7 +6,7 @@
 // never carries its own copy to drift. A failed or malformed read degrades to
 // a page without prices, never to an error: the page still links to the
 // portal's pricing, which is authoritative.
-export const PORTAL_URL = 'https://my.getsubwave.com';
+const PORTAL_URL = 'https://my.getsubwave.com';
 export const PORTAL_PRICING_URL = `${PORTAL_URL}/pricing`;
 export const PORTAL_WAITLIST_URL = `${PORTAL_URL}/waitlist`;
 

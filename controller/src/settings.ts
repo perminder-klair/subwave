@@ -47,6 +47,8 @@ import {
   LoudnessSource,
   MOOD_PERIODS,
   PERIOD_MOOD_DEFAULTS,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_RE,
   POCKET_TTS_VOICE_RE,
   SEARCH_PROVIDERS,
   TTS_CLOUD_PROVIDERS,
@@ -97,7 +99,18 @@ import {
   rawMaxTrackSec,
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
+import {
+  applyTurnOn,
+  DEFAULTS_REVISION,
+  defaultsUpgradeLine,
+  pendingTurnOn,
+  storedDefaultsRevision,
+  toSaveAtBoot,
+  voiceLevellingUnset,
+  type SettingPath,
+} from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
+import { normalizeCallModels } from './schemas/llm-call-models.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -126,6 +139,7 @@ import {
   type JingleRotateOwner,
   type TtsPatch,
   stripSecretControlChars,
+  ORIGINAL_YEAR_RETRY_DAYS_BOUNDS,
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
@@ -140,6 +154,7 @@ import {
   normalizeHandoverOffsetMinutes,
   normalizeAutoReturnMinutes,
   normalizeMicMaxSeconds,
+  normalizeYearRetryDays,
   normalizePersonaArray,
   normalizeTtsFallback,
   normalizeSchedule,
@@ -175,8 +190,6 @@ import {
 // ── public surface ─────────────────────────────────────────────────────────
 // Re-exported so every existing `from './settings.js'` import keeps working.
 export {
-  AAC_BITRATES,
-  AVATAR_FILENAME_RE,
   DEFAULT_DJ_PROMPT_TEMPLATE,
   DIAL_NEUTRAL,
   DJ_SOULS,
@@ -194,13 +207,14 @@ export {
   MOODS_LIMIT,
   MOOD_DEFAULTS,
   MOOD_PERIODS,
-  MP3_BITRATES,
-  OPUS_BITRATES,
   OVERRIDE_MAX_MINUTES,
   OVERRIDE_MIN_MINUTES,
   PERIOD_MOOD_DEFAULTS,
   PERSONA_LIMIT,
   POCKET_TTS_VOICES,
+  POCKET_TTS_LANGUAGES,
+  POCKET_TTS_LANGUAGE_LABELS,
+  POCKET_TTS_VOICE_LANGUAGES,
   SCRIPT_LENGTHS,
   SEARCH_PROVIDERS,
   SEED_PERSONAS,
@@ -210,25 +224,19 @@ export {
   SHOW_MOODS,
   SHOW_TOPIC_MAX,
   SOUL_MAX,
-  TONE_DIALS,
-  TRANSITION_EFFECTS,
   TTS_CLOUD_PROVIDERS,
   TTS_CORRECTIONS_LIMIT,
   TTS_ENGINES,
   TTS_GAIN_CLAMP_DB,
   TTS_SPEED_DEFAULT,
-  TTS_SPEED_MAX,
-  TTS_SPEED_MIN,
   WEATHER_CONDITIONS,
   WEATHER_MOOD_DEFAULTS,
   clampMaxOutputTokens,
-  clampDiscoverySteps,
   clampEffectiveTtsSpeed,
   clampTtsGain,
   clampTtsSpeed,
   composeTtsControlSpeeds,
   coerceShowVocals,
-  normalizeDial,
   normalizeTtsCorrections,
   personaToneDirectives,
 } from './settings/vocab.js';
@@ -265,7 +273,6 @@ export {
   effectiveTrackLengthLimits,
   effectiveMinTrackSec,
   effectsActive,
-  getActivePersona,
   getEffectivePersona,
   getOnAirRoster,
   activeSteer,
@@ -290,12 +297,9 @@ export {
 export { writeLiquidsoapSettings } from './settings/liquidsoap.js';
 export { effectEnabled, enabledEffects } from './settings/transition-effects.js';
 export type {
-  DjPromptEntry,
   EraWindow,
-  LoudnessSource,
   NormalizedShow,
   ScheduleOverride,
-  Webhook,
 } from './settings/vocab.js';
 
 // Where uploaded persona avatars live. One file per persona, basename =
@@ -372,6 +376,24 @@ const storedRuntime = (v: unknown): 'agentic' | 'direct' | undefined =>
 let candidatePoolMigrated = false;
 export function migratedFromCandidatePool(): boolean {
   return candidatePoolMigrated;
+}
+
+// What load() switched on for this station that no save has written yet
+// (settings/defaults-upgrade.ts); boot saves it once.
+let defaultsUpgradePending: SettingPath[] = [];
+
+/**
+ * Saves the recommended defaults load() switched on, once, through update(),
+ * so settings.json and the mixer's files hold them and an operator's later
+ * "off" sticks. Returns the booth line to write, or null when there was
+ * nothing to save. Boot calls it before the mixer files are checked.
+ */
+export async function applyPendingDefaultsUpgrade(): Promise<string | null> {
+  const paths = defaultsUpgradePending;
+  if (paths.length === 0) return null;
+  await update({});
+  defaultsUpgradePending = [];
+  return defaultsUpgradeLine(paths);
 }
 
 export async function load() {
@@ -557,14 +579,8 @@ export async function load() {
         typeof stored.stream?.bitrate === 'number' && MP3_BITRATE_SET.has(stored.stream.bitrate)
           ? stored.stream.bitrate
           : DEFAULTS.stream.bitrate,
-      // Legacy wire/storage key: it now controls only Opus. Preserve every
-      // stored boolean; FLAC's native metadata policy lives in radio.liq.
-      oggIcyMetadata:
-        typeof stored.stream?.oggIcyMetadata === 'boolean'
-          ? stored.stream.oggIcyMetadata
-          : DEFAULTS.stream.oggIcyMetadata,
       // Bounded against the SAME constant the save path checks
-      // (schemas/settings.ts streamSchema), so a value update() accepted always
+      // (schemas/settings.ts streamPatchSchema), so a value update() accepted always
       // survives a restart. Omitting this line is what made the setting revert
       // to 22 on every cold load — the mixer handoff file got the string
       // "undefined" and the entrypoint fell back, while /now-playing advertised
@@ -587,7 +603,7 @@ export async function load() {
           ? stored.stream.idleAfterMinutes
           : DEFAULTS.stream.idleAfterMinutes,
       // Same shape and the same shared constant as bufferSeconds above: the
-      // load path must bound against exactly what streamSchema accepts, or a
+      // load path must bound against exactly what streamPatchSchema accepts, or a
       // saved value silently reverts on the next cold start and the handoff
       // file hands the entrypoint a figure the operator never chose.
       maxListeners:
@@ -859,7 +875,7 @@ export async function load() {
     scheduleOverride,
     steer: normalizeSteer(stored.steer),
     tts: {
-      voiceLevelling: ttsVoiceLevellingSchema.catch(DEFAULTS.tts.voiceLevelling).parse(stored.tts?.voiceLevelling),
+      voiceLevelling: ttsVoiceLevellingSchema.catch(voiceLevellingUnset(stored)).parse(stored.tts?.voiceLevelling),
       // Station-wide voice switch. Coerce missing/non-boolean (every settings.json
       // written before this key existed) to the default `true`, so an upgrade is
       // byte-identical. See DEFAULTS.tts.enabled.
@@ -912,6 +928,14 @@ export async function load() {
             || CHATTERBOX_VOICE_RE.test(stored.tts.pocketTts.voice))
             ? stored.tts.pocketTts.voice
             : DEFAULTS.tts.pocketTts.voice,
+        // Empty = no override: the speaking persona's language picks the model
+        // (audio/pocket-tts-language.ts).
+        lang:
+          typeof stored.tts?.pocketTts?.lang === 'string' &&
+          (!stored.tts.pocketTts.lang.trim() ||
+            POCKET_TTS_LANGUAGE_RE.test(stored.tts.pocketTts.lang.trim().toLowerCase()))
+            ? stored.tts.pocketTts.lang.trim().toLowerCase()
+            : DEFAULTS.tts.pocketTts.lang,
       },
       gemini: {
         model:
@@ -1022,6 +1046,12 @@ export async function load() {
             return [];
           }
         })(),
+        // Same explicit composition rule as compatParams: missing here, the
+        // switch would save and then vanish on the next restart.
+        compatSendLanguage:
+          typeof stored.tts?.cloud?.compatSendLanguage === 'boolean'
+            ? stored.tts.cloud.compatSendLanguage
+            : DEFAULTS.tts.cloud.compatSendLanguage,
       },
       remote: {
         url:
@@ -1073,6 +1103,9 @@ export async function load() {
         typeof stored.llm?.reasoning === 'boolean' ? stored.llm.reasoning : DEFAULTS.llm.reasoning,
       // Absent or unknown → 'default', today's "On" (#2296).
       reasoningEffort: normalizeReasoningEffort(stored.llm?.reasoningEffort),
+      // Per-call models; malformed reads as none.
+      callRouting: stored.llm?.callRouting === true,
+      callModels: normalizeCallModels(stored.llm?.callModels),
       // Only 'auto' downgrades the forced tool_choice; anything else (incl. a
       // pre-field settings.json) lands on the 'required' default. See issue #570.
       toolChoice: stored.llm?.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.toolChoice,
@@ -1185,6 +1218,8 @@ export async function load() {
           reasoning:
             typeof fb.reasoning === 'boolean' ? fb.reasoning : DEFAULTS.llm.fallback.reasoning,
           reasoningEffort: normalizeReasoningEffort(fb.reasoningEffort),
+          callRouting: fb.callRouting === true,
+          callModels: normalizeCallModels(fb.callModels),
           toolChoice: fb.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.fallback.toolChoice,
           numCtx: clampNumCtx(fb.numCtx, DEFAULTS.llm.fallback.numCtx),
           repeatPenalty: clampRepeatPenalty(fb.repeatPenalty, DEFAULTS.llm.fallback.repeatPenalty),
@@ -1291,6 +1326,8 @@ export async function load() {
           typeof stored.embedding?.enrichment?.originalYear === 'boolean'
             ? stored.embedding.enrichment.originalYear
             : DEFAULTS.embedding.enrichment.originalYear,
+        originalYearRetryDays:
+          normalizeYearRetryDays(stored.embedding?.enrichment?.originalYearRetryDays),
       },
     },
     skills: {
@@ -1308,6 +1345,7 @@ export async function load() {
       beatGridPickTimeDevice: stored.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       wholeTrackBeatGrids: stored.audio?.wholeTrackBeatGrids === true,
       vocalActivity: typeof stored.audio?.vocalActivity === 'boolean' ? stored.audio.vocalActivity : DEFAULTS.audio.vocalActivity,
+      wholeFile: typeof stored.audio?.wholeFile === 'boolean' ? stored.audio.wholeFile : DEFAULTS.audio.wholeFile,
       stemCache: typeof stored.audio?.stemCache === 'boolean' ? stored.audio.stemCache : DEFAULTS.audio.stemCache,
       stemCacheGb: Number.isFinite(stored.audio?.stemCacheGb) && stored.audio.stemCacheGb > 0
         ? stored.audio.stemCacheGb
@@ -1325,8 +1363,13 @@ export async function load() {
         : DEFAULTS.audio.analyzeQuietMinutes,
     },
     transitions: {
+      stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
+      stemsStyle: stored.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: stored.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: typeof stored.transitions?.newStyleStemBlends === 'boolean' ? stored.transitions.newStyleStemBlends : DEFAULTS.transitions.newStyleStemBlends,
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
       stemBlends: typeof stored.transitions?.stemBlends === 'boolean' ? stored.transitions.stemBlends : DEFAULTS.transitions.stemBlends,
+      newStyleStemBeats: stored.transitions?.newStyleStemBeats === true,
       pickTimeStems: typeof stored.transitions?.pickTimeStems === 'boolean' ? stored.transitions.pickTimeStems : DEFAULTS.transitions.pickTimeStems,
       equalPowerCrossfade: typeof stored.transitions?.equalPowerCrossfade === 'boolean' ? stored.transitions.equalPowerCrossfade : DEFAULTS.transitions.equalPowerCrossfade,
       fadeAudibleEnd: typeof stored.transitions?.fadeAudibleEnd === 'boolean' ? stored.transitions.fadeAudibleEnd : DEFAULTS.transitions.fadeAudibleEnd,
@@ -1487,6 +1530,14 @@ export async function load() {
           : DEFAULTS.musicSource.reportRealPath,
     },
   };
+  // Recommended defaults an upgrade turns on once for a station already
+  // running (settings/defaults-upgrade.ts). A station that never saved holds
+  // DEFAULTS, which already say on, so only one that saved has anything to
+  // write; boot saves it (applyPendingDefaultsUpgrade).
+  const turnOn = pendingTurnOn(storedDefaultsRevision(stored));
+  applyTurnOn(loaded, turnOn);
+  loaded.defaultsRevision = DEFAULTS_REVISION;
+  defaultsUpgradePending = toSaveAtBoot(stored, turnOn);
   setCache(loaded);
   if (typeof stored.timezone === 'string' && stored.timezone.trim() && !loaded.timezone) {
     console.warn(`[settings] ignoring invalid timezone "${stored.timezone.trim()}" — using Auto (container TZ)`);
@@ -1646,7 +1697,6 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
-      'oggIcyMetadata',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
@@ -2027,6 +2077,13 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         }
         next.tts.pocketTts.voice = v;
       }
+      if (pt.lang !== undefined) {
+        const v = String(pt.lang).trim().toLowerCase();
+        if (v && !POCKET_TTS_LANGUAGE_RE.test(v)) {
+          throw new Error(`tts.pocketTts.lang must be empty or one of: ${POCKET_TTS_LANGUAGES.join(', ')}`);
+        }
+        next.tts.pocketTts.lang = v;
+      }
     }
     if (t.gemini !== undefined) {
       const gm = t.gemini || {};
@@ -2202,6 +2259,15 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       // settings/compat-params.ts.
       if (c.compatParams !== undefined) {
         next.tts.cloud.compatParams = validateCompatParams(c.compatParams);
+      }
+      // openai-compatible: send the persona's ISO language code (see
+      // deliveryHint). A new field, so strict: a non-boolean is refused rather
+      // than coerced. load() still repairs a hand-edited value to off.
+      if (c.compatSendLanguage !== undefined) {
+        if (typeof c.compatSendLanguage !== 'boolean') {
+          throw new Error('tts.cloud.compatSendLanguage must be a boolean');
+        }
+        next.tts.cloud.compatSendLanguage = c.compatSendLanguage;
       }
       // Fish credentials live only in process env/state/secrets.env. Clear the
       // legacy inline compatibility slot on every Fish save so a later provider
@@ -2567,6 +2633,14 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       if (en.originalYear !== undefined) {
         next.embedding.enrichment.originalYear = !!en.originalYear;
       }
+      if (en.originalYearRetryDays !== undefined) {
+        const { min, max } = ORIGINAL_YEAR_RETRY_DAYS_BOUNDS;
+        const v = Number(en.originalYearRetryDays);
+        if (en.originalYearRetryDays === null || en.originalYearRetryDays === '' || !Number.isInteger(v) || v < min || v > max) {
+          throw new Error(`embedding.enrichment.originalYearRetryDays must be an integer ${min}-${max} (0 = never)`);
+        }
+        next.embedding.enrichment.originalYearRetryDays = v;
+      }
     }
   }
   // Re-derive the embedding leg's flat baseUrl on EVERY update, not just when
@@ -2614,6 +2688,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     for (const k of [
       'embeddings',
       'vocalActivity',
+      'wholeFile',
       'beatGridBackgroundPaused',
       'beatGridPickTimeDevice',
       'wholeTrackBeatGrids',
@@ -2631,7 +2706,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     // fadeAudibleEnd(Db) are controller-side cue points read per queued track
     // (music/silence-trim.ts), and tailFromCurve picks which measurement the
     // queue reads (music/tail-levels.ts), so they need no mixer restart.
-    for (const k of ['pairDrain', 'stemBlends', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
+    for (const k of ['stemsEnabled', 'stemsStyle', 'newStyleStemBlends', 'cacheNewStyleStems', 'pairDrain', 'stemBlends', 'newStyleStemBeats', 'pickTimeStems', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve'] as const) {
       if (tr[k] !== undefined) (next.transitions as Record<string, unknown>)[k] = tr[k];
     }
     // Read once by the mixer at startup (liquidsoap_equal_power_crossfade.txt),

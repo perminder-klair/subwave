@@ -186,3 +186,39 @@ test('a healthy row round-trips untouched', () => {
   assert.equal(row!.perSyncCap, 10);
   assert.deepEqual(row!.lastResult, { added: 3, at: '2026-02-01T00:00:00.000Z' });
 });
+
+// --- the builder's newer bodies: lenient where a knob is, strict where input is
+
+test('a save\'s comment, visibility and sync cap are optional and never refuse', () => {
+  const plain = playlistSaveSchema.parse({ name: 'Set' });
+  assert.equal(plain.comment, undefined);
+  assert.equal(plain.public, undefined, 'unsaid stays unsaid: the route keeps its old default');
+  assert.equal(plain.perSyncCap, undefined);
+  const told = playlistSaveSchema.parse({ name: 'Set', comment: `  ${'x'.repeat(600)}  `, public: false, perSyncCap: 10 });
+  assert.equal(told.comment!.length, 500, 'a long description is cut, not refused');
+  assert.equal(told.public, false);
+  assert.equal(told.perSyncCap, 10);
+  for (const perSyncCap of [0, 101, 2.5, '10', null]) {
+    assert.equal(playlistSaveSchema.parse({ name: 'Set', perSyncCap }).perSyncCap, undefined, String(perSyncCap));
+  }
+  assert.equal(playlistSaveSchema.parse({ name: 'Set', public: 'no', comment: 42 }).public, undefined);
+});
+
+test('a recipe row remembers its past syncs, and one from before the history has none', () => {
+  const old = normalizeRecipeRow({ playlistId: 'pl-1', recipe: { prompt: 'rainy' } });
+  assert.deepEqual(old!.history, []);
+  const row = normalizeRecipeRow({
+    playlistId: 'pl-1',
+    recipe: { prompt: 'rainy' },
+    history: [{ added: 3, at: '2026-12-01T00:00:00.000Z' }, { added: 'many', at: 'x' }, null, { added: 0, at: '2026-11-01T00:00:00.000Z' }],
+  });
+  assert.deepEqual(row!.history, [
+    { added: 3, at: '2026-12-01T00:00:00.000Z' },
+    { added: 0, at: '2026-11-01T00:00:00.000Z' },
+  ]);
+  const long = normalizeRecipeRow({
+    playlistId: 'pl-1', recipe: { prompt: 'rainy' },
+    history: Array.from({ length: 40 }, (_, i) => ({ added: i, at: 't' })),
+  });
+  assert.equal(long!.history.length, 12);
+});

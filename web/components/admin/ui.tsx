@@ -5,6 +5,8 @@ import type { ReactNode, MouseEvent, Ref, AriaAttributes } from 'react';
 import { cn } from '../../lib/cn';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
+import { GlassLens } from '../liquid-glass/glass-lens';
+import { useGlassOn } from '../../hooks/useGlassOn';
 import { Switch } from '../ui/switch';
 import { Badge, badgeVariants } from '../ui/badge';
 
@@ -221,45 +223,87 @@ export interface SegProps extends AriaAttributes {
   options: SegOption[];
   accent?: boolean;
   onChange?: (id: string) => void;
-  /** Lay the tabs out as an even grid filling the width (columns set by the
-   *  caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-6`). Hairline rules come
-   *  from a 1px gap over the ink background, so a wrapped row keeps every
-   *  border, which flex-wrap with `border-l` does not. */
+  /** Lay the tabs out as a hairline grid that hugs its tabs, with the columns
+   *  set by the caller, e.g. `grid-cols-3 @min-[440px]:grid-cols-[repeat(6,auto)]`
+   *  (`auto` columns keep each tab its own width; `grid-cols-N` makes them
+   *  equal). The group draws the top and left rules and each tab its own right
+   *  and bottom ones, so a wrapped row keeps every border, which flex-wrap with
+   *  `border-l` does not, and an unselected tab stays the card's own
+   *  background, as in the plain layout. Tabs stretch to their row, so a
+   *  two-line label never leaves a band. */
   fill?: string;
 }
 
 /* Segmented control over shadcn ToggleGroup. Clicking the active item is a
-   no-op: the group always keeps a value. */
+   no-op: the group always keeps a value.
+
+   Where glass may draw (hooks/useGlassOn.ts), a change of value carries the
+   selection across as a Liquid Glass lens (components/liquid-glass): the
+   selected item's fill is a `data-glass-highlight` span the lens takes its
+   colour and corners from, hidden while the lens moves, and the selected label
+   reads in the unselected colour while the lens is away from it. At rest it is
+   the same flat square fill as without glass, and lite mode keeps the old
+   markup whole. */
 export function Seg({ value, options, accent, onChange, fill, ...aria }: SegProps) {
+  const glass = useGlassOn();
+  const onFill = accent ? 'bg-[var(--accent)]' : 'bg-ink';
+  const onText = accent ? 'data-[state=on]:text-white' : 'data-[state=on]:text-bg';
   return (
     <ToggleGroup
       {...aria}
       type="single"
       value={value}
       onValueChange={(v: string) => { if (v && onChange) onChange(v); }}
+      data-glass-host={glass ? '' : undefined}
       // w-fit/max-w-full keep the control hugging its tabs; a parent `.field`
       // (align-items:stretch) would otherwise stretch it to full width.
-      className={fill
-        ? cn('grid w-full gap-px border border-ink bg-ink', fill)
-        : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink'}
+      className={cn(
+        fill
+          ? cn('inline-grid w-fit max-w-full items-stretch gap-0 border-t border-l border-ink', fill)
+          : 'inline-flex w-fit max-w-full flex-wrap gap-0 border border-ink',
+        glass && 'relative isolate',
+      )}
     >
-      {options.map((o, i) => (
-        <ToggleGroupItem
-          key={o.id}
-          value={o.id}
-          title={o.title}
-          className={cn(
-            'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
-            'hover:bg-[var(--ink-soft)] hover:text-ink',
-            fill ? 'w-full bg-[var(--card-bg)]' : i > 0 && 'border-l border-ink',
-            accent
-              ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
-              : 'data-[state=on]:bg-ink data-[state=on]:text-bg',
-          )}
-        >
-          {o.label}
-        </ToggleGroupItem>
-      ))}
+      {glass && <GlassLens value={value} />}
+      {options.map((o, i) => {
+        const selected = o.id === value;
+        return (
+          <ToggleGroupItem
+            key={o.id}
+            value={o.id}
+            title={o.title}
+            className={cn(
+              'h-auto min-w-0 rounded-none border-0 px-[13px] py-[7px] text-[10px] font-bold tracking-[0.18em] text-ink uppercase',
+              'hover:bg-[var(--ink-soft)] hover:text-ink',
+              fill ? 'h-full w-full border-r border-b border-ink bg-transparent' : i > 0 && 'border-l border-ink',
+              glass
+                ? cn(
+                    'relative transition-none data-[state=on]:bg-transparent',
+                    // Behind data-[state=on] like the plain markup, so it
+                    // outranks the base text-ink; the travelling rule stacks
+                    // one more attribute to outrank it in turn.
+                    selected && cn(onText, 'data-[state=on]:[[data-glass-traveling]_&]:text-ink'),
+                  )
+                : accent
+                  ? 'data-[state=on]:bg-[var(--accent)] data-[state=on]:text-white'
+                  : 'data-[state=on]:bg-ink data-[state=on]:text-bg',
+            )}
+          >
+            {glass ? (
+              <>
+                {selected && (
+                  <span
+                    aria-hidden="true"
+                    data-glass-highlight=""
+                    className={cn('absolute inset-0 rounded-none [[data-glass-moving]_&]:opacity-0', onFill)}
+                  />
+                )}
+                <span className="relative z-20">{o.label}</span>
+              </>
+            ) : o.label}
+          </ToggleGroupItem>
+        );
+      })}
     </ToggleGroup>
   );
 }

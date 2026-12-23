@@ -29,7 +29,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const req = JSON.parse(line);
   chain = chain.then(() => new Promise((resolve) => setTimeout(() => {
     process.stdout.write(JSON.stringify({ id: req.id, ok: true,
-      facets: { stems: { status: 'ok', data: { stems_cached: false } } },
+      facets: {
+        stems: { status: 'ok', data: { stems_cached: false } },
+        stem_beats_audition: { status: 'ok' },
+        stem_beats_window: { status: 'ok' },
+      },
       source: { kind: 'path', duration_s: 200, complete: true } }) + '\\n');
     resolve();
   }, ${WORK_MS})));
@@ -88,4 +92,22 @@ test('a window request keeps a caller\'s SHORTER deadline; only a whole-file one
   const res = await analyzer.analyzeFacets('whole', { facets: ['edges'], timeoutMs: 50 });
   assert.equal(res.facets.stems?.status, 'ok', 'the stand-in answers every request alike');
   assert.ok(Date.now() - t1 >= WORK_MS - 50, `answered after ${Date.now() - t1} ms`);
+});
+
+test('Stem Beats requests use the time remaining until the pair deadline', async () => {
+  const window: Parameters<typeof analyzer.requestStemBeatsWindow>[1] = {
+    side: 'head',
+    startSample: 0,
+    endSample: 44100,
+    source: { sha256: 'a'.repeat(64), bytes: 1, complete: true },
+    destination: stateDir,
+  };
+  const deadlineMs = Date.now() + 5000;
+  assert.equal((await analyzer.requestStemBeatsWindow('track', window, deadlineMs))?.status, 'ok');
+  assert.equal((await analyzer.requestStemBeatsAudition({}, deadlineMs))?.status, 'ok');
+
+  await assert.rejects(
+    analyzer.requestStemBeatsAudition({}, Date.now() - 1),
+    analyzer.isTimeoutError,
+  );
 });

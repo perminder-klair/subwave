@@ -7,7 +7,7 @@ export default function Observatory() {
     <ManualPage
       eyebrow="MANUAL · 08"
       title="The Library Observatory."
-      intro="A full-screen, data-art map of everything the DJ has tagged: every track placed by genre and lit by energy, with its full record a click away. It's the DJ's understanding of your library, laid out in one picture."
+      intro="A full-screen, data-art map of everything the DJ has tagged: every track placed by how it sounds, lit by whatever you choose, with the station's own airplay drawn over it and each track's full record a click away. It's the DJ's understanding of your library, laid out in one picture."
       current="/manual/observatory"
     >
       <section className="bs-section">
@@ -28,26 +28,45 @@ export default function Observatory() {
 
       <section className="bs-section">
         <p className="bs-eyebrow">THE MAP</p>
-        <h2>Placed by genre, lit by energy.</h2>
+        <h2>Placed by sound, lit by your choice.</h2>
         <p>
-          Each track is a point, clustered near others in its genre. Colour runs from a quiet tone to the
-          theme&apos;s accent by energy: calmer tracks dim, higher-energy tracks bright. The sky is always night,
+          Each track is a point. Once the station has analysed enough audio, points sit by how they sound, so
+          tracks that sound alike sit together whatever their genre; until then they cluster by genre, and the
+          header says which. Colour runs from a quiet tone to the theme&apos;s accent. The sky is always night,
           drawn in your theme&apos;s own colours. Faint lines wire each track to its nearest neighbour in the
           same scene. Scroll to zoom, drag to pan.
         </p>
         <p>
           The left rail recolours and filters the whole map live. Recolour by <strong>energy</strong>,{' '}
-          <strong>tag confidence</strong>, <strong>tag source</strong>, <strong>acoustic analysis</strong>, or
-          the acoustic signals the DJ now hears: <strong>loudness</strong>, <strong>pace</strong>, and{' '}
-          <strong>voice</strong> (vocal vs instrumental). Filter by scene, mood, energy band, or tag source, or
-          search by title, artist, or album. The panels on the right keep a running read of whatever is in view:
-          the energy split, the mood field, tempo and loudness histograms, a Camelot key wheel, and the
-          major/minor and vocal/instrumental balance.
+          <strong>tag confidence</strong>, <strong>tag source</strong>, <strong>acoustic analysis</strong>,{' '}
+          <strong>loudness</strong>, <strong>pace</strong>, <strong>voice</strong> (vocal vs instrumental),{' '}
+          <strong>era</strong> (the recording year), or the station&apos;s own history: <strong>plays</strong>{' '}
+          (how often it has aired) and <strong>last aired</strong> (bright for just now, cooling over a year).
+          A hollow point is one the mode has nothing for: never aired, no year, not measured. Filter by scene,
+          mood, energy, decade, airplay (never aired, aired, liked), vocal or instrumental, explicit or clean,
+          or tag source.
+        </p>
+        <p>
+          Search <strong>by name</strong> for a title, artist, or album, or <strong>by sound</strong>: describe
+          what you hear (&ldquo;rainy piano&rdquo;, &ldquo;warm tape hiss&rdquo;) and the map narrows to the
+          tracks that match it. Sound search needs the heavy analyzer, and says so when it isn&apos;t there.
+        </p>
+        <p>
+          The panels on the right keep a running read of whatever is in view: airplay and the most-aired tracks,
+          the energy split, the mood field, tempo and loudness histograms, a Camelot key wheel, the
+          major/minor and vocal/instrumental balance, decades and scenes. Every count there is also a filter:
+          press a bar, or a key on the wheel, to narrow the map to it, and press it again to let go.{' '}
+          <strong>RESET DIAL</strong> clears everything at once and shows how many filters are on.
         </p>
         <p>
           Either side folds away to give the map the room: use the buttons at each end of the top bar, or press{' '}
           <strong>[</strong> and <strong>]</strong>. A folded side stays a slim strip that names what it holds,
           and the Observatory remembers the fold next time.
+        </p>
+        <p>
+          With <strong>LIVE</strong> on (top bar), the map shows the station as it plays: a ring on the track on
+          air, numbered rings on what is queued next, and a fading trail through the latest airings. The header
+          names the track on air; press it to fly there.
         </p>
         <ManualFigure
           src="/screenshots/observatory.webp"
@@ -62,22 +81,41 @@ export default function Observatory() {
         <p className="bs-eyebrow">A TRACK UP CLOSE</p>
         <h2>Click a point for its dossier.</h2>
         <p>
-          Selecting a track opens its full record: BPM, musical key, energy, length, mood and last.fm tags,
+          Selecting a track opens its full record: its cover (press it to listen in your own browser, never on
+          air), how often it has aired and when it last did, its likes, BPM, musical key, energy, length, mood
+          and crowd tags,
           tag confidence, loudness, and the acoustic-analysis score. A <strong>song-shape</strong> timeline
           charts the track end to end: its pace curve, structural sections, where the intro ends, the vocal
           passages, and how the key moves over time. Below that sit the track's learned embedding fingerprints,
           the text vector and (when analysed) the audio vector, drawn as heatmaps.
         </p>
         <p>
-          <strong>Mix Next</strong> lists the closest tracks in vector space, the same similarity the DJ
-          leans on when it reaches for what to play next. Those neighbours are wired back onto the map in
-          the accent colour so you can see where they sit; picking one flies the camera to it.
+          <strong>Neighbours</strong> answers three different questions: <strong>sounds like</strong> (nearest
+          by audio, the space the map is drawn from), <strong>reads like</strong> (nearest by tags, scene and
+          crowd words) and <strong>mixes into</strong> (the best tempo and key fits after it, as on the
+          Library&apos;s Mixes tab). The chosen list is wired back onto the map in the accent colour; picking
+          one flies the camera to it.
         </p>
         <p>
-          The dossier isn't just a viewer: <strong>QUEUE ON AIR</strong> pushes the open track straight to
-          the broadcast queue, the same operator pick as the admin console's Search tab. And a selected
-          track rides the URL, so you can bookmark or share a link that opens the Observatory on that exact
-          star.
+          The dossier isn&apos;t just a viewer: <strong>QUEUE ON AIR</strong> pushes the open track straight to
+          the broadcast queue, <strong>LIKE</strong> hearts it as the operator, and <strong>NEVER PLAY</strong>{' '}
+          puts it on the never-play list after a second press (undo it in Library → Blocked).
+        </p>
+        <p>
+          The whole view rides the URL: filters, colour, search, the open track and the camera. Bookmark or
+          share a link and it opens on exactly what you were looking at.
+        </p>
+      </section>
+
+      <section className="bs-section">
+        <p className="bs-eyebrow">SETS</p>
+        <h2>Lasso a corner of the map.</h2>
+        <p>
+          Press <strong>LASSO</strong> (or <strong>L</strong>), or hold Shift, and draw a loop around a region.
+          Everything inside it that the filters leave in view becomes a set: the side panel shows what it is
+          (scenes, moods, tempo range, running time) and lists the tracks. Hold Alt while drawing to add to the
+          set. Save the set as a playlist on your music server, new or appended, and once it&apos;s saved,
+          queue it on air as one block, in order or shuffled. Escape clears the set.
         </p>
         <ManualFigure
           src="/screenshots/observatory-track.webp"
@@ -99,7 +137,9 @@ export default function Observatory() {
           first; a header badge tells you when you are seeing a sample.
         </p>
         <p>
-          The map draws on the GPU at every size, so it stays smooth into the tens of thousands.
+          The map draws on the GPU at every size, so it stays smooth into the tens of thousands. An open map
+          catches up with new plays and likes every few minutes on its own, keeping your view; the refresh
+          button beside MAP SIZE does it now.
         </p>
       </section>
     </ManualPage>

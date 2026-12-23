@@ -5,10 +5,13 @@
 
 import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
+import type { LegacyStemPlayback, RegularStemPlayback } from '../stem-blend.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
 import type { FlowPlayback } from '../../music/sub-flow-playback.js';
+import type { StemBeatsPlayback } from '../stem-beats.js';
+import type { StemBeatsPreview, StemPreparationTiming } from '../../music/stem-beats-extraction.js';
+import type { ClipQa, MixDropReason, SeamAskLapse, SeamOperatorAsk } from '../../schemas/transitions.js';
 
 /** A track's transition-effect flags alone, as transitionAskOf reads them. */
 export type DjGestures = Partial<Record<TransitionEffect | 'washoutAuto', boolean>>;
@@ -100,6 +103,14 @@ export interface MixDrop {
   auto?: true;
 }
 
+// A track a spoken line may back-announce, slimmed to what the stale-link
+// guard (queue/pure.ts shouldDropStaleLink) compares.
+export interface LinkRow {
+  id: string | null;
+  title: string | null;
+  artist: string | null;
+}
+
 // One entry in the queue. `upcoming` holds these before play; `current` and
 // `history` are the same shape with the runtime-stamped startedAt/endedAt/
 // source added.
@@ -167,6 +178,14 @@ export interface QueueItem {
   // on air"): a manual trigger, so the station voice switch does not silence it
   // (voice-policy.ts trackLineVoiceAllowed). Absent on every automatic line.
   introByOperator?: boolean;
+  // The library's BPM and key for this track, read once when it is queued
+  // (push) or, for an untracked play, when it goes on air (#2584). A queued
+  // track usually carries only id/title/artist, and the seam read, polled once
+  // a second, must not search the library, so it reads these. DISPLAY ONLY:
+  // mix decisions keep resolving through queue.mixAnalysisFor, which reads the
+  // library live, so a reanalysis while the track waits still reaches the mix.
+  // Absent on a queue.json written before it, and when the library has no row.
+  libraryMix?: { bpm: number | null; musicalKey: string | null };
   intent?: string | null;
   introScript?: string | null;
   // Persist the one-label pass so retries/recovery cannot eat a second label
@@ -201,7 +220,18 @@ export interface QueueItem {
   // takeover that has since expired or a grid edited meanwhile would change
   // the answer for a moment in the past.
   showKey?: string | null;
-  linkPrev?: { id: string | null; title: string | null; artist: string | null } | null;
+  linkPrev?: LinkRow | null;
+  // The other rows a listener request intro's prompt showed behind it: the
+  // track on air and each upcoming AI pick and listener request, never an
+  // operator's row (queue/pure.ts requestIntroSeesRow), read with linkPrev when
+  // the prompt was built (queue.requestIntroAhead). shouldDropStaleLink judges
+  // the line against each of them, not only linkPrev, because the request
+  // agent is shown the track on air and the notes of every queued pick
+  // (#2610), on whole words where linkPrev is a substring test. Never a
+  // source of names the line may say (introNames, introCredits, trackNames
+  // read linkPrev only). Absent on legacy snapshots and on links, which are
+  // judged on linkPrev alone.
+  linkSeen?: LinkRow[] | null;
   // Epoch ms of the air moment this item's link was WRITTEN against — stamped
   // only when the generator actually handed the model a clock to speak
   // (queue/pure.ts linkClockAt), so an item with no stamp made no claim about
@@ -290,6 +320,27 @@ export interface QueueItem {
   // is pre-rendered) and it cues in past the head the clip already played.
   stemBlend?: ClipSeamCues & {
     clipPath: string;
+    leadPath?: string;
+    entryPath?: string;
+    leadOutputAt?: number;
+    entryOutputAt?: number;
+    splitPublicationPending?: boolean;
+    clipSec?: number;
+    // Absent on saved Legacy Stem Blend queue snapshots.
+    kind?: 'stem-blend' | 'stem-beats';
+    // Retain which Stem Blend setting path produced the seam for Desk reporting.
+    // Older persisted blends have no mode and are Legacy by definition.
+    mode?: 'legacy' | 'new-style';
+    regular?: RegularStemPlayback;
+    legacyTiming?: LegacyStemPlayback;
+    beatsPlayback?: StemBeatsPlayback;
+    incomingTrackId?: string;
+    // Source-bound extracted windows retained briefly for the Mixing Desk.
+    preview?: StemBeatsPreview;
+    prepTiming?: StemPreparationTiming;
+    // The clip verifier's reading of this clip (#2636 step 1, log only).
+    // Absent: not measured. Read back through parseClipQa, never trusted raw.
+    qa?: ClipQa;
     // Persist the provisional exit so restart recovery can undo it exactly.
     originalExit?: Pick<Track, 'washout' | 'washoutAuto' | 'washoutDelay' | 'loop' | 'loopBar' | 'crossSec'>;
   } | null;

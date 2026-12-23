@@ -1,0 +1,144 @@
+// Admin desk reads must be scoped to the live desk and use stored waveforms.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import test, { after } from 'node:test';
+
+process.env.ADMIN_USER = 'desk-test';
+process.env.ADMIN_PASS = 'desk-test-password';
+const express = (await import('express')).default;
+const library = await import('../src/music/library.js');
+const db = await import('../src/music/library-db.js');
+const { fineLevelsBlob } = await import('../src/music/fine-levels.js');
+await library.load();
+const { queue } = await import('../src/broadcast/queue.js');
+const { router } = await import('../src/routes/mixing-desk.js');
+const app = express();
+app.use(router);
+const server = createServer(app);
+await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/now-playing`;
+const auth = { Authorization: 'Basic ' + Buffer.from('desk-test:desk-test-password').toString('base64') };
+const routes = ['waveform-peaks?id=a', 'visual-events?id=a', 'stem-mix-peaks?clip=x',
+  ...['stem-beats-preview', 'stem-beats-preview-peaks', 'stem-blend-preview', 'stem-blend-preview-peaks']
+    .map(r => r + '?outgoingId=a&incomingId=b&role=outgoing&stem=drums')];
+const get = (route: string, authorized = true) => fetch(base + '/' + route, { headers: authorized ? auth : {} });
+after(async () => {
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  db.close();
+});
+
+test('every desk route requires admin authentication', async () => {
+  for (const route of [...routes, 'queue-status']) assert.equal((await get(route, false)).status, 401, route);
+});
+
+test('absent tracks and unprepared pairs cannot expose audio', async () => {
+  for (const route of routes) assert.equal((await get(route)).status, 404, route);
+  for (const route of routes.slice(3)) {
+    assert.equal((await get(route.replace('role=outgoing', 'role=invalid'))).status, 400);
+  }
+});
+
+test('the desk overlaps two tracks by the seam the queue forecasts', async () => {
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  // The on-air track's exit, as visual-events reports it for the desk.
+  const overlap = async (outgoing: Record<string, unknown>, incoming: Record<string, unknown> = {}) => {
+    queue.current = { track: { id: 'a', crossSec: 6 }, ...outgoing } as unknown as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' }, ...incoming }] as unknown as typeof queue.upcoming;
+    const response = await get('visual-events?id=a');
+    assert.equal(response.status, 200);
+    const body = await response.json() as { deckAudio: { id: string; crossSec: number }[] };
+    return body.deckAudio.find(row => row.id === 'a')?.crossSec;
+  };
+  try {
+    assert.equal(await overlap({ gridCrossSec: 4 }), 4, 'a grid cross shorter than the stamp');
+    assert.equal(await overlap({ gridCrossSec: 9 }), 6, 'the mixer takes the shorter of grid and stamp');
+    assert.equal(await overlap({ gridCrossSec: 0 }), 6, 'a grid cross of 0 is no grid cross');
+    assert.equal(await overlap({}, { bedded: true, bedDelaySec: 3 }), 0, 'a bed before the next track');
+    assert.equal(await overlap({}, { pauseDelaySec: 12 }), 0, 'a pause-and-talk break before it');
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
+test('queue readiness answers only for pairs still adjacent, and only an armed clip stays verified', async () => {
+  for (const id of ['qa', 'qb', 'qc']) db.upsertTrackMeta(id, { title: id });
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  type Row = { id: string; outgoingId: string | null; blend: string; stemBeats: string };
+  const read = async () => (await (await get('queue-status')).json() as Row[])
+    .map(({ id, outgoingId, blend, stemBeats }) => ({ id, outgoingId, blend, stemBeats }));
+  try {
+    const a = { track: { id: 'qa' }, stemBlend: { kind: 'stem-blend', incomingTrackId: 'qb' } };
+    const b = { track: { id: 'qb' }, stemSeam: true };
+    const c = { track: { id: 'qc' } };
+    queue.current = a as unknown as typeof queue.current;
+    queue.upcoming = [b, c] as unknown as typeof queue.upcoming;
+    // The first read starts the background measurement and answers what it had.
+    await read();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(await read(), [
+      { id: 'qb', outgoingId: 'qa', blend: 'verified', stemBeats: 'unavailable' },
+      { id: 'qc', outgoingId: 'qb', blend: 'unavailable', stemBeats: 'unavailable' },
+    ]);
+    // The clip is pulled: the cached row no longer says verified.
+    delete (b as { stemSeam?: boolean }).stemSeam;
+    assert.equal((await read())[0]?.blend, 'unknown');
+    // The order changes: neither measured pair is adjacent now.
+    queue.upcoming = [c, b] as unknown as typeof queue.upcoming;
+    assert.deepEqual(await read(), []);
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});
+
+test('a track with stored 25 ms levels draws them, so its kicks show', async () => {
+  db.upsertTrackMeta('fa', { title: 'FA' });
+  // 10 s: a kick every 500 ms (frame 0, 20, 40, …) 25 dB over the body.
+  const levels = new Uint8Array(400).map((_, frame) => frame % 20 === 0 ? 230 : 150);
+  db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ?, decoded_duration_ms = ?, fine_levels = ? WHERE id = ?')
+    .run(JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: Array(8).fill(-100) } }), 10_000,
+      fineLevelsBlob({ frameMs: 25, floorDb: -80, levels }), 'fa');
+  const current = queue.current;
+  try {
+    queue.current = { track: { id: 'fa' } } as typeof queue.current;
+    const result = await (await get('waveform-peaks?id=fa')).json() as { peaks: number[]; scale: string; durationSec: number };
+    assert.equal(result.scale, 'rms');
+    assert.equal(result.durationSec, 10);
+    assert.equal(result.peaks.length, 2000);
+    // 5 ms a bar: the kick at 0 ms, and the body 250 ms later.
+    assert.ok(result.peaks[0]! > 0.9, `kick ${result.peaks[0]}`);
+    assert.ok(result.peaks[50]! < 0.2, `body ${result.peaks[50]}`);
+  } finally {
+    queue.current = current;
+  }
+});
+
+test('waveforms use the stored curve and report missing measurements', async () => {
+  db.upsertTrackMeta('a', { title: 'A' });
+  db.upsertTrackMeta('b', { title: 'B' });
+  const current = queue.current;
+  const upcoming = queue.upcoming;
+  try {
+    queue.current = { track: { id: 'a' } } as typeof queue.current;
+    queue.upcoming = [{ track: { id: 'b' } }] as typeof queue.upcoming;
+    let response = await get('waveform-peaks?id=a');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { peaks: null, reason: 'not-measured', beatsMs: [], downbeatsMs: [] });
+    const curve = JSON.stringify({ whole: { startMs: 3000, stepMs: 1000, lufs: [-300, -240, -200] } });
+    db.requireDb().prepare('UPDATE tracks SET loudness_curve_json = ? WHERE id = ?').run(curve, 'a');
+    response = await get('waveform-peaks?id=a');
+    const result = await response.json() as { peaks: number[]; scale: string };
+    assert.equal(result.scale, 'loudness');
+    assert.ok(result.peaks.length > 0);
+    assert.ok(result.peaks.every(n => Number.isFinite(n)));
+    for (const route of routes.slice(3)) assert.equal((await get(route)).status, 404);
+  } finally {
+    queue.current = current;
+    queue.upcoming = upcoming;
+  }
+});

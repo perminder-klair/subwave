@@ -35,10 +35,13 @@
 import { createHash } from 'node:crypto';
 import * as db from '../library-db.js';
 import { promptVocabHash } from '../embeddings.js';
-import { activeModelLabel, fallbackLeg } from '../../llm/provider.js';
+import { fallbackLeg } from '../../llm/provider.js';
+import { tagModelLabel } from './tag-model-label.js';
+import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
 import { TAGGER_CONTRACT_VERSION, type TaggableSong, type TagResult } from '../tagger-core.js';
 import { formatEvidence } from '../tagger-evidence.js';
 import { hasTaggerSoundWords, taggerAcoustics } from '../sound-line.js';
+import { selectReask } from './reask-policy.js';
 
 export function tagInputFor(t: db.TrackRecord): TaggableSong {
   return {
@@ -67,8 +70,8 @@ export function tagPromptStamp(): string {
 // probe finds the fallback unreachable, the run drops its label and asks
 // those rows again through the primary, so they are work this count misses.
 export function tagModelLabels(): string[] {
-  const labels = [activeModelLabel()];
-  const fb = fallbackLeg();
+  const labels = [tagModelLabel()];
+  const fb = fallbackLeg(TAG_CALL_KIND);
   if (fb && !labels.includes(fb.label)) labels.push(fb.label);
   return labels;
 }
@@ -116,15 +119,39 @@ export function recordTagAnswer(
   return 'tagged';
 }
 
-// The untagged ids whose marker still matches what this run would ask, under
-// any of the run's models (dual-LLM mode stamps each leg's own label).
+// Whether a stored untaggable mark still matches what a run would ask `t` now,
+// under any of the run's models (dual-LLM mode stamps each leg's own label).
+// The one staleness rule: the run's start, its re-ask after the analysis
+// (reask-policy.ts) and the schedule's work count all go through it.
+function untaggableMarkHolds(t: db.TrackRecord, key: string, promptHash: string, models: string[]): boolean {
+  const input = tagInputFor(t);
+  return models.some(m => untaggableKey(input, promptHash, m) === key);
+}
+
+// The untagged ids whose marker still matches what this run would ask.
 export function rememberedUntaggable(promptHash: string, models: string[]): Set<string> {
   const out = new Set<string>();
   for (const { id, key } of db.untaggableMarks()) {
     const t = db.getTrack(id);
     if (!t) continue;
-    const input = tagInputFor(t);
-    if (models.some(m => untaggableKey(input, promptHash, m) === key)) out.add(id);
+    if (untaggableMarkHolds(t, key, promptHash, models)) out.add(id);
   }
   return out;
+}
+
+// The tracks of `scope` a run asks again after its analysis (reask-policy.ts),
+// read from the library as it stands now.
+export function reaskAfterAnalysis(
+  scope: readonly string[], couldNotTell: ReadonlySet<string>, promptHash: string, models: string[],
+): string[] {
+  const marks = new Map(db.untaggableMarks().map(m => [m.id, m.key]));
+  return selectReask(
+    scope,
+    couldNotTell,
+    marks,
+    (id, key) => {
+      const t = db.getTrack(id);
+      return !t || untaggableMarkHolds(t, key, promptHash, models);
+    },
+  );
 }

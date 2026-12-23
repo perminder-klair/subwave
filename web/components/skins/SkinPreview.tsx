@@ -121,27 +121,17 @@ function DriftPreview() {
   );
 }
 
-function SubampPreview() {
+// Glass: two rows of big type cross a fogged room, and the lens in the middle
+// is the one clear spot, ringed by the track's progress.
+function GlassPreview() {
   return (
-    <div className="flex h-full w-full flex-col gap-1 bg-[color-mix(in_oklab,var(--bg)_88%,var(--ink))] p-2.5">
-      <div className="flex items-center gap-1 border border-ink bg-linear-to-r from-accent-soft to-field px-1 py-[3px]">
-        <span className="size-[3px] bg-vermilion" />
-        <span className="h-px flex-1 bg-ink/40" />
-        <span className="h-[3px] w-1 bg-ink/40" />
-      </div>
-      <div className="flex items-center gap-1.5 border border-ink bg-bg px-1.5 py-1">
-        <span className="font-mono text-[7px] leading-none font-bold text-vermilion">128</span>
-        <EqRow className="h-4 flex-1 justify-end" />
-      </div>
-      <div className="flex items-center gap-1.5 border border-ink bg-bg px-1.5 py-1">
-        <span className="size-2 rounded-full border border-ink" />
-        <span className="h-px flex-1 bg-muted" />
-      </div>
-      <div className="grid flex-1 content-start gap-[3px] border border-ink bg-bg p-1.5">
-        <span className="h-[3px] w-full bg-ink" />
-        <span className="h-[3px] w-4/5 bg-muted" />
-        <span className="h-[3px] w-3/5 bg-muted" />
-      </div>
+    <div className="relative h-full w-full overflow-hidden bg-[radial-gradient(60%_50%_at_25%_30%,var(--accent),transparent),radial-gradient(55%_50%_at_80%_75%,var(--accent-2),transparent)]">
+      <div className="absolute inset-0 bg-bg/75" />
+      <span className="absolute top-[26%] -left-1 h-[14%] w-[110%] bg-ink" />
+      <span className="absolute top-[48%] -left-1 h-[14%] w-[110%] bg-vermilion" />
+      <span className="absolute top-[18%] left-1/2 aspect-square h-[52%] -translate-x-1/2 rounded-full border border-ink/40 bg-bg/70 shadow-md" />
+      <span className="absolute top-[41%] left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-ink" />
+      <span className="absolute bottom-2 left-1/2 h-2 w-1/2 -translate-x-1/2 rounded-full border border-ink/40 bg-bg/40" />
     </div>
   );
 }
@@ -469,7 +459,7 @@ const PREVIEWS: Record<string, () => ReactNode> = {
   classic: ClassicPreview,
   unit: UnitPreview,
   drift: DriftPreview,
-  subamp: SubampPreview,
+  glass: GlassPreview,
   tty: TtyPreview,
   platter: PlatterPreview,
   axo: AxoPreview,

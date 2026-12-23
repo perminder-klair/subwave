@@ -31,6 +31,10 @@ export interface SetupConfig {
   music?: unknown;
   // ISO timestamp written when the wizard saves successfully.
   setupCompletedAt?: string;
+  // ISO timestamp set when the first completed setup armed the station's first
+  // analysis run, cleared once it starts (setup/first-analysis.ts). Set only
+  // while a run is still owed.
+  firstAnalysisArmedAt?: string;
   navidromePolicy?: typeof NAVIDROME_PROFILE_POLICY;
 }
 
@@ -84,10 +88,6 @@ export async function storedNavidrome(): Promise<{ url: string; user: string; pa
   if (currentSelection().mode !== 'router') return config.navidrome;
   return resolveNavidrome((await loadSetupConfig()).navidrome, NAVIDROME_ENV_ENABLED);
 }
-
-// Kept for callers that previously invalidated the (now-removed) cache.
-// No-op — every read is fresh from disk.
-export function clearSetupConfigCache() {}
 
 // Apply freshly-saved Navidrome creds to the LIVE config so Subsonic calls use
 // them without a restart. Shared by the onboarding wizard's save and the admin

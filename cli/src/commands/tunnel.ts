@@ -10,7 +10,7 @@
 // The docker work is in ../tunnel.ts. This file is prompts and output only.
 
 import { detectCompose } from '../compose.ts';
-import { dockerDaemonOk } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { exitIfCancelled, ok, warn, err, info, muted, header, p, pc, pauseForEnter } from '../ui.ts';
 import {
   caddyServesTunnelEdge,
@@ -44,7 +44,7 @@ const DIRECTORY_URL = 'https://www.getsubwave.com/stations';
 const DASHBOARD_HINT =
   'Cloudflare dashboard → Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared)';
 
-export interface TunnelStartOpts {
+interface TunnelStartOpts {
   quick?: boolean;
   token?: string;
   url?: string;
@@ -90,10 +90,7 @@ export async function runTunnelStop(opts: { forget?: boolean } = {}): Promise<vo
 
 // Returns false when nothing was started, so the one-shot caller can exit 1.
 export async function runTunnelStart(opts: TunnelStartOpts = {}): Promise<boolean> {
-  if (!dockerDaemonOk()) {
-    err('docker is not reachable — start the docker daemon first.');
-    return false;
-  }
+  if (reportDockerProblem()) return false;
   const compose = detectCompose();
   if (compose.env === 'down') {
     err('the station is not running — `subwave start` first.');
@@ -106,7 +103,7 @@ export async function runTunnelStart(opts: TunnelStartOpts = {}): Promise<boolea
   }
   if (!caddyServesTunnelEdge()) {
     err(`the Caddy edge has no tunnel listener on ${tunnelUpstream()}.`);
-    muted('Its image predates it, or a Caddyfile of your own is mounted over the bundled one.');
+    muted('Its compose file or image predates the tunnel network, or a Caddyfile of your own is mounted over the bundled one.');
     muted('Run `subwave update` (or add the tunnel listener from docker/Caddyfile to yours), then try again.');
     return false;
   }
@@ -222,19 +219,20 @@ async function startNamed(token: string, url: string): Promise<boolean> {
   saveTunnel(token, url);
   ok(`on the internet at ${pc.bold(url)}`);
   await checkIngress();
-  muted('After a reboot docker may start it before Caddy, and then it stays down: `subwave status` shows it, and any `subwave start`, `restart`, `update` or `tunnel start` brings it back.');
   printExposure();
-  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and \`subwave restart\`, so share and tune-in links use this address.`);
+  muted(`Set ${pc.bold(`SITE_URL=${url}`)} in .env and run \`subwave restart all\`, so share and tune-in links use this address.`);
   info(`To appear in the station directory, submit ${url} at ${DIRECTORY_URL}`);
   return true;
 }
 
 // A named tunnel's hostnames are set in the Cloudflare dashboard, which the CLI
 // can't see except through what cloudflared logs once it connects. One made
-// before #2462 points at host.docker.internal, which the tunnel can't reach
-// from Caddy's namespace, so the station would answer 502 at its public
-// address. cloudflared applies a dashboard edit live, so this warns and leaves
-// the tunnel running. Silent when the configuration never shows up in time.
+// before #2513 points at http://127.0.0.1:8080, and one before #2462 at
+// host.docker.internal; from the tunnel network the first is cloudflared's own
+// loopback and the second the host, so the station would answer 502 at its
+// public address. cloudflared applies a dashboard edit live, so this warns and
+// leaves the tunnel running. Silent when the configuration never shows up in
+// time.
 async function checkIngress(): Promise<void> {
   const { value: services } = await waitForTunnel(tunnelIngressServices, 10_000);
   const upstream = tunnelUpstream();
@@ -255,14 +253,17 @@ function printExposure(): void {
   muted('`subwave tunnel stop` makes it private again.');
 }
 
-// After `subwave start`, `restart` or `update`: anything that can recreate or
-// restart Caddy also cuts the tunnel off from it, so put it back, and say so.
-// Silent when there was nothing to do.
+// After `subwave start`, `restart` or `update`: resume a tunnel `subwave stop`
+// paused, and put back a #2462 one that a recreated or restarted Caddy cut off,
+// and say so. Silent when there was nothing to do.
 export function reportTunnelRepair(opts: { resume?: boolean } = {}): void {
   const r = repairTunnel(opts);
   if (!r) return;
   if (r.kind === 'reattached' || r.kind === 'resumed') {
     ok(`tunnel back up${r.url ? ` — ${pc.bold(r.url)}` : ''}`);
+  } else if (r.kind === 'moved') {
+    ok(`tunnel back up on the tunnel network${r.url ? ` — ${pc.bold(r.url)}` : ''}`);
+    muted('It now stays connected when Caddy restarts, and comes back by itself after a reboot.');
   } else if (r.kind === 'closed') {
     warn('quick tunnel closed — it lost the Caddy edge, and its address can\'t be kept.');
     muted('`subwave tunnel start --quick` opens a new one.');

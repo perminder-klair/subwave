@@ -29,18 +29,27 @@ let reply: string | 'hang' | 'drop' = YES;
 const missing = new Set<string>();
 // How long the mixer keeps answering after it is told to restart.
 let restartDelayMs = 0;
+// Whether the mixer is up. A restart takes it down and comeBack() brings it up,
+// on the same bound port: closing the port and binding the number again lets
+// another test process take it in between under parallel runs (run-tests.ts,
+// #2576). restartLiquidsoap reads this through _setMixerReachableForTests, and
+// a connection while down is reset, which the client sees as it sees a refusal.
+let up = true;
 const held: Socket[] = [];
 const commands: string[] = [];
 
 function handle(socket: Socket) {
   socket.on('error', () => {});
+  if (!up) {
+    socket.resetAndDestroy();
+    return;
+  }
   socket.once('data', (data) => {
     const command = data.toString().trim();
     commands.push(command);
     if (command === 'restart') {
-      // The port going down is what proves a restart landed.
-      const server = mixer;
-      const down = () => { socket.destroy(); server.close(); };
+      // The mixer going down is what proves a restart landed.
+      const down = () => { up = false; socket.destroy(); };
       if (restartDelayMs > 0) setTimeout(down, restartDelayMs);
       else down();
       return;
@@ -58,21 +67,29 @@ function handle(socket: Socket) {
   });
 }
 
-let mixer: Server = createServer(handle);
-await new Promise<void>(resolve => mixer.listen(0, '127.0.0.1', resolve));
+// A bind that fails rejects, rather than throwing from an unheard 'error' event
+// and leaving the await pending.
+const listen = (server: Server) => new Promise<void>((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', () => {
+    server.off('error', reject);
+    resolve();
+  });
+});
+const mixer: Server = createServer(handle);
+await listen(mixer);
 const address = mixer.address();
 if (!address || typeof address === 'string') throw new Error('mixer has no TCP port');
 const PORT = address.port;
-const listen = async () => {
-  mixer = createServer(handle);
-  await new Promise<void>(resolve => mixer.listen(PORT, '127.0.0.1', resolve));
-};
+// The mixer back from a restart.
+const comeBack = () => { up = true; };
 
 process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = String(PORT);
 const base = createTempDir(join(tmpdir(), 'subwave-library-mount-'));
 
-const { pathReadable, restartLiquidsoap } = await import('../src/broadcast/liquidsoap-control.js');
+const { pathReadable, restartLiquidsoap, _setMixerReachableForTests } = await import('../src/broadcast/liquidsoap-control.js');
+_setMixerReachableForTests(() => up);
 const {
   libraryMountProven, libraryMountStands, mixerReadablePath, onLibraryMountLost, proveLibraryMount,
   _resetLibraryMount, _setReproveAfterRestartMs,
@@ -98,6 +115,7 @@ beforeEach(() => {
   reply = YES;
   missing.clear();
   restartDelayMs = 0;
+  up = true;
   commands.length = 0;
   lost = 0;
   root = join(base, `mount-${(run += 1)}`);
@@ -107,6 +125,7 @@ beforeEach(() => {
 
 after(async () => {
   _resetLibraryMount();
+  _setMixerReachableForTests(null);
   delete process.env.MUSIC_LIBRARY_PATH;
   for (const socket of held) socket.destroy();
   await new Promise<void>(resolve => mixer.close(() => resolve()));
@@ -177,12 +196,12 @@ test('a mixer that never answers is given up on, and streams', async () => {
 });
 
 test('a mixer that is down streams', async () => {
-  await new Promise<void>(resolve => mixer.close(() => resolve()));
+  up = false;
   try {
     assert.equal((await proveLibraryMount())?.state, 'unknown');
     streams();
   } finally {
-    await listen();
+    comeBack();
   }
 });
 
@@ -268,13 +287,13 @@ test('a mixer restart drops the proof before the restart is even sent', async ()
   streams();
   await restarting;
   streams();
-  await listen();
+  comeBack();
 });
 
 test('the mixer that comes back with the mount proves it again, and the coast keeps its paths', async () => {
   await proveLibraryMount();
   await restartLiquidsoap();
-  await listen();
+  comeBack();
 
   await proveLibraryMount();
   playsLocal();
@@ -284,7 +303,7 @@ test('the mixer that comes back with the mount proves it again, and the coast ke
 test('the mixer that comes back without the mount streams, and the coast is told', async () => {
   await proveLibraryMount();
   await restartLiquidsoap();
-  await listen();
+  comeBack();
 
   reply = NO;
   await proveLibraryMount();
@@ -299,7 +318,7 @@ test('a yes asked before a restart says nothing about the mixer after it', async
 
   reply = YES;
   await restartLiquidsoap();
-  await listen();
+  comeBack();
   held.pop()?.end(YES);
   await asking;
 
@@ -320,7 +339,7 @@ test('a proof answered while a restart is under way goes once the restart lands'
     streams();
   } finally {
     await restarting.catch(() => {});
-    await listen();
+    comeBack();
   }
 });
 
@@ -328,7 +347,7 @@ test('the mixer is proven again on its own after a restart, with nobody asking',
   _setReproveAfterRestartMs(200);
   await proveLibraryMount();
   await restartLiquidsoap();
-  await listen();
+  comeBack();
   commands.length = 0;
   streams();
 
@@ -396,9 +415,11 @@ test('a pick goes local only on the mixer\'s yes to its own file', async () => {
 });
 
 test('a file the mixer\'s copy lacks streams, and the mount stays proven for the rest', async () => {
-  // Proven first, on SONG: the walk's sample is whichever file readdir lists
-  // last, and on ext4 that would be the file the mixer lacks.
-  assert.equal((await proveLibraryMount())?.sample, join(root, SONG));
+  // Prove first, on SONG, before adding the narrower mixer-only miss. Otherwise
+  // findSample may choose OTHER as its sample and leave the mount unproven.
+  const proof = await proveLibraryMount();
+  assert.equal(proof?.sample, join(root, SONG));
+  assert.equal(libraryMountProven(root), true);
   put(join(root, OTHER));
   missing.add(join(root, OTHER));
   assert.equal(getLocalPath(other), `${root}/${OTHER}`, 'the proof alone would have sent it local');
@@ -458,7 +479,7 @@ test('a yes from the mixer a restart replaced streams the pick, even once the ne
 
   reply = YES;
   await restartLiquidsoap();
-  await listen();
+  comeBack();
   await proveLibraryMount();
   held.pop()?.end(YES);
 
@@ -475,7 +496,7 @@ test('the proof the drain checks as it writes is the standing one', async () => 
     assert.equal(libraryMountStands(), false, 'a restart drops it before it is sent');
   } finally {
     await restarting.catch(() => {});
-    await listen();
+    comeBack();
   }
 });
 

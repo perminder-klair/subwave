@@ -37,15 +37,11 @@ export function LyricsCard({ data, form, setForm }: LyricsPartProps) {
             options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
           />
           <div className="field-hint">
-            Shows the playing song&apos;s synced lyrics on the Classic skin (large, beside the track)
-            and the Drift skin (the centre of the page), each line lighting up as it is sung. A
-            listener can hide them with the lyrics button beside the track, or <code>L</code>.
-            Tracks with only untimed lyrics show none. Off hides them and refuses{' '}
-            <code>GET /lyrics/current</code>. On republishes the lyric text to anyone who can open
-            the player, and each track costs one lyrics lookup on your music server (cached
-            briefly, shared by every listener). If a track&apos;s lyrics run early or late, open their
-            timing controls (beside ♪ Lyrics) in a browser signed in here to fix that track for
-            every listener.
+            Shows the playing song&apos;s synced lyrics on the Classic and Drift skins, each line lighting
+            as it is sung. A listener can hide them with the lyrics button or <code>L</code>. Tracks with
+            only untimed lyrics show none. On publishes the lyric text to anyone who can open the player
+            and costs one lookup per track on your music server. If a track runs early or late, fix its
+            timing from the controls beside ♪ Lyrics in a browser signed in here.
           </div>
         </div>
         <div className="field">

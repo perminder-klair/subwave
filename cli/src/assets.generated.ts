@@ -60,6 +60,14 @@ services:
         condition: service_healthy
     ports:
       - "\${CADDY_PORT:-7700}:80"
+    # The compose network, and the tunnel network below that \`subwave tunnel\`'s
+    # cloudflared joins. The tunnel listener (docker/Caddyfile :8080) trusts
+    # only that network's container range, handed to it here.
+    networks:
+      - default
+      - tunnel
+    environment:
+      - SUBWAVE_TUNNEL_PEERS=\${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
     volumes:
       - caddy-data:/data
       - caddy-config:/config
@@ -315,8 +323,9 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only): point at a CUDA wheel index and layer
-        # on docker-compose.tts-heavy-gpu.yml. See docs/gpu-tts.md.
+        # GPU: layer on docker-compose.tts-heavy-gpu.yml, which pulls the
+        # published subwave-tts-heavy-cuda image. These two are for a local
+        # build against a wheel index of your own. See docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin (no sm_120
         # kernels), e.g. CHATTERBOX_TORCH_SPEC="torch==2.9.1 torchaudio==2.9.1".
@@ -452,6 +461,32 @@ services:
       - *stems-mount
       # Persist the CLAP/Demucs HF cache across recreates.
       - analyzer-cache:/opt/analyzer/hf-cache
+
+# Caddy and \`subwave tunnel\`'s cloudflared, nothing else (#2513). cloudflared
+# runs outside this project and joins it by name, so it depends on no other
+# container: at boot it starts whenever docker gets to it and finds Caddy by
+# name once Caddy is up, and a Caddy restart or recreate leaves it connected.
+# The subnet is fixed so the tunnel listener can trust its peers by address,
+# and containers draw only from \`ip_range\`, the upper half. Traffic from this
+# host arrives from the gateway, so the gateway is pinned to the subnet's
+# first address, outside that range: left to docker it is the range's first
+# address, and the host would be trusted. Outside docker's default pools
+# (172.17-31.x, 192.168.x). If it clashes with a network of yours, set all
+# three in .env, then \`docker network rm sub-wave-tunnel-net\` with the stack
+# down and the tunnel stopped. \`docker compose down\` leaves the network while
+# the tunnel runs ("Resource is still in use"). IPv4 only, whatever the
+# daemon's default network options say: the listener trusts the peers by their
+# IPv4 range, so a tunnel reaching Caddy over IPv6 would have every listener's
+# CF-Connecting-IP dropped and share one address.
+networks:
+  tunnel:
+    name: sub-wave-tunnel-net
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: \${SUBWAVE_TUNNEL_SUBNET:-10.217.250.0/29}
+          gateway: \${SUBWAVE_TUNNEL_GATEWAY:-10.217.250.1}
+          ip_range: \${SUBWAVE_TUNNEL_PEERS:-10.217.250.4/30}
 
 volumes:
   caddy-data:
@@ -755,7 +790,8 @@ services:
       provenance: false
       sbom: false
       args:
-        # GPU opt-in (source build only) — see docs/gpu-tts.md.
+        # GPU: docker-compose.tts-heavy-gpu.yml pulls subwave-tts-heavy-cuda;
+        # these are for a local build of your own — see docs/gpu-tts.md.
         CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
         # RTX 50-series only: override chatterbox's torch==2.6.0 pin.
         CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
@@ -877,389 +913,56 @@ volumes:
   analyzer-cache:
 `;
 
-// docker-compose.dev.yml
-export const COMPOSE_DEV_YML = `# SUB/WAVE — dev compose (local smoke test): Broadcast, Controller, analyzer and docker-socket-proxy.
-# The Next.js UI runs separately via \`cd web && npm run dev\` for hot reload.
-# State + sounds + radio.liq are bind-mounted so dev cycles need no rebuilds.
-
-x-state: &state-mount \${STATE_DIR:-./state}:/var/sub-wave
-# Optional host relocation for the stem cache (STEMS_DIR in .env). The
-# container path is fixed because compose cannot know which station is active;
-# SUBWAVE_STEMS_DIR hands that path to the controller and the broadcast
-# entrypoint, which re-append the per-station segment under it. Unset leaves
-# the cache under the state dir, exactly as before.
-x-stems: &stems-mount \${STEMS_DIR:-\${STATE_DIR:-./state}/stems}:/var/sub-wave/stems
-
-# Cap container log growth (10m × 3 ≈ 30MB/service).
-x-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
-services:
-  # -------------------------------------------------------------------------
-  # BROADCAST — icecast2 + liquidsoap in one container
-  # -------------------------------------------------------------------------
-  # Icecast exposed on :7702 for direct dev access; liquidsoap stays internal.
-  broadcast:
-    image: ghcr.io/perminder-klair/subwave-broadcast:\${SUBWAVE_VERSION:-latest}
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.broadcast
-      # No build attestations: BuildKit stamps each one fresh, and with the
-      # containerd image store that gives an unchanged, fully cached image a
-      # NEW id on every build. \`up -d --build controller\` rebuilds broadcast
-      # as a dependency, so the new id recreated the mixer and dropped every
-      # listener on a controller-only deploy. Published images keep theirs
-      # (publish-images.yml builds separately).
-      provenance: false
-      sbom: false
-    # No \`platform:\` pin. On Apple Silicon, forcing linux/amd64 routes
-    # liquidsoap through emulation where clock_nanosleep fails
-    # (\`Unix.Unix_error(EUNKNOWNERR 0)\`) — the clock loop dies on every boot
-    # and Icecast gets no source. The base is multi-arch; build natively.
-    container_name: sub-wave-broadcast
-    restart: unless-stopped
-    logging: *default-logging
-    ports:
-      - "7702:7702"
-    environment:
-      # Optional — blank means random values generated on first boot and
-      # persisted to state/icecast-secrets.env.
-      - ICECAST_SOURCE_PASSWORD=\${ICECAST_SOURCE_PASSWORD:-}
-      - ICECAST_ADMIN_PASSWORD=\${ICECAST_ADMIN_PASSWORD:-}
-      - ICECAST_RELAY_PASSWORD=\${ICECAST_RELAY_PASSWORD:-}
-      # Concurrent-listener ceiling (<limits><clients>). Empty → 100.
-      - ICECAST_MAX_CLIENTS=\${ICECAST_MAX_CLIENTS:-}
-      # Dev has no edge in front of icecast, so these stay empty and listener
-      # rows already show the real peer.
-      - ICECAST_TRUSTED_PROXY_IPS=\${ICECAST_TRUSTED_PROXY_IPS:-}
-      - ICECAST_TRUSTED_PROXY_HOSTS=\${ICECAST_TRUSTED_PROXY_HOSTS:-}
-      - TZ=\${TZ:-Europe/London}
-      # Container path of the STEMS_DIR bind mount above — empty when the
-      # operator did not relocate, which keeps the cache under the state dir
-      # exactly as before. Named apart from STEMS_DIR on purpose: that one is a
-      # HOST path and reaches the controller through \`env_file: ./.env\`.
-      - SUBWAVE_STEMS_DIR=\${STEMS_DIR:+/var/sub-wave/stems}
-    extra_hosts:
-      # Liquidsoap fetching Subsonic URLs that point at host services.
-      - "host.docker.internal:host-gateway"
-    volumes:
-      # Bind-mounts override the baked-in copies — radio.liq edits and new
-      # sounds land on the next restart, no rebuild.
-      - ./liquidsoap/radio.liq:/etc/liquidsoap/radio.liq:ro
-      - ./sounds:/sounds:ro
-      - *state-mount
-      - *stems-mount
-      - \${STATE_DIR:-./state}/logs:/var/log/liquidsoap
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:7702/status-json.xsl > /dev/null"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-      start_period: 15s
-
-  # -------------------------------------------------------------------------
-  # CONTROLLER — the AI DJ brain
-  # -------------------------------------------------------------------------
-  controller:
-    image: ghcr.io/perminder-klair/subwave-controller:\${SUBWAVE_VERSION:-latest}
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.controller
-      provenance: false
-      sbom: false
-      args:
-        # Version reported by the controller; unset → controller/package.json.
-        # The dev web UI resolves its own via \`git describe\` (next.config.js).
-        - SUBWAVE_BUILD_VERSION=\${SUBWAVE_BUILD_VERSION:-}
-    platform: linux/amd64
-    container_name: sub-wave-controller
-    restart: unless-stopped
-    # tini as PID 1: reaps orphans (a health-check curl killed on timeout, a
-    # \`docker exec … tsx\` helper) that Node would leave as zombies.
-    init: true
-    logging: *default-logging
-    depends_on:
-      broadcast:
-        condition: service_healthy
-      # So a selective \`up -d controller\` also brings the socket-proxy up.
-      # Remove this entry too if you drop the proxy below.
-      docker-socket-proxy:
-        condition: service_started
-    environment:
-      - TZ=\${TZ:-Europe/London}
-      - STATE_DIR=/var/sub-wave
-      - SOUNDS_DIR=/sounds
-      # Maintainer-only, hidden Discovery Bench. Empty keeps its routes disabled.
-      - SUBWAVE_DISCOVERY_BENCH=\${SUBWAVE_DISCOVERY_BENCH:-}
-      # Container path of the STEMS_DIR bind mount above — empty when the
-      # operator did not relocate, which keeps the cache under the state dir
-      # exactly as before. Named apart from STEMS_DIR on purpose: that one is a
-      # HOST path and reaches the controller through \`env_file: ./.env\`.
-      - SUBWAVE_STEMS_DIR=\${STEMS_DIR:+/var/sub-wave/stems}
-      # Optional Chatterbox/PocketTTS sidecar (--profile tts-heavy);
-      # unreachable URL → fall back to Piper.
-      - TTS_HEAVY_URL=\${TTS_HEAVY_URL:-http://tts-heavy:8080}
-      # Acoustic-analysis sidecar (default-on below). Probed, then local venv.
-      - ANALYZE_URL=\${ANALYZE_URL:-http://analyzer:8080}
-      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
-      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
-      # The music router (below). Only used when Admin → Music source selects it.
-      - MUSIC_ROUTER_URL=\${MUSIC_ROUTER_URL:-http://router:4534}
-      # The router's uid (see the router service's \`user:\`); the controller hands it state/router/config.json and data/.
-      - ROUTER_UID=\${ROUTER_UID:-1000}
-      - ROUTER_GID=\${ROUTER_GID:-1000}
-      # Admin Stats panel via the socket-proxy — the controller never touches
-      # the raw Docker socket. Unset to disable.
-      - DOCKER_HOST=tcp://docker-socket-proxy:2375
-    ports:
-      - "7701:7701"
-    env_file:
-      # All controller config (Navidrome creds, LLM keys, ADMIN_*, …). Unset
-      # vars are simply absent — settings.json covers what the wizard manages.
-      - ./.env
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    # Dev runs \`tsx watch\` against bind-mounted source so controller/src/**
-    # edits restart in-place. Prod uses the image's default CMD (no watch).
-    command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
-    volumes:
-      - *state-mount
-      - *stems-mount
-      - ./sounds:/sounds:ro
-      # Mount src/ and scripts/ only — mounting the whole controller/ dir
-      # would shadow /app/node_modules with the (possibly empty) host one.
-      - ./controller/src:/app/src
-      - ./controller/scripts:/app/scripts
-    # start_period is generous: \`tsx watch\` is slower to first boot.
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:7701/health > /dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 20s
-
-  # -------------------------------------------------------------------------
-  # ROUTER — music sources beyond Navidrome (#692)
-  # -------------------------------------------------------------------------
-  # Idle until Admin → Music source selects it. Dev runs \`tsx watch\`
-  # against bind-mounted source, like the controller. To develop SUB/WAVE with
-  # no music server at all, pick "Demo library" in the onboarding wizard (or
-  # set ROUTER_SOURCE=mock here for a router that serves it before setup).
-  # Bound to loopback only, for poking it with curl; mounts only state/router.
-  router:
-    image: ghcr.io/perminder-klair/subwave-router:\${SUBWAVE_VERSION:-latest}
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.router
-    container_name: sub-wave-router
-    restart: unless-stopped
-    logging: *default-logging
-    # Plugins are third-party code: unprivileged, no capabilities, no way to
-    # regain them. The controller hands config.json and data/ to this uid.
-    user: "\${ROUTER_UID:-1000}:\${ROUTER_GID:-1000}"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      - TZ=\${TZ:-Europe/London}
-      - ROUTER_LOG_REQUESTS=\${ROUTER_LOG_REQUESTS:-}
-      - JELLYFIN_URL=\${JELLYFIN_URL:-}
-      - JELLYFIN_API_KEY=\${JELLYFIN_API_KEY:-}
-      - JELLYFIN_USER=\${JELLYFIN_USER:-}
-      - PLEX_URL=\${PLEX_URL:-}
-      - PLEX_TOKEN=\${PLEX_TOKEN:-}
-      - PLEX_SECTION=\${PLEX_SECTION:-}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    ports:
-      - "127.0.0.1:\${ROUTER_PORT:-4534}:4534"
-    command: ["node_modules/.bin/tsx", "watch", "src/server.ts"]
-    volumes:
-      - \${STATE_DIR:-./state}/router:/var/sub-wave-router
-      - ./router/src:/app/src
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4534/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 15s
-      timeout: 3s
-      retries: 4
-      start_period: 15s
-
-  # -------------------------------------------------------------------------
-  # DOCKER-SOCKET-PROXY — locked-down Docker API for the Stats system panel
-  # -------------------------------------------------------------------------
-  # Read-only, GET-only, CONTAINERS-section-only slice of the Docker API over
-  # internal TCP. Optional: remove it (plus the controller's DOCKER_HOST +
-  # depends_on entry) to drop the Stats panel.
-  docker-socket-proxy:
-    image: ghcr.io/tecnativa/docker-socket-proxy:0.3.0
-    container_name: sub-wave-docker-proxy
-    restart: unless-stopped
-    logging: *default-logging
-    environment:
-      - CONTAINERS=1
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-
-  # -------------------------------------------------------------------------
-  # TTS-HEAVY (optional) — sidecar for Chatterbox + PocketTTS
-  # -------------------------------------------------------------------------
-  # NOT started by default:
-  #   docker compose -f docker-compose.dev.yml --profile tts-heavy up -d
-  # First boot downloads ~3-4GB of model weights.
-  tts-heavy:
-    image: ghcr.io/perminder-klair/subwave-tts-heavy:\${SUBWAVE_VERSION:-latest}
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.tts-heavy
-      provenance: false
-      sbom: false
-      args:
-        # GPU opt-in (source build only) — see docs/gpu-tts.md.
-        CHATTERBOX_TORCH_INDEX_URL: \${CHATTERBOX_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
-        # RTX 50-series only: override chatterbox's torch==2.6.0 pin.
-        CHATTERBOX_TORCH_SPEC: \${CHATTERBOX_TORCH_SPEC:-}
-    platform: linux/amd64
-    container_name: sub-wave-tts-heavy
-    restart: unless-stopped
-    logging: *default-logging
-    # OOM containment: a runaway model load dies here, not via the host
-    # OOM-killer taking broadcast/controller with it.
-    mem_limit: \${TTS_HEAVY_MEM_LIMIT:-10g}
-    profiles: ["tts-heavy"]
-    environment:
-      - TTS_HEAVY_DEVICE=\${TTS_HEAVY_DEVICE:-cpu}
-      - POCKET_TTS_VOICE=\${POCKET_TTS_VOICE:-alba}
-      # Which engines to load (comma-separated); each costs RAM + weights.
-      - TTS_HEAVY_ENGINES=\${TTS_HEAVY_ENGINES:-chatterbox,pocket-tts}
-      # Idle seconds before an engine's worker is stopped and its memory
-      # returned (empty = 1800 cuda / 3600 cpu; 0 = always resident). See
-      # .env.example and #1579.
-      - TTS_HEAVY_IDLE_UNLOAD_S=\${TTS_HEAVY_IDLE_UNLOAD_S:-}
-      - CHATTERBOX_IDLE_UNLOAD_S=\${CHATTERBOX_IDLE_UNLOAD_S:-}
-      - POCKET_TTS_IDLE_UNLOAD_S=\${POCKET_TTS_IDLE_UNLOAD_S:-}
-      # Seconds /speak waits for a cold engine to load before giving up and
-      # letting the DJ fall through to its rescue voice.
-      - TTS_HEAVY_LOAD_TIMEOUT_S=\${TTS_HEAVY_LOAD_TIMEOUT_S:-}
-      # Fallback Chatterbox reference WAV when a line has no persona voice of
-      # its own — a path inside this container (see docker-compose.yml).
-      - CHATTERBOX_REFERENCE_WAV=\${CHATTERBOX_REFERENCE_WAV:-}
-      # On-air level targets (linear RMS); empty keeps each worker's default.
-      - CHATTERBOX_TARGET_RMS=\${CHATTERBOX_TARGET_RMS:-}
-      - POCKET_TTS_TARGET_RMS=\${POCKET_TTS_TARGET_RMS:-}
-      # Optional — PocketTTS voice cloning (#238); weights gated on HF.
-      - HF_TOKEN=\${HF_TOKEN:-}
-    volumes:
-      - *state-mount
-      # Persist HF caches across recreates, or the multi-GB weight fetch
-      # repeats every time.
-      - tts-heavy-chatterbox-cache:/opt/chatterbox/hf-cache
-      - tts-heavy-pocket-cache:/opt/pocket-tts/hf-cache
-
-  # -------------------------------------------------------------------------
-  # ANALYZER — acoustic-analysis sidecar (bpm/key/intro/loudness; optional
-  # CLAP "sounds-like" embeddings + Demucs vocal ranges)
-  # -------------------------------------------------------------------------
-  # Starts by default; only the tts-heavy voices stay opt-in.
-  # Off switch: ANALYZER_REPLICAS=0 in .env removes the container (the next
-  # \`up -d\` stops and deletes it) — for operators who run analysis elsewhere via
-  # ANALYZE_URL and don't want a redundant idle image. Unset/empty = 1 = the
-  # default-on station, unchanged. A PROFILE can't express this: profiles are
-  # opt-in only, and an empty interpolated profile drops the service for anyone
-  # who sets COMPOSE_PROFILES at all (which docs/tts-heavy.md tells Unraid and
-  # Portainer operators to do). See docs/tts-heavy.md#turning-the-analyzer-off.
-  analyzer:
-    # Default: LEAN multi-arch. ANALYZER_HEAVY=1 → CLAP + Demucs heavy image.
-    image: ghcr.io/perminder-klair/subwave-analyzer\${ANALYZER_HEAVY:+-heavy}:\${SUBWAVE_VERSION:-latest}
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.analyzer
-      provenance: false
-      sbom: false
-      args:
-        # Local build mirrors the pulled image: lean unless ANALYZER_HEAVY set.
-        WITH_CLAP: \${ANALYZER_HEAVY:+1}
-        WITH_DEMUCS: \${ANALYZER_HEAVY:+1}
-    container_name: sub-wave-analyzer
-    # 0 = don't create this container at all (see the off switch above).
-    # 0 and 1 are the ONLY valid values: container_name is fixed above, and
-    # compose refuses a fixed name for >1 replica, so 2 fails every command.
-    deploy:
-      replicas: \${ANALYZER_REPLICAS:-1}
-    restart: unless-stopped
-    logging: *default-logging
-    # OOM containment: a runaway analysis dies here, not via the host
-    # OOM-killer taking broadcast/controller with it.
-    mem_limit: \${ANALYZER_MEM_LIMIT:-6g}
-    environment:
-      - ANALYZE_AUDIO_EMBEDDING=\${ANALYZE_AUDIO_EMBEDDING:-}
-      - ANALYZE_VOCAL_ACTIVITY=\${ANALYZE_VOCAL_ACTIVITY:-}
-      # Torch device for CLAP/Demucs: auto (default) / cpu / cuda.
-      - ANALYZE_DEVICE=\${ANALYZE_DEVICE:-}
-      # Idle seconds before the worker drops CLAP/Demucs models (0 = never;
-      # default 300 cuda / 1800 cpu — see #1204).
-      - ANALYZE_IDLE_UNLOAD_S=\${ANALYZE_IDLE_UNLOAD_S:-}
-      # Idle seconds before the sidecar recycles the whole worker process
-      # (default 3600; 0 = never).
-      - ANALYZE_RECYCLE_IDLE_S=\${ANALYZE_RECYCLE_IDLE_S:-}
-      - CLAP_MODEL=\${CLAP_MODEL:-}
-      - CLAP_MODEL_PATH=\${CLAP_MODEL_PATH:-}
-      # Demucs model + analysis-window overrides (see .env.example).
-      - DEMUCS_MODEL=\${DEMUCS_MODEL:-}
-      - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
-      - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
-      - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
-      # Whole-file facets (loudness v2, edges): their own lane width on this host.
-      - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
-      - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
-      - ANALYZE_CLAP_WINDOWS=\${ANALYZE_CLAP_WINDOWS:-}
-      - ANALYZE_OUTRO_SECONDS=\${ANALYZE_OUTRO_SECONDS:-}
-      # Beat This opt-in for window grids and explicit whole-track preparation.
-      # Unset keeps librosa's bar-grid path.
-      - ANALYZE_DOWNBEATS=\${ANALYZE_DOWNBEATS:-}
-      - ANALYZE_DOWNBEAT_THREADS=\${ANALYZE_DOWNBEAT_THREADS:-}
-      - BEAT_THIS_MODEL=\${BEAT_THIS_MODEL:-/opt/analyzer/models/beat_this-small0.onnx}
-      # Anonymous HF downloads are rate-limited; same var as tts-heavy.
-      - HF_TOKEN=\${HF_TOKEN:-}
-    volumes:
-      - *state-mount
-      - *stems-mount
-      - analyzer-cache:/opt/analyzer/hf-cache
-
-volumes:
-  tts-heavy-chatterbox-cache:
-  tts-heavy-pocket-cache:
-  analyzer-cache:
-`;
-
 // docker-compose.tts-heavy-gpu.yml
 export const COMPOSE_TTS_HEAVY_GPU_YML = `# GPU opt-in overlay for the tts-heavy sidecar — Chatterbox on CUDA.
 # A device reservation can't live in the base compose (\`up\` errors on hosts
-# without the NVIDIA runtime). This overlay adds it, switches the engine to
-# cuda, and forces a local build (the published image ships CPU-only torch).
+# without the NVIDIA runtime), so this overlay swaps in the published
+# \`subwave-tts-heavy-cuda\` image (Chatterbox on CUDA torch; PocketTTS stays on
+# CPU), switches the engine to cuda and reserves the GPU.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124' >> .env
 #   docker compose -f docker-compose.yml -f docker-compose.tts-heavy-gpu.yml \\
-#     --profile tts-heavy up -d --build
+#     --profile tts-heavy up -d
 #   (BYO hosts: swap in docker-compose.byo.yml.)
 #
-# RTX 50-series (Blackwell / sm_120): chatterbox-tts pins torch==2.6.0, which
-# has no sm_120 kernels — the cu124 build loads but 500s at synthesis. Use a
-# cu128 index AND override the pin:
+# Requirements: NVIDIA driver + Container Toolkit only (the CUDA wheels vendor
+# the CUDA runtime). Full guide: docs/gpu-tts.md.
 #
-#   echo 'CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128' >> .env
-#   echo 'CHATTERBOX_TORCH_SPEC=torch==2.9.1 torchaudio==2.9.1' >> .env
+# UPGRADING FROM A LOCAL BUILD with a GTX 10-series, GTX 900-series or older,
+# or a Volta card (Titan V, V100): this overlay no longer builds, it pulls,
+# and the default pull is the cu128 build, which has no kernels for those
+# cards. Set TTS_HEAVY_CUDA_TAG=pascal (or maxwell, or volta) in .env before
+# you \`up\`. A CHATTERBOX_TORCH_INDEX_URL left in .env from the old recipe is
+# ignored. Without the tag the worker finds the card it cannot run on, falls
+# back to cpu and logs the TTS_HEAVY_CUDA_TAG to set.
 #
-# Requirements: NVIDIA driver + Container Toolkit; pick the cuXXX wheel tag
-# matching your driver (https://pytorch.org/get-started/locally/). Full guide:
-# docs/gpu-tts.md.
+# The image is built once per torch wheel (#2527). Unset, TTS_HEAVY_CUDA_TAG
+# follows SUBWAVE_VERSION like every other image: the cu128 build, for Turing
+# (RTX 20-series, GTX 16-series) and newer. An older card needs the cu124
+# build: set TTS_HEAVY_CUDA_TAG in .env to its architecture tag (maxwell,
+# pascal or volta), or to <version>-cu124 to pin a release. The tag table is in
+# docs/internals/infrastructure.md (#aio-cuda-tags).
+#
+# Local build instead (an unreleased branch, or a wheel index of your own): add
+# \`--build\` to the command above. It builds what the published cu128 image
+# holds; TTS_HEAVY_TORCH_CUDA=cu124 in .env builds the cu124 one instead. For
+# your own index set TTS_HEAVY_TORCH_CUDA= (empty) plus
+# CHATTERBOX_TORCH_INDEX_URL, and CHATTERBOX_TORCH_SPEC for a cu128 index
+# (docs/gpu-tts.md). The build tags its result with this overlay's image name,
+# so plain \`up\` keeps running it until a pull replaces it.
 services:
   tts-heavy:
-    # Build the CUDA image locally instead of pulling the published CPU one.
-    pull_policy: build
+    image: ghcr.io/perminder-klair/subwave-tts-heavy-cuda:\${TTS_HEAVY_CUDA_TAG:-\${SUBWAVE_VERSION:-latest}}
+    build:
+      args:
+        # \`-\`, not \`:-\`: an empty value is kept, and leaves the wheel to the
+        # CHATTERBOX_TORCH_* args the base compose file passes.
+        TORCH_CUDA: \${TTS_HEAVY_TORCH_CUDA-cu128}
     environment:
-      # The worker falls back to cpu if CUDA isn't actually visible.
+      # The worker falls back to cpu when it cannot use the card, and its log
+      # says why: a CPU-only torch ("this build has CPU-only torch"), a host
+      # that hands it no GPU ("sees no GPU"), or a card this build has no
+      # kernels for ("cannot run on the <card>", naming the TTS_HEAVY_CUDA_TAG
+      # to set).
       - TTS_HEAVY_DEVICE=cuda
     # The deploy.resources reservation is the modern (CDI) path. On hosts where
     # the NVIDIA runtime is registered in LEGACY mode it fails with "could not
@@ -1389,6 +1092,12 @@ SITE_URL=
 # semver (e.g. 0.35.0 or 0.35), plus \`latest\`.
 # SUBWAVE_VERSION=latest
 
+# \`subwave update\` leaves the images of each release it replaces on disk, and
+# they add up to many GB. Set this to remove, after every update that lands,
+# SubWave's images no container uses that are older than the release before the
+# running one (\`subwave update --prune\` does it once). Never another stack's.
+# SUBWAVE_PRUNE_ON_UPDATE=1
+
 # The CUDA analyzer's tag, read only by docker-compose.analyzer-gpu.yml. Unset
 # follows SUBWAVE_VERSION: the cu128 build, for Turing (RTX 20-series, GTX
 # 16-series) and newer. A Maxwell, Pascal (GTX 10-series) or Volta card needs
@@ -1396,6 +1105,13 @@ SITE_URL=
 # <version>-cu124 to pin one (\`subwave update\` does not move that pin). Tags:
 # docs/internals/infrastructure.md#aio-cuda-tags.
 # ANALYZER_CUDA_TAG=pascal
+
+# The CUDA Chatterbox sidecar's tag, read only by docker-compose.tts-heavy-gpu.yml.
+# The same tags as the analyzer's: unset follows SUBWAVE_VERSION, the cu128
+# build, for Turing and newer. A Maxwell, Pascal (GTX 10-series) or Volta card
+# needs its architecture tag here, or the worker falls back to cpu and logs
+# this line to set. Upgrading from a local cu124 build: set it before \`up\`.
+# TTS_HEAVY_CUDA_TAG=pascal
 
 # ───────── Ports (byo-proxy compose only) ─────────
 # CADDY_PORT=7700
@@ -1461,6 +1177,14 @@ SITE_URL=
 # proxy drops the header too: trusting it when anyone can reach the origin
 # directly lets a single spoofed header defeat every limit listed above.
 # TRUST_CF_CONNECTING_IP=1
+
+# The network \`subwave tunnel\` shares with Caddy (docker-compose.yml, prod
+# only). Change these only if the default clashes with a network of yours, and
+# all three together: the gateway is how this host reaches a container, so it
+# must sit outside the peers, the container range the tunnel listener trusts.
+# SUBWAVE_TUNNEL_SUBNET=10.217.250.0/29
+# SUBWAVE_TUNNEL_GATEWAY=10.217.250.1
+# SUBWAVE_TUNNEL_PEERS=10.217.250.4/30
 
 # The admin brute-force lockout: ten DIFFERENT wrong passwords lock sign-in for
 # 15 minutes, and the right password is refused until it lifts. A client
@@ -1528,6 +1252,12 @@ SITE_URL=
 # hands it state/router/config.json and state/router/data; change both together.
 # ROUTER_UID=1000
 # ROUTER_GID=1000
+# Admin → Music source can install a source plugin from a GitHub link: it is
+# fetched, shown for review, and installed only when you confirm. A plugin is
+# code that runs in the router, so the admin password is then enough to run
+# code there. Set this to take that away and keep installs to the CLI and a
+# root copy on the host. Compose reads it at recreate, not at restart.
+# MUSIC_PLUGIN_INSTALL=off
 # TTS_SPEED=0.85
 # Routine fallback refresh uses hourly minute-step cadence, rotated off :00/:02:
 # default 60 (and values >=60) runs hourly at :07, not every N elapsed minutes.
@@ -1656,14 +1386,20 @@ SITE_URL=
 #                        # both station and GPU hosts. Each worker can load its
 #                        # own models, increasing CPU/RAM/VRAM plus network and
 #                        # source-server demand; tune to the smaller host limit.
-# ANALYZE_WHOLE_FILE=1   # opt-in: every analysis run also measures the
-#                        # whole-file facets for tracks that need them —
-#                        # loudness v2 (integrated loudness + true peak over the
-#                        # WHOLE file at its own rate) and edges (silence at both
-#                        # ends + the decoded length, used by silence trim). One
-#                        # ffmpeg decode per track, streamed from the music
-#                        # server; the first library pass reads every file once.
-#                        # Unset = off. On demand instead:
+# ANALYZE_WHOLE_FILE=0   # on by default: every analysis run also measures
+#                        # the whole-file facets for tracks that need them —
+#                        # loudness v3 (integrated loudness + true peak over the
+#                        # WHOLE file at its own rate, plus the loudness curve
+#                        # the waveform bars are drawn from and the 25 ms
+#                        # levels a close view is) and edges (silence
+#                        # at both ends + the decoded length, used by silence
+#                        # trim). One ffmpeg decode per track, streamed from the
+#                        # music server; the first run after turning it on (or
+#                        # after upgrading) reads every file once. Unset, the
+#                        # Whole-file analysis toggle in the Library page's
+#                        # tagging panel decides; set either way, this wins and
+#                        # locks that toggle. Set 0 on a slow music server or a
+#                        # very large library. On demand instead:
 #                        #   npm run analyze -- --facets loudness,edges
 # ANALYZE_TAIL_RETAKE_PER_RUN=100  # the most tails one analysis run
 #                        # re-measures once their edges can place the window
@@ -1872,4 +1608,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.35.0`; // x-release-please-version
+export const CLI_VERSION = `1.39.0`; // x-release-please-version

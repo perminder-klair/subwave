@@ -3,9 +3,12 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ComponentType, CSSProperties, ReactNode } from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
-import { useDynamicStyle } from '../../hooks/useDynamicStyle';
+import { useGlassOn } from '../../hooks/useGlassOn';
+import { useGlassRemeasure } from '../../hooks/useGlassRemeasure';
+import { GlassLayer, type GlassOptics } from '../liquid-glass/glass-layer';
+import { cn } from '../../lib/cn';
 import {
   Radio,
   BarChart3,
@@ -16,9 +19,6 @@ import {
   SlidersHorizontal,
   Terminal,
   BookOpen,
-  Apple,
-  Smartphone,
-  Monitor,
   Users,
   Headphones,
   Plug,
@@ -61,7 +61,7 @@ import NavidromeBanner from './NavidromeBanner';
 import MusicStarvedBanner from './MusicStarvedBanner';
 import StationSwitcher from './StationSwitcher';
 import OdometerNumber from '../OdometerNumber';
-import BoothBuddy from '../BoothBuddy';
+import DoctorBadge from './DoctorBadge';
 import { stationBuddy } from './doctor-mood';
 import { useDoctorSummaryQuery } from './doctor-queries';
 import ThemeSwitcher from '../ThemeSwitcher';
@@ -112,8 +112,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { DiscMark } from '../../lib/discMark';
-import { fmtClock, fmtStationDateTime } from '../../lib/format';
+import ListenMenu from './ListenMenu';
+import StationClock from './StationClock';
 import { animate as motionAnimate } from 'motion/react';
 
 type NavIcon = ComponentType<{
@@ -166,9 +166,10 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Library',
         icon: Disc3,
         children: [
+          { href: '/admin/library/stems', id: 'library-stems', label: 'Stems', icon: AudioLines },
           { href: '/admin/playlists', id: 'playlists', label: 'Playlists', icon: ListMusic },
           { href: '/observatory', id: 'observatory', label: 'Observatory', icon: Telescope },
-          { href: '/admin/library/sub-flow', id: 'sub-flow', label: 'Sub/Flow', icon: AudioLines },
+          { href: '/admin/library/sub-flow', id: 'sub-flow', label: 'Flows', icon: AudioLines },
         ],
       },
       {
@@ -233,8 +234,8 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Music source',
         icon: Music2,
         children: [
-          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source', defaultTab: true },
-          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels' },
+          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels', defaultTab: true },
+          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source' },
           { href: '/admin/music?tab=signal', id: 'music-signal', label: 'Signal path', icon: Activity, tab: 'signal' },
           { href: '/admin/music?tab=matrix', id: 'music-matrix', label: 'Service matrix', icon: Grid3x3, tab: 'matrix' },
         ],
@@ -242,26 +243,6 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/admin/settings', id: 'settings', label: 'Settings', icon: SlidersHorizontal },
       { href: '/admin/debug', id: 'debug', label: 'Debug', icon: Terminal },
     ],
-  },
-];
-
-interface AppLink {
-  href: string;
-  label: string;
-  icon: NavIcon;
-}
-
-const APP_LINKS: AppLink[] = [
-  { href: 'https://apps.apple.com/app/sub-wave/id6778786696', label: 'iOS app', icon: Apple },
-  {
-    href: 'https://play.google.com/store/apps/details?id=com.getsubwave.app',
-    label: 'Android app',
-    icon: Smartphone,
-  },
-  {
-    href: 'https://github.com/getsubwave/subwave-desktop/releases/latest',
-    label: 'Desktop app',
-    icon: Monitor,
   },
 ];
 
@@ -273,7 +254,7 @@ const FOOTER_LINKS: { href: string; label: string; icon: NavIcon; pill: string }
 // Playlists, DJ Doc and Stations aren't sidebar items, so they're resolved
 // explicitly; their crumb sections mirror where the rail stays lit.
 function resolveCrumb(pathname: string | null): { section?: string; page: string } {
-  if (pathname?.startsWith('/admin/library/sub-flow')) return { section: 'Library', page: 'Sub/Flow' };
+  if (pathname?.startsWith('/admin/library/sub-flow')) return { section: 'Library', page: 'Flows' };
   if (pathname?.startsWith('/admin/playlists')) return { section: 'Programming', page: 'Playlists' };
   if (pathname?.startsWith('/admin/shows/schedule')) return { section: 'Programming', page: 'Schedule' };
   if (pathname?.startsWith('/admin/doctor')) return { section: 'Monitor', page: 'DJ Doc' };
@@ -462,20 +443,7 @@ function AdminSidebar({
   };
   return (
     <Sidebar collapsible="icon" className="admin-booth-rail border-sidebar-border">
-      <SidebarHeader className="gap-1 px-2 py-3">
-        <Link
-          href="/admin/dash"
-          onClick={closeOnMobileNav}
-          className="flex items-center gap-2 px-1 no-underline"
-        >
-          <span className="inline-flex size-5 shrink-0">
-            <DiscMark size={20} />
-          </span>
-          <span className="text-[13px] font-extrabold tracking-[0.1em] text-ink uppercase group-data-[collapsible=icon]:hidden">
-            SUB / WAVE
-          </span>
-        </Link>
-        <span className="caption px-1 group-data-[collapsible=icon]:hidden">control center</span>
+      <SidebarHeader className="px-2 py-3">
         <StationSwitcher adminFetch={adminFetch} onNavigate={closeOnMobileNav} />
       </SidebarHeader>
 
@@ -568,11 +536,14 @@ function AdminSidebar({
           </SidebarMenuItem>
         </SidebarMenu>
 
-        {process.env.NEXT_PUBLIC_APP_VERSION ? (
-          <div className="border-t border-dashed border-[var(--separator-strong)] px-1 pt-1.5 text-[10px] tracking-[0.18em] text-muted uppercase group-data-[collapsible=icon]:hidden">
-            v{process.env.NEXT_PUBLIC_APP_VERSION}
-          </div>
-        ) : null}
+        <div className="flex items-baseline justify-between gap-2 border-t border-dashed border-[var(--separator-strong)] px-1 pt-1.5 text-[10px] tracking-[0.18em] text-muted uppercase group-data-[collapsible=icon]:hidden">
+          <span className="shrink-0 font-bold">SUB/WAVE</span>
+          {process.env.NEXT_PUBLIC_APP_VERSION ? (
+            <span className="truncate" title={`v${process.env.NEXT_PUBLIC_APP_VERSION}`}>
+              v{process.env.NEXT_PUBLIC_APP_VERSION}
+            </span>
+          ) : null}
+        </div>
       </SidebarFooter>
       <SidebarRail />
 
@@ -724,7 +695,7 @@ function TopBar({
   musicStarved: boolean;
 }) {
   const { section, page } = resolveCrumb(pathname);
-  const { nowPlaying, listeners, timezone, locale, streamOnline, session } = useStationFeed();
+  const { nowPlaying, listeners, timezone, locale, streamOnline, session, activeShow } = useStationFeed();
   // DJ Doc's badge reads the station live (an operator surface, so no listener
   // buffer on the talking window) plus the last check's headline.
   const talking = useTalking(session.messages, 0);
@@ -748,27 +719,6 @@ function TopBar({
     listenersObj?.count ??
     (typeof listeners === 'number' ? listeners : null);
 
-  const dotRef = useRef<HTMLSpanElement>(null);
-  useDynamicStyle(dotRef, {
-    background: onAir ? 'var(--accent)' : 'var(--muted)',
-    boxShadow: onAir
-      ? '0 0 0 3px color-mix(in oklab, var(--accent) 20%, transparent)'
-      : 'none',
-  });
-
-  // Pulse only on the false -> true transition, not on steady-state polls.
-  const wasOnAirRef = useRef(onAir);
-  useEffect(() => {
-    if (onAir && !wasOnAirRef.current && dotRef.current) {
-      motionAnimate(
-        dotRef.current,
-        { scale: [1.4, 1] },
-        { duration: 0.18, ease: [0.2, 0.7, 0.2, 1] },
-      );
-    }
-    wasOnAirRef.current = onAir;
-  }, [onAir]);
-
   return (
     <header className="admin-booth-bar sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
       <SidebarTrigger className="-ml-1 size-9 shrink-0 sm:size-7" />
@@ -787,15 +737,10 @@ function TopBar({
         </BreadcrumbList>
       </Breadcrumb>
 
-      <StationClock tz={timezone} locale={locale} />
+      <StationClock tz={timezone} locale={locale} show={activeShow?.name ?? null} />
 
       <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2 text-[10px] tracking-[0.22em] text-ink uppercase">
-        <span
-          ref={dotRef}
-          className="size-2 rounded-full bg-[var(--accent)]"
-          aria-label={onAir ? 'on air' : 'off air'}
-          title={onAir ? 'on air' : 'off air'}
-        />
+        <OnAirBead onAir={onAir} trackId={nowPlaying?.subsonic_id ?? null} talking={talking} />
         {count != null && (
           <>
             <span className="h-4 w-px bg-separator-strong" />
@@ -810,115 +755,60 @@ function TopBar({
           </>
         )}
         <span className="h-4 w-px bg-separator-strong" />
-        <Link
-          href="/admin/doctor"
-          className="inline-flex min-h-9 items-center gap-1.5 text-[var(--accent)] no-underline sm:min-h-0"
-          title={`DJ Doc: ${buddy.note}. Run a station health check and get the producer's review`}
-          aria-label={`DJ Doc: ${buddy.note}`}
-        >
-          {!onDoctorPage && <BoothBuddy mood={buddy.mood} size={18} />}
-          <span className="caption">DJ Doc</span>
-        </Link>
+        {!onDoctorPage && <DoctorBadge buddy={buddy} summary={summaryQuery.data ?? null} nowPlaying={nowPlaying} />}
         <ThemeSwitcher variant="admin" />
-        {/* Disable Radix scroll locking to avoid shifting the sticky header. */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger
-            className="caption inline-flex min-h-9 cursor-pointer items-center gap-1 text-muted focus:outline-none sm:min-h-0"
-            aria-label="Listen and get the app"
-            title="Listen"
-          >
-            <Headphones size={15} strokeWidth={2} aria-hidden="true" />
-            <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[11rem]">
-            <DropdownMenuGroup>
-              <DropdownMenuItem asChild>
-                <Link href="/listen" target="_blank" rel="noopener noreferrer">
-                  <Headphones aria-hidden="true" />
-                  Listen in browser
-                </Link>
-              </DropdownMenuItem>
-              {APP_LINKS.map(app => {
-                const Icon = app.icon;
-                return (
-                  <DropdownMenuItem asChild key={app.href}>
-                    <a href={app.href} target="_blank" rel="noopener noreferrer">
-                      <Icon aria-hidden="true" />
-                      {app.label}
-                    </a>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ListenMenu />
       </span>
     </header>
   );
 }
 
-// Wait for the station timezone before displaying its clock. Measure the available flex slot for
-// full date, time only, or hidden output; viewport breakpoints miss sidebar and breadcrumb widths.
-const CLOCK_PLACEHOLDER = '--:--:--';
-const CLOCK_TEXT_CLASS = 'text-[11px] font-normal whitespace-nowrap tabular-nums';
+// Small enough that only the rim and the light read: a bead, not a window.
+const BEAD_OPTICS: GlassOptics = { shadow: 0.6, rim: 1.3 };
 
-type ClockFit = 'full' | 'short' | 'none';
+// The on-air lamp, a tinted Liquid Glass bead where glass may draw. It swells
+// once when a new track starts and once when the DJ starts to speak.
+function OnAirBead({ onAir, trackId, talking }: { onAir: boolean; trackId: string | null; talking: boolean }) {
+  const glass = useGlassOn();
+  const beadRef = useRef<HTMLSpanElement>(null);
+  const [pulse, setPulse] = useState(0);
+  const [seen, setSeen] = useState({ trackId, talking });
+  if (seen.trackId !== trackId || seen.talking !== talking) {
+    setSeen({ trackId, talking });
+    if ((trackId && seen.trackId !== trackId) || (talking && !seen.talking)) setPulse(n => n + 1);
+  }
+  useGlassRemeasure(beadRef, glass, onAir);
 
-function StationClock({ tz, locale }: { tz: string | null; locale: Parameters<typeof fmtStationDateTime>[2] }) {
-  const [now, setNow] = useState(() => Date.now());
+  // Without glass: a nudge on the false -> true transition only.
+  const wasOnAirRef = useRef(onAir);
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(id);
-  }, []);
+    if (!glass && onAir && !wasOnAirRef.current && beadRef.current) {
+      motionAnimate(
+        beadRef.current,
+        { scale: [1.4, 1] },
+        { duration: 0.18, ease: [0.2, 0.7, 0.2, 1] },
+      );
+    }
+    wasOnAirRef.current = onAir;
+  }, [glass, onAir]);
 
-  const ready = !!tz;
-  const full = ready ? fmtStationDateTime(now, tz, locale) : CLOCK_PLACEHOLDER;
-  const short = ready ? fmtClock(now, tz, locale) : CLOCK_PLACEHOLDER;
-
-  const slotRef = useRef<HTMLSpanElement>(null);
-  const fullRef = useRef<HTMLSpanElement>(null);
-  const shortRef = useRef<HTMLSpanElement>(null);
-  const [fit, setFit] = useState<ClockFit>('none');
-
-  useLayoutEffect(() => {
-    const slot = slotRef.current;
-    if (!slot) return;
-    const measure = () => {
-      const avail = slot.clientWidth;
-      const fullW = fullRef.current?.offsetWidth ?? Infinity;
-      const shortW = shortRef.current?.offsetWidth ?? Infinity;
-      setFit(fullW <= avail ? 'full' : shortW <= avail ? 'short' : 'none');
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    // Observe the slot (sidebar toggle, window resize, neighbours growing)
-    // AND the two measuring copies (the text itself changing width — a new
-    // weekday, a font finishing loading).
-    const ro = new ResizeObserver(measure);
-    ro.observe(slot);
-    if (fullRef.current) ro.observe(fullRef.current);
-    if (shortRef.current) ro.observe(shortRef.current);
-    return () => ro.disconnect();
-  }, []);
-
-  const shown = fit === 'full' ? full : fit === 'short' ? short : null;
-
+  const label = !onAir ? 'off air' : talking ? 'on air, DJ speaking' : 'on air';
   return (
-    <span ref={slotRef} className="relative flex min-w-0 flex-1 items-center justify-end overflow-hidden">
-      <span ref={fullRef} aria-hidden="true" className={`invisible absolute top-0 left-0 ${CLOCK_TEXT_CLASS}`}>
-        {full}
-      </span>
-      <span ref={shortRef} aria-hidden="true" className={`invisible absolute top-0 left-0 ${CLOCK_TEXT_CLASS}`}>
-        {short}
-      </span>
-      {shown != null && (
-        <span
-          className={`${CLOCK_TEXT_CLASS} ${ready ? 'text-ink' : 'text-muted'}`}
-          title={ready ? `Station time (${tz})` : 'Waiting for the station timezone'}
-        >
-          {shown}
-        </span>
+    <span
+      ref={beadRef}
+      role="img"
+      data-glass-host={glass ? '' : undefined}
+      className={cn(
+        'shrink-0 rounded-full',
+        glass ? 'size-4' : 'size-2',
+        onAir
+          ? 'bg-[var(--accent)] shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_20%,transparent)]'
+          : 'bg-[var(--muted)]',
       )}
+      aria-label={label}
+      title={label}
+    >
+      {glass && <GlassLayer material="tinted" pulse={pulse} pulseHold={0.3} pull={false} optics={BEAD_OPTICS} />}
     </span>
   );
 }

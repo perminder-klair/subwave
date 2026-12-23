@@ -7,6 +7,14 @@
 # TTS-only: acoustic analysis lives in the standalone subwave-analyzer sidecar
 # (docker/Dockerfile.analyzer).
 #
+# Two published flavours (.github/workflows/publish-images.yml):
+#   * subwave-tts-heavy       — CPU torch in both venvs (the default).
+#   * subwave-tts-heavy-cuda  — CUDA torch in the Chatterbox venv only, built
+#       twice (TORCH_CUDA=cu128, the primary, and cu124 for pre-Turing cards).
+#       Selected by the docker-compose.tts-heavy-gpu.yml overlay, which picks
+#       the build with TTS_HEAVY_CUDA_TAG (the tag table in
+#       docs/internals/infrastructure.md). PocketTTS stays on CPU torch.
+#
 # TWO isolated venvs, one per engine, driven by the existing stdio workers
 # (controller/scripts/{chatterbox,pocket_tts}_worker.py) behind a thin FastAPI
 # front (docker/tts-heavy/server.py). Two venvs because the engines need
@@ -65,19 +73,36 @@ ARG CHATTERBOX_TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 # (e.g. "torch==2.9.1 torchaudio==2.9.1") with a cu128 index above. Reinstalled
 # OVER chatterbox's deps WITH deps, so the matching nvidia-* libs come along.
 ARG CHATTERBOX_TORCH_SPEC=
-RUN python3 -m venv /opt/chatterbox/venv && \
+# The published subwave-tts-heavy-cuda builds (#2527): publish-images.yml passes
+# each build's cuda_family as TORCH_CUDA, which replaces the two args above with
+# the pair the local-build recipe in docs/gpu-tts.md names for that wheel, so a
+# build's tags and its torch can't disagree. cu124 keeps chatterbox's own
+# torch==2.6.0 pin, whose cu124 wheel still ships Maxwell/Pascal/Volta SASS;
+# cu128 has no 2.6.0 wheel and is the Blackwell override (Turing through
+# Blackwell). Unset, as in subwave-tts-heavy and every local build, the args
+# above stand and the CPU build is unchanged. An unknown family fails the build.
+ARG TORCH_CUDA=
+RUN TORCH_INDEX="${CHATTERBOX_TORCH_INDEX_URL}" && \
+    TORCH_SPEC="${CHATTERBOX_TORCH_SPEC}" && \
+    case "$TORCH_CUDA" in \
+      "") ;; \
+      cu124) TORCH_INDEX="https://download.pytorch.org/whl/cu124"; TORCH_SPEC="" ;; \
+      cu128) TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_SPEC="torch==2.9.1 torchaudio==2.9.1" ;; \
+      *) echo "unsupported TORCH_CUDA=$TORCH_CUDA" >&2; exit 1 ;; \
+    esac && \
+    python3 -m venv /opt/chatterbox/venv && \
     /opt/chatterbox/venv/bin/pip install --no-cache-dir --upgrade pip "setuptools==80.10.2" wheel==0.47.0 && \
     /opt/chatterbox/venv/bin/pip install --no-cache-dir numpy==1.26.4 Cython==3.2.8 && \
     /opt/chatterbox/venv/bin/pip install --no-cache-dir --no-build-isolation \
-      --index-url ${CHATTERBOX_TORCH_INDEX_URL} \
+      --index-url "$TORCH_INDEX" \
       --extra-index-url https://pypi.org/simple \
       torch==2.6.0 torchaudio==2.6.0 onnxruntime==1.27.0 chatterbox-tts==0.1.7 && \
-    if [ -n "${CHATTERBOX_TORCH_SPEC}" ]; then \
-      echo "Overriding chatterbox torch pin with: ${CHATTERBOX_TORCH_SPEC}" && \
+    if [ -n "$TORCH_SPEC" ]; then \
+      echo "Overriding chatterbox torch pin with: $TORCH_SPEC" && \
       /opt/chatterbox/venv/bin/pip install --no-cache-dir --force-reinstall \
-        --index-url ${CHATTERBOX_TORCH_INDEX_URL} \
+        --index-url "$TORCH_INDEX" \
         --extra-index-url https://pypi.org/simple \
-        ${CHATTERBOX_TORCH_SPEC} ; \
+        $TORCH_SPEC ; \
     fi && \
     /opt/chatterbox/venv/bin/python -c \
       "from chatterbox.tts_turbo import ChatterboxTurboTTS" && \
@@ -93,15 +118,20 @@ RUN python3 -m venv /opt/chatterbox/venv && \
 # Voice cloning (#238) is a pure RUNTIME concern: the gated kyutai/pocket-tts
 # weights download lazily on first /speak once HF_TOKEN is set in the compose
 # env (no ARG here — the build bakes no weights).
+#
+# tokenizers is held below 1.0 (#2683): pocket-tts asks for tokenizers>=0.21
+# with no ceiling, and 1.0.0 dropped Tokenizer.get_vocab_size/encode/decode,
+# which pocket-tts's text conditioner calls at model load. The import below
+# still passes on 1.0, so the smoke test also checks those methods are there.
 ENV POCKET_HF_HOME=/opt/pocket-tts/hf-cache
 RUN python3 -m venv /opt/pocket-tts/venv && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir --upgrade pip && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir \
       --index-url https://download.pytorch.org/whl/cpu \
       --extra-index-url https://pypi.org/simple \
-      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 && \
+      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 "tokenizers<1" && \
     /opt/pocket-tts/venv/bin/python -c \
-      "from pocket_tts import TTSModel" && \
+      "from pocket_tts import TTSModel; from tokenizers import Tokenizer; missing = [m for m in ('get_vocab_size', 'encode', 'decode') if not hasattr(Tokenizer, m)]; assert not missing, missing" && \
     find /opt/pocket-tts/venv -depth -type d -name __pycache__ -exec rm -rf {} + && \
     SP=/opt/pocket-tts/venv/lib/python3.11/site-packages && \
     rm -rf "$SP/torch/include" "$SP/torch/test"
@@ -128,6 +158,7 @@ COPY docker/tts-heavy/server.py /app/server.py
 # including the on-air leveller both import from beside them.
 COPY controller/scripts/chatterbox_worker.py /app/workers/chatterbox_worker.py
 COPY controller/scripts/pocket_tts_worker.py /app/workers/pocket_tts_worker.py
+COPY controller/scripts/pocket_tts_runtime.py /app/workers/pocket_tts_runtime.py
 COPY controller/scripts/voice_level.py /app/workers/voice_level.py
 # Import check against the FINAL system libraries: each venv's own smoke test
 # runs before the toolchain purge, so a runtime library the purge's

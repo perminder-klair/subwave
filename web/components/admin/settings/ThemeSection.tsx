@@ -522,10 +522,8 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
         <div className="grid gap-3">
           <SkinGallery activeSkinId={activeSkinId} busy={busy} onChoose={chooseSkin} />
           <div className="field-hint">
-            Each skin is a different full-screen layout built on the same live
-            data. This sets the station default; a listener can still pick a
-            different skin for their own browser from the player’s palette menu.
-            Applies live on the next poll, no restart.
+            The station default. A listener can still pick another skin for their own browser from
+            the player’s palette menu.
           </div>
         </div>
       </Card>
@@ -541,10 +539,9 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             </Btn>
           </div>
           <div className="field-hint">
-            Describe a look in the editor and we&apos;ll draft the palette, or drop a JSON
-            theme file in <code>state/themes/</code> and hit <em>Refresh</em>, no controller
-            restart needed. The folder&apos;s <code>README.md</code> lists the format and the
-            allowed token keys.
+            Describe a look in the editor to draft a palette, or drop a JSON theme in{' '}
+            <code>state/themes/</code> and hit <em>Refresh</em>. The folder&apos;s <code>README.md</code> lists
+            the format.
           </div>
           {error && (
             <div className="field-hint text-[var(--danger)]">
@@ -638,10 +635,9 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             />
           </div>
           <div className="field-hint">
-            The full-screen “Tap to tune in” gate a new listener lands on. When
-            off, the player loads paused with no takeover and listeners start the
-            stream from the skin’s own play button; browsers can’t autoplay, so a
-            tap is always needed somewhere. Applies live, no restart.
+            The full-screen “Tap to tune in” gate. Off, the player loads paused and listeners start
+            the stream from the skin’s own play button; browsers can’t autoplay, so a tap is always
+            needed.
           </div>
         </div>
       </Card>
@@ -660,10 +656,8 @@ export function ThemeSection({ data, busy, saveSettings, adminFetch }: ThemeSect
             />
           </div>
           <div className="field-hint">
-            A small animated mascot that leads the DJ line on the listener player,
-            reacting to what the DJ is doing (on-air, picking, or idle), and tap it
-            for a reaction. When off, the line falls back to the classic ♪/◇ marker.
-            Applies live, no restart.
+            An animated mascot beside the DJ line that reacts to what the DJ is doing; tap it for a
+            reaction. Off shows the ♪/◇ marker.
           </div>
         </div>
       </Card>

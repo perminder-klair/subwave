@@ -8,7 +8,8 @@
 import { knownTrackLengthSeconds } from '../../music/track-duration.js';
 import * as settings from '../../settings.js';
 import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
-import type { QueueItem, Track } from './types.js';
+import { letterScript, writtenWithoutSpaces } from '../../util/script-leak-policy.js';
+import type { LinkRow, QueueItem, Track } from './types.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
 
@@ -17,6 +18,7 @@ interface TransitionItem {
   sent?: boolean;
   stemSeam?: boolean;
   flow?: { occurrenceId: string };
+  stemBlend?: { kind?: string } | null;
 }
 
 // Human-readable description of the NEXT FINALISED seam the operator will
@@ -34,15 +36,15 @@ export function nextTransitionLabel(
 ): string | null {
   if (!incoming || incoming.sent !== true) return null;
   if (incoming.flow && outgoing?.flow?.occurrenceId === incoming.flow.occurrenceId) return 'Flow (gapless)';
-  if (incoming.flow || outgoing?.flow) return 'Normal';
-  if (incoming.stemSeam) return 'Stem blend';
+  if (incoming.flow) return 'Normal';
+  if (incoming.stemSeam) return outgoing?.stemBlend?.kind === 'stem-beats' ? 'Stem Beats' : 'Stem blend';
   // radio.liq reads liq_show_fade off the OUTGOING track and disarms all six
   // gestures, on both sides of the seam: what airs is the plain crossfade.
   if (outgoing?.track.showFade) return 'Normal';
 
   const labels: string[] = [];
-  const washing = outgoing?.track.washout === true;
-  const looping = outgoing?.track.loop === true && !washing;
+  const washing = !outgoing?.flow && outgoing?.track.washout === true;
+  const looping = !outgoing?.flow && outgoing?.track.loop === true && !washing;
 
   if (washing) labels.push('Washout');
   else if (looping) labels.push('Loop');
@@ -447,15 +449,94 @@ function sameTrack(
 // ("here's something new") from one that back-announces a specific track ("that
 // was Blue Monday by New Order"). The ≥4-char floor keeps a tiny/common title
 // ("OK", "Go", "Up") from matching incidental words in unrelated patter.
+//
+// `whole` asks for whole words instead, for the rows a request intro's prompt
+// saw behind it (`linkSeen`, #2610): the line is judged against several of
+// them at once, so a name inside a longer word would trip it far more often
+// ("Home" in "homeward", "Rain" in "train"). The substring test stays for
+// linkPrev, links and request intros alike, because it also catches a name
+// said with an inflected ending ("Po Radioheadu", "После Сплина"), which a
+// word test cannot tell from a longer word. A linkSeen row named that way airs.
+// Neither test can tell a title that is itself a common word from that word
+// ("welcome home" names "Home").
 function mentionsTrack(
   text: string | null | undefined,
   track: { title?: string | null; artist?: string | null } | null,
+  { whole = false }: { whole?: boolean } = {},
 ): boolean {
   const hay = (text || '').toLowerCase();
   if (!hay || !track) return false;
   const t = (track.title || '').toLowerCase().trim();
   const a = (track.artist || '').toLowerCase().trim();
-  return (t.length >= 4 && hay.includes(t)) || (a.length >= 4 && hay.includes(a));
+  const names = (name: string) => (whole ? namesWhole(hay, name) : hay.includes(name));
+  return (t.length >= 4 && names(t)) || (a.length >= 4 && names(a));
+}
+
+// Does `name` occur in `line` with a word edge on both sides? Both are lower
+// case already. Every occurrence is tried, so "homeward home" still names
+// "Home".
+function namesWhole(line: string, name: string): boolean {
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  const last = codePointBefore(name, name.length);
+  for (let at = line.indexOf(name); at !== -1; at = line.indexOf(name, at + 1)) {
+    const end = at + name.length;
+    if (at > 0 && joinsWord(codePointBefore(line, at), first)) continue;
+    if (end < line.length && joinsWord(last, String.fromCodePoint(line.codePointAt(end)!))) continue;
+    return true;
+  }
+  return false;
+}
+
+function codePointBefore(s: string, at: number): string {
+  const low = s.charCodeAt(at - 1);
+  return at >= 2 && low >= 0xdc00 && low <= 0xdfff ? s.slice(at - 2, at) : s.slice(at - 1, at);
+}
+
+// Do two adjacent characters sit inside one word? Only when both are letters,
+// digits or marks, and neither belongs to a script written without spaces
+// between words (Chinese, Japanese, Korean, Thai, …), where a name runs
+// straight into the next word, a particle included («Goon Squadに», «Goon
+// Squad를»). A change of script is an edge too: a Hebrew or Arabic particle
+// glued in front of a Latin name («לRadiohead») and a Cyrillic case ending
+// after one («Radioheadа») are grammar the station already keeps
+// (util/script-leak-policy.ts), and the name is still said. A digit, a mark
+// or a letter of an unknown script joins any other word character, as \b
+// would, except a letter of a script written without spaces.
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+
+function joinsWord(a: string, b: string): boolean {
+  if (!WORD_CHAR.test(a) || !WORD_CHAR.test(b)) return false;
+  const sa = letterScript(a);
+  const sb = letterScript(b);
+  if (writtenWithoutSpaces(sa) || writtenWithoutSpaces(sb)) return false;
+  return sa === sb || sa === null || sb === null;
+}
+
+// What the stale-link guard is handed about a line. Its rows, and the track
+// that really played first, may be full Tracks; only a LinkRow's fields are
+// read.
+type StaleLinkItem = {
+  linkPrev?: Partial<LinkRow> | null;
+  linkSeen?: readonly (Partial<LinkRow> | null | undefined)[] | null;
+  introScript?: string | null;
+  track?: { title?: string | null; artist?: string | null } | null;
+};
+
+// Is this upcoming row one a listener request intro's prompt shows the model,
+// so the line is judged against it (`linkSeen`, #2610)? The AI's own picks,
+// whose notes the request agent's session window carries, and listener
+// requests, whose words it carries. An operator's row is never described
+// there: a track or a block queued by hand (a block alone can queue 30 rows),
+// or a steer's opening track. Judging the line against titles it was never
+// shown drops good intros on common words: "Hello Jas…" with Adele's "Hello"
+// in a block, "tonight" with Kings of Leon's "Tonight", "request train" with
+// Train. The track on air is always shown (the agent's tail names it), so
+// queue.requestIntroAhead() takes it without asking this.
+export function requestIntroSeesRow(
+  item: Pick<QueueItem, 'aiPicked' | 'requestedBy' | 'operator' | 'block' | 'steer'> | null | undefined,
+): boolean {
+  if (!item || item.operator === true || item.block || item.steer) return false;
+  return item.aiPicked === true || !!item.requestedBy;
 }
 
 // Should airIntro DROP this item's intro/link as a stale back-announce? Links
@@ -466,16 +547,74 @@ function mentionsTrack(
 // just before it — the off-by-one a listener request causes when it slips ahead
 // of the pick after the link was rendered. A forward-looking link (doesn't name
 // the previous track) always airs, even if a request jumped ahead, so there's no
-// silent hand-off. Items with no linkPrev (request intros) always air too. Pure
-// + exported so the guard is unit-pinned (scripts/stale-link.test.ts) without
+// silent hand-off. Items with no linkPrev always air too.
+//
+// A listener request's intro is covered the same way (#2595): push() stamps
+// its linkPrev with the row it queued behind, because the model can name that
+// row although it is told not to, and a queue move or remove can then take it
+// away before the request airs. It is judged against the other rows its
+// prompt showed it behind it as well (`linkSeen`, #2610): the track on air,
+// and each queued AI pick and listener request (requestIntroSeesRow), so
+// "that was X, and now…" written with Y and Z still to play first is caught.
+// Each row is judged the same way, on whole words (mentionsTrack); the one
+// that really plays first never trips it. An item without linkSeen (a link,
+// or a request saved before #2610) is judged on linkPrev alone, as before.
+//
+// Naming a row's artist says nothing stale when that artist is this item's
+// own ("here's more Elvis Costello"; a request for the same artist as the
+// track ahead of it is common) or the true predecessor's ("Nick Lowe there,
+// …" after Nick Lowe, with another of his tracks also seen): then only the
+// row's TITLE names it. And a row that is another version of this item's own
+// song (the same title: a cover queued ahead of the request) is never named,
+// by title or artist: "Leonard Cohen's Hallelujah" over Jeff Buckley's is the
+// song's credit, not a back-announce (util/request-claim.ts reads a cover the
+// same way). The title is all it compares, so an unrelated song of the same
+// name is skipped too, its artist included (Wilson Phillips' "Hold On" ahead
+// of a request for Alabama Shakes'), which is the trade for not reading a
+// cover's credit as stale.
+//
+// Returns the row the line names, for the booth log, else null. Pure +
+// exported so the guard is unit-pinned (scripts/stale-link.test.ts) without
 // touching disk or TTS.
-export function shouldDropStaleLink(
-  item: { linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null; introScript?: string | null } | null,
-  predecessor: { id?: string | null; title?: string | null } | null,
-): boolean {
-  if (!item?.linkPrev) return false;
-  if (sameTrack(item.linkPrev, predecessor)) return false;   // names the right track → fine
-  return mentionsTrack(item.introScript, item.linkPrev);     // wrong predecessor — only drop if it's actually named
+export function staleLinkNamed(
+  item: StaleLinkItem | null,
+  predecessor: Partial<LinkRow> | null,
+): Partial<LinkRow> | null {
+  if (!item?.linkPrev) return null;
+  const seen = Array.isArray(item.linkSeen) ? item.linkSeen : [];
+  const rows = [
+    { row: item.linkPrev, whole: false },
+    ...seen.map(row => ({ row, whole: true })),
+  ];
+  for (const { row, whole } of rows) {
+    if (!row) continue;
+    if (sameTrack(row, predecessor)) continue;   // the track that really plays first
+    if (sameTitle(row.title, item.track?.title)) continue;
+    const titleOnly = sharesArtist(row.artist, item.track?.artist)
+      || sharesArtist(row.artist, predecessor?.artist);
+    if (mentionsTrack(item.introScript, titleOnly ? { title: row.title } : row, { whole })) return row;
+  }
+  return null;
+}
+
+export function shouldDropStaleLink(item: StaleLinkItem | null, predecessor: Partial<LinkRow> | null): boolean {
+  return staleLinkNamed(item, predecessor) !== null;
+}
+
+function sameTitle(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a || '').toLowerCase().trim();
+  return !!x && x === (b || '').toLowerCase().trim();
+}
+
+// Do two artist credits name the same act? One containing the other counts
+// ("Elvis Costello" and "Elvis Costello & The Attractions"), on the same
+// four-character floor mentionsTrack applies, so a short credit can't match
+// incidentally.
+function sharesArtist(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = (a || '').toLowerCase().trim();
+  const y = (b || '').toLowerCase().trim();
+  if (x.length < 4 || y.length < 4) return false;
+  return x.includes(y) || y.includes(x);
 }
 
 // Ordinary speech explicitly owned by the live show's host becomes obsolete
@@ -555,10 +694,12 @@ export function boundaryCarriesTrackVoice(
     // matter — links and request intros are both track-tied and unmovable.
     introKind?: string | null;
     introAired?: boolean;
-    linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
+    linkPrev?: Partial<LinkRow> | null;
+    linkSeen?: readonly (Partial<LinkRow> | null | undefined)[] | null;
+    track?: { title?: string | null; artist?: string | null } | null;
     linkClockAt?: number | null;
   } | null | undefined,
-  predecessor: { id?: string | null; title?: string | null } | null,
+  predecessor: Partial<LinkRow> | null,
   opts: { voiceAllowed?: boolean; wavExists?: (path: string) => boolean; nowMs?: number } = {},
 ): boolean {
   if (!item) return false;
@@ -779,6 +920,22 @@ export function exitOverlapSec(
   return typeof grid === 'number' && Number.isFinite(grid) && grid > 0 && grid < stamp ? grid : stamp;
 }
 
+// How long OUTGOING still sounds once INCOMING has started: what seamStartSec
+// takes off that seam, read back from it so a drawing of the two can never
+// disagree with the forecast. A bed or a pause-and-talk silence before INCOMING
+// overlaps nothing, because INCOMING starts after OUTGOING has ended. An
+// unknown INCOMING is an ordinary seam. The admin desk overlaps two tracks by
+// this (routes/mixing-desk.ts, visual-events).
+export function seamOverlapSec(
+  outgoing: Pick<QueueItem, 'track' | 'gridCrossSec'> | null | undefined,
+  incoming: Pick<QueueItem, 'bedded' | 'pauseDelaySec' | 'bedDelaySec'> | null | undefined,
+  stationCrossSec: number,
+): number {
+  const next = incoming ?? {};
+  const hidden = (Number(next.bedDelaySec) || 0) + (Number(next.pauseDelaySec) || 0);
+  return Math.max(0, hidden - seamStartSec(0, outgoing, next, stationCrossSec));
+}
+
 // The grid cross a started track keeps: the drain's proposal only when the
 // mixer reported applying that same figure (now-playing.json gridCrossSec,
 // written to three decimals). A failed proof reports 0 and an older mixer
@@ -799,6 +956,14 @@ function stationOverlapSec(stationCrossSec: number): number {
 // stamp. 0 without a measured clip length. The incoming's cue in skips what
 // the clip played, but only once its own drain stamps it: until then
 // `pendingStemCueInSec` is that part, still inside its playable span.
+// The clip's outgoing-only lead belongs to the departing track for a split
+// handoff. Older single-file clips still put the whole render on the incoming clock.
+export function stemOutgoingLeadSec(item: Pick<QueueItem, 'stemBlend'> | null | undefined): number {
+  const blend = item?.stemBlend;
+  const timing = blend?.beatsPlayback?.timing;
+  return blend?.leadPath && blend.entryPath && timing ? timing.incomingEntryFrame / timing.sampleRate : 0;
+}
+
 export function stemClipExtraSec(
   outgoing: Pick<QueueItem, 'track' | 'stemBlend'> | null | undefined,
   incoming: Pick<QueueItem, 'stemSeam'>,
@@ -806,7 +971,7 @@ export function stemClipExtraSec(
 ): number {
   const clipSec = Number((outgoing?.stemBlend as { clipSec?: unknown } | null | undefined)?.clipSec);
   if (!incoming.stemSeam || !Number.isFinite(clipSec) || clipSec <= 0) return 0;
-  return Math.max(0, clipSec - exitOverlapSec(outgoing, stationCrossSec));
+  return Math.max(0, clipSec - stemOutgoingLeadSec(outgoing) - exitOverlapSec(outgoing, stationCrossSec));
 }
 
 // The head of a stem-seam track the clip already plays, while its own cue in

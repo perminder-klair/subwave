@@ -256,15 +256,7 @@ async function pingWithOnce({
   client?: string;
 }): Promise<{ ok: boolean; serverVersion?: string; serverType?: string; serverSoftwareVersion?: string; error?: string }> {
   try {
-    const salt = crypto.randomBytes(8).toString('hex');
-    const token = crypto.createHash('md5').update(pass + salt).digest('hex');
-    const probeUrl = new URL(`${url.replace(/\/$/, '')}/rest/ping`);
-    probeUrl.searchParams.set('u', user);
-    probeUrl.searchParams.set('t', token);
-    probeUrl.searchParams.set('s', salt);
-    probeUrl.searchParams.set('v', '1.16.1');
-    probeUrl.searchParams.set('c', client);
-    probeUrl.searchParams.set('f', 'json');
+    const probeUrl = probeRestUrl({ url, user, pass, client }, 'ping');
 
     subLog.recordHttpAttempt('ping', 'connection-test');
     const res = await fetch(probeUrl.toString(), { signal: AbortSignal.timeout(5000) });
@@ -288,6 +280,40 @@ async function pingWithOnce({
       return { ok: false, error: 'Navidrome did not respond within 5s' };
     }
     return { ok: false, error: describeTransportError('ping', err, url).message };
+  }
+}
+
+// A one-off REST address for credentials that are not the station's own (the
+// connection tests): salted token auth, as `call()` builds for the live ones.
+function probeRestUrl(target: { url: string; user: string; pass: string; client: string }, endpoint: string): URL {
+  const salt = crypto.randomBytes(8).toString('hex');
+  const token = crypto.createHash('md5').update(target.pass + salt).digest('hex');
+  const u = new URL(`${target.url.replace(/\/$/, '')}/rest/${endpoint}`);
+  u.searchParams.set('u', target.user);
+  u.searchParams.set('t', token);
+  u.searchParams.set('s', salt);
+  u.searchParams.set('v', '1.16.1');
+  u.searchParams.set('c', target.client);
+  u.searchParams.set('f', 'json');
+  return u;
+}
+
+/** How many tracks the server at `target` holds, from its scan status, for
+ * the setup wizard to show after a connection test. Null when the server
+ * doesn't say (not every Subsonic server counts) or doesn't answer in 4 s:
+ * the count is a courtesy, never a reason for a test to fail. */
+export async function trackCountWith(target: { url: string; user: string; pass: string; client?: string }): Promise<number | null> {
+  try {
+    const res = await fetch(probeRestUrl({ ...target, client: target.client ?? 'sub-wave-admin' }, 'getScanStatus').toString(), {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const sub = body?.['subsonic-response'];
+    const count = sub?.status === 'ok' ? Number(sub.scanStatus?.count) : NaN;
+    return Number.isInteger(count) && count >= 0 ? count : null;
+  } catch {
+    return null;
   }
 }
 
@@ -316,8 +342,8 @@ const rejectArchive = (arr: any[]) =>
 // `includeBlocked` is for the admin search surface only (/dj/search), so the
 // operator can review a blocked track; queue.push still refuses it. Every
 // airing path takes the default and never sees blocked songs.
-export async function search(query, { songCount = 20, songOffset = 0, includeBlocked = false } = {}) {
-  return (await searchPage(query, { songCount, songOffset, includeBlocked })).songs;
+export async function search(query, { songCount = 20, songOffset = 0, includeBlocked = false, signal }: { songCount?: number; songOffset?: number; includeBlocked?: boolean; signal?: AbortSignal } = {}) {
+  return (await searchPage(query, { songCount, songOffset, includeBlocked, signal })).songs;
 }
 
 export async function searchAlbums(query: string) {
@@ -348,26 +374,26 @@ export async function getRandomSongs({ size = 20, genre, fromYear, toYear }: { s
   return rejectArchive(r.randomSongs?.song || []);
 }
 
-export async function getSongsByGenre(genre, { count = 20, offset = 0 } = {}) {
-  const r = await call('getSongsByGenre', { genre, count, offset }, RETRY_FAST_TRANSPORT);
+export async function getSongsByGenre(genre, { count = 20, offset = 0, signal }: { count?: number; offset?: number; signal?: AbortSignal } = {}) {
+  const r = await call('getSongsByGenre', { genre, count, offset }, { ...RETRY_FAST_TRANSPORT, signal });
   return rejectArchive(r.songsByGenre?.song || []);
 }
 
 // A random page of a genre — offset-less getSongsByGenre returns the same head
 // every call. Offset is sized from the genre's songCount; an empty deep page
 // falls back to page 0, so this can only widen the reach, never starve it.
-export async function getSongsByGenreSampled(genre, { count = 20 } = {}) {
+export async function getSongsByGenreSampled(genre, { count = 20, signal }: { count?: number; signal?: AbortSignal } = {}) {
   let offset = 0;
   try {
-    const genres = await getGenres();
+    const genres = await getGenres({ signal });
     const norm = (s) => String(s ?? '').toLowerCase();
     const total = Number(genres.find((g) => norm(g.value) === norm(genre))?.songCount) || 0;
     const maxOffset = Math.max(0, total - count);
     if (maxOffset > 0) offset = Math.floor(Math.random() * (maxOffset + 1));
   } catch {}
-  const page = await getSongsByGenre(genre, { count, offset });
+  const page = await getSongsByGenre(genre, { count, offset, signal });
   if (page.length || offset === 0) return page;
-  return getSongsByGenre(genre, { count });
+  return getSongsByGenre(genre, { count, signal });
 }
 
 // Every genre tag on a song, deduped. OpenSubsonic `genres: [{name}]` is
@@ -392,9 +418,9 @@ const GENRES_TTL_MS = 5 * 60 * 1000;
 // All genre tags in the library, each { value, songCount, albumCount }. Cached
 // 5 min (resolveGenreName is called once per value, per pool builder); the set
 // only moves on a Navidrome rescan. Failures are NOT cached — they propagate.
-export async function getGenres() {
+export async function getGenres({ signal }: { signal?: AbortSignal } = {}) {
   if (genresCache && Date.now() - genresCache.at < GENRES_TTL_MS) return genresCache.genres;
-  const r = await call('getGenres', {}, RETRY_FAST_TRANSPORT);
+  const r = await call('getGenres', {}, { ...RETRY_FAST_TRANSPORT, signal });
   const genres = r.genres?.genre || [];
   genresCache = { genres, at: Date.now() };
   return genres;
@@ -402,12 +428,12 @@ export async function getGenres() {
 
 // Fuzzy-match free text ("hip hop") against a real genre tag ("Hip-Hop"):
 // exact normalised match wins, then substring either way. null when no hit.
-export async function resolveGenreName(name) {
+export async function resolveGenreName(name, { signal }: { signal?: AbortSignal } = {}) {
   if (!name) return null;
   const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
   const target = norm(name);
   if (!target) return null;
-  const genres = await getGenres();
+  const genres = await getGenres({ signal });
   let hit = genres.find(g => norm(g.value) === target);
   if (!hit) {
     hit = genres.find(g => {
@@ -742,8 +768,8 @@ export async function getSong(id) {
   return r.song || null;
 }
 
-export async function getArtist(id) {
-  const r = await call('getArtist', { id }, RETRY_FAST_TRANSPORT);
+export async function getArtist(id, { signal }: { signal?: AbortSignal } = {}) {
+  const r = await call('getArtist', { id }, { ...RETRY_FAST_TRANSPORT, signal });
   return r.artist || null;
 }
 
@@ -775,9 +801,9 @@ export async function getArtistLastfmTags(id, { count = 20 } = {}) {
 
 // Plain-text lyrics, or '' when none are indexed. Both the modern and legacy
 // response shapes normalise to a string.
-export async function getLyrics(songId) {
+export async function getLyrics(songId, { signal }: { signal?: AbortSignal } = {}) {
   try {
-    const r = await call('getLyricsBySongId', { id: songId }, RETRY_FAST_TRANSPORT);
+    const r = await call('getLyricsBySongId', { id: songId }, { ...RETRY_FAST_TRANSPORT, signal });
     // Modern: { lyricsList: { structuredLyrics: [{ line: [{ value }] }] } }
     const structured = r.lyricsList?.structuredLyrics;
     if (Array.isArray(structured) && structured.length) {
@@ -793,7 +819,8 @@ export async function getLyrics(songId) {
     // Legacy: { lyrics: { value } }
     if (typeof r.lyrics?.value === 'string') return r.lyrics.value;
     return '';
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     return '';
   }
 }
@@ -953,6 +980,21 @@ export async function getPlaylist(id, { signal, includeBlocked = false }: { sign
   return includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 
+// A playlist as the builder edits it: its own name, comment and visibility
+// beside every song it holds. Never-play tracks stay in, because the editor
+// saves the list it was shown and a filtered read would delete them from
+// Navidrome on the next save; the caller flags them instead.
+export async function getPlaylistDetail(id: string, { signal }: { signal?: AbortSignal } = {}) {
+  const r = await call('getPlaylist', { id }, { ...RETRY_FAST_TRANSPORT, signal });
+  const p = r.playlist || {};
+  return {
+    name: typeof p.name === 'string' ? p.name : '',
+    comment: typeof p.comment === 'string' ? p.comment : '',
+    public: !!p.public,
+    songs: (p.entry || []).filter((s: any) => !isStationArchive(s)),
+  };
+}
+
 // Playlist mutations: song-id lists ride the query string, so they are chunked
 // to keep URLs under length limits.
 const PLAYLIST_CHUNK = 100;
@@ -1037,7 +1079,7 @@ export type GridTransition = {
 // through curl instead of Liquidsoap's http.get.stream, which returns spurious
 // 522s against a Cloudflare-fronted Navidrome. format=raw streams the original
 // bytes, avoiding a lossy transcode before Liquidsoap's own re-encode.
-export function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
+function getStreamUrl(songId, resolveProbeId: string | null = null, gridTransition?: GridTransition) {
   const url = buildUrl('stream', { id: songId, format: 'raw' });
   // The fragment stays in the mixer. The probe identifies this handoff, and
   // grid timing is conditional on the downloaded recording's digest.
@@ -1326,13 +1368,14 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
 // and the controller's lastSeenKey dedup swallows the identical second fire at
 // cue-in. `subwave_clip="1"` stops the telnet rid helpers
 // (liquidsoap-control.ts) mistaking the clip for the track itself.
-export function getClipUri(song, clipPath: string, crossSec: number) {
+export function getClipUri(song, clipPath: string, crossSec: number, leadIntoId?: string) {
   const fields = [
     `title="${escAnnotate(song.title)}"`,
     `artist="${escAnnotate(song.artist)}"`,
     `album="${escAnnotate(song.album)}"`,
     `subsonic_id="${escAnnotate(song.id)}"`,
     'subwave_clip="1"',
+    ...(leadIntoId ? [`subwave_stem_lead_into="${escAnnotate(leadIntoId)}"`] : []),
     `liq_cross_duration="${escAnnotate(crossSec)}"`,
     // The cue lead both clip seams were cut with (broadcast/stem-seam.ts):
     // radio.liq aligns the clip on it rather than on what `cross` buffered.

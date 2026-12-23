@@ -15,25 +15,25 @@ import * as subsonic from '../music/subsonic.js';
 import * as dj from '../llm/dj.js';
 import { clockDaylight, energyForDaypart, getClockContext, getDateContext, getTimeContext } from '../context.js';
 import { linkClockAt, linkClockStampFor } from './queue/pure.js';
-import { djObject, nearestId, modelTolerant } from '../llm/sdk.js';
+import { djObject, nearestId, modelTolerant, withDeadline } from '../llm/sdk.js';
 import * as budget from './dj-budget.js';
 import type { RequestDedication } from './request-ledger.js';
 import type { AlexaVerifiedCandidate } from '../alexa/listener-features.js';
 import { dedicationSpeech } from '../alexa/dedications.js';
 import { withTrace, logEvent, timePhase } from '../observability/events.js';
 import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../music/recency.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowLibraryPoolSliced } from '../music/show-recency.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
 import { EXPLORE_SEED_PROBABILITY } from '../music/airing.js';
-import { ARTIST_VARIETY_WINDOW, artistGuardCause, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
+import { ARTIST_VARIETY_WINDOW, artistGuardCause, freshRescueStandDown, recentArtistsClause, requestRepickCandidates, runArtistGuard } from './dj-agent/artist-guard.js';
 import { albumGuardAnchorRoot, runAlbumGuard } from './dj-agent/album-guard.js';
 import { genreGuardApplies, runGenreGuard, withGenreRepick } from './dj-agent/genre-guard.js';
 import { ownsPickDirection } from '../music/discovery-policy.js';
 import { genreKeysFor } from '../music/genre-facts.js';
 import { albumKeyFor } from '../music/album-facts.js';
-import { hasEraBound, genreResolutionWarningOnce, type VocalMode } from '../music/show-filter.js';
+import { hasEraBound, genreResolutionWarningOnce } from '../music/show-filter.js';
 import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
@@ -46,6 +46,10 @@ import {
   breakerFailure,
   breakerOpen,
   breakerSuccess,
+  requestBreakerFailure,
+  requestBreakerOpen,
+  requestBreakerSuccess,
+  RequestIdentificationMiss,
 } from './dj-agent/breaker.js';
 import { dropEchoedLink, enqueuePick, generatePickLink, trackFields, trimLinkToIntro } from './dj-agent/enqueue.js';
 import { promptHandover } from './host-name-guard.js';
@@ -56,7 +60,8 @@ import { pickSchemaBase, pickSystem, requestSchema, requestSystem, resolveEditor
 import { agenticDiscoverySelectionReason, agenticSelectionReason, agenticTrackRef, plainAgenticSelectionReason, resolveAgenticLeaningsUsage, verifiedAgenticReason, type AgenticPickResolution } from './dj-agent/leanings-review.js';
 import { runLeaningsReview } from './dj-agent/leanings-pass.js';
 import { guardIntro, screenAck, isNamedRequester } from '../util/request-guard.js';
-import { claimEarnsRepick, claimLookupQuery, misnamedRequestLines, plainRequestAck, plainRequestIntro, requestLookups, requestStandIn, type MisnamedLine } from '../util/request-claim.js';
+import { claimEarnsRepick, claimLookupQuery, lookedUpListenerWords, misnamedRequestLines, plainRequestAck, plainRequestIntro, requestLookups, requestStandIn, type MisnamedLine } from '../util/request-claim.js';
+import { admitsNamedMiss, standInForNamedAsk } from './dj-agent/named-miss-policy.js';
 import * as likes from './likes.js';
 import { classifyPickFailure, SEED_NOT_A_PICK_CLAUSE, type PickFailure } from '../util/pick-seed.js';
 import { buildShortlist, journeyCompanions } from '../music/shortlist.js';
@@ -70,13 +75,14 @@ import { recordShortlistPick } from '../stats.js';
 import { predecessorContext, predecessorPrompt } from './dj-agent/pick-context.js';
 import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, pickNoteWithoutScriptLeak, stationClaimNames } from './dj-agent/pick-note.js';
 import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
+import { soleCandidatePick, type SoleCandidateRule } from './dj-agent/sole-candidate.js';
 
 // Re-exported so every existing `from './dj-agent.js'` import keeps working —
 // including scripts/llm-bench, which sits outside tsconfig's include and so
 // wouldn't have surfaced here as a type error.
 export { runActive } from './dj-agent/runs.js';
 export {
-  PICK_SCHEMA, PICK_SCHEMA_NO_FX, pickSchema, pickSystem, requestSchema, requestSystem,
+  pickSchema, pickSystem, requestSchema, requestSystem,
 } from './dj-agent/schemas.js';
 export { pickerAgent, requestAgent } from './dj-agent/agents.js';
 
@@ -202,8 +208,8 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
 // a result whose id is in `seen`, or null. Never throws.
 // `reason`, when given, replaces the bad-id framing — the claim guard (#1918)
 // reuses this call for a VALID id whose lines named another track.
-async function repickRequestFromSeen({ seen, badId, requester, text, persona, reason = null }:
-  { seen: Map<string, any>; badId: string | null; requester: string; text: string; persona?: Persona | null; reason?: string | null }) {
+async function repickRequestFromSeen({ seen, badId, requester, text, persona, reason = null, signal }:
+  { seen: Map<string, any>; badId: string | null; requester: string; text: string; persona?: Persona | null; reason?: string | null; signal?: AbortSignal }) {
   if (seen.size === 0) return null;
   const wantIntro = autoVoiceAllowed();
   const schema = modelTolerant(z.object({
@@ -217,15 +223,28 @@ async function repickRequestFromSeen({ seen, badId, requester, text, persona, re
     const outcome: any = await djObject({
       system: requestSystem(persona),
       prompt: JSON.stringify({ candidates: [...seen.values()] }, null, 2)
-        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
+        + `\n\n${isNamedRequester(requester) ? `Listener "${requester}" asked` : 'An unnamed listener asked'}: "${text}". ${reason ?? `The id you returned (${badId ?? 'none'}) matches none of the candidates above. If no candidate is what they asked for, say so and introduce the closest one as a stand-in — never present it as what they asked for.`} Choose the best candidate id from the list for this request, and write "ack"${wantIntro ? ' and "intro"' : ''} to match.`,
       schema,
       temperature: 0.3,
       kind: 'djAgentRequestRepick',
+      signal,
     });
     return resolveRepickId(outcome, seen, 'request-repick');
   } catch {
     return null;
   }
+}
+
+async function repickRequestWithinDeadline(args: Omit<Parameters<typeof repickRequestFromSeen>[0], 'signal'>, deadlineMs?: () => number, parentSignal?: AbortSignal) {
+  const remaining = deadlineMs?.();
+  if (remaining !== undefined && remaining <= 0) return null;
+  if (remaining === undefined) {
+    return repickRequestFromSeen({ ...args, ...(parentSignal ? { signal: parentSignal } : {}) });
+  }
+  return withDeadline(remaining, 'request corrective re-pick', signal => repickRequestFromSeen({
+    ...args,
+    signal: parentSignal ? AbortSignal.any([parentSignal, signal!]) : signal,
+  }));
 }
 
 // The claim guard's corrective framing (#1918). Names the chosen track from
@@ -362,7 +381,7 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // Genre: resolve free text → the library's exact tags, dropping any that
   // don't resolve (a misspelled / library-absent genre → no genre lock, not a
   // starved-to-empty tool). This mirrors the pool path (music/picker.ts) so the
-  // two paths agree; the removed per-tool never-starve used to mask this.
+  // two paths agree.
   let genreLock: string[] | null = null;
   if (strict && activeShow?.genres?.length) {
     const resolved: string[] = [];
@@ -377,26 +396,6 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     genreLock = resolved.length ? resolved : null;
   }
   const eraLock = strict && hasEraBound(activeShow?.eras) ? activeShow!.eras : null;
-  // Mood / energy locks only bite when the tagger / analyzer has actually run:
-  // an un-tagged / un-analysed library carries no mood / energy on ANY track,
-  // so a hard lock would empty every tool for the whole show and trip the
-  // breaker with a misleading "model can't handle tools" diagnosis. Gate on
-  // library coverage (byMood / byEnergy vocab) — the same spirit as the genre
-  // drop-out. With coverage, a specific thin value still filters hard; the pool
-  // fallback (never-starve per dimension) is the dead-air backstop behind it.
-  const hasMoodCoverage = stats.hasMoodCoverage;
-  const hasEnergyCoverage = stats.hasEnergyCoverage;
-  const moodLock = strict && activeShow?.moods?.length && hasMoodCoverage ? activeShow.moods : null;
-  const energyLock = strict && activeShow?.energies?.length && hasEnergyCoverage ? activeShow.energies : null;
-  // Same coverage gate, one dimension further out: vocal ranges come from the
-  // OPT-IN heavy analyzer, so "no track has been measured" is the norm rather
-  // than the exception, and a hard lock would empty every tool for the whole
-  // show. Counted lazily — only a show that actually pins vocal steering pays
-  // for the query.
-  const vocalLock = strict && activeShow?.vocals && timePhase('pick.vocalAnalyzedCount', () => library.vocalAnalyzedCount()) > 0
-    ? (activeShow.vocals as VocalMode)
-    : null;
-
   // The show's own minimum track length (#1573) — resolved here rather than at
   // the pickerScope call below because the guard counts the rotation this floor
   // has already thinned; the scope reads the same value further down.
@@ -409,15 +408,27 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
   // clamp to its real identity count using the same resolved genre lock as the
   // tools; 0 leaves the relaxable window in charge.
   // A strict-filter show's own catalogue, read once: it sizes the hard window
-  // below and, when small, becomes the showPoolTracks source.
-  const showLibraryPool = await timePhase('pick.showLibraryPool', () => strictShowLibraryPoolSliced(library.candidateFilterTrackBatches(), {
-    show: activeShow, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
+  // below, decides the locks and, when small, becomes the showPoolTracks source.
+  const showCatalogue = await timePhase('pick.showLibraryPool', () => strictShowCatalogueSliced(library.candidateFilterTrackBatches(), {
+    show: activeShow, playlistTracks, excludedIds, resolvedGenres: genreLock ?? [], minTrackSec, maxTrackSec,
   }, library.candidateFilterTracks));
+  const showLibraryPool = showCatalogue?.pool ?? null;
+  // Mood, energy and vocal locks bite only when enough of the tracks the show can
+  // draw from carry the data (music/filter-coverage-policy.ts, #2701):
+  // otherwise a hard lock empties every tool for the whole show and trips the
+  // breaker with a misleading "model can't handle tools" diagnosis. A covered
+  // show whose moods match nothing still filters hard; the pool fallback
+  // (never-starve per dimension) is the dead-air backstop behind it. While a
+  // prepared episode steers, its own decision is the pick's (#2709).
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  const moodLock = enforced?.moods.length ? enforced.moods : null;
+  const energyLock = enforced?.energies.length ? enforced.energies : null;
+  const vocalLock = enforced?.vocals || null;
   const noRepeat = timePhase('pick.noRepeatGuard', () => showNoRepeatGuard(
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow,
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,
@@ -944,15 +955,28 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   // narrowed the re-pick pool, so the guard never fired on a pick three slots
   // after the same artist and the window was never consulted — every occurrence
   // legal, and the same artist across a whole morning show. The two causes are
-  // escalated differently on purpose (see below): an anchor match is worth a
-  // pool rescue, while spacing is a preference that yields to the run.
+  // escalated differently on purpose: an anchor match takes whatever the pool
+  // rescue finds, while spacing asks the pool only for an artist outside the
+  // window (#2688) and otherwise yields to the run.
   const varietyWindow = settings.get().llm?.artistVarietyWindow ?? ARTIST_VARIETY_WINDOW;
   let shortlistCorrected = false;
   // Both guards decide WHICH candidates are eligible and hand that set to this
   // re-pick. A model that already failed the pick is not asked to correct it:
   // the controller takes the best-fitting eligible track instead, as it took
   // the top of the whole list.
-  const guardRepick = (alt: Map<string, any>, reason: string) => {
+  // Each guard passes its own rule, which a sole candidate's note names.
+  const guardRepick = (rule: SoleCandidateRule) => (alt: Map<string, any>, reason: string) => {
+    // One eligible candidate is no choice: take it without a model call (see
+    // sole-candidate.ts). The Shortlist route's note is the controller's own
+    // clause; the Agentic route's names the track and the guard's rule.
+    const sole = soleCandidatePick(alt, rule, noteLanguage);
+    if (sole) {
+      const only = alt.get(sole.id);
+      logEvent('pick.soleCandidate', { agent: useShortlist ? 'shortlist' : 'pick', guard: rule, to: sole.id });
+      if (!useShortlist) return Promise.resolve(sole);
+      const selectionReason = shortlistClauseSelectionReason(only, '', noteLanguage);
+      return Promise.resolve({ ...sole, selectionReason, reason: selectionReason });
+    }
     if (health.modelFailed) {
       return Promise.resolve(guardedShortlistFallback(alt.values(), {
         health, log: (kind, line) => queue.log(kind, line), stage: 'guard', error: reason, noteLanguage,
@@ -980,11 +1004,25 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
     recentRoots: neighbourRoots,
     recentDistances: queue.neighbourArtistDistances?.(varietyWindow),
     window: varietyWindow,
-    repick: guardRepick,
+    repick: guardRepick('artist'),
     poolRescue: (avoidArtist, avoidAnchorArtist) => pickViaPool(
       queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
       { avoidArtist, avoidAnchorArtist },
     ),
+    freshRescue: {
+      // Asked when the rescue would run, after the pick has spent its share of
+      // the track on air. A failed Leanings review is a model failure `health`
+      // does not carry.
+      standDown: () => freshRescueStandDown({
+        modelFailed: health.modelFailed
+          || (agentPickResolution ?? shortlistPickResolution)?.leaningsReview?.outcome === 'failed',
+        remainingSec: queue.remainingSecOnAir?.() ?? null,
+      }),
+      pick: (avoidArtist, avoidAnchorArtist) => pickViaPool(
+        queue, ctx, { wantLink, pickAnchor, showAt }, rankTarget, audioWaypoint,
+        { avoidArtist, avoidAnchorArtist, requireFreshArtist: true },
+      ),
+    },
     log: (line) => queue.log('picker', line),
     logEvent,
   });
@@ -1065,7 +1103,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       // path's filter uses, which is what makes the two paths agree.
       albumKeyOf: albumKeyFor,
       hours: albumHours,
-      repick: guardRepick,
+      repick: guardRepick('album'),
       log: (line) => queue.log('picker', line),
       logEvent,
     });
@@ -1103,7 +1141,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       // values are the model's projection.
       genreKeysOf: genreKeysFor, recentRoots: neighbourRoots,
       avoidAnchorRoot: artistRootKey(pickAnchor || {}),
-      repick: guardRepick,
+      repick: guardRepick('genre'),
       recentAlbums: albumHours > 0 ? queue.recentAlbumKeys(albumHours) : undefined,
       albumKeyOf: albumKeyFor,
       // Only called when every candidate is in the run's genre. Seeded from
@@ -1392,8 +1430,9 @@ function boundarySpeechContext(ctx: any, boundaryAt: unknown) {
 // the artist-guard rescue in pickViaSelectionRoute needs the distinction: any non-queued
 // answer sends the guard back to its own same-artist pick, and only 'empty'
 // means the pool truly held no other artist — the relaxation event says which
-// (#1187).
-async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null } = {}): Promise<'queued' | 'empty' | 'collision'> {
+// (#1187). Under `requireFreshArtist` (#2688) it means no artist outside the
+// spacing window.
+async function pickViaPool(queue, ctx, { wantLink, pickAnchor, showAt = null }: { wantLink: boolean; pickAnchor?: any; showAt?: Date | null }, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, opts: { avoidArtist?: string | null; avoidAnchorArtist?: string | null; requireFreshArtist?: boolean } = {}): Promise<'queued' | 'empty' | 'collision'> {
   // A DJ-mode mini-run (feature 4) anchors the pool re-rank to the run's
   // tempo/key target instead of the pick-cycle anchor. null → today's behaviour.
   // A sonic journey (Phase 2) additionally anchors the audio-KNN source to the
@@ -1837,11 +1876,15 @@ export async function runTrackEvent(queue, ctx, { wantLink, showAt = null, pickA
 // Returns { ack, track } on success, or null when the conversational agent is
 // disabled or the breaker is open (the caller then runs its own stateless
 // matcher cascade). Throws if the agent runs but fails — the caller catches
-// and falls back the same way. Agent outcomes here feed the shared breaker:
-// the request agent runs the same model through the same done-tool harness,
-// so its failures are the same symptom.
+// and falls back the same way. Agent outcomes here feed the request breaker,
+// which is separate from the pick breaker so a picker failure can't take the
+// request agent down with it (dj-agent/breaker.ts).
 // The caller (routes/request.js) owns the request `event` turn — it posts one
 // for every request path, so the agent only appends its own `dj` reply here.
+export function requestMatchingEnabled(): boolean {
+  return settings.get().llm?.requestMatching === 'agentic';
+}
+
 interface RequestAgentInput {
   requester: string;
   text: string;
@@ -1852,10 +1895,29 @@ interface RequestAgentInput {
     isCancelled: () => boolean;
     waitForCancellation?: () => Promise<boolean>;
   };
+  // The route's whole-request deadline (routes/request.ts).
+  signal?: AbortSignal;
+  // What a model call may spend once a track is chosen: the intro, the claim
+  // and spacing re-picks, and the exact recording's speech call.
+  introBudgetMs?: () => number;
+  // The corrective re-pick with no track in hand. It leaves the fallback's
+  // reserve, which the intro's budget doesn't, because a track is already safe
+  // by the time an intro runs.
+  repickBudgetMs?: () => number;
+  // What the request agent may still spend, read as each failover leg starts:
+  // the time left before the catalogue fallback's reserve. A backup rerun gets
+  // no more than this, and none at all when too little is left.
+  agentBudgetMs?: () => number;
+  // Called when the run really used identifyRequestedTrack, whatever it answers.
+  onEvidenceRun?: () => void;
+  // Called in the tick that hands the track to queue.push(), after the last
+  // deadline check: the route's deadline never reports a queued track as a
+  // timeout (routes/request.ts resolveListenerRequest).
+  onQueueCommit?: () => void;
 }
 
 export async function runRequest(queue: any, input: RequestAgentInput) {
-  if (settings.get().llm?.requestMatching !== 'agentic' || breakerOpen()) return null;
+  if (!requestMatchingEnabled() || requestBreakerOpen()) return null;
   // Over the hard token cap the request agent only runs when requests are
   // exempt (llm.exemptRequests, on by default); otherwise return null and let
   // the caller's stateless matcher cascade handle it without a model call.
@@ -1863,10 +1925,10 @@ export async function runRequest(queue: any, input: RequestAgentInput) {
 
   try {
     const out = await runRequestViaAgent(queue, input);
-    breakerSuccess();
+    requestBreakerSuccess();
     return out;
   } catch (err) {
-    breakerFailure(queue);
+    requestBreakerFailure(queue, err);
     throw err;
   }
 }
@@ -1887,8 +1949,8 @@ function requestRefusalFor(queue: any, id: string): 'cooldown' | 'already-queued
 // ignored; the lines go through the same claim, echo and voice guards as any
 // request answer. Gated before generation on the request budget. Null on any
 // failure, and the request path's empty-ack and intro fallbacks apply.
-async function exactRequestSpeech({ exactId, title, artist, requester, text, persona, queue }:
-  { exactId: string; title: string; artist: string; requester: string; text: string; persona?: Persona | null; queue: any }) {
+async function exactRequestSpeech({ exactId, title, artist, requester, text, persona, queue, signal }:
+  { exactId: string; title: string; artist: string; requester: string; text: string; persona?: Persona | null; queue: any; signal?: AbortSignal }) {
   if (!budget.requestsAllowed()) return null;
   const cur = queue.current?.track || null;
   try {
@@ -1901,6 +1963,7 @@ async function exactRequestSpeech({ exactId, title, artist, requester, text, per
       schema: requestSchema(),
       temperature: 0.6,
       kind: 'djAgentRequestSpeech',
+      signal,
     });
     return {
       ack: typeof speech?.ack === 'string' ? speech.ack : '',
@@ -1912,8 +1975,25 @@ async function exactRequestSpeech({ exactId, title, artist, requester, text, per
   }
 }
 
-async function runRequestViaAgent(queue: any, { requester, text, alexa }: RequestAgentInput) {
+// The exact recording's speech call, inside the route's deadline. The track is
+// already chosen, so it spends the intro's budget, and running out costs the
+// lines, never the track: the request path's empty-ack and intro fallbacks apply.
+async function exactRequestSpeechWithinDeadline(args: Omit<Parameters<typeof exactRequestSpeech>[0], 'signal'>, deadlineMs?: () => number, parentSignal?: AbortSignal) {
+  const remaining = deadlineMs?.();
+  if (remaining === undefined) return exactRequestSpeech({ ...args, ...(parentSignal ? { signal: parentSignal } : {}) });
+  if (remaining <= 0) return null;
+  return withDeadline(remaining, 'request exact speech', signal => exactRequestSpeech({
+    ...args,
+    signal: parentSignal ? AbortSignal.any([parentSignal, signal!]) : signal,
+  })).catch(() => null);
+}
+
+async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, introBudgetMs, repickBudgetMs, agentBudgetMs, onEvidenceRun, onQueueCommit }: RequestAgentInput) {
   return withTrace({ kind: 'request', requester }, async () => {
+    const throwIfAborted = () => {
+      if (!signal?.aborted) return;
+      throw signal.reason instanceof Error ? signal.reason : new Error('request resolution aborted');
+    };
     const requestSpeech = session.captureAutomaticHostSpeech(session.onAirPersona());
     // Requests stay near-unfiltered — listeners must be able to re-request a
     // song from earlier in the day. 2h covers the "don't repeat the song still
@@ -1922,7 +2002,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     for (const id of queue.queuedIds()) recentIds.add(id);
 
     // Pin THIS run to THIS request with an explicit tail message instead of
-    // trusting the session's last event turn. resolveRequest posts request
+    // trusting the session's last event turn. routes/request.ts posts request
     // events into the SHARED session, so with two requests in flight the other
     // listener's event can be the more recent one (agent runs take tens of
     // seconds), and the session append is best-effort — if it failed, the
@@ -1931,6 +2011,14 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // trailing user message because some providers require strict alternation;
     // windowMessages() returns fresh copies, so appending in place is safe.
     const cur = queue.current?.track || null;
+    // What is ahead of this request, as this prompt sees it: the row it will
+    // queue behind, and the rows behind that it is shown (the track on air,
+    // named in the tail below, and each queued AI pick and listener request,
+    // whose note or words the window carries). Read now, not at push(): a pick
+    // queued during the run would otherwise be what the stale-link guard
+    // checks the line against (#2607), and a line naming the track on air must
+    // be judged against it too (#2610).
+    const introAhead = queue.requestIntroAhead();
     // Name the listener in the tail ONLY when there is a real name. The
     // system prompt now tells the agent to greet whoever the tail names
     // (REQUESTER_GREETING_CLAUSE), so handing it the ledger stand-in 'anon'
@@ -1960,8 +2048,24 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       messages,
       scope,
       persona: requestSpeech.persona,
+      ...(signal ? { abortSignal: signal } : {}),
+      ...(agentBudgetMs ? { timeLeftMs: agentBudgetMs } : {}),
     });
+    throwIfAborted();
     const { toolCalls, extras } = run;
+    const evidenceToolCalls = toolCalls.filter((call: any) => call?.name === 'identifyRequestedTrack');
+    if (evidenceToolCalls.length) onEvidenceRun?.();
+    const verifiedEvidenceIds = new Set<string>(evidenceToolCalls.flatMap((call: any) => {
+      const result = typeof call?.result === 'string'
+        ? (() => { try { return JSON.parse(call.result); } catch { return null; } })()
+        : call?.result;
+      return Array.isArray(result?.candidates)
+        ? result.candidates.map((candidate: any) => candidate?.id).filter((id: any): id is string => typeof id === 'string')
+        : [];
+    }));
+    const verifiedPool = (pool: Map<string, any>) => evidenceToolCalls.length
+      ? new Map([...pool].filter(([id]) => verifiedEvidenceIds.has(id)))
+      : pool;
     // Reassigned when the unknown-id salvage below (repickRequestFromSeen)
     // lands a corrective re-pick — same let-after-destructure shape
     // pickViaSelectionRoute uses for the identical reason.
@@ -1993,7 +2097,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       const refusal = requestRefusalFor(queue, exact.id);
       const ownLines = object?.id === exact.id && typeof object?.ack === 'string' && object.ack.trim();
       if (!ownLines) {
-        const speech = refusal ? null : await exactRequestSpeech({ exactId: exact.id, title, artist, requester, text, persona: requestSpeech.persona, queue });
+        throwIfAborted();
+        const speech = refusal ? null : await exactRequestSpeechWithinDeadline({ exactId: exact.id, title, artist, requester, text, persona: requestSpeech.persona, queue }, introBudgetMs, signal);
         object = { kind: 'track', id: exact.id, ack: speech?.ack ?? '', intro: speech?.intro ?? '' };
       }
       queue.log('request', `exact recording ${title}${artist ? ` — ${artist}` : ''}${refusal ? ` (${refusal})` : ''}`);
@@ -2003,9 +2108,9 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // wasn't a music request — answer in persona, queue nothing, skip the
     // cascade. The `kind` half is load-bearing: a null id ALONE is also what an
     // omitted id looks like once coerceModelPayload is done with it, so a weak
-    // model forgetting the field would otherwise turn a real music request into
-    // "nothing plays". Without kind:"chat" this falls through to the repick
-    // salvage and the stateless cascade, so the listener still gets music.
+    // model forgetting the field would otherwise answer a real music request
+    // as chat. Without kind:"chat" a null id reaches the salvage below, and
+    // what is left is RequestIdentificationMiss for the route to judge.
     //
     // Echo guard (A2): the ack is the model's own free text, generated from a
     // message that may carry an injected script, so it is guarded like the
@@ -2016,7 +2121,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       const screened = screenAck(object.ack, echoTexts, 'Heard you loud and clear.');
       if (screened.guard) queue.log('request-guard', `agent chat ack echoed request text — replaced`);
       session.appendTurn({ role: 'dj', kind: 'request', text: screened.ack, meta: { requester, toolCalls } });
-      return { ack: screened.ack, track: null, introScript: null, guard: screened.guard };
+      return { ack: screened.ack, track: null, introScript: null, guard: screened.guard, candidateCount: extras.seen.size, confidence: null };
     }
 
     // Whoever voices this answer, the host and guests on the roster, and the
@@ -2046,13 +2151,17 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // artist, unless nothing fresh is left. Spacing rides the call the request
     // was already spending, so it never costs one of its own here.
     const spacedOffer = (pool: Map<string, any>) => {
-      const { alt, dropped } = requestRepickCandidates(pool, neighbourRoots, (c) => standIn(c, pool));
+      const authoritativePool = verifiedPool(pool);
+      const { alt, dropped } = requestRepickCandidates(authoritativePool, neighbourRoots, (c) => standIn(c, authoritativePool));
       if (dropped) queue.log('request-guard', `${dropped} stand-in(s) by recently-played artists withheld from the corrective call (spacing window ${varietyWindow} slots)`);
       return alt;
     };
     // The request's ONE corrective model call: the unknown-id salvage, the
     // claim re-pick, or the stand-in spacing re-pick — whichever comes first.
     let corrected = false;
+
+    const providerFailure = extras.failures?.find((failure: any) => failure?.providerFailure === true);
+    if (providerFailure) throw providerFailure;
 
     let song = object?.id ? extras.seen.get(object.id) : null;
     // Near-miss repair, same as the pick path: an unambiguous prefix /
@@ -2070,13 +2179,32 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // One djObject call constrained to that set (repickRequestFromSeen,
     // above) salvages the run instead of discarding it wholesale — the
     // caller's stateless matcher cascade is still the fallback when this
-    // misses too (empty seen, or the re-pick call itself fails).
-    if (!song && extras.seen.size) {
+    // misses too (the re-pick call itself fails). An omitted id arrives here
+    // as null, so a weak model that forgot the field while holding real
+    // candidates is salvaged too. The exception is a run that used
+    // identifyRequestedTrack: there a null id is the agent saying none of its
+    // verified candidates is the song, and a re-pick would turn that into a
+    // stand-in the route records as a match.
+    //
+    // Nor is a null id overruled when the agent looked the listener's words up
+    // by name and surfaced nothing they name (named-miss-policy.ts, #2552,
+    // #2614): the re-pick has no "none", so it turned "PJ Harvey is not here"
+    // into Van Morrison's "Whatever Happened to P.J. Proby". The route hands
+    // the miss to the direct lane, whose rule for a named miss is the one rule.
+    if (!song && !confirmed && admitsNamedMiss({
+      id: object?.id, toolCalls, requestText: text, lookups, candidates: verifiedPool(extras.seen).values(), onAir: cur,
+    })) {
+      logEvent('request.namedMiss', { agent: 'request', reason: 'no-id', candidates: extras.seen.size });
+      queue.log('request', `agent found nothing the listener named among ${extras.seen.size} candidate(s) — no stand-in re-pick`);
+      throw new RequestIdentificationMiss('request agent found no track the listener named');
+    }
+    if (!song && (object?.id || !evidenceToolCalls.length) && extras.seen.size) {
+      throwIfAborted();
       corrected = true;
-      const repicked = await repickRequestFromSeen({
+      const repicked = await repickRequestWithinDeadline({
         seen: spacedOffer(extras.seen), badId: object?.id ?? null, requester, text,
         persona: requestSpeech.persona,
-      });
+      }, repickBudgetMs, signal);
       if (repicked) {
         logEvent('pick.repicked', { agent: 'request', from: object?.id ?? null, to: repicked.id, candidates: extras.seen.size });
         queue.log('request', `agent returned unknown id "${object?.id}" — re-picked "${repicked.id}" from its own candidates`);
@@ -2100,7 +2228,26 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
         agent: 'request', id: object?.id ?? null, candidates: extras.seen.size, toolCalls,
         idInSessionWindow: !!(object?.id && windowText.includes(object.id)),
       });
+      // Real discovery calls only, as on the pick path: a run that never
+      // explored says nothing about the library, so it is the model failing,
+      // and it must not ride the breaker exemption an empty search earns.
+      if (!toolCalls.length) throw new Error(`request agent made no tool calls and returned id ${object?.id ?? 'none'}`);
+      if (extras.seen.size === 0 || !object?.id) {
+        throw new RequestIdentificationMiss(`request agent found no matching track for id ${object?.id ?? 'none'}`);
+      }
       throw new Error(`request agent returned unknown id ${object?.id}`);
+    }
+
+    // An evidence lookup is authoritative for description/lyrics requests: a
+    // real id surfaced by another tool is still only a stand-in unless the
+    // identity tool verified that exact library candidate. Keep this an
+    // expected miss so the request breaker remains healthy and the route does
+    // not record or queue an unacknowledged substitution as "matched".
+    // An exact recording searchLibrary marked (#2528) is identity evidence too:
+    // the listener's own words named it and asked to play it.
+    if (exact && exactRow) verifiedEvidenceIds.add(exact.id);
+    if (evidenceToolCalls.length > 0 && !verifiedEvidenceIds.has(song.id)) {
+      throw new RequestIdentificationMiss(`request agent selected an unverified evidence candidate ${song.id}`);
     }
 
     // Claim guard (#1918): a REAL candidate id under lines that name another
@@ -2127,16 +2274,18 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       const pool = new Map(extras.seen);
       const lookup = canRepick ? claimLookupQuery(firstMiss, toolCalls) : null;
       if (lookup) {
+        throwIfAborted();
         for (const [id, hit] of await lookupRequestClaim(lookup, scope)) if (!pool.has(id)) pool.set(id, hit);
       }
       const claimed = [...new Set(firstMiss.flatMap((m) => m.claims.map((c) => `"${c.text}"`)))].join(', ');
       queue.log('request-guard', `agent ${firstMiss.map((m) => m.field).join('+')} named ${claimed} over "${song.title}" by ${song.artist}${lookup ? ` — looked up "${lookup}"` : ''}`);
       if (canRepick) corrected = true;
+      throwIfAborted();
       const repicked = canRepick
-        ? await repickRequestFromSeen({
+        ? await repickRequestWithinDeadline({
           seen: spacedOffer(pool), badId: object?.id ?? null, requester, text,
           persona: requestSpeech.persona, reason: misnamedRepickReason(song, firstMiss),
-        })
+        }, introBudgetMs, signal)
         : null;
       const from = song.id;
       let stillMisnamed = firstMiss;
@@ -2156,6 +2305,20 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
         : `request re-picked "${song.title}" by ${song.artist} with lines that name it`);
     }
 
+    // A stand-in for a name the listener asked for outright is the direct
+    // lane's to judge (named-miss-policy.ts, #2552): the agent's own lines
+    // decline the name, or it looked the name up and chose a track nothing it
+    // looked up names, so nothing is queued here and the route's cascade
+    // answers `no-match` or takes its honest alternative. An open ask keeps
+    // its stand-in, and the result below says it is one.
+    if (!confirmed && standInForNamedAsk({
+      standIn: standIn(song, extras.seen), track: song, toolCalls, requestText: text, lookups, onAir: cur,
+    })) {
+      logEvent('request.namedMiss', { agent: 'request', reason: 'stand-in', id: song.id, candidates: extras.seen.size });
+      queue.log('request', `agent offered "${song.title}" by ${song.artist} as a stand-in for a name the listener asked for — not queued`);
+      throw new RequestIdentificationMiss('request agent offered a stand-in for a named ask');
+    }
+
     // Stand-in spacing (#1979), on the track the claim guard left standing.
     // With the corrective call unspent, a stand-in by a recently-heard artist
     // goes through the normal artist guard: spacing only (no pick anchor, so
@@ -2169,7 +2332,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       if (!corrected) {
         const spaced = await runArtistGuard<any>({
           song, object, pickAnchor: null,
-          seen: extras.seen,
+          seen: verifiedPool(extras.seen),
           recentRoots: neighbourRoots,
           // No recentDistances, deliberately: the least-recent swap carries no
           // ack or intro, and this answer is the listener's.
@@ -2177,12 +2340,13 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
           exempt: (c) => !standIn(c, extras.seen),
           repick: (alt, reason) => {
             corrected = true;
-            return repickRequestFromSeen({
+            return repickRequestWithinDeadline({
               seen: alt, badId: null, requester, text, persona: requestSpeech.persona,
               reason: `${reason} If no candidate is what they asked for, own the substitution — never present a stand-in as their ask.`,
-            });
+            }, introBudgetMs, signal);
           },
-          // Unreachable: with no anchor the only cause is spacing.
+          // Unreachable: with no anchor the only cause is spacing, whose own
+          // rescue (freshRescue) is left out on purpose.
           poolRescue: async () => 'empty',
           log: (line) => queue.log('request-guard', `stand-in by ${line}`),
           logEvent: (name, payload) => logEvent(name, { agent: 'request', ...payload }),
@@ -2213,7 +2377,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     if (requestRefusalFor(queue, song.id) === 'cooldown') {
       const cdAck = queue.cooldownAck(song.id, song.title);
       session.appendTurn({ role: 'dj', kind: 'request', text: cdAck, meta: { trackId: song.id, requester, toolCalls } });
-      return { ack: cdAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: [claimGuard, spacingGuard].filter(Boolean).join('+') || null, refused: 'cooldown' };
+      return { ack: cdAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: [claimGuard, spacingGuard].filter(Boolean).join('+') || null, refused: 'cooldown', candidateCount: extras.seen.size, confidence: 1 };
     }
 
     // Station voice off (settings.tts.enabled) → no intro. requestSchema()
@@ -2228,17 +2392,28 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // track. It is composed English, so where that cannot air — a persona that
     // speaks another language, a name in a script the frame can't carry — the
     // metadata-only intro the echo guard regenerates with stands in instead.
-    const regenerateIntro = () => dj.generateIntro({
-      track: trackFields(song), context: null, requestedBy: requester,
-      persona: requestSpeech.persona,
-    });
+    // The track is chosen, so a regeneration that would outrun the route's
+    // deadline costs the intro, never the track: the direct path's rule, with
+    // the budget the route leaves before its queue reserve.
+    const regenerateIntro = () => {
+      const generate = () => dj.generateIntro({
+        track: trackFields(song), context: null, requestedBy: requester,
+        persona: requestSpeech.persona,
+      });
+      const budgetMs = introBudgetMs?.();
+      if (budgetMs === undefined) return generate();
+      if (budgetMs <= 0) return Promise.reject(new Error('request intro deadline'));
+      return withDeadline(budgetMs, 'request intro', generate);
+    };
     const modelIntro = typeof object.intro === 'string' ? object.intro.trim() : '';
     let rawIntro = '';
     if (autoVoiceAllowed()) {
+      throwIfAborted();
       rawIntro = !plainLines.has('intro') ? modelIntro
         : plainRequestIntro(song, requester, requestSpeech.persona)
           || String((await regenerateIntro().catch(() => null)) ?? '').trim();
     }
+    throwIfAborted();
     const guarded = await guardIntro(rawIntro || null, echoTexts, regenerateIntro);
     if (guarded.guard) queue.log('request-guard', `agent intro echoed request text — ${guarded.guard}`);
     const currentSpeech = session.finalizeAutomaticHostSpeech(guarded.script, requestSpeech);
@@ -2270,6 +2445,11 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
     // it and keep this check adjacent to push: queue.push inserts synchronously,
     // so no cancellation can interleave between this decision and insertion.
     if (alexa?.isCancelled()) return null;
+    // A passed deadline has already told the listener it timed out, so queue
+    // nothing. Like the cancellation check, it stays adjacent to push: once
+    // push() has taken the track, the deadline never removes it.
+    throwIfAborted();
+    onQueueCommit?.();
     const pos = await queue.push({
       track: trackFields(song),
       ...(alexa && { requestId: alexa.requestId, dedication }),
@@ -2280,6 +2460,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       // Voice the intro as whoever wrote it (see the pool-pick push above).
       introPersona: currentSpeech.persona,
       introHostSpeech: currentSpeech.hostSpeech,
+      linkPrev: introAhead.linkPrev,
+      linkSeen: introAhead.linkSeen,
       onIntroDropped: () => { introDropped = true; },
     });
     // Never-play blocklist refused the pick — throw so the route's stateless
@@ -2300,7 +2482,7 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       // The echo guards already ran above even though this pick turned out to
       // be a duplicate — surface the verdict rather than losing it. `refused`
       // for the same reason as the cooldown branch: nothing was queued here.
-      return { ack: dupAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: guardVerdict, refused: 'already-queued' };
+      return { ack: dupAck, track: { title: song.title, artist: song.artist, id: song.id }, introScript: null, guard: guardVerdict, refused: 'already-queued', candidateCount: extras.seen.size, confidence: 1 };
     }
     const airedIntro = introDropped ? null : intro || null;
     session.appendTurn({
@@ -2312,11 +2494,20 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa }: Reques
       meta: { trackId: song.id, requester, toolCalls },
     });
 
+    // What the route records (#2614): a stand-in is `substituted`, never the
+    // default `matched`, and the artist the run looked up in the listener's
+    // words is the one it could not meet. Read from every line the run wrote,
+    // on the track that was queued.
+    const substituted = !confirmed && standIn(song, extras.seen);
     return {
       ack,
       track: { title: song.title, artist: song.artist, id: song.id },
       introScript: introDropped ? null : queuedIntro || null,
       guard: guardVerdict,
+      candidateCount: extras.seen.size,
+      confidence: 1,
+      standIn: substituted,
+      askedArtist: substituted ? lookedUpListenerWords(toolCalls, text, 'artist')[0] ?? null : null,
     };
   });
 }

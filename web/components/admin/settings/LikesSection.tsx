@@ -73,12 +73,9 @@ export function LikesHeartCard(props: LikesPartProps) {
             options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
           />
           <div className="field-hint">
-            When on, every liked track is starred in Navidrome via the Subsonic
-            API: one shared &quot;station favourites&quot; list any Subsonic client can
-            see and build playlists from. Clearing likes never unstars;
-            Navidrome stays the source of truth for its own stars. The one
-            exception is un-hearting your own like in the library when no
-            other likes remain — that toggles the star back off.
+            On, every liked track is starred in Navidrome, so any Subsonic client can see the list
+            and build playlists from it. Clearing likes never unstars, except un-hearting your own like
+            in the library when no other likes remain.
           </div>
         </div>
       </div>
@@ -102,10 +99,8 @@ export function LikesInfluenceCard(props: LikesPartProps) {
             options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
           />
           <div className="field-hint">
-            When on, the most-liked tracks ride into every pick path (the
-            Agentic DJ&apos;s prompt, the Track Shortlist and the pool fallback) as a
-            weighted preference signal (favour these and similar artists,
-            genres, moods), never a hard playlist. Variety rules still apply.
+            On, the most-liked tracks reach every pick path as a preference: favour these and similar
+            artists, genres and moods. It is never a playlist, and variety rules still apply.
           </div>
         </div>
 

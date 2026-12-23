@@ -32,12 +32,32 @@ export const musicSourceEntrySchema = z.object({
 
 export type MusicSourceEntry = z.infer<typeof musicSourceEntrySchema>;
 
+/** Most deselected sources whose settings are kept on file. */
+export const MUSIC_REMEMBERED_MAX = 16;
+
+/**
+ * What the station played from before its current selection: enough to offer
+ * "switch back" (the sources' settings are in `sources` or `remembered`).
+ */
+export const musicPreviousSelectionSchema = z.object({
+  mode: z.enum(MUSIC_MODES),
+  merge: z.boolean().catch(false),
+  plugins: z.array(z.string().regex(MUSIC_PLUGIN_NAME_RE)).max(MUSIC_SOURCES_MAX).catch([]),
+});
+
+export type MusicPreviousSelection = z.infer<typeof musicPreviousSelectionSchema>;
+
 /** The saved selection, read leniently: a damaged block degrades to direct Navidrome. */
 export const musicSelectionSchema = z
   .object({
     mode: z.enum(MUSIC_MODES).catch('navidrome'),
     merge: z.boolean().catch(false),
     sources: z.array(musicSourceEntrySchema).max(MUSIC_SOURCES_MAX).catch([]),
+    // Settings of sources the operator switched away from, so coming back to
+    // one needs nothing typed again. Never sent to the router: only `sources`
+    // is. Absent on a station that has not switched since this was added.
+    remembered: z.array(musicSourceEntrySchema).max(MUSIC_REMEMBERED_MAX).optional().catch(undefined),
+    previous: musicPreviousSelectionSchema.optional().catch(undefined),
   })
   .catch({ mode: 'navidrome', merge: false, sources: [] });
 
@@ -116,6 +136,9 @@ export const musicHealthSchema = z.object({
   error: z.string().optional(),
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   ms: z.number().optional(),
+  // The probe timed out while the source says it is scanning (router host/health.ts).
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export const musicPluginInfoSchema = z.object({
@@ -181,9 +204,59 @@ export const routerTestResultSchema = z.object({
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   capabilities: musicCapabilitiesSchema.optional(),
   envLocked: z.array(z.string()).optional(),
+  // Still reading its library for the first time: not a failure, ask again.
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export type RouterTestResult = z.infer<typeof routerTestResultSchema>;
+
+// --- installing a plugin from the admin page (setup/plugin-install.ts) -----------
+
+/** POST /settings/music-source/plugins/fetch — a GitHub repository or folder link. */
+export const musicPluginFetchSchema = z.object({ url: z.string().trim().min(1, 'paste a GitHub link to the plugin').max(500) });
+
+/** POST /settings/music-source/plugins/:name/install — the digest the operator reviewed. */
+export const musicPluginInstallSchema = z.object({ sha256: z.string().trim().toLowerCase().regex(/^[0-9a-f]{64}$/, 'the digest of the reviewed plugin is required') });
+
+/** A plugin fetched into quarantine, as the operator reviews it. */
+export const pendingMusicPluginSchema = z.object({
+  name: z.string().regex(MUSIC_PLUGIN_NAME_RE),
+  label: z.string(),
+  version: z.string(),
+  apiVersion: z.number(),
+  description: z.string(),
+  source: z.object({
+    owner: z.string(),
+    repo: z.string(),
+    ref: z.string().nullable(),
+    subdir: z.string().nullable(),
+    /** The commit that was fetched; null when GitHub would not say. */
+    commit: z.string().nullable(),
+    /** The page on GitHub to read it at. */
+    url: z.string(),
+  }),
+  files: z.array(z.object({ rel: z.string(), size: z.number() })),
+  bytes: z.number(),
+  /** One digest of every file's path and bytes; an install repeats it. */
+  sha256: z.string(),
+  fetchedAt: z.string(),
+  /** The installed version this would replace; null for a new plugin. */
+  replaces: z.string().nullable(),
+});
+
+export type PendingMusicPlugin = z.infer<typeof pendingMusicPluginSchema>;
+
+/** GET /settings/music-source/plugins. */
+export const musicPluginInstallViewSchema = z.object({
+  enabled: z.boolean(),
+  /** Why installs are not offered here, when they are not. */
+  reason: z.string().nullable(),
+  pending: z.array(pendingMusicPluginSchema),
+  installed: z.array(z.object({ name: z.string(), label: z.string(), version: z.string(), error: z.string().nullable(), onAir: z.boolean() })),
+});
+
+export type MusicPluginInstallView = z.infer<typeof musicPluginInstallViewSchema>;
 
 // --- router activity (GET /internal/activity on the router) -----------------------
 // The admin Music source page's Signal path monitor: recent Subsonic requests

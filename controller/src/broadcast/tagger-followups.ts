@@ -3,7 +3,9 @@
 // catalogue walks then refresh auto.m3u immediately so Liquidsoap cannot keep
 // coasting on pre-migration IDs until the hourly scheduler tick.
 
-export type MaintenanceMode = 'tag' | 'analyze' | 'reconcile';
+// 'years' is the daily original-year run (broadcast/year-job.ts). It walks
+// nothing, so it has no follow-ups.
+export type MaintenanceMode = 'tag' | 'analyze' | 'reconcile' | 'years';
 export type MaintenanceOutcome = 'ok' | 'failed' | 'stopped';
 
 function errorMessage(err: unknown): string {

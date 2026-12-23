@@ -98,10 +98,22 @@ export const VOICE_CLIP_MAX_MS = VOICE_HOLD_MAX_MS - VOICE_LEADIN_MS - VOICE_TAI
 // speech is queued.
 const OVERLAY_START_GRACE_MS = HANDOFF_TO_AIR_MS + 2_500;
 
+// A test that airs clips without testing the hold sets how long the shared lock
+// sleeps after a written clip or exchange (0 releases it at once). Forecasts,
+// marker timeouts and an overlay ID's hold keep the real figures.
+let holdSleepOverrideMs: number | null = null;
+
+export function _setVoiceHoldForTests(ms: number | null): void {
+  holdSleepOverrideMs = ms;
+}
+
+function holdSleep(ms: number): Promise<unknown> {
+  return sleep(holdSleepOverrideMs ?? ms);
+}
+
 // What a caller gets back once its clip has been handed to Liquidsoap. The
 // handoff itself is still awaited (this resolves at the same moment airVoice
-// always did); `aired` is the new half — the air-time signal every consumer of
-// a spoken segment was previously missing (#1382).
+// always did); `aired` is the air-time signal (#1382).
 export interface VoiceHandoff {
   /** Correlation id, stamped into the clip's annotate: URI and echoed by the
    *  mixer's marker. Published on the voice.start/voice.end webhooks so a
@@ -197,6 +209,9 @@ export async function waitForFlowWindow(
 
 export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
   options: AirVoiceOptions & { skipIfBusy: true }): Promise<VoiceHandoff | null>;
+// `beforeWrite` can refuse the clip at the last moment: null, and nothing airs.
+export function airVoice(path: string, wavPath: string, text: string, gainDb: number,
+  options: AirVoiceOptions & { beforeWrite: () => boolean }): Promise<VoiceHandoff | null>;
 export function airVoice(path: string, wavPath: string, text: string, gainDb?: number,
   options?: AirVoiceOptions & { skipIfBusy?: false }): Promise<VoiceHandoff>;
 export async function airVoice(
@@ -254,7 +269,7 @@ export async function airVoice(
   // clip from its real start.
   const hold = (written: boolean) => {
     if (!written) return undefined;
-    if (!jingleOverlay) return sleep(holdMs);
+    if (!jingleOverlay) return holdSleep(holdMs);
     return Promise.race([aired, sleep(OVERLAY_START_GRACE_MS).then(() => null)])
       .then(at => at == null ? undefined
         : sleep(Math.min(VOICE_HOLD_MAX_MS, Math.max(0, at + clipMs + VOICE_TAIL_MS - Date.now()))));
@@ -272,6 +287,15 @@ export interface ExchangeClip {
   text: string;
   gainDb: number;
   onQueued?: (q: QueuedVoice) => void;
+  // A pause-and-talk exchange's line (#2435): its stable id, published as both
+  // the voice id and the pause delivery id, and its start acknowledgement read
+  // off the pause markers in place of the generic voice marker. Omitted, the
+  // line mints an id and awaits the voice marker, as every exchange always has.
+  // awaitAir is called only once the line is written, so a line the batch
+  // stops before never starts a wait for a start that cannot come.
+  voiceId?: string;
+  pauseDeliveryId?: string | null;
+  awaitAir?: () => Promise<number | null>;
 }
 
 interface AirExchangeOptions {
@@ -326,6 +350,26 @@ export function batchExchangeDelivery(): boolean {
 // estimated length keeps the lead-in: the safe direction is 800 ms of air.
 const CONTINUATION_MIN_PREV_MS = 2 * VOICE_MARKER_POLL_MS;
 
+// The lead-in a batched exchange gives line `index`: none after a line long
+// enough to be a continuation, as above. The one rule airVoiceExchange lays the
+// lines out by and exchangeWindowMs budgets them by.
+function exchangeLeadinMs(clips: readonly { wavPath: string }[], index: number): number {
+  const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
+  return prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS ? 0 : VOICE_LEADIN_MS;
+}
+
+// How long a batched exchange holds the air, laid out as airVoiceExchange lays
+// it: each line's clip and its own lead-in (none for a continuation), then one
+// duck tail after the last line, because the voice queue never empties between
+// them. One clip gives speechDurationMs exactly. Per-line speechDurationMs
+// would count a lead-in and a tail for every line, ~1.5s each that a silence
+// sized on it airs as dead air at the end of a pause-and-talk break (#2435).
+export function exchangeWindowMs(clips: readonly { wavPath: string; text: string }[]): number {
+  if (!clips.length) return 0;
+  return clips.reduce((sum, clip, index) =>
+    sum + clipDurationMs(clip.wavPath, clip.text) + exchangeLeadinMs(clips, index), 0) + VOICE_TAIL_MS;
+}
+
 export async function airVoiceExchange(
   path: string,
   clips: readonly ExchangeClip[],
@@ -333,16 +377,16 @@ export async function airVoiceExchange(
 ): Promise<(VoiceHandoff | null)[]> {
   const prepared = clips.map((clip, index) => {
     const clipMs = clipDurationMs(clip.wavPath, clip.text);
-    const prevMeasuredMs = index > 0 ? measuredClipDurationMs(clips[index - 1].wavPath) : null;
-    const continuation = prevMeasuredMs != null && prevMeasuredMs >= CONTINUATION_MIN_PREV_MS;
-    const leadinMs = continuation ? 0 : VOICE_LEADIN_MS;
+    const leadinMs = exchangeLeadinMs(clips, index);
+    const continuation = leadinMs === 0;
     const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + leadinMs + VOICE_TAIL_MS);
-    const voiceId = mintVoiceId();
+    const voiceId = clip.voiceId || mintVoiceId();
+    const pauseDeliveryId = clip.pauseDeliveryId ?? null;
     const gain = annotatedGainDb(clip.wavPath, clip.gainDb);
     return {
       clip, clipMs, leadinMs, holdMs, voiceId,
-      uri: voiceUri(clip.wavPath, gain, voiceId, null, { noLeadin: continuation }),
-      leadinUri: voiceUri(clip.wavPath, gain, voiceId),
+      uri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId, { noLeadin: continuation }),
+      leadinUri: voiceUri(clip.wavPath, gain, voiceId, pauseDeliveryId),
     };
   });
   const totalHoldMs = prepared.reduce((sum, p) => sum + p.holdMs, 0);
@@ -410,7 +454,8 @@ export async function airVoiceExchange(
         // Registered before this line can air: the mixer plays queued lines in
         // order, so the last one may wait a whole conversation. A marker that
         // still arrives early is buffered briefly by the reader.
-        const aired = awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
+        const aired = p.clip.awaitAir?.()
+          ?? awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
         handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, aired };
         if (index === 0) {
           try { onFirstWritten?.(); } catch { /* ignore */ }
@@ -420,7 +465,7 @@ export async function airVoiceExchange(
     });
   // Same hold shape as airVoice, over the conversation that actually landed: the
   // shared lock stays until the last written line's speech and duck tail are done.
-  _voiceChain = turn.then(anyWritten => anyWritten ? sleep(landedMs) : undefined)
+  _voiceChain = turn.then(anyWritten => anyWritten ? holdSleep(landedMs) : undefined)
     .then(() => {}, () => {}).finally(() => { _voiceHolders--; });
   await turn;
   return handoffs;

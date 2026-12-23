@@ -380,9 +380,17 @@ function gluedGrammar(token: string, other: ScriptName): boolean {
   return other === 'Cyrillic' && CYRILLIC_ENDING.test(token);
 }
 
-function letterScript(ch: string): ScriptName | null {
+// The script a letter is written in, null for a digit, a mark or a letter of a
+// script this module does not know. Exported, with writtenWithoutSpaces, for
+// the stale-link guard's word edges (queue/pure.ts mentionsTrack), so the two
+// read scripts alike.
+export function letterScript(ch: string): ScriptName | null {
   for (const [name, re] of SCRIPT_RE) if (re.test(ch)) return name;
   return null;
+}
+
+export function writtenWithoutSpaces(script: ScriptName | null): boolean {
+  return script !== null && UNSPACED_SCRIPTS.includes(script);
 }
 
 function escapeRe(s: string): string {
@@ -461,7 +469,7 @@ export interface ScriptScan {
  * name carries. Nothing is folded or reported when the guard cannot judge
  * (unknown language, or a line written mostly in the foreign script).
  */
-export function scriptScan(
+function scriptScan(
   text: unknown,
   { languages, names = [] }: { languages: { primary?: unknown; mix?: readonly unknown[] } | null | undefined; names?: readonly unknown[] },
 ): ScriptScan {

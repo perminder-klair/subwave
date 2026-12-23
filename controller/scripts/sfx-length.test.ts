@@ -45,7 +45,7 @@ const metaFile = join(process.env.STATE_DIR, 'sfx.json');
 const readMeta = () => JSON.parse(readFileSync(metaFile, 'utf8'));
 
 test('a built-in takes its bundled file\'s length, not the one it declares', async () => {
-  // record-scratch declares 1.5 s; this bundled copy runs 0.7 s.
+  // record-scratch declares 1 s; this bundled copy runs 0.7 s.
   mkdirSync(join(sounds, 'sfx'), { recursive: true });
   writeFileSync(join(sounds, 'sfx', 'record-scratch.mp3'), silentWav(0.7));
   await sfx.ensureDefaults();

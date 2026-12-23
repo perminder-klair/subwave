@@ -13,12 +13,13 @@
 //                  music/prune-policy.ts lets it remove on its own
 //   --audio        backfill CLAP vectors on analysed tracks (implied by ANALYZE_AUDIO_EMBEDDING)
 //   --vocal        backfill Demucs vocal ranges (implied by ANALYZE_VOCAL_ACTIVITY)
+//   --whole-file   backfill whole-file loudness + edges (implied by ANALYZE_WHOLE_FILE)
 //
 // The walk otherwise runs only on an empty catalogue (first-run bootstrap).
 //
 // Facet mode — scope read from track_facet_status instead of the legacy
-// queries (music/acoustics-plan.ts). Never walks; --re-analyze/--audio/--vocal
-// are ignored.
+// queries (music/acoustics-plan.ts). Never walks; --re-analyze/--audio/--vocal/
+// --whole-file are ignored.
 //   --facets F[,F]       head, loudness, tail, clap, vocal, stems, edges, year
 //                        (year = the MusicBrainz original-year lookup for
 //                        era-suspect tracks; it never calls the analyzer)
@@ -47,7 +48,7 @@ import * as analyzer from './analyzer.js';
 import { reportProgress, makeEventLogger } from './tagger-progress.js';
 import { readFileSync } from 'node:fs';
 import { analysisPart, formatPlan, parseFacets, parseWhere, planAcoustics, planStateFacets, yearPart, type AcousticsPlan } from './acoustics-plan.js';
-import { runYearLookups } from './original-year.js';
+import { runYearLookups, yearLookupSettings } from './original-year.js';
 import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
 import { walkFileInfo } from './tag-library/flags.js';
 import { reembedNewlyMarked } from './tag-library/embed.js';
@@ -119,8 +120,7 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
   const needsAnalyzer = facets.some(db.isAnalysisFacet);
   const available = needsAnalyzer ? await analyzer.isAvailable().catch(() => false) : false;
   if (needsAnalyzer && !available) console.log('[analyze] analyzer not reachable — capabilities unknown');
-  const enrichCfg: { originalYear?: boolean } =
-    (settings.get() as { embedding?: { enrichment?: { originalYear?: boolean } } }).embedding?.enrichment ?? {};
+  const years = yearLookupSettings();
   return planAcoustics({
     ids,
     facets,
@@ -133,8 +133,10 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
       tailVocal: available ? analyzer.tailVocalAvailable() : null,
       wholeFile: available ? analyzer.wholeFileAvailable() : null,
       loudnessCurve: available ? analyzer.loudnessCurveAvailable() : null,
+      fineLevels: available ? analyzer.fineLevelsAvailable() : null,
       tailLoudnessCurve: available ? analyzer.tailLoudnessCurveAvailable() : null,
-      yearLookups: enrichCfg.originalYear !== false,
+      yearLookups: years.enabled,
+      yearRetryDays: years.retryDays,
     },
     limit,
   });
@@ -171,6 +173,8 @@ async function main() {
   const audioBackfill = args.includes('--audio') ? true : undefined;
   // undefined → falls back to ANALYZE_VOCAL_ACTIVITY / settings.audio.vocalActivity.
   const vocalBackfill = args.includes('--vocal') ? true : undefined;
+  // undefined → falls back to ANALYZE_WHOLE_FILE.
+  const wholeFileBackfill = args.includes('--whole-file') ? true : undefined;
 
   await applyWizardOverlay();
   await settings.load();
@@ -209,7 +213,7 @@ async function main() {
     if (yearIds.length) {
       // Planned means due: a not-found re-asked by --where unmeasurable/all is
       // asked again, a resolved or manual year never is (the planner skipped it).
-      const years = await runYearLookups(yearIds, { force: true, label: '[analyze]' });
+      const years = await runYearLookups(yearIds, { label: '[analyze]' });
       logEvent('info', `Original years: ${years.found} found, ${years.notFound} not found, ${years.errors} errors`);
       console.log('[analyze] year stats:', JSON.stringify(years));
     }
@@ -299,7 +303,7 @@ async function main() {
   }
 
   const dirtyBefore = new Set(db.textVectorDirtyIds());
-  const stats = await runAnalysisPass({ limit, reAnalyze, audioBackfill, vocalBackfill });
+  const stats = await runAnalysisPass({ limit, reAnalyze, audioBackfill, vocalBackfill, wholeFileBackfill });
   analyzer.shutdown();
   console.log('[analyze] stats:', JSON.stringify(stats));
   // The vectors this pass's measurements marked (#2236) get their Sound: line now,

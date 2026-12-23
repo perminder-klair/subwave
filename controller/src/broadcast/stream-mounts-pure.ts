@@ -12,7 +12,7 @@
 import { STREAM_BUFFER_SECONDS_BOUNDS } from '../schemas/settings.js';
 
 /** The always-served floor, whose burst every listener surface is told. */
-export const ADVERTISED_MOUNT = '/stream.mp3';
+const ADVERTISED_MOUNT = '/stream.mp3';
 
 /** The shipped default, for a setting that is somehow absent; both callers fell
  *  back to it before the marker existed. */

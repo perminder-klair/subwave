@@ -11,15 +11,15 @@ import { zonedISODate } from '../time.js';
 // resolver, the admin knobs and the docs.
 export const FEED_URL_KEY = 'feed';
 export const FEED_MAX_ITEMS_KEY = 'feedMaxItems';
-export const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
+const FEED_MAX_AGE_KEY = 'feedMaxAgeDays';
 // Optional further feeds read alongside `feed`, merged into one list.
-export const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
+const FEED_EXTRA_URL_KEYS = ['feed2', 'feed3'] as const;
 type FeedExtraKey = (typeof FEED_EXTRA_URL_KEYS)[number];
 
 // Upper bound on `feedMaxItems`, and the `max` the admin number field enforces.
 export const FEED_MAX_ITEMS_LIMIT = 50;
 // Upper bound on `feedMaxAgeDays`.
-export const FEED_MAX_AGE_LIMIT = 365;
+const FEED_MAX_AGE_LIMIT = 365;
 
 export interface Headline {
   title: string;
@@ -225,10 +225,10 @@ export async function fetchHeadlines({ feedUrl, maxItems, maxAgeDays = null, dea
   // deadline is about liveness. It runs inside the segment director on the
   // autonomous DJ path, where a hung socket would otherwise park the whole
   // segment on undici's ~300s default and eat the agent's own 45s budget many
-  // times over. 15s is generous for an RSS document. `deadlineMs` is for a caller
-  // with less time than that, and it covers the body as well as the headers.
+  // times over. 15s is generous for an RSS document, body included. `deadlineMs`
+  // is for a caller with less time than that.
   try {
-    const res = await fetchWithTimeout(url, deadlineMs ? { timeoutMs: deadlineMs, bodyDeadline: true } : { timeoutMs: 15_000 });
+    const res = await fetchWithTimeout(url, { timeoutMs: deadlineMs || 15_000, bodyDeadline: true });
     if (!res.ok) throw new Error(`News feed HTTP ${res.status}`);
     const doc = parseDocument(await res.text());
     // A lone feed answers this as "no items", which it always has. `requireFeed`
@@ -487,12 +487,18 @@ interface FeedFailure { key: string; url: string; error: string }
 // merge that waited past it would lose the feeds that answered, and its abandoned
 // run would then burn items nobody received. A feed still out at this point has
 // failed: it takes the skip path, with time left to hand back the rest.
-const MERGED_FEED_DEADLINE_MS = 6_000;
+export const MERGED_FEED_DEADLINE_MS = 6_000;
+// Tests shorten it, so a hung feed fails in milliseconds rather than 6 s.
+let mergedDeadlineMs = MERGED_FEED_DEADLINE_MS;
+
+export function _setMergedFeedDeadlineForTests(ms: number | null): void {
+  mergedDeadlineMs = ms ?? MERGED_FEED_DEADLINE_MS;
+}
 
 // Every reason here came through fetchHeadlines, so its message holds no URL.
 function failureText(reason: unknown): string {
   if (!(reason instanceof Error)) return 'fetch failed';
-  return reason.name === 'AbortError' ? `no answer within ${MERGED_FEED_DEADLINE_MS / 1000}s` : reason.message;
+  return reason.name === 'AbortError' ? `no answer within ${mergedDeadlineMs / 1000}s` : reason.message;
 }
 
 // A feed named in a log line: host and path. The query is dropped, both for
@@ -525,7 +531,7 @@ async function fetchMerged(
   const feeds = [{ key: FEED_URL_KEY, url: feed.url }, ...Object.entries(feed.extraUrls || {}).map(([key, url]) => ({ key, url }))];
   const opts = { maxItems: feed.maxItems, maxAgeDays: feed.maxAgeDays ?? null };
   if (feeds.length === 1) return fetchHeadlines({ feedUrl: feed.url, ...opts });
-  const results = await Promise.allSettled(feeds.map(({ url }) => fetchHeadlines({ feedUrl: url, ...opts, deadlineMs: MERGED_FEED_DEADLINE_MS, requireFeed: true })));
+  const results = await Promise.allSettled(feeds.map(({ url }) => fetchHeadlines({ feedUrl: url, ...opts, deadlineMs: mergedDeadlineMs, requireFeed: true })));
   const lists = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   const failures = results.flatMap((r, i) => (r.status === 'rejected'
     ? [{ ...feeds[i], error: failureText(r.reason) }]

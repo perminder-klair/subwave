@@ -16,6 +16,7 @@ import { followMovedHearts } from '../music/heart-follow.js';
 import { recordWalk } from '../music/library-walk.js';
 import { createIdRotationRecovery, type RotationRecoveryResult, type RotatedIdEvidence } from '../music/id-rotation-recovery.js';
 import { refreshTaggerFallback, runTaggerFollowups, type MaintenanceMode } from './tagger-followups.js';
+import type { ReplacedAnswerValue } from '../schemas/replaced-answer.js';
 import { PROGRESS_PREFIX, EVENT_PREFIX, ROTATION_PREFIX, CATALOGUE_PREFIX, SWITCH_BLOCKS_PREFIX, type TaggerProgress, type TaggerEvent, type TaggerRotation, type SwitchBlocksReport } from '../music/tagger-progress.js';
 import { writePidfile, clearPidfile, readPidfile, isPidAlive, MANAGED_ENV } from '../music/tagger-lock.js';
 import path from 'node:path';
@@ -47,7 +48,7 @@ type TaggerState = {
   startedAt: string | null;
   pid: number | null;
   lastLog: LogEntry[];
-  // Single-flight across all three modes — they contend on the same library DB.
+  // Single-flight across every mode — they contend on the same library DB.
   mode: TaggerMode | null;
   // Latest [progress] sentinel; left in place after exit, UI gates display on `running`.
   progress: TaggerProgress | null;
@@ -58,11 +59,15 @@ type TaggerState = {
   // What the current (or last) run held back for the operator, in its words. A
   // held run exits 0, so this outlives it, until the next run starts.
   holds: string[];
+  // A replaced-file hold in the current (or last) run, by signal (#2549): what
+  // a client reads to recommend --confirm-replaced=size or an answer for all,
+  // without parsing `holds`. null without one; reset when the next run starts.
+  replacedHold: { bySize: number; byChangeTime: number } | null;
 };
 
 export const tagger: TaggerState = {
   running: false, startedAt: null, pid: null, lastLog: [], mode: null, progress: null, lastRun: null,
-  runLogId: null, holds: [],
+  runLogId: null, holds: [], replacedHold: null,
 };
 
 // The full run log. `lastLog` above stays the short tail every snapshot carries;
@@ -181,7 +186,7 @@ type OnExit = (end: TaggerRunEnd) => void;
 // with the output it has. 'close' comes once every pipe has drained, which is
 // normally milliseconds; a grandchild still holding a pipe open must not keep
 // the caller waiting for ever.
-export const RUN_END_CLOSE_GRACE_MS = 60_000;
+const RUN_END_CLOSE_GRACE_MS = 60_000;
 
 /**
  * One run's end, reported once to `onExit`. A hold is read from the child's
@@ -232,12 +237,19 @@ export function createRunEndReporter(
 
 // The operator's answer to a replaced-file hold (music/replaced-file-policy.ts),
 // for the two runs that walk. The admin UI sends neither: both are API-only.
-type ReplacedAnswer = { confirmReplaced?: boolean; acceptReplaced?: boolean; confirmPrune?: boolean };
+// `true` answers every candidate, 'size' or 'time' names a signal (#2549,
+// schemas/replaced-answer.ts), forwarded as `--confirm-replaced=size` and so on.
+type ReplacedAnswer = { confirmReplaced?: ReplacedAnswerValue; acceptReplaced?: ReplacedAnswerValue; confirmPrune?: boolean };
+
+function replacedFlag(flag: string, value: ReplacedAnswerValue | undefined): string[] {
+  if (value === true) return [flag];
+  return value === 'size' || value === 'time' ? [`${flag}=${value}`] : [];
+}
 
 function replacedFlags({ confirmReplaced, acceptReplaced, confirmPrune }: ReplacedAnswer): string[] {
   return [
-    ...(confirmReplaced ? ['--confirm-replaced'] : []),
-    ...(acceptReplaced ? ['--accept-replaced'] : []),
+    ...replacedFlag('--confirm-replaced', confirmReplaced),
+    ...replacedFlag('--accept-replaced', acceptReplaced),
     // The operator's answer to a held mass removal (music/prune-policy.ts).
     ...(confirmPrune ? ['--confirm-prune'] : []),
   ];
@@ -333,16 +345,20 @@ export function startTagger(
 // Standalone analysis pass (bpm/key/intro + CLAP audio embeddings). `audio` and
 // `vocal` force backfill scopes that re-target rows missing an audio vector /
 // vocal_ranges_json. Same single-flight slot; caller rejects when tagger.running.
-export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean } = {}) {
-  const { limit, audio, vocal } = opts;
+export function startAnalyzer(opts: { limit?: number; audio?: boolean; vocal?: boolean; wholeFile?: boolean } = {}) {
+  const { limit, audio, vocal, wholeFile } = opts;
   const args = ['src/music/analyze-library.ts'];
   if (Number.isFinite(limit) && (limit as number) > 0) args.push('--limit', String(limit));
   if (audio) args.push('--audio');
   if (vocal) args.push('--vocal');
+  // The whole-file backfill for this run even when the lane is off
+  // (music/whole-file-switch.ts): the first analysis after setup (setup/first-analysis.ts).
+  if (wholeFile) args.push('--whole-file');
   const detail = [
     Number.isFinite(limit) && (limit as number) > 0 ? `limit=${limit}` : null,
     audio ? 'audio' : null,
     vocal ? 'vocal' : null,
+    wholeFile ? 'whole-file' : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -360,6 +376,12 @@ export function startReconcile(opts: { automaticIdRotation?: RotatedIdEvidence; 
     opts.automaticIdRotation ? 'automatic Navidrome ID-rotation recovery' : replaced.join(', '),
     opts,
   );
+}
+
+// The daily original-year lookups (broadcast/year-job.ts): a few minutes, no
+// walk and no analyzer. Same single-flight slot; caller rejects when running.
+export function startYearLookups(opts: { onExit?: OnExit } = {}) {
+  spawnChild('years', ['src/music/year-lookups.ts'], '', opts);
 }
 
 // The booth line for track blocks a source switch could not place.
@@ -393,7 +415,7 @@ function spawnChild(
   detail: string,
   opts: { automaticIdRotation?: RotatedIdEvidence; onExit?: OnExit } = {},
 ) {
-  const label = mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
+  const label = modeLabel(mode);
   // detached:true makes the child a process-GROUP leader so stopTagger can signal the
   // whole tree (npx → npm → sh → node tsx); child.pid alone is just the npx wrapper and
   // killing it orphans the real worker. Keep the stdio pipes and never unref().
@@ -407,7 +429,7 @@ function spawnChild(
   const startedAt = new Date().toISOString();
   // Tag and reconcile runs walk the whole catalogue: until one ends cleanly the
   // table may be part-walked (music/library-walk.ts).
-  const walks = mode !== 'analyze';
+  const walks = mode === 'tag' || mode === 'reconcile';
   if (walks) recordWalk(mode, 'running');
   tagger.running = true;
   tagger.startedAt = startedAt;
@@ -416,6 +438,7 @@ function spawnChild(
   tagger.mode = mode;
   tagger.progress = null;
   tagger.holds = [];
+  tagger.replacedHold = null;
   // One log and one file per run; openRunLog owns the id, retention and the
   // refused-file fallback. The previous id is passed so a run started in the
   // same second never shares it. The previous log is left open: 'exit' (which
@@ -452,7 +475,7 @@ function spawnChild(
 
   // A never-counted library nulls every panel percentage for the whole run. Guarded
   // on hasCount() so it fires at most once per install, not on every run.
-  if (!coverage.hasCount()) coverage.refresh().catch(() => {});
+  if (mode !== 'years' && !coverage.hasCount()) coverage.refresh().catch(() => {});
 
   // Cross-restart lock: pid is the detached leader, so recoverFromRestart can
   // SIGTERM the whole group.
@@ -516,6 +539,7 @@ function spawnChild(
             tagger.lastLog.push({ kind: ev.kind, text: ev.text, at: ev.at });
             if (ev.hold) {
               tagger.holds.push(ev.text);
+              if (ev.replaced) tagger.replacedHold = { bySize: ev.replaced.bySize, byChangeTime: ev.replaced.byChangeTime };
               runEnd.hold(ev.text);
             }
             thisRunLog.event(ev, (raw) => stripLogPrefix(raw) === ev.text);
@@ -580,6 +604,16 @@ function spawnChild(
       startedAt,
       finishedAt: new Date().toISOString(),
     };
+    // Original years move no count, id or mood, so none of the walks below
+    // follow them. The pools that filter by era are rebuilt; a playlist with an
+    // era rule follows at the next tag run's sync.
+    if (mode === 'years') {
+      clearPoolCache();
+      queue.log('scheduler', `${label} finished (${signal ? `signal ${signal}` : `exit ${code}`})`);
+      resumeSourceSwitch(startedAt, outcome);
+      runEnd.exited(tagger.lastRun);
+      return;
+    }
     // The run just walked the catalogue, and nothing else recounts unattended
     // (#1570), so this is the one moment the total can refresh unasked.
     coverage.refresh().catch(() => {});
@@ -641,11 +675,11 @@ function spawnChild(
 // while), carried what already matched and kept the switch open. Re-walk once
 // the scan is over, so the rest of the library is matched on real tags.
 // Polled, because nothing tells the controller when a backend's scan ends.
-export const SWITCH_SCAN_POLL_MS = 60_000;
-export const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
+const SWITCH_SCAN_POLL_MS = 60_000;
+const SWITCH_SCAN_GIVE_UP_MS = 6 * 60 * 60_000;
 let scanWait: { timer: NodeJS.Timeout; since: number } | null = null;
 
-export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
+function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Date.now()): void {
   if (scanWait) return;
   const tick = async () => {
     scanWait = null;
@@ -675,7 +709,7 @@ export function awaitScanThenReconcile(pollMs = SWITCH_SCAN_POLL_MS, since = Dat
 // rightly does not follow). Either way the library is still on the old ids,
 // and picks and analysis are working from rows the source does not serve.
 // So boot owes it one reconcile, once the restart's own cleanup has settled.
-export const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
+const BOOT_SWITCH_RESUME_DELAY_MS = 20_000;
 
 export function resumeSourceSwitchAtBoot(delayMs = BOOT_SWITCH_RESUME_DELAY_MS): void {
   if (!pendingSourceSwitch()) return;
@@ -705,7 +739,7 @@ export function recoverFromRestart(): void {
       try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
     }
   }, 5000).unref();
-  const mode = (info.mode === 'analyze' || info.mode === 'reconcile' ? info.mode : 'tag') as TaggerMode;
+  const mode = (info.mode === 'analyze' || info.mode === 'reconcile' || info.mode === 'years' ? info.mode : 'tag') as TaggerMode;
   tagger.lastRun = {
     mode,
     outcome: 'stopped',
@@ -716,11 +750,14 @@ export function recoverFromRestart(): void {
     finishedAt: new Date().toISOString(),
   };
   clearPidfile();
-  queue.log('scheduler', `previous ${label(mode)} run (pid ${pid}) terminated after a controller restart`);
+  queue.log('scheduler', `previous ${modeLabel(mode)} run (pid ${pid}) terminated after a controller restart`);
 }
 
-function label(mode: TaggerMode): string {
-  return mode === 'tag' ? 'tagger' : mode === 'analyze' ? 'analyzer' : 'reconcile';
+const MODE_LABEL: Record<TaggerMode, string> = {
+  tag: 'tagger', analyze: 'analyzer', reconcile: 'reconcile', years: 'original-year lookups',
+};
+function modeLabel(mode: TaggerMode): string {
+  return MODE_LABEL[mode];
 }
 
 // Signals the child; the exit handler above clears `tagger.running`.

@@ -11,6 +11,7 @@ import {
   SILENCE_TRIM_MIN_GAP_MS_BOUNDS,
   BACKUP_KEEP_BOUNDS,
   BACKUP_KEEP_DEFAULT,
+  ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
   TAGGER_AUTO_DEFAULTS,
   type TaggerAutoSettings,
   BEDS_THRESHOLD_SEC_BOUNDS,
@@ -118,10 +119,6 @@ export const DEFAULTS = {
     // stream.bufferSeconds, and players subtract that to line titles up with the
     // audio in someone's ears (#1114).
     bufferSeconds: 22,
-    // Legacy ICY (out-of-band) title compatibility for the Opus mount. FLAC
-    // always uses native chained Ogg tags; MP3/AAC behavior is unaffected. Keep
-    // this key and its default for stored-settings and Opus compatibility.
-    oggIcyMetadata: true,
     // Idle pause (broadcast/stream-idle.ts): after idleAfterMinutes with zero
     // listeners the mounts keep serving silence but the music chain stops being
     // pulled — no decode, no Navidrome downloads — resuming mid-track on connect.
@@ -348,8 +345,11 @@ export const DEFAULTS = {
     // jingleRatio: 0). Manual /dj/segment triggers stay exempt. Policy lives in
     // exactly one place: broadcast/voice-policy.ts.
     enabled: true,
-    // Opt-in so existing stations keep their calibrated voice mix on upgrade.
-    voiceLevelling: false,
+    // On for a station that has never saved. One that has saved keeps the value
+    // it stored, and reads off where its save predates the key, so a
+    // hand-calibrated voice mix is kept on upgrade (settings/defaults-upgrade.ts
+    // voiceLevellingUnset; not in the upgrade's switch-on list).
+    voiceLevelling: true,
     defaultEngine: 'piper',
     // Operator-chosen rescue voice — the TTS analogue of settings.llm.fallback.
     // Speaks when a persona's engine is known-unavailable up front or throws
@@ -369,7 +369,9 @@ export const DEFAULTS = {
     chatterbox: { referenceVoice: '' },
     // Built-in voice id used when the engine resolves to pocket-tts with no
     // persona-level voice.
-    pocketTts: { voice: 'alba' },
+    // `lang: ''` = no override: the speaking persona's language picks the model,
+    // English when it has none. A value forces one model for every line.
+    pocketTts: { voice: 'alba', lang: '' },
     // Station-level Gemini choice, used when a persona leaves its own voice (or
     // follows the station default). `model: ''` means "walk the engine's own
     // fallback chain", which is what an install that never picked one wants —
@@ -428,6 +430,13 @@ export const DEFAULTS = {
       // invents. Stored as text and coerced to JSON types at send time. Rules
       // live in settings/compat-params.ts.
       compatParams: [] as { key: string; value: string }[],
+      // openai-compatible only: add the speaking persona's language as an ISO
+      // 639-1 `language` body field (deliveryHint in cloud-speech.ts), for
+      // multilingual servers such as Chatterbox that otherwise read every
+      // language with their own default accent. Off by default, so an untouched
+      // station's requests stay byte-identical; an operator `language` row in
+      // compatParams wins over it.
+      compatSendLanguage: false,
     },
     // Self-hosted TTS endpoint over HTTP (POST /speak → audio body, gated on a
     // /health probe) — the TTS equivalent of the LLM's custom base URL.
@@ -490,6 +499,10 @@ export const DEFAULTS = {
     // (schemas/reasoning.ts). 'default' is the provider's own "on", exactly as
     // before the field existed (#2296).
     reasoningEffort: 'default' as ReasoningEffort,
+    // Per-call models (schemas/llm-call-models.ts), read only while
+    // callRouting is on; off, every call runs on the leg's model.
+    callRouting: false,
+    callModels: {} as Record<string, string>,
     // How the structured-output paths force a tool call. 'required' is the
     // reliable path for local models that ignore JSON mode. Switch to 'auto' ONLY
     // if your server crashes on tool_choice:"required" — recent vLLM implements it
@@ -570,16 +583,18 @@ export const DEFAULTS = {
     // no extra reads or calls; unknown tags and unavailable alternatives never
     // cost a slot.
     genreVarietyWindow: 0,
-    // Gives the listener-request agent (never the per-track picker) an
-    // `identifyRequestedTrack` tool that resolves a DESCRIBED track via web search
-    // and matches it locally. Off by default: needs a search provider and costs a
-    // web round-trip plus a small extraction call per use. No-op unless
-    // searchReady().
+    // Gives the listener-request agent (never the per-track picker) the
+    // `identifyRequestedTrack` tool, which resolves described tracks and pasted
+    // lyrics via web search, then verifies the result against this library.
+    // Opt-in for existing installations: it needs a search provider and costs
+    // a web round-trip plus a small extraction call per described request.
     requestWebResolve: false,
     // Hard wall-clock ceiling on a single DJ-agent generation, enforced by
     // withDeadline. Main, recovery and terminal runs share one budget per
     // provider leg; tool work is included. Reasoning-heavy cloud models
-    // routinely need 20-40s.
+    // routinely need 20-40s. With a backup leg, a primary silent for half of
+    // it, or one that runs out of it, hands the call to the backup, which gets
+    // a fresh budget (core/failover-policy.ts).
     agentTimeoutMs: 45000,
     // Per provider generation, independent of the whole agent/tool cascade.
     requestTimeoutMs: 300000,
@@ -634,6 +649,8 @@ export const DEFAULTS = {
       compatibleMode: 'auto' as 'local' | 'hosted' | 'auto',
       reasoning: false,
       reasoningEffort: 'default' as ReasoningEffort,
+      callRouting: false,
+      callModels: {} as Record<string, string>,
       toolChoice: 'required',
       numCtx: 16384,
       repeatPenalty: 1.15,
@@ -669,7 +686,7 @@ export const DEFAULTS = {
     // Confidence is topSim x coverage — a product of two sub-1 terms (see
     // tag-propagator.ts) — so the original 0.6 gates rejected even strong matches
     // and dumped the library into expensive active-learning. These only affect new
-    // installs: loadWithDefaults prefers a stored value, so operators are never
+    // installs: load() prefers a stored value, so operators are never
     // silently overridden.
     knnNeighbours: 10,
     moodVoteThreshold: 0.4,
@@ -682,13 +699,15 @@ export const DEFAULTS = {
     // cluster by album. 0 = text-only; 1 = trust audio as much as text.
     audioFusionWeight: 0.5,
     // Energy from the audio the analyzer heard (music/propagated-energy.ts),
-    // beyond the always-on correction of a propagated guess. Both opt-in.
+    // beyond the always-on correction of a propagated guess. fillEmpty is on
+    // (an upgrade turns it on once, settings/defaults-upgrade.ts); overruleLlm
+    // is opt-in.
     // fillEmpty: a tagged track the LLM gave moods and no energy gets one from
     //   its audio (the middle band is medium), so strict shows stop dropping it.
     // overruleLlm: an LLM energy is replaced where the audio is strongly
     //   decisive (ENERGY_OVERRULE_Z) and says otherwise. Never an operator's.
     audioEnergy: {
-      fillEmpty: false,
+      fillEmpty: true,
       overruleLlm: false,
     },
     batchSize: 25,
@@ -719,6 +738,9 @@ export const DEFAULTS = {
       // era-bounded shows both mis-include and miss its tracks until each song's
       // true year is known. Keyless API (throttled to 1 req/s), so default-on.
       originalYear: true,
+      // Days before a not-found year is asked again (#2681): MusicBrainz and
+      // Discogs gain releases daily. 0 = never on its own.
+      originalYearRetryDays: ORIGINAL_YEAR_RETRY_DAYS_DEFAULT,
     },
   },
   // Web-search backend for the segment director's web-search capability.
@@ -748,6 +770,10 @@ export const DEFAULTS = {
     // vocal-absence intro detector. Needs the demucs stack; expensive, so opt-in.
     // ANALYZE_VOCAL_ACTIVITY=1 also enables it.
     vocalActivity: false,
+    // The whole-file analysis lane (music/whole-file-switch.ts): loudness v2
+    // with its curve (the waveform bars) and edges, on every analysis run. On
+    // by default (#2585); ANALYZE_WHOLE_FILE, when set, wins either way.
+    wholeFile: true,
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
@@ -772,13 +798,20 @@ export const DEFAULTS = {
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
+    // Umbrella switch and path selector. Existing installs stay on the
+    // upstream path; the defaults preserve existing stem settings behavior.
+    stemsEnabled: true,
+    stemsStyle: 'legacy' as 'legacy' | 'new-style',
+    newStyleStemBlends: false,
+    cacheNewStyleStems: false,
     // Hold each queued pick unsent until its successor is known (or the on-air
     // track nears its end), so its exit stamps — adaptive crossfade length, and
     // stem-blend clips — can be sized for the actual pair (#749). Kill-switch: off
     // reverts to the eager drain.
-    pairDrain: true,
-    // Needs pairDrain plus the heavy analyzer with a warmed stem cache.
+    pairDrain: true, // retained for older settings clients
+    // Needs the heavy analyzer with a warmed legacy stem cache.
     stemBlends: false,
+    newStyleStemBeats: false,
     // Separate a picked track's missing stem windows while it is held behind
     // the on-air one (broadcast/pick-stems.ts, #2197), so the cache fills with
     // what the station plays instead of waiting for the bulk backfill. Off
@@ -789,21 +822,25 @@ export const DEFAULTS = {
     // different songs dip ~3 dB mid-fade), true = equal-power (cos out, sin^1.5
     // in, level held within 0.7 dB). Effects, stem-blend clip seams, jingles
     // and beds keep their own curves. Read once by the mixer at startup, so a
-    // change needs a restart.
-    equalPowerCrossfade: false,
+    // change needs a restart. On by default; an upgrade turns it on once
+    // (settings/defaults-upgrade.ts) and the mixer hears it at its next start.
+    equalPowerCrossfade: true,
     // Cut a FADE ending where it stops being audible instead of at the silence
     // trim's absolute floor (-50 dBFS), which on a fade lands seconds after the
     // music did: the tail's loudness curve (tail v3) is read for the last point
     // within fadeAudibleEndDb of the track's own loudness (music/silence-trim.ts).
-    // Off = today's cut. A controller-side cue point, so no mixer restart: it
-    // applies from the next queued track; tracks without a curve keep today's cut.
+    // Off = the floor's cut. A controller-side cue point, so no mixer restart:
+    // it applies from the next queued track; tracks without a curve keep the
+    // floor's cut. Opt-in, and not in the recommended-defaults upgrade
+    // (settings/defaults-upgrade.ts): it can cut a quiet coda, which is music.
     fadeAudibleEnd: false,
     fadeAudibleEndDb: 20,
     // Read the tail's level readings (fade or cold, wind-down start, tail
     // loudness, the audible-end curve) off the whole-file loudness curve
-    // instead of the librosa tail facet (music/tail-levels.ts). Off = today's
-    // readings. Controller-side, so no mixer restart.
-    tailFromCurve: false,
+    // instead of the librosa tail facet (music/tail-levels.ts). Off = the
+    // facet's readings. Controller-side, so no mixer restart. On by default
+    // (settings/defaults-upgrade.ts); a track without a curve keeps the facet's.
+    tailFromCurve: true,
     // Per-effect kill switches (#1565). All on: the kit is what DJ mode IS, and
     // before this block the only way to drop one gesture was to turn djMode off
     // and lose all six. Resolved through settings/transition-effects.ts, which
@@ -853,11 +890,12 @@ export const DEFAULTS = {
   // Dead-air trim — cut near-silent runs off the head/tail of a track so a bad
   // rip's leading blank or a long mastering gap doesn't air as silence
   // (music/silence-trim.ts stamps liq_cue_in / liq_cue_out; Liquidsoap cuts
-  // at request resolution). OFF by default: it acts on a MEASUREMENT, and
-  // an upgrade must sound byte-identical until the operator asks for this.
-  // Controller-side only — no mixer restart.
+  // at request resolution). On by default, an announced upgrade change that
+  // turns it on once for running stations too (settings/defaults-upgrade.ts):
+  // the whole-file lane measures every track's edges by default (#2585), so
+  // the measurement it acts on is there. Controller-side only — no mixer restart.
   silenceTrim: {
-    enabled: false,
+    enabled: true,
     // Gaps shorter than this are left alone. A track legitimately opens a beat
     // after zero, and a segued album's inter-track space is deliberate; only a
     // gap the listener would call dead air is worth a cue point.

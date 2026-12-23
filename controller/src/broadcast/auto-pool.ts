@@ -1,7 +1,7 @@
 // Build the fallback pool from injected sources. Apply recency and dedup by both ID and
 // title/artist key, then per-source artist caps. #874.
 
-import { aboveTrackCeiling } from '../music/track-ceiling.js';
+import { aboveKnownTrackCeiling } from '../music/track-duration.js';
 import { artistKey, trackKey } from '../music/recency.js';
 
 export interface PoolBuilderOpts {
@@ -49,7 +49,7 @@ export function createPoolBuilder(opts: PoolBuilderOpts): PoolBuilder {
     let n = 0;
     for (const t of items) {
       if (n >= cap || pool.length >= targetPool) break;
-      if (!t?.id || aboveTrackCeiling(t, opts.selectionMaxSec)) continue;
+      if (!t?.id || aboveKnownTrackCeiling(t, opts.selectionMaxSec)) continue;
       // Key only when the song has a title (mirrors queue.recentlyPlayed) so a
       // title-less row can't collapse an artist's whole catalogue.
       const tk = t.title ? trackKey(t) : '';

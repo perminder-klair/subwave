@@ -280,7 +280,13 @@ def mixer(radio_path, work):
     mapping = region.find("music = metadata.map")
     wiring = region[mapping:cross.end()] if mapping >= 0 else cross.group()
     with open(os.path.join(work, "cross.liq"), "w") as f:
-        f.write(wiring.replace("  dj_transition,", "  seam_transition,"))
+        # The live cross calls fade_out_transition (S7), which wraps
+        # dj_transition for the seam after a fade's own skip. No fixture
+        # fades out, so the harness wires its logging wrapper in either's place.
+        wired, n = re.subn(r'^  (?:fade_out_transition|dj_transition),$', '  seam_transition,', wiring, flags=re.M)
+        if n != 1:
+            raise ValueError("Cannot find the transition the production cross calls")
+        f.write(wired)
     print(float(default.group(1)))
 
 
@@ -301,6 +307,12 @@ def render_script(work, name, station_sec, fixture_path):
         m = re.search(r'^equal_power_crossfade = ref\((true|false)\)$', f.read(), re.M)
     if m:
         curve = f"equal_power_crossfade = ref({m.group(1)})\n"
+    # The same for the Hot Mix switch (`hot_mix_stretch`): the lifted cross
+    # stamps read it, and the harness keeps radio.liq's default (not built).
+    with open(os.path.join(work, "radio-source.liq")) as f:
+        m = re.search(r'^hot_mix_stretch = ref\((true|false)\)$', f.read(), re.M)
+    if m:
+        curve += f"hot_mix_stretch = ref({m.group(1)})\n"
     script = f'''settings.log.stdout := true
 settings.log.level := 3
 settings.init.allow_root := true

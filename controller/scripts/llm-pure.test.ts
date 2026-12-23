@@ -253,6 +253,12 @@ async function main() {
     assert.equal(isConnectionRefused({ code: 'ETIMEDOUT' }), false);
     assert.equal(isConnectionRefused({ code: 'ECONNRESET' }), false);
   });
+  await test('a connect timeout counts as a refusal (each retry re-pays undici\'s 10 s)', () => {
+    assert.equal(isConnectionRefused({ code: 'UND_ERR_CONNECT_TIMEOUT' }), true);
+    assert.equal(isConnectionRefused({ message: 'fetch failed', cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }), true);
+    assert.equal(isConnectionRefused(new Error('Cannot connect to API: Connect Timeout Error (attempted address: api.example.com:443, timeout: 10000ms)') as any), true);
+    assert.equal(isConnectionRefused({ lastError: { code: 'UND_ERR_CONNECT_TIMEOUT' } }), true);
+  });
   await test('a refused host is still transient+unreachable for the failover gate', () => {
     const e: any = { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 127.0.0.1:11434' };
     assert.equal(isTransient(e), true);
@@ -617,10 +623,12 @@ async function main() {
     }
     assert.equal(reasoningFor({ provider: 'openai', model: 'gpt-5.6-luna', reasoning: true }), 'medium');
   });
-  await test('requesty: minimal when suppressing — same wire bytes as the old providerOptions.requesty block', () => {
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: true }), undefined);
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: false }), 'minimal');
-    assert.equal(reasoningFor({ provider: 'requesty', model: 'openai/gpt-4o-mini', reasoning: true }, { forceNoThink: true }), 'minimal');
+  await test('requesty: none when suppressing, never minimal, which its router refuses for every id', () => {
+    for (const model of ['openai/gpt-4o-mini', 'anthropic/claude-haiku-5-5', 'google/gemini-2.5-flash']) {
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: true }), undefined);
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: false }), 'none');
+      assert.equal(reasoningFor({ provider: 'requesty', model, reasoning: true }, { forceNoThink: true }), 'none');
+    }
   });
   await test('gateway: none forwarded to the downstream vendor when suppressing (replaces the dual-block hack)', () => {
     assert.equal(reasoningFor({ provider: 'gateway', model: 'anthropic/claude-haiku-4.5', reasoning: true }), undefined);
@@ -1298,6 +1306,36 @@ async function main() {
     assert.deepEqual(deliveryHint({ language: 'English' }, 'elevenlabs', 'eleven_v3'), { language: 'en' });
     assert.deepEqual(deliveryHint({ language: 'English', alsoSpeaks: ['Japanese'] }, 'elevenlabs', 'eleven_v3'), {});
     assert.match(deliveryHint({ alsoSpeaks: ['Japanese'] }, 'openai', 'gpt-4o-mini-tts').instructions || '', /mixes English, Japanese/);
+  });
+
+  await test('deliveryHint: openai-compatible sends nothing unless compatSendLanguage is on', () => {
+    // Off (absent or false): exactly the pre-switch {} for every input.
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox'), {});
+    assert.deepEqual(deliveryHint({ language: 'French', soul: 'warm' }, 'openai-compatible', 'chatterbox', { compatSendLanguage: false }), {});
+    const on = { compatSendLanguage: true };
+    assert.deepEqual(deliveryHint({ language: 'French' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'Greek' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: ' brazilian portuguese ' }, 'openai-compatible', 'chatterbox', on), { language: 'pt' });
+    // An already-ISO value passes, but only a code the map knows.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'openai-compatible', 'chatterbox', on), { language: 'fr' });
+    assert.deepEqual(deliveryHint({ language: 'EL' }, 'openai-compatible', 'chatterbox', on), { language: 'el' });
+    assert.deepEqual(deliveryHint({ language: 'xx' }, 'openai-compatible', 'chatterbox', on), {});
+    // Unknown or absent language → server default; the soul never rides here.
+    assert.deepEqual(deliveryHint({ language: 'Klingon' }, 'openai-compatible', 'chatterbox', on), {});
+    assert.deepEqual(deliveryHint({ soul: 'warm' }, 'openai-compatible', 'chatterbox', on), {});
+    // A mixed-language line is never pinned to one language.
+    assert.deepEqual(deliveryHint({ language: 'French', alsoSpeaks: ['English'] }, 'openai-compatible', 'chatterbox', on), {});
+  });
+
+  await test('deliveryHint: compatSendLanguage never changes another provider', () => {
+    const on = { compatSendLanguage: true };
+    for (const [provider, model] of [['openai', 'gpt-4o-mini-tts'], ['openai', 'tts-1'], ['elevenlabs', 'eleven_v3'], ['fish-audio', 's1']]) {
+      for (const input of [{ language: 'French' }, { language: 'fr' }, { language: 'Greek', soul: 'warm' }, { language: 'French', alsoSpeaks: ['English'] }]) {
+        assert.deepEqual(deliveryHint(input, provider, model, on), deliveryHint(input, provider, model), `${provider} ${JSON.stringify(input)}`);
+      }
+    }
+    // ElevenLabs keeps its name-only lookup: an ISO-shaped language still sends nothing.
+    assert.deepEqual(deliveryHint({ language: 'fr' }, 'elevenlabs', 'eleven_v3', on), {});
   });
 
   // At most one of body/atempo is non-null: send `speed` upstream or stretch locally.

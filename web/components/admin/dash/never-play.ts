@@ -28,7 +28,7 @@ import { dashKeys } from './queries';
 import type { DashStatus } from './types';
 
 export type BlockOutcome = 'added' | 'already';
-export type SkipOutcome = 'not-asked' | 'done' | 'failed' | 'moot' | 'behind-jingle' | 'unconfirmed';
+export type SkipOutcome = 'not-asked' | 'done' | 'failed' | 'moot' | 'behind-jingle' | 'paused' | 'unconfirmed';
 
 /**
  * The track the dialog opened on. Captured at open, so a track change while
@@ -147,15 +147,18 @@ export function skipDecision(o: {
  *     outgoing tail and the jingle, or has only just started. It is about to
  *     play, so the operator is told to skip again once it does, never that it
  *     left the air.
+ *   * `programme-paused` — the station is idle-paused or off air, and the
+ *     blocked track is frozen, so it plays on from there once it resumes.
  *
  * A 409 with an unknown or absent reason reads as `moot`, the answer every
  * 409 got before the reasons were told apart. Anything other than a 409 is a
  * failure.
  */
-export function skipFailureOutcome(error: unknown): 'moot' | 'behind-jingle' | 'failed' {
+export function skipFailureOutcome(error: unknown): 'moot' | 'behind-jingle' | 'paused' | 'failed' {
   if (!(error instanceof AdminResponseError) || error.status !== 409) return 'failed';
   const body: unknown = error.body;
   const reason = body && typeof body === 'object' ? (body as { reason?: unknown }).reason : undefined;
+  if (reason === ('programme-paused' satisfies SkipRefusalReason)) return 'paused';
   return reason === ('jingle-on-air' satisfies SkipRefusalReason) ? 'behind-jingle' : 'moot';
 }
 
@@ -202,6 +205,7 @@ export function neverPlayToast(o: {
   else if (o.skip === 'not-asked') parts.push('it finishes now');
   else if (o.skip === 'moot') parts.push('no longer on air, nothing skipped');
   else if (o.skip === 'behind-jingle') parts.push('a jingle is on air or just ended, nothing skipped — skip again in a few seconds');
+  else if (o.skip === 'paused') parts.push('the programme is paused, nothing skipped — it finishes when the station resumes');
   else if (o.skip === 'unconfirmed') parts.push('not confirmed on air, nothing skipped');
   else if (o.skip === 'failed') parts.push(`skip failed${o.skipError ? `: ${o.skipError}` : ''}`);
   if (o.purged) parts.push(`${o.purged} dropped from queue`);

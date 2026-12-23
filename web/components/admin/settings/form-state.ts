@@ -1,5 +1,5 @@
 import { normalizeStationLocale } from '../../../lib/format';
-import { normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
+import { normalizeCallModels, normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
 import type { FormState, SettingsData, LlmHeaderRow } from './shared';
 import { bodyParamRows } from './llmBodyParams';
 
@@ -44,17 +44,22 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
     maxTrackSeconds: String(v.maxTrackSeconds ?? 0),
     fadeAtShowEnd: v.fadeAtShowEnd === true,
     silenceTrim: {
-      enabled: v.silenceTrim?.enabled ?? false,
+      enabled: v.silenceTrim?.enabled ?? true,
       minGapMs: String(v.silenceTrim?.minGapMs ?? 1500),
     },
     transitions: {
+      stemsEnabled: v.transitions?.stemsEnabled !== false,
       pairDrain: v.transitions?.pairDrain ?? true,
+      stemsStyle: v.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
+      cacheNewStyleStems: v.transitions?.cacheNewStyleStems === true,
+      newStyleStemBlends: v.transitions?.newStyleStemBlends === true,
+      newStyleStemBeats: v.transitions?.newStyleStemBeats === true,
       stemBlends: v.transitions?.stemBlends ?? false,
       pickTimeStems: v.transitions?.pickTimeStems === true,
-      equalPowerCrossfade: v.transitions?.equalPowerCrossfade === true,
+      equalPowerCrossfade: v.transitions?.equalPowerCrossfade !== false,
       fadeAudibleEnd: v.transitions?.fadeAudibleEnd === true,
       fadeAudibleEndDb: String(v.transitions?.fadeAudibleEndDb ?? 20),
-      tailFromCurve: v.transitions?.tailFromCurve === true,
+      tailFromCurve: v.transitions?.tailFromCurve !== false,
       // Absent reads as ON, matching the controller's resolver
       // (settings/transition-effects.ts) — a station that has never saved
       // this block has the whole kit.
@@ -62,6 +67,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         TRANSITION_EFFECTS.map(k => [k, v.transitions?.effects?.[k] !== false]),
       ) as Record<TransitionEffect, boolean>,
       stemCache: v.audio?.stemCache ?? false,
+      beatGridPickTimeDevice: v.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       stemCacheGb: String(v.audio?.stemCacheGb ?? 15),
     },
     archive: {
@@ -77,7 +83,6 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       aacBitrate: String(v.stream?.aacBitrate ?? 192),
       bitrate: String(v.stream?.bitrate ?? 192),
       bufferSeconds: String(v.stream?.bufferSeconds ?? 22),
-      oggIcyMetadata: v.stream?.oggIcyMetadata ?? true,
       idleWhenEmpty: v.stream?.idleWhenEmpty ?? false,
       idleAfterMinutes: String(v.stream?.idleAfterMinutes ?? 10),
       maxListeners: String(v.stream?.maxListeners ?? 100),
@@ -155,7 +160,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       },
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },
-      pocketTts: { voice: v.tts?.pocketTts?.voice ?? 'alba' },
+      pocketTts: {
+        voice: v.tts?.pocketTts?.voice ?? 'alba',
+        lang: v.tts?.pocketTts?.lang ?? '',
+      },
       // Absent block = the engine's own defaults, matching the controller's
       // coercion: an empty model means "walk the fallback chain".
       gemini: {
@@ -189,6 +197,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatParams: Array.isArray(v.tts?.cloud?.compatParams)
           ? v.tts.cloud.compatParams.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') }))
           : [],
+        compatSendLanguage: v.tts?.cloud?.compatSendLanguage === true,
       },
       remote: { url: v.tts?.remote?.url ?? '' },
       // Per-engine voice level (dB), keyed by engine id — `pocket-tts` (hyphen).
@@ -235,6 +244,8 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       compatibleMode: compatibleModeOf(v.llm?.compatibleMode),
       reasoning: !!v.llm?.reasoning,
       reasoningEffort: normalizeReasoningEffort(v.llm?.reasoningEffort),
+      callRouting: v.llm?.callRouting === true,
+      callModels: normalizeCallModels(v.llm?.callModels),
       toolChoice: v.llm?.toolChoice === 'auto' ? 'auto' : 'required',
       pickerAgent: !!v.llm?.pickerAgent,
       trackSelection: v.llm?.trackSelection === 'shortlist' ? 'shortlist' : 'agentic',
@@ -282,6 +293,8 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         compatibleMode: compatibleModeOf(v.llm?.fallback?.compatibleMode),
         reasoning: !!v.llm?.fallback?.reasoning,
         reasoningEffort: normalizeReasoningEffort(v.llm?.fallback?.reasoningEffort),
+        callRouting: v.llm?.fallback?.callRouting === true,
+        callModels: normalizeCallModels(v.llm?.fallback?.callModels),
         toolChoice: v.llm?.fallback?.toolChoice === 'auto' ? 'auto' : 'required',
       },
     },
@@ -315,7 +328,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       maxActiveLearningRounds: String(v.embedding?.maxActiveLearningRounds ?? 3),
       audioFusionWeight: String(v.embedding?.audioFusionWeight ?? 0.5),
       audioEnergy: {
-        fillEmpty: v.embedding?.audioEnergy?.fillEmpty === true,
+        fillEmpty: v.embedding?.audioEnergy?.fillEmpty !== false,
         overruleLlm: v.embedding?.audioEnergy?.overruleLlm === true,
       },
       batchSize: String(v.embedding?.batchSize ?? 25),
@@ -326,6 +339,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
         discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
+        originalYearRetryDays: String(v.embedding?.enrichment?.originalYearRetryDays ?? ORIGINAL_YEAR_RETRY_DAYS_DEFAULT),
       },
     },
     scrobble: {

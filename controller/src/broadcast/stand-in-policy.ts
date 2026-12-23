@@ -82,7 +82,7 @@ function wordsOnly(text: string): string {
     .trim();
 }
 
-export function foldStandIn(text: string): string {
+function foldStandIn(text: string): string {
   return wordsOnly(text).toLowerCase();
 }
 

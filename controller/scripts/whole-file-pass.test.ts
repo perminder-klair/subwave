@@ -11,7 +11,9 @@
 //   - a track planned for window facets too sends its staged path AND the
 //     stream URL, so the whole-file facets still read the whole file;
 //   - the answers land as loudness v2 + edges and the pass settles them;
-//   - the backfill is off unless ANALYZE_WHOLE_FILE is set, and when on it is
+//   - an upgraded library is read once more for the 25 ms levels (#2691), and
+//     only by an analyzer that says it gives them, however many runs it takes;
+//   - the backfill is off with ANALYZE_WHOLE_FILE=0, and when on it is
 //     an ordinary facet plan over the tracks that need either facet.
 //
 // Real better-sqlite3 DB in a temp STATE_DIR; the analyzer and Navidrome are
@@ -32,6 +34,8 @@ let maxInflight = 0;
 let wholeFileCapable: boolean | null = true;
 // Drop the sample peak from whole-file loudness answers (an incomplete set).
 let partialLoudness = false;
+// The 25 ms levels (loudness v3): null = an analyzer that predates them.
+let fineCapable: boolean | null = null;
 
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
@@ -39,6 +43,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     res.end(JSON.stringify({
       ok: true, engines: ['analyze'], analyze_audio_capable: false, analyze_vocal_capable: false,
       analyze_facets_capable: true, analyze_whole_file_concurrency: 8,
+      ...(fineCapable == null ? {} : { analyze_fine_levels_capable: fineCapable }),
       ...(wholeFileCapable == null ? {} : { analyze_whole_file_capable: wholeFileCapable, analyze_loudness_curve_capable: wholeFileCapable }),
     }));
     return;
@@ -59,6 +64,9 @@ function handler(req: IncomingMessage, res: ServerResponse) {
         },
         edges: { edge_lead_ms: 800, edge_tail_ms: 3100, decoded_duration_ms: 213_407 },
       };
+      if (fineCapable) Object.assign(ok.loudness as object, {
+        loudness_version: 3, fine_levels: { encoding: 'rms-u8', floorDb: -80, frameMs: 25, data: 'AAH/' },
+      });
       if (partialLoudness) delete (ok.loudness as Record<string, unknown>).sample_peak_db;
       const facets: Record<string, unknown> = {};
       for (const f of r.facets) facets[f] = { status: 'ok', data: ok[f] };
@@ -91,7 +99,7 @@ process.env.NAVIDROME_USER = 'u';
 process.env.NAVIDROME_PASS = 'p';
 delete process.env.ANALYZE_AUDIO_EMBEDDING;
 delete process.env.ANALYZE_VOCAL_ACTIVITY;
-delete process.env.ANALYZE_WHOLE_FILE;
+process.env.ANALYZE_WHOLE_FILE = '0'; // on by default; these runs measure only what they plan
 delete process.env.ANALYZE_CONCURRENCY;
 process.env.ANALYZE_WHOLE_FILE_CONCURRENCY = '3';
 
@@ -184,8 +192,8 @@ test('whole-file-only plans take their own, wider lane', async () => {
   assert.equal(maxInflight, 1, 'a window facet keeps the analyze pool width');
 });
 
-test('the backfill is off unless ANALYZE_WHOLE_FILE is set', async () => {
-  assert.equal(config.analyzer.wholeFile, false, 'on by default');
+test('the backfill is off with ANALYZE_WHOLE_FILE=0, and plans when on', async () => {
+  assert.equal(config.analyzer.wholeFile, false, 'switched off by the env (on by default: whole-file-default.test.ts)');
   assert.equal(await wholeFileBackfillPlan(), null);
   setWholeFile(true);
   try {
@@ -240,6 +248,8 @@ test('the backfill says whether the analyzer lacks the facets or has not said', 
   assert.match(wholeFileSkipNotice(false), /reports it cannot run it .*rebuild the analyzer/);
   assert.match(wholeFileSkipNotice(null), /has not said whether it can run it/);
   assert.doesNotMatch(wholeFileSkipNotice(null), /reports it cannot/);
+  // On by default, so both name the opt-out as well as the rebuild.
+  for (const c of [false, null]) assert.match(wholeFileSkipNotice(c), /turn it off.*the Library page’s tagging panel, or ANALYZE_WHOLE_FILE=0/);
   // A capability that turned up after the first probe is read before planning.
   setWholeFile(true);
   wholeFileCapable = null;
@@ -251,5 +261,38 @@ test('the backfill says whether the analyzer lacks the facets or has not said', 
     assert.equal(analyzer.wholeFileAvailable(), true);
   } finally {
     setWholeFile(false);
+  }
+});
+
+test('the upgrade re-read: held on an older analyzer, once on a newer one', async () => {
+  const run = async () => {
+    const before = requests.length;
+    const p = await wholeFileBackfillPlan();
+    if (p?.items.length) await runAnalysisPass({ plan: p });
+    return { n: requests.length - before, held: p?.byFacet[0]?.skipped['no-fine'] ?? 0 };
+  };
+  const levels = (id: string) => (db.requireDb().prepare('SELECT loudness_version AS v, fine_levels IS NOT NULL AS f FROM tracks WHERE id = ?').get(id));
+  setWholeFile(true);
+  try {
+    await run(); // whatever the tests above left to measure, on the older analyzer
+    const total = db.allTrackIdsOrdered().length;
+    assert.deepEqual(levels('a'), { v: 2, f: 0 });
+    // Every later run on it, and on one that says it cannot: nothing is read.
+    for (const cap of [null, false]) {
+      fineCapable = cap;
+      await analyzer.refreshCapabilities();
+      assert.deepEqual(await run(), { n: 0, held: total }, String(cap));
+    }
+    fineCapable = true;
+    await analyzer.refreshCapabilities();
+    const reads = requests.length;
+    assert.equal((await run()).n, total, 'each track once');
+    assert.ok(requests.slice(reads).every(r => (r.facets as string[]).join() === 'loudness'), 'for the loudness alone');
+    assert.deepEqual(levels('a'), { v: 3, f: 1 });
+    assert.deepEqual(await run(), { n: 0, held: 0 });
+  } finally {
+    setWholeFile(false);
+    fineCapable = null;
+    await analyzer.refreshCapabilities();
   }
 });

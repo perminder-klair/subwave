@@ -3,7 +3,7 @@
    is derived deterministically from the discrete `energy` band. */
 
 // seeded RNG (mulberry32)
-export function mulberry32(a: number) {
+function mulberry32(a: number) {
   return function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -13,7 +13,7 @@ export function mulberry32(a: number) {
   };
 }
 
-export function gauss(rng: () => number): number {
+function gauss(rng: () => number): number {
   // Box-Muller
   let u = 0;
   let v = 0;
@@ -24,7 +24,7 @@ export function gauss(rng: () => number): number {
 
 // Stable string → uint32 seed (FNV-1a), so per-track positions and energy
 // jitter are identical across reloads.
-export function hashStr(s: string): number {
+function hashStr(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
@@ -97,15 +97,6 @@ export function embeddingVector(seed: number, dim: number): number[] {
   return out;
 }
 
-// Scale a real embedding to [-1,1] by peak magnitude; raw cosine-normalised
-// vectors cluster near 0 and show no contrast.
-export function normaliseFingerprint(vec: number[]): number[] {
-  let max = 0;
-  for (const v of vec) max = Math.max(max, Math.abs(v));
-  if (max === 0) return vec;
-  return vec.map((v) => Math.max(-1, Math.min(1, v / max)));
-}
-
 // Chromatic tonic -> hue for the SONG SHAPE key bands; major lighter, minor
 // darker, so colour conveys tonic and mode at once.
 const TONIC_ORDER = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -171,6 +162,16 @@ export interface RawTrack {
   // null = not projected; layout falls back to genre-cluster placement.
   mapX: number | null;
   mapY: number | null;
+  // Absent from a controller before the live layer: read as unknown, never as 0.
+  // The era year every era reader agrees on, never the file's raw `year`.
+  eraYear?: number | null;
+  // OpenSubsonic's tag: true explicit, false clean, null no tag.
+  explicit?: boolean | null;
+  // The station's own history: lifetime airings and the last one (epoch ms).
+  plays?: number;
+  lastPlayedAt?: number | null;
+  likes?: number;
+  likedByOperator?: boolean;
 }
 
 export interface ObsTrack extends RawTrack {
@@ -232,6 +233,9 @@ export interface LibraryData {
   max: number | null; // node cap the server applied to this load (null: mock)
   hardMax: number; // ceiling the UI may raise the node cap to
   mapProjection: MapProjectionStatus | null; // null: mock / older controller
+  toneScale: ToneScale;
+  // False on a controller before the live layer: hide the history modes.
+  hasHistory: boolean;
   mock: boolean;
 }
 
@@ -279,19 +283,133 @@ export interface TrackDetail {
     audioDescriptorScores: Record<string, number> | null;
     // Measured ending. null = not analysed.
     outro: { startMs: number; ending: 'fade' | 'cold'; lufs: number | null; bpm: number | null } | null;
+    explicitStatus?: 'explicit' | 'clean' | null;
+    plays?: number;
+    lastPlayedAt?: number | null;
+    likeCount?: number;
+    likedByOperator?: boolean;
+    blockedBy?: BlockRef | null;
+    // The outro's own vocal spans, absolute ms.
+    tailVocalRanges?: Section[] | null;
   };
-  textEmbedding: number[] | null;
-  audioEmbedding: number[] | null;
-  mixNext: {
-    id: string;
-    title: string | null;
-    artist: string | null;
-    bpm: number | null;
-    musicalKey: string | null;
-    energy: Energy;
-    similarity: number | null;
-  }[];
+  // Everything below is absent from a controller before the dossier's
+  // second pass; the dossier leaves out what it lacks.
+  playout?: Playout;
+  grid?: GridSummary;
+  era?: EraEvidence;
+  provenance?: TagProvenance;
+  facets?: FacetRow[];
+  airings?: Airing[];
+  file?: TrackFile | null;
+  // Peak-scaled learned vectors, whole numbers in [-127, 127], one per dimension.
+  textFingerprint: number[] | null;
+  audioFingerprint: number[] | null;
+  // Text-space neighbours: tags, scene and crowd words.
+  mixNext: Neighbour[];
+  // Audio (CLAP) neighbours: the space the sound map is drawn from.
+  soundsLike: Neighbour[];
+  // The Library's Mixes fit (tempo and key, in fit bands 1-5).
+  mixesInto: MixInto[];
+  // What the track lacks for a mix ranking, when mixesInto is empty for that reason.
+  mixesMissing: Array<'bpm' | 'key'>;
 }
+
+// How the station plays the file (controller music/silence-trim.ts): the cue
+// points the mixer would be handed now (null with trim off) and the measured
+// edges they come from.
+export interface Playout {
+  trimOn: boolean;
+  cueInSec: number | null;
+  cueOutSec: number | null;
+  audibleEndSec: number | null;
+  playableSec: number | null;
+  leadSilenceMs: number | null;
+  tailSilenceMs: number | null;
+  tailStartMs: number | null;
+  edgeLeadMs: number | null;
+  edgeTailMs: number | null;
+  decodedDurationMs: number | null;
+}
+
+// Downbeats (ms) for the opening window and the outro, and what measured them.
+export interface GridSummary {
+  bars: number[] | null;
+  tailBars: number[] | null;
+  source: string | null;
+  tailSource: string | null;
+}
+
+export interface EraEvidence {
+  year: number | null;
+  originalYear: number | null;
+  originalYearSource: string | null;
+  originalYearCheckedAt: string | null;
+  isCompilation: boolean | null;
+  yearUntrusted: boolean | null;
+}
+
+export interface TagProvenance {
+  taggedMeasured: boolean | null;
+  enrichedAt: string | null;
+  lastfmTrackTagsAt: string | null;
+  discogsTagsAt: string | null;
+}
+
+// One analysis pass's verdict on the track (track_facet_status).
+export interface FacetRow {
+  facet: string;
+  status: 'ok' | 'unmeasurable' | 'failed';
+  version: number;
+  attempts: number;
+  reason: string | null;
+  unmeasurableReason: string | null;
+  at?: string | null;
+}
+
+export interface Airing {
+  playedAt: string;
+  showName: string | null;
+  requestedBy: string | null;
+  source: string | null;
+  transition: string | null;
+}
+
+export interface TrackFile {
+  id: string;
+  filePath: string | null;
+  fileSuffix: string | null;
+  fileSize: number | null;
+  bitRate: number | null;
+  durationSec: number | null;
+}
+
+// The analysis passes, in the order the dossier lists them.
+export const FACET_ORDER = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'year'] as const;
+
+export interface Neighbour {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  bpm: number | null;
+  musicalKey: string | null;
+  energy: Energy;
+  similarity: number | null;
+}
+
+export interface MixInto {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  bpm: number | null;
+  musicalKey: string | null;
+  fit: number;
+  why: string;
+}
+
+// Who blocks a track from air, as the controller stamps it (music/blocklist.ts).
+export type BlockRef =
+  | { kind: 'entry'; type: string; id: string; name?: string | null }
+  | { kind: 'rule'; field: string; id: string; label?: string | null; seasonal?: boolean };
 
 const NO_GENRE = '—';
 
@@ -315,6 +433,11 @@ function searchTextOf(t: Pick<RawTrack, 'title' | 'artist' | 'album' | 'genres' 
     .toLowerCase();
 }
 
+// The airplay and catalogue flags the rail toggles. Each is a separate
+// narrowing, ANDed like every other filter group.
+export const OBS_FLAGS = ['never-aired', 'aired', 'liked', 'explicit', 'clean', 'vocal', 'instrumental'] as const;
+export type ObsFlag = (typeof OBS_FLAGS)[number];
+
 export interface ObservatoryFilters {
   query: string;
   energy: Set<string>;
@@ -322,14 +445,51 @@ export interface ObservatoryFilters {
   genres: Set<string>;
   sources: Set<string>;
   analysedOnly: boolean;
+  // Absent means no narrowing, so an older caller keeps its behaviour.
+  keys?: Set<string>; // Camelot keys, e.g. '8A'
+  decades?: Set<number>; // 1990 for the 1990s, by era year
+  flags?: Set<ObsFlag>;
+  // A sound search's hits, by track id; null or absent = no sound search.
+  hits?: Set<string> | null;
+}
+
+export function decadeOf(t: Pick<RawTrack, 'eraYear'>): number | null {
+  const y = t.eraYear;
+  return typeof y === 'number' && Number.isFinite(y) && y > 0 ? Math.floor(y / 10) * 10 : null;
+}
+
+function flagHolds(t: ObsTrack, f: ObsFlag): boolean {
+  switch (f) {
+    case 'never-aired':
+      return t.plays === 0;
+    case 'aired':
+      return (t.plays ?? 0) > 0;
+    case 'liked':
+      return (t.likes ?? 0) > 0 || t.likedByOperator === true;
+    case 'explicit':
+      return t.explicit === true;
+    case 'clean':
+      return t.explicit === false;
+    case 'vocal':
+      return t.vocal === 'vocal';
+    case 'instrumental':
+      return t.vocal === 'instrumental';
+  }
 }
 
 export function matchesObservatoryTrack(t: ObsTrack, filters: ObservatoryFilters): boolean {
+  if (filters.hits && !filters.hits.has(t.id)) return false;
   if (filters.energy.size && !(t.energy && filters.energy.has(t.energy))) return false;
   if (filters.sources.size && !(t.source && filters.sources.has(t.source))) return false;
   if (filters.genres.size && !trackGenres(t).some((genre) => filters.genres.has(genre))) return false;
   if (filters.moods.size && !t.moods.some((mood) => filters.moods.has(mood))) return false;
   if (filters.analysedOnly && !t.analysed) return false;
+  if (filters.keys?.size && !(t.musicalKey && filters.keys.has(t.musicalKey))) return false;
+  if (filters.decades?.size) {
+    const d = decadeOf(t);
+    if (d == null || !filters.decades.has(d)) return false;
+  }
+  if (filters.flags?.size) for (const f of filters.flags) if (!flagHolds(t, f)) return false;
   const query = filters.query.trim().toLowerCase();
   if (query && !t.searchText.includes(query)) return false;
   return true;
@@ -571,7 +731,71 @@ export function buildSynapseLinks(tracks: ObsTrack[]): [number, number][] {
 // Node appearance, shared by the galaxy and its legend. A tone is a place on
 // the galaxy's ramp, 0 quiet to 1 hot, or null for unmeasured; palette.ts
 // turns it into the theme's colour.
-export type ColorBy = 'energy' | 'confidence' | 'source' | 'analysis' | 'loudness' | 'pace' | 'vocal';
+export type ColorBy =
+  | 'energy'
+  | 'confidence'
+  | 'source'
+  | 'analysis'
+  | 'loudness'
+  | 'pace'
+  | 'vocal'
+  | 'plays'
+  | 'aired'
+  | 'era';
+
+// What the history and era ramps are scaled against: the busiest track in the
+// load, the moment it was loaded, and the era span. One per load, so a tone
+// never shifts under a hover.
+export interface ToneScale {
+  maxPlays: number;
+  now: number;
+  eraLo: number;
+  eraHi: number;
+}
+
+export function toneScaleOf(tracks: readonly RawTrack[], now = Date.now()): ToneScale {
+  let maxPlays = 0;
+  let eraLo = Infinity;
+  let eraHi = -Infinity;
+  for (const t of tracks) {
+    if ((t.plays ?? 0) > maxPlays) maxPlays = t.plays ?? 0;
+    const y = t.eraYear;
+    if (typeof y === 'number' && y > 0) {
+      if (y < eraLo) eraLo = y;
+      if (y > eraHi) eraHi = y;
+    }
+  }
+  if (!Number.isFinite(eraLo)) {
+    eraLo = 1960;
+    eraHi = 2025;
+  }
+  if (eraHi - eraLo < 10) eraLo = eraHi - 10;
+  return { maxPlays, now, eraLo, eraHi };
+}
+
+const DAY_MS = 86_400_000;
+// Recency's horizon: a track last aired a year ago is as cold as the ramp gets.
+const AIRED_HORIZON_DAYS = 365;
+
+// Plays on a log ramp (one airing is visible beside a hundred); never aired is
+// unmeasured, so it reads hollow rather than coldest.
+export function playsTone(plays: number | undefined, maxPlays: number): number | null {
+  if (plays == null || plays <= 0) return null;
+  if (maxPlays <= 1) return 1;
+  return 0.12 + 0.88 * (Math.log1p(plays) / Math.log1p(maxPlays));
+}
+
+// Hot when it aired just now, cooling on a log curve to the horizon.
+export function airedTone(lastPlayedAt: number | null | undefined, now: number): number | null {
+  if (lastPlayedAt == null || !Number.isFinite(lastPlayedAt)) return null;
+  const days = Math.max(0, (now - lastPlayedAt) / DAY_MS);
+  return Math.max(0.04, 1 - Math.log1p(days) / Math.log1p(AIRED_HORIZON_DAYS));
+}
+
+export function eraTone(eraYear: number | null | undefined, lo: number, hi: number): number | null {
+  if (eraYear == null || !(eraYear > 0)) return null;
+  return Math.max(0, Math.min(1, (eraYear - lo) / Math.max(1, hi - lo)));
+}
 
 // Integrated loudness (LUFS, typically −30…0) → 0..1 for the tone ramp.
 // null → mid-faint, like the unknown-energy case.
@@ -587,7 +811,10 @@ export function vocalStyle(v: Vocal): SourceStyle {
   return { tone: null, filled: false, label: 'UNKNOWN' };
 }
 
-export function nodeTone(t: ObsTrack, colorBy: ColorBy): number | null {
+export function nodeTone(t: ObsTrack, colorBy: ColorBy, scale?: ToneScale): number | null {
+  if (colorBy === 'plays') return t.plays == null ? null : playsTone(t.plays, scale?.maxPlays ?? t.plays);
+  if (colorBy === 'aired') return airedTone(t.lastPlayedAt, scale?.now ?? Date.now());
+  if (colorBy === 'era') return eraTone(t.eraYear, scale?.eraLo ?? 1960, scale?.eraHi ?? 2025);
   if (colorBy === 'energy') return t.energyVal;
   if (colorBy === 'confidence') return 0.15 + (t.confidence ?? 0.5) * 0.85;
   if (colorBy === 'source') return sourceStyle(t.source).tone;
@@ -599,6 +826,9 @@ export function nodeTone(t: ObsTrack, colorBy: ColorBy): number | null {
 }
 
 export function nodeFilled(t: ObsTrack, colorBy: ColorBy): boolean {
+  if (colorBy === 'plays') return (t.plays ?? 0) > 0;
+  if (colorBy === 'aired') return t.lastPlayedAt != null;
+  if (colorBy === 'era') return t.eraYear != null && t.eraYear > 0;
   if (colorBy === 'source') return sourceStyle(t.source).filled;
   if (colorBy === 'analysis') return t.analysed;
   if (colorBy === 'loudness') return t.loudnessLufs != null;
@@ -642,6 +872,25 @@ function bandToEnergy(e: number): 'low' | 'medium' | 'high' {
   if (e < 0.68) return 'medium';
   return 'high';
 }
+
+// The demo's airplay history, from the track's own id so the scene RNG stream
+// (and so every existing node) is untouched.
+function mockHistory(id: string, year: number): Pick<RawTrack, 'eraYear' | 'explicit' | 'plays' | 'lastPlayedAt' | 'likes' | 'likedByOperator'> {
+  const r = mulberry32(hashStr(id) ^ 0x7a11);
+  const aired = r() < 0.72;
+  const plays = aired ? 1 + Math.floor(Math.pow(r(), 3) * 40) : 0;
+  const likes = aired && r() < 0.18 ? 1 + Math.floor(r() * 5) : 0;
+  return {
+    eraYear: year,
+    explicit: r() < 0.08 ? true : r() < 0.5 ? false : null,
+    plays,
+    lastPlayedAt: aired ? MOCK_NOW - Math.floor(Math.pow(r(), 2) * 200 * 86_400_000) : null,
+    likes,
+    likedByOperator: likes > 0 && r() < 0.3,
+  };
+}
+// Fixed, so the showcase renders the same history on every visit.
+const MOCK_NOW = Date.UTC(2026, 5, 1);
 
 export function buildMockLibrary(count = 400): LibraryData {
   const rng = mulberry32(0x5713a7);
@@ -718,6 +967,7 @@ export function buildMockLibrary(count = 400): LibraryData {
       vocal: analysed ? (rng() < 0.7 ? 'vocal' : 'instrumental') : null,
       mapX: null,
       mapY: null,
+      ...mockHistory(id, year),
       energyVal: Math.round(ev * 100) / 100,
       analysed,
       x,
@@ -749,6 +999,8 @@ export function buildMockLibrary(count = 400): LibraryData {
     max: null,
     hardMax: 100000,
     mapProjection: null,
+    toneScale: toneScaleOf(tracks, MOCK_NOW),
+    hasHistory: true,
     mock: true,
   };
 }
@@ -868,9 +1120,154 @@ export function buildMockDetail(track: ObsTrack): TrackDetail {
       audioDescriptors,
       audioDescriptorScores,
       outro,
+      explicitStatus: track.explicit === true ? 'explicit' : track.explicit === false ? 'clean' : null,
+      plays: track.plays,
+      lastPlayedAt: track.lastPlayedAt ?? null,
+      likeCount: track.likes,
+      likedByOperator: track.likedByOperator,
+      blockedBy: null,
     },
-    textEmbedding: embeddingVector(seed, 768),
-    audioEmbedding: track.analysed ? embeddingVector(seed ^ 0x9e37, 512) : null,
+    ...mockDossierExtras(track, totalMs, rng, fade),
+    textFingerprint: embeddingVector(seed, 768).map((v) => Math.round(v * 127)),
+    audioFingerprint: track.analysed ? embeddingVector(seed ^ 0x9e37, 512).map((v) => Math.round(v * 127)) : null,
     mixNext: [],
+    soundsLike: [],
+    mixesInto: [],
+    mixesMissing: [],
   };
+}
+
+// GET /library/observatory?shape=columns (controller music/observatory-payload.ts):
+// one array per field, with the repetitive strings in one dictionary. The
+// payload names its columns and how each is stored, so this decodes any
+// column the controller adds without knowing it.
+export interface PackedNodes {
+  format: string;
+  n: number;
+  strings: string[];
+  columns: Array<{ key: string; kind: 'text' | 'dict' | 'dict-list' | 'num' | 'bool' }>;
+  data: Record<string, unknown[]>;
+}
+
+export function unpackObservatory(packed: PackedNodes): RawTrack[] {
+  const n = packed.n | 0;
+  const rows: Record<string, unknown>[] = Array.from({ length: n }, () => ({}));
+  const str = packed.strings || [];
+  const at = (i: unknown) => (typeof i === 'number' && i >= 0 && i < str.length ? str[i]! : null);
+  for (const { key, kind } of packed.columns || []) {
+    const col = packed.data?.[key];
+    if (!Array.isArray(col)) continue;
+    for (let r = 0; r < n; r++) {
+      const v = col[r];
+      let out: unknown;
+      switch (kind) {
+        case 'dict':
+          out = at(v);
+          break;
+        case 'dict-list':
+          out = Array.isArray(v) ? (v.map(at).filter((x) => x != null) as string[]) : [];
+          break;
+        case 'bool':
+          out = v === 1 ? true : v === 0 ? false : null;
+          break;
+        default:
+          out = v ?? null;
+      }
+      rows[r]![key] = out;
+    }
+  }
+  return rows as unknown as RawTrack[];
+}
+
+// The showcase's playout, grid, pedigree, passes and airings, from the same
+// seeded stream as the rest of the mock dossier.
+function mockDossierExtras(
+  track: ObsTrack,
+  totalMs: number,
+  rng: () => number,
+  fade: boolean,
+): Pick<TrackDetail, 'playout' | 'grid' | 'era' | 'provenance' | 'facets' | 'airings' | 'file'> {
+  const lead = Math.round(120 + rng() * 600);
+  const tail = Math.round((fade ? 1800 : 300) + rng() * 900);
+  const bpm = track.bpm ?? 110;
+  const barMs = (60_000 / bpm) * 4;
+  const bars = (from: number, to: number) => {
+    const out: number[] = [];
+    for (let t = from; t < to; t += barMs) out.push(Math.round(t));
+    return out;
+  };
+  const headEnd = Math.min(totalMs, 30_000);
+  const tailFrom = Math.max(0, totalMs - 25_000);
+  const analysed = track.analysed;
+  const plays = track.plays ?? 0;
+  const last = track.lastPlayedAt ?? MOCK_NOW;
+  const shows = ['Night Shift', 'Morning Drive', 'Sunday Slow', null];
+  return {
+    playout: {
+      trimOn: true,
+      cueInSec: analysed ? lead / 1000 : null,
+      cueOutSec: analysed ? (totalMs - tail) / 1000 : null,
+      audibleEndSec: analysed && fade ? (totalMs - tail - 2400) / 1000 : null,
+      playableSec: analysed ? (totalMs - lead - tail) / 1000 : null,
+      leadSilenceMs: analysed ? lead : null,
+      tailSilenceMs: analysed ? tail : null,
+      tailStartMs: analysed ? tailFrom : null,
+      edgeLeadMs: analysed ? lead : null,
+      edgeTailMs: analysed ? totalMs - tail : null,
+      decodedDurationMs: analysed ? totalMs : null,
+    },
+    grid: {
+      bars: analysed ? bars(lead, headEnd) : null,
+      tailBars: analysed ? bars(tailFrom + (barMs - (tailFrom % barMs)), totalMs - tail) : null,
+      source: analysed ? 'librosa' : null,
+      tailSource: analysed ? 'librosa' : null,
+    },
+    era: {
+      year: track.year,
+      originalYear: track.eraYear !== track.year ? (track.eraYear ?? null) : null,
+      originalYearSource: track.eraYear !== track.year ? 'musicbrainz' : null,
+      originalYearCheckedAt: null,
+      isCompilation: false,
+      yearUntrusted: false,
+    },
+    provenance: { taggedMeasured: analysed, enrichedAt: null, lastfmTrackTagsAt: null, discogsTagsAt: null },
+    facets: FACET_ORDER.map((facet) => ({
+      facet,
+      status: analysed ? 'ok' : facet === 'year' ? 'ok' : 'unmeasurable',
+      version: 1,
+      attempts: analysed ? 0 : 1,
+      reason: null,
+      unmeasurableReason: analysed ? null : 'not analysed yet',
+    })) as FacetRow[],
+    airings: Array.from({ length: Math.min(plays, 8) }, (_, i) => ({
+      playedAt: new Date(last - i * (2 + rng() * 9) * 86_400_000).toISOString(),
+      showName: shows[Math.floor(rng() * shows.length)] ?? null,
+      requestedBy: rng() < 0.15 ? 'listener' : null,
+      source: 'ai',
+      transition: null,
+    })),
+    file: {
+      id: track.id,
+      filePath: `${track.artist}/${track.album}/${track.title}.flac`,
+      fileSuffix: 'flac',
+      fileSize: Math.round(totalMs * 4.4),
+      bitRate: 1411,
+      durationSec: track.durationSec,
+    },
+  };
+}
+
+// A loudness-like envelope for the showcase's waveform: the pace curve,
+// roughened, so the sample dossier draws a plausible wave.
+export function mockPeaks(track: ObsTrack, detail: TrackDetail, bars = 120): number[] {
+  const rng = mulberry32((track._eseed >>> 0) ^ 0x9ea5);
+  const pace = detail.track.pace ?? [];
+  const total = (track.durationSec ?? 210) * 1000;
+  return Array.from({ length: bars }, (_, i) => {
+    const at = ((i + 0.5) / bars) * total;
+    const span = pace.find((p) => at >= p.startMs && at < p.endMs);
+    const base = span ? span.value : 0.5;
+    const edge = Math.min(1, i / 4, (bars - 1 - i) / 6);
+    return Math.max(0.04, Math.min(1, (0.35 + base * 0.6) * (0.75 + rng() * 0.25) * edge));
+  });
 }

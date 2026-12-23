@@ -89,9 +89,13 @@ test('each kind of route needs its scope, and anything unknown needs admin', () 
   assert.equal(need('GET', '/schedule/next-change'), 'read');
   assert.equal(need('POST', '/restart-mixer'), 'stream');
   assert.equal(need('POST', '/stream-stop'), 'stream');
-  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export', '/listeners/connections'])
+  for (const sensitive of ['/settings', '/settings/llm/models', '/backup/export', '/debug', '/sessions', '/system', '/webhooks', '/tokens', '/dj/skills/news/export', '/personas/p1/export', '/listeners/connections', '/library/db-maintenance'])
     assert.equal(need('GET', sensitive), 'admin', sensitive);
   assert.equal(need('POST', '/settings'), 'admin');
+  // The maintenance card's writes need admin like any write; its read too.
+  for (const [method, path] of [['POST', '/library/db-maintenance/report'], ['POST', '/library/db-maintenance/vacuum-on-restart'], ['DELETE', '/library/db-maintenance/rollback/:name']])
+    assert.equal(need(method, path), 'admin', `${method} ${path}`);
+  assert.equal(need('GET', '/library/db-maintenanceX'), 'read', 'only the maintenance routes, not a name that starts the same');
   assert.equal(need('POST', '/a/route/added/later'), 'admin');
   assert.equal(need('GET', '/tokens/me'), 'token');
   assert.equal(scopesMeet(['admin'], 'stream'), true);
@@ -142,7 +146,11 @@ test('a token reads itself, is refused outside its scopes, and the file holds no
   assert.equal(write.body.needs, 'air');
   assert.equal((await call('GET', '/tokens', `Bearer ${t.token}`)).status, 403, 'the token list is admin');
   const stored = readFileSync(tokens.TOKENS_FILE, 'utf8');
-  assert.ok(!stored.includes(t.token.split('_')[2]), 'only a hash is stored');
+  // The whole secret, never split('_'): base64url has `_` in its alphabet, so a
+  // split cut it short, and a secret opening with `_` left '' (in every string).
+  const secret = /^swt_[0-9a-f]{16}_(.{32})$/.exec(t.token)?.[1];
+  assert.ok(secret, 'the token carries a 32-character secret');
+  assert.ok(!stored.includes(secret), 'only a hash is stored');
   assert.ok(stored.includes('Test Mac'));
 });
 

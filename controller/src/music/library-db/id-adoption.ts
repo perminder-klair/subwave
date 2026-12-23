@@ -3,6 +3,7 @@
 // #5824.
 
 import { requireDb } from './handle.js';
+import { stemBeatsCuesReady } from './schema.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { canonicalId } from '../id-canonical.js';
@@ -78,13 +79,13 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
 
 // Columns whose value can't be decided by "is it null" alone. Each is handled
 // explicitly in mergeRow(); listed here so columnPlan() can account for them.
-const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound'];
+const SPECIAL = ['original_year', 'original_year_source', 'era_forced_from', 'text_vector_dirty', 'text_vector_sound', 'transition_refresh_due'];
 
 // Default carried values to new ?? old. This list documents an explicit choice for columnPlan;
 // unlisted carried columns use the same behavior.
 const COALESCE_COLS = [
   'original_year_checked_at', 'vocal_ranges_json', 'outro_json', 'stems_at',
-  'tail_silence_ms', 'tail_start_ms',
+  'tail_silence_ms', 'tail_start_ms', 'language_primary', 'languages',
 ];
 
 type Row = Record<string, unknown>;
@@ -182,6 +183,12 @@ function mergeRow(plan: ColumnPlan, oldRow: Row, newRow: Row, movedTextVector: b
   // The Sound: words the vector was built from describe the vector too (#2236).
   merged.text_vector_sound = movedTextVector ? (oldRow.text_vector_sound ?? null) : (newRow.text_vector_sound ?? null);
 
+  // A pending transition refresh follows the track across an ID rotation. A
+  // replacement discovered by the walk may also need refresh, so retain either marker.
+  merged.transition_refresh_due = Number(
+    oldRow.transition_refresh_due === 1 || newRow.transition_refresh_due === 1,
+  );
+
   return merged;
 }
 
@@ -254,6 +261,15 @@ export function adoptRotatedIds(
   const dropExternalLyrics = d.prepare('DELETE FROM lyrics_external WHERE track_id = ?');
   const moveBeatGrid = d.prepare('UPDATE OR IGNORE whole_track_beat_grids SET track_id = ? WHERE track_id = ?');
   const dropBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
+  // A grid's Stem Beats cues follow it. The cue table declares ON UPDATE /
+  // ON DELETE CASCADE, which fires on this connection (better-sqlite3 turns
+  // foreign_keys on) but not on one with it off, so the moves and deletes are
+  // also written out and are no-ops after a cascade. Absent until an open
+  // could create the table (schema.ts ensureStemBeatsCues).
+  const cueTable = stemBeatsCuesReady(d);
+  const hasGrid = d.prepare('SELECT 1 FROM whole_track_beat_grids WHERE track_id = ?');
+  const moveCues = cueTable ? d.prepare('UPDATE OR IGNORE stem_beats_cues SET track_id = ? WHERE track_id = ?') : null;
+  const dropCues = cueTable ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
   const delTrack = d.prepare('DELETE FROM tracks WHERE id = ?');
   const journal = d.prepare('INSERT OR REPLACE INTO id_rotation_journal (old_id, new_id) VALUES (?, ?)');
 
@@ -300,10 +316,17 @@ export function adoptRotatedIds(
       moveExternalLyrics.run(neu, old);
       dropExternalLyrics.run(old);
       // A grid carried with an adopted ID still needs a complete source match.
-      moveBeatGrid.run(neu, old);
+      // A cue row under an id with no grid is stale; cleared first so the
+      // grid's cues can take its place (a cascade would otherwise collide).
+      if (!hasGrid.get(neu)) dropCues?.run(neu);
+      const gridMoved = moveBeatGrid.run(neu, old).changes > 0;
+      // The cues go where the grid went (a cascade already moved them).
+      if (gridMoved) moveCues?.run(neu, old);
       // If the new ID already had a grid, it wins; don't leave the old one
-      // orphaned when the old track row is removed (foreign keys are off).
+      // orphaned when the old track row is removed. Its cues described the
+      // losing grid and go with it.
       dropBeatGrid.run(old);
+      dropCues?.run(old);
       journal.run(old, neu);
       delTrack.run(old);
       // Facet rows follow the merged columns: carry the old id's rows where the

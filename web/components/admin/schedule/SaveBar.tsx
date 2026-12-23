@@ -36,7 +36,7 @@ export default function SaveBar({ dirty, busy, onReview, onDiscard, onSave }: Sa
           transition={{ type: 'spring', stiffness: 420, damping: 34 }}
           // z-30 clears the board's sticky hour rail (z-10) and stays under
           // the Review / leave-guard modals (z-40+).
-          className="sticky bottom-0 z-30 border-t border-ink bg-[var(--card-bg)] shadow-[0_-6px_18px_-12px_rgba(0,0,0,0.45)]"
+          className="sticky bottom-0 z-30 border-t border-ink bg-bar shadow-[0_-6px_18px_-12px_rgba(0,0,0,0.45)]"
           role="status"
           aria-live="polite"
         >

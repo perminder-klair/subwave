@@ -8,7 +8,7 @@ const MIN_ARTIST_RECENCY_HOURS = 0.25;
 
 // Count-based hard no-repeat guard tuning (effectiveNoRepeatWindow below).
 // Never hard-block more than this fraction of the tagged library; below
-// MIN_EFFECTIVE distinct tracks the guard switches off entirely and the
+// NO_REPEAT_MIN_EFFECTIVE distinct tracks the guard switches off entirely and the
 // relaxable time-window guard carries on alone.
 const NO_REPEAT_MAX_LIBRARY_FRACTION = 0.375;
 const NO_REPEAT_MIN_EFFECTIVE = 15;

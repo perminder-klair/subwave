@@ -14,6 +14,7 @@ export interface IdleWindow {
 /** `subsonic_id` drives MediaSession artwork via the `/api/cover/:id` proxy;
  *  jingles and scanning have no id. */
 export interface NowPlayingTrack {
+  outputStartedAt?: number;
   title?: string;
   artist?: string;
   album?: string;
@@ -189,6 +190,10 @@ export interface QueueEntry {
    *  not a prediction (#1257). */
   stemSeam?: boolean;
   flow?: { id: string; label: string; index: number; size: number };
+  /** A rendered Stem Beats clip follows this track. */
+  stemBeats?: boolean;
+  /** This track arrives via a rendered Stem Beats clip. */
+  stemBeatsIn?: boolean;
   /** The operator block this row was queued as part of (#1622 FR 4) — a whole
    *  album, or a run of tracks for an artist show. Identity only: nothing on
    *  the air path branches on it. `index`/`size` are stamped from the plan, so
@@ -232,7 +237,11 @@ export interface RequestResult {
 /** `/state` response. The booth log (`djLog`) is operator diagnostics and is
  *  not part of this public read; older controllers still send it. */
 export interface StationState {
+  /** Queue's live-edge current item. A buffered listener may still hear the prior track. */
+  current?: QueueEntry | null;
   upcoming: QueueEntry[];
+  /** Human-readable description of the imminent seam from the public queue projection. */
+  nextTransition?: string | null;
   /** What `upcoming[].airsAt` means: 'fade-start' is the instant the item's
    *  fade in begins, with each seam's overlap already taken off. Absent on an
    *  older controller, whose airsAt is the previous item's end. */

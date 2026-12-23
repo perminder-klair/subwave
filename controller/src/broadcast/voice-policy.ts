@@ -4,7 +4,7 @@
 
 import * as settings from '../settings.js';
 import { aiOnAir } from './station-mode.js';
-import { micBusy } from './mic-state.js';
+import { micBusy, micOpen } from './mic-state.js';
 
 // Absent/non-boolean reads as ON, so an upgrade changes nothing.
 export function voiceEnabled(): boolean {
@@ -25,6 +25,15 @@ export function autoVoiceAllowed(): boolean {
 // The one reading for every queue backstop that renders, holds for or airs it.
 export function trackLineVoiceAllowed(item: { introByOperator?: boolean } | null | undefined): boolean {
   return autoVoiceAllowed() || !!item?.introByOperator;
+}
+
+// Must a line already written give way to a DJ's open mic? autoVoiceAllowed()
+// is asked before generation, and a talk-over opens at once (#2684), so a line
+// can be mid-render or waiting for its boundary as the mic opens. Asked again
+// at every handoff to the mixer. A line the operator asked for is exempt, as
+// from every automatic gate.
+export function micYields(operatorAsked: boolean): boolean {
+  return micOpen() && !operatorAsked;
 }
 
 export function voiceStatus() {

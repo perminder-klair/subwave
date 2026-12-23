@@ -1,15 +1,17 @@
 {
   "name": "sub-wave-controller",
-  "version": "1.35.0",
+  "version": "1.39.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "start": "tsx src/server.ts",
     "dev": "tsx watch src/server.ts",
     "tag": "tsx src/music/tag-library.ts",
+    "db-maintenance": "tsx src/music/db-maintenance-cli.ts",
     "analyze": "tsx src/music/analyze-library.ts",
     "facets": "tsx src/music/facets-cli.ts",
     "curve-ab": "tsx src/music/curve-ending-ab.ts",
+    "beat-grid-encoding": "tsx src/music/beat-grid-encoding-cli.ts",
     "lastfm-session": "tsx scripts/lastfm-session.ts",
     "test:embed": "tsx scripts/embedding-preflight-test.ts",
     "test:llm": "tsx scripts/run-tests.ts llm-pure.test.ts",
@@ -57,6 +59,7 @@
     "node-cron": "^4.6.0",
     "re2js": "^2.8.6",
     "sqlite-vec": "^0.1.9",
+    "transliteration": "^2.6.2",
     "tsx": "^4.23.15",
     "umap-js": "^1.4.0",
     "ws": "^8.23.1",
@@ -73,6 +76,6 @@
     "typescript-eslint": "^8.71.1"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.24.0 || ^24.24.0 || >=26.5.0"
   }
 }

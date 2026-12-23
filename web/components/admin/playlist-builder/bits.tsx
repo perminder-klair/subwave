@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { cn } from '../../../lib/cn';
 import { EN_HIGH, EN_HIGH_BG, EN_LOW, EN_LOW_BG, EN_MED, EN_MED_BG } from './types';
+import type { Seam } from './types';
 
 export const energyColor = (e?: string | null): string => (e === 'low' ? EN_LOW : e === 'high' ? EN_HIGH : EN_MED);
 export const energyBgClass = (e?: string | null): string => (e === 'low' ? EN_LOW_BG : e === 'high' ? EN_HIGH_BG : EN_MED_BG);
@@ -115,5 +116,41 @@ export function DualRange({ min, max, step, lo, hi, disabled, onLo, onHi, loLabe
   );
 }
 
-
-
+// How two neighbours mix, as five pips: the station's own fit (controller
+// music/mix-fit.ts). A rough seam (2 or below) says why in words, because that
+// is the one the operator has to act on; the rest keep it for the tooltip.
+export function SeamMark({ seam, className }: { seam: Seam | null; className?: string }) {
+  if (!seam) {
+    return (
+      <span
+        title="Not scored: one of these two tracks has no measured tempo or key"
+        className={cn('pointer-events-auto inline-flex items-center gap-[2px] border border-separator-soft bg-bg px-1 py-[2px]', className)}
+      >
+        {[1, 2, 3, 4, 5].map(n => <span key={n} className="size-[4px] border border-separator-strong" />)}
+      </span>
+    );
+  }
+  const rough = seam.fit <= 2;
+  return (
+    <span
+      title={`Mix fit ${seam.fit} of 5 · ${seam.why}`}
+      className={cn(
+        'pointer-events-auto inline-flex items-center gap-[2px] border bg-bg px-1 py-[2px]',
+        rough ? 'border-[var(--accent)]' : 'border-separator-soft',
+        className,
+      )}
+    >
+      {[1, 2, 3, 4, 5].map(n => (
+        <span
+          key={n}
+          className={cn(
+            'size-[4px] border',
+            n > seam.fit ? 'border-separator-strong'
+              : rough ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-ink bg-ink',
+          )}
+        />
+      ))}
+      {rough && <span className="ml-1 font-mono text-[9px] leading-none text-vermilion">{seam.why}</span>}
+    </span>
+  );
+}

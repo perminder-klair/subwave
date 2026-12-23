@@ -24,7 +24,10 @@ const { requestMatcherSystem } = await import('../src/llm/internal/prompts/reque
 const { directorSystem, simpleSystem, forcedSystem } = await import('../src/skills/_agent.js');
 const { buildSegmentTools, dataBlock, fetchSegmentData } = await import('../src/llm/segment-tools.js');
 const weatherTool = await import('../src/skills/builtins/weather/tool.mjs');
-const { pickSystem, requestSystem } = await import('../src/broadcast/dj-agent/schemas.js');
+// pickSystem is not here: the picker writes no listener-facing speech (the
+// link is generated after the pick), so it carries no location rule
+// (subwave-brain #30; scripts/pick-prompt-cache.test.ts pins its absence).
+const { requestSystem } = await import('../src/broadcast/dj-agent/schemas.js');
 
 const host = { id: 'p_host', name: 'Nova', soul: 'warm and dry' };
 const guests = [{ id: 'p_guest', name: 'Rex', soul: 'quick and curious' }];
@@ -73,7 +76,6 @@ function spokenPrompts(): Record<string, string> {
     'pool segment director': simpleSystem(host, capability, 'moderate', []),
     'forced skill': forcedSystem(host, capability, []),
     'forced grounded skill': forcedSystem(host, capability, [], { mayAbstain: true }),
-    'agent picker link': pickSystem(),
     'agent request intro': requestSystem(host),
     'request matcher ack': requestMatcherSystem(host),
   };

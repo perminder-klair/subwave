@@ -36,6 +36,20 @@ const { router } = await import('../src/routes/onboarding.js');
 const { config } = await import('../src/config.js');
 const { loadNavidromeConfig } = await import('../src/setup/config.js');
 
+// The save route may arm the first library analysis (setup/first-analysis.ts):
+// stub the starter and its inputs so this file can never spawn a real run.
+const { _setFirstAnalysisDepsForTests } = await import('../src/setup/first-analysis.js');
+let analysisStarts = 0;
+_setFirstAnalysisDepsForTests({
+  start: () => { analysisStarts += 1; },
+  running: () => false,
+  analyzerReachable: async () => false,
+  analysedRows: async () => null,
+  log: () => {},
+  retryMs: 3_600_000,
+});
+test.after(() => assert.equal(analysisStarts, 0, 'a test spawned the first library analysis'));
+
 const app = express();
 app.use(express.json());
 app.use(router);

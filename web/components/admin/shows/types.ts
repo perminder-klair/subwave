@@ -252,11 +252,6 @@ export interface Schedule {
   [day: number]: (string | null)[];
 }
 
-export interface FormState {
-  shows: Show[];
-  schedule: Schedule;
-}
-
 // The react-hook-form shape. `schedule` is not form data -- the panel reads it
 // for the hours-a-week counts and the Rundown page owns PUT /schedule.
 // Hand-written rather than derived from z.input<typeof showSchema>: that input

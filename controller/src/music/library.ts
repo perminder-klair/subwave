@@ -85,6 +85,13 @@ export async function recordPlay(p: db.PlayWrite): Promise<void> {
   }
 }
 
+// The decoded length the whole-file analysis measured, in ms, or null (not
+// loaded, no row, never measured). music/track-duration.ts's length ladder.
+export function decodedDurationMs(songId: string): number | null {
+  if (!loaded) return null;
+  return db.decodedDurationMsOf(songId);
+}
+
 export function get(songId: string): any {
   if (!loaded) return null;
   const t = db.getTrack(songId);
@@ -256,9 +263,28 @@ export function candidateFilterTracks() {
   return loaded ? rejectHeld(db.candidateFilterTracks()) : [];
 }
 
+// candidateFilterTracks for these ids alone, held rows left out as there.
+export function candidateFilterTracksByIds(ids: readonly string[]) {
+  return loaded ? rejectHeld(db.candidateFilterTracksByIds(ids)) : [];
+}
+
+// The rows candidateFilterTracks walks, as id, title and artist only.
+export function trackTitles() {
+  return loaded ? rejectHeld(db.trackTitles()) : [];
+}
+
 export async function* candidateFilterTrackBatches() {
   if (!loaded) return;
   for await (const batch of db.candidateFilterTrackBatches()) yield rejectHeld(batch);
+}
+
+export function songsByLanguage(language: string | null | undefined): db.LanguagePoolRecord[] {
+  if (!language || !loaded) return [];
+  return blocklist.rejectBlocked(db.songsByLanguage(language));
+}
+
+export function languagesByIds(ids: readonly string[]): Map<string, db.LanguageTagProjection> {
+  return loaded ? db.languagesByIds(ids) : new Map();
 }
 
 // One library row in the same slim shape every pool source hands back, so
@@ -359,7 +385,7 @@ export function songsByMood(mood: string | null | undefined): any[] {
 
 // Mean of the pace curve (0..1), null when un-analysed. Shared by slimTrack
 // and get() so both pick paths see the same scalar.
-export function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
+function paceMeanOf(pace: Array<{ value: number }> | null | undefined): number | null {
   return pace && pace.length
     ? Math.round((pace.reduce((s, p) => s + p.value, 0) / pace.length) * 1000) / 1000
     : null;
@@ -581,7 +607,7 @@ function invalidateArtistPlayStats(): void {
   artistPlayCache = null;
 }
 
-export function artistPlayStats(): Map<string, db.ArtistPlayStats> {
+function artistPlayStats(): Map<string, db.ArtistPlayStats> {
   if (!loaded) return new Map();
   if (artistPlayCache && Date.now() - artistPlayCache.at < ARTIST_PLAY_TTL_MS) {
     return artistPlayCache.val;
@@ -614,7 +640,7 @@ export function artistPlayStatsFor(artist: string | null | undefined): db.Artist
 const KNOWN_ACTS_TTL_MS = 10 * 60 * 1000;
 let knownActsCache: { at: number; val: Set<string> } | null = null;
 
-export function knownActKeys(): ReadonlySet<string> {
+function knownActKeys(): ReadonlySet<string> {
   if (!loaded) return new Set();
   if (knownActsCache && Date.now() - knownActsCache.at < KNOWN_ACTS_TTL_MS) return knownActsCache.val;
   try {
@@ -668,7 +694,7 @@ export function deepCuts(days: number = DEEP_CUT_DAYS, k = 60): any[] {
 // this on the pick path; stats() is the dashboard's full aggregate.
 export function pickStats(): db.PickStats {
   if (!loaded) {
-    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, hasMoodCoverage: false, hasEnergyCoverage: false, byMood: {} };
+    return { total: 0, mirrorTotal: 0, distinctArtists: 0, withEmbedding: 0, withAudioEmbedding: 0, byMood: {} };
   }
   return db.pickStats();
 }
@@ -744,11 +770,6 @@ export function labelOnlyShare(): number | null {
 // How many tracks have had a vocal pass at all. A stored "[]" is a measured
 // absence of spans and counts as done. Not folded into stats() — only
 // the vocal show filter needs it, so only its callers pay for the COUNT.
-export function vocalAnalyzedCount(): number {
-  if (!loaded) return 0;
-  try { return db.vocalAnalyzedCount(); } catch { return 0; }
-}
-
 // Filter contract for the admin Library browse panel; the SQL is in library-db.
 export interface FilterOpts {
   moods?: string[];

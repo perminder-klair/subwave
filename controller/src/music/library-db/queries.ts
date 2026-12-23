@@ -45,6 +45,104 @@ export function ruleMatchRows(): Array<{
 const MOOD_POOL_COLUMNS = `t.id, t.title, t.artist, t.album, t.album_id, t.artist_id,
   t.year, t.genres, t.genre, t.moods, t.energy, t.duration_sec, t.explicit_status`;
 
+export interface LanguagePoolRecord {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  albumId: string | null;
+  artistId: string | null;
+  year: number | null;
+  genres: string[];
+  genre: string | null;
+  moods: string[];
+  energy: EnergyValue;
+  language: string | null;
+  languages: string[];
+}
+
+type LanguagePoolRow = {
+  id: string;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  album_id: string | null;
+  artist_id: string | null;
+  year: number | null;
+  genres: string | null;
+  genre: string | null;
+  moods: string | null;
+  energy: EnergyValue;
+  language_primary: string | null;
+  languages: string | null;
+};
+
+function rowToLanguagePool(row: LanguagePoolRow): LanguagePoolRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    artist: row.artist,
+    album: row.album,
+    albumId: row.album_id ?? null,
+    artistId: row.artist_id ?? null,
+    year: row.year,
+    genres: row.genres ? safeParseArray(row.genres) : [],
+    genre: row.genre,
+    moods: row.moods ? safeParseArray(row.moods) : [],
+    energy: row.energy ?? null,
+    language: row.language_primary ?? null,
+    languages: row.languages ? safeParseArray(row.languages) : [],
+  };
+}
+
+// Language tagging is optional on older library databases. Keep this read
+// seam defensive so a request resolver deployed before the language migration
+// continues to behave exactly as before instead of failing the whole request.
+export function songsByLanguage(language: string): LanguagePoolRecord[] {
+  if (!language.trim()) return [];
+  try {
+    const rows = requireDb().prepare(`SELECT t.id, t.title, t.artist, t.album,
+      t.album_id, t.artist_id, t.year, t.genres, t.genre, t.moods, t.energy,
+      t.language_primary, t.languages
+      FROM tracks t
+      WHERE t.language_primary = ?
+         OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.languages) THEN t.languages ELSE '[]' END) WHERE value = ?)
+      ORDER BY t.rowid`).all(language, language) as LanguagePoolRow[];
+    return rows.map(rowToLanguagePool);
+  } catch {
+    return [];
+  }
+}
+
+export interface LanguageTagProjection {
+  language: string | null;
+  languages: string[];
+}
+
+// Decorate remote Navidrome search results with the local first-class language
+// tag. This is batched because named requests commonly inspect more than one
+// search page, and it remains an empty map when the optional columns are not
+// present.
+export function languagesByIds(ids: readonly string[]): Map<string, LanguageTagProjection> {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Map();
+  try {
+    const placeholders = wanted.map(() => '?').join(', ');
+    const rows = requireDb().prepare(`SELECT id, language_primary, languages
+      FROM tracks WHERE id IN (${placeholders})`).all(...wanted) as Array<{
+        id: string;
+        language_primary: string | null;
+        languages: string | null;
+      }>;
+    return new Map(rows.map(row => [row.id, {
+      language: row.language_primary ?? null,
+      languages: row.languages ? safeParseArray(row.languages) : [],
+    }]));
+  } catch {
+    return new Map();
+  }
+}
+
 export function songsByMood(mood: string): MoodPoolRecord[] {
   // Start at the covering membership index, never scan tracks/json_each.
   // Sorting by rowid preserves the former full-scan bucket order.
@@ -167,12 +265,10 @@ export function enrichedIds(): string[] {
   ).map(r => r.id);
 }
 
-export function untaggedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT id FROM tracks WHERE ${SQL_NO_MOODS} LIMIT ?`
-    : `SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function untaggedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT id FROM tracks WHERE ${SQL_NO_MOODS}`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -184,12 +280,10 @@ export function untaggableMarks(): Array<{ id: string; key: string }> {
     .all() as Array<{ id: string; key: string }>;
 }
 
-export function unembeddedIds(limit?: number): string[] {
-  const q = limit
-    ? `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL LIMIT ?`
-    : `SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`;
-  const stmt = requireDb().prepare(q);
-  const rows = (limit ? stmt.all(limit) : stmt.all()) as Array<{ id: string }>;
+export function unembeddedIds(): string[] {
+  const rows = requireDb()
+    .prepare(`SELECT t.id FROM tracks t LEFT JOIN track_vectors v ON v.id = t.id WHERE v.id IS NULL`)
+    .all() as Array<{ id: string }>;
   return rows.map(r => r.id);
 }
 
@@ -355,6 +449,15 @@ export function candidateFilterTracks(): Array<{
   return rows.map(candidateFilterTrack);
 }
 
+// The same rows for a bounded set of ids (a pinned playlist), by primary key.
+export function candidateFilterTracksByIds(ids: readonly string[]): ReturnType<typeof candidateFilterTracks> {
+  const rows = requireDb().prepare(`SELECT id, title, artist, year, original_year,
+    is_compilation, era_untrusted, genres, genre, moods, audio_moods, energy, duration_sec,
+    vocal_ranges_json, ${SQL_TAIL_VOCAL_RANGES} AS tail_vocal_ranges_json, explicit_status
+    FROM tracks WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as CandidateFilterRow[];
+  return rows.map(candidateFilterTrack);
+}
+
 function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candidateFilterTracks>[number] {
   return {
     id: row.id,
@@ -376,6 +479,13 @@ function candidateFilterTrack(row: CandidateFilterRow): ReturnType<typeof candid
   };
 }
 
+// Every track's id, title and artist, for the request route's near-title
+// lookup (request-match.ts nearTitleMatchesInSlices): the same rows as
+// candidateFilterTracks, without the JSON columns it parses for every row.
+export function trackTitles(): Array<{ id: string; title: string | null; artist: string | null }> {
+  return requireDb().prepare('SELECT id, title, artist FROM tracks').all() as Array<{ id: string; title: string | null; artist: string | null }>;
+}
+
 // Rows per page of the paged strict-show scan: small enough that one page's
 // read and row mapping is a short slice of the event loop, large enough that a
 // 50k-track library is ~100 pages rather than thousands of setImmediate hops.
@@ -386,7 +496,7 @@ export const CANDIDATE_FILTER_PAGE_ROWS = 500;
 // the whole catalogue. Pages are not one snapshot. A restore or reset between
 // pages swaps or closes the handle, and the next page throws rather than read
 // a closed statement or splice two libraries: the caller falls back to the
-// whole synchronous read (strictShowLibraryPoolSliced).
+// whole synchronous read (strictShowCatalogueSliced).
 export async function* candidateFilterTrackBatches(): AsyncGenerator<ReturnType<typeof candidateFilterTracks>> {
   const handle = requireDb();
   const stmt = handle.prepare(`SELECT rowid AS candidate_rowid, id, title, artist, year, original_year,

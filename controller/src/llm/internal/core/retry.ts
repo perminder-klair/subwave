@@ -5,42 +5,11 @@
 
 import { throwIfCancelled } from './generation.js';
 import { shouldFailoverRefusal } from './retry-policy.js';
-import { isTransient, errReason, unwrapSdkError } from './pure.js';
+import { isTransient, errReason, retryAfterMs, MAX_RETRY_AFTER_MS, markFirstAnswerCut } from './pure.js';
 
-// Retry-After (seconds, or an HTTP-date) — RFC 9110 §10.2.3. Providers rate-
-// limiting a 429 commonly tell the caller exactly how long to wait (OpenAI,
-// Anthropic, Groq all send it); honouring it instead of a blind fixed delay
-// (issue #738) means a same-leg retry actually lands after the window clears
-// rather than guessing and burning the retry budget on another 429. Returns
-// the RAW duration, uncapped — the caller compares it against
-// MAX_RETRY_AFTER_MS and gives up on the leg (→ withFailover tries the backup)
-// rather than clamping a per-day reset window down to something waitable.
-// Unwraps AI_RetryError first: after the SDK's own retries the header lives on
-// the wrapped APICallError, not the wrapper (PR #751 review). OpenAI also
-// sends the ms-precision `retry-after-ms`; prefer it when present.
-export function retryAfterMs(err: any): number | null {
-  err = unwrapSdkError(err);
-  const headers = err?.responseHeaders || err?.cause?.responseHeaders;
-  if (!headers) return null;
-  const rawMs = Number(headers['retry-after-ms']);
-  if (Number.isFinite(rawMs) && rawMs > 0) return rawMs;
-  const raw = headers['retry-after'];
-  if (!raw) return null;
-  const seconds = Number(raw);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return null;
-  return ms;
-}
-
-// The longest Retry-After worth sleeping on the SAME leg. Same-leg retry
-// exists to smooth a blip, not to hold the DJ loop hostage for a provider's
-// per-minute (or per-day) reset window — past this, the wait is the provider
-// saying "come back much later", and the right move is to throw immediately so
-// withFailover can try the configured backup leg NOW (issue #738). Kept well
-// under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
-// honoured wait can't blow the deadline and surface as AgentDeadlineError,
-// which matches no failover classifier (PR #751 review).
-export const MAX_RETRY_AFTER_MS = 15_000;
+// retryAfterMs and MAX_RETRY_AFTER_MS live in pure.ts (the generation guard
+// needs them too); re-exported here for existing callers.
+export { retryAfterMs } from './pure.js';
 
 // Retry transient upstream failures (gateway timeouts, dropped sockets). Local
 // Ollama — and anything proxying it — produces occasional 502/503/504 and TCP
@@ -127,10 +96,16 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // instead of leaving it burning an inference slot.
 //
 // The deadline error deliberately does NOT look host-unreachable (its name
-// matches neither isUnreachable's name checks nor its message regex): a model
-// that overthinks past the deadline is not a host that's down, so the call
-// must fall back to the caller's stateless path, not fail over to the backup
-// leg on a different model.
+// matches neither isUnreachable's name checks nor its message regex), so no
+// same-leg retry ever repeats it. withFailover reads it as a call timeout
+// instead (pure.ts isCallTimeout): the call goes to the backup once, and the
+// primary is marked down only when it stayed silent for its whole budget
+// (failover.ts).
+//
+// `firstAnswer` cuts the race early when the leg has not answered once by
+// `firstAnswer.ms` (an unpinned primary with a backup waiting, see
+// strategy/agent.ts); a leg that answered keeps the full `ms`. That cut's
+// error is marked (pure.ts markFirstAnswerCut), so it moves only this call.
 //
 // This is also why the AI SDK's structured timeout (totalMs/stepMs/chunkMs)
 // is NOT used for the wall clock: it aborts with a DOMException named
@@ -144,20 +119,32 @@ export function withDeadline<T>(
   ms: number | undefined,
   label: string,
   fn: (signal?: AbortSignal) => Promise<T>,
+  firstAnswer?: { ms: number; answered: () => boolean },
 ): Promise<T> {
   if (!ms) return fn();
   const controller = new AbortController();
   let timer: any;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const err: any = new Error(`${label} exceeded ${ms}ms deadline`);
+    const fire = (message: string, firstAnswerCut = false) => {
+      const err: any = new Error(message);
       err.name = 'AgentDeadlineError';
+      if (firstAnswerCut) markFirstAnswerCut(err);
       reject(err);
       controller.abort(err);
-    }, ms);
+    };
+    timer = setTimeout(() => fire(`${label} exceeded ${ms}ms deadline`), ms);
+    if (firstAnswer && firstAnswer.ms < ms) {
+      firstTimer = setTimeout(() => {
+        if (!firstAnswer.answered()) fire(`${label} got no answer within ${firstAnswer.ms}ms`, true);
+      }, Math.max(0, firstAnswer.ms));
+    }
   });
   // Promise.race attaches a reaction to every contender, so a late rejection
   // from `fn` after the deadline fires is observed (and ignored), never an
   // unhandledRejection.
-  return Promise.race([fn(controller.signal), deadline]).finally(() => clearTimeout(timer)) as Promise<T>;
+  return Promise.race([fn(controller.signal), deadline]).finally(() => {
+    clearTimeout(timer);
+    clearTimeout(firstTimer);
+  }) as Promise<T>;
 }

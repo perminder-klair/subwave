@@ -180,12 +180,12 @@ export default function SubFlowDraft() {
       <section className="card">
         <div className="p-4">
           <Eyebrow className="text-vermilion">Library</Eyebrow>
-          <h1 className="mt-1.5 text-[22px] font-extrabold tracking-[-0.02em]">Sub/Flow</h1>
+          <h1 className="mt-1.5 text-[22px] font-extrabold tracking-[-0.02em]">Flows</h1>
           <p className="mt-1 max-w-3xl text-[11px] leading-[1.6] text-muted">Keep two or three neighbouring album tracks together, with no gaps between them. Speech and jingles stay clear of the joins.</p>
           <p className="mt-2 max-w-3xl text-[11px] leading-[1.6] text-muted">Build a Flow below, then queue it yourself or let the DJ choose it when it suits the show. Choosing any of its tracks from the Library plays the whole Flow. Only one Flow can be queued or playing at a time. Listener requests and playlists set to play in order still play tracks separately.</p>
         </div>
       </section>
-      <Card headingLevel={2} title="Build a Sub/Flow" sub="Choose an album, then add its tracks in order">
+      <Card headingLevel={2} title="Build a Flow" sub="Choose an album, then add its tracks in order">
         <fieldset disabled={saveFlow.isPending} className="grid min-w-0 gap-5">
           <form onSubmit={findAlbum} className="flex flex-wrap gap-2">
             <InputGroup className="min-w-0 flex-1">

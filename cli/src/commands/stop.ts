@@ -1,23 +1,30 @@
 // `subwave stop` — `docker compose down` for the live env, never with `-v`
 // (that wipes state). The confirm defaults to no on prod, where listeners are
-// on the line, and to yes on dev.
+// on the line, and to yes on dev. `--yes` skips it, for scripts and the
+// desktop app, which run the CLI with no terminal to answer on.
 
 import { detectCompose, isProdEnv } from '../compose.ts';
 import { composeDown } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { exitIfCancelled, ok, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { stopWebDev } from '../web-dev.ts';
 import { pauseTunnel } from '../tunnel.ts';
 
-export async function runStopCommand(): Promise<void> {
+interface StopOpts {
+  yes?: boolean;
+}
+
+export async function runStopCommand(opts: StopOpts = {}): Promise<void> {
   const current = detectCompose();
   if (current.env === 'down' || !current.file) {
     header('Nothing to stop');
-    info('stack is already down.');
+    if (reportDockerProblem()) process.exitCode = 1;
+    else info('stack is already down.');
     await pauseForEnter();
     return;
   }
 
-  const yes = exitIfCancelled(await p.confirm({
+  const yes = opts.yes || exitIfCancelled(await p.confirm({
     message: isProdEnv(current.env)
       ? `Stop the ${pc.red(pc.bold(current.env))} stack? Listeners will hear silence.`
       : `Stop the ${pc.bold('dev')} stack?`,
@@ -35,6 +42,7 @@ export async function runStopCommand(): Promise<void> {
   const code = await composeDown(current.file);
   if (code !== 0) {
     err(`docker compose exited ${code}`);
+    process.exitCode = 1;
   } else {
     ok('stack stopped.');
     // A public address in front of a stopped stack only serves 502s.

@@ -1,21 +1,36 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import AdminQueryProvider from '@/components/admin/AdminQueryProvider';
 import SignInForm from '@/components/admin/SignInForm';
 import { Button } from '@/components/ui/button';
 import { useWizard, STEP_LABELS } from './useWizard';
 import { DjStep, LlmStep, NavidromeStep, ReviewStep, TtsStep } from './steps';
+import { SignalChain } from './SignalChain';
+import OnAir from './OnAir';
 
 // Outer chrome for the first-run wizard: sign-in gate (admin creds from .env),
-// step indicator, body, back/next. The Review step calls `onDone`, which
-// redirects to /admin.
-export default function WizardShell({ hosted = false }: { hosted?: boolean }) {
-  const router = useRouter();
-  const w = useWizard(hosted);
+// the signal chain, the step's body, Back. The last step calls `onDone`, and
+// the wizard gives way to the station playing (OnAir).
+export default function WizardShell({
+  hosted = false,
+  fresh = false,
+  startAt = null,
+}: {
+  hosted?: boolean;
+  fresh?: boolean;
+  /** A stage to open on, from `?step=`. */
+  startAt?: string | null;
+}) {
+  const w = useWizard(hosted, fresh, startAt);
   const [done, setDone] = useState(false);
+
+  // Each stage opens at its top: a long stage left scrolled down would open
+  // the next one halfway, with the chain out of sight.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [w.stepIdx, done]);
 
   if (!w.auth.hydrated) {
     return <div className="p-8 text-sm text-muted">Loading…</div>;
@@ -23,14 +38,18 @@ export default function WizardShell({ hosted = false }: { hosted?: boolean }) {
   if (!w.auth.auth) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-10">
-        <h1 className="font-display text-2xl font-bold text-ink">Finish setting up SUB/WAVE</h1>
-        <p className="mt-2 mb-6 text-sm text-muted">
+        <p className="font-mono text-[11px] font-bold tracking-eyebrow text-vermilion uppercase">SUB/WAVE · sound check</p>
+        <h1 className="mt-1 font-display text-2xl font-bold text-ink">Let&apos;s get your station on air</h1>
+        <p className="mt-2 text-sm text-muted">
+          A few minutes: name it, point it at your music, pick who talks, and listen.
+        </p>
+        <p className="mt-4 mb-6 text-sm text-muted">
           {hosted ? (
-            <>Sign in with the station&apos;s admin username and password from your SUB/WAVE account.</>
+            <>First, sign in with the station&apos;s admin username and password from your SUB/WAVE account.</>
           ) : (
             <>
-              Sign in with the <code>ADMIN_USER</code> + <code>ADMIN_PASS</code> you set in your
-              <code> .env</code>.
+              First, sign in as the station&apos;s operator: the <code>ADMIN_USER</code> and{' '}
+              <code>ADMIN_PASS</code> from the install&apos;s <code>.env</code>.
             </>
           )}
         </p>
@@ -42,20 +61,11 @@ export default function WizardShell({ hosted = false }: { hosted?: boolean }) {
   if (done) {
     return (
       <AdminQueryProvider key={w.auth.auth}>
-        <div className="mx-auto max-w-2xl px-4 py-12">
-          <h1 className="font-display text-2xl font-bold text-ink">You&apos;re on air.</h1>
-          <p className="mt-2 text-sm text-muted">
-            Setup is complete. You can tweak everything later from the admin panel.
-          </p>
-          <div className="mt-6 flex gap-3">
-            <Button variant="solid" size="lg" onClick={() => router.push('/admin')}>
-              Go to admin
-            </Button>
-            <Button asChild variant="outline" size="lg">
-              <Link href="/listen">Open the player</Link>
-            </Button>
-          </div>
-        </div>
+        <OnAir
+          stationName={w.data.dj.stationName}
+          hosted={hosted}
+          noMusic={w.data.music.mode !== 'router' && !w.data.navidrome.url}
+        />
       </AdminQueryProvider>
     );
   }
@@ -72,30 +82,17 @@ export default function WizardShell({ hosted = false }: { hosted?: boolean }) {
       <div className="mx-auto max-w-2xl px-4 py-10">
         <div className="mb-6">
           <p className="font-mono text-[11px] font-bold tracking-eyebrow text-vermilion uppercase">
-            SUB/WAVE — first-run setup
+            SUB/WAVE · sound check
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold text-ink">
-            Step {w.stepIdx + 1} of {w.steps.length}
+            {w.step ? STEP_LABELS[w.step] : ''}
+            <span className="ml-2 align-middle font-mono text-xs font-normal text-ink-faint">
+              {w.stepIdx + 1} of {w.steps.length}
+            </span>
           </h1>
         </div>
 
-        <ol className="mb-8 flex flex-wrap gap-2">
-          {w.steps.map((id, i) => (
-            <li
-              key={id}
-              className={
-                'border px-2 py-1 text-[11px] tracking-[0.14em] uppercase ' +
-                (i === w.stepIdx
-                  ? 'border-ink bg-ink text-bg'
-                  : i < w.stepIdx
-                    ? 'border-line bg-accent-soft text-ink'
-                    : 'border-soft-border text-ink-faint')
-              }
-            >
-              {i + 1}. {STEP_LABELS[id]}
-            </li>
-          ))}
-        </ol>
+        <SignalChain steps={w.steps} current={w.stepIdx} reached={w.reached} onGo={w.goto} />
 
         <div className="border border-ink bg-surface p-6">{body}</div>
 

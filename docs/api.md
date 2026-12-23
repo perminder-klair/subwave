@@ -25,7 +25,7 @@ tabs:
   Assistant**. To send listener requests from a Home Assistant dashboard or
   from Assist, see [Request a song from Home Assistant](./homeassistant/README.md).
 - **Webhooks** — the push direction: register outbound HTTP POSTs that fire on
-  station events (track changes, requests, on-air segments), with every payload
+  station events (track changes, likes, requests, on-air segments), with every payload
   shape documented.
 
 ## Building a public station page
@@ -46,6 +46,8 @@ an admin credential:
   live show's host and guests already hydrated.
 - `GET /lyrics/current` — lyrics for the track a listener is hearing, when the
   operator has the Lyrics panel on (see **Lyrics** below).
+- `GET /now-playing/peaks` — waveform bars for the track a listener is hearing
+  (see **Waveform bars** below).
 
 **Show text for listeners.** A show carries two pieces of text. `description`
 (up to 300 characters, `''` when the operator has not set one) is written for
@@ -162,7 +164,8 @@ is `false`, `POST /request` answers `503 { "success": false, "message" }` with
 the same `message`, before it looks anything up. The reverse does **not** make
 every request succeed: `POST /request` can still answer `503` while `/state`
 says open, when nobody is tuned in (the DJ is on autopilot and the request
-line reopens the moment someone listens). That pause is left out of
+line reopens the moment someone listens), or while the operator has the station
+off air. That pause is left out of
 `requests` on purpose: the client asking is often the first listener, and
 showing them a closed line would be wrong the moment they tune in. Handle a
 `503` from `POST /request` by showing its `message`, whatever `/state` said.
@@ -240,6 +243,52 @@ a browser signed in to the admin console. A listener hides or shows lyrics with
 the lyrics button beside the track, or `L`. The native app shows them on its Live
 page under a one-row track header, applies this offset, and offers only the
 device's own timing nudge, since it has no admin sign-in.
+
+## Waveform bars
+
+`GET /now-playing/peaks?n=120&songId=…` gives a player the real shape of the
+track it is playing, for drawing under its seek bar. It is a **station** read,
+gated like `/lyrics/current`: open on a public station, and on a private one it
+needs the station password.
+
+```json
+{
+  "id": "abc123",
+  "play": "on-air",
+  "peaks": [0.12, 0.31, 0.88, 1, 0.94, 0.4],
+  "durationMs": 164000,
+  "scale": "loudness",
+  "cueInMs": 850,
+  "cueOutMs": null
+}
+```
+
+- The bars are the same ones the admin's `GET /library/track/:id/peaks` gives
+  when it names no range (its close view, `scale: "rms"`, is never answered here):
+  `n` bars (default 200, 1–2000) from 0 to 1 across the **whole file**, 0 to
+  `durationMs`. `scale: "loudness"` means a bar is short-term loudness as an
+  amplitude against the track's own loudest point, so it shows the track's
+  shape (intro, breakdown, drop, fade) rather than its transients. Draw only a
+  scale you know.
+- `songId` is the track the player is showing (now-playing's `subsonic_id`).
+  The station answers for the on-air track, one of the three plays before it,
+  or the first row up next on `GET /state`, and `play` says which (`on-air`,
+  `recent`, `next`). Anything else gets a `409`, so the read cannot walk the
+  library. Without `songId` it answers for the on-air track.
+- `cueInMs` and `cueOutMs` are the span of the file this play airs, after the
+  dead-air trim, a length cap, a show-boundary fade or a blend. `null` means
+  the file's own start or end. The listener's clock (elapsed since the track
+  started) is file time less `cueInMs`, so the playhead sits at
+  `cueInMs + elapsedMs` on the bars. For `play: "next"` they are a forecast
+  until the track airs.
+- `peaks: null` with a `reason` (`not-measured`, `no-curve` or `too-short`)
+  means the station has no curve for this track: keep a stand-in. The curve
+  comes from the whole-file analysis pass, which is opt-in
+  (`ANALYZE_WHOLE_FILE=1`), so on a station that has not run it every track
+  answers `not-measured`. `404` means the track is not in the library.
+- The answer holds for the whole play. It carries an `ETag` and
+  `Cache-Control: private, no-cache`, so fetch it once when the track changes,
+  not on every poll; a repeat with `If-None-Match` gets a `304`.
 
 ## OpenAPI
 

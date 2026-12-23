@@ -209,7 +209,6 @@ library.stats();
 await delay(5_200);
 time('stats() past its TTL, library unchanged (idle /settings poll)', () => library.stats(), 1, { warm: true });
 time('pickStats() cold — pick path', () => db.pickStats());
-time('library.vocalAnalyzedCount — strict vocal show lock', () => library.vocalAnalyzedCount());
 time('observatory: allTaggedSampled(25k)', () => db.allTaggedSampled(25_000, N), 1);
 time('browse: filter default page', () => library.filter({ sort: 'artist', limit: 50, offset: 0 }));
 time('browse: filter page at offset 50%', () => library.filter({ sort: 'artist', limit: 50, offset: Math.floor(N / 2) }));

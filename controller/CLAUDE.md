@@ -52,6 +52,7 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - `audio/tts.ts` dispatches every voice, and callers use `tts.speak(text, {kind})`. A persona slot may name `inherit` (`PERSONA_TTS_INHERIT`, deliberately not in `TTS_ENGINES`): resolve it once where the slot is read (`resolvePersonaVoiceSlot`). The lenient load path repairs a bad engine to `piper`, never to `inherit`. The per-engine voice rules live once, in `schemas/persona.ts`.
 - The rescue chain after a failed render is: the persona's own `fallbackVoice` (#2029) → `settings.tts.fallback` → `defaultEngine` → piper → kokoro (`audio/tts-fallback.ts`). The persona rescue is gated on `GLOBAL_VOICE_KINDS` and passed to every `resolveEngine()` caller. It carries voice identity only: never forward the persona's own `tts` to a rescue (#1793); credentials stay station-wide.
 - Chatterbox and PocketTTS run in the `tts-heavy` sidecar (`--profile tts-heavy`) when `TTS_HEAVY_URL` is set, else as local Python workers; both paths must keep working.
+- A child the controller writes to listens for `error` on its stdin as well as on the child, or an EPIPE crashes the controller: Piper ignores it (`close` says why), and a resident worker, the analyzer's included, goes through `util/worker-stdin.ts`, which kills only that worker (`docs/internals/broadcast.md`, #2711).
 - The clone-reference folder (`audio/voice-library.ts`) has no JSON sidecar on purpose: operators drop files into it by hand, and a sidecar would hold no entry for those. Bracket cues (`[laugh]`) are offered to the model only for an engine that renders them, judged on the resolved slot.
 
 ## Skills (`skills/`)
@@ -61,6 +62,7 @@ Express on Node: TypeScript run by `tsx`, with `.js` import specifiers. `src/ser
 - A forced run that gets `{ available: false }` stands down (`skills/abstain-policy.ts`). "Empty" is the tool's knowledge: a drained feed returns `{ available: false, reason }`, never `{ headlines: [] }`. Don't teach `unusableDataReason` one tool's output shape.
 - Code that arrives by zip import or backup restore lands as `tool.mjs.pending`. It goes live only through `POST /dj/skills/:slug/tool/trust` with the SHA-256 of the source the operator was shown, because the loader imports every `tool.mjs` on every scan, enabled or not.
 - A skill may pin its own voice (`voiceEngine`/`voiceId`/`voiceProvider`). `skillVoiceFor` (`_agent.ts`) swaps only the speaker's voice at the two solo announce sites; co-hosted lines keep their roster voices. Its form schema and disk read run persona's voice-slot rules (`schemas/skill-server.ts`), so a new engine needs no skill edit.
+- On a `pauseTalk` show, a skill segment over `pauseTalkMinSeconds` takes a silent break whether it is solo or co-hosted: the four skill call sites (two `announce()`, two `deliverExchange()`) are the only ones that pass `pauseTalkEligible`, `runCapability`'s two pass the caller's opt-in (a programme beat's `false`), and an exchange is judged and budgeted as its batch airs (`exchangeWindowMs`) and released one stable delivery id per line (`docs/internals/broadcast.md`, Pause-and-talk breaks, #2435).
 
 ## Backup and personas
 

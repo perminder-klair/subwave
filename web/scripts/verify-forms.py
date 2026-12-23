@@ -1300,10 +1300,34 @@ def onboarding(page):
         _wait_http(f"{ONBOARD_WEB}/onboarding")
 
         # 1. The wizard renders step 1 and NOT the "already set up" fallback.
+        #    Step 1 is the station's name (useWizard.ts STEP_ORDER): it cannot
+        #    fail, and the later steps speak of the station by it.
         page.goto(f"{ONBOARD_WEB}/onboarding")
-        page.wait_for_selector("text=Connect Navidrome", timeout=20000)
+        page.wait_for_selector("text=Name your station", timeout=20000)
 
-        # 2. Navidrome step: Test connection gates on navidromeProbeSchema
+        # 2. Station step: the one genuinely NEW, field-addressable validation
+        #    rule in this migration (stationName <= SETTINGS_STATION_NAME_MAX) —
+        #    confirmed by hand against the pre-migration code that neither the
+        #    error text nor a disabled Next existed there at all. assert_aria
+        #    proves the id it points at is really in the DOM, not just that
+        #    SOME error rendered somewhere on the page.
+        station = page.get_by_label("Station name")
+        dj_next = page.get_by_role("button", name="Next →")
+        station.fill("x" * 81)
+        wait_for_invalid(page, station, timeout=5000)
+        assert_aria(page, station)
+        assert_field_error(page, station, "station name must be 80 chars or fewer")
+        assert dj_next.is_disabled(), "Station Next stayed enabled with an over-length station name"
+
+        station.fill("Verify Station")
+        wait_for_invalid(page, station, invalid=False, timeout=5000)
+        assert station.get_attribute("aria-invalid") is None, "station name still marked invalid"
+        assert not dj_next.is_disabled(), "Station Next stayed disabled on a valid station name"
+
+        dj_next.click()
+        page.wait_for_selector("text=Where is your music?", timeout=15000)
+
+        # 3. Music step: Test connection gates on navidromeProbeSchema
         #    (all three fields required), Next does not (skipping Navidrome
         #    is a supported path — useWizard.save()/routes/onboarding.ts both
         #    persist empty creds fine).
@@ -1318,66 +1342,50 @@ def onboarding(page):
         assert not test_conn.is_disabled(), "Test connection stayed disabled with all 3 fields filled"
 
         next_btn.click()
-        page.wait_for_selector("text=Pick a language model", timeout=15000)
+        page.wait_for_selector("text=Who runs the DJ's brain?", timeout=15000)
 
-        # 3. LLM step: the FAILS-BEFORE case (confirmed by hand against the
+        # 4. Brain step: the FAILS-BEFORE case (confirmed by hand against the
         #    pre-migration code: clearing Model neither disabled Next nor
         #    blocked advancing — there was no gating at all). Now the step's
         #    own resolver is llmProbeSchema, so formState.isValid — gating
         #    both Next and the Test button, one source of truth — goes false
         #    the moment Model is empty.
         next_btn = page.get_by_role("button", name="Next →")
-        assert not next_btn.is_disabled(), "LLM Next should start enabled (DEFAULT_DATA is already valid)"
+        assert not next_btn.is_disabled(), "Brain Next should start enabled (DEFAULT_DATA is already valid)"
         model = page.get_by_label("Model")
         model.fill("")
         page.wait_for_timeout(300)
-        assert next_btn.is_disabled(), "LLM Next did not disable once Model was cleared"
-        assert page.get_by_role("button", name="Send a test prompt").is_disabled(), (
-            "Send a test prompt did not disable once Model was cleared"
+        assert next_btn.is_disabled(), "Brain Next did not disable once Model was cleared"
+        assert page.get_by_role("button", name="Hear from the DJ").is_disabled(), (
+            "Hear from the DJ did not disable once Model was cleared"
         )
         model.fill("verify-model")
         page.wait_for_timeout(300)
-        assert not next_btn.is_disabled(), "LLM Next did not re-enable once Model was restored"
+        assert not next_btn.is_disabled(), "Brain Next did not re-enable once Model was restored"
 
+        # Next tests the untested model first; this one is unreachable, so the
+        # step holds once with its reason and the button becomes the way on
+        # (llmGate.ts).
         next_btn.click()
-        page.wait_for_selector("text=Choose a voice engine", timeout=15000)
+        page.get_by_role("button", name="Continue anyway →").click(timeout=70000)
+        page.wait_for_selector("text=What does the DJ sound like?", timeout=15000)
 
-        # 4. TTS step: the default-engine SelectField renders as a real Radix
-        #    combobox (the swap from a native <select>), not just present.
-        engine_select = page.get_by_label("Default engine")
-        assert engine_select.get_attribute("role") == "combobox", (
-            f"expected Default engine to be a combobox (SelectField), got role={engine_select.get_attribute('role')!r}"
-        )
+        # 5. Voice step: the built-in engines are a radiogroup of cards, one
+        #    of them checked, and the rest stay behind "More voices" until
+        #    asked for.
+        voices = page.get_by_role("radiogroup", name="Voice", exact=True)
+        assert voices.get_by_role("radio").count() == 2, "expected the two built-in voices as radios"
+        assert voices.get_by_role("radio", checked=True).count() == 1, "expected exactly one voice checked"
+        assert page.get_by_role("radiogroup", name="More voices").count() == 0, "More voices showed before it was asked for"
         page.get_by_role("button", name="Next →").click()
-        page.wait_for_selector("text=DJ persona", timeout=15000)
-
-        # 5. DJ step: the one genuinely NEW, field-addressable validation rule
-        #    in this migration (stationName <= SETTINGS_STATION_NAME_MAX) —
-        #    confirmed by hand against the pre-migration code that neither the
-        #    error text nor a disabled Next existed there at all. assert_aria
-        #    proves the id it points at is really in the DOM, not just that
-        #    SOME error rendered somewhere on the page.
-        station = page.get_by_label("Station name")
-        dj_next = page.get_by_role("button", name="Next →")
-        station.fill("x" * 81)
-        wait_for_invalid(page, station, timeout=5000)
-        assert_aria(page, station)
-        assert_field_error(page, station, "station name must be 80 chars or fewer")
-        assert dj_next.is_disabled(), "DJ Next stayed enabled with an over-length station name"
-
-        station.fill("Verify Station")
-        wait_for_invalid(page, station, invalid=False, timeout=5000)
-        assert station.get_attribute("aria-invalid") is None, "station name still marked invalid"
-        assert not dj_next.is_disabled(), "DJ Next stayed disabled on a valid station name"
-
-        dj_next.click()
-        page.wait_for_selector("text=All set?", timeout=15000)
+        page.wait_for_selector("text=Ready to go on air?", timeout=15000)
 
         # 6. Save — the full round trip, not just a client-side state flip:
         #    confirmed against GET /onboarding/status on the SECOND
         #    controller afterward, same pattern as festivals()/moods()'s save
-        #    steps against the shared one.
-        page.get_by_role("button", name="Save and finish").click()
+        #    steps against the shared one. The Navidrome fields were filled, so
+        #    the wizard ends on the on-air screen (OnAir.tsx).
+        page.get_by_role("button", name="● Go on air").click()
         page.wait_for_selector("text=You're on air.", timeout=20000)
         after = json.loads(_onboard_curl("GET", f"{ONBOARD_API}/onboarding/status"))
         assert after.get("needsSetup") is False, f"needsSetup did not flip to false after save: {after}"
@@ -2240,7 +2248,13 @@ def playlists(page):
     premise.
     """
     page.goto(f"{WEB}/admin/playlists")
+    # The page opens on the crate (every playlist on the music server); the
+    # recipe rail is the editor's, one press in. The crate's own read fails
+    # here (unreachable Navidrome, see above) and the button is there anyway.
+    page.get_by_role("button", name="New set", exact=True).click()
     page.wait_for_selector("text=Describe the set")
+    # The year window is folded under "Catalogue", which unmounts while shut.
+    page.get_by_role("button", name="Catalogue").click()
 
     # 1. The year DualRange clamps rather than ever allowing an inverted
     #    window — see the docstring for why this replaces the brief's literal

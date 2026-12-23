@@ -66,6 +66,8 @@ export interface TtyLayout {
   theme: Rect | null;
   cover: Rect | null;
   scope: Rect | null;
+  /** The volume meter's cells, which the skin lays a slider over. */
+  volume: Rect | null;
   scene: Rect | null;
   /** The request prompt's fields, while it's open and asking. */
   request: { text: Rect; name: Rect } | null;
@@ -343,12 +345,14 @@ function keyBarItems(m: TtyModel, cols: number): FnKey[] {
 const VOL_CELLS = 8;
 const volWidth = (): number => '↑↓ − VOL '.length + VOL_CELLS + ' 100 +'.length;
 
-function drawVolume(f: Frame, m: TtyModel, mo: TtyMotion, x: number, y: number, out: Target[]): void {
+function drawVolume(f: Frame, m: TtyModel, mo: TtyMotion, x: number, y: number, layout: TtyLayout): void {
+  const out = layout.targets;
   x = text(f, x, y, '↑↓', S.bold) + 1;
   out.push({ id: 'vol-down', rect: { x, y, columns: 1, rows: 1 }, label: 'Volume down' });
   x = text(f, x, y, '−', textKey(m, 'vol-down')) + 1;
   x = text(f, x, y, 'VOL ', S.muted);
-  drawMeter(f, { x, y, columns: VOL_CELLS, rows: 1 }, glide(f, m, mo.volume, m.keys.volume), { style: S.ink, track: S.faint });
+  layout.volume = { x, y, columns: VOL_CELLS, rows: 1 };
+  drawMeter(f, layout.volume, glide(f, m, mo.volume, m.keys.volume), { style: S.ink, track: S.faint });
   x += VOL_CELLS;
   const pct = Math.round(m.keys.volume * 100);
   x = text(f, x, y, ` ${String(pct).padStart(3)} `, S.ink);
@@ -358,7 +362,7 @@ function drawVolume(f: Frame, m: TtyModel, mo: TtyMotion, x: number, y: number, 
 
 /** Lays out the key bar's rows inside `r` (its width) and draws them from
  *  its top; returns the rows used. With `measure`, draws nothing. */
-function keyBar(f: Frame, m: TtyModel, mo: TtyMotion, r: Rect, out: Target[], measure = false): number {
+function keyBar(f: Frame, m: TtyModel, mo: TtyMotion, r: Rect, layout: TtyLayout, measure = false): number {
   const items = keyBarItems(m, r.columns);
   const gap = 2;
   const right: Span[] = [];
@@ -380,11 +384,11 @@ function keyBar(f: Frame, m: TtyModel, mo: TtyMotion, r: Rect, out: Target[], me
   const rows = rightRow + 1;
   if (measure) return rows;
 
-  for (const [item, ix, iy] of placed) drawFnKey(f, m, ix, r.y + iy, item, out);
+  for (const [item, ix, iy] of placed) drawFnKey(f, m, ix, r.y + iy, item, layout.targets);
   let rx = Math.max(r.x, r.x + r.columns - rightW);
   const ry = r.y + rightRow;
   for (const [s, st] of right) rx = text(f, rx, ry, s, st) + 3;
-  drawVolume(f, m, mo, rx, ry, out);
+  drawVolume(f, m, mo, rx, ry, layout);
   return rows;
 }
 
@@ -772,7 +776,7 @@ function lastPlayed(f: Frame, m: TtyModel, r: Rect, layout: TtyLayout): void {
 /* ── the screen ──────────────────────────────────────────────────────── */
 
 export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
-  const layout: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, scene: null, request: null };
+  const layout: TtyLayout = { targets: [], scrolls: [], theme: null, cover: null, scope: null, volume: null, scene: null, request: null };
   const out = layout.targets;
   const r = f.rect;
   if (r.columns < 20 || r.rows < 8) return layout;
@@ -785,12 +789,11 @@ export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
   layout.theme = statusLine(f, m, { x: r.x, y: r.y, columns: r.columns, rows: 3 }, out);
 
   // The foot: the request prompt, or the key bar under a rule.
-  const footer: Target[] = [];
   let footRows: number;
   if (m.request.open) {
     footRows = requestRows(m, r.columns);
   } else {
-    footRows = keyBar(f, m, mo, { x: r.x, y: 0, columns: r.columns, rows: 0 }, footer, true) + 1;
+    footRows = keyBar(f, m, mo, { x: r.x, y: 0, columns: r.columns, rows: 0 }, layout, true) + 1;
   }
   const footY = r.y + r.rows - footRows;
   const main: Rect = { x: r.x, y: r.y + 4, columns: r.columns, rows: Math.max(0, footY - 1 - (r.y + 4)) };
@@ -832,7 +835,7 @@ export function drawTty(f: Frame, m: TtyModel, mo: TtyMotion): TtyLayout {
     layout.request = requestPrompt(f, m, { x: r.x, y: footY, columns: r.columns, rows: footRows }, out);
   } else {
     for (let x = r.x; x < r.x + r.columns; x++) setCell(f.cells, x, footY, 0x2500, f.styles.style(S.line));
-    keyBar(f, m, mo, { x: r.x, y: footY + 1, columns: r.columns, rows: footRows - 1 }, out);
+    keyBar(f, m, mo, { x: r.x, y: footY + 1, columns: r.columns, rows: footRows - 1 }, layout);
   }
   return layout;
 }

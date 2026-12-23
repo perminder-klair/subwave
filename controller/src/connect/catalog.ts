@@ -178,14 +178,88 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       },
       {
         method: 'GET',
+        path: '/now-playing/peaks',
+        summary: 'Waveform bars for the track a listener is hearing',
+        description:
+          'Bars from 0 to 1 across the whole file, read off the loudness curve the ' +
+          'whole-file analysis pass stored (`scale: \'loudness\'`: short-term loudness ' +
+          'as amplitude against the track\'s own loudest point; draw only scales you ' +
+          'know). Pass the `songId` the player is showing: the station answers for the ' +
+          'on-air track, one of the three before it, or the first row up next ' +
+          '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +
+          'anything else. `cueInMs`/`cueOutMs` give the span of the file this play ' +
+          'airs (null: the file\'s own start or end), so the listener\'s clock is file ' +
+          'time less `cueInMs`. A track the pass has not read answers `peaks: null` ' +
+          'with a `reason` (`not-measured`, `no-curve`, `too-short`): keep your ' +
+          'stand-in. 404 only when the track is not in the library. The answer holds ' +
+          'for the whole play: it carries an ETag, so fetch it once per track, not on ' +
+          'your poll. Station-gated like `/similar-tracks`: open on a public station.',
+        auth: 'station',
+        queryParams: [
+          {
+            name: 'songId',
+            description: 'The track the player is showing (now-playing\'s `subsonic_id`). Omit for the on-air track.',
+            example: 'a1b2c3',
+          },
+          {
+            name: 'n',
+            description: 'How many bars, 1-2000 (default 200).',
+            example: '120',
+          },
+        ],
+        responseExample: {
+          id: 'a1b2c3',
+          play: 'on-air',
+          peaks: [0.12, 0.31, 0.88, 1, 0.94, 0.4],
+          durationMs: 164000,
+          scale: 'loudness',
+          cueInMs: 850,
+          cueOutMs: null,
+        },
+      },
+      {
+        method: 'GET',
         path: '/state',
         summary: 'Queue & history',
         description:
-          'The upcoming queue and recent play history, plus the active theme id and ' +
-          'station timezone. Current and upcoming items carry `duration` (playable seconds); ' +
-          'upcoming items carry `airsAt`, a live-edge forecast of when they start. Both are ' +
-          'absent when the station cannot measure them. ' +
-          'Polled by the web player every 5s alongside /now-playing. ' +
+          'The upcoming queue and recent play history, plus the station mode, the ' +
+          'active theme id and station timezone. Polled by the web player every 5s ' +
+          'alongside /now-playing. ' +
+          'Each `current`, `upcoming` and `history` row carries `qid` (the row\'s own ' +
+          'opaque id: a track id is not unique, since a block may queue one track ' +
+          'twice), `subsonic_id` (the track id, the same one /now-playing publishes), ' +
+          '`title`, `artist`, `album`, `requestedBy` (`studio` for an operator\'s ' +
+          'queue, a listener\'s name for a request, null for the AI\'s own picks), ' +
+          '`queuedAt` and `sent` (true once the row has been handed to the mixer; most ' +
+          'rows are, since the drain sends every row that has a successor). Rows that ' +
+          'have aired (`current`, `history`) add `startedAt`, `endedAt` once over, and ' +
+          '`source`: how it got on air, `ai`, `operator`, `request`, or `auto` for a ' +
+          'fallback play the queue did not send. `block` ' +
+          '(`{ id, label, index, size }`) marks a row queued by /dj/queue-block, and ' +
+          '`stemSeam: true` a row that arrives through a rendered stem blend; both are ' +
+          'absent otherwise. `current` adds `heardAt` when a between-tracks jingle ' +
+          'delayed it. Upcoming rows add `locked: true` when a pause-and-talk break or ' +
+          'a live-mic hold sits ahead of them in the mixer (no edit can move or remove ' +
+          'them), `drops` (`[{ id, kind, durationSec }]`, the operator\'s voice drops ' +
+          'and placed lines before the row, never their words), and `airsAt`, a ' +
+          'live-edge forecast of when the row starts fading in (`airsAtIs: ' +
+          '"fade-start"`; `airsAtFrom: "heard"` means the on-air clock already counts ' +
+          'any jingle). Current and upcoming rows carry `duration` (playable seconds). ' +
+          '`duration`, `airsAt` and the optional fields are absent, never zeroed, when ' +
+          'unknown. ' +
+          'Queue edits address rows by these ids: DELETE /dj/queue/:trackId takes ' +
+          '`subsonic_id` in the path and `qid` as a query parameter; POST /dj/queue/move ' +
+          'takes `qid`; every edit sends `queueRev`, the revision of the upcoming order ' +
+          'it read, as `expectRev`. ' +
+          'Top level: `queueRev`, `nextTransition` (the seam label for the next row, ' +
+          'null until it is sent), `autoPick` and `autoLink` (as they act on air), ' +
+          '`mode` (`{ mode: "auto" | "assist" | "manual", runsAs, assistAvailable }`), ' +
+          '`mic` (`{ state: "idle" | "armed" | "open", since? }`), `pickerBusy`, ' +
+          '`needsSetup`, `streamIdle` and `streamIdleWindow` (the idle pause, when no ' +
+          'one is listening), `musicStarved` and `musicStarvedSince` (the dead-air ' +
+          'guard), `theme`, `ui` (the player skin\'s switches), `lyrics.enabled`, ' +
+          '`requests`, `timezone`, `locale`, `privacy` (booleans only) and `station` ' +
+          '(`{ id, name, multiStation }`, `id` null on a single-station install). ' +
           '`requests` says whether listener requests are open now: `{ open: true }`, or ' +
           '`{ open: false, reason: "station" | "show", message }` with the plain-text line to show ' +
           'in place of the request form; absent on an older controller, which means open ' +
@@ -193,17 +267,50 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'The DJ booth log is operator diagnostics and is not part of this read.',
         auth: 'none',
         responseExample: {
-          current: { title: 'Midnight City', artist: 'M83', source: 'auto', startedAt: 1720000000000 },
-          upcoming: [{
-            title: 'Open Eye Signal', artist: 'Jon Hopkins', requestedBy: 'auto',
-            duration: 468.2, airsAt: '2026-10-30T14:32:05.000Z',
+          current: {
+            qid: '7f2c91a04be3', subsonic_id: 'a1b2c3', title: 'Midnight City', artist: 'M83',
+            album: 'Hurry Up, We\'re Dreaming', requestedBy: null, source: 'ai',
+            queuedAt: '2026-10-30T14:24:10.000Z', startedAt: '2026-10-30T14:28:02.000Z',
+            sent: true, duration: 243.1,
+          },
+          upcoming: [
+            {
+              qid: '8d04e3c1f27a', subsonic_id: 'd4e5f6', title: 'Open Eye Signal', artist: 'Jon Hopkins',
+              album: 'Immunity', requestedBy: 'studio', queuedAt: '2026-10-30T14:29:40.000Z',
+              sent: true, duration: 468.2, airsAt: '2026-10-30T14:32:05.000Z',
+            },
+            {
+              qid: '91b7aa5e08d6', subsonic_id: 'g7h8i9', title: 'Teardrop', artist: 'Massive Attack',
+              album: 'Mezzanine', requestedBy: 'Sam', queuedAt: '2026-10-30T14:30:12.000Z',
+              sent: false, duration: 330.4, airsAt: '2026-10-30T14:39:43.000Z',
+            },
+          ],
+          airsAtIs: 'fade-start',
+          airsAtFrom: 'heard',
+          queueRev: '3f9a1c0b7d2e',
+          history: [{
+            qid: '6e11d8f3a90c', subsonic_id: 'j1k2l3', title: 'Nightcall', artist: 'Kavinsky', requestedBy: null,
+            source: 'ai', startedAt: '2026-10-30T14:23:55.000Z', endedAt: '2026-10-30T14:28:02.000Z',
           }],
-          history: [{ title: 'Nightcall', artist: 'Kavinsky' }],
+          nextTransition: 'Normal',
           autoPick: true,
           autoLink: true,
+          mode: { mode: 'auto', runsAs: 'auto', assistAvailable: false },
+          mic: { state: 'idle' },
+          pickerBusy: false,
+          needsSetup: false,
+          streamIdle: false,
+          streamIdleWindow: null,
+          musicStarved: false,
+          musicStarvedSince: null,
           theme: { active: 'midnight' },
+          ui: { boothBuddy: false, skin: 'classic', tuneInOverlay: true },
+          lyrics: { enabled: false },
           requests: { open: true },
           timezone: 'Europe/London',
+          locale: 'en-GB',
+          privacy: { privatePlayer: false, listenerAuth: false },
+          station: { id: null, name: 'SUB/WAVE', multiStation: false },
         },
       },
       {
@@ -530,7 +637,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '`{ "expectId": "<subsonic_id>" }` (the id from /now-playing) makes it a ' +
           'targeted skip: 409 with a `reason` (track-changed, jingle-on-air, ' +
           'bed-on-air, break-on-air) and nothing skipped unless that track is ' +
-          'still the one on air. No body: ends whatever is on air.',
+          'still the one on air. No body: ends whatever is on air. Either way, 409 ' +
+          'with programme-paused while the station is idle-paused or off air.',
         auth: 'admin',
         mutatesAir: true,
         responseExample: { ok: true },
@@ -541,12 +649,115 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         summary: 'Queue an exact track',
         description:
           'Push a specific track (an id + title from /dj/search or /dj/recent) to ' +
-          'the queue. No DJ intro is generated. Bypasses the dedup guard, so a ' +
-          'deliberate manual queue always fires.',
+          'the end of the queue. No DJ intro is generated. Bypasses the dedup guard, so a ' +
+          'deliberate manual queue always fires. To make it play next, move its row ' +
+          'with POST /dj/queue/move (`to: "next"`); to take a row out, ' +
+          'DELETE /dj/queue/:trackId.',
         auth: 'admin',
         mutatesAir: true,
         bodyExample: { id: 'a1b2c3', title: 'Open Eye Signal', artist: 'Jon Hopkins', album: 'Immunity' },
         responseExample: { ok: true, queuePosition: 2, track: { title: 'Open Eye Signal', artist: 'Jon Hopkins' } },
+      },
+      {
+        method: 'POST',
+        path: '/dj/queue/move',
+        summary: 'Play next, or move a queued track',
+        description:
+          'Move one upcoming row. This is how to make a track play next: ' +
+          '`{ "qid": "<row qid>", "to": "next", "expectRev": "<queueRev>" }` puts it ' +
+          'at the front of the queue, so queue it first with /dj/queue-track and then ' +
+          'move it. `to` is also "up" or "down" (one place), or an index into ' +
+          '`upcoming` (0 first). Take `qid` and `queueRev` from GET /state. ' +
+          'One row may already have left the mixer\'s queue on its way to air: nothing ' +
+          'moves it or goes ahead of it, so "next" lands right behind it and the ' +
+          'answer says `landedAfterCommitted: true`. `moved: false` means the row was ' +
+          'already there. Rows the mixer already holds are taken back and sent again ' +
+          'in the new order. ' +
+          'Every answer, success or refusal, carries `queueRev` and `upcoming` as they ' +
+          'are now, so a client redraws from it. Refusals, with nothing moved: 409 ' +
+          '`queue-changed` (the queue is not the one `expectRev` was read from: read ' +
+          'the new order and try again), 409 `not-queued` (no upcoming row has that ' +
+          'qid: it aired or was removed), 409 `committed` (the move would touch the ' +
+          'row already on its way to air), 409 `break-armed` (a pause-and-talk break ' +
+          'or live-mic hold is in the mixer ahead of the row), 403 `ai-pick` (in Auto ' +
+          'the DJ\'s own picks keep their places: you cannot move an AI pick itself, ' +
+          'but operator rows and listener requests move past them freely; switch to ' +
+          'Manual to move AI picks too), 400 `out-of-range` (up from the top, down ' +
+          'from the bottom, or an index past the end) and 503 `mixer-busy` (the ' +
+          'mixer was busy just then: try again in a moment).',
+        auth: 'admin',
+        mutatesAir: true,
+        bodyExample: { qid: '91b7aa5e08d6', to: 'next', expectRev: '3f9a1c0b7d2e' },
+        responseExample: {
+          ok: true, moved: true, landedAfterCommitted: true, queueRev: '5c2e8f19a0b4',
+          upcoming: [
+            { qid: '8d04e3c1f27a', subsonic_id: 'd4e5f6', title: 'Open Eye Signal', artist: 'Jon Hopkins', requestedBy: 'studio', sent: true },
+            { qid: '91b7aa5e08d6', subsonic_id: 'g7h8i9', title: 'Teardrop', artist: 'Massive Attack', requestedBy: 'Sam', sent: true },
+          ],
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/dj/queue/:trackId',
+        summary: 'Remove one queued track',
+        description:
+          'Remove one not-yet-aired row from the queue. The path takes the row\'s ' +
+          '`subsonic_id` from GET /state. ' +
+          'Preferred: also send `qid` (the row\'s own id) and `expectRev` (`queueRev` ' +
+          'from the same read) as query parameters. That names exactly one row, since ' +
+          'the same track can be queued twice, and makes it a checked edit: it ' +
+          'answers `{ removed: true, queueRev, upcoming }`, and a refusal removes ' +
+          'nothing and carries `queueRev` and `upcoming` as they are now. Checked ' +
+          'refusals: 409 `queue-changed` (the queue moved since `expectRev`), 409 ' +
+          '`not-queued` (no upcoming row has that qid and track id), 409 `committed` ' +
+          '(the row has already left the mixer\'s queue on its way to air: use ' +
+          '/dj/skip once it is on), 409 `break-armed` (a pause-and-talk break or ' +
+          'live-mic hold is in the mixer ahead of it) and 503 `mixer-busy` (try again ' +
+          'in a moment). Sending only `expectRev` checks the revision but still picks ' +
+          'the first row with that track id. ' +
+          'The bare form, with no query parameters, removes the FIRST upcoming row ' +
+          'with that track id and answers `{ removed: true }`, or 409 with ' +
+          '`reason: "already-playing"` (too late: the track left the queue for air) or ' +
+          '`reason: "not-queued"` (no upcoming row has that track id). ' +
+          'Removing a row the mixer holds takes the rows behind it back and sends ' +
+          'them again, so their crossfades are sized for their new neighbours.',
+        auth: 'admin',
+        mutatesAir: true,
+        pathParams: [{ name: 'trackId', required: true, description: 'The row\'s `subsonic_id` from GET /state', example: 'g7h8i9' }],
+        queryParams: [
+          { name: 'qid', description: 'The row\'s `qid` from GET /state. Names exactly one row; preferred.', example: '91b7aa5e08d6' },
+          { name: 'expectRev', description: '`queueRev` from the same GET /state read. A stale one is refused with 409 `queue-changed`.', example: '3f9a1c0b7d2e' },
+        ],
+        responseExample: {
+          removed: true, queueRev: '5c2e8f19a0b4',
+          upcoming: [
+            { qid: '8d04e3c1f27a', subsonic_id: 'd4e5f6', title: 'Open Eye Signal', artist: 'Jon Hopkins', requestedBy: 'studio', sent: true },
+          ],
+        },
+      },
+      {
+        method: 'POST',
+        path: '/dj/queue/clear',
+        summary: 'Clear upcoming',
+        description:
+          'Remove every upcoming row that can go, as one checked edit. Body ' +
+          '`{ "expectRev": "<queueRev>" }` from GET /state. Answers ' +
+          '`{ ok, removed, kept, queueRev, upcoming }`, where `kept` lists each row ' +
+          'left in place as `{ qid, reason }`: `committed` (the row already on its way ' +
+          'to air), `listener-request` (in Auto a listener\'s request stays; in Manual ' +
+          'it is cleared too), `mixer-refused` (the mixer would not give the row back ' +
+          'just then) or `break-armed` (a pause-and-talk break or live-mic hold is ' +
+          'ahead of it). Refusals, with nothing removed and the order now: 409 ' +
+          '`queue-changed` and 503 `mixer-busy`.',
+        auth: 'admin',
+        mutatesAir: true,
+        bodyExample: { expectRev: '3f9a1c0b7d2e' },
+        responseExample: {
+          ok: true, removed: 4, kept: [{ qid: '8d04e3c1f27a', reason: 'committed' }], queueRev: '0a7d33c9e125',
+          upcoming: [
+            { qid: '8d04e3c1f27a', subsonic_id: 'd4e5f6', title: 'Open Eye Signal', artist: 'Jon Hopkins', requestedBy: 'studio', sent: true },
+          ],
+        },
       },
       {
         method: 'POST',
@@ -900,15 +1111,28 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           '`durationMs`, to sit under a seek bar. `scale` names what a bar ' +
           'measures: `loudness` is the track\'s loudness second by second (the ' +
           'loudest moment is 1, 6 dB under it is 0.5, silence is 0), so the bars ' +
-          'show its shape rather than each drum hit. ' +
+          'show its shape rather than each drum hit. `rms` is the finer series ' +
+          'for a close view (the loudest 25 ms in each bar, against the track\'s ' +
+          'loudest 25 ms), and it does show the hits. `from` and `to` pick a ' +
+          'stretch of the track, and the answer then says which in `fromMs` and ' +
+          '`toMs`. Ask for more bars than the loudness has points there (one a ' +
+          'second) and you get `rms`, with its frame length as `frameMs`, on a ' +
+          'track measured for it; otherwise `loudness`. Without `from` or `to` ' +
+          'it is always `loudness`, whatever `n` is; `from=0` asks for the ' +
+          'whole track as a stretch. ' +
           'They come from the whole-file loudness measurement the analyzer ' +
           'stores; nothing is decoded for this call. A track that measurement ' +
           'has not read answers `{ id, peaks: null, reason }` with reason ' +
-          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 404 for ' +
-          'an id the library does not hold.',
+          '`not-measured`, `no-curve` or `too-short` (under 3 seconds). 400 for a ' +
+          'range that is not whole milliseconds, ends before it starts, or ' +
+          'starts past the end; 404 for an id the library does not hold.',
         auth: 'admin',
         pathParams: [{ name: 'id', required: true, description: 'Track id from any library listing', example: 'a1b2c3' }],
-        queryParams: [{ name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 }],
+        queryParams: [
+          { name: 'n', description: 'How many bars (1–2000, default 200)', example: 200 },
+          { name: 'from', description: 'Start of the stretch, in whole ms (default: the start of the track)', example: 60_000 },
+          { name: 'to', description: 'End of the stretch, in whole ms (default, and at most: the end of the track)', example: 75_000 },
+        ],
         responseExample: {
           id: 'a1b2c3',
           peaks: [0.071, 0.224, 0.447, 0.562, 0.794, 1, 0.891, 0.708, 0.316, 0.05],
@@ -1065,7 +1289,7 @@ export const MCP_TOOLS: McpToolDoc[] = [
   { name: 'subwave_similar_tracks', title: 'Tracks that sound like this', description: 'CLAP sound-alike neighbours for a seed track.', endpoint: 'GET /similar-tracks', auth: 'station' },
   { name: 'subwave_queue_track', title: 'Queue an exact track', description: 'Push a specific track to the queue.', endpoint: 'POST /dj/queue-track', auth: 'admin', mutatesAir: true },
   { name: 'subwave_queue_block', title: 'Queue an album or artist block', description: 'Queue a whole album, or a run of tracks by one artist, in one action.', endpoint: 'POST /dj/queue-block', auth: 'admin', mutatesAir: true },
-  { name: 'subwave_skip_track', title: 'Skip the track', description: 'Force-end the current track. Optional expectId skips only that track, refusing if it has ended or a jingle, bed or break is on air instead.', endpoint: 'POST /dj/skip', auth: 'admin', mutatesAir: true },
+  { name: 'subwave_skip_track', title: 'Skip the track', description: 'Force-end the current track. Optional expectId skips only that track, refusing if it has ended or a jingle, bed or break is on air instead. Refused while the programme is paused.', endpoint: 'POST /dj/skip', auth: 'admin', mutatesAir: true },
   { name: 'subwave_dj_announce', title: 'DJ announce', description: 'Make the DJ speak text on air.', endpoint: 'POST /dj/say', auth: 'admin', mutatesAir: true },
   { name: 'subwave_dj_segment', title: 'DJ segment', description: 'Fire a canned voice segment.', endpoint: 'POST /dj/segment', auth: 'admin', mutatesAir: true },
   { name: 'subwave_list_skills', title: 'List skills', description: 'The DJ\'s skill-segment catalogue.', endpoint: 'GET /dj/skills', auth: 'admin' },

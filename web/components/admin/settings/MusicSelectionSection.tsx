@@ -61,8 +61,7 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
       },
       // Its own top-level key, not part of `llm`: the album cooldown and the
       // length floor are read by the pool picker too, so they are picking
-      // config rather than LLM config. Blank or junk input saves as 0 (off),
-      // as it did before this card moved here.
+      // config rather than LLM config. Blank or junk input saves as 0 (off).
       picker: {
         flowAllowAboveMax: form.picker.flowAllowAboveMax,
         albumHours: Math.max(0, parseFloat(form.picker.albumHours) || 0),
@@ -76,7 +75,7 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
       <SectionHeader
         eyebrow="music selection"
         title="How the DJ finds the next track."
-        sub="Both routes follow the same show rules, repeat protection and Musical Leanings; they differ only in where the library is explored. Changes apply from the next pick, no mixer restart."
+        sub="Both routes follow the same show rules, repeat protection and Musical Leanings; they differ in where the library is explored. Changes apply from the next pick."
         metrics={[{ n: ROUTE_LABEL[savedRoute], l: 'selection route' }]}
         manualHref="/manual/concepts"
         manualLabel="Shortlist vs Agentic, explained"
@@ -106,10 +105,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
               onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, trackSelection: v as 'agentic' | 'shortlist' } }))}
             />
             <div className="field-hint">
-              <strong>Agentic Tools</strong> suits a capable model with reliable tool calling that should
-              explore the library itself. <strong>Track Shortlist</strong> suits smaller or local models, or
-              faster and more predictable picks: SUB/WAVE gathers suitable tracks first and the model makes
-              the final choice.
+              <strong>Agentic Tools</strong> lets a capable, tool-calling model explore the library
+              itself. <strong>Track Shortlist</strong> gathers suitable tracks first and the model makes
+              the final choice: faster and steadier, and right for smaller or local models.
             </div>
           </div>
 
@@ -123,10 +121,11 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                   onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, shortlistPasses: Number(v) } }))}
                 />
                 <div className="field-hint">
-                  Each pass gathers candidates from one suitable part of your library, balancing the
-                  show&apos;s mood and genre, continuity with the current track, and wider discovery; strict
-                  playlists and sonic journeys stay on their own direction. <strong>3 is a good start.</strong>{' '}
-                  More passes widen the shortlist without adding LLM calls. {SHORTLIST_PASSES_BOUNDS.min}&ndash;{SHORTLIST_PASSES_BOUNDS.max}.
+                  Each pass gathers candidates from one part of your library, balancing the show&apos;s mood
+                  and genre, continuity with the current track, and discovery. <strong>3 is a good
+                  start.</strong>{' '}
+                  More passes widen the shortlist with no extra LLM calls.
+                  {SHORTLIST_PASSES_BOUNDS.min}&ndash;{SHORTLIST_PASSES_BOUNDS.max}.
                 </div>
               </div>
               <div className="field" data-invalid={preparationAria.invalid || undefined}>
@@ -139,9 +138,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                   onChange={v => setForm(f => ({ ...f, llm: { ...f.llm, shortlistSearchPreparation: v === 'on' } }))}
                 />
                 <FieldDescription className="field-hint" {...preparationAria.descriptionProps}>
-                  Off by default. When enabled, an extra model call reads explicit music requests in the
-                  show brief once per airing and prepares searches within your existing pass budget.
-                  It can add time to the first pick; ordinary discovery continues if preparation fails.
+                  Off by default. One extra model call per airing reads explicit music requests in the show
+                  brief and prepares searches within your pass budget. It can slow the first pick; ordinary
+                  discovery continues if it fails.
                 </FieldDescription>
                 <SettingsFieldError path="llm.shortlistSearchPreparation" errors={fieldErrors} {...preparationAria.errorProps} />
               </div>
@@ -157,9 +156,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                How many library searches the agent may make before it commits.{' '}
-                <strong>0 = auto</strong>: 1 for self-hosted servers, 3 for cloud providers. Every round is a
-                separate call sharing the agent deadline. 0&ndash;5.
+                Library searches the agent may make before it commits.{' '}
+                <strong>0 = auto</strong>: 1 for self-hosted servers, 3 for cloud providers. Each is a
+                separate call within the agent deadline. 0&ndash;5.
               </div>
             </div>
           )}
@@ -218,9 +217,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
               <div>
                 <div className="text-[13px] font-bold">Resolve described requests via web</div>
                 <div className="field-hint mt-1 max-w-[440px]">
-                  A listener who <em>describes</em> a track (&ldquo;the song from the new Dune
-                  movie&rdquo;) gets it looked up on the web, then matched to your library. Needs a
-                  web-search provider under Web search; otherwise it does nothing.
+                  A listener who <em>describes</em> a track (&ldquo;the song from the new Dune movie&rdquo;)
+                  gets it looked up on the web, then matched to your library. Needs a provider under Web
+                  search.
                 </div>
               </div>
               <Seg
@@ -272,10 +271,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                The last N <strong>distinct</strong> tracks can never be re-picked: a hard guard on both
-                routes, on top of the time-based window. It scales down on a small library so it never
-                blocks everything; on a big library, raise it. <strong>0 = off</strong>. Listener requests
-                stay exempt. 0&ndash;1000.
+                The last N <strong>distinct</strong> tracks can&apos;t be picked again, on both routes. It
+                scales down on a small library; raise it on a big one. <strong>0 = off</strong>. Listener
+                requests are exempt. 0&ndash;1000.
               </div>
             </div>
             <div className="field">
@@ -288,11 +286,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                Best-effort artist spacing across queued, on-air and recent tracks. Both routes try another
-                eligible candidate; the pool fallback prefers artists outside this window, including when
-                its model call fails. Spacing can relax when eligible choices are limited or a re-pick
-                fails, and the picker logs why. <strong>0 = off</strong>; both routes still avoid repeating
-                the pick-anchor artist. Listener requests are exempt. 0&ndash;25.
+                Artist spacing across queued, on-air and recent tracks, on both routes and the pool
+                fallback. It relaxes when eligible choices run short, and the picker logs why.{' '}
+                <strong>0 = off</strong>. Listener requests are exempt. 0&ndash;25.
               </div>
             </div>
             <div className="field">
@@ -305,17 +301,11 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                For whole-library programming on the Agentic route. Shows that set their own genre list
-                and prepared episodes are left alone. Strict playlists and sonic journeys are not: a journey
-                still sets the direction, and the way out of a run is picked along it. After this many
-                tracks in a row in one genre family, the agent tries a candidate outside that family. Two
-                labels count as the same genre when they match, ignoring case and punctuation, or when a
-                small built-in family list groups them (for example reggae, dub and ska). If every
-                candidate is in the family, the picker makes one extra search for a different sound. It
-                never breaks artist spacing or the album cooldown to leave a genre: with nothing eligible,
-                it keeps the original pick and logs why. <strong>0 = off</strong> (the default), with no
-                extra reads or calls. Requests and operator-queued tracks count toward a run but are never
-                replaced. 0&ndash;25.
+                For whole-library programming on the Agentic route. After this many tracks in a row in
+                one genre family, the agent tries a candidate outside it. Labels count as one genre when they
+                match, or when a built-in family groups them (reggae, dub and ska). It never breaks artist
+                spacing or the album cooldown to leave a genre. Shows with their own genre list and prepared
+                episodes are left alone. <strong>0 = off</strong> (the default). 0&ndash;25.
               </div>
             </div>
             <div className="field">
@@ -328,9 +318,9 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
                 className="max-w-[200px]"
               />
               <div className="field-hint">
-                How long a <strong>record</strong> rests after one of its tracks airs. Only worth setting
-                above the artist spacing; it yields rather than starving selection, and compilations are
-                exempt. <strong>0 = off</strong> (the default). 0&ndash;72.
+                How long a <strong>record</strong> rests after one of its tracks airs. Worth setting only
+                above the artist spacing; compilations are exempt. <strong>0 = off</strong> (the default).
+                0&ndash;72.
               </div>
             </div>
           </div>
@@ -355,7 +345,7 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
           </div>
         </Card>
 
-        <Card title="Sub/Flow track length" sub="keep linked album tracks together">
+        <Card title="Flow track length" sub="keep linked album tracks together">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
             <div>
               <div className="text-[13px] font-bold">Allow Flow tracks above the maximum track length</div>
@@ -376,9 +366,8 @@ export function MusicSelectionSection({ data, form, setForm, busy, saveSettings,
             <div>
               <div className="text-[13px] font-bold">Let guests nudge a close choice</div>
               <div className="field-hint mt-1 max-w-[440px]">
-                An eligible guest&apos;s Musical Leanings can occasionally act as a weaker, secondary
-                tie-breaker. It never uses a guest&apos;s Soul and never overrides the host, show rules,
-                rotation, safety or the current musical flow. Off by default.
+                An eligible guest&apos;s Musical Leanings can act as a weaker tie-breaker. It never uses a
+                guest&apos;s Soul and never overrides the host, show rules, rotation or safety. Off by default.
               </div>
             </div>
             <Seg

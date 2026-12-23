@@ -46,7 +46,7 @@ const { BACKUP_FORMAT, BACKUP_VERSION } = await import('../src/backup/zip.js');
 const subFlows = await import('../src/music/sub-flow.js');
 const { readTemplate, discoverSeededKinds } = await import('../src/skills/loader.js');
 const blocklist = await import('../src/music/blocklist.js');
-const { buildBackupZip } = await import('../src/backup/zip.js');
+const { backupZipBuffer } = await import('../src/backup/zip.js');
 await blocklist.load();
 await blocklist.add({ type: 'track', id: 'station-own', name: 'Kept Out', artist: 'A', album: 'B' });
 await discoverSeededKinds();
@@ -191,8 +191,20 @@ test('a restored library.db forgets the walk: hearts wait for the next clean one
   assert.equal(lastWalk(), null);
 });
 
+test('a restored library.db drops the maintenance card\'s stored report, which described the old file', async () => {
+  const { REPORT_FILE } = await import('../src/music/db-maintenance-state.js');
+  const report = path.join(stateRoot, REPORT_FILE);
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal((await restore(backupOf([['library.db', Buffer.alloc(0)]]))).status, 200);
+  assert.equal(existsSync(report), false);
+  // A restore without a library.db leaves it.
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal((await restore(backupOf([['sfx/other.mp3', 'x']]))).status, 200);
+  assert.equal(existsSync(report), true);
+});
+
 test('a backup carries the never-play list', async () => {
-  const zip = await buildBackupZip();
+  const zip = new AdmZip(await backupZipBuffer());
   const member = zip.getEntry('blocklist.json');
   assert.ok(member, 'blocklist.json is in the archive');
   assert.deepEqual(JSON.parse(member.getData().toString('utf8')).entries.map((e: any) => e.id), ['alb-restored']);

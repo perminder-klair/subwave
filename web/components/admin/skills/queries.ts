@@ -102,7 +102,7 @@ export interface PendingToolResponse {
   bytes: number;
 }
 
-export function installedSkillsOf(response: SkillsResponse): Skill[] {
+function installedSkillsOf(response: SkillsResponse): Skill[] {
   return Array.isArray(response.skills) ? response.skills : [];
 }
 

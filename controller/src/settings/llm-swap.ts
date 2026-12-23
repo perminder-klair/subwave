@@ -42,6 +42,8 @@ export const LLM_LEG_FIELDS = [
   'compatibleMode',
   'reasoning',
   'reasoningEffort',
+  'callRouting',
+  'callModels',
   'toolChoice',
   'discoverySteps',
   'numCtx',
@@ -133,15 +135,6 @@ export function planLlmSwap(
   const { pin, keyNotPinned } = embeddingPins(llm, stored.embedding ?? {}, embedding, embeddingEnvKey);
   if (Object.keys(pin).length) patch.embedding = pin;
   return { patch, pinned: Object.keys(pin) as EmbeddingPin[], keyNotPinned };
-}
-
-/** planLlmSwap's patch alone. */
-export function buildLlmSwapPatch(
-  stored: Parameters<typeof planLlmSwap>[0],
-  embedding: ResolvedEmbedding,
-  embeddingEnvKey = false,
-): Record<string, unknown> {
-  return planLlmSwap(stored, embedding, embeddingEnvKey).patch;
 }
 
 /** Freeze every value the embedding leg inherits from the primary leg. */

@@ -15,17 +15,18 @@ REPO=$(git -C "<this skill's base directory>" rev-parse --show-toplevel)
 ```
 
 `<this skill's base directory>` is the absolute path shown as "Base directory
-for this skill" when the skill loads. All `docker compose` invocations run from
-`docker/` inside `$REPO`. Shell state does not persist between commands, so
+for this skill" when the skill loads. The compose files sit at the
+repo root, so all `docker compose` invocations run from `$REPO`. Shell state does not persist between commands, so
 re-derive `$REPO` (or substitute its value) in each command block below.
 
 ## The three things you need to know
 
-1. **Two compose files = two modes.**
-   - **Dev** — `docker-compose.dev.yml`: Icecast + Liquidsoap + Controller only. Web runs separately as `npm run dev` on the host (port `7700`).
+1. **The compose file is the mode.**
+   - **Dev** — `docker-compose.dev.yml`: broadcast (Icecast + Liquidsoap), controller, analyzer, music router. Web runs separately as `npm run dev` on the host (port `7700`).
    - **Prod** — `docker-compose.yml`: adds `web` (built image) and `caddy` (edge router). Only Caddy binds a host port. State defaults to `<repo>/state` (override with the `STATE_DIR` env).
+   - **Prod behind the operator's own proxy** — `docker-compose.byo.yml`: no `caddy`; web, controller and Icecast bind `7700`–`7702`. Same start/stop commands as prod with that file.
 
-2. **Service ports (post-renumber):** Web `7700`, Controller `7701`, Icecast `7702`. The controller's `/health` endpoint returns `{"status":"on-air"}` once Liquidsoap is connected to Icecast — that's the canonical "is it up?" check.
+2. **Service ports:** Web `7700`, Controller `7701`, Icecast `7702`. The controller's `/health` endpoint returns `{"status":"on-air"}` once Liquidsoap is connected to Icecast — that's the canonical "is it up?" check.
 
 3. **Web dev is hot-reloaded but must be launched separately in dev mode.** `npm run dev` in `web/` is a long-running foreground process; in this skill, always run it as a background task. The Next.js port `7700` collides with macOS AirPlay Receiver in some setups — if you get `EADDRINUSE` on `:7700`, check `lsof -nP -iTCP:7700 -sTCP:LISTEN` and surface the conflict to the user rather than guessing.
 
@@ -37,8 +38,13 @@ re-derive `$REPO` (or substitute its value) in each command block below.
 cd "$REPO"
 RUNNING_DEV=$(docker compose -f docker-compose.dev.yml ps -q 2>/dev/null)
 RUNNING_PROD=$(docker compose -f docker-compose.yml ps -q 2>/dev/null)
+docker ps --filter name=sub-wave --format '{{.Names}} {{.Label "com.docker.compose.project.config_files"}}'
 WEB_DEV_PID=$(lsof -nP -iTCP:7700 -sTCP:LISTEN -t 2>/dev/null | head -1)
 ```
+
+The compose files share one project name, so `ps -q` can list the same containers
+under each. The last command prints the file they were really launched from; trust
+that one.
 
 | State | RUNNING_DEV | RUNNING_PROD | WEB_DEV_PID |
 |---|---|---|---|
@@ -54,7 +60,7 @@ For stop: target whichever is currently up. If nothing is up, say so and stop.
 ### Step 1 — Start (dev)
 
 ```bash
-cd "$REPO/docker" && docker compose up -d
+cd "$REPO" && docker compose -f docker-compose.dev.yml up -d
 ```
 
 Then start the web dev server (run it in the background — do not block waiting for it):
@@ -72,7 +78,7 @@ cd "$REPO"
 docker compose -f docker-compose.yml up -d
 ```
 
-State goes to `<repo>/state` unless `docker/.env` (or the environment) sets `STATE_DIR` — compose picks that up on its own, no need to pass it.
+State goes to `<repo>/state` unless the root `.env` (or the environment) sets `STATE_DIR` — compose picks that up on its own, no need to pass it.
 
 No host-side web dev server in prod — Caddy serves the built `web` container.
 
@@ -88,20 +94,20 @@ curl -sf http://localhost:7701/health    # dev — controller exposed directly
 
 Expect `{"status":"on-air"}`. In dev also verify the web UI: `curl -sf -o /dev/null -w "%{http_code}\n" http://localhost:7700` → expect `200`.
 
-If the health probe fails, peek at `docker compose logs --tail=30 controller broadcast` and surface the relevant error. Do **not** rebuild — that's `subwave-deploy`'s territory.
+If the health probe fails, peek at `docker compose -f <live file> logs --tail=30 controller broadcast` and surface the relevant error. Do **not** rebuild — that's `subwave-deploy`'s territory.
 
-### Step 1 — Stop (dev)
+### Stop (dev)
 
 ```bash
 # Stop the web dev server first (it holds :7700)
 WEB_DEV_PID=$(lsof -nP -iTCP:7700 -sTCP:LISTEN -t 2>/dev/null | head -1)
 [ -n "$WEB_DEV_PID" ] && kill "$WEB_DEV_PID"
-cd "$REPO/docker" && docker compose down
+cd "$REPO" && docker compose -f docker-compose.dev.yml down
 ```
 
 If `:7700` is held by `ControlCenter` (AirPlay) and not `node`, skip the kill — don't kill ControlCenter. Confirm with `lsof -nP -iTCP:7700 -sTCP:LISTEN` and check the COMMAND column before sending the signal.
 
-### Step 1 — Stop (prod)
+### Stop (prod)
 
 ```bash
 cd "$REPO" && docker compose -f docker-compose.yml down
@@ -111,7 +117,7 @@ Do **not** add `-v` (would wipe the named volumes for Caddy data/config) unless 
 
 ## Allowed without confirmation
 
-- `docker compose up -d` and `docker compose down` against either compose file
+- `docker compose up -d` and `docker compose down` against any of the compose files
 - `npm run dev` / killing the foreground `next dev` process on `:7700`
 - `npm install --prefix web` if `node_modules` is missing
 - Reading logs, running `curl` health probes
@@ -129,6 +135,6 @@ If the user wants any of these, this skill is not the right one — invoke `subw
 
 - First-time setup, `scripts/setup.sh`
 - `git pull` + rebuild + recreate
-- Source changes in `controller/`, `liquidsoap/`, or `web/` that need `up -d --build`
+- Source changes on a prod stack, which need `up -d --build`
 - Generating jingles
 - Editing env or config
