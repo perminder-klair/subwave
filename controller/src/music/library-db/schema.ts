@@ -1003,7 +1003,7 @@ function ensureNamedColumns(d: Database.Database): void {
     // answer for it yet (a failure, a pass that ended early, --limit): later
     // runs keep asking until one answers. Cleared by the answer.
     ['discogs_due', 'INTEGER'],
-    ['tail_bpm', 'REAL'], ['head_bpm', 'REAL'], ['track_bpm', 'REAL'],
+    ['tail_bpm', 'REAL'], ['head_bpm', 'REAL'], ['track_bpm', 'REAL'], ['track_bpm_estimate', 'TEXT'],
     ['grid_provenance_json', 'TEXT'],
   ];
   const missing = () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newTrackBpm } from '../src/music/new-track-bpm.js';
+import { freshTrackEstimate, newTrackBpm } from '../src/music/new-track-bpm.js';
 import type { LibrosaTempos, PulseScore } from '../src/music/analyzer.js';
 
 const result: LibrosaTempos = {
@@ -10,6 +10,16 @@ const result: LibrosaTempos = {
   tail: { raw: 90, candidate: 90 },
 };
 const score: PulseScore = { version: 'librosa-pulse-v1', bpm: 60, margin: .9, switched: true };
+
+test('fresh estimates prefer available audio evidence and label the nominal fallback', () => {
+  assert.deepEqual(freshTrackEstimate(result, 99), { bpm: 118, source: 'head' });
+  assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined }, 99),
+    { bpm: 90, source: 'tail' });
+  assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined, stale_tail_window: true }, 99),
+    { bpm: 99, source: 'analysis' });
+  assert.deepEqual(freshTrackEstimate({ ...result, head: undefined, track: undefined, tail: undefined }, NaN),
+    { bpm: 120, source: 'nominal' });
+});
 
 test('new Track scoring leaves independently measured edges intact', () => {
   assert.deepEqual(newTrackBpm(result, score), { track: 60, head: 118, tail: 90 });

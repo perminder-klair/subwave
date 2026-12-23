@@ -424,12 +424,12 @@ test('new Library tracks assess independent windows without a qualified Track', 
   const measure = review.libraryBpmPass();
   const outcome = sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck();
   const cases = [
-    ['agree', 107.2, 107, undefined, 'current'],
+    ['agree', 107.2, 107, undefined, 'estimated'],
     ['conflict', 107.2, 150, undefined, 'deferred'],
-    ['weak', null, null, undefined, 'unavailable'],
-    ['silent', null, null, undefined, 'unavailable'],
-    ['head-only', 107.2, null, undefined, 'unavailable'],
-    ['long', null, null, 'recording-too-long', 'unavailable'],
+    ['weak', null, null, undefined, 'estimated'],
+    ['silent', null, null, undefined, 'estimated'],
+    ['head-only', 107.2, null, undefined, 'estimated'],
+    ['long', null, null, 'recording-too-long', 'estimated'],
     ['retry', null, null, 'source-not-complete', undefined],
   ] as const;
   try {
@@ -441,9 +441,15 @@ test('new Library tracks assess independent windows without a qualified Track', 
       if (reason === 'source-not-complete') await assert.rejects(work, /retry Library analysis/);
       else await work;
       assert.equal(outcome.get(id), expected, id);
-      assert.equal(sql.prepare('SELECT track_bpm FROM tracks WHERE id=?').pluck().get(id), null, id);
+      if (reason !== 'source-not-complete') {
+        const row = sql.prepare('SELECT bpm, track_bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id) as
+          { bpm: number; track_bpm: number; track_bpm_estimate: string };
+        assert.equal(row.bpm, id === 'silent' ? 120 : 107.2, id);
+        assert.equal(row.track_bpm, row.bpm, id);
+        assert.equal(row.track_bpm_estimate, id === 'silent' ? 'nominal' : head != null ? 'head' : 'analysis', id);
+      }
       if (id === 'head-only') {
-        assert.equal(db.getTrack(id)?.bpm, null);
+        assert.equal(db.getTrack(id)?.bpm, 107.2);
         assert.equal(db.getTrack(id)?.headBpm, 107.2);
         assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
       }
@@ -784,18 +790,49 @@ test('Head-only upgrades retain the catalogue without requesting review', async 
   }
 });
 
-test('fresh Tail-only tagging retains the edge without inventing a catalogue BPM', async () => {
+test('fresh Tail-only tagging saves a labelled Track estimate without review', async () => {
   const id = 'fresh-tail-only';
   db.upsertTrackMeta(id, { title: id, duration: 200 });
   comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: null }, tail: { candidate: 120 } };
   try {
     await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: 99, trackBpm: 99 }));
     assert.deepEqual(sql.prepare('SELECT bpm, track_bpm, head_bpm, tail_bpm FROM tracks WHERE id=?').get(id),
-      { bpm: null, track_bpm: null, head_bpm: null, tail_bpm: 120 });
-    assert.equal(sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck().get(id), 'unavailable');
+      { bpm: 120, track_bpm: 120, head_bpm: null, tail_bpm: 120 });
+    assert.equal(sql.prepare('SELECT track_bpm_estimate FROM tracks WHERE id=?').pluck().get(id), 'tail');
+    assert.equal(sql.prepare('SELECT outcome FROM bpm_upgrade WHERE track_id=?').pluck().get(id), 'estimated');
     assert.equal(sql.prepare('SELECT 1 FROM bpm_review WHERE track_id=?').get(id), undefined);
   } finally {
     comparisonOverride = undefined;
+    sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
+  }
+});
+
+test('a qualified remeasurement replaces a fresh estimate and undo restores its source', async () => {
+  const id = 'estimate-refinement';
+  db.upsertTrackMeta(id, { title: id, duration: 200 });
+  const read = () => sql.prepare('SELECT bpm, track_bpm, track_bpm_estimate FROM tracks WHERE id=?').get(id);
+  try {
+    comparisonOverride = { track: { bpm: null, support: 0 }, head: { candidate: null }, tail: { candidate: 100 } };
+    await review.libraryBpmPass()(id, () => db.upsertTrackAnalysis(id, { bpm: null }));
+    assert.deepEqual(read(), { bpm: 100, track_bpm: 100, track_bpm_estimate: 'tail' });
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.deepEqual(read(), { bpm: 100, track_bpm: 100, track_bpm_estimate: 'tail' });
+    comparisonOverride = { track: { bpm: 120, support: .95 }, head: { candidate: 119 }, tail: { candidate: 121 } };
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.deepEqual(read(), { bpm: 120, track_bpm: 120, track_bpm_estimate: null });
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+    assert.deepEqual(read(), { bpm: 100, track_bpm: 100, track_bpm_estimate: 'tail' });
+    comparisonOverride = { track: { bpm: 100, support: .95 }, head: { candidate: null }, tail: { candidate: 100 } };
+    assert.ok(review.startBpmReview('remeasure', 0, [id], () => false));
+    await waitForJob();
+    assert.deepEqual(read(), { bpm: 100, track_bpm: 100, track_bpm_estimate: null });
+    assert.equal(review.undoBpmScan(review.bpmReviewJob()!.batch), 1);
+    assert.deepEqual(read(), { bpm: 100, track_bpm: 100, track_bpm_estimate: 'tail' });
+  } finally {
+    comparisonOverride = undefined;
+    sql.prepare('DELETE FROM bpm_upgrade WHERE track_id=?').run(id);
     sql.prepare('DELETE FROM tracks WHERE id=?').run(id);
   }
 });

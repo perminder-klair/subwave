@@ -4,6 +4,26 @@ import { scoreLibrosaPulse, type LibrosaTempos, type PulseScore, type PulseScore
 const valid = (v: number | null | undefined): number | null =>
   v != null && Number.isFinite(v) && v >= 30 && v <= 300 ? v : null;
 
+// Fresh recordings still need a catalogue tempo when the whole-track gate
+// cannot qualify one. Keep the source explicit so it can be replaced later.
+export function freshTrackEstimate(result: LibrosaTempos, analysisBpm: number | null | undefined) {
+  const candidates = [
+    ['whole-track-supporting', result.track?.supporting],
+    ['head', result.head?.candidate],
+    ['whole-track-median', result.track?.median],
+    ['whole-track-pulse', result.vanilla_full],
+    ['tail', result.stale_tail_window ? null : result.tail?.candidate],
+    ['head-raw', result.head?.raw],
+    ['analysis', analysisBpm],
+    ['tail-raw', result.stale_tail_window ? null : result.tail?.raw],
+  ] as const;
+  for (const [source, value] of candidates) {
+    const bpm = valid(value);
+    if (bpm != null) return { bpm, source };
+  }
+  return { bpm: 120, source: 'nominal' as const };
+}
+
 // New recordings have no catalogue baseline. Adjust an independently measured
 // edge only when the other two readings corroborate its subdivision.
 export function newTrackBpm(result: LibrosaTempos, score: PulseScore | null) {

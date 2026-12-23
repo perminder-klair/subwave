@@ -3,7 +3,7 @@
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { compareLibrosaTempos, tailWindowFor, type LibrosaTempos, type TailWindow } from './analyzer.js';
-import { assessFreshLibrosa } from './new-track-bpm.js';
+import { assessFreshLibrosa, freshTrackEstimate } from './new-track-bpm.js';
 import type { BpmTempoChoices } from '../schemas/bpm-review.js';
 import { BPM_STAMP_SQL } from './library-db/bpm-review.js';
 import { getDb, getDbNonce, requireDb } from './library-db/handle.js';
@@ -36,6 +36,7 @@ const eligiblePreview = () => `r.stamp = ${BPM_STAMP_SQL} AND NOT ${protectedGri
 interface Values { track: number | null; head: number | null; tail: number | null }
 interface Preview {
   token: string; before: Values; after: Values; previousTail: number | null;
+  previousEstimate?: string | null;
   reason: string | null; state: string; sha: string;
   measured?: Values;
   supporting?: Values;
@@ -56,7 +57,7 @@ interface Snapshot {
   head: number | null; tail: number | null; outro: number | null; state: string;
   edgeTailMs: number | null; decodedDurationMs: number | null;
   protectedGrid: number;
-  trackBpm: number | null;
+  trackBpm: number | null; estimate: string | null;
   id: string; title: string | null; artist: string | null; bpm: number; stamp: string;
   bytes: number | null; headProvenance: string | null; gridJson: string | null; gridBlob: Buffer | null;
   encodingVersion: number | null; sourceBytes: number | null; revision: string | null;
@@ -88,6 +89,7 @@ function readingsFor(original: number, proposed: number, preview: Preview) {
 }
 
 const snapshotSql = () => `SELECT t.id, t.title, t.artist, t.bpm, t.track_bpm AS trackBpm, ${BPM_STAMP_SQL} AS stamp,
+  t.track_bpm_estimate AS estimate,
   t.head_bpm AS head, t.tail_bpm AS tail, ${outroTempo} AS outro, ${state} AS state,
   t.edge_tail_ms AS edgeTailMs, t.decoded_duration_ms AS decodedDurationMs,
   t.file_size AS bytes, t.grid_provenance_json AS headProvenance,
@@ -130,12 +132,12 @@ function saveSuggestion(s: Snapshot, result: LibrosaTempos, change: Change) {
   }).immediate();
 }
 
-function writeTempos(id: string, bpm: number, values?: Values) {
+function writeTempos(id: string, bpm: number, values?: Values, estimate: string | null = null) {
   const db = requireDb();
   if (values) {
-    db.prepare('UPDATE tracks SET bpm = ?, track_bpm = ?, head_bpm = ?, tail_bpm = ? WHERE id = ?')
-      .run(bpm, values.track, values.head, values.tail, id);
-  } else db.prepare('UPDATE tracks SET bpm = ? WHERE id = ?').run(bpm, id);
+    db.prepare('UPDATE tracks SET bpm = ?, track_bpm = ?, head_bpm = ?, tail_bpm = ?, track_bpm_estimate = ? WHERE id = ?')
+      .run(bpm, values.track, values.head, values.tail, estimate, id);
+  } else db.prepare('UPDATE tracks SET bpm = ?, track_bpm_estimate = ? WHERE id = ?').run(bpm, estimate, id);
 }
 
 function checkedPreview(r: Review, s: Snapshot, token?: string): Preview | null | false {
@@ -197,7 +199,7 @@ export function undoBpmDecision(id: string, expected: number, token?: string, re
       if (preview !== false || !r.preview_json || JSON.parse(r.preview_json).token !== token) return false;
     } else if (preview === false) return false;
     else if (r.decision === 'accept') {
-      writeTempos(id, r.original_bpm, preview?.before);
+      writeTempos(id, r.original_bpm, preview?.before, preview?.previousEstimate ?? null);
       if (r.original_bpm !== s.bpm) markTextVectorDirtyIfSoundChanged(id, ['measured']);
       changed = true;
     }
@@ -355,7 +357,7 @@ export function bpmScanHistory() {
 
 function matches(s: Snapshot, now: Snapshot | undefined) {
   return !!now && !now.protectedGrid && now.stamp === s.stamp && now.state === s.state
-    && now.bpm === s.bpm && now.revision === s.revision && !isHeld(s.id) && !hasDecision(review(s.id));
+    && now.bpm === s.bpm && now.estimate === s.estimate && now.revision === s.revision && !isHeld(s.id) && !hasDecision(review(s.id));
 }
 
 // Keep unresolved evidence available for a future targeted measurement.
@@ -375,7 +377,7 @@ function commitDeferred(s: Snapshot, result: LibrosaTempos,
     if (run.library && priorReview) db.prepare('INSERT OR IGNORE INTO bpm_scan (id, summary) VALUES (?, ?)')
       .run(run.batch, JSON.stringify(run));
     const prior = priorReview ? JSON.stringify({
-      bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, review: priorReview,
+      bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, estimate: s.estimate, review: priorReview,
     }) : null;
     const evidence = JSON.stringify({
       reason: assessment.reason, values: assessment.values, sourceSha: result.source_sha256,
@@ -389,6 +391,18 @@ function commitDeferred(s: Snapshot, result: LibrosaTempos,
   }).immediate();
 }
 
+function commitEstimate(s: Snapshot, run: Job) {
+  const db = requireDb();
+  return db.transaction(() => {
+    if (!matches(s, snapshot(s.id))) return false;
+    db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
+      (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
+      VALUES (?, ?, ?, ?, 'estimated', ?, ?, ?, NULL, NULL)`)
+      .run(s.id, s.stamp, BPM_VERSION, run.batch, s.revision, s.state, s.bpm);
+    return true;
+  }).immediate();
+}
+
 function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null,
   run: Job, stats: TrustStats, rejected = false) {
   const db = requireDb();
@@ -397,7 +411,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
     const priorReview = db.prepare('SELECT * FROM bpm_review WHERE track_id = ? AND decision IS NULL').get(s.id);
     const pending = change?.preview.reason || change?.grid;
     const next = !change ? null : pending ? null : { bpm: change.bpm, values: change.preview.after };
-    const changed = next && (s.bpm !== next.bpm || s.head !== next.values.head ||
+    const changed = next && (s.bpm !== next.bpm || (s.estimate != null && next.values.track != null) || s.head !== next.values.head ||
       s.tail !== next.values.tail || s.trackBpm !== next.values.track);
     if (changed) {
       writeTempos(s.id, next.bpm, next.values);
@@ -427,7 +441,7 @@ function commitUpgrade(s: Snapshot, result: LibrosaTempos, change: Change | null
       if (retained.changes) return { changed: false, manual: false };
     }
     const prior = changed || priorReview ? JSON.stringify({
-      bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, review: priorReview ?? null,
+      bpm: s.bpm, track: s.trackBpm, head: s.head, tail: s.tail, estimate: s.estimate, review: priorReview ?? null,
     }) : null;
     db.prepare(`INSERT OR REPLACE INTO bpm_upgrade
       (track_id, stamp, version, batch, outcome, revision, state, bpm, prior, token)
@@ -452,10 +466,10 @@ export function undoBpmScan(batch: string) {
     for (const row of rows) {
       if (isHeld(row.id)) continue;
       const prior = row.prior ? JSON.parse(row.prior) as Values & {
-        bpm: number; review?: Record<string, string | number | null> | null;
+        bpm: number; estimate?: string | null; review?: Record<string, string | number | null> | null;
       } : null;
       if (prior) {
-        writeTempos(row.id, prior.bpm, prior);
+        writeTempos(row.id, prior.bpm, prior, prior.estimate ?? null);
         markTextVectorDirtyIfSoundChanged(row.id, ['measured']);
         count++;
       }
@@ -565,6 +579,12 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
     run.deferred++;
     return;
   }
+  // An incomplete rescan cannot replace a provisional Track with an edge.
+  if (s.estimate && !assessment?.values.track) {
+    run.rejected++;
+    run.rejectionReasons['no-qualified-tempo'] = (run.rejectionReasons['no-qualified-tempo'] ?? 0) + 1;
+    return;
+  }
   if (!assessment || assessment.catalogue == null) {
     run.rejected++;
     const reason = assessment?.values.tail ? 'tail-only' : assessment?.values.head ? 'head-only'
@@ -587,6 +607,7 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const raw = { track: valid(result.track?.bpm), head: valid(result.head?.candidate), tail: valid(result.tail?.candidate) };
   const preview: Preview = {
     token: randomUUID(), before, after, previousTail: s.tail ?? s.outro, reason, state: s.state,
+    previousEstimate: s.estimate,
     sha: result.source_sha256!, measured: raw, freshAssessment: true, correction: assessment.correction ?? undefined,
     ...(reason && { pulseReason: reason }),
     measurement: { version: 'librosa-refined-v1', scoring: 'scored', raw, refined: values },
@@ -596,7 +617,8 @@ async function measureBpm(s: Snapshot, run: Job, stats: TrustStats, completePath
   const complete = !result.stale_tail_window && Object.values(raw).every(v => v != null);
   const prior = review(id);
   if (prior && !prior.decision && !complete) { run.skipped++; return; }
-  const unchanged = bpm === s.bpm && before.track === after.track && before.head === after.head && before.tail === after.tail;
+  const unchanged = bpm === s.bpm && before.track === after.track && before.head === after.head && before.tail === after.tail
+    && !(s.estimate && values.track != null);
   if (unchanged && !reason) {
     if (upgrade && !commitUpgrade(s, result, null, run, stats)) { run.skipped++; return; }
     if (!upgrade && complete) db.transaction(() => {
@@ -661,18 +683,25 @@ export function libraryBpmPass() {
         }
         // Preserve independently measured fields on a retry and prevent the
         // generic analysis writer from substituting Head for Track.
-        const track = current.trackBpm ?? values.track;
+        const written = snapshot(id);
+        const estimate = current.trackBpm == null && values.track == null
+          ? freshTrackEstimate(result, written?.bpm) : null;
+        const track = current.trackBpm ?? values.track ?? estimate?.bpm ?? null;
         const head = current.head ?? values.head;
         const tail = current.tail ?? values.tail;
-        const catalogue = track ?? assessment?.catalogue ?? null;
-        db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=? WHERE id=?')
-          .run(catalogue, track, head, tail, id);
+        db.prepare('UPDATE tracks SET bpm=?, track_bpm=?, head_bpm=?, tail_bpm=?, track_bpm_estimate=? WHERE id=?')
+          .run(track, track, head, tail, current.trackBpm != null ? current.estimate : estimate?.source ?? null, id);
         db.prepare("UPDATE tracks SET outro_json=json_set(outro_json, '$.bpm', ?) WHERE id=? AND json_valid(outro_json)")
           .run(values.tail ?? current.outro, id);
         return true;
       }).immediate();
       if (!saved) return;
       const now = snapshot(id);
+      if (now && !now.protectedGrid && result && now.estimate) {
+        if (assessment?.reason) commitDeferred(now, result, assessment, run);
+        else commitEstimate(now, run);
+        return;
+      }
       if (now && !now.protectedGrid && result && assessment?.reason) {
         commitDeferred(now, result, assessment, run);
         return;
