@@ -265,7 +265,7 @@ export const beatGridBackfillBodySchema = z.preprocess(
     cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     // Only the half-bar drop of grids already stored (whole-beat-grid.ts
-    // prepareHalfBarDrop): no grid is measured again.
+    // prepareHalfBarDrop): no grid is measured again. Takes `limit` or `trackIds`.
     halfBarDropsOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );

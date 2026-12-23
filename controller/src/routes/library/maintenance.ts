@@ -99,11 +99,12 @@ router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridB
   const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly, halfBarDropsOnly } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
   if (halfBarDropsOnly) {
-    // The drop of grids already stored, on its own: nothing else to combine.
-    if (refresh || trackIds || refreshCues || cuesOnly || retaggedOnly) {
-      return res.status(400).json({ error: 'The half-bar drop run takes only a limit.' });
+    // The drop of grids already stored, on its own: a limit, or a list of
+    // tracks (one show's, say), which is taken whole.
+    if (refresh || refreshCues || cuesOnly || retaggedOnly) {
+      return res.status(400).json({ error: 'The half-bar drop run takes only a limit or a list of tracks.' });
     }
-    if (!startBeatGridBackfill(limit, false, libraryRunActive, undefined, false,
+    if (!startBeatGridBackfill(limit, false, libraryRunActive, trackIds, false,
       (kind, message) => queue.log(kind, message), false, false, true)) {
       return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
     }

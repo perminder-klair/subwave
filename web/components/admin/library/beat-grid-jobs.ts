@@ -5,8 +5,8 @@
 // kind `half-bar-drops`): it measures the half-bar drop and the kicks of grids
 // already stored that want them, then the bar structure on the line they leave,
 // and never measures a grid again. The route
-// takes only a limit with it and refuses anything else, so its body carries
-// nothing more.
+// takes only a limit with it (or `trackIds`, one show's tracks say, which no
+// button sends) and refuses anything else, so its body carries nothing more.
 
 export type BeatGridJobChoice = 'prepare' | 'remeasure' | 'bar-lines';
 

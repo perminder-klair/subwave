@@ -133,9 +133,9 @@ function store(id: string, downbeats: number[], extra: object = {}, bpm = 120) {
     ON CONFLICT(track_id) DO UPDATE SET grid_blob = excluded.grid_blob, encoding_version = excluded.encoding_version`)
     .run(id, `rev-${id}`, blob, encoding, BYTES);
 }
-async function run() {
+async function run(trackIds?: string[]) {
   requests.length = 0;
-  assert.equal(backfill.startBeatGridBackfill(0, false, () => false, undefined, false, undefined, false, false, true), true);
+  assert.equal(backfill.startBeatGridBackfill(0, false, () => false, trackIds, false, undefined, false, false, true), true);
   for (let i = 0; i < 400 && backfill.beatGridStatus().job?.status === 'running'; i++) await delay(10);
   return backfill.beatGridStatus().job!;
 }
@@ -373,4 +373,42 @@ test('the answer schema: one value per bar of the runs, in every array', () => {
   assert.equal(barStructureSchema.safeParse({ ...structureOf(0), runs: [[0, 2_000_000, 62]] }).success, false);
   assert.equal(barStructureSchema.safeParse({ ...structureOf(0), kicks: level(63, 5) }).success, false);
   assert.equal(barStructureSchema.safeParse({ ...structureOf(0), structure_version: 2 }).success, false);
+});
+
+test('a bar-line run of a list measures the tracks of the list that want it, and no other', async () => {
+  capable = true;
+  answer = measured;
+  for (const id of ['mine', 'done', 'other']) store(id, agreeing);
+  assert.equal((await whole.prepareHalfBarDrop('done', 'beat-grid', true)).outcome, 'measured');
+  const job = await run(['done', 'mine', 'gone']);
+  assert.deepEqual([job.kind, job.status, job.total, job.structuresMeasured, job.skipped], ['half-bar-drops', 'complete', 1, 1, 0]);
+  assert.deepEqual([has('mine'), has('other')], [true, false]);
+});
+
+test('finding the tracks of a bar-line run never holds the event loop for a page', async () => {
+  capable = false;
+  // One page of long recordings, each a slow fit: read in one go it is one hold.
+  const beats = Array.from({ length: 6000 }, (_, i) => i * 500);
+  const ids = Array.from({ length: 40 }, (_, i) => `long-${i}`);
+  for (const id of ids) store(id, beats.filter((_, b) => b % 4 === 1), { beatsMs: beats, durationMs: 3_000_000 });
+  for (const list of [undefined, ids]) {
+    let longest = 0;
+    let counting = true;
+    const started = performance.now();
+    let last = started;
+    const turn = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (counting) setImmediate(turn);
+    };
+    setImmediate(turn);
+    assert.equal(backfill.startBeatGridBackfill(0, false, () => false, list, false, undefined, false, false, true), true);
+    while (backfill.beatGridStatus().job?.status === 'running') await delay(1);
+    counting = false;
+    const job = backfill.beatGridStatus().job!;
+    assert.deepEqual([job.status, job.total], ['complete', 0], 'trusted bars and no analyzer for the structure: nothing wanted');
+    const took = performance.now() - started;
+    assert.ok(longest < took / 3, `${list ? 'a list' : 'the library'}: held ${longest.toFixed(0)} ms of ${took.toFixed(0)} ms`);
+  }
 });
