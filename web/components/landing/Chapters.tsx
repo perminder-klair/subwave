@@ -3,12 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import styles from './landing.module.css';
 
-// The landing page's section index: a glass pill that hangs under the header,
-// names the section the reader is in, and opens a list to jump to any other.
-// It shows once the hero has gone, rides the header's tuck (it is the header's
-// child), and keeps it out while open: it carries `data-state="open"`, which the
-// header's tuck rule already stands down for. The ids are the sections' own in
-// Sections.tsx, in page order.
+// The landing page's section index. While the header's sections are folded away
+// it stands in their place in the bar, naming the section the reader is in, and
+// opens a list to jump to any other. It waits until the hero has gone, and stays
+// while its list is open. The ids are the sections' own in Sections.tsx, in page
+// order.
 const CHAPTERS = [
   { id: 'player', label: 'The player' },
   { id: 'faces', label: 'Faces' },
@@ -23,39 +22,36 @@ const CHAPTERS = [
   { id: 'tune-in', label: 'Get it' },
 ] as const;
 
-// A section is "current" once its top passes this far down the viewport.
-const READ_LINE = 0.35;
+// A section is "current" while it crosses this line, as a share of the window
+// from its top.
+const READ_LINE = 35;
 
+// The browser reports the crossings, so a scroll reads no layout at all.
 function useCurrentChapter(): number {
   const [current, setCurrent] = useState(-1);
   useEffect(() => {
-    let frame = 0;
-    const read = () => {
-      frame = 0;
-      const line = window.innerHeight * READ_LINE;
-      let at = -1;
-      CHAPTERS.forEach((c, i) => {
-        const el = document.getElementById(c.id);
-        if (el && el.getBoundingClientRect().top <= line) at = i;
-      });
-      setCurrent(at);
-    };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(read);
-    };
-    read();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
+    const sections = CHAPTERS.map((c) => document.getElementById(c.id));
+    const seen = new IntersectionObserver(
+      (entries) => {
+        const on = entries.find((e) => e.isIntersecting);
+        if (on) {
+          setCurrent(sections.indexOf(on.target as HTMLElement));
+          return;
+        }
+        // Between two sections, or back in the hero: the last one passed.
+        const line = (window.innerHeight * READ_LINE) / 100;
+        const passed = sections.filter((el) => el && el.getBoundingClientRect().top <= line);
+        setCurrent(passed.length - 1);
+      },
+      { rootMargin: `-${READ_LINE}% 0px -${100 - READ_LINE}% 0px` },
+    );
+    for (const el of sections) if (el) seen.observe(el);
+    return () => seen.disconnect();
   }, []);
   return current;
 }
 
-export default function Chapters() {
+export default function Chapters({ folded }: { folded: boolean }) {
   const current = useCurrentChapter();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -80,7 +76,7 @@ export default function Chapters() {
   }, [open]);
 
   const chapter = CHAPTERS[current];
-  const shown = chapter !== undefined || open;
+  const shown = (folded && chapter !== undefined) || open;
 
   return (
     <div
@@ -100,8 +96,9 @@ export default function Chapters() {
         <span className={styles.chapterNum} aria-hidden="true">
           {String(Math.max(current, 0) + 1).padStart(2, '0')}/{String(CHAPTERS.length).padStart(2, '0')}
         </span>
-        <span>
-          <span className="sr-only">Sections. Now reading: </span>
+        <span className="sr-only">Sections. Now reading: </span>
+        {/* Keyed, so each new name rolls in like the next stop on a dial. */}
+        <span key={current} className={styles.chapterName}>
           {chapter?.label ?? CHAPTERS[0].label}
         </span>
         <span className={styles.chapterCaret} aria-hidden="true">
