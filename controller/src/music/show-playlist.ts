@@ -3,7 +3,7 @@
 // pool picker, the DJ agent's tools and the LLM-free fallback. getPlaylist already
 // drops station-archive entries, so this is only union + dedupe.
 
-import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import * as db from './library-db.js';
 import { trackKey } from './recency.js';
 
@@ -63,14 +63,14 @@ export async function resolveShowPlaylistPool(show: any): Promise<PlaylistPool |
   // ids -> names for the log line; a failure drops the names, never the tracks.
   let index: any[] = [];
   try {
-    index = await memoFetch('playlists-index', () => subsonic.getPlaylists());
+    index = await memoFetch('playlists-index', () => playlistStore.getPlaylists());
   } catch {}
 
   const lists: any[][] = [];
   const names: string[] = [];
   for (const id of ids) {
     try {
-      const songs = await memoFetch(`playlist:${id}`, () => subsonic.getPlaylist(id));
+      const songs = await memoFetch(`playlist:${id}`, () => playlistStore.getPlaylist(id));
       lists.push(songs || []);
       const meta = index.find((p: any) => p.id === id);
       if (meta?.name) names.push(meta.name);
@@ -108,7 +108,7 @@ export async function resolvePlaylistMemberSets(ids: string[]): Promise<Map<stri
     try {
       // Unfiltered, under its own key: this set is what the blocklist filter
       // reads, so the filtered fetch would drop the rule's own members.
-      const songs = await memoFetch(`playlist-raw:${id}`, () => subsonic.getPlaylist(id, { includeBlocked: true }));
+      const songs = await memoFetch(`playlist-raw:${id}`, () => playlistStore.getPlaylist(id, { includeBlocked: true }));
       out.set(id, new Set((songs || []).map((t: any) => t?.id).filter(Boolean)));
     } catch (err) {
       console.warn(`[show-playlist] rule playlist ${id} failed to resolve: ${(err as Error)?.message}`);
@@ -129,7 +129,7 @@ export async function resolveExcludedPlaylistIds(show: any): Promise<Set<string>
   const blocked = kinds.length ? excludedKindIds(kinds) : new Set<string>();
   for (const id of ids) {
     try {
-      const songs = await memoFetch(`playlist:${id}`, () => subsonic.getPlaylist(id));
+      const songs = await memoFetch(`playlist:${id}`, () => playlistStore.getPlaylist(id));
       for (const t of songs || []) {
         if (t?.id) blocked.add(t.id);
       }

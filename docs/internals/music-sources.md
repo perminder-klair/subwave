@@ -55,7 +55,7 @@ Decided with it, and still so:
 | `host/activity.ts` | the bounded request feed behind the admin Signal path monitor |
 | `subsonic/` | auth, envelope, one handler per endpoint |
 | `subsonic/coverage.ts` | which optional op each endpoint leans on, and what it does without it |
-| `internal/routes.ts` | `/internal/status`, `/internal/reload`, `/internal/test`, `/internal/activity` for the controller |
+| `internal/routes.ts` | `/internal/status`, `/internal/serving` (what is served, no probe), `/internal/reload`, `/internal/test`, `/internal/activity` for the controller |
 
 ### Rules that are easy to break
 

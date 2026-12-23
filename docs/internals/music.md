@@ -1277,6 +1277,34 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
   Deleting the playlist through the station, or saving it with sync off, is
   what removes a recipe. One deleted on the server itself leaves an inert
   recipe behind, which costs one failed read a run.
+- **A playlist lives in one of two places, and `music/playlists.ts` is the one
+  door to both.** An id that starts `station_` is the station's own
+  (`music/station-playlists.ts`, two tables in `state/playlists.db`); any other is
+  the music server's, through `subsonic.ts`. A station playlist answers the same
+  rows, so shows, exclusions, steers, never-play rules, recipes, block queueing
+  and the coast need nothing for it. Only `id-rotation.ts` reads the server's list
+  alone, because it is checking the server's ids. The prefix is longer than a
+  router plugin's may be, and `canonicalId` leaves it alone.
+  - **Outside `library.db`, as the blocklist is**: a library reset wipes that
+    file, and a playlist is the operator's work. The backup carries it as a
+    document (`playlists.json`) and a restore goes through its owner: a playlist in
+    the backup goes back to how it was, one made since stays.
+  - **Where a new one goes** is `playlistStores()`: the server, unless it cannot
+    hold playlists or the router serves more than one source, where a set is
+    routinely a mix. It asks the router's `GET /internal/serving`, which probes
+    nothing. A caller that names no `store` and is refused by the server falls back
+    to the station; one that asked for the server gets the 409.
+  - **An item is an id and what the track was called.** The id airs. An adoption
+    moves it with the likes and the blocklist (`applyRotation`); after a finished
+    tag or reconcile walk `settleStationPlaylists` re-links what is left by the
+    source switch's own strict match, then flags what the library lost. Flagged
+    tracks are never offered to a pick and never removed: the editor shows and
+    saves them back. A track with no library row that no walk has judged airs on
+    its stored words, which is what keeps a playlist playing on a station that has
+    not walked yet, or after a reset.
+  - **`getPlaylists` throws when the server does not answer**, though the station
+    half could: the show editor reads a short list as "those are gone". One station
+    playlist still reads, and airs, with the server down.
 - **A write answers what landed, not what was sent.** In a combined library a
   playlist lives on one server and the router drops the other servers' tracks
   from it, answering ok. So after a save, an append or a sync the station reads

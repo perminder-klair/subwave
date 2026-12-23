@@ -15,6 +15,7 @@ import { queue } from '../broadcast/queue.js';
 import * as dj from '../llm/dj.js';
 import { withHoldBypass } from '../llm/sdk.js';
 import * as subsonic from '../music/subsonic.js';
+import * as playlistStore from '../music/playlists.js';
 import * as library from '../music/library.js';
 import { isInstrumental } from '../music/lyric-vocal.js';
 import * as settings from '../settings.js';
@@ -1407,14 +1408,15 @@ router.get('/dj/search', requireAdmin, async (req, res) => {
   }
 });
 
-// Navidrome playlists for the show editor's playlist-anchor multi-select.
+// The server's and the station's playlists, for the show editor's playlist-anchor multi-select.
 router.get('/dj/playlists', requireAdmin, async (_req, res) => {
   try {
-    const playlists = await subsonic.getPlaylists();
+    const playlists = await playlistStore.getPlaylists();
     const results = (Array.isArray(playlists) ? playlists : []).map((p) => ({
       id: p.id,
       name: p.name,
       songCount: p.songCount ?? null,
+      source: playlistStore.isStationPlaylistId(p.id) ? 'station' : 'server',
     }));
     res.json({ results });
   } catch (err) {
@@ -1532,15 +1534,15 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
 async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockSong[]; name: string | null; artist: string | null }> {
   const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
 
-  // A Navidrome playlist (S2), by id: its own order, or shuffled. The name is
+  // A playlist (S2), by id: its own order, or shuffled. The name is
   // read off the playlist list, since getPlaylist answers with songs only.
   if (body.kind === 'playlist') {
     let songs: BlockSong[] = [];
-    try { songs = await subsonic.getPlaylist(body.id!); } catch { /* reported below */ }
+    try { songs = await playlistStore.getPlaylist(body.id!); } catch { /* reported below */ }
     if (!songs.length) throw fail(404, 'that playlist is empty or does not exist');
     let name: string | null = null;
     try {
-      const lists = await subsonic.getPlaylists();
+      const lists = await playlistStore.getPlaylists();
       name = (Array.isArray(lists) ? lists : []).find((p: { id?: string }) => p.id === body.id)?.name ?? null;
     } catch { /* the label falls back to "Playlist" */ }
     return { songs, name, artist: null };

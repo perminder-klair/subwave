@@ -3,6 +3,7 @@
 // the recipe — reusing the builder's own candidate-pool engine, no LLM call.
 
 import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import * as library from './library.js';
 import { buildCandidatePool, type GenerateInput } from './playlist-gen.js';
 import { selectAppendable } from './playlist-gen-pure.js';
@@ -20,7 +21,7 @@ export async function syncRecipe(entry: PlaylistRecipeEntry): Promise<SyncOutcom
   // Current members — the exclude set + the "already there" guard.
   let members: string[];
   try {
-    const entries = await subsonic.getPlaylist(entry.playlistId);
+    const entries = await playlistStore.getPlaylist(entry.playlistId);
     members = (entries || []).map((e: any) => e.id).filter(Boolean);
   } catch (err) {
     if (subsonic.isNotFound(err)) return { added: 0, missing: true };
@@ -52,8 +53,8 @@ export async function syncRecipe(entry: PlaylistRecipeEntry): Promise<SyncOutcom
   let added = 0;
   if (additions.length) {
     const ids = additions.map((t) => t.id);
-    await subsonic.addToPlaylist(entry.playlistId, ids);
-    added = ids.length - ((await subsonic.missingFromPlaylist(entry.playlistId, ids))?.size ?? 0);
+    await playlistStore.addToPlaylist(entry.playlistId, ids);
+    added = ids.length - ((await playlistStore.missingFromPlaylist(entry.playlistId, ids))?.size ?? 0);
   }
   recipes.recordSync(entry.playlistId, added);
   return { added };

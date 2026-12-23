@@ -244,7 +244,8 @@ test('a save that cannot be read back still succeeds, and claims nothing was lef
 });
 
 test('a source that refuses the write is a 409 in plain words; any other failure stays a 500', async () => {
-  const save = () => call<{ error: string }>('POST', '/playlists', { name: 'No', songIds: ['t-120'] });
+  // Asked for by name: with no `store`, the station keeps what the server refuses.
+  const save = () => call<{ error: string }>('POST', '/playlists', { name: 'No', songIds: ['t-120'], store: 'server' });
   answers.set('createPlaylist', subsonicError(0, 'createPlaylist is not supported by the folder music source'));
   const none = await save();
   assert.equal(none.status, 409);
@@ -282,4 +283,36 @@ test('a sync never deletes a recipe', async () => {
   assert.equal((await call('POST', '/playlists/pl-old/sync')).status, 500, 'an outage is not "gone"');
   assert.ok(recipes.get('pl-old'));
   assert.equal(recipes.get('pl-old')!.lastSyncedAt, null, 'nothing was synced, so the cutoff stands');
+});
+
+test('a playlist saved on the station never reaches the server, and lists beside its own', async () => {
+  const made = await call<{ playlist: { id: string }; added: number; skipped: number; synced: boolean }>('POST', '/playlists', {
+    name: 'Ours', songIds: ['t-120', 't-123'], store: 'station', comment: 'kept here', keepInSync: true,
+    recipe: { prompt: 'night roads', seedTrackIds: [], knobs: {}, sources: {} },
+  });
+  assert.equal(made.status, 200);
+  const { id } = made.body.playlist;
+  assert.deepEqual([made.body.added, made.body.skipped, made.body.synced], [2, 0, true]);
+  assert.deepEqual(calls, []);
+  assert.ok(recipes.get(id), 'a station playlist can follow a recipe too');
+
+  answers.set('getPlaylists', () => Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', playlists: { playlist: [{ id: 'pl-1', name: 'Late Drive', songCount: 3 }] } } }));
+  const { body } = await call<{ playlists: Array<{ id: string; source: string; songCount: number; comment: string; synced: boolean }> }>('GET', '/playlists');
+  assert.deepEqual(body.playlists.map((p) => [p.id, p.source, p.songCount, p.comment, p.synced]), [[id, 'station', 2, 'kept here', true], ['pl-1', 'server', 3, '', false]]);
+  const opened = await call<Detail>('GET', `/playlists/${id}`);
+  assert.deepEqual(opened.body.entries.map((e) => [e.id, e.bpm]), [['t-120', 120], ['t-123', 123]]);
+  assert.ok(!('missing' in opened.body.entries[0]!), 'said only of a track the library lost');
+
+  assert.equal((await call('PATCH', `/playlists/${id}`, { name: 'Ours II' })).status, 200);
+  assert.equal((await call('DELETE', `/playlists/${id}/tracks`, { indexes: [0] })).status, 200);
+  const after = await call<Detail>('GET', `/playlists/${id}`);
+  assert.deepEqual([after.body.name, after.body.entries.map((e) => e.id)], ['Ours II', ['t-123']]);
+  assert.equal((await call('DELETE', `/playlists/${id}`)).status, 200);
+  assert.equal(recipes.get(id), undefined);
+});
+
+test('the stores read is not mistaken for a playlist called "stores"', async () => {
+  const { status, body } = await call<{ server: boolean; default: string }>('GET', '/playlists/stores');
+  assert.equal(status, 200);
+  assert.deepEqual(body, { server: true, default: 'server' });
 });

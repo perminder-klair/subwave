@@ -49,6 +49,17 @@ export function getTracksByIds(ids: readonly string[]): TrackRecord[] {
   return ids.map(id => byId.get(id)).filter((r): r is TrackRow => r !== undefined).map(rowToTrack);
 }
 
+// Which of these ids have a row at all: the primary key alone, no row read.
+export function existingTrackIds(ids: readonly string[]): Set<string> {
+  const d = requireDb();
+  const out = new Set<string>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const r of d.prepare(`SELECT id FROM tracks WHERE id IN (${part.map(() => '?').join(', ')})`).all(...part) as Array<{ id: string }>) out.add(r.id);
+  }
+  return out;
+}
+
 // The raw whole-file loudness curve (loudness_curve_json), or null. Read on
 // its own so rowToTrack never carries it: a DJ set's runs to ~120 KB.
 export function getLoudnessCurveJson(id: string): string | null {

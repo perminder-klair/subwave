@@ -154,6 +154,8 @@ interface PlaylistOpt {
   id: string;
   name: string;
   songCount: number | null;
+  /** Which list a playlist is on: a copy keeps its name, so the two need telling apart. */
+  source?: string;
 }
 
 // The picker's words. The default is the playlist wording; the
@@ -292,6 +294,7 @@ export function PlaylistPicker({
               />
               <span className="truncate">{pl.name}</span>
               {pl.songCount != null && <span className="field-hint">({pl.songCount})</span>}
+              {pl.source === 'station' && <span className="field-hint">station</span>}
             </label>
           );
         })}

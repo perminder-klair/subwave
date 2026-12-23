@@ -4,6 +4,7 @@ import type { ArtistEpisodeSource } from './episode-source.js';
 // library sources in buildCandidates(), one LLM call to pick one. Fallback for the session DJ agent.
 
 import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import { clearPickerSourceCache } from '../llm/tools.js';
 import { shortlistOffers } from './shortlist-offers.js';
 import * as library from './library.js';
@@ -426,14 +427,14 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // (1f): name-contains matching leaks other shows' playlists in (#642).
   if (poolMoods.length && allowsMoodPlaylistDiscovery({ hasPlaylistAnchor, playlistTracks: playlistPool?.tracks })) {
     try {
-      const playlists = await memo('playlists', CACHE_TTL_MS, () => subsonic.getPlaylists());
+      const playlists = await memo('playlists', CACHE_TTL_MS, () => playlistStore.getPlaylists());
       const matched = playlists.filter((p: { name?: string | null }) =>
         poolMoods.some(m => p.name?.toLowerCase().includes(m.toLowerCase())));
       const plTracks: Candidate[] = [];
       for (const pl of matched.slice(0, 2)) {
         try {
           const songs = await memo(`playlist:${pl.id}`, CACHE_TTL_MS, () =>
-            subsonic.getPlaylist(pl.id),
+            playlistStore.getPlaylist(pl.id),
           );
           plTracks.push(...songs);
         } catch {}

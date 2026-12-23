@@ -11,6 +11,7 @@ import { writeFileAtomicSync } from '../util/atomic-file.js';
 import { shuffle } from '../util/shuffle.js';
 import { mapPool } from '../util/async-pool.js';
 import * as subsonic from '../music/subsonic.js';
+import * as playlistStore from '../music/playlists.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as dj from '../llm/dj.js';
 import * as library from '../music/library.js';
@@ -461,13 +462,13 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // shows' same-mood playlists into the pool (#642).
   if (poolMoods.length && allowsMoodPlaylistDiscovery({ hasPlaylistAnchor: !!show?.playlistIds?.length, playlistTracks: playlistPool?.tracks })) {
     try {
-      const playlists = await subsonic.getPlaylists();
+      const playlists = await playlistStore.getPlaylists();
       const matched = playlists.filter((p: any) =>
         poolMoods.some(m => p.name?.toLowerCase().includes(m.toLowerCase())));
       const tracks: any[] = [];
       for (const pl of matched.slice(0, 2)) {
         try {
-          const songs = await subsonic.getPlaylist(pl.id);
+          const songs = await playlistStore.getPlaylist(pl.id);
           tracks.push(...songs);
         } catch {}
       }

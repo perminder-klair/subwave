@@ -1667,6 +1667,15 @@ export const routerStatusSchema = z.object({
 
 export type RouterStatus = z.infer<typeof routerStatusSchema>;
 
+/** GET /internal/serving: what the router serves now, with no health probe. */
+export const routerServingSchema = z.object({
+  /** How many sources the served library is made of. */
+  sources: z.number(),
+  playlists: z.boolean(),
+});
+
+export type RouterServing = z.infer<typeof routerServingSchema>;
+
 export const routerTestResultSchema = z.object({
   ok: z.boolean().catch(false),
   state: z.enum(['healthy', 'unreachable', 'not-configured', 'error']).catch('error'),
@@ -3118,6 +3127,17 @@ export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 // with no ids, a patch that changes nothing, a generate with nothing to
 // generate from.
 
+// A playlist the station keeps itself (controller music/station-playlists.ts),
+// told from the music server's by its id alone. Longer than any router plugin's
+// id prefix may be (router host/ids.ts), so no source can publish one.
+export const STATION_PLAYLIST_PREFIX = 'station_';
+export function isStationPlaylistId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(STATION_PLAYLIST_PREFIX);
+}
+/** Where a new playlist is kept. */
+export const PLAYLIST_STORES = ['station', 'server'] as const;
+export type PlaylistStore = (typeof PLAYLIST_STORES)[number];
+
 export const playlistGenerationResultSchema = z.object({
   tracks: z.array(z.object({
     id: z.string(),
@@ -3290,6 +3310,10 @@ export const playlistSaveSchema = z.preprocess(
       .max(PLAYLIST_NAME_MAX, `name must be 1-${PLAYLIST_NAME_MAX} chars`),
     songIds: playlistIdList,
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    // Read on a create only: an existing playlist stays where it is. Absent (or
+    // anything else) leaves the choice to the station.
+    store: z.unknown().optional().transform((v): PlaylistStore | undefined =>
+      PLAYLIST_STORES.find((s) => s === v)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
     // All three are optional and lenient: a caller from before they existed
