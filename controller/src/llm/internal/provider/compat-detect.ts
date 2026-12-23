@@ -29,7 +29,11 @@ export interface CompatDetection {
   server: CompatServer | null;
   // One operator-readable line saying what was seen.
   evidence: string;
+  // When the server was last looked at, answered or not.
   at: number;
+  // The last look got no HTTP answer at all, so the mode is an earlier answer
+  // kept (detectCompatibleMode) or one read off the address or model id alone.
+  unreachable?: true;
 }
 
 // What a probe saw, as plain data so the classifier can be tested without a
@@ -153,7 +157,8 @@ export async function probeCompatibleServer(
     getJson(fetcher, `${root}/api/version`, headers, timeoutMs),
   ]);
   const list: any[] = Array.isArray(models.body?.data) ? models.body.data : [];
-  return classifyCompatibleServer({
+  const reachable = models.answered || props.answered || lmStudio.answered || ollama.answered;
+  const seen = classifyCompatibleServer({
     baseUrl,
     model: String(cfg.model || '').trim() || undefined,
     llamaCppProps: !!(props.ok && props.body && typeof props.body === 'object'
@@ -162,16 +167,17 @@ export async function probeCompatibleServer(
     ollamaVersion: !!(ollama.ok && typeof ollama.body?.version === 'string'),
     modelsOwnedBy: list.map(m => m?.owned_by).filter((o): o is string => typeof o === 'string'),
     modelIds: list.map(m => m?.id).filter((id): id is string => typeof id === 'string'),
-    reachable: models.answered || props.answered || lmStudio.answered || ollama.answered,
+    reachable,
   }, now());
+  return reachable ? seen : { ...seen, unreachable: true };
 }
 
 // ---------------------------------------------------------------------------
 // Cache. Keyed on what the answer depends on: the server and the model asked
 // for (the model id is itself evidence). A decided answer is kept an hour — a
-// server does not change kind under a station — and an undecided one is
-// retried after two minutes, so a server that was down at boot is classified
-// once it comes up.
+// server does not change kind under a station — and an undecided one, or one
+// made without reaching the server, is retried after two minutes, so a server
+// that was down at boot is classified once it comes up.
 // ---------------------------------------------------------------------------
 
 const DECIDED_TTL_MS = 60 * 60 * 1000;
@@ -186,17 +192,36 @@ function keyOf(cfg: any): string {
 
 function fresh(d: CompatDetection | undefined, now: number): boolean {
   if (!d) return false;
-  return now - d.at < (d.mode ? DECIDED_TTL_MS : UNDECIDED_TTL_MS);
+  return now - d.at < (d.mode && !d.unreachable ? DECIDED_TTL_MS : UNDECIDED_TTL_MS);
+}
+
+// A look that reached nothing says nothing about what the server is, so it never
+// replaces a decided answer: an outage at the hourly re-check used to drop the
+// `ollama` verdict, and the model went back to thinking for minutes after the
+// server returned (#2575). The rule is on reaching the server, not on the new
+// mode, because an unreachable public HTTPS address still classifies `hosted`.
+function afterLook(held: CompatDetection | undefined, seen: CompatDetection): CompatDetection {
+  if (!seen.unreachable || !held?.mode) return seen;
+  return {
+    ...held,
+    evidence: held.unreachable ? held.evidence : `${held.evidence} earlier; not reachable at the last check`,
+    at: seen.at,
+    unreachable: true,
+  };
 }
 
 // Probe now, sharing one in-flight probe per key. Resolves with the detection
-// and caches it; never rejects.
+// the leg now runs on and caches it; never rejects.
 export function detectCompatibleMode(cfg: any, opts: Parameters<typeof probeCompatibleServer>[1] = {}): Promise<CompatDetection> {
   const key = keyOf(cfg);
   const pending = inFlight.get(key);
   if (pending) return pending;
   const run = probeCompatibleServer(cfg, opts)
-    .then(d => { cache.set(key, d); return d; })
+    .then(seen => {
+      const d = afterLook(cache.get(key), seen);
+      cache.set(key, d);
+      return d;
+    })
     .finally(() => inFlight.delete(key));
   inFlight.set(key, run);
   return run;

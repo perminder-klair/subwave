@@ -16,7 +16,7 @@ import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
 import { attemptInFailoverPair, firstAnswerWatch, timedOutResendBarred } from '../core/retry-policy.js';
 import { FIRST_ANSWER_SHARE } from '../core/failover-policy.js';
-import { markFirstAnswerCut, stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
+import { markFirstAnswerCut, stripThinking, extractJson, leakedToolCallArgs, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
 import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps, declaresStableToolList } from '../provider/capabilities.js';
 import type { Leg } from '../provider/legs.js';
@@ -684,10 +684,12 @@ export async function djAgent({
             object = terminalObject;
           } else {
             // Salvage: some models end the forced loop emitting the answer as
-            // text/JSON instead of a `done` call. Parse and Zod-validate before
-            // giving up; only throw when there is no usable JSON either.
+            // text/JSON instead of a `done` call, or the call itself as text
+            // in the model's own syntax (Gemma 4, #2575). Parse and
+            // Zod-validate before giving up; only throw when neither is usable.
             try {
-              object = schema!.parse(JSON.parse(extractJson(stripThinking(result.text || ''))));
+              const reply = stripThinking(result.text || '');
+              object = schema!.parse(JSON.parse(leakedToolCallArgs(reply, 'done') ?? extractJson(reply)));
               lastVia = `${lastVia}:text`;
             } catch {
               const err = new Error('agent did not call the done tool before stopping') as AgentFailureError;
