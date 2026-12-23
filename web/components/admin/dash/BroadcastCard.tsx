@@ -7,7 +7,8 @@
 // itself, each a lamp key that is a switch, and the fallback playlist's
 // rebuild. A key is filled from the station's answer, never on the press: the
 // poll after the write moves it. The two halves always stack: at its widest on
-// the Dash the card is under 800 px, where side by side the switches' labels wrap.
+// the Dash the card has under 800 px inside, where side by side the switches'
+// labels wrap.
 
 import type { ReactNode } from 'react';
 import { Bot, Hand, Handshake, ListMusic, MessageSquareText, RefreshCw, type LucideIcon } from 'lucide-react';

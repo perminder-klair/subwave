@@ -83,6 +83,10 @@ import {
 import type { QueueMoveStep } from '../../lib/schemas.generated';
 import NowPlayingWaveform, { MixingDeskStatus } from './mixing-desk/NowPlayingWaveform';
 
+// Steer and Takeover sit right above Broadcast and Listeners, so the two rows
+// take one split and their gutters meet.
+const PAIRED_ROW = 'stack-mobile grid grid-cols-[1.45fr_1fr] gap-4';
+
 export default function DashPanel() {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
   const queryClient = useQueryClient();
@@ -625,14 +629,14 @@ export default function DashPanel() {
           segment, or pin a show. */}
       <SegmentsCard segments={segmentPads} skills={skillPads} busy={busy} />
       {/* Side by side at one height (the row stretches both). */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
+      <div className={PAIRED_ROW}>
         <SteerCard tz={tz} locale={locale} />
         <TakeoverCard tz={tz} locale={locale} />
       </div>
 
       {/* Who runs the station, and who is in the room: neither fills the page
-          alone. The Steer row's split, so the gutters meet: keep the two equal. */}
-      <div className="stack-mobile grid grid-cols-[1.45fr_1fr] gap-4">
+          alone. */}
+      <div className={PAIRED_ROW}>
         <BroadcastCard
           mode={q.mode}
           modeRecord={modeRecord ?? null}
