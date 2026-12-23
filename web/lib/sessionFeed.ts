@@ -70,6 +70,12 @@ export function isOperatorTurn(turn: SessionTurn | null | undefined): boolean {
   return turn?.role === 'event' && turn.kind === 'operator';
 }
 
+// A spoken line the operator stopped mid-way: its text is what was meant to be
+// said, not what listeners heard.
+export function isCutTurn(turn: SessionTurn | null | undefined): boolean {
+  return turn?.meta?.cut === true;
+}
+
 export function isCarriedTurn(turn: SessionTurn | null | undefined): boolean {
   return turn?.meta?.carried === true;
 }

@@ -72,7 +72,7 @@ import { showKeyAt } from './show-boundary.js';
 import { programmeShowKey } from './resume-show.js';
 import { TRANSITION_EFFECTS, type TransitionEffect } from '../settings/vocab.js';
 import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transitions.js';
-import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
+import { buildSeamRead, cutSpokenClip, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, isStreamOffAir, presentListeners, programmePaused, setStreamOffAir } from './listeners.js';
@@ -150,7 +150,7 @@ import {
   SKIP_ORDERED_MARKERS,
   SKIP_POLL_INTERVAL_MS,
 } from './skip-policy.js';
-import type { FadeRefusalReason, SkipRefusalReason } from '../schemas/dj.js';
+import type { FadeRefusalReason, SkipRefusalReason, StopSpeechRefusalReason } from '../schemas/dj.js';
 import * as fadePolicy from './fade-policy.js';
 import * as stemBlend from './stem-blend.js';
 import { clipQaSummary } from './clip-qa-log.js';
@@ -232,6 +232,11 @@ import {
   airVoiceExchange,
   batchExchangeDelivery,
   voiceBusy,
+  endSpeechHold,
+  speechBetweenLines,
+  speechHandoffLanded,
+  adoptSpeech,
+  speechSegment,
   measuredClipDurationMs,
   clipDurationMs,
   speechDurationMs,
@@ -250,7 +255,8 @@ import {
 } from './queue/voice-io.js';
 import { awaitIntroRender, IntroRenderTracker } from './queue/intro-render.js';
 import { playSource } from './play-source-policy.js';
-import { notifyQueued, notifySpoken } from './voice-events.js';
+import { pollVoiceMarker } from './queue/voice-marker.js';
+import { notifyCut, notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
@@ -706,6 +712,12 @@ class Queue {
   private readonly _speechForecasts = new Map<string, {
     voiceId: string; expectedAt: string; durationMs: number; text: string;
   }>();
+  /** The last line booked as aired, for a stop that lands while it is still
+   *  being said (stopSpeech). */
+  private _spoken: {
+    voiceId: string; kind: string; airedAt: number | null; bookedAt: number; clipMs: number;
+    turn: ReturnType<typeof session.appendTurn>; logEntry?: { message: string };
+  } | null = null;
   _overlayMixerStatus = async () => overlayMixerStatus(await liquidsoapControl.sendCommand('jingle_overlay_status'));
   _onMusicStartedForJingles = jingleShowSync.onMusicStarted;
   _bedCatalog = beds.catalog;
@@ -3832,10 +3844,16 @@ class Queue {
   }: SegmentDesc): Promise<boolean> {
     const airedAt = await handoff.aired;
     this._speechForecasts.delete(handoff.voiceId);
+    // Stopped before its first word, so there is nothing to book.
+    if (handoff.dropped?.()) {
+      if (kind === 'handoff') session.markHandoffAired();
+      return false;
+    }
     try {
       const safeText = normalizeForDisplay(text);
       const safeLogText = logText == null ? safeText : normalizeForDisplay(logText);
       this.log(kind, safeLogText);
+      const logEntry = this.djLog[0];
       // A handoff remains merely QUEUED until Liquidsoap's live-edge marker
       // confirms that it reached listeners. A multi-line handoff settles on
       // its final line only.
@@ -3846,7 +3864,7 @@ class Queue {
       const durationMs = Number.isFinite(handoff.clipMs) && handoff.clipMs > 0
         ? Math.round(handoff.clipMs)
         : null;
-      session.appendTurn({
+      const turn = session.appendTurn({
         role: 'segment',
         kind,
         text: safeText,
@@ -3858,6 +3876,9 @@ class Queue {
           ...(durationMs != null ? { durationMs } : {}),
         },
       });
+      if (kind !== 'jingle') {
+        this._spoken = { voiceId: handoff.voiceId, kind, airedAt, bookedAt: Date.now(), clipMs: handoff.clipMs, turn, logEntry };
+      }
       // An operator's press this line carried, beside it and with its stamp.
       recordSpokenPress(meta, airedAt);
       // An overlay ID gets the booth line and session turn every jingle gets,
@@ -3891,6 +3912,47 @@ class Queue {
       this.log('error', `Post-air bookkeeping failed: ${(err as Error).message}`);
       return true;
     }
+  }
+
+  // Stop speech (#2759): the mixer fades out what is being said and drops the
+  // rest of its segment, and the voice chain opens for whoever is next. The line
+  // that was cut keeps its place in the booth, marked and with the length that
+  // aired, and leaves the DJ's memory. A line it stopped before the first word
+  // was never said, so onSpoken books nothing for it.
+  // `stopped` says what the press ended: a line on air, a segment with nobody
+  // talking at that moment, or nothing, an earlier press having got there first.
+  async stopSpeech(): Promise<{ ok: true; stopped: 'line' | 'segment' | 'already' } | { ok: false; reason: StopSpeechRefusalReason }> {
+    if (programmePaused()) return { ok: false, reason: 'programme-paused' };
+    await speechHandoffLanded();
+    const answer = await liquidsoapControl.stopSpeechOnAir();
+    if (answer === 'paused') return { ok: false, reason: 'programme-paused' };
+    if (answer === 'unsupported') return { ok: false, reason: 'mixer-too-old' };
+    if (answer === 'busy') return { ok: true, stopped: 'already' };
+    const betweenLines = answer === 'idle' && speechBetweenLines();
+    if (answer === 'idle' && !betweenLines) return { ok: false, reason: 'no-speech' };
+    if (answer === 'error') throw new Error('the mixer could not stop the speech');
+    const now = Date.now();
+    // The marker is polled, so a line that has just started may not be booked
+    // yet. Read it now, and let onSpoken book it before its hold is given up.
+    pollVoiceMarker();
+    await new Promise(resolve => setImmediate(resolve));
+    endSpeechHold();
+    const line = this._spoken;
+    const startedAt = line ? line.airedAt ?? line.bookedAt : 0;
+    const midLine = !!line && now < startedAt + line.clipMs;
+    if (line && midLine) {
+      const heardMs = line.airedAt != null ? Math.max(0, now - line.airedAt) : null;
+      if (line.turn) session.cutSpokenTurn(line.turn, heardMs);
+      if (line.logEntry) line.logEntry.message += ' (cut short by the operator)';
+      if (heardMs != null) cutSpokenClip(line.voiceId, heardMs);
+      notifyCut(line.voiceId, now);
+    }
+    // A handoff's later lines are not coming, and it would hold back every other
+    // segment until they did.
+    if (line?.kind === 'handoff' && (betweenLines || midLine)) session.markHandoffAired();
+    this._spoken = null;
+    this.log('scheduler', 'speech stopped by operator');
+    return { ok: true, stopped: midLine ? 'line' : 'segment' };
   }
 
   // Air a short multi-voice exchange (guest-show banter): every line renders
@@ -4024,7 +4086,10 @@ class Queue {
     // An operator's segment or skill rides the exchange's first line.
     segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
     if (!batchExchangeDelivery()) {
+      const segment = speechSegment(rendered.length);
+      let handedOver = 0;
       for (const [index, l] of rendered.entries()) {
+        if (segment.stopped) break;
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
           this.log('scheduler', `Dropped ${kind} exchange — the show handoff completed while it rendered`);
           return { accepted: false, reason: 'boundary-taken' };
@@ -4033,15 +4098,18 @@ class Queue {
           const handoff = await this._airVoice(config.liquidsoap.sayFile, l.wavPath, l.text, voiceGainDb(kind, l.persona), {
             onQueued: q => this.onQueued(q, segs[index]),
             beforeWrite: micAllows,
+            segment,
           });
+          if (!handoff && segment.stopped) break;
           if (!handoff) return micRefused();
+          handedOver = index + 1;
           this.onSpoken(handoff, segs[index]);
         } catch (err) {
           this.log('error', `Exchange line failed to air: ${(err as Error).message}`);
         }
       }
       webhooks.notify('dj.say', {
-        text: rendered.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
+        text: (segment.stopped ? rendered.slice(0, handedOver) : rendered).map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
         kind,
       });
       return { accepted: true };
@@ -4055,6 +4123,7 @@ class Queue {
     }
     let droppedForHandoff = false;
     let droppedForMic = false;
+    const segment = speechSegment(rendered.length);
     let handoffs: (VoiceHandoff | null)[];
     try {
       handoffs = await this._airExchange(
@@ -4081,6 +4150,7 @@ class Queue {
             return false;
           },
           onWriteError: err => this.log('error', `Exchange line failed to air: ${(err as Error).message}`),
+          segment,
         },
       );
     } catch (err) {
@@ -4095,7 +4165,7 @@ class Queue {
     // One webhook for the whole exchange — per-line events would read as five
     // separate segments to a Discord pipe.
     webhooks.notify('dj.say', {
-      text: rendered.map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
+      text: (segment.stopped ? rendered.filter((_, i) => handoffs[i]) : rendered).map(l => `${l.persona?.name || 'DJ'}: ${l.text}`).join('\n'),
       kind,
     });
     return { accepted: true };
@@ -4634,12 +4704,15 @@ class Queue {
         this.log('error', `Air pending voice failed: ${(err as Error).message}`);
       }
     } else {
+      const segment = speechSegment(clips.length);
       for (const clip of clips) {
+        if (segment.stopped) break;
         try {
           const seg = segFor(clip);
           const handoff = await this._airVoice(config.liquidsoap.introFile, clip.wavPath, clip.text, voiceGainDb(p.kind, clip.persona), {
             onQueued: q => this.onQueued(q, seg),
             beforeWrite: micAllows,
+            segment,
           });
           if (!handoff) break;
           completions.push(this.onSpoken(handoff, seg));
@@ -4857,10 +4930,19 @@ class Queue {
     const liveDaypart = getClockContext().spokenDaypart;
     const liveSessionId = session.getSession()?.id ?? null;
     const skipped = new Set<string>();
+    // One press is one segment, so stopping an exchange placed here drops its
+    // other lines and leaves the next press.
+    let segment = speechSegment();
+    let segmentId: string | null = null;
     for (const drop of item.drops ?? []) {
       const line = drop.line;
       const what = line ? 'A line' : 'A voice drop';
       if (skipped.has(drop.id)) continue;
+      if (drop.id !== segmentId) {
+        segment = speechSegment((item.drops ?? []).filter(d => d.id === drop.id).length);
+        segmentId = drop.id;
+      }
+      if (segment.stopped) continue;
       if (!existsSync(drop.wavPath)) {
         this.log('error', `${what} placed before "${item.track?.title}" lost its file, so it did not air`);
         continue;
@@ -4892,7 +4974,10 @@ class Queue {
             persona: null,
           };
       try {
-        const handoff = await this._airVoice(targetFile, drop.wavPath, text, line ? line.gainDb : 0, { onQueued: q => this.onQueued(q, seg) });
+        const handoff = await this._airVoice(targetFile, drop.wavPath, text, line ? line.gainDb : 0, {
+          onQueued: q => this.onQueued(q, seg), beforeWrite: () => true, segment,
+        });
+        if (!handoff) continue;
         void this.onSpoken(handoff, seg);
         // Not awaited, as the say route's own effect never was: the next clip
         // does not wait on it, and its failure is not the line's.
@@ -7656,16 +7741,17 @@ class Queue {
           );
         }
 
+        const segment = speechSegment();
         const started = observed.phase === 'started'
           ? Promise.resolve(observed.startedAt)
-          : waitForPauseVoiceStarted(deliveryId, waitMs);
+          : waitForPauseVoiceStarted(deliveryId, waitMs, { givenUp: () => segment.stopped });
         let handoff: VoiceHandoff;
         if (observed.phase === 'published' || observed.phase === 'accepted' || observed.phase === 'started') {
-          handoff = {
+          [handoff] = adoptSpeech(config.liquidsoap.sayFile, [{
             voiceId: deliveryId,
             clipMs: clipDurationMs(clip.wavPath, clip.text),
             aired: started,
-          };
+          }], segment);
           this.log('scheduler', `Pause-and-talk ${p.kind} recovery observed voice ${observed.phase} — not republishing ${deliveryId}`);
         } else {
           handoff = await this._airVoice(
@@ -7678,6 +7764,7 @@ class Queue {
               pauseDeliveryId: deliveryId,
               airMarkerPromise: started,
               onQueued: q => this.onQueued(q, seg),
+              segment,
             },
           );
           if (p.sfx) {
@@ -7691,7 +7778,13 @@ class Queue {
           // Once a stable id was published or accepted, retrying is the one
           // action that can make it play twice. Give up ownership without a
           // second handoff; a healthy mixer always supplies the start marker.
-          this.log('error', `Pause-and-talk voice ${deliveryId} did not produce a start acknowledgement — not republishing`);
+          // Stopped before its first word (#2759), a handoff is settled: left
+          // open, it would hold back every other segment.
+          if (handoff.dropped?.()) {
+            if (p.kind === 'handoff') session.markHandoffAired();
+          } else {
+            this.log('error', `Pause-and-talk voice ${deliveryId} did not produce a start acknowledgement — not republishing`);
+          }
           if (this._pendingVoice === p) this._pendingVoice = null;
           await discardPauseTalkCommit();
           p.onCompleted?.(false);
@@ -7780,9 +7873,14 @@ class Queue {
         ownedThrough = await waitForPauseExchangeClaim(ids, PAUSE_TALK_RECOVERY_AMBIGUITY_MS);
       }
       published = ownedThrough >= 0;
-      const handoffs: (VoiceHandoff | null)[] = ids.map((id, index) => index <= ownedThrough
-        ? { voiceId: id, clipMs: clipDurationMs(p.clips[index].wavPath, p.clips[index].text), aired: waitForPauseLineStarted(ids, index, waitMs) }
-        : null);
+      const segment = speechSegment(ids.length);
+      const handoffs: (VoiceHandoff | null)[] = ids.map(() => null);
+      const owned = adoptSpeech(config.liquidsoap.sayFile, ids.slice(0, ownedThrough + 1).map((id, index) => ({
+        voiceId: id,
+        clipMs: clipDurationMs(p.clips[index].wavPath, p.clips[index].text),
+        aired: waitForPauseLineStarted(ids, index, waitMs, { givenUp: () => segment.stopped }),
+      })), segment);
+      for (const [index, handoff] of owned.entries()) handoffs[index] = handoff;
       if (ownedThrough >= 0) {
         this.log('scheduler', `Pause-and-talk ${p.kind} recovery observed the mixer owning ${ownedThrough + 1} of ${ids.length} lines — not republishing them`);
       }
@@ -7798,6 +7896,7 @@ class Queue {
         this.log('error', `Pause-and-talk ${p.kind} line ${ownedThrough + missing + 2} of ${ids.length} was reaped before release — the rest of the exchange is dropped`);
         rest = rest.slice(0, missing);
       }
+      segment.linesLeft = rest.length;
       if (rest.length) {
         const written = await this._airExchange(
           config.liquidsoap.sayFile,
@@ -7809,7 +7908,7 @@ class Queue {
               gainDb: voiceGainDb(p.kind, clip.persona),
               voiceId: ids[index],
               pauseDeliveryId: ids[index],
-              awaitAir: () => waitForPauseLineStarted(ids, index, waitMs),
+              awaitAir: () => waitForPauseLineStarted(ids, index, waitMs, { givenUp: () => segment.stopped }),
               onQueued: q => this.onQueued(q, segs[index]),
             };
           }),
@@ -7826,6 +7925,7 @@ class Queue {
               }
             },
             onWriteError: err => this.log('error', `Pause-and-talk ${p.kind} line failed to air: ${(err as Error).message}`),
+            segment,
           },
         );
         for (const [offset, handoff] of written.entries()) handoffs[ownedThrough + 1 + offset] = handoff;
@@ -7833,6 +7933,7 @@ class Queue {
 
       let aired = false;
       for (const [index, handoff] of handoffs.entries()) {
+        if (!handoff && segment.stopped) break;
         if (!handoff) {
           this.log('error', `Pause-and-talk ${p.kind} line ${index + 1} of ${ids.length} never reached the mixer — the rest of the exchange is dropped`);
           break;
@@ -7840,6 +7941,7 @@ class Queue {
         // Booked before a restart, so it aired: its start was what booked it.
         if (index < spoken) { aired = true; continue; }
         const airedAt = await handoff.aired;
+        if (airedAt == null && handoff.dropped?.()) break;
         if (airedAt == null) {
           // As for one voice: once an id is published or accepted, a retry is
           // the one action that can make it play twice.
@@ -7853,10 +7955,11 @@ class Queue {
       if (aired) {
         // One webhook for the whole exchange, as deliverExchange sends it.
         webhooks.notify('dj.say', {
-          text: p.clips.map(c => `${c.persona?.name || 'DJ'}: ${c.text}`).join('\n'),
+          text: (segment.stopped ? p.clips.slice(0, p.pauseSpokenLines) : p.clips).map(c => `${c.persona?.name || 'DJ'}: ${c.text}`).join('\n'),
           kind: p.kind,
         });
       }
+      if (segment.stopped && p.kind === 'handoff') session.markHandoffAired();
       p.pauseAcknowledgedAt = Date.now();
       await writePauseTalkCommit(p);
       if (this._pendingVoice === p) this._pendingVoice = null;

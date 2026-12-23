@@ -141,7 +141,7 @@ const PAYLOADS: PayloadDoc[] = [
   },
   {
     event: 'voice.end',
-    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer.',
+    blurb: 'The close of the window opened by voice.start — same `voiceId`, fired when the clip finishes. Derived from the measured duration, so it needs no second look at the mixer. If the operator stops the line it fires at once, with `cut: true` and the length that aired.',
     json: `{
   "event": "voice.end",
   "t": "2026-06-02T19:08:01.190Z",

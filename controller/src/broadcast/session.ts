@@ -434,6 +434,16 @@ export function appendTurn({ role, kind, text, meta = {} }: { role: string; kind
   return turn;
 }
 
+// The operator stopped this spoken line `heardMs` in (#2759). The booth keeps its
+// words, marked as cut and with the length that aired; prompts lose it
+// (prompt-memory.ts withheldFromPrompts).
+export function cutSpokenTurn(turn: { meta?: TurnMeta }, heardMs: number | null) {
+  // Unmeasured, the length is left out: the clip's own would say it aired whole.
+  const { durationMs: _whole, ...meta } = turn.meta ?? {};
+  turn.meta = { ...meta, cut: true, ...(heardMs != null ? { durationMs: heardMs } : {}) };
+  schedulePersist();
+}
+
 // Start a fresh session for the current context.
 export function start(ctx: SessionContext, handoff: string | null = null): Session {
   _resumedQueuedHandoff = false;

@@ -9,6 +9,7 @@ import { actorName } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { MIX_DROP_REASON_LABELS, seamAskBodySchema, type SeamAskBody, type SeamAskRefusal } from '../schemas/transitions.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
+import { readBoothFeed } from '../broadcast/booth-feed.js';
 import * as blocklist from '../music/blocklist.js';
 import { audioUpload, zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -74,6 +75,7 @@ import {
   fadeBodySchema,
   type FadeBody,
   type FadeRefusalReason,
+  type StopSpeechRefusalReason,
   QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT,
   QUEUE_BLOCK_MAX_TRACKS,
   type QueueBlockBody,
@@ -1100,6 +1102,13 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
   }
 });
 
+// The console's booth feed: GET /session, plus the lines the operator stopped,
+// marked `meta.cut` (#2759). Listeners never get those, so they can't ride the
+// public read.
+router.get('/dj/session', requireAdmin, (_req, res) => {
+  res.json(readBoothFeed('operator'));
+});
+
 // Fade out now (S7, perminder-klair/subwave-pro#54; rules in
 // broadcast/fade-policy.ts, the ramp in radio.liq's FADE OUT NOW block). Ends
 // the track on air with a fade instead of skip's hard cut: the mixer ramps the
@@ -1138,6 +1147,34 @@ router.post('/dj/fade', requireAdmin, operatorOnAir, validateBody(fadeBodySchema
     res.json({ ok: true, fade: result.fade, next: result.next });
   } catch (err) {
     queue.log('error', `/dj/fade failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+// Stop speech (#2759; the fade in radio.liq's STOP SPEECH block). Fades out what
+// the DJ is saying and drops the rest of that segment; the song plays on, and a
+// pause-and-talk break or a bed gives way to the next one. Sound effects and an
+// over-music jingle ID are left alone. No body.
+// 200 { ok }. 409 { error, reason } when nothing was stopped, 503 on a mixer
+// without the command. Admin only; a token needs the `air` scope.
+const STOP_SPEECH_REFUSAL_MESSAGES: Record<StopSpeechRefusalReason, string> = {
+  'no-speech': 'nothing is being said right now, so nothing was stopped',
+  'programme-paused': 'the programme is paused (nobody is listening, or the station is off air), so nothing was stopped',
+  'mixer-too-old': 'the mixer cannot stop speech: rebuild the broadcast image (docker compose up -d --build broadcast)',
+};
+
+router.post('/dj/speech/stop', requireAdmin, operatorOnAir, async (_req, res) => {
+  try {
+    const result = await queue.stopSpeech();
+    if (!result.ok) {
+      return res.status(result.reason === 'mixer-too-old' ? 503 : 409)
+        .json({ error: STOP_SPEECH_REFUSAL_MESSAGES[result.reason], reason: result.reason });
+    }
+    // One booth line per stop: a second press while it fades stops nothing more.
+    if (result.stopped !== 'already') recordOperatorPress({ action: 'stop-speech', midLine: result.stopped === 'line' });
+    res.json({ ok: true });
+  } catch (err) {
+    queue.log('error', `/dj/speech/stop failed: ${(err as Error).message}`);
     res.status(502).json({ error: (err as Error).message });
   }
 });

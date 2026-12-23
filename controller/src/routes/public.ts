@@ -21,9 +21,9 @@ import { currentStarve } from '../broadcast/music-starve.js';
 import { advertisedBufferSeconds } from '../broadcast/stream-mounts.js';
 import { getSetupStatusSync } from '../setup/firstRun.js';
 import { advertisedMounts } from '../setup/hosted.js';
-import { clockDisplay, getStationTimezone, zonedParts } from '../time.js';
-import { composeBoothFeed } from '../broadcast/booth-carry.js';
-import { publicQueueState, publicSessionTurn } from '../util/public-feed.js';
+import { getStationTimezone } from '../time.js';
+import { readBoothFeed } from '../broadcast/booth-feed.js';
+import { publicQueueState } from '../util/public-feed.js';
 import { publicRequestsState, requestsClosureNow } from '../util/requests-open.js';
 import { listThemesAnnotated, DEFAULT_THEME_ID } from '../themes.js';
 import { listCommunitySkills } from '../skills/loader.js';
@@ -750,23 +750,10 @@ router.get('/themes', async (req, res) => {
 // `kind: 'show-boundary'` separator lead the feed, so a passive display does
 // not go blank at a show boundary (#1690). Display only; `session` still
 // describes the live session alone. Each turn's meta is reduced to what a
-// booth renders (util/public-feed.ts); agent tool trails stay internal.
+// booth renders (util/public-feed.ts); agent tool trails stay internal, and a
+// line the operator stopped is left out whole (#2759).
 router.get('/session', (req, res) => {
-  const s = session.getSession();
-  if (!s) return res.json({ session: null, messages: [] });
-  res.json({
-    session: {
-      id: s.id,
-      kind: s.kind,
-      key: s.key,
-      startedAt: s.startedAt,
-      show: s.show?.name || null,
-    },
-    messages: composeBoothFeed(s, Date.now(), (at) => {
-      const p = zonedParts(new Date(at));
-      return clockDisplay(p.hour, p.minute, settings.get().locale === 'en-US');
-    }).slice(-120).map(publicSessionTurn),
-  });
+  res.json(readBoothFeed('listener'));
 });
 
 // The shipped community skill catalog, browse-only. Never throws; an empty

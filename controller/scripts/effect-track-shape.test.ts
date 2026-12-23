@@ -166,7 +166,9 @@ test('liquidsoap/radio.liq: the three ducks run on the bus track, under one muxe
   // pins). The 2.5 stdlib's `on_select`/`to_special({starting})` form passes
   // 2.4.6's --check but is not what 2.4.6 runs, so it must not creep in
   // until the image moves to 2.5.
-  assert.ok(def.includes('special = fade.scale(c(special_volume), special)'), 'the special gain is the stdlib fade.scale');
+  // `special_gain` (Stop speech) is multiplied into that one gain: a source-level
+  // amplify of its own around each speech layer would double the walk below it.
+  assert.ok(def.includes('special_level = c(special_volume)\n  special = fade.scale(fun () -> special_level() * special_gain(), special)'), 'the special gain is the stdlib fade.scale');
   assert.ok(def.includes('transitions=[to_special, to_blank],'), 'the ramps run as the fallback transitions');
   assert.ok(def.includes('[special, blank()]'), 'the blank() fallthrough keeps the special leg ready');
   assert.ok(!def.includes('on_select'), 'not the 2.5 stdlib on_select form');

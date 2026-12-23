@@ -383,7 +383,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The current DJ session header plus a bounded tail (last 120) of its ' +
           'chat-history turns ({ t, role, kind, text }). Powers the player Booth ' +
-          'feed. Returns nulls when no session is live.',
+          'feed. A spoken line the operator stopped is left out (GET /dj/session ' +
+          'has it). Returns nulls when no session is live.',
         auth: 'none',
         responseExample: {
           session: { id: 'auto:evening:nocturnal:1720000000', kind: 'auto', startedAt: 1720000000000, show: null },
@@ -639,6 +640,33 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'bed-on-air, break-on-air) and nothing skipped unless that track is ' +
           'still the one on air. No body: ends whatever is on air. Either way, 409 ' +
           'with programme-paused while the station is idle-paused or off air.',
+        auth: 'admin',
+        mutatesAir: true,
+        responseExample: { ok: true },
+      },
+      {
+        method: 'GET',
+        path: '/dj/session',
+        summary: 'Session feed for the operator',
+        description:
+          'GET /session with the spoken lines the operator stopped still in it, each ' +
+          'marked `meta.cut: true` with the length that aired as `meta.durationMs`.',
+        auth: 'admin',
+        responseExample: {
+          session: { id: 'auto:evening:nocturnal:1720000000', kind: 'auto', startedAt: 1720000000000, show: null },
+          messages: [{ t: 1720000000000, role: 'segment', kind: 'weather', text: 'Rain by six, and...', meta: { cut: true, durationMs: 2400 } }],
+        },
+      },
+      {
+        method: 'POST',
+        path: '/dj/speech/stop',
+        summary: 'Stop what the DJ is saying',
+        description:
+          'Fade out the speech on air and drop the rest of that segment. The song ' +
+          'plays on; a pause-and-talk break or an instrumental bed gives way to the ' +
+          'next song. Sound effects are left alone. No body. 409 with a `reason` ' +
+          '(no-speech, programme-paused) and nothing stopped, or 503 ' +
+          'mixer-too-old on a broadcast image without the command.',
         auth: 'admin',
         mutatesAir: true,
         responseExample: { ok: true },
