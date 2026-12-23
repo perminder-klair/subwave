@@ -157,11 +157,12 @@ export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'pa
 }
 
 // Stop speech (#2759, radio.liq `speech_stop`): fade out the clip on air and
-// drop the rest of its segment. 'idle' when the mixer is saying nothing; the
-// rest as fadeOutTrack.
-export async function stopSpeechOnAir(): Promise<'ok' | 'idle' | 'paused' | 'unsupported' | 'error'> {
+// drop the rest of its segment. 'idle' when the mixer is saying nothing, 'busy'
+// when an earlier press is already stopping it; the rest as fadeOutTrack.
+export async function stopSpeechOnAir(): Promise<'ok' | 'busy' | 'idle' | 'paused' | 'unsupported' | 'error'> {
   const reply = (await sendCommand('speech_stop', 2000)).trim();
   if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
   if (reply === 'IDLE') return 'idle';
   if (reply === 'PAUSED') return 'paused';
   if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';

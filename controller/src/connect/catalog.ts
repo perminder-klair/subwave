@@ -383,7 +383,8 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         description:
           'The current DJ session header plus a bounded tail (last 120) of its ' +
           'chat-history turns ({ t, role, kind, text }). Powers the player Booth ' +
-          'feed. Returns nulls when no session is live.',
+          'feed. A spoken line the operator stopped is left out (GET /dj/session ' +
+          'has it). Returns nulls when no session is live.',
         auth: 'none',
         responseExample: {
           session: { id: 'auto:evening:nocturnal:1720000000', kind: 'auto', startedAt: 1720000000000, show: null },
@@ -642,6 +643,19 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
         auth: 'admin',
         mutatesAir: true,
         responseExample: { ok: true },
+      },
+      {
+        method: 'GET',
+        path: '/dj/session',
+        summary: 'Session feed for the operator',
+        description:
+          'GET /session with the spoken lines the operator stopped still in it, each ' +
+          'marked `meta.cut: true` with the length that aired as `meta.durationMs`.',
+        auth: 'admin',
+        responseExample: {
+          session: { id: 'auto:evening:nocturnal:1720000000', kind: 'auto', startedAt: 1720000000000, show: null },
+          messages: [{ t: 1720000000000, role: 'segment', kind: 'weather', text: 'Rain by six, and...', meta: { cut: true, durationMs: 2400 } }],
+        },
       },
       {
         method: 'POST',

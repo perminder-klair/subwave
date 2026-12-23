@@ -2976,8 +2976,9 @@ end
 # air and the music comes back up. One gain on both speech layers, after the mic
 # chain so the compressor can't lift the tail back up: 1 except while a stop
 # runs, when it ramps to 0 and holds there until the `speech_stop` command has
-# dropped the clips. Its own gain, never fade.out (edge_fade, above). The clock is
-# the wall's, as the operator fade's is.
+# dropped the clips. It rides each layer's own duck (`special_gain`, DUCKING
+# below), so it adds no source to the chain. Its own gain, never fade.out
+# (edge_fade, above). The clock is the wall's, as the operator fade's is.
 SPEECH_STOP_FADE_SEC = 0.3
 speech_stop_at = ref(-1.)
 
@@ -2994,8 +2995,8 @@ end
 # audio/clip-level.ts), the same mechanism as the
 # music bus. BEFORE mic_chain so the fixed-threshold compressor sees a levelled
 # input; the un-annotated lead-in plays at unity.
-voice = amplify(override=null, speech_stop_gain, mic_chain(amplify(override="liq_amplify", 1., edge_fade(voice_queue))))
-intro = amplify(override=null, speech_stop_gain, mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override=null, intro_overlay_gain, intro_queue)))))
+voice = mic_chain(amplify(override="liq_amplify", 1., edge_fade(voice_queue)))
+intro = mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override=null, intro_overlay_gain, intro_queue))))
 
 # SAFETY — the dead-air guard. `emergency` is an always-ready, non-silent
 # single, so the broadcast never has nothing to pull.
@@ -3103,6 +3104,9 @@ music_bus =
 #     the normal side is `track.audio.amplify(override=null, c(normal_volume),
 #     normal)`, the track form of the same `amplify(override=null, ...)`
 #     that `fade.scale` is;
+#   * `~special_gain` is added: a second gain on the special side, multiplied
+#     into the level its `fade.scale` already applies, so it costs no operator.
+#     Stop speech (above) rides it; at its default of 1 nothing changes;
 #   * `mkfade(..., normal)` becomes `mkfade(..., clock)`: mkfade reads only
 #     `source.time`, the clock's time whatever source it is given;
 #   * the final `add(normalize=false, [normal, special])` becomes
@@ -3134,7 +3138,7 @@ music_bus =
 # scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
 # misfired (2 of 12 cases, none with the stdlib's); it now times from the
 # stinger. Nothing on air reads that order.
-def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
+def smooth_add_track(~duration, ~p, ~clock, ~special_gain=fun () -> 1., ~normal, ~special) =
   p = getter.function(p)
   last_p = ref(p())
 
@@ -3148,7 +3152,8 @@ def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   end
 
   special_volume = ref(fun () -> 0.)
-  special = fade.scale(c(special_volume), special)
+  special_level = c(special_volume)
+  special = fade.scale(fun () -> special_level() * special_gain(), special)
   normal_volume = ref(fun () -> 1.)
   normal = track.audio.amplify(override=null, c(normal_volume), normal)
 
@@ -3184,6 +3189,7 @@ ducked = smooth_add_track(
   clock=music_bus,
   # Fade out now (above): 1 except while an operator fade runs.
   normal=track.audio.amplify(override=null, fade_out_gain, bus_tracks.audio),
+  special_gain=speech_stop_gain,
   special=voice
 )
 
@@ -3193,6 +3199,7 @@ radio = smooth_add_track(
   p={duck_intro()},   # 0.30 default, ~-10 dB
   clock=music_bus,
   normal=ducked,
+  special_gain=speech_stop_gain,
   special=intro
 )
 
@@ -4129,8 +4136,8 @@ server.register(
 # The song plays on, except under a pause-and-talk break or a bed: those are on
 # air only to carry the words, so the next song starts.
 #
-# OK once the fade has started, IDLE when nothing is being said, PAUSED while the
-# programme is frozen, as `skip`.
+# OK once the fade has started, BUSY while one already runs, IDLE when nothing is
+# being said, PAUSED while the programme is frozen, as `skip`.
 def voice_waiting() =
   source.remaining(voice_queue) > 0. or list.length(voice_queue.queue()) > 0
 end
@@ -4176,7 +4183,7 @@ server.register(
     if programme_paused() then
       "PAUSED"
     elsif speech_stop_at() >= 0. then
-      "OK"
+      "BUSY"
     elsif not in_voice and not in_intro then
       "IDLE"
     else

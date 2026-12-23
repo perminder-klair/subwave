@@ -2,7 +2,8 @@
 // scripts/liquidsoap-stop-speech.py). What regresses here does so on air:
 //
 //  - A stop marks the line on air as cut, with the length that aired, takes it
-//    out of the DJ's prompts, and ends its voice window early.
+//    out of the DJ's prompts and every listener's feed, and ends its voice
+//    window early.
 //  - A line stopped before its first word is booked nowhere.
 //  - The rest of an exchange is never written, delivered line by line or as one
 //    batch, and a press between two speakers still stops it.
@@ -30,12 +31,14 @@ const commands: string[] = [];
 let stopReply: 'speech' | 'ERROR: unknown command, type "help" to get a list of commands.' = 'speech';
 /** The clips the fake mixer holds, the first of them on air. */
 let playing: string[] = [];
+/** An earlier stop is still fading. */
+let fading = false;
 const mixer = createServer(socket => socket.once('data', data => {
   const cmd = data.toString().trim();
   commands.push(cmd);
   let reply = 'OK';
   if (cmd.startsWith('speech_stop')) {
-    reply = stopReply !== 'speech' ? stopReply : playing.length ? 'OK' : 'IDLE';
+    reply = stopReply !== 'speech' ? stopReply : fading ? 'BUSY' : playing.length ? 'OK' : 'IDLE';
     if (reply === 'OK') playing = [];
   }
   socket.end(`${reply}\r\nEND\r\n`);
@@ -55,13 +58,13 @@ const settings = await import('../src/settings.js');
 const session = await import('../src/broadcast/session.js');
 const listeners = await import('../src/broadcast/listeners.js');
 const { withheldFromPrompts } = await import('../src/broadcast/prompt-memory.js');
-const { publicSessionTurn } = await import('../src/util/public-feed.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { resetVoiceMarkers } = await import('../src/broadcast/queue/voice-marker.js');
 const { voiceBusy } = await import('../src/broadcast/queue/voice-io.js');
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { default: express } = await import('express');
 const { router: djRouter } = await import('../src/routes/dj.js');
+const { router: publicRouter } = await import('../src/routes/public.js');
 
 await settings.load();
 const q = queue as any;
@@ -94,6 +97,7 @@ const pump = setInterval(() => {
 const app = express();
 app.use(express.json());
 app.use(djRouter);
+app.use(publicRouter);
 const http = await listen(app);
 
 after(async () => {
@@ -114,6 +118,8 @@ async function until(what: string, pred: () => boolean, ms = 5_000) {
   }
 }
 const spoken = () => session.getSession()!.messages.filter((m: any) => m.role === 'segment') as any[];
+const pressLines = () => session.getSession()!.messages.filter((m: any) => m.kind === 'operator').map((m: any) => m.text);
+const feed = async (path: string) => (await (await fetch(`${http.url}${path}`)).json() as any).messages as any[];
 async function stop() {
   const res = await fetch(`${http.url}/dj/speech/stop`, { method: 'POST' });
   return { status: res.status, body: await res.json() as any };
@@ -125,6 +131,7 @@ beforeEach(async () => {
   commands.length = 0;
   taken.length = 0;
   playing = [];
+  fading = false;
   silent = false;
   taking = true;
   stopReply = 'speech';
@@ -154,10 +161,40 @@ test('a stop cuts the line on air: marked, timed and out of the DJ memory', asyn
   assert.ok(turn.meta.durationMs >= 300 && turn.meta.durationMs < 3_000, `${turn.meta.durationMs} ms aired`);
   assert.equal(withheldFromPrompts(turn), true);
   assert.equal(JSON.stringify(session.windowMessages()).includes('piece of news'), false);
-  assert.equal(publicSessionTurn(turn).meta.cut, true);
   assert.ok(queue.djLog.some((e: any) => /piece of news.*cut short by the operator/.test(e.message)));
   const line = session.getSession()!.messages.find((m: any) => m.kind === 'operator') as any;
   assert.equal(line.meta.action, 'stop-speech');
+  assert.deepEqual(pressLines(), ['The DJ was stopped mid-line by the operator']);
+});
+
+test('a stopped line leaves the listener feed, with the pick note that quotes it, and stays in the console', async () => {
+  session.appendTurn({ role: 'dj', kind: 'pick', text: 'A warm one for the rain.', meta: { trackId: 't1', say: 'Nova: Words that must   not stand.' } });
+  session.appendTurn({ role: 'dj', kind: 'request', text: 'Words that must not stand.', meta: { requester: 'Sam' } });
+  await queue.announce('Words that must not stand.', 'weather');
+  await until('the line', () => spoken().length === 1);
+  assert.ok(JSON.stringify(await feed('/session')).includes('must not stand'), 'published while it airs');
+  await stop();
+
+  const heard = await feed('/session');
+  assert.equal(/must\s+not stand/.test(JSON.stringify(heard)), false);
+  assert.equal(heard.some(t => t.role === 'segment'), false);
+  assert.ok(heard.some(t => t.text === 'A warm one for the rain.'), 'the pick itself stays');
+  assert.ok(heard.some(t => t.kind === 'operator'), 'and so does the press');
+
+  const line = (await feed('/dj/session')).find(t => t.role === 'segment');
+  assert.equal(line.text, 'Words that must not stand.');
+  assert.equal(line.meta.cut, true);
+});
+
+test('a second press while the first is fading writes no second line', async () => {
+  await queue.announce('Said once.', 'weather');
+  await until('the line', () => spoken().length === 1);
+  assert.equal((await stop()).status, 200);
+  const { durationMs } = spoken()[0].meta;
+  fading = true;
+  assert.deepEqual(await stop(), { status: 200, body: { ok: true } });
+  assert.equal(pressLines().length, 1);
+  assert.equal(spoken()[0].meta.durationMs, durationMs);
 });
 
 test('the next segment airs about a second later, not after the stopped clip', async () => {
@@ -234,6 +271,7 @@ test('a press between two speakers stops the exchange, and marks no finished lin
   await sleep(300);
   assert.equal(taken.length, 1);
   assert.equal(spoken()[0].meta.cut, undefined);
+  assert.deepEqual(pressLines(), ['The DJ was stopped by the operator'], 'nobody was mid-line');
 });
 
 test('a handoff stopped between its two presenters is settled', async () => {
@@ -288,9 +326,9 @@ test('nothing being said, an older mixer and an idle pause refuse and change not
 test('radio.liq: one gain on both speech layers, and a stop that always lets it back up', () => {
   const liq = readFileSync(new URL('../../liquidsoap/radio.liq', import.meta.url), 'utf8');
   for (const layer of ['voice', 'intro']) {
-    assert.match(liq, new RegExp(`^${layer} = amplify\\(override=null, speech_stop_gain, mic_chain\\(`, 'm'));
+    assert.ok(liq.includes(`special_gain=speech_stop_gain,\n  special=${layer}\n`), `${layer} rides the stop gain on its own duck`);
   }
-  assert.equal(liq.includes('sfx = amplify(override=null, speech_stop_gain'), false);
+  assert.equal(liq.match(/special_gain=speech_stop_gain/g)!.length, 2, 'and nothing else does');
   const finish = liq.slice(liq.indexOf('def finish_speech_stop('), liq.indexOf('"speech_stop",'));
   for (const queueName of ['voice_queue', 'intro_queue']) {
     assert.ok(finish.includes(`${queueName}.set_queue([]) ${queueName}.skip()`));

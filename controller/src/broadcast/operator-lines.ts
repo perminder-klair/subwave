@@ -115,7 +115,7 @@ export type OperatorPress =
   | { action: 'skill' }
   | { action: 'takeover-start'; show: string | null }
   | { action: 'takeover-end' }
-  | { action: 'stop-speech' }
+  | { action: 'stop-speech'; midLine: boolean }
   | { action: 'play-next'; track?: TrackName | null }
   | { action: 'move'; direction: 'up' | 'down'; track?: TrackName | null }
   | { action: 'remove'; track?: TrackName | null }
@@ -156,7 +156,7 @@ export function operatorLineText(press: OperatorPress): string {
     case 'play-next': return withTrack('Moved to play next by the operator', press.track);
     case 'move': return withTrack(`Moved ${press.direction} the queue by the operator`, press.track);
     case 'remove': return withTrack('Removed from the queue by the operator', press.track);
-    case 'stop-speech': return 'The DJ was stopped mid-line by the operator';
+    case 'stop-speech': return press.midLine ? 'The DJ was stopped mid-line by the operator' : 'The DJ was stopped by the operator';
     case 'fade': return withTrack('Faded out by the operator', press.track);
     case 'transition': {
       const into = press.side === 'entry' ? 'into' : 'out of';

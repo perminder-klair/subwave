@@ -9,6 +9,7 @@ import { actorName } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { MIX_DROP_REASON_LABELS, seamAskBodySchema, type SeamAskBody, type SeamAskRefusal } from '../schemas/transitions.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
+import { readBoothFeed } from '../broadcast/booth-feed.js';
 import * as blocklist from '../music/blocklist.js';
 import { audioUpload, zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -1100,6 +1101,13 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
   }
 });
 
+// The console's booth feed: GET /session, plus the lines the operator stopped,
+// marked `meta.cut` (#2759). Listeners never get those, so they can't ride the
+// public read.
+router.get('/dj/session', requireAdmin, (_req, res) => {
+  res.json(readBoothFeed('operator'));
+});
+
 // Fade out now (S7, perminder-klair/subwave-pro#54; rules in
 // broadcast/fade-policy.ts, the ramp in radio.liq's FADE OUT NOW block). Ends
 // the track on air with a fade instead of skip's hard cut: the mixer ramps the
@@ -1161,7 +1169,8 @@ router.post('/dj/speech/stop', requireAdmin, operatorOnAir, async (_req, res) =>
       return res.status(result.reason === 'mixer-too-old' ? 503 : 409)
         .json({ error: STOP_SPEECH_REFUSAL_MESSAGES[result.reason], reason: result.reason });
     }
-    recordOperatorPress({ action: 'stop-speech' });
+    // One booth line per stop: a second press while it fades stops nothing more.
+    if (result.stopped !== 'already') recordOperatorPress({ action: 'stop-speech', midLine: result.stopped === 'line' });
     res.json({ ok: true });
   } catch (err) {
     queue.log('error', `/dj/speech/stop failed: ${(err as Error).message}`);

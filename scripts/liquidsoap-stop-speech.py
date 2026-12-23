@@ -8,7 +8,8 @@ state (the Station rig of scripts/liquidsoap-mic-hold.py). Songs are low tones
 and speech is a 1 kHz tone. The MP3 mount is recorded and measured, so a pass is
 what a listener would hear. Cases run side by side.
 
-  voice     `speech_stop` during a say.txt clip.
+  voice     `speech_stop` during a say.txt clip. A second press while it fades
+            answers BUSY.
   link      the same during an intro.txt link.
   mp3       the same during an MP3 clip (a voice drop's format).
   exchange  the same during the first of three lines already queued: none of the
@@ -178,6 +179,9 @@ def check(station, case):
     pressed = time.monotonic()
     answer = station.telnet("speech_stop")
     assert answer == "OK", f"the mixer answered {answer!r}"
+    if case == "voice":
+        again = station.telnet("speech_stop")
+        assert again == "BUSY", f"a second press while it fades was answered {again!r}"
     if case == "next":
         time.sleep(0.4)
         hand_over(station, channel, f'annotate:subwave_voice="v2":{clip}')

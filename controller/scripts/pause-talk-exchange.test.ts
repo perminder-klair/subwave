@@ -31,9 +31,10 @@ process.env.FAKE_PIPER_WAV = fakePiperWav;
 const { config } = await import('../src/config.js');
 const { PAUSE_TALK_COMMIT_FILE, writePauseTalkCommit, writeSilentWav } = await import('../src/audio/wav-silence.js');
 const { queue } = await import('../src/broadcast/queue.js');
-const { endSpeechHold, exchangeWindowMs, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
+const { endSpeechHold, exchangeWindowMs, speechBetweenLines, speechDurationMs, VOICE_LEADIN_MS } = await import('../src/broadcast/queue/voice-io.js');
 const { silenceDurationMs } = await import('../src/broadcast/pause-talk.js');
 const settings = await import('../src/settings.js');
+const session = await import('../src/broadcast/session.js');
 const { withTalkAir } = await import('../src/broadcast/talk-air.js');
 
 // Long enough that the second line is a batched continuation (no lead-in).
@@ -216,6 +217,40 @@ test('a restart after line 1 started publishes only line 2', async () => {
   ]);
   await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
 });
+
+// The mixer holds the clips and the restarted controller only waits for them, so
+// a stop (#2759) has to reach that wait: the mixer has dropped the clip, and its
+// start marker never comes.
+for (const exchange of [false, true]) {
+  test(`a restart, then a stop before the first word, settles a ${exchange ? 'two-line' : 'one-voice'} handoff at once`, async () => {
+    clearPauseProtocol();
+    booked.length = 0;
+    queue.djLog = [];
+    (queue as any)._pendingVoice = null;
+    session.start({ at: new Date().toISOString(), time: { period: 'day', vibe: 'day', mood: 'calm' }, weather: null, festival: null, dominantMood: 'calm', activeShow: null } as any);
+    const pauseId = exchange ? '4444444444444444' : '3333333333333333';
+    const clips = exchange ? lines() : lines().slice(0, 1);
+    await writePauseTalkCommit({
+      kind: 'handoff', clips, daypart: null, exchange, t: Date.now(),
+      pauseTalk: true, pauseId, pauseArmedAt: Date.now(), pauseIncomingCrossMs: 0,
+      pauseSilenceMs: 20_000, pauseTrackKey: 'id:next', pauseDelaySec: 10,
+    });
+    queue.recover();
+    mixerTakes(exchange ? `${pauseId}-1` : pauseId, { start: false });
+    silenceStarts(pauseId);
+    queue.onPauseTalkStarted();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.ok(queue.pendingVoiceTalk(), 'the break is waiting for the first word');
+    assert.equal(speechBetweenLines(), false, 'every line is the mixer\'s, so none is left to come');
+
+    endSpeechHold();
+    await waitFor(() => queue.pendingVoiceTalk() === null, 1_000, 'the slot to clear');
+    assert.equal(session.getSession()!.handoffAired, true);
+    assert.deepEqual(queue.djLog.filter((e: { kind: string }) => e.kind === 'error'), []);
+    assert.equal(session.getSession()!.messages.some((m: { role: string }) => m.role === 'segment'), false, 'nothing was heard, so nothing is booked');
+    await waitFor(() => !existsSync(PAUSE_TALK_COMMIT_FILE), 2_000, 'the commit to clear');
+  });
+}
 
 test('a restart after line 1 was booked does not book it again', async () => {
   clearPauseProtocol();

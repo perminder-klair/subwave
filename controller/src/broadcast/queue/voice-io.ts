@@ -117,19 +117,26 @@ export function _setVoiceHoldForTests(ms: number | null): void {
 export interface SpeechSegment {
   stopped: boolean;
   linesLeft: number;
+  /** Settles when the segment is stopped, and never otherwise. */
+  whenStopped: Promise<void>;
+  stop: () => void;
 }
 
 export function speechSegment(linesLeft = 1): SpeechSegment {
-  return { stopped: false, linesLeft };
+  let settle!: () => void;
+  const whenStopped = new Promise<void>(resolve => { settle = resolve; });
+  const segment: SpeechSegment = {
+    stopped: false, linesLeft, whenStopped,
+    stop: () => { segment.stopped = true; settle(); },
+  };
+  return segment;
 }
 
 interface SpeechHold {
   segment: SpeechSegment;
   path: string;
-  /** `_chainFreeAt` as this speaker's own reservation left it. */
+  /** `_chainFreeAt` as this speaker's own reservation left it, 0 without one. */
   reservedTo: number;
-  stopped: Promise<void>;
-  release: () => void;
 }
 
 // The segment that holds the voice chain now. An over-music jingle ID holds the
@@ -140,35 +147,53 @@ let _speechHold: SpeechHold | null = null;
 // before the next clip may be handed over.
 const STOP_SETTLE_MS = 800;
 
-function openSpeechHold(segment: SpeechSegment, path: string): SpeechHold {
-  let release!: () => void;
-  const stopped = new Promise<void>(resolve => { release = resolve; });
-  return { segment, path, reservedTo: _chainFreeAt, stopped, release };
-}
-
 // Hold the chain for `ms`, or until the stop has settled.
-async function holdForSpeech(hold: SpeechHold, ms: number): Promise<void> {
+async function holdForSpeech(segment: SpeechSegment, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     new Promise<void>(resolve => { timer = setTimeout(resolve, holdSleepOverrideMs ?? ms); }),
-    hold.stopped,
+    segment.whenStopped,
   ]);
   clearTimeout(timer);
-  if (hold.segment.stopped) await sleep(holdSleepOverrideMs ?? STOP_SETTLE_MS);
+  if (segment.stopped) await sleep(holdSleepOverrideMs ?? STOP_SETTLE_MS);
 }
 
 // A clip's air time, given up when its segment is stopped before its first
 // word: the mixer has dropped it, so its start marker never comes.
-function airedUnlessStopped(aired: Promise<number | null>, hold: SpeechHold): Pick<VoiceHandoff, 'aired' | 'dropped'> {
+function airedUnlessStopped(aired: Promise<number | null>, segment: SpeechSegment): Pick<VoiceHandoff, 'aired' | 'dropped'> {
   let settled = false;
   let dropped = false;
   return {
     aired: Promise.race([
       aired.then(at => { settled = true; return at; }),
-      hold.stopped.then(() => { dropped = !settled; return null; }),
+      segment.whenStopped.then(() => { dropped = !settled; return null; }),
     ]),
     dropped: () => dropped,
   };
+}
+
+/** Clips the mixer already holds when a restarted controller finds them (a
+ *  pause-and-talk break's): there is nothing to write, but a stop must reach
+ *  them as it reaches a clip handed over now. They hold no turn on the voice
+ *  chain, so nothing is reserved. */
+export function adoptSpeech(
+  path: string,
+  clips: readonly { voiceId: string; clipMs: number; aired: Promise<number | null> }[],
+  segment: SpeechSegment,
+): VoiceHandoff[] {
+  const handoffs = clips.map(clip => ({ ...clip, ...airedUnlessStopped(clip.aired, segment) }));
+  const last = handoffs[handoffs.length - 1];
+  if (!last) return handoffs;
+  const speech: SpeechHold = { segment, path, reservedTo: 0 };
+  // Taken even from a hold still counting out an earlier clip's tail: these are
+  // the clips on air now.
+  _speechHold = speech;
+  segment.linesLeft -= clips.length;
+  void last.aired
+    .then(at => at == null ? undefined
+      : holdForSpeech(segment, Math.min(VOICE_HOLD_MAX_MS, Math.max(0, at + last.clipMs + VOICE_TAIL_MS - Date.now()))))
+    .catch(() => {}).finally(() => { if (_speechHold === speech) _speechHold = null; });
+  return handoffs;
 }
 
 /** Settles once the mixer has taken what the current speaker last wrote, so a
@@ -187,9 +212,8 @@ export function speechBetweenLines(): boolean {
 export function endSpeechHold(): void {
   const hold = _speechHold;
   if (!hold || hold.segment.stopped) return;
-  hold.segment.stopped = true;
   _chainFreeAt -= Math.max(0, hold.reservedTo - Date.now() - STOP_SETTLE_MS);
-  hold.release();
+  hold.segment.stop();
 }
 
 // What a caller gets back once its clip has been handed to Liquidsoap. The
@@ -295,7 +319,7 @@ export async function airVoice(
     // still airs; only its early warning is lost.
     try { onQueued({ voiceId, clipMs, estimatedAirInMs }); } catch { /* ignore */ }
   }
-  const speech = openSpeechHold(segment, path);
+  const speech: SpeechHold = { segment, path, reservedTo: _chainFreeAt };
   const turn = _voiceChain
     .catch(() => undefined)
     .then(async () => {
@@ -316,14 +340,14 @@ export async function airVoice(
     .then(written => written
       ? airMarkerPromise ?? awaitVoiceAir(voiceId, undefined, { requireMarker: jingleOverlay })
       : null)
-    .catch(() => null), speech);
+    .catch(() => null), segment);
   // Extend the shared lock until this clip has (about) finished playing. The
   // mixer may refuse an optional overlay ID after consuming its handoff, and a
   // refused ID never starts: hold until its start is overdue, then for the
   // clip from its real start.
   const hold = (written: boolean) => {
     if (!written) return undefined;
-    if (!jingleOverlay) return holdForSpeech(speech, holdMs);
+    if (!jingleOverlay) return holdForSpeech(segment, holdMs);
     return Promise.race([aired, sleep(OVERLAY_START_GRACE_MS).then(() => null)])
       .then(at => at == null ? undefined
         : sleep(Math.min(VOICE_HOLD_MAX_MS, Math.max(0, at + clipMs + VOICE_TAIL_MS - Date.now()))));
@@ -480,7 +504,7 @@ export async function airVoiceExchange(
   // stops the conversation must not make the next segment — the handoff that
   // claimed it — wait out speech that never existed.
   let landedMs = 0;
-  const speech = openSpeechHold(segment, path);
+  const speech: SpeechHold = { segment, path, reservedTo: _chainFreeAt };
   const turn = _voiceChain
     .catch(() => undefined)
     .then(async () => {
@@ -516,7 +540,7 @@ export async function airVoiceExchange(
         // still arrives early is buffered briefly by the reader.
         const aired = p.clip.awaitAir?.()
           ?? awaitVoiceAir(p.voiceId, VOICE_AIR_TIMEOUT_MS + totalHoldMs);
-        handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, ...airedUnlessStopped(aired, speech) };
+        handoffs[index] = { voiceId: p.voiceId, clipMs: p.clipMs, ...airedUnlessStopped(aired, segment) };
         if (index === 0) {
           try { onFirstWritten?.(); } catch { /* ignore */ }
         }
@@ -525,7 +549,7 @@ export async function airVoiceExchange(
     });
   // Same hold shape as airVoice, over the conversation that actually landed: the
   // shared lock stays until the last written line's speech and duck tail are done.
-  _voiceChain = turn.then(anyWritten => anyWritten ? holdForSpeech(speech, landedMs) : undefined)
+  _voiceChain = turn.then(anyWritten => anyWritten ? holdForSpeech(segment, landedMs) : undefined)
     .then(() => {}, () => {}).finally(() => { _voiceHolders--; if (_speechHold === speech) _speechHold = null; });
   await turn;
   return handoffs;

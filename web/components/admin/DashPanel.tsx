@@ -275,7 +275,10 @@ export default function DashPanel() {
     setBusy('stop-speech');
     try {
       await actionMutation.mutateAsync({ path: '/dj/speech/stop', body: {} });
-      notify.ok('Speech stopped. Listeners hear it end in a few seconds.');
+      const lag = Math.round(status?.stream?.bufferSeconds ?? 0);
+      notify.ok(lag > 0
+        ? `Speech stopped. Listeners hear it end in about ${lag} seconds.`
+        : 'Speech stopped.');
     } catch (e) {
       notify.err(`stop speech: ${errorMessage(e)}`);
     } finally {
