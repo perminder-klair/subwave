@@ -111,6 +111,7 @@ import {
 } from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
 import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
+import { FISH_AUDIO_ID_MAX } from './schemas/onboarding.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -2156,11 +2157,12 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         }
         next.tts.cloud.provider = c.provider;
       }
-      if (c.model !== undefined) {
-        const v = String(c.model).trim();
-        // Fish Audio sends its model as a request header and refuses one over
-        // 100 (speech/fish-audio.ts), so a longer id must not save for it.
-        const max = next.tts.cloud.provider === 'fish-audio' ? 100 : MODEL_ID_MAX;
+      // A patch that names Fish Audio without a model keeps the saved one, which
+      // may be longer than its client sends, so that is judged too.
+      const isFish = next.tts.cloud.provider === 'fish-audio';
+      if (c.model !== undefined || (isFish && c.provider !== undefined)) {
+        const v = String(c.model !== undefined ? c.model : next.tts.cloud.model).trim();
+        const max = isFish ? FISH_AUDIO_ID_MAX : MODEL_ID_MAX;
         if (v.length < 1 || v.length > max || /[\r\n]/.test(v)) {
           throw new Error(`tts.cloud.model must be 1-${max} chars with no line breaks`);
         }

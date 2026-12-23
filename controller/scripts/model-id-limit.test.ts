@@ -56,4 +56,10 @@ test('Fish Audio keeps its own limit of 100, which its request header enforces',
   await assert.rejects(() => settings.update(fish('x'.repeat(101))), /tts\.cloud\.model must be 1-100 chars/);
   await settings.update(fish('x'.repeat(100)));
   assert.equal(settings.get().tts.cloud.model.length, 100);
+
+  // A provider change alone keeps the saved model, so that one is judged.
+  const compat = { provider: 'openai-compatible', baseUrl: 'http://tts-box:8000/v1', model: REPORTED };
+  await settings.update({ tts: { cloud: compat } });
+  await assert.rejects(() => settings.update({ tts: { cloud: { provider: 'fish-audio', voice: 'ref' } } }), /tts\.cloud\.model must be 1-100 chars/);
+  assert.equal(settings.get().tts.cloud.provider, 'openai-compatible', 'a refused save changes nothing');
 });
