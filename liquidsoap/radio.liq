@@ -2300,7 +2300,7 @@ def dj_transition(a, b) =
       add(normalize=false, [a_source, b_source])
     end
   # Carry the incoming clock mark at the same delay as its audio.
-  seam = if a.metadata["subwave_flow"] != "" or b.metadata["subwave_flow"] != "" then
+  seam = if b.metadata["subwave_flow"] != "" then
     metadata.map(update=false, fun(_) -> b.metadata, seam)
   elsif not (jingle_in or jingle_out) and b.metadata["subsonic_id"] != "" then
     seam = insert_metadata(seam)
