@@ -277,11 +277,14 @@ test('radio.liq: the ramp on the music bus, its command, and what cancels it', (
   // The skip that ends a fade: a new generation (a delayed skip still waiting
   // stands down), the pending flag for the hard switch, then the skip.
   const skipFn = liq.slice(liq.indexOf('def fade_out_skip() ='), liq.indexOf('def fade_out_skip() =') + 700);
-  assert.match(skipFn, /^def fade_out_skip\(\) =\s+fade_out_gen := fade_out_gen\(\) \+ 1\s+gen = fade_out_gen\(\)\s+fade_out_skip_pending := true\s+try\s+radio\.skip\(\)/);
+  assert.match(skipFn, /^def fade_out_skip\(\) =\s+fade_out_gen := fade_out_gen\(\) \+ 1\s+gen = fade_out_gen\(\)\s+fade_out_skip_pending := true\s+try\s+music_bus\.skip\(\)/);
   // An operator skip while a fade runs takes the same hard switch, never a
   // crossfade that brings the faded track back up once on_meta resets the gain.
   const skipCmd = liq.slice(liq.indexOf('"skip",'), liq.indexOf('"fade_out",'));
-  assert.match(skipCmd, /if fade_out_start\(\) >= 0\. then[\s\S]{0,400}?\n\s+fade_out_skip\(\)\s+else[\s\S]{0,120}?radio\.skip\(\)/);
+  assert.match(skipCmd, /if fade_out_start\(\) >= 0\. then[\s\S]{0,400}?\n\s+fade_out_skip\(\)\s+else[\s\S]{0,120}?music_bus\.skip\(\)/);
+  // Every skip ends the music chain's track alone. On the final source it also
+  // ended the voice or link clip on air (#2750).
+  assert.doesNotMatch(liq, /^(?!\s*#).*\bradio\.skip\(\)/m);
   // That seam is a hard switch: the incoming track alone, with no tail of the
   // faded one (measured live: a crossfade there brought the tail back at full
   // level, because the bus gain is downstream of cross).
