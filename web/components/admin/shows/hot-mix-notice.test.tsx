@@ -57,7 +57,9 @@ test('the editor shows it under the switch, with the link that fixes it, only wh
   const off = render({ ...ready, enabled: false });
   assert.match(off, /Whole-track beat grids are off, so this show cannot mix/);
   assert.match(off, /href="\/admin\/settings\?section=library&amp;card=beat-grids"/);
-  assert.match(render({ ...ready, counts: { total: 50, missing: 40, whole: 10, small0: 0 } }), /40 of 50 library tracks have no beat grid.*href="\/admin\/library"/);
+  const missing = render({ ...ready, counts: { total: 50, missing: 40, whole: 10, small0: 0 } });
+  assert.match(missing, /40 of 50 library tracks have no beat grid.*href="\/admin\/library">Library → Beat grids</);
+  assert.match(missing, /bar structure of both tracks \(Library → Beat grids, /, 'the job board names it so');
   assert.match(render({ ...ready, barLinesOwed: 3 }), /3 saved beat grids still need their bar line/);
   assert.doesNotMatch(render({ ...ready, enabled: false }, false), /cannot mix/);
 });

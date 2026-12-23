@@ -703,7 +703,7 @@ but not required: on 419 real pairs from one station, 93 % of the transitions
 were beat-matched with `final0` and 83 % with `small0`, and the others took the
 safe transition. Where both beat-matched a pair, they agreed to a median of
 6 ms. After changing `BEAT_THIS_MODEL`, run **Re-measure beat grids** (Library →
-Prepare beat grids): grids already saved keep the model that measured them.
+Beat grids): grids already saved keep the model that measured them.
 
 To prepare a selected track on demand, send an authenticated
 `POST /api/library/track/{id}/beat-grid` using its library track ID. The analyzer

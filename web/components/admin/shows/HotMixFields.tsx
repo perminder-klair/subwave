@@ -149,7 +149,7 @@ export function HotMixFields({ control, index, adminFetch }: { control: Control<
             description="Offers the DJ the tracks a phrase mix can place first; nothing is left out."
           />
           <ShowFieldHelp title="Which transitions it changes">
-            It needs the bar structure of both tracks (Library → Prepare beat grids, &ldquo;Place bar lines and
+            It needs the bar structure of both tracks (Library → Beat grids, &ldquo;Place bar lines and
             measure bar structure&rdquo;) and at least eight bars before the incoming track&apos;s first hard kick; a
             shorter intro takes a shorter overlap, eight bars at a time. Any other pair is beat-matched near the end of
             the outgoing track instead, and the booth log says why.
