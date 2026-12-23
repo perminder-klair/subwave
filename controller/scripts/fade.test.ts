@@ -281,7 +281,11 @@ test('radio.liq: the ramp on the music bus, its command, and what cancels it', (
   // An operator skip while a fade runs takes the same hard switch, never a
   // crossfade that brings the faded track back up once on_meta resets the gain.
   const skipCmd = liq.slice(liq.indexOf('"skip",'), liq.indexOf('"fade_out",'));
-  assert.match(skipCmd, /if fade_out_start\(\) >= 0\. then[\s\S]{0,400}?\n\s+fade_out_skip\(\)\s+else[\s\S]{0,120}?music_bus\.skip\(\)/);
+  assert.match(liq, /def skip_music\(\) =\s+if fade_out_start\(\) >= 0\. then[\s\S]{0,120}?\n\s+fade_out_skip\(\)\s+else\s+music_bus\.skip\(\)\s+end\s+end/);
+  assert.match(skipCmd, /\n\s+skip_music\(\)\s+"OK"/);
+  assert.match(liq, /\nmic_hold_skip := skip_music\n/);
+  const holdEnd = liq.slice(liq.indexOf('"mic_hold_end",'), liq.indexOf('"mic_hold_cancel",'));
+  assert.match(holdEnd, /\n\s+skip_music\(\)\s+"OK"/);
   // Every skip ends the music chain's track alone. On the final source it also
   // ended the voice or link clip on air (#2750).
   assert.doesNotMatch(liq, /^(?!\s*#).*\bradio\.skip\(\)/m);

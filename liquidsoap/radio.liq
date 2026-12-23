@@ -4014,9 +4014,10 @@ server.register(
 # Skip the current track: .skip() on music_bus propagates down the music chain
 # and force-ends the track, after which cross runs the normal dj_transition into
 # the next one (dj_queue item, else auto). Never on `radio`, the final source:
-# that carries the voice, link and effects layers too, and a skip there also ended
-# whatever clip was on air (#2750, scripts/liquidsoap-skip-speech.py). PAUSED while the programme is frozen
-# (programme_paused): the skip would end the gate's silence and nothing else.
+# that carries the voice, link and effects layers too, and a skip there also
+# ended whatever clip was on air (#2750, scripts/liquidsoap-skip-speech.py).
+# PAUSED while the programme is frozen (programme_paused): the skip would end the
+# gate's silence and nothing else.
 #
 # Fade out now: the skip that ends a fade, the fade's own or an operator skip
 # while one runs. A hard switch, never a crossfade: it raises
@@ -4042,8 +4043,20 @@ def fade_out_skip() =
   end)
 end
 
-# The cancelled mic hold's skip (on_meta above), as `skip` takes it.
-mic_hold_skip := fun () -> if fade_out_start() >= 0. then fade_out_skip() else music_bus.skip() end
+# Every skip from outside a fade: the `skip` command and both mic-hold skips.
+# Mid-fade it is the fade's hard switch, never a crossfade that brings the faded
+# track back up.
+def skip_music() =
+  if fade_out_start() >= 0. then
+    log("Skip during a fade: hard switch")
+    fade_out_skip()
+  else
+    music_bus.skip()
+  end
+end
+
+# The cancelled mic hold's skip (on_meta above).
+mic_hold_skip := skip_music
 
 server.register(
   "skip",
@@ -4053,15 +4066,8 @@ server.register(
     log("Skip refused: the programme is paused")
     "PAUSED"
   else
-    if fade_out_start() >= 0. then
-      # Mid-fade: a hard switch too (fade_out_skip above), never a crossfade
-      # that brings the faded track back up.
-      log("Skip requested via server command during a fade: hard switch")
-      fade_out_skip()
-    else
-      log("Skip requested via server command")
-      music_bus.skip()
-    end
+    log("Skip requested via server command")
+    skip_music()
     "OK"
   end
 )
@@ -4203,7 +4209,7 @@ server.register(
     hold = string.trim(arg)
     if mic_hold_on_air() and mic_hold_id() == hold then
       log("Live mic hold #{hold} ended via server command")
-      if fade_out_start() >= 0. then fade_out_skip() else music_bus.skip() end
+      skip_music()
       "OK"
     else
       "NOT_ON_AIR"
