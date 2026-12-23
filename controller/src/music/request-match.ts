@@ -25,7 +25,7 @@ import type { SoundtrackRequestContext, SoundtrackResolution } from './request-s
 // Keep the long-standing request-match exports stable for scripts and route
 // consumers while the shared normalization helpers live in their own module.
 export { requestName, requestTextSimilarity, looksLikeLyricRequest } from './request-normalize.js';
-export { isLyricOrFilmDescription } from './request-normalize.js';
+export { isLyricOrFilmDescription, isGreetingLikeRequest, isGenericRequestPhrase } from './request-normalize.js';
 
 export interface RequestMatch {
   kind?: string;
@@ -263,7 +263,6 @@ export function directRequestUnsupported(text: string, match: RequestMatch = {})
   if (/\b(?:instrumental|acoustic|live)\s+(?:only|music|songs?|tracks?|versions?)\b|\b(?:only|strictly)\s+(?:instrumental|acoustic|live)\b|\bwithout\s+(?:vocals|singing|lyrics)\b/i.test(prose)) reasons.add('recording condition');
   if (!match.soundtrackContext
     && /\b(?:song|track|one|music)\s+(?:from|in)\s+(?:(?:that|the|a)\s+)?(?:new\s+)?(?:film|movie|show|advert|commercial)\b|\b(?:song|track|one)\s+(?:with|containing|that has)\s+(?:the\s+)?(?:lyrics|words|line)\b/i.test(prose)) reasons.add('external identification');
-    && /\b(?:song|track|one|music)\s+(?:from|in)\s+(?:(?:that|the|a)\s+)?(?:new\s+)?(?:film|movie|show|advert|commercial)\b|\b(?:song|track|one)\s+(?:with|containing|that has)\s+(?:the\s+)?(?:lyrics|words|line)\b/i.test(prose)) reasons.add('external identification');
   if (/\b(?:one|song|track|music)\s+(?:we|you|I)\s+(?:discussed|mentioned|requested|talked about)\s+(?:earlier|before|yesterday|last)\b/i.test(prose)) reasons.add('earlier conversation');
   return [...reasons];
 }
@@ -326,6 +325,12 @@ function maskNames(text: string, names: Array<string | null | undefined>, token:
     if (words.length) prose = prose.replace(new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${article}${words.join('[^\\p{L}\\p{N}\\p{M}]+')}(?![\\p{L}\\p{N}\\p{M}])`, 'giu'), token);
   }
   return prose;
+}
+
+// Does the listener's text hold `term` as whole words? Only an occurrence of
+// this term is proof, never an unrelated quoted span.
+function inRequest(text: string, term: string): boolean {
+  return maskNames(text, [term], ' \u0000 ', false).includes('\u0000');
 }
 
 // Names are data, including exclusion-like words in titles and years in artist
@@ -1982,11 +1987,11 @@ export async function resolveDirectRequest(match: RequestMatch, deps: {
     return null;
   };
   const selectAlbumFuzzy = (songs: RequestSong[], source: string): RequestSelection | null => {
-    // A misspelled bare album is not enough identity evidence: the global
-    // search can return a same-looking track title from an unrelated release.
-    // Album typo tolerance is deliberately limited to the artist catalogue,
-    // where the artist and the unique album name prove the recording context.
-    if (!match.album || !resolvedArtistName) return null;
+    // A misspelled album is safe only when the local fuzzy result carries an
+    // album name that is uniquely close to the requested one. The album field
+    // and unique-name check prove the release context even without an artist
+    // clause; unrelated title collisions do not pass this boundary.
+    if (!match.album) return null;
     const candidates = unique(songs).filter(song => constraints(song, source)
       && albumNameFuzzyMatches(match.album!, song.album)
       && (!resolvedArtistName || requestCandidateArtistMatches(resolvedArtistName, song)));
