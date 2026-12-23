@@ -168,6 +168,7 @@ async function submitShared(text: string): Promise<any> {
     text,
     name: 'Alexa listener',
     ip: `198.51.100.${++ip}`,
+    source: 'browser',
   });
   if (!submission.accepted) return submission;
   for (let n = 0; n < 250; n++) {

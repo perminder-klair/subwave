@@ -102,7 +102,6 @@ export interface ListenerRequestEntry {
   interpretationFallback?: boolean;
   introFailure?: string | null;
   introScript?: string | null;
-<<<<<<< HEAD
   // Admission and receipt fields (admitListenerRequest, the Alexa ledger).
   source?: ListenerRequestSource;
   clientKey?: string;
@@ -871,7 +870,7 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
   // Search terms and nothing else: no title, artist, album or attribute.
   let modelReadTermsOnly = false;
   let readingBehind: typeof matched | null = null;
-  if (budget.requestsAllowed()) {
+  if (budget.requestsAllowed() && !latestReleaseIntent) {
     try {
       // The race is what keeps the catalogue its reserve, since a provider can
       // ignore its signal, and withDeadline's error never reads as a reason to
@@ -1448,6 +1447,10 @@ async function admitListenerRequest(input: ListenerRequestInput, replacementId?:
         ? "Couldn't read a song request in that — try just the artist, title, or a vibe."
         : 'Empty request',
     };
+  }
+  const literalRequest = modelFreeRequest(stripped.text);
+  if (literalRequest.sort === 'latest' && !literalRequest.artist && !literalRequest.title && !literalRequest.album) {
+    return { accepted: false, statusCode: 400, message: 'Which artist should I look up?' };
   }
   let dedication: RequestDedication | null = null;
   if (input.dedication) {
