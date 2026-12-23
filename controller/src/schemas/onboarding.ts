@@ -73,6 +73,10 @@ export const llmProbeSchema = z
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
 
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
+
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
  * schema, because the tts patch belongs to settings.update() — this inspects one
@@ -83,10 +87,10 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
 

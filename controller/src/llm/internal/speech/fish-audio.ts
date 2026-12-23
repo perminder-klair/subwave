@@ -5,6 +5,7 @@ import { open, rename, unlink } from 'node:fs/promises';
 import { mpegLayer3FrameLength, mp3FrameOffset } from '../../../audio/mp3-frames.js';
 import { resolveTtsOutPath } from '../../../audio/tts-out.js';
 import { fetchWithTimeout } from '../../../util/fetch-timeout.js';
+import { FISH_AUDIO_ID_MAX } from '../../../schemas/onboarding.js';
 
 const FISH_API_ORIGIN = 'https://api.fish.audio';
 export const FISH_DEFAULT_MODEL = 's2.1-pro';
@@ -76,15 +77,15 @@ function finiteInRange(value: unknown, fallback: number, min: number, max: numbe
 
 function cleanHeaderValue(value: unknown, field: string): string {
   const v = String(value || '').trim();
-  if (!v || v.length > 100 || /[\r\n]/.test(v)) {
-    throw new Error(`Fish Audio ${field} must be 1-100 characters`);
+  if (!v || v.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(v)) {
+    throw new Error(`Fish Audio ${field} must be 1-${FISH_AUDIO_ID_MAX} characters`);
   }
   return v;
 }
 
 function cleanReferenceId(value: unknown): string {
   const v = String(value || '').trim();
-  if (!v || v.length > 100) throw new Error('Fish Audio reference_id must be 1-100 characters');
+  if (!v || v.length > FISH_AUDIO_ID_MAX) throw new Error(`Fish Audio reference_id must be 1-${FISH_AUDIO_ID_MAX} characters`);
   return v;
 }
 
@@ -273,7 +274,7 @@ export function normalizeFishVoices(payload: unknown): FishVoice[] {
     const row = item as Record<string, unknown>;
     if (row.type !== 'tts' || row.state !== 'trained') continue;
     const id = typeof row._id === 'string' ? row._id.trim() : '';
-    if (!id || id.length > 100 || seen.has(id)) continue;
+    if (!id || id.length > FISH_AUDIO_ID_MAX || seen.has(id)) continue;
     seen.add(id);
     const label = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : id;
     const description = typeof row.description === 'string' ? row.description.trim() : '';
