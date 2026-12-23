@@ -16,10 +16,11 @@
 //      undetected Auto leg is driven exactly as before;
 //   4. resolveCompatibleMode carries the detected server, and it keys the
 //      client cache, so a detection landing after the first call is followed;
-//   5. a re-check that reaches nothing keeps the server already detected, and is
-//      tried again in two minutes; one that gets an answer replaces it;
-//   6. a `done` the model wrote as text in Gemma 4's own syntax is the agent's
-//      answer, and a discovery call written that way is not.
+//   5. a re-check that reaches nothing, or only a proxy's 5xx, keeps the server
+//      already detected and is tried again in two minutes; one the server
+//      answers replaces it;
+//   6. a `done` or `emit` the model wrote as text in Gemma 4's own syntax is the
+//      agent's answer, and a discovery call written that way is not.
 //
 // No credentials and no external host.
 
@@ -158,7 +159,12 @@ test('end to end: the detected server rides llmCfg and keys the client cache', a
 const MINUTE = 60 * 1000;
 
 test('an outage at the re-check keeps the detected server, and it is tried again in two minutes', async (t) => {
-  for (const baseUrl of [BASE, 'https://ollama.example.com/v1']) {
+  const refused = () => { throw new TypeError('fetch failed'); };
+  const badGateway = () => new Response('Bad Gateway', { status: 502 });
+  for (const [baseUrl, down] of [
+    [BASE, refused], ['https://ollama.example.com/v1', refused],
+    [BASE, badGateway], ['https://ollama.example.com/v1', badGateway],
+  ] as const) {
     clearCompatDetectionCache();
     let clock = Date.parse('2026-12-23T12:00:00Z');
     let server: 'up' | 'down' | 'other' = 'up';
@@ -166,7 +172,7 @@ test('an outage at the re-check keeps the detected server, and it is tried again
     t.mock.method(Date, 'now', () => clock);
     t.mock.method(globalThis, 'fetch', (async (url: string) => {
       if (url.endsWith('/api/version')) probes += 1;
-      if (server === 'down') throw new TypeError('fetch failed');
+      if (server === 'down') return down();
       if (server === 'up' && url.endsWith('/api/version')) return Response.json({ version: '0.40.22' });
       return new Response('not found', { status: 404 });
     }) as typeof fetch);
@@ -235,11 +241,12 @@ test('a server down at the first look is looked at again in two minutes, whateve
 });
 
 // gemma4 behind Ollama's /v1 that writes every tool call as text.
-async function runLeakingAgent(t: any, doneText: string) {
+async function runLeakingAgent(t: any, doneText: string, emitText = doneText) {
   await coldLoadSettings({ llm: { provider: 'openai-compatible', model: 'gemma4:latest', baseUrl: BASE, compatibleMode: 'local', reasoning: false, fallback: { enabled: false } } });
   t.mock.method(globalThis, 'fetch', (async (_url: unknown, init: { body?: unknown }) => {
     const names = (JSON.parse(String(init?.body)).tools || []).map((d: any) => d.function?.name);
-    const content = names.includes('randomSongs') ? 'call:randomSongs{}<tool_call|><|tool_response>' : doneText;
+    const content = names.includes('randomSongs') ? 'call:randomSongs{}<tool_call|><|tool_response>'
+      : names.includes('emit') ? emitText : doneText;
     return chatCompletionResponse({ model: 'gemma4:latest', message: { role: 'assistant', content }, finishReason: 'stop' });
   }) as typeof fetch);
   try {
@@ -257,6 +264,12 @@ async function runLeakingAgent(t: any, doneText: string) {
 test('a done call written as text is the agent\'s answer', async (t) => {
   const out = await runLeakingAgent(t, 'call:done{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>');
   assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+});
+
+test('so is the last attempt\'s emit, when the done before it said nothing usable', async (t) => {
+  const out = await runLeakingAgent(t, 'Let me think about it.', 'call:emit{id:<|"|>tr-123<|"|>,reason:<|"|>keeps it up<|"|>}<tool_call|>');
+  assert.deepEqual(out.object, { id: 'tr-123', reason: 'keeps it up' });
+  await assert.rejects(runLeakingAgent(t, 'Let me think about it.', 'call:emit{id:<|"|>tr-123<|"|>}<tool_call|>'), /did not call the done tool/);
 });
 
 test('a leaked discovery call, or a done missing a field, still fails the run', async (t) => {

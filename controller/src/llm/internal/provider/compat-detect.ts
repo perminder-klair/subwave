@@ -31,7 +31,7 @@ export interface CompatDetection {
   evidence: string;
   // When the server was last looked at, answered or not.
   at: number;
-  // The last look got no HTTP answer at all, so the mode is an earlier answer
+  // The last look got no answer from the server (nothing, or only 5xx), so the mode is an earlier answer
   // kept (detectCompatibleMode) or one read off the address or model id alone.
   unreachable?: true;
 }
@@ -50,7 +50,7 @@ export interface CompatEvidence {
   // GET <base>/models: the `owned_by` values and ids it listed.
   modelsOwnedBy?: string[];
   modelIds?: string[];
-  // Did any probe get an HTTP answer at all?
+  // Did any probe get an answer from the server, a 5xx not counted?
   reachable?: boolean;
 }
 
@@ -132,7 +132,9 @@ async function getJson(fetcher: Fetcher, url: string, headers: Record<string, st
     if (res.ok) {
       try { body = await res.json(); } catch { body = null; }
     }
-    return { answered: true, ok: res.ok, body };
+    // A 5xx is most often a proxy in front of a server that is down (502 from
+    // Caddy or nginx), so it is no more an answer than a refused connection.
+    return { answered: res.status < 500, ok: res.ok, body };
   } catch {
     return { answered: false, ok: false, body: null };
   }
@@ -200,7 +202,7 @@ function fresh(d: CompatDetection | undefined, now: number): boolean {
 // `ollama` verdict, and the model went back to thinking for minutes after the
 // server returned (#2575). The rule is on reaching the server, not on the new
 // mode, because an unreachable public HTTPS address still classifies `hosted`.
-function afterLook(held: CompatDetection | undefined, seen: CompatDetection): CompatDetection {
+function keepThroughOutage(held: CompatDetection | undefined, seen: CompatDetection): CompatDetection {
   if (!seen.unreachable || !held?.mode) return seen;
   return {
     ...held,
@@ -218,7 +220,7 @@ export function detectCompatibleMode(cfg: any, opts: Parameters<typeof probeComp
   if (pending) return pending;
   const run = probeCompatibleServer(cfg, opts)
     .then(seen => {
-      const d = afterLook(cache.get(key), seen);
+      const d = keepThroughOutage(cache.get(key), seen);
       cache.set(key, d);
       return d;
     })

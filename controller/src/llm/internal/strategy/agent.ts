@@ -642,8 +642,8 @@ export async function djAgent({
             console.log(`[${kind}] recovery also stopped without calling done — collapsing to a single-turn terminal call`);
             recordAgentRetry();
             lastVia = 'ai-sdk:agent:terminal';
+            const prompt = renderTerminalPrompt(messages, discoveryTrail);
             try {
-              const prompt = renderTerminalPrompt(messages, discoveryTrail);
               const t = await runDeadlinedCall(deadlineAt, kind, 'agent terminal collapse',
                 (signal) => objectViaToolCall(leg, {
                   system, prompt, schema, temperature, maxOutputTokens, signal, meter,
@@ -657,8 +657,18 @@ export async function djAgent({
               // Text salvage below still gets a shot, then the caller's pool
               // fallback, so log and carry on rather than throwing past both.
               const why = (e as Error)?.message || String(e);
-              console.log(`[${kind}] terminal collapse failed (${why}) — falling through to text salvage`);
-              declinedAttempts.push(`[terminal] ${why}`);
+              // The forced `emit` itself, written as text (Gemma 4, #2575).
+              const leaked = leakedToolCallArgs(stripThinking(String((e as { text?: unknown })?.text || '')), 'emit');
+              const answer = leaked === null ? undefined : schema!.safeParse(parseOrUndefined(leaked));
+              if (answer?.success) {
+                terminalObject = answer.data;
+                terminalPrompt = prompt;
+                lastVia = `${lastVia}:text`;
+                steps += 1;
+              } else {
+                console.log(`[${kind}] terminal collapse failed (${why}) — falling through to text salvage`);
+                declinedAttempts.push(`[terminal] ${why}`);
+              }
             }
           }
         }
@@ -739,6 +749,10 @@ export async function djAgent({
     undefined,
     timeLeftMs,
   );
+}
+
+function parseOrUndefined(json: string): unknown {
+  try { return JSON.parse(json); } catch { return undefined; }
 }
 
 // A leg's budget: `timeoutMs` (falsy: no deadline), capped by the caller's
