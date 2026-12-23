@@ -58,7 +58,7 @@ import type { SeamSide } from './hot-mix-seam.js';
 import { barStructureOwed, readBarStructure, trustedBarLine, type BarStructureRead } from './bar-structure.js';
 import { barStructureRow } from './library-db/bar-structure.js';
 import { getDbNonce } from './library-db/handle.js';
-import { sliceYielder } from '../util/slice-yielder.js';
+import { backgroundYielder } from '../util/slice-yielder.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
 
@@ -209,7 +209,7 @@ export async function countHotMixTempos(): Promise<HotMixTempoCensus> {
   let tracks = 0;
   let owed = 0;
   let after = '';
-  const pause = sliceYielder();
+  const pause = backgroundYielder();
   // Another library opened meanwhile: the pages left would be its own.
   while (library === getDbNonce()) {
     const page = storedGridEvidencePage(after, CENSUS_PAGE);

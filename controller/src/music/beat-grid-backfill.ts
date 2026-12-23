@@ -13,7 +13,7 @@ import {
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { halfBarDropClear } from './grid-fit.js';
 import { countedBarLinesOwed, expireHotMixCensus } from './hot-mix-grid.js';
-import { sliceYielder } from '../util/slice-yielder.js';
+import { backgroundYielder } from '../util/slice-yielder.js';
 
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 // The run's pacing: how long it sleeps while it waits (paused, not quiet, a
@@ -150,7 +150,7 @@ export function startBeatGridBackfill(
       const trackNames = db.prepare('SELECT title, artist FROM tracks WHERE id = ?');
       const served = servedFilter();
       const ids: string[] = [];
-      const pause = sliceYielder();
+      const pause = backgroundYielder();
       if (selected) {
         for (const chunk of Array.from({ length: Math.ceil(selected.length / 500) }, (_, i) => selected.slice(i * 500, i * 500 + 500))) {
           if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');

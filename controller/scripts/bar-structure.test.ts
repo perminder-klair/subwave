@@ -109,6 +109,7 @@ const settings = await import('../src/settings.js');
 const whole = await import('../src/music/whole-beat-grid.js');
 const { countedBarLinesOwed, expireHotMixCensus, hotMixStructureFor, hotMixTempoCensus } = await import('../src/music/hot-mix-grid.js');
 const backfill = await import('../src/music/beat-grid-backfill.js');
+const { setPickProbe } = await import('../src/util/slice-yielder.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
 await db.open({ embeddingDim: 8 });
 await settings.update({ audio: { wholeTrackBeatGrids: true, beatGridBackgroundPaused: false } });
@@ -391,6 +392,8 @@ test('finding the tracks of a bar-line run never holds the event loop for a page
   const beats = Array.from({ length: 6000 }, (_, i) => i * 500);
   const ids = Array.from({ length: 40 }, (_, i) => `long-${i}`);
   for (const id of ids) store(id, beats.filter((_, b) => b % 4 === 1), { beatsMs: beats, durationMs: 3_000_000 });
+  let asked = 0;
+  setPickProbe(() => { asked++; return false; });
   for (const list of [undefined, ids]) {
     let longest = 0;
     let counting = true;
@@ -410,5 +413,7 @@ test('finding the tracks of a bar-line run never holds the event loop for a page
     assert.deepEqual([job.status, job.total], ['complete', 0], 'trusted bars and no analyzer for the structure: nothing wanted');
     const took = performance.now() - started;
     assert.ok(longest < took / 3, `${list ? 'a list' : 'the library'}: held ${longest.toFixed(0)} ms of ${took.toFixed(0)} ms`);
+    assert.ok(asked > 0, 'it asks whether the DJ is picking');
+    asked = 0;
   }
 });

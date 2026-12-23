@@ -12,6 +12,7 @@ import { basename } from 'node:path';
 import { config, STATE_DIR } from '../config.js';
 import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
 import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
+import { setPickProbe } from '../util/slice-yielder.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
@@ -8890,3 +8891,6 @@ setAutoReturnSource(() => queue.autoReturnView());
 // The station-ID and hourly prompts read their kind's recent frames through
 // broadcast/kind-openers.ts, which never imports the queue.
 setKindOpenersSource((kind) => queue.getRecentKindOpeners(kind));
+
+// The whole-library Hot Mix reads rest while a pick runs (util/slice-yielder.ts).
+setPickProbe(() => queue.pickerBusy);

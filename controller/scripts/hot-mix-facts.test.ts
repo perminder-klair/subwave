@@ -21,6 +21,7 @@ const { barsOf, storeBarsOf, storeSteadyTrack } = await import('./test-utils/hot
 const settings = await import('../src/settings.js');
 const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
+const { setPickProbe } = await import('../src/util/slice-yielder.js');
 const { chooseOnHotMix } = await import('../src/music/hot-mix-facts.js');
 const { clearHotMixTempoMemo, countHotMixTempos } = await import('../src/music/hot-mix-grid.js');
 const { clearFittedGridMemo } = await import('../src/music/fitted-grid.js');
@@ -74,6 +75,21 @@ test('a cold pick and a cold count let other work run', async () => {
   cold();
   const count = await turnsDuring(() => countHotMixTempos());
   assert.ok(count >= 4, `${count} turns`);
+});
+
+test('a count asks whether the DJ is picking, a pick never does', async () => {
+  let asked = 0;
+  setPickProbe(() => { asked++; return false; });
+  try {
+    cold();
+    await scope().collect(TRACKS, 8, { order: 'source' });
+    assert.equal(asked, 0, 'a pick would slow itself');
+    cold();
+    await countHotMixTempos();
+    assert.ok(asked >= 4, `${asked} asks`);
+  } finally {
+    setPickProbe(() => false);
+  }
 });
 
 test('the choice and its order are those of one synchronous read', async () => {
