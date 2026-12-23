@@ -152,7 +152,7 @@ export function PlayheadLens({ timeline }: { timeline: RefObject<HTMLDivElement 
 
   return (
     <>
-      <span data-playhead-lens="" className={styles.lens}>
+      <span data-playhead-lens="" className={styles.lens} aria-hidden="true">
         <canvas ref={canvasRef} className={styles.lensPicture} />
         <span ref={hostRef} data-glass-host="" className={styles.lensGlass}>
           <GlassLayer

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
 import { ArrowLeftToLine, ArrowRightToLine, AudioLines, Disc3 } from 'lucide-react';
 import { useGlassOn } from '../../../hooks/useGlassOn';
@@ -8,6 +8,7 @@ import { useStationFeed } from '../../../hooks/useStationFeed';
 import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
+import { useDial } from '../../skins/useDial';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
@@ -22,6 +23,8 @@ const WAVEFORM_HEIGHT = 44;
 const SYNC_OFFSET_KEY = 'subwave.mixing-desk.sync-offset-ms';
 const SYNC_STEP_MS = 100;
 const MAX_SYNC_OFFSET_MS = 10_000;
+/** The drag's own step: under a pixel of travel, so the playhead stays under the hand. */
+const SYNC_DRAG_STEP_MS = 10;
 const DEFAULT_COLORS = { current: '#d94b2a', next: '#d94b2a' };
 type TimedMarker = { kind: 'speech' | 'jingle' | 'bed'; airedAt: number; durationMs: number; label: string; voiceId?: string; estimated?: boolean };
 type VisualEvents = {
@@ -105,6 +108,14 @@ function formatTime(seconds: number): string {
   return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, '0')}`;
 }
 
+function formatOffset(ms: number): string {
+  return `${ms >= 0 ? '+' : '−'}${Math.abs(ms / 1000).toFixed(2)} s`;
+}
+
+function describeOffset(ms: number): string {
+  return `Timeline offset ${ms >= 0 ? 'later' : 'earlier'} by ${Math.abs(ms / 1000).toFixed(2)} seconds`;
+}
+
 function trackSpan(track: DeckTrack): number {
   return track.playedSeconds ?? track.playbackSpan ?? track.duration;
 }
@@ -119,7 +130,9 @@ function cssRgb([r, g, b]: readonly number[]): string {
   return `rgb(${r} ${g} ${b})`;
 }
 
-function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, playedSeconds, onDuration, onError,
+// Memoised: a playhead drag renders the desk on every move, and a track can
+// carry hundreds of beat ticks.
+const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, playedSeconds, onDuration, onError,
   sourceIn = 0, mixClip, clipRole, mix }: {
   id: string;
   adminFetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -276,7 +289,7 @@ function DeckSegment({ id, adminFetch, color, pxPerSec, expectedDuration, played
       })}
     </svg> : null}
   </div>;
-}
+});
 
 export default function NowPlayingWaveform({ children }: {
   children: (desk: MixingDeskRender) => ReactNode;
@@ -362,6 +375,24 @@ export default function NowPlayingWaveform({ children }: {
   const sidePadding = viewportWidth / 2;
   const pxPerSec = viewportWidth / (HISTORY_SECONDS * 2);
   const timelineOrigin = sidePadding + PLAYHEAD_START_SECONDS * pxPerSec;
+  // The playhead is the sync control's handle: drag it onto what you hear. It
+  // keeps time while it is held, so it can be lined up against passing beats.
+  // No wheel: scrolling the dash past it must not change a saved setting.
+  const { props: syncHandle, turning: syncing } = useDial<HTMLDivElement>({
+    label: 'Timeline sync',
+    value: syncOffsetMs,
+    onChange: setSyncOffsetMs,
+    valueText: describeOffset(syncOffsetMs),
+    min: -MAX_SYNC_OFFSET_MS,
+    max: MAX_SYNC_OFFSET_MS,
+    step: SYNC_DRAG_STEP_MS,
+    keyStep: SYNC_STEP_MS,
+    pageStep: 1000,
+    axis: 'x',
+    dragPx: Math.max(0.01, pxPerSec * SYNC_DRAG_STEP_MS / 1000),
+    wheelPx: null,
+  });
+  const viewSeconds = useRef(0);
   const activeTrack = useRef<DeckTrack | null>(currentId ? {
     id: currentId, duration: currentDuration, playbackSpan: currentPlaybackSpan,
     overlapAfterSec: currentOverlapSec, startedAt: currentStartedAt, colorRole: colorPhase ? 'accent2' : 'accent',
@@ -550,8 +581,11 @@ export default function NowPlayingWaveform({ children }: {
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let lastTransform = '';
     const tick = () => {
-      const liveElapsed = currentStartedAt ? Math.max(0, (Date.now() - currentStartedAt + syncOffsetMs) / 1000) : 0;
-      const { snappedSeconds, playheadPercent } = waveformSnapPosition(deckElapsedSeconds(liveElapsed, motionPreference.matches));
+      // The offset goes on after the reduced-motion step, or a drag would move a second at a time.
+      const liveElapsed = currentStartedAt
+        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, motionPreference.matches) + syncOffsetMs / 1000 : 0;
+      const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined);
+      viewSeconds.current = snappedSeconds;
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
       const transform = `translate3d(${-scrollLeft}px, 0, 0)`;
       if (lastTransform !== transform) {
@@ -565,7 +599,7 @@ export default function NowPlayingWaveform({ children }: {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs]);
+  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing]);
 
   const markers = useMemo(() => {
     if (!currentStartedAt || !currentDuration) return [];
@@ -749,8 +783,10 @@ export default function NowPlayingWaveform({ children }: {
           </div>}
         </div>
       </div>
-      <div ref={playhead} className={glass ? styles.playheadGlass : styles.playhead} aria-hidden="true">
+      <div ref={playhead} className={glass ? styles.playheadGlass : styles.playhead} data-syncing={syncing || undefined}>
         {glass && <PlayheadLens timeline={waveformTimeline} />}
+        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline" />
+        {syncing && <span className={styles.playheadReadout} aria-hidden="true">{formatOffset(syncOffsetMs)}</span>}
       </div>
     </div>
     <div aria-label="Stem transition timing">
@@ -765,8 +801,9 @@ export default function NowPlayingWaveform({ children }: {
             <span className="hidden sm:inline">Timeline sync</span>
             <button type="button" aria-label="Move timeline earlier by 0.10 seconds"
               disabled={syncOffsetMs <= -MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.max(-MAX_SYNC_OFFSET_MS, value - SYNC_STEP_MS))}>−</button>
-            <output aria-live="polite" aria-label={`Timeline offset ${syncOffsetMs >= 0 ? 'later' : 'earlier'} by ${Math.abs(syncOffsetMs / 1000).toFixed(2)} seconds`}>
-              {syncOffsetMs >= 0 ? '+' : '−'}{Math.abs(syncOffsetMs / 1000).toFixed(2)} s
+            {/* The handle speaks for itself while it moves. */}
+            <output aria-live={syncing ? 'off' : 'polite'} aria-label={describeOffset(syncOffsetMs)}>
+              {formatOffset(syncOffsetMs)}
             </output>
             <button type="button" aria-label="Move timeline later by 0.10 seconds"
               disabled={syncOffsetMs >= MAX_SYNC_OFFSET_MS} onClick={() => setSyncOffsetMs(value => Math.min(MAX_SYNC_OFFSET_MS, value + SYNC_STEP_MS))}>+</button>
