@@ -1341,7 +1341,12 @@ export function pickCallKind(trackSelection: unknown): string {
 
 /** The tagging row: the tagger's probes and row stamps read its model. */
 export const TAG_CALL_KIND = 'tag-library';
-export const LLM_CALL_MODEL_MAX = 200;
+
+/** The longest model id any model field stores: both LLM legs, the per-call map
+ *  below, embeddings and cloud TTS. One limit, so an id that saves in one saves
+ *  in all of them. Sized for a full Hugging Face GGUF path,
+ *  `hf:<owner>/<repo>/<file>.gguf` (#2738). */
+export const MODEL_ID_MAX = 256;
 
 export function isLlmCallKind(v: unknown): v is string {
   return typeof v === 'string' && KIND_IDS.has(v);
@@ -1356,7 +1361,7 @@ function callModelRow(kind: string, model: unknown): CallModelRow {
   if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
   if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
   const id = model.trim();
-  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  if (id.length > MODEL_ID_MAX) return { problem: (label) => `${label}.${kind} is longer than ${MODEL_ID_MAX} characters` };
   return { model: id };
 }
 
@@ -1936,6 +1941,10 @@ export const llmProbeSchema = z
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
 
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
+
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
  * schema, because the tts patch belongs to settings.update() — this inspects one
@@ -1946,10 +1955,10 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
 

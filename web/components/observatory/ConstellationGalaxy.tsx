@@ -47,6 +47,9 @@ interface Props {
   // The camera to open on (a shared link's), and every settled camera after.
   initialView?: View | null;
   onViewChange?: (v: View) => void;
+  // The map sits in a page that scrolls (the showcase): a plain wheel scrolls the
+  // page past it, and only a pinch or a held Ctrl/⌘ zooms.
+  inPage?: boolean;
 }
 
 export interface LiveMarks {
@@ -235,6 +238,7 @@ export default function ConstellationGalaxy({
   onLasso,
   initialView,
   onViewChange,
+  inPage = false,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -754,6 +758,8 @@ export default function ConstellationGalaxy({
     }
   };
   const onWheel = useCallback((e: WheelEvent) => {
+    // A trackpad pinch arrives as a wheel with ctrlKey set.
+    if (inPage && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const r = wrapRef.current!.getBoundingClientRect();
     const { ox, oy, f } = fit(r.width, r.height);
@@ -765,7 +771,7 @@ export default function ConstellationGalaxy({
       const uy = (vby - v.ty) / v.k;
       return { k: k2, tx: vbx - ux * k2, ty: vby - uy * k2 };
     });
-  }, []);
+  }, [inPage]);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;

@@ -1053,6 +1053,7 @@ export function Dossier({
   cover,
   toolbar,
   neighbours,
+  rowArt,
   neighbourMode = 'sound',
   onNeighbourMode,
   onSelect,
@@ -1066,6 +1067,8 @@ export function Dossier({
   cover?: ReactNode;
   toolbar?: ReactNode;
   neighbours: NeighbourRow[];
+  // A sleeve for a neighbour's row, in place of its energy dot.
+  rowArt?: (t: ObsTrack) => ReactNode;
   neighbourMode?: NeighbourMode;
   onNeighbourMode?: (m: NeighbourMode) => void;
   onSelect: (t: ObsTrack) => void;
@@ -1277,7 +1280,11 @@ export function Dossier({
                 disabled={!n.node}
                 title={n.node ? undefined : 'not on this map (sampled or filtered out)'}
               >
-                <span className="mix-dot" style={{ background: energyDot(n.energyVal ?? 0.5) }} />
+                {rowArt && n.node ? (
+                  rowArt(n.node)
+                ) : (
+                  <span className="mix-dot" style={{ background: energyDot(n.energyVal ?? 0.5) }} />
+                )}
                 <span className="mix-tt">
                   <span className="mix-title">{n.title || 'Untitled'}</span>
                   <span className="mix-artist">{n.artist || 'Unknown'}</span>

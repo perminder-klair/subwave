@@ -52,6 +52,14 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - `/changelog` prints the root `CHANGELOG.md` (release-please's own file, never a copy kept by hand) as player-piano rolls, one a month. Both web image builds copy it to `content/CHANGELOG.md`, so a change to one Dockerfile is a change to both. A new commit scope joins a column in `lib/changelog.ts` `LANES`, always twelve of them, one per key; an unlisted one prints in Station.
 - Every height on the paper is a multiple of 20 px, because the paper turns at a constant speed and the heights are the rhythm (`components/changelog/changelog.module.css`). The tune is pure (`score.ts`), and nothing sounds until Play is pressed.
 
+## Landing page and site header
+
+- The header's bar (nameplate, on-air chip and the ground behind them) never leaves the screen; only the sections fold, by `components/landing/headerFold.ts`, and only by transform, so the page under it never moves. Its ground is a real element with its own opaque `background-color` on touch screens and runs up past the top edge: iOS shows the page above a sticky bar, behind the clock, and a `backdrop-filter` there is re-blurred on every frame of a scroll.
+- A loop on the landing page animates transform or opacity only, and `PageStage.tsx` pauses it while its section is off screen (`data-offstage`). A scroll-driven animation is exempted there by name, because a paused one comes back out of step.
+- The paper grain is laid on without its blend mode on any page with the site header; the blend was over half the GPU cost of a scroll.
+- A link to a section of the landing page from the page itself is a plain `#id` anchor. A routed `/landing#id` reloads it at the top when it is being served at `/`.
+- The Observatory showcase's records are invented, so their sleeves are drawn (`observatory/Sleeve.tsx`), never fetched.
+
 ## Drawings
 
 - The isometric kit (`components/iso/`) is shared by AXO, Platter and the landing and admin figures. Construction lines mean not built, not checked or nothing yet; ink means real. A figure's resting CSS is its finished still frame: motion layers on only under `prefers-reduced-motion: no-preference`, and `html.lite` kills it. Words a reader needs go in HTML beside the drawing, never in SVG text.
