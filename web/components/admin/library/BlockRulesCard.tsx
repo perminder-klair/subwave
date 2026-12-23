@@ -169,7 +169,7 @@ export function BlockRulesCard({ onChanged }: { onChanged?: () => void }) {
     key: settingsKeys.detail(),
     path: '/settings',
   });
-  const playlistsQuery = useAdminQuery<Array<{ id: string; name: string; songCount: number | null }>>({
+  const playlistsQuery = useAdminQuery<Array<{ id: string; name: string; songCount: number | null; source?: string }>>({
     key: libraryKeys.rulePlaylists(),
     path: '/dj/playlists',
     parse: raw => (raw as { results?: Array<{ id: string; name: string; songCount: number | null }> })
@@ -453,6 +453,7 @@ export function BlockRulesCard({ onChanged }: { onChanged?: () => void }) {
                               />
                               <span className="truncate">{pl.name}</span>
                               {pl.songCount != null && <span className="mono-num text-[10px] text-muted">{pl.songCount}</span>}
+                              {pl.source === 'station' && <span className="text-[10px] text-muted">station</span>}
                             </label>
                           ))}
                         </div>

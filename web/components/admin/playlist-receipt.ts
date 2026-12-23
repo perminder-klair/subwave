@@ -4,7 +4,7 @@
 export interface PlaylistReceipt {
   /** Songs the playlist holds of those sent. Absent on an older controller. */
   added?: number;
-  /** Songs its library could not take: in a combined station a playlist lives on one server. */
+  /** Songs its library does not have: one server's for a server playlist, every source's for a station one. */
   skipped?: number;
 }
 
@@ -19,5 +19,5 @@ export function landedCount(receipt: PlaylistReceipt | null | undefined, sent: n
 export function leftOut(receipt: PlaylistReceipt | null | undefined): string | null {
   const n = receipt?.skipped ?? 0;
   if (n <= 0) return null;
-  return `${tracks(n)} left out: a playlist only holds tracks from its own library.`;
+  return `${tracks(n)} left out: not in this playlist’s library.`;
 }

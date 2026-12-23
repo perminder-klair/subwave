@@ -60,9 +60,10 @@ const subsonic = await import('../src/music/subsonic.js');
 const blocklist = await import('../src/music/blocklist.js');
 await blocklist.load();
 const { recordHeldRows } = await import('../src/music/held-rows.js');
-const { resolveShowPlaylistPool, clearPlaylistCache } = await import('../src/music/show-playlist.js');
+const { resolveShowPlaylistPool, resolveExcludedPlaylistIds, clearPlaylistCache } = await import('../src/music/show-playlist.js');
 const { canonicalId } = await import('../src/music/id-canonical.js');
 const musicSource = await import('../src/setup/music-source.js');
+const { clearSourceSwitch } = await import('../src/music/source-switch.js');
 const { musicSelectionSchema } = await import('../src/schemas/music-source.js');
 
 function row(id: string, title: string, o: { artist?: string; album?: string; duration?: number } = {}) {
@@ -225,6 +226,24 @@ test('a row the source does not serve now is missing until it does', async () =>
   assert.equal((await playlists.getPlaylistDetail(p.id)).songs[0].missing, true);
   recordHeldRows([]);
   assert.deepEqual(await ids(p.id), ['a', 'plex-c'], 'a switch back brings it back');
+});
+
+// Adding a source beside the first marks a switch, but the first one's ids go on
+// playing. Every track reads as missing until a walk vouches for it.
+test('a never-play rule and a show exclusion hold through a pending source switch', async () => {
+  const p = await playlists.createPlaylist('Never', ['a', 'b'], { store: 'station' });
+  const rule = await blocklist.addRule({ field: 'playlist', values: [p.id], label: 'Never' });
+  const reread = async () => { clearPlaylistCache(); await blocklist.refreshPlaylistMembers(); };
+  try {
+    await musicSource.markSourceSwitch('navidrome', 'navidrome+plex');
+    await reread();
+    assert.equal(blocklist.isBlocked({ id: 'a', title: 'One', artist: 'Act' }), true, 'the rule still blocks');
+    assert.deepEqual([...(await resolveExcludedPlaylistIds({ excludedPlaylistIds: [p.id] }))!], ['a', 'b']);
+    assert.deepEqual(await ids(p.id), [], 'and nothing unvouched is offered to air');
+  } finally {
+    clearSourceSwitch();
+    await blocklist.removeRule(rule.id);
+  }
 });
 
 test('a library reset leaves the playlists, still airable before the next walk', async () => {

@@ -1299,9 +1299,12 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
     tag or reconcile walk `settleStationPlaylists` re-links what is left by the
     source switch's own strict match, then flags what the library lost. Flagged
     tracks are never offered to a pick and never removed: the editor shows and
-    saves them back. A track with no library row that no walk has judged airs on
-    its stored words, which is what keeps a playlist playing on a station that has
-    not walked yet, or after a reset.
+    saves them back. A never-play rule or a show exclusion still counts them
+    (`show-playlist.wholePlaylist`): while a source switch is pending every track
+    reads as missing, though adding a source keeps the first one's ids playing.
+    A track with no library row that no walk has judged airs on its stored words,
+    which is what keeps a playlist playing on a station that has not walked yet,
+    or after a reset.
   - **`getPlaylists` throws when the server does not answer**, though the station
     half could: the show editor reads a short list as "those are gone". One station
     playlist still reads, and airs, with the server down.
@@ -1311,7 +1314,10 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
   the playlist back (`subsonic.missingFromPlaylist`) and answers `added` and
   `skipped`, which every save in the admin words through `playlist-receipt.ts`.
   The read is best effort and capped at 5 s: when it fails, `skipped` is 0 and
-  the save stands. A write the source refuses outright is a 409
+  the save stands. Ids go up 100 at a time and the router judges each request
+  alone, so a first hundred with nothing the playlist can hold is passed over and
+  the next one starts it; only a list with nothing that fits is refused. A write
+  the source refuses outright is a 409
   (`subsonic.playlistRefusal`), never a 5xx, because the apps read a 5xx on a
   save as "it may have saved anyway".
 - **A seam is the Mixes fit.** `POST /playlists/flow` scores each pair of

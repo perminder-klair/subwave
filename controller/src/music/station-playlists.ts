@@ -6,9 +6,10 @@
 //
 // Kept OUTSIDE library.db on purpose, as the blocklist is: a library reset wipes
 // that file, and a playlist is the operator's work, not something a walk can
-// rebuild. One process (the controller) opens it, so it stays in SQLite's
-// default rollback journal: no -wal beside it, and every write is one
-// synchronous transaction.
+// rebuild. Only the controller writes it; the tagger child also opens it, to read
+// seeds (seed-selector.ts). Writes are rare and each is one short synchronous
+// transaction, so it stays in SQLite's default rollback journal: no -wal beside
+// it, and a reader in the other process waits out a write.
 //
 // An item is a track id plus what the track was called when it was added. The id
 // is what airs; the words are what re-links it when every id changes (settle, in

@@ -866,7 +866,7 @@ export function ShowEditor({
                   label="playlist anchor"
                 >
                   <span>
-                    Pin one or more of your music server&apos;s playlists and their combined tracks become this show&apos;s pool. The AI
+                    Pin one or more playlists and their combined tracks become this show&apos;s pool. The AI
                     DJ still sequences and talks over them. Pick none to let genre/era/mood drive selection (up to 10).
                   </span>
                 </PlaylistIdsField>

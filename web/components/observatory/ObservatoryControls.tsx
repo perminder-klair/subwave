@@ -241,7 +241,7 @@ export function SelectionActions({ tracks, adminFetch }: { tracks: ObsTrack[]; a
             <option value="__new">New playlist…</option>
             {(playlists.data ?? []).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} · {p.songCount}
+                {p.name} · {p.songCount}{p.source === 'station' ? ' · station' : ''}
               </option>
             ))}
           </select>

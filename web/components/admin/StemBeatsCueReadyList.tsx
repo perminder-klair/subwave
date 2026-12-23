@@ -213,7 +213,7 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
       }}>
         <option value="">{playlists.isPending ? 'Loading playlists…' : 'Songs from any playlist'}</option>
         {playlistId && !playlists.data?.some(item => item.id === playlistId) && <option value={playlistId}>Selected playlist</option>}
-        {playlists.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        {playlists.data?.map(item => <option key={item.id} value={item.id}>{item.name}{item.source === 'station' ? ' · station' : ''}</option>)}
       </select>
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -300,7 +300,7 @@ export default function StemBeatsCueReadyList({ tracks, loading, error, scanDisa
               value={saveTarget} onChange={event => setSaveTarget(event.target.value)}>
               <option value={NEW_PLAYLIST_TARGET}>Create a new playlist…</option>
               {playlists.data?.map(item => <option key={item.id} value={item.id} disabled={item.synced}>
-                {item.name}{item.synced ? ' · recipe-managed' : ''}
+                {item.name}{item.source === 'station' ? ' · station' : ''}{item.synced ? ' · recipe-managed' : ''}
               </option>)}
             </select>
           </label>

@@ -82,13 +82,21 @@ export async function getPlaylists(opts: { signal?: AbortSignal } = {}): Promise
   return [...own, ...(Array.isArray(server) ? server : [])];
 }
 
-/** The tracks a playlist can air now, in order (see subsonic.getPlaylist for `includeBlocked`). */
+/**
+ * The tracks a playlist can air now, in order. `includeBlocked` is for a reader
+ * that keeps tracks OFF air (a never-play rule, a show's exclusion): it answers
+ * everything the playlist holds, missing tracks too. Missing only says the
+ * library does not vouch for the id yet: right after a source is added every
+ * track is, while the server goes on serving it, and a rule read through that
+ * filter would block nothing.
+ */
 export async function getPlaylist(id: string, opts: { signal?: AbortSignal; includeBlocked?: boolean } = {}): Promise<any[]> {
   if (!isStationPlaylistId(id)) return subsonic.getPlaylist(id, opts);
   await store.load();
   const p = store.get(id);
   if (!p) throw notFound();
-  const songs = (await resolveItems(p.items)).filter((s) => !s.missing).map(({ missing: _, ...song }) => song);
+  const items = await resolveItems(p.items);
+  const songs = (opts.includeBlocked ? items : items.filter((s) => !s.missing)).map(({ missing: _, ...song }) => song);
   return opts.includeBlocked ? songs : blocklist.rejectBlocked(songs);
 }
 

@@ -265,6 +265,28 @@ test('a source that refuses the write is a 409 in plain words; any other failure
   assert.equal((await call('POST', '/playlists/pl-1/tracks', { songIds: ['t-120'] })).status, 409);
 });
 
+// Ids go up 100 at a time and the router judges each request alone.
+test('a first hundred the playlist cannot hold does not refuse the rest', async () => {
+  const foreign = Array.from({ length: 100 }, (_, i) => `plex-${i}`);
+  const own = Array.from({ length: 150 }, (_, i) => `nd-${i}`);
+  const sent = () => calls.filter((c) => c.method === 'createPlaylist' || c.method === 'updatePlaylist')
+    .map((c) => [...c.params.getAll('songId'), ...c.params.getAll('songIdToAdd')]).filter((ids) => ids.length);
+  answers.set('createPlaylist', () => (sent().at(-1)!.some((id) => id.startsWith('nd-'))
+    ? Response.json({ 'subsonic-response': { status: 'ok', version: '1.16.1', playlist: { id: 'pl-1' } } })
+    : subsonicError(0, 'none of these tracks are in Navidrome, so its playlist cannot hold them')()));
+  playlistEntries = own.map((id) => ({ id }));
+
+  const saved = await call<{ added: number; skipped: number }>('POST', '/playlists', { name: 'Mixed', playlistId: 'pl-1', songIds: [...foreign, ...own] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual([saved.body.added, saved.body.skipped], [150, 100]);
+  assert.deepEqual(sent().slice(1).flat(), own, 'the rest lands, in order');
+
+  calls.length = 0;
+  const none = await call('POST', '/playlists', { name: 'Mixed', playlistId: 'pl-1', songIds: [...foreign, ...foreign.map((id) => `${id}b`)] });
+  assert.equal(none.status, 409, 'nothing in the whole list fits');
+  assert.ok(calls.every((c) => c.method === 'createPlaylist'), 'and nothing was written');
+});
+
 // A source switch leaves every recipe pointing at the old server's playlists,
 // and an outage answers nothing at all. Both used to delete the recipe.
 test('a sync never deletes a recipe', async () => {

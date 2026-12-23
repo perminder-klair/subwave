@@ -999,11 +999,22 @@ export async function createPlaylist(
   songIds: string[] = [],
   opts: { playlistId?: string } = {},
 ) {
-  const [first = [], ...rest] = chunk(songIds, PLAYLIST_CHUNK);
-  const base = opts.playlistId
-    ? { playlistId: opts.playlistId, name, songId: first }
-    : { name, songId: first };
-  const r = await call('createPlaylist', base);
+  let [first = [], ...rest] = chunk(songIds, PLAYLIST_CHUNK);
+  const target = opts.playlistId ? { playlistId: opts.playlistId, name } : { name };
+  let r: any;
+  for (;;) {
+    try {
+      r = await call('createPlaylist', { ...target, songId: first });
+      break;
+    } catch (err) {
+      // The router judges the chunk it was sent, not the whole list. One with no
+      // track this playlist can hold changed nothing, and would have added
+      // nothing, so the next one starts the playlist. The last one's refusal
+      // stands: then no track fits.
+      if (!rest.length || !foreignLibrary(err)) throw err;
+      [first = [], ...rest] = rest;
+    }
+  }
   // On overwrite Navidrome may not echo the playlist body — fall back to the id.
   const playlist = r.playlist || (opts.playlistId ? { id: opts.playlistId, name } : null);
   if (playlist?.id) {
@@ -1038,6 +1049,11 @@ export function isNotFound(err: unknown): boolean {
   return Number((err as { subsonicCode?: unknown } | null)?.subsonicCode) === 70;
 }
 
+/** The library a write was refused for, because none of the ids sent are in it; null for any other failure. */
+function foreignLibrary(err: unknown): string | null {
+  return /none of these tracks are in (.+), so its playlist cannot hold them$/.exec(String((err as Error | null)?.message ?? ''))?.[1] ?? null;
+}
+
 /**
  * Why the router refused a playlist write outright, in the operator's words, or
  * null when it failed some other way. It says nothing was saved, so it must only
@@ -1053,7 +1069,7 @@ export function playlistRefusal(err: unknown, write: 'save' | 'append'): string 
   if (op && (write === 'append' || op !== 'updatePlaylist')) {
     return "This music source can't save playlists, so nothing was saved.";
   }
-  const library = /none of these tracks are in (.+), so its playlist cannot hold them$/.exec(message)?.[1];
+  const library = foreignLibrary(err);
   return library ? `None of these tracks are in ${library}, so its playlist can't hold them. Nothing was saved.` : null;
 }
 

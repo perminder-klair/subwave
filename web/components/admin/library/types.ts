@@ -243,11 +243,13 @@ export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 's
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
-// One row of GET /dj/playlists — the music server's playlist index the Add-to-playlist
-// bar offers.
+// One row of GET /playlists, the music server's and the station's own, that the
+// Add-to-playlist bar offers.
 export interface PlaylistSummary {
   id: string;
   name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: string;
   songCount: number;
   durationSec: number;
   owner: string;

@@ -39,6 +39,7 @@ is added here.
 - The `published` day on each dated item from the generated feed tool, which reaches the DJ with no key to set.
 - A PocketTTS persona whose language is French, German, Italian, Spanish, Portuguese or Dutch, which now speaks with that language's model where every line went through the English one (`audio/pocket-tts-language.ts`, `broadcast.md`, #2667).
 - A show whose mood, energy or vocal filter has data on too few of the tracks it can draw from (under 10% and under 100), whose filter now stands down where one covered track anywhere in the library switched it on (on the coast, the in-order walk and a prepared artist episode too, #2709); and a strict show whose tracks carry audio moods or energy but no mood tags, whose DJ searches are now held to those filters (`music.md`, #2701).
+- A new playlist on a station that combines several sources, which is now kept on the station (`state/playlists.db`) unless the caller names the music server, where it went to one of the servers and lost the other sources' tracks. A source that can't hold playlists, where the save used to fail, does the same. Existing playlists stay where they are (`playlists.playlistStores`, `music.md`).
 
 **Audio and the library**
 
