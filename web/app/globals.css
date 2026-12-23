@@ -2348,19 +2348,21 @@ html.lite .sw-ripple-circle {
        pointer. The theme's own --field is a grey step off --bg, which on a card
        reads as a disabled control; the listener skins keep it, and so do the
        meter troughs that read var(--field) directly. The outline stays at 3:1 or
-       better against the fill and the card. */
-    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
-    --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
+       better against the fill and the card. A theme picks its own with the
+       optional --field-admin and --input-admin, which have no :root value: the
+       default is the var() fallback here and in the dark rules below. */
+    --color-field: var(--field-admin, color-mix(in oklab, var(--surface) 35%, #fff));
+    --color-input: var(--input-admin, color-mix(in oklab, var(--ink) 64%, var(--bg)));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
        the note there) and are inherited. */
 }
 /* Dark: a well cut into the card rather than a pale box on it. */
 :root[data-theme="dark"] .admin-root {
-    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+    --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .admin-root {
-        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
+        --color-field: var(--field-admin, color-mix(in oklab, var(--bg) 82%, #000));
     }
 }
 
