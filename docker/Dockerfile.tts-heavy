@@ -32,7 +32,8 @@ FROM python:3.11-slim-bookworm
 
 # build-essential: chatterbox-tts pulls pkuseg, which has no py≥3.9 wheel and
 # source-builds a Cython extension. Purged after both venvs are built.
-# libsndfile1: soundfile/torchaudio WAV write. curl: operator healthchecks.
+# libsndfile1: soundfile reads cloned MP3/FLAC references; torchaudio writes WAV.
+# curl: operator healthchecks.
 # libgomp1: torchaudio's native library links the OpenMP runtime by soname,
 # libgomp.so.1. torch bundles its own copy on both arches, and on amd64 that
 # copy keeps the soname libgomp.so.1, so once torch is loaded it satisfies
@@ -123,15 +124,17 @@ RUN TORCH_INDEX="${CHATTERBOX_TORCH_INDEX_URL}" && \
 # with no ceiling, and 1.0.0 dropped Tokenizer.get_vocab_size/encode/decode,
 # which pocket-tts's text conditioner calls at model load. The import below
 # still passes on 1.0, so the smoke test also checks those methods are there.
+# soundfile is explicit because PocketTTS only imports it for non-WAV voice
+# references; the built-in source recordings include MP3 and FLAC.
 ENV POCKET_HF_HOME=/opt/pocket-tts/hf-cache
 RUN python3 -m venv /opt/pocket-tts/venv && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir --upgrade pip && \
     /opt/pocket-tts/venv/bin/pip install --no-cache-dir \
       --index-url https://download.pytorch.org/whl/cpu \
       --extra-index-url https://pypi.org/simple \
-      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 "tokenizers<1" && \
+      torch==2.6.0 scipy==1.17.1 pocket-tts==4.0.1 soundfile==0.14.0 "tokenizers<1" && \
     /opt/pocket-tts/venv/bin/python -c \
-      "from pocket_tts import TTSModel; from tokenizers import Tokenizer; missing = [m for m in ('get_vocab_size', 'encode', 'decode') if not hasattr(Tokenizer, m)]; assert not missing, missing" && \
+      "import soundfile; from pocket_tts import TTSModel; from tokenizers import Tokenizer; missing = [m for m in ('get_vocab_size', 'encode', 'decode') if not hasattr(Tokenizer, m)]; assert not missing, missing" && \
     find /opt/pocket-tts/venv -depth -type d -name __pycache__ -exec rm -rf {} + && \
     SP=/opt/pocket-tts/venv/lib/python3.11/site-packages && \
     rm -rf "$SP/torch/include" "$SP/torch/test"
@@ -170,7 +173,7 @@ RUN export NUMBA_CACHE_DIR=/tmp/import-check && \
     /opt/chatterbox/venv/bin/python -B -c "import sys; sys.path.insert(0, '/app/workers'); \
       import voice_level, torchaudio; from chatterbox.tts_turbo import ChatterboxTurboTTS" && \
     /opt/pocket-tts/venv/bin/python -B -c "import sys; sys.path.insert(0, '/app/workers'); \
-      import voice_level; from pocket_tts import TTSModel" && \
+      import voice_level, soundfile; from pocket_tts import TTSModel" && \
     rm -rf /tmp/import-check
 
 # Shared state mount — WAVs land in /var/sub-wave/voice/* and the controller
