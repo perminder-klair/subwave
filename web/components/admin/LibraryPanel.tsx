@@ -91,7 +91,7 @@ function LibraryBody() {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-bold text-ink">Playlist Builder</span>
             <span className="block font-mono text-[10px] text-muted">
-              describe a vibe → an ordered set · edit by hand · save to Navidrome
+              describe a vibe → an ordered set · edit by hand · save to your music server
             </span>
           </span>
           <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />

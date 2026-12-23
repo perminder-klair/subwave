@@ -24,6 +24,7 @@ import {
   BACKUP_VERSION,
   INCLUDE_DIRS,
   INCLUDE_FILES,
+  PLAYLISTS_MEMBER,
   writeBackupZip,
 } from '../backup/zip.js';
 import { isScheduledBackupName } from '../backup/pure.js';
@@ -33,6 +34,7 @@ import { requireAdmin } from '../middleware/auth.js';
 import * as jingles from '../broadcast/jingles.js';
 import * as sfx from '../broadcast/sfx.js';
 import * as blocklist from '../music/blocklist.js';
+import * as stationPlaylists from '../music/station-playlists.js';
 import { clearWalk } from '../music/library-walk.js';
 import {
   SKILL_BUNDLE_MAX_BYTES,
@@ -63,16 +65,18 @@ const ROUTED_FILES = new Set<string>(['jingles.json', 'jingles.m3u', 'sfx.json',
 // each is bounded by its DECLARED size before it is inflated. Generous: a
 // settings.json is tens of kilobytes.
 const JSON_MEMBER_MAX_BYTES = 16 * 1024 * 1024;
+// About 200 bytes a track, and too large a member refuses the whole restore.
+const PLAYLISTS_MEMBER_MAX_BYTES = 128 * 1024 * 1024;
 
 function topSegment(entryName: string): string {
   return entryName.replace(/\\/g, '/').split('/')[0];
 }
 
 // Parse a JSON member, or say why it can't be. `null` data = absent.
-function readJsonMember(zip: AdmZip, name: string): { data: unknown } | { error: string } | null {
+function readJsonMember(zip: AdmZip, name: string, maxBytes = JSON_MEMBER_MAX_BYTES): { data: unknown } | { error: string } | null {
   const entry = zip.getEntry(name);
   if (!entry) return null;
-  const buf = readZipEntryCapped(entry, JSON_MEMBER_MAX_BYTES);
+  const buf = readZipEntryCapped(entry, maxBytes);
   if (!buf) return { error: `${name} is too large` };
   try {
     return { data: JSON.parse(buf.toString('utf8')) };
@@ -273,6 +277,16 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
     }
     blocklistDoc = blocklistRead.data;
   }
+  // The station's own playlists, likewise.
+  let playlistsDoc: unknown = undefined;
+  const playlistsRead = readJsonMember(zip, PLAYLISTS_MEMBER, PLAYLISTS_MEMBER_MAX_BYTES);
+  if (playlistsRead) {
+    if ('error' in playlistsRead) return { ok: false, status: 400, error: `${playlistsRead.error} in backup` };
+    if (!stationPlaylists.isStoreDocument(playlistsRead.data)) {
+      return { ok: false, status: 400, error: `${PLAYLISTS_MEMBER} in backup is not a playlist list` };
+    }
+    playlistsDoc = playlistsRead.data;
+  }
   const skillMembers: SkillMember[] = [];
   const skipped: string[] = [];
   for (const entry of zip.getEntries()) {
@@ -341,6 +355,13 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
       if (dropped) skipped.push(`blocklist.json: ${dropped} unusable record(s)`);
       restored.push('blocklist.json');
       blocklistRestored = true;
+    }
+
+    if (playlistsDoc !== undefined) {
+      await stationPlaylists.load();
+      const { dropped } = stationPlaylists.restore(playlistsDoc);
+      if (dropped) skipped.push(`${PLAYLISTS_MEMBER}: ${dropped} unusable record(s)`);
+      restored.push(PLAYLISTS_MEMBER);
     }
 
     // 1c) Skills through the import's guards: any tool.mjs not already live

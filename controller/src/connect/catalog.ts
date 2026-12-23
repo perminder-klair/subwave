@@ -847,12 +847,12 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
       {
         method: 'GET',
         path: '/dj/playlists',
-        summary: 'Navidrome playlists',
+        summary: 'Playlists',
         description:
-          'The operator\'s Navidrome playlists (id, name, songCount) — used by the ' +
-          'show editor\'s playlist-anchor picker.',
+          'The music server\'s playlists and the station\'s own (id, name, songCount, and ' +
+          '`source`: `server` or `station`) — used by the show editor\'s playlist-anchor picker.',
         auth: 'admin',
-        responseExample: { results: [{ id: 'pl-42', name: 'Late Night', songCount: 84 }] },
+        responseExample: { results: [{ id: 'pl-42', name: 'Late Night', songCount: 84, source: 'server' }] },
       },
     ],
   },

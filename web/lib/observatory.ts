@@ -148,6 +148,7 @@ export async function fetchSoundSearch(fetcher: AdminFetch, q: string, signal: A
 export interface PlaylistSummary {
   id: string;
   name: string;
+  source?: string;
   songCount: number;
 }
 

@@ -1249,7 +1249,7 @@ Pinned by `scripts/library-mixes.test.ts`: `keyCompat` for every pair on the whe
 
 ## The playlist builder (`/admin/playlists`)
 
-The page opens on the crate, every Navidrome playlist as a sleeve, and one
+The page opens on the crate, every playlist on the music server as a sleeve, and one
 press in is the set editor: a recipe rail beside the deck it fills. The web
 side is `web/components/admin/PlaylistBuilderPanel.tsx` over
 `playlist-builder/`, whose rules are pure modules with their own tests
@@ -1259,7 +1259,7 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
 - **An opened playlist is the whole playlist.** `GET /playlists/:id` reads
   through `subsonic.getPlaylistDetail`, which keeps never-play tracks and flags
   them (`blockedBy`). The editor saves back the list it was shown, so the
-  filtered read it used before deleted those tracks from Navidrome on the next
+  filtered read it used before deleted those tracks from the server on the next
   save. Airing paths still read through `getPlaylist`, which drops them.
 - **A recipe with nothing to match on is never stored.** The candidate pool
   reads an absent knob as no filter, so an empty recipe matches the library and
@@ -1269,6 +1269,57 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
   (`synced: false`). The editor closes the other half: opening a synced
   playlist restores the rail from its stored recipe (`recipeToForm`), because
   the next Update stores the rail back. `recipe.test.ts` holds the round trip.
+- **A sync never deletes a recipe.** It used to, on any failed read of the
+  playlist. After a source switch every recipe points at the old server's
+  playlists, so the first tagging run on the new one deleted them all, and one
+  timeout did the same. "Not found" (Subsonic code 70) now skips the recipe and
+  keeps it, so switching back finds it working; any other failure is an error.
+  Deleting the playlist through the station, or saving it with sync off, is
+  what removes a recipe. One deleted on the server itself leaves an inert
+  recipe behind, which costs one failed read a run.
+- **A playlist lives in one of two places, and `music/playlists.ts` is the one
+  door to both.** An id that starts `station_` is the station's own
+  (`music/station-playlists.ts`, two tables in `state/playlists.db`); any other is
+  the music server's, through `subsonic.ts`. A station playlist answers the same
+  rows, so shows, exclusions, steers, never-play rules, recipes, block queueing
+  and the coast need nothing for it. Only `id-rotation.ts` reads the server's list
+  alone, because it is checking the server's ids. The prefix is longer than a
+  router plugin's may be, and `canonicalId` leaves it alone.
+  - **Outside `library.db`, as the blocklist is**: a library reset wipes that
+    file, and a playlist is the operator's work. The backup carries it as a
+    document (`playlists.json`) and a restore goes through its owner: a playlist in
+    the backup goes back to how it was, one made since stays.
+  - **Where a new one goes** is `playlistStores()`: the server, unless it cannot
+    hold playlists or the router serves more than one source, where a set is
+    routinely a mix. It asks the router's `GET /internal/serving`, which probes
+    nothing. A caller that names no `store` and is refused by the server falls back
+    to the station; one that asked for the server gets the 409.
+  - **An item is an id and what the track was called.** The id airs. An adoption
+    moves it with the likes and the blocklist (`applyRotation`); after a finished
+    tag or reconcile walk `settleStationPlaylists` re-links what is left by the
+    source switch's own strict match, then flags what the library lost. Flagged
+    tracks are never offered to a pick and never removed: the editor shows and
+    saves them back. A never-play rule or a show exclusion still counts them
+    (`show-playlist.wholePlaylist`): while a source switch is pending every track
+    reads as missing, though adding a source keeps the first one's ids playing.
+    A track with no library row that no walk has judged airs on its stored words,
+    which is what keeps a playlist playing on a station that has not walked yet,
+    or after a reset.
+  - **`getPlaylists` throws when the server does not answer**, though the station
+    half could: the show editor reads a short list as "those are gone". One station
+    playlist still reads, and airs, with the server down.
+- **A write answers what landed, not what was sent.** In a combined library a
+  playlist lives on one server and the router drops the other servers' tracks
+  from it, answering ok. So after a save, an append or a sync the station reads
+  the playlist back (`subsonic.missingFromPlaylist`) and answers `added` and
+  `skipped`, which every save in the admin words through `playlist-receipt.ts`.
+  The read is best effort and capped at 5 s: when it fails, `skipped` is 0 and
+  the save stands. Ids go up 100 at a time and the router judges each request
+  alone, so a first hundred with nothing the playlist can hold is passed over and
+  the next one starts it; only a list with nothing that fits is refused. A write
+  the source refuses outright is a 409
+  (`subsonic.playlistRefusal`), never a 5xx, because the apps read a 5xx on a
+  save as "it may have saved anyway".
 - **A seam is the Mixes fit.** `POST /playlists/flow` scores each pair of
   neighbours with `mix-fit.ts`, out of the key one track ends in and into the
   key the next opens in, so the deck calls a pair tight where the station would

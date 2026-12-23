@@ -216,7 +216,7 @@ export interface SourceOption {
 const BLURBS: Record<string, string> = {
   navidrome: 'Your Navidrome, or any Subsonic-compatible server.',
   jellyfin: 'A Jellyfin music library, with its favourites and playlists.',
-  plex: 'A Plex Media Server music library.',
+  plex: 'A Plex Media Server music library, with its playlists.',
   mock: 'Generated tones, ready at once. Try SUB/WAVE now, connect your library later.',
 };
 // Built-ins in a fixed order; installed plugins follow, alphabetically; the demo last.

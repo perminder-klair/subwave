@@ -14,7 +14,9 @@
 //            would hide every source after the first until it ran out).
 //   writes — stars go to each id's owner; a new playlist goes to the owner of
 //            the first song whose source can hold playlists, and ids that
-//            backend cannot hold are dropped.
+//            backend cannot hold are dropped. A write whose every id would be
+//            dropped is refused: it would make an empty playlist, or empty
+//            the one it overwrites.
 //
 // A child that throws during a merge is logged and left out of that answer:
 // one dead backend shrinks the library instead of failing the request.
@@ -104,6 +106,13 @@ export function createComposite(children: HostSource[]): HostSource {
     if (kept.length !== ids.length) {
       console.warn(`[merge] ${op}: dropped ${ids.length - kept.length} id(s) that ${target.name} cannot hold`);
     }
+    return kept;
+  }
+
+  // The songs of a playlist write, for the one source that will hold it.
+  function playlistIds(target: HostSource, ids: string[], op: string): string[] {
+    const kept = ownedBy(target, ids, op);
+    if (ids.length && !kept.length) throw new Error(`none of these tracks are in ${target.label}, so its playlist cannot hold them`);
     return kept;
   }
 
@@ -321,12 +330,12 @@ export function createComposite(children: HostSource[]): HostSource {
       // source in the set could take.
       const target = songIds.map(owner).find((o) => o?.capabilities.playlists) ?? children.find((c) => c.capabilities.playlists);
       if (!target) throw new UnsupportedError(name, 'createPlaylist');
-      return target.createPlaylist(name_, ownedBy(target, songIds, 'createPlaylist'));
+      return target.createPlaylist(name_, playlistIds(target, songIds, 'createPlaylist'));
     },
 
     async overwritePlaylist(id, name_, songIds) {
       const target = owner(id);
-      return target ? target.overwritePlaylist(id, name_, ownedBy(target, songIds, 'overwritePlaylist')) : undefined;
+      return target ? target.overwritePlaylist(id, name_, playlistIds(target, songIds, 'overwritePlaylist')) : undefined;
     },
 
     async updatePlaylist(id, patch: PlaylistPatch) {

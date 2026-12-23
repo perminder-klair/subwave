@@ -395,7 +395,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                   )}
                   options={[
                     { key: null, label: 'No playlist' },
-                    ...playlists.map(p => ({ key: p.id, label: p.songCount != null ? `${p.name} · ${p.songCount}` : p.name })),
+                    ...playlists.map(p => ({ key: p.id, label: `${p.name}${p.songCount != null ? ` · ${p.songCount}` : ''}${p.source === 'station' ? ' · station' : ''}` })),
                   ]}
                   onSelect={key => field.onChange(key)}
                 />
