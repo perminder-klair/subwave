@@ -5,7 +5,11 @@
 // three ways (dash/listeners.ts): where from, on what, on which mount, each a
 // bar cut in proportion. Below, one row per listener, the longest stay first
 // by default, with the stay drawn as a bar against the longest in the room.
-// IPs stay masked until the operator asks.
+// IPs stay masked until the operator asks. The breakpoints are sized for the
+// Dash's 1.45:1 row: Mount shows from 500 px inside the card, which the narrower
+// half reaches at 1440 px with the sidebar collapsed. The IP takes the width the
+// other columns leave and is cut with an ellipsis, whole on hover; under 360 px (a
+// phone) nothing is left for it, so the table scrolls sideways instead.
 
 import { useState } from 'react';
 import { clientLabel, fmtConnected } from '../../../lib/clientLabel';
@@ -124,7 +128,7 @@ export function ListenersCard({
                   <SortableTh label="Client" col="client" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
                   <SortableTh label="Country" col="country" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
                   <SortableTh label="Mount" col="mount" sort={sort} onSort={setSort} className={STICKY_TH + ' hidden pr-3 @min-[500px]:table-cell'} />
-                  <SortableTh label="IP" col="ip" sort={sort} onSort={setSort} className={STICKY_TH} />
+                  <SortableTh label="IP" col="ip" sort={sort} onSort={setSort} className={STICKY_TH + ' @min-[360px]:w-full'} />
                 </tr>
               </thead>
               <tbody>
@@ -168,7 +172,10 @@ export function ListenersCard({
                     <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted @min-[500px]:table-cell">
                       {c.mount}
                     </td>
-                    <td className="py-1.5 font-mono whitespace-nowrap text-muted" title={revealIps ? undefined : 'Masked: press Show IPs'}>
+                    <td
+                      className="py-1.5 font-mono whitespace-nowrap text-muted @min-[360px]:max-w-0 @min-[360px]:truncate"
+                      title={revealIps ? c.ip || undefined : `${maskIp(c.ip)} (masked: press Show IPs)`}
+                    >
                       {revealIps ? c.ip || '—' : maskIp(c.ip)}
                     </td>
                   </tr>
