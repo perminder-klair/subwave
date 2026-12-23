@@ -110,7 +110,7 @@ import {
   type SettingPath,
 } from './settings/defaults-upgrade.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
-import { normalizeCallModels } from './schemas/llm-call-models.js';
+import { MODEL_ID_MAX, normalizeCallModels } from './schemas/llm-call-models.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -2158,8 +2158,11 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (c.model !== undefined) {
         const v = String(c.model).trim();
-        if (v.length < 1 || v.length > 100 || /[\r\n]/.test(v)) {
-          throw new Error('tts.cloud.model must be 1-100 chars with no line breaks');
+        // Fish Audio sends its model as a request header and refuses one over
+        // 100 (speech/fish-audio.ts), so a longer id must not save for it.
+        const max = next.tts.cloud.provider === 'fish-audio' ? 100 : MODEL_ID_MAX;
+        if (v.length < 1 || v.length > max || /[\r\n]/.test(v)) {
+          throw new Error(`tts.cloud.model must be 1-${max} chars with no line breaks`);
         }
         next.tts.cloud.model = v;
       }
@@ -2485,7 +2488,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     }
     if (e.model !== undefined) {
       const v = String(e.model).trim();
-      if (v.length > 100) throw new Error('embedding.model must be 0-100 chars');
+      if (v.length > MODEL_ID_MAX) throw new Error(`embedding.model must be 0-${MODEL_ID_MAX} chars`);
       next.embedding.model = v;
     }
     // Dedicated embedding endpoint (issue #405). Empty → inherit settings.llm.
