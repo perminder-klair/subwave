@@ -139,11 +139,19 @@ function mode(xs: readonly number[]): { value: number; count: number } {
 export function fitLine(ks: readonly number[], ts: readonly number[]): { a: number; p: number | null } {
   const n = ks.length;
   if (n < 2) return { a: ts[0], p: null };
-  let mk = 0;
-  let mt = 0;
-  for (let i = 0; i < n; i++) { mk += ks[i]; mt += ts[i]; }
-  mk /= n;
-  mt /= n;
+  let sumK = 0;
+  let sumT = 0;
+  for (let i = 0; i < n; i++) { sumK += ks[i]; sumT += ts[i]; }
+  return fitLineFrom(ks, ts, sumK, sumT);
+}
+
+// The same for a caller that grows its line a beat at a time and keeps the two
+// sums, added in the same order: the same result to the last bit, for half the
+// work of a refit per beat (a long mix holds the event loop on it).
+export function fitLineFrom(ks: readonly number[], ts: readonly number[], sumK: number, sumT: number): { a: number; p: number | null } {
+  const n = ks.length;
+  const mk = sumK / n;
+  const mt = sumT / n;
   let sxx = 0;
   let sxy = 0;
   for (let i = 0; i < n; i++) {
@@ -267,6 +275,8 @@ export function fitGrid(
     let p = median(head);
     let ks = [0];
     let ts = [b[i]];
+    let sumK = 0;
+    let sumT = b[i];
     let lastK = 0;
     let lastHit = i;
     let misses = 0;
@@ -276,11 +286,13 @@ export function fitGrid(
       if (k > lastK && Math.abs(tj - (a + k * p)) <= tolS + GRID_TIE_EPS_S) {
         ks.push(k);
         ts.push(tj);
+        sumK += k;
+        sumT += tj;
         lastK = k;
         lastHit = j;
         misses = 0;
         if (ks.length >= 4) {
-          const f = fitLine(ks, ts);
+          const f = fitLineFrom(ks, ts, sumK, sumT);
           if (f.p && f.p > 0) { a = f.a; p = f.p; }
         }
       } else {

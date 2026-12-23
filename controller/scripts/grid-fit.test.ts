@@ -342,3 +342,35 @@ test('stored kicks ride on the fit only on the line they were measured on', asyn
   }
   assert.equal(sameKickLine({ anchorMs: 1000, periodUs: 500_000, hits }, line), true);
 });
+
+test('a line grown a beat at a time on kept sums is the refitted line, to the last bit', async () => {
+  const { fitLine, fitLineFrom } = await import('../src/music/grid-fit.js');
+  // The refit in full, as it was before the sums were kept.
+  const refit = (ks: number[], ts: number[]) => {
+    const n = ks.length;
+    const mk = ks.reduce((x, k) => x + k, 0) / n;
+    const mt = ts.reduce((x, t) => x + t, 0) / n;
+    let sxx = 0;
+    let sxy = 0;
+    ks.forEach((k, i) => { sxx += (k - mk) * (k - mk); sxy += (k - mk) * (ts[i] - mt); });
+    return { a: mt - (sxy / sxx) * mk, p: sxy / sxx };
+  };
+  let seed = 11;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const ks: number[] = [];
+  const ts: number[] = [];
+  let sumK = 0;
+  let sumT = 0;
+  for (let i = 0; i < 3000; i++) {
+    const k = i + Math.floor(i / 90) * 3; // beats missed at each break
+    const t = 0.273 + k * 0.4838709 + noise() * 0.02;
+    ks.push(k);
+    ts.push(t);
+    sumK += k;
+    sumT += t;
+    if (!i) continue;
+    const want = refit(ks, ts);
+    assert.deepEqual(fitLineFrom(ks, ts, sumK, sumT), want);
+    assert.deepEqual(fitLine(ks, ts), want);
+  }
+});
