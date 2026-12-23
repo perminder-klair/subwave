@@ -1415,25 +1415,37 @@ html.lite .sw-ripple-circle {
 
 /* LIVE dot — pulsing vermilion. */
 .bs-live-dot {
+    position: relative;
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--accent);
-    animation: bs-live-pulse 1.6s ease-in-out infinite;
-    box-shadow: 0 0 0 0 var(--accent);
+}
+/* The ring is its own layer on transform + opacity, like .v3-tunein-pulse: as a
+   box-shadow it repainted whatever the dot sits on every frame, which on the
+   tune-in gate is the whole blurred overlay. */
+.bs-live-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+    animation: bs-live-pulse 1.6s ease-out infinite;
 }
 @keyframes bs-live-pulse {
-    0%,
-    100% {
-        box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 70%, transparent);
+    from {
+        transform: none;
+        opacity: 0.7;
     }
-    50% {
-        box-shadow: 0 0 0 6px color-mix(in oklab, var(--accent) 0%, transparent);
+    70%,
+    to {
+        transform: scale(2.5);
+        opacity: 0;
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .bs-live-dot {
+    .bs-live-dot::after {
         animation: none;
     }
 }
@@ -2167,7 +2179,7 @@ html.lite .sw-ripple-circle {
 .bs-manual-nav {
     align-self: start;
     position: sticky;
-    top: 16px;
+    top: 76px; /* clear of the site header, which is always on screen */
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -4203,6 +4215,12 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     .obs-embed-box { aspect-ratio: auto; height: 760px; }
 }
 .observatory-root.obs-embed {
+    /* :root worked these out from its own ink and paper, and the landing page
+       swaps the two around this: worked out again here, or the card heads print
+       pale on pale. */
+    --bar-bg: color-mix(in oklab, var(--bg) 88%, var(--ink));
+    --ink-soft: color-mix(in oklab, var(--ink) 8%, transparent);
+    --separator-strong: color-mix(in oklab, var(--ink) 25%, transparent);
     height: 100%;
     width: 100%;
     display: grid;
@@ -4228,6 +4246,9 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
     pointer-events: none;
 }
 .obs-embed-side { min-height: 0; }
+/* In a page, a swipe up or down belongs to the page; the map keeps the sideways
+   drag and the pinch. */
+.observatory-root.obs-embed .cmap { touch-action: pan-y; }
 @media (max-width: 720px) {
     .observatory-root.obs-embed {
         grid-template-columns: 1fr;
@@ -4414,6 +4435,11 @@ html:has(.admin-booth) [data-sidebar="sidebar"][data-mobile="true"],
 .observatory-root .mix-row:last-child { border-bottom: 0; }
 .observatory-root .mix-row:hover { background: var(--ink-soft); }
 .observatory-root .mix-dot { width: 9px; height: 9px; flex: none; }
+/* Drawn sleeves (observatory/Sleeve.tsx), for the landing page's invented records. */
+.observatory-root .mix-sleeve { width: 34px; height: 34px; flex: none; }
+.obs-tip .tip-sleeve { display: block; width: 100%; aspect-ratio: 1; margin-bottom: 8px; }
+.sleeve-name { font-family: var(--font-anton), var(--font-space-grotesk), sans-serif; text-transform: uppercase; }
+.sleeve-by { font-family: var(--font-sans), system-ui, sans-serif; font-weight: 700; }
 .observatory-root .mix-tt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .observatory-root .mix-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .observatory-root .mix-artist { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

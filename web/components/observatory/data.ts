@@ -3,7 +3,7 @@
    is derived deterministically from the discrete `energy` band. */
 
 // seeded RNG (mulberry32)
-function mulberry32(a: number) {
+export function mulberry32(a: number) {
   return function () {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -24,7 +24,7 @@ function gauss(rng: () => number): number {
 
 // Stable string → uint32 seed (FNV-1a), so per-track positions and energy
 // jitter are identical across reloads.
-function hashStr(s: string): number {
+export function hashStr(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

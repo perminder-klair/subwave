@@ -5,14 +5,22 @@
    only under prefers-reduced-motion: no-preference, and html.lite stills it. */
 
 /* ── Site header ─────────────────────────────────────────────────────────── */
-/* Two looks, switched by MastheadView's scroll hook. At the top of a page it is
-   the flat broadsheet bar: paper with an ink rule. Scrolled, it turns to
-   edge-to-edge frosted glass (--hdr-glass), which turns opaque wherever
-   globals.css strips the blur (html.lite, reduced motion) or it never existed.
-   The glass is the ::before layer, so the links never move. `data-tucked` slides it away on a scroll down, never while it
-   holds focus or an open menu. */
+/* The bar never leaves: the nameplate, the on-air chip and the ground behind
+   them (.plate) stay put. What folds is the sections, and it is a transform, so
+   the page under the header never moves. On a phone they are a second row that
+   slides up behind the bar; on a wide screen the landing page's section index
+   takes their place in the middle of it. MastheadView sets `data-folded`
+   (headerFold.ts has the rule), and neither look folds away a link that holds
+   the keyboard's focus or an open menu.
+
+   The header is click-through and its parts are not, so the strip a folded row
+   leaves behind belongs to the page. */
 .header {
   --hdr-pad: clamp(16px, 3.4vw, 48px);
+  --hdr-row: 60px;
+  /* The height the header gives back when it folds: the phone's second row. */
+  --hdr-fold: 0px;
+  --hdr-safe: env(safe-area-inset-top, 0px);
   --hdr-glass: color-mix(in oklab, var(--bg) 72%, transparent);
   position: sticky;
   top: 0;
@@ -23,35 +31,48 @@
   align-items: center;
   justify-content: space-between;
   gap: 0 28px;
-  min-height: 60px;
-  padding: 0 var(--hdr-pad);
+  min-height: calc(var(--hdr-row) + var(--hdr-safe));
+  padding: var(--hdr-safe) var(--hdr-pad) 0;
   color: var(--ink);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  pointer-events: none;
 }
-.header::before {
-  content: '';
+.header > * {
+  position: relative;
+  z-index: 3;
+  pointer-events: auto;
+}
+.header > .plate {
   position: absolute;
   inset: 0;
-  z-index: -1;
-  background: var(--bg);
-  border-bottom: 2px solid var(--ink);
+  z-index: 2;
+  background-color: var(--bg);
 }
-.header[data-scrolled]::before {
-  border-bottom: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
-  background: var(--hdr-glass);
+.header[data-scrolled] > .plate {
+  background-color: var(--hdr-glass);
   backdrop-filter: blur(20px) saturate(1.6);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, white 55%, transparent),
-    0 12px 32px -16px color-mix(in oklab, var(--ink) 45%, transparent),
-    0 2px 6px -2px color-mix(in oklab, var(--ink) 18%, transparent);
+  box-shadow: 0 12px 32px -16px color-mix(in oklab, var(--ink) 45%, transparent);
 }
-.header[data-tucked]:not(:focus-within):not(:has([data-state='open'])) {
-  transform: translateY(calc(-100% - 2px));
-}
-/* The section pill hangs below the bar, so it would stay on screen: it goes too. */
-.header[data-tucked]:not(:focus-within):not(:has([data-state='open'])) .chapters {
-  opacity: 0;
-  pointer-events: none;
+/* On a touch screen the ground is plain paper. Blurring the page behind the bar
+   on every frame of a scroll is the dearest thing a phone can be asked for, and
+   iOS shows the page above the bar, behind the clock, unless something covers
+   it: the plate runs on up past the top of the screen. */
+@media (max-width: 700px), (hover: none) {
+  .header {
+    --hdr-glass: var(--bg);
+  }
+  .header[data-scrolled] > .plate {
+    backdrop-filter: none;
+  }
+  .plate::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 160px;
+    background: var(--bg);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .header {
@@ -66,41 +87,115 @@
     --hdr-glass: var(--bg);
   }
 }
-/* The landing page's section index (Chapters.tsx): a glass pill hanging under
-   the bar, hidden until the hero has gone. Same glass as the scrolled bar. */
-.chapters {
+/* The lower edge: an ink rule, and once the page has left its top, a tuning
+   scale with a needle on it that says how far down the reader is. The needle is
+   the end of a full-width strip pulled in from the left, so it is all transform.
+   It needs a scroll timeline; without one there is only the rule. */
+.header > .edge {
   position: absolute;
-  top: calc(100% + 4px);
-  left: 50%;
-  translate: -50% 0;
+  right: 0;
+  bottom: -2px;
+  left: 0;
+  z-index: 4;
+  height: 14px;
+  border-bottom: 2px solid var(--ink);
+  overflow: clip;
+  pointer-events: none;
+}
+.edge::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 8px;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 60px) 0 100% / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 12px) 0 100% / 100% 4px no-repeat;
+  opacity: 0;
+}
+.header[data-scrolled] .edge::before {
+  opacity: 0.3;
+}
+.gauge {
+  display: none;
+}
+@supports (animation-timeline: scroll()) {
+  .gauge {
+    display: block;
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    opacity: 0;
+    animation: tune linear both;
+    animation-timeline: scroll(root);
+  }
+  .gauge::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--accent);
+  }
+  .gauge::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .header[data-scrolled] .gauge {
+    opacity: 1;
+  }
+}
+@keyframes tune {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+/* The landing page's section index (Chapters.tsx), in the bar where the
+   sections were. */
+.header > .chapters {
+  position: absolute;
+  top: var(--hdr-safe);
+  right: 340px;
+  left: 340px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--hdr-row);
   opacity: 0;
   pointer-events: none;
 }
-.chapters[data-shown] {
+.header > .chapters[data-shown] {
   opacity: 1;
-  pointer-events: auto;
 }
-.chapterPill,
-.chapterList {
-  border: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
-  background: var(--hdr-glass);
-  backdrop-filter: blur(20px) saturate(1.6);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, white 55%, transparent),
-    0 10px 26px -14px color-mix(in oklab, var(--ink) 45%, transparent);
-  color: var(--ink);
+.chapters[data-shown] > * {
+  pointer-events: auto;
 }
 .chapterPill {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-height: 34px;
-  padding: 0 14px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
+}
+.chapterName {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .chapterPill:hover .chapterCaret,
 .chapters[data-state='open'] .chapterCaret {
@@ -118,13 +213,19 @@
 }
 .chapterList {
   position: absolute;
-  top: calc(100% + 6px);
+  top: 100%;
   left: 50%;
   translate: -50% 0;
-  min-width: 220px;
+  min-width: 240px;
+  max-height: calc(100svh - 120px);
   margin: 0;
   padding: 6px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  box-shadow: 8px 8px 0 color-mix(in oklab, var(--ink) 16%, transparent);
   list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .chapterList a {
   display: flex;
@@ -154,64 +255,61 @@
   color: var(--accent);
   opacity: 1;
 }
-/* A jump from the index lands the section below the bar and its pill. */
-.page main [id] {
-  scroll-margin-top: 104px;
+/* The bar is always on screen, so any jump on a page that has it lands below. */
+:global(html):has(.header) {
+  scroll-padding-top: 62px;
 }
-/* How far down the page the reader is: a hairline of accent along the glass's
-   bottom edge. It needs a scroll timeline; without one it stays hidden. */
-.progress {
-  display: none;
+@media (max-width: 700px) {
+  :global(html):has(.header) {
+    scroll-padding-top: 54px;
+  }
 }
-@supports (animation-timeline: scroll()) {
-  .progress {
-    display: block;
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: var(--accent);
-    transform-origin: 0 50%;
-    transform: scaleX(0);
+@media (min-width: 701px) {
+  .header:has(> .chapters[data-shown]) .nav:not(:has(:focus-visible, [data-state='open'])) {
     opacity: 0;
+    transform: translateY(-12px);
     pointer-events: none;
-    animation: hdr-progress linear both;
-    animation-timeline: scroll(root);
   }
-  .header[data-scrolled] .progress {
-    opacity: 1;
-  }
-}
-@keyframes hdr-progress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
+  .header:has(.nav :focus-visible) > .chapters:not([data-state='open']) {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .header {
-    transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
-  }
-  .header::before {
+  .nav,
+  .header > .edge {
     transition:
-      background-color 200ms,
-      border-color 200ms,
-      box-shadow 280ms;
+      transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 180ms;
   }
-  .progress {
+  .edge::before,
+  .gauge {
     transition: opacity 200ms;
   }
-  .chapters {
+  .header > .plate {
+    transition:
+      background-color 200ms,
+      box-shadow 280ms;
+  }
+  .header > .chip {
+    transition: clip-path 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .header > .chapters {
+    transform: translateY(12px);
     transition:
       opacity 200ms,
-      translate 280ms cubic-bezier(0.2, 0.7, 0.2, 1);
-    translate: -50% -6px;
+      transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
   }
-  .chapters[data-shown] {
-    translate: -50% 0;
+  .header > .chapters[data-shown] {
+    transform: none;
+  }
+  .chapterName {
+    animation: roll 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}
+@keyframes roll {
+  from {
+    opacity: 0;
+    transform: translateY(60%);
   }
 }
 .nav {
@@ -270,6 +368,7 @@
   opacity: 0.8;
 }
 .dot {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
@@ -280,25 +379,47 @@
   background: var(--ink);
 }
 
-/* On a phone the bar is two rows, not four: the nameplate and the on-air chip,
-   then the sections on one line that scrolls sideways. Wrapped, it stood 180px
-   tall and stuck to the top of a 700px screen. */
+/* On a phone the header is two rows: the bar, then the sections on one line that
+   scrolls sideways. Folded, that line is behind the bar and the lower edge comes
+   up with it, which leaves 52px. */
 @media (max-width: 700px) {
   .header {
+    --hdr-row: 52px;
+    --hdr-fold: 44px;
     gap: 0 12px;
-    padding-top: 6px;
+  }
+  .header > .wmSmall {
+    min-height: var(--hdr-row);
+  }
+  .header > .plate {
+    bottom: auto;
+    height: calc(var(--hdr-row) + var(--hdr-safe));
+  }
+  .header[data-scrolled] > .plate {
+    box-shadow: none;
   }
   .header > .chip {
     max-width: min(240px, 52vw);
     margin-left: auto;
+    clip-path: inset(0);
   }
-  .nav {
+  /* Naming a section, the chip draws in to its play key and lends its room. */
+  .header:has(> .chapters[data-shown]) > .chip {
+    clip-path: inset(0 0 0 calc(100% - 40px));
+  }
+  .header > .chapters {
+    right: calc(var(--hdr-pad) + 48px);
+    left: calc(var(--hdr-pad) + 122px);
+  }
+  .header > .nav {
+    z-index: 1;
     order: 3;
     flex: 1 0 100%;
     flex-wrap: nowrap;
     gap: 0 22px;
-    margin-inline: calc(-1 * clamp(16px, 3.4vw, 48px));
-    padding-inline: clamp(16px, 3.4vw, 48px);
+    margin-inline: calc(-1 * var(--hdr-pad));
+    padding-inline: var(--hdr-pad);
+    background: var(--bg);
     overflow-x: auto;
     scrollbar-width: none;
     white-space: nowrap;
@@ -308,6 +429,13 @@
   }
   .navLink {
     flex: none;
+  }
+  .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .nav {
+    transform: translateY(-100%);
+    pointer-events: none;
+  }
+  .header[data-folded]:not(:has(.nav :focus-visible, .nav [data-state='open'])) > .edge {
+    transform: translateY(calc(-1 * var(--hdr-fold)));
   }
 }
 
@@ -387,7 +515,6 @@
   color: var(--ink);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   font-weight: 500;
-  timeline-scope: --hero;
 }
 .sec {
   position: relative;
@@ -560,7 +687,6 @@
   flex-direction: column;
   gap: clamp(20px, 2.6vw, 36px);
   padding: clamp(20px, 2.4vw, 32px) clamp(16px, 3.4vw, 48px) 0;
-  view-timeline: --hero block;
 }
 .heroMark {
   margin: 0;
@@ -658,6 +784,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Its dot sends out a ring, which a clipped line would cut in half. */
+.airText > .airLabel {
+  overflow: visible;
+}
 .airLabel {
   display: flex;
   align-items: center;
@@ -735,6 +865,15 @@
   );
 }
 /* The receiver around the player: what it is tuned to, the preset keys, the screen. */
+/* On a phone the tune-in gate lies over the player as a veil, not a lens
+   (classic/TuneInOverlay.tsx): the lens re-samples the player on every frame of
+   a scroll. */
+@media (max-width: 700px) {
+  .rx {
+    --tunein-veil: 86%;
+    --tunein-lens: none;
+  }
+}
 .rx {
   position: relative;
   isolation: isolate;
@@ -1593,11 +1732,11 @@
   content: '';
   position: absolute;
   top: -11px;
-  left: 42%;
-  width: 12px;
+  left: 0;
+  width: 100%;
   height: 24px;
-  margin-left: -6px;
-  background: var(--ink);
+  background: linear-gradient(var(--ink), var(--ink)) center / 12px 24px no-repeat;
+  transform: translateX(-8%);
 }
 .deskLanes {
   display: grid;
@@ -1730,10 +1869,16 @@
 .signal {
   position: absolute;
   top: 0;
-  left: 100%;
+  left: 0;
+  width: 100%;
+  height: 16px;
+}
+.signal::before {
+  content: '';
+  position: absolute;
+  right: 0;
   width: 16px;
   height: 16px;
-  margin-left: -16px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -2123,7 +2268,8 @@
   to { transform: rotate(360deg); }
 }
 @keyframes pulse {
-  50% { box-shadow: 0 0 0 7px transparent; }
+  from { transform: none; opacity: 0.7; }
+  70%, to { transform: scale(2.75); opacity: 0; }
 }
 @keyframes slot {
   0%, 12% { transform: translateY(0); }
@@ -2135,12 +2281,11 @@
   96%, 100% { transform: translateY(-6em); }
 }
 @keyframes travel {
-  from { left: 0; }
-  to { left: 100%; }
+  from { transform: translateX(-100%); }
 }
 @keyframes glide {
-  from { left: 8%; }
-  to { left: 92%; }
+  from { transform: translateX(-42%); }
+  to { transform: translateX(42%); }
 }
 @keyframes meter {
   to { transform: scaleY(0.55); }
@@ -2148,17 +2293,6 @@
 @keyframes hiss {
   to { mask-position: 0 8px; }
 }
-@keyframes dock {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @keyframes tear {
   from {
     opacity: 0;
@@ -2289,9 +2423,13 @@
   [data-state='static'] .footMark {
     animation: hiss 160ms steps(2) infinite;
   }
-  .dot {
-    box-shadow: 0 0 0 0 var(--accent);
-    animation: pulse 1.6s ease-in-out infinite;
+  .dot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: inherit;
+    animation: pulse 1.6s ease-out infinite;
   }
   .slotReel {
     animation: slot 14s cubic-bezier(0.7, 0, 0.2, 1) infinite;
@@ -2302,30 +2440,48 @@
   .signal {
     animation: travel 5s linear infinite;
   }
-  /* The two scroll effects. Both need scroll-driven animations; a browser
-     without them shows the still page. The header's wordmark docks as the hero
-     leaves, and the live player starts set back and comes up to full size as it
-     scrolls into place, growing down from its top edge so it never leaves the
-     seam it sits across. The view timeline reads the frame's layout box, which
-     the scale does not move. */
+  /* The live player starts set back and comes up to full size as it scrolls into
+     place, growing down from its top edge so it never leaves the seam it sits
+     across. It needs scroll-driven animations; a browser without them shows the
+     still page. The view timeline reads the frame's layout box, which the scale
+     does not move. Not on a phone: rescaling a live player on every frame of a
+     scroll is what made the hero stick there. */
   @supports (animation-timeline: view()) {
-    .dock {
-      animation: dock linear both;
-      animation-timeline: --hero;
-      animation-range: exit 55% exit 100%;
-    }
-    .playerSec .playerFrame {
-      transform-origin: 50% 0;
-      animation: approach linear both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 40%;
-    }
-    .playerSec .motto {
-      animation: follow linear both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 30%;
+    @media (min-width: 701px) {
+      .playerSec .playerFrame {
+        transform-origin: 50% 0;
+        animation: approach linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 40%;
+      }
+      .playerSec .motto {
+        animation: follow linear both;
+        animation-timeline: view();
+        animation-range: entry 0% cover 30%;
+      }
     }
   }
+}
+
+/* A section off screen holds still (PageStage.tsx). A scroll-driven animation is
+   not a loop: paused, it would come back out of step with the page. */
+.page [data-offstage] *,
+.page [data-offstage] *::before,
+.page [data-offstage] *::after {
+  animation-play-state: paused !important;
+}
+.page .playerSec[data-offstage] .playerFrame,
+.page .playerSec[data-offstage] .motto {
+  animation-play-state: running !important;
+}
+
+/* The paper grain (globals.css, body::after) lies over the whole window with a
+   blend mode, so the browser re-blends every pixel of the page with it on every
+   frame of a scroll: over half of what scrolling cost. These pages are long and
+   scrolled, so here the same grain is laid on without the blend, where it is one
+   more layer that stays put. On paper the two come out the same colour. */
+:global(body):has(.header)::after {
+  mix-blend-mode: normal;
 }
 
 /* ── The header's Community menu (CommunityMenu.tsx) ─────────────────────────
