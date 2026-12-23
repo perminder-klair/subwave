@@ -67,7 +67,7 @@ test('both intro requests carry cancellation identity and cancelled audio is mut
 
 function mixerScope(gates: Record<string, boolean>) {
   return {
-    stream_on: () => !gates.offAir, idle_mode: () => !!gates.idle,
+    programme_paused: () => !!gates.offAir || !!gates.idle,
     music_starved: () => !!gates.starved, music_meta: 'music',
     bed_on_air: () => !!gates.bed, pause_talk_on_air: () => !!gates.pauseTalk,
     mic_hold_on_air: () => !!gates.micHold, mic_over_on_air: () => !!gates.micOver,

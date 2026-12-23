@@ -120,9 +120,9 @@ porting it.
 
 ## Validation
 
-The [v1.18.0 validation report](../../docs/validation/liquidsoap-1.18.0/README.md)
-records published-image identity checks, broadcast and AIO smoke results, and
-the shortened endurance comparison. It also lists the checks still unverified.
+The longest endurance comparison so far was on the 2.4.5 backport (v1.18.0):
+fixed and stock images side by side, stopped on request after 3h49m and 1,712
+track starts each, inconclusive. No 24-hour soak has been recorded yet.
 
 From the repository root:
 

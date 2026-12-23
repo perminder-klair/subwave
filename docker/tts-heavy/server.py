@@ -126,14 +126,11 @@ _IDLE_ENV_BY_ENGINE = {
 # CHATTERBOX_PYTHON / _WORKER / _HF_HOME set in env_extra or the Dockerfile),
 # not something an operator sets.
 #
-# CHATTERBOX_REFERENCE_WAV was the one judgement call, and #1579 left it out on
-# the grounds that every /speak carries the persona's own reference_wav so the
-# env default is unreachable. It is not: a line spoken by a persona with NO
-# voice of its own arrives with an empty reference_wav, and the worker reads
-# `req.get("reference_wav") or DEFAULT_REFERENCE` — which is exactly what the
-# LOCAL (AIO) chatterbox path has always honoured (controller audio/chatterbox
-# .ts passes it into the worker env). So the two paths disagreed, and the
-# sidecar was the one that dropped it. It is a knob (#1591).
+# CHATTERBOX_REFERENCE_WAV looks unreachable, since every /speak carries the
+# persona's own reference_wav, and is not: a persona with NO voice of its own
+# sends an empty one, and the worker reads
+# `req.get("reference_wav") or DEFAULT_REFERENCE`. The controller's in-process
+# path (audio/chatterbox.ts) honours it too. It is a knob (#1591).
 #
 # The two on-air level targets are read by the workers, not here: each worker
 # inherits this process's env (`{**os.environ, **env_extra}` in start()), so
@@ -448,8 +445,7 @@ class TtsWorker:
         if self.ready:
             return
         # warm() is the side effect, not the predicate: it clears `cold`, arms
-        # `_loading` and wakes the supervisor. Hoisted out of the `if` so that
-        # is visible to the next reader.
+        # `_loading` and wakes the supervisor.
         started = self.warm()
         if not (started or self._loading):
             raise RuntimeError(f"[{self.name}] worker not ready")
@@ -592,8 +588,6 @@ pocket_worker = TtsWorker(
     idle_unload_s=idle_unload_seconds("pocket-tts"),
 )
 
-# Name → worker, so /health, /speak and /warm all resolve an engine the same
-# way instead of each carrying its own if/elif over the two names.
 WORKERS: dict[str, TtsWorker] = {
     "chatterbox": chatterbox_worker,
     "pocket-tts": pocket_worker,

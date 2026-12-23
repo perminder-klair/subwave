@@ -64,6 +64,13 @@
   line-height: 1.35;
   text-align: center;
 }
+.motto a {
+  border-bottom: 1px solid var(--accent);
+}
+.motto a:hover,
+.motto a:focus-visible {
+  color: var(--accent);
+}
 /* The thick-and-thin rule under a nameplate, with the folio line inside it. */
 .folio {
   padding: 8px 0;

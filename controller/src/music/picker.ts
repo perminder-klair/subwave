@@ -4,6 +4,7 @@ import type { ArtistEpisodeSource } from './episode-source.js';
 // library sources in buildCandidates(), one LLM call to pick one. Fallback for the session DJ agent.
 
 import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import { clearPickerSourceCache } from '../llm/tools.js';
 import { shortlistOffers } from './shortlist-offers.js';
 import * as library from './library.js';
@@ -26,7 +27,8 @@ import { resolveShowPlaylistPool, resolveExcludedPlaylistIds, type PlaylistPool 
 import { allowsMoodPlaylistDiscovery } from './discovery-policy.js';
 import { episodeUnderSteer, openingArtistSpan, spaceOpeningList, steeredShow } from './steer.js';
 import type { Steer } from '../schemas/steer.js';
-import { hardRecentFor, showNoRepeatGuard, strictShowLibraryPoolSliced } from './show-recency.js';
+import type { EnforcedFilters } from './filter-coverage-policy.js';
+import { hardRecentFor, pickFilters, showNoRepeatGuard, strictShowCatalogueSliced } from './show-recency.js';
 import * as likes from '../broadcast/likes.js';
 import { ARTIST_VARIETY_WINDOW } from '../broadcast/dj-agent/artist-guard.js';
 import { groundPickNote, onAirPickNoteLanguage } from '../broadcast/dj-agent/pick-note.js';
@@ -172,8 +174,10 @@ function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key:
 
 // Show music-steering filters, never-starve by default; `strict`
 // (show.filtersStrict) filters discovery sources too. Lists are OR within an
-// attribute, AND across them (#929); empty list = no constraint.
-type ShowFilter = { moods: string[]; genres: string[]; eras: YearRange[]; energies: string[]; vocals: VocalMode; strict?: boolean; excludeExplicit?: boolean } | null;
+// attribute, AND across them (#929); empty list = no constraint. `enforced` is what
+// the strict steps may apply of moods, energies and vocals once coverage is judged
+// (filter-coverage-policy.ts); the soft leans keep reading the show's own lists.
+type ShowFilter = { moods: string[]; genres: string[]; eras: YearRange[]; energies: string[]; vocals: VocalMode; strict?: boolean; excludeExplicit?: boolean; enforced?: EnforcedFilters | null } | null;
 export type StrictGenreResolution = { genres: string[]; warnings: string[] };
 
 // Exported for the in-order walk (music/playlist-order-next.ts), which needs the
@@ -273,6 +277,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // Free-text genres resolved to exact library tags once, up front. None
   // resolving means no genre filter at all, so a misspelling can't strand the show.
   const strictGenres = strictGenreResolution.genres;
+  const enforced = showFilter?.enforced ?? showFilter;
   const genreWarnings = strictGenreResolution.warnings;
   // Hard-prefer every set filter in strict mode; a no-op otherwise. Each
   // prefer* never-starves, so leaning a source can only tighten it.
@@ -281,9 +286,9 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
     if (!strict) return out;
     if (strictGenres.length) out = preferGenre(out, strictGenres);
     out = preferEra(out, showFilter!.eras);
-    out = preferMood(out, showFilter!.moods);
-    out = preferEnergyStrict(out, showFilter!.energies);
-    out = preferVocals(out, showFilter!.vocals);
+    out = preferMood(out, enforced!.moods);
+    out = preferEnergyStrict(out, enforced!.energies);
+    out = preferVocals(out, enforced!.vocals);
     return out;
   };
 
@@ -422,14 +427,14 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // (1f): name-contains matching leaks other shows' playlists in (#642).
   if (poolMoods.length && allowsMoodPlaylistDiscovery({ hasPlaylistAnchor, playlistTracks: playlistPool?.tracks })) {
     try {
-      const playlists = await memo('playlists', CACHE_TTL_MS, () => subsonic.getPlaylists());
+      const playlists = await memo('playlists', CACHE_TTL_MS, () => playlistStore.getPlaylists());
       const matched = playlists.filter((p: { name?: string | null }) =>
         poolMoods.some(m => p.name?.toLowerCase().includes(m.toLowerCase())));
       const plTracks: Candidate[] = [];
       for (const pl of matched.slice(0, 2)) {
         try {
           const songs = await memo(`playlist:${pl.id}`, CACHE_TTL_MS, () =>
-            subsonic.getPlaylist(pl.id),
+            playlistStore.getPlaylist(pl.id),
           );
           plTracks.push(...songs);
         } catch {}
@@ -554,9 +559,9 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
     selectionPool = applyStrictLocks(selectionPool, {
       genres: strictGenres,
       eras: showFilter!.eras,
-      moods: showFilter!.moods,
-      energies: showFilter!.energies,
-      vocals: showFilter!.vocals,
+      moods: enforced!.moods,
+      energies: enforced!.energies,
+      vocals: enforced!.vocals,
     }, { starve: false });
   }
 
@@ -707,6 +712,13 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
   // below, which counts the rotation this floor has already thinned.
   const minTrackSec = settings.effectiveMinTrackSec(activeShow);
   const maxTrackSec = settings.effectiveTrackLengthLimits(activeShow).selectionMaxSec;
+  // Same catalogue and same filter-coverage decision as the agent path: the
+  // episode's own while one steers (#2709).
+  const showCatalogue = await strictShowCatalogueSliced(library.candidateFilterTrackBatches(), {
+    show: activeShow, playlistTracks: playlistPool?.tracks ?? null, excludedIds, resolvedGenres: strictGenreResolution.genres, minTrackSec, maxTrackSec,
+  }, library.candidateFilterTracks);
+  const enforced = pickFilters(episodeSource, showCatalogue);
+  if (showFilter) showFilter.enforced = enforced;
   // Count-based hard no-repeat guard (last N distinct plays), non-relaxable. A
   // resolved strict playlist clamps to its own post-exclusion identity count;
   // soft/unresolved anchors stay library-scoped. Mirrors the agent.
@@ -714,7 +726,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
     settings.get().llm?.noRepeatWindow ?? 0,
     librarySize,
     {
-      show: activeShow,
+      show: activeShow && { ...activeShow, ...enforced },
       playlistTracks: playlistPool?.tracks ?? null,
       episodeTracks: episodeSource?.tracks,
       episodeAiringStartedAt: episodeSource?.airingStartedAt,
@@ -722,10 +734,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
       resolvedGenres: strictGenreResolution.genres,
       minTrackSec,
       maxTrackSec,
-      // Same catalogue the agent path sizes its window from.
-      showLibraryPool: await strictShowLibraryPoolSliced(library.candidateFilterTrackBatches(), {
-        show: activeShow, excludedIds, resolvedGenres: strictGenreResolution.genres, minTrackSec, maxTrackSec,
-      }, library.candidateFilterTracks),
+      showLibraryPool: showCatalogue?.pool ?? null,
     },
   );
   const effN = noRepeat.window;

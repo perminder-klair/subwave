@@ -11,6 +11,7 @@ import { CalendarClock, History, Mic } from 'lucide-react';
 import TopBar from './TopBar';
 import CenterStage from './CenterStage';
 import Waveform from './Waveform';
+import { useVolumeNudge } from '../sharedHooks';
 import TransportBar from './TransportBar';
 import TuneInOverlay from './TuneInOverlay';
 import DotRail from './DotRail';
@@ -154,11 +155,15 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
     } catch {}
   }, []);
 
+  // One set of bars, two canvases: the band, and the glow inside the deck.
+  const underglowRef = useRef<HTMLCanvasElement | null>(null);
+
   // Increments only on keyboard-driven adjusts (TransportBar pulses off it).
   // Knob drags must NOT tick it: the cells track the finger during a drag.
   const [volumePulse, setVolumePulse] = useState(0);
+  const nudgeVolume = useVolumeNudge();
   const adjustVolume = (delta: number) => {
-    setVolume(v => Math.min(1, Math.max(0, Math.round((v + delta) * 100) / 100)));
+    nudgeVolume(delta);
     setVolumePulse(n => n + 1);
   };
 
@@ -243,6 +248,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         tunedIn={tunedIn}
         trackStartedAt={trackStartedAt}
         duration={nowPlaying?.duration ?? 0}
+        underglowRef={underglowRef}
       />
 
       <DotRail counts={dotRailCounts} active={drawer} onSelect={setDrawer} />
@@ -260,6 +266,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         latencyMs={signal.latencyMs}
         signalQuality={signal.quality}
         listeners={listenerCount}
+        underglowRef={underglowRef}
       />
 
       <Sheet

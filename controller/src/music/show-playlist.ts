@@ -3,7 +3,7 @@
 // pool picker, the DJ agent's tools and the LLM-free fallback. getPlaylist already
 // drops station-archive entries, so this is only union + dedupe.
 
-import * as subsonic from './subsonic.js';
+import * as playlistStore from './playlists.js';
 import * as db from './library-db.js';
 import { trackKey } from './recency.js';
 
@@ -63,14 +63,14 @@ export async function resolveShowPlaylistPool(show: any): Promise<PlaylistPool |
   // ids -> names for the log line; a failure drops the names, never the tracks.
   let index: any[] = [];
   try {
-    index = await memoFetch('playlists-index', () => subsonic.getPlaylists());
+    index = await memoFetch('playlists-index', () => playlistStore.getPlaylists());
   } catch {}
 
   const lists: any[][] = [];
   const names: string[] = [];
   for (const id of ids) {
     try {
-      const songs = await memoFetch(`playlist:${id}`, () => subsonic.getPlaylist(id));
+      const songs = await memoFetch(`playlist:${id}`, () => playlistStore.getPlaylist(id));
       lists.push(songs || []);
       const meta = index.find((p: any) => p.id === id);
       if (meta?.name) names.push(meta.name);
@@ -98,17 +98,22 @@ export async function resolveShowPlaylistPool(show: any): Promise<PlaylistPool |
   return { ids: new Set<string>(tracks.map((t: any) => t.id)), tracks, names };
 }
 
+// Everything a playlist holds, for the two readers that keep its tracks off air.
+// Under its own key: the filtered fetch drops never-play tracks, a rule's own
+// members among them, and a station playlist's tracks the library does not vouch
+// for yet, which the server may still serve.
+function wholePlaylist(id: string): Promise<any[]> {
+  return memoFetch(`playlist-raw:${id}`, () => playlistStore.getPlaylist(id, { includeBlocked: true }));
+}
+
 // Per-playlist member-id sets for the blocklist's `playlist` rules, which hold
-// them in module state so matchOf stays synchronous. Shares the `playlist:${id}`
-// memo, so an id used as both anchor and rule is fetched once; a failed id is
-// absent from the map rather than fatal.
+// them in module state so matchOf stays synchronous. A failed id is absent from
+// the map rather than fatal.
 export async function resolvePlaylistMemberSets(ids: string[]): Promise<Map<string, Set<string>>> {
   const out = new Map<string, Set<string>>();
   for (const id of [...new Set(ids.filter(Boolean))]) {
     try {
-      // Unfiltered, under its own key: this set is what the blocklist filter
-      // reads, so the filtered fetch would drop the rule's own members.
-      const songs = await memoFetch(`playlist-raw:${id}`, () => subsonic.getPlaylist(id, { includeBlocked: true }));
+      const songs = await wholePlaylist(id);
       out.set(id, new Set((songs || []).map((t: any) => t?.id).filter(Boolean)));
     } catch (err) {
       console.warn(`[show-playlist] rule playlist ${id} failed to resolve: ${(err as Error)?.message}`);
@@ -129,7 +134,7 @@ export async function resolveExcludedPlaylistIds(show: any): Promise<Set<string>
   const blocked = kinds.length ? excludedKindIds(kinds) : new Set<string>();
   for (const id of ids) {
     try {
-      const songs = await memoFetch(`playlist:${id}`, () => subsonic.getPlaylist(id));
+      const songs = await wholePlaylist(id);
       for (const t of songs || []) {
         if (t?.id) blocked.add(t.id);
       }

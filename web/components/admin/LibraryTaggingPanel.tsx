@@ -222,7 +222,7 @@ interface TaggingPanelProps {
   onCountLibrary: () => void;
   // Opens a Library tab from a counts tile (Browse, Blocked, History, Era).
   onOpenTab?: (tab: Tab) => void;
-  // The music server's own web UI (Settings → Navidrome), for the Music server tile.
+  // The music server's own web UI (Settings → Navidrome), for the Music server figure.
   musicServerUrl?: string | null;
   countingLibrary: boolean;
   // Queue the vectors built from moods a relabel-all moved for the next run (#2313).
@@ -636,7 +636,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
             disabled={scanning || p.countingLibrary || running}
             title={running
               ? 'A tagging run is already walking the music server — it refreshes the count when it finishes.'
-              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server tile and the status line under the tiles.'}
+              : 'Counts every track on your music server — one request per album, so it takes a while on a big library. Refreshes the Music server figure and the status list below.'}
           >
             <RefreshCw size={11} className={scanning ? 'animate-spin' : undefined} />{' '}
             {countLabel}
@@ -653,7 +653,7 @@ export default function TaggingPanel(p: TaggingPanelProps) {
         </h1>
         <p className="lib-hero-sub">
           The DJ reads each track&rsquo;s <b>mood</b> and <b>energy</b> to pick the right song for
-          the moment. New tracks need tagging before they go on air.
+          the moment. An untagged track can still air, but the DJ picks it without knowing either.
         </p>
       </div>
 
@@ -1345,6 +1345,16 @@ export default function TaggingPanel(p: TaggingPanelProps) {
               <Download size={13} /> Download log
             </button>
           </span>
+        )}
+        {!running && (
+          <button
+            type="button"
+            className="ml-auto text-[11px] font-bold text-muted underline-offset-2 hover:text-[var(--danger)] hover:underline disabled:opacity-50"
+            disabled={p.busy}
+            onClick={() => openModal('reset')}
+          >
+            Reset the library…
+          </button>
         )}
       </div>
 

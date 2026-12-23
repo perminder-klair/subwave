@@ -1,16 +1,17 @@
 // `subwave logs [service|all]` — tails compose logs to the terminal; Ctrl-C
 // breaks out. With no arg, prompts.
 
-import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { detectCompose, listDeclaredServices, type ComposeFile, type ComposeEnv } from '../compose.ts';
 import { composeLogs } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { exitIfCancelled, err, info, muted, p, pauseForEnter, header } from '../ui.ts';
+import { runInherited } from '../util.ts';
 import { getWebDevLog } from '../web-dev.ts';
 
 const WEB_DEV_SERVICE = 'web (dev)';
 
-export interface LogsOpts {
+interface LogsOpts {
   service?: string;
 }
 
@@ -18,7 +19,8 @@ export async function runLogsCommand(opts: LogsOpts = {}): Promise<void> {
   const current = detectCompose();
   if (current.env === 'down' || !current.file) {
     header('Stack down');
-    info('nothing to tail. `subwave start` first.');
+    if (!reportDockerProblem()) info('nothing to tail. `subwave start` first.');
+    process.exitCode = 1;
     await pauseForEnter();
     return;
   }
@@ -48,6 +50,7 @@ async function resolveServices(file: ComposeFile, env: ComposeEnv, arg?: string)
     if (env === 'dev' && WEB_DEV_ALIASES.has(arg)) return [WEB_DEV_SERVICE];
     if (!declared.includes(arg)) {
       err(`unknown service: ${arg}. known: ${declared.join(', ')}${env === 'dev' ? ', web-dev' : ''}`);
+      process.exitCode = 1;
       return null;
     }
     return [arg];
@@ -80,8 +83,5 @@ async function tailWebDev(): Promise<void> {
     info('log file does not exist yet — start the web dev server to create it.');
     return;
   }
-  await new Promise<void>((resolveP) => {
-    const child = spawn('tail', ['-n', '200', '-f', getWebDevLog()], { stdio: 'inherit' });
-    child.on('exit', () => resolveP());
-  });
+  await runInherited('tail', ['-n', '200', '-f', getWebDevLog()]);
 }

@@ -1,19 +1,30 @@
 import type { StationState } from '../../../lib/types';
 
-const STEM_PREVIEW_LEAD_SECONDS = 20;
-
-/** Open Auto preview early enough for the stem waveform requests to finish. */
-export function shouldAutoExpandStemPreview(nowMs: number, startAt: number | undefined, durationSec: number) {
-  if (startAt == null || !Number.isFinite(startAt) || !(durationSec > 0)) return false;
-  const position = (nowMs - startAt) / 1000;
-  return position >= -STEM_PREVIEW_LEAD_SECONDS && position < durationSec;
+/** The elapsed time the deck draws: whole seconds for a viewer who asked for
+ *  reduced motion, so the playhead steps once a second instead of gliding. */
+export function deckElapsedSeconds(liveElapsedSeconds: number, reducedMotion: boolean) {
+  return reducedMotion ? Math.floor(liveElapsedSeconds) : liveElapsedSeconds;
 }
 
-/** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view. */
-export function waveformSnapPosition(elapsedSeconds: number) {
+/** Keep the waveform still while the marker travels from 25% to 75% of its 60-second view.
+ *  While the marker is being dragged, `heldSeconds` keeps the view it was grabbed in, so the
+ *  waveform can't turn its page under the hand; the marker may then run from 5% to 95%. */
+export function waveformSnapPosition(elapsedSeconds: number, heldSeconds?: number) {
   const elapsed = Math.max(0, elapsedSeconds);
-  const snappedSeconds = Math.floor(elapsed / 30) * 30;
+  const held = heldSeconds != null && elapsed >= heldSeconds - 12 && elapsed <= heldSeconds + 42;
+  const snappedSeconds = held ? heldSeconds : Math.floor(elapsed / 30) * 30;
   return { snappedSeconds, playheadPercent: 25 + (elapsed - snappedSeconds) / 30 * 50 };
+}
+
+/** Keep the outgoing source visible through the crossfade after the next item is stamped. */
+export function finishedTrackSpan(startedAt: number, nextStartedAt: number, sourceSpan: number, overlapSec = 0) {
+  if (!(startedAt > 0) || !(nextStartedAt > startedAt) || !(sourceSpan > 0)) return Math.max(0, sourceSpan);
+  return Math.min(sourceSpan, (nextStartedAt - startedAt) / 1000 + Math.max(0, overlapSec));
+}
+
+/** Track rows overlap by their outgoing crossfade so the next marker stays on its air time. */
+export function trackLayoutSpan(span: number, overlapSec = 0) {
+  return Math.max(0, span - Math.max(0, overlapSec));
 }
 
 /** Stem transition metadata changes at incoming entry, inside the rendered clip. */
@@ -56,4 +67,25 @@ export function segmentOffsets(sourceIn: number, clip?: 'entry' | 'lead', entryS
   if (clip === 'entry') return { fileStart: 0, gridStart: sourceIn - entrySeconds };
   if (clip === 'lead') return { fileStart: 0, gridStart: sourceIn };
   return { fileStart: sourceIn, gridStart: sourceIn };
+}
+
+/** A stored reading (the loudness curve, or the 25 ms levels on the `rms`
+ *  scale) comes as a fixed number of bars across the track, so the desk
+ *  fills them out to its bar spacing; decoded sample peaks need no filling. */
+export function storedWaveformScale(scale: string | undefined) {
+  return scale === 'loudness' || scale === 'rms';
+}
+
+// Match the 100 ms spacing of decoded peaks, with extra samples on wide
+// displays. Interpolation fills bar positions without adding audio detail.
+export function displayWaveformPeaks(peaks: ArrayLike<number>, durationSec: number, pxPerSec: number): Float32Array {
+  const count = peaks.length;
+  const bars = Math.ceil(durationSec * Math.max(10, 2 * pxPerSec / 5));
+  if (count < 2 || bars <= count) return Float32Array.from(peaks);
+  return Float32Array.from({ length: bars }, (_, i) => {
+    const position = Math.max(0, Math.min(count - 1, (i + 0.5) * count / bars - 0.5));
+    const left = Math.floor(position);
+    const fraction = position - left;
+    return peaks[left]! + ((peaks[Math.min(left + 1, count - 1)] ?? 0) - peaks[left]!) * fraction;
+  });
 }

@@ -5,11 +5,12 @@
 
 import { detectCompose, isProdEnv } from '../compose.ts';
 import { composeDown } from '../docker.ts';
+import { reportDockerProblem } from '../docker-problem.ts';
 import { exitIfCancelled, ok, err, info, muted, p, pc, pauseForEnter, header } from '../ui.ts';
 import { stopWebDev } from '../web-dev.ts';
 import { pauseTunnel } from '../tunnel.ts';
 
-export interface StopOpts {
+interface StopOpts {
   yes?: boolean;
 }
 
@@ -17,7 +18,8 @@ export async function runStopCommand(opts: StopOpts = {}): Promise<void> {
   const current = detectCompose();
   if (current.env === 'down' || !current.file) {
     header('Nothing to stop');
-    info('stack is already down.');
+    if (reportDockerProblem()) process.exitCode = 1;
+    else info('stack is already down.');
     await pauseForEnter();
     return;
   }

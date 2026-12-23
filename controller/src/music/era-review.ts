@@ -461,7 +461,7 @@ export interface EraAlbumRow {
  * gave it one year, or every track has a year. The Era tab's list and the
  * Library counts line (library-overview.ts) both answer through it.
  */
-export function eraAlbumDone(verdict: EraVerdict | null, tracksWithoutYear: number): boolean {
+function eraAlbumDone(verdict: EraVerdict | null, tracksWithoutYear: number): boolean {
   return verdict === 'trusted' || verdict === 'year' || tracksWithoutYear === 0;
 }
 

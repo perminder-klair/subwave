@@ -19,6 +19,17 @@
 // generate from.
 import { z } from 'zod';
 
+// A playlist the station keeps itself (controller music/station-playlists.ts),
+// told from the music server's by its id alone. Longer than any router plugin's
+// id prefix may be (router host/ids.ts), so no source can publish one.
+export const STATION_PLAYLIST_PREFIX = 'station_';
+export function isStationPlaylistId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(STATION_PLAYLIST_PREFIX);
+}
+/** Where a new playlist is kept. */
+export const PLAYLIST_STORES = ['station', 'server'] as const;
+export type PlaylistStore = (typeof PLAYLIST_STORES)[number];
+
 export const playlistGenerationResultSchema = z.object({
   tracks: z.array(z.object({
     id: z.string(),
@@ -191,6 +202,10 @@ export const playlistSaveSchema = z.preprocess(
       .max(PLAYLIST_NAME_MAX, `name must be 1-${PLAYLIST_NAME_MAX} chars`),
     songIds: playlistIdList,
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    // Read on a create only: an existing playlist stays where it is. Absent (or
+    // anything else) leaves the choice to the station.
+    store: z.unknown().optional().transform((v): PlaylistStore | undefined =>
+      PLAYLIST_STORES.find((s) => s === v)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
     // All three are optional and lenient: a caller from before they existed

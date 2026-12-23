@@ -41,6 +41,7 @@ const BANDS: { tag: string; name: string; links: FootLink[] }[] = [
       { href: '/listen', label: 'Open the player' },
       { href: '/stations', label: 'Stations on air' },
       { href: '/news', label: 'Dispatches' },
+      { href: '/changelog', label: 'Changelog' },
       { href: '/manual', label: 'Manual' },
       { href: '/setup', label: 'Setup' },
     ],

@@ -12,6 +12,8 @@ export interface TuneInOverlayProps {
 // The tap is the browser gesture that unblocks audio, so the stream starts on
 // the first interaction with no second click. Entrance is the v3-fade-in CSS
 // keyframe; exit is motion-driven, and AnimatePresence lives at the parent.
+// A page that embeds the player and scrolls can trade the lens for a plain veil
+// (`--tunein-veil`, `--tunein-lens`): the landing page does on a phone.
 export default function TuneInOverlay({ onTune, nowPlaying }: TuneInOverlayProps) {
   const track = nowPlaying?.title
     ? `${nowPlaying.title}${nowPlaying.artist ? ` — ${nowPlaying.artist}` : ''}`
@@ -29,10 +31,10 @@ export default function TuneInOverlay({ onTune, nowPlaying }: TuneInOverlayProps
       initial="visible"
       animate="visible"
       exit="hidden"
-      className="v3-focus v3-fade-in absolute inset-0 z-50 flex cursor-pointer flex-col items-center justify-center gap-7 bg-[color-mix(in_oklab,var(--bg)_6%,transparent)] px-6 text-center
+      className="v3-focus v3-fade-in absolute inset-0 z-50 flex cursor-pointer flex-col items-center justify-center gap-7 bg-[color-mix(in_oklab,var(--bg)_var(--tunein-veil,6%),transparent)] px-6 text-center
         text-ink
-        [backdrop-filter:blur(1.5px)_saturate(1.9)_brightness(1.07)]
-        [-webkit-backdrop-filter:blur(1.5px)_saturate(1.9)_brightness(1.07)]"
+        [backdrop-filter:var(--tunein-lens,blur(1.5px)_saturate(1.9)_brightness(1.07))]
+        [-webkit-backdrop-filter:var(--tunein-lens,blur(1.5px)_saturate(1.9)_brightness(1.07))]"
     >
       <span className="v3-eyebrow flex items-center gap-2 text-vermilion">
         <span className="bs-live-dot" />

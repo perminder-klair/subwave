@@ -106,7 +106,7 @@ export async function generateShow(description: string, ctx: ShowCtx = {}) {
 // Theme
 // ---------------------------------------------------------------------------
 
-// CSS color value the theme validator (themes.ts TOKEN_VAL_RE) will accept:
+// CSS color value the theme validator (theme-tokens.ts COLOR_VAL_RE) will accept:
 // hex, rgb()/rgba(), or a plain named color. No semicolons/braces/angle
 // brackets, ≤100 chars. We keep the model on hex/rgb to stay safely inside it.
 const COLOR = z.string().regex(/^[^;{}<>]{1,100}$/);
@@ -158,7 +158,7 @@ export async function generateTheme(description: string, mode: 'light' | 'dark')
 // few-shot style anchors for the generator below AND the permanent fallback.
 // The web client keeps its own copy (DashPanel SAY_SUGGESTIONS) for the
 // zero-latency initial render; keep the two lists in step.
-export const SAY_SUGGESTION_EXAMPLES = [
+const SAY_SUGGESTION_EXAMPLES = [
   'Tease the weather like it’s a rumour you can’t quite confirm.',
   'Do a station ID like you suspect nobody’s listening — and you’re fine with it.',
   'Salute the graveyard shift: night drivers, dish pits, the deliberately awake.',
@@ -168,7 +168,7 @@ export const SAY_SUGGESTION_EXAMPLES = [
 ];
 
 // Six NAMED slots, not an array — same "singular is kinder to weak local
-// models" reasoning as SHOW_SCHEMA above: given an array field, a 4B model
+// models" reasoning as SHOW_SCHEMA_BASE above: given an array field, a 4B model
 // reliably emitted one item and stopped; six required fields make it fill six.
 // No length bounds and .catch('') per slot: a botched or missing slot degrades
 // to '' for the route's normaliser to drop, never a ZodError. The route trims,

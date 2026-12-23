@@ -378,7 +378,7 @@ function SourceEditor({ adminFetch, view, settings }: { adminFetch: AdminFetch; 
           <li>Mood tags, analysis, likes and the blocklist move across by artist, title, album and length, in the background. Progress shows on this page.</li>
           <li>Tracks {x.label} doesn&apos;t have are kept out of picks, not deleted. Remove them from Library when you&apos;re sure; switching back brings them back.</li>
           <li>{onAirLabel}&apos;s settings stay on file, and this page offers the way back.</li>
-          <li>Show playlist pins and playlist recipes point at the old server&apos;s playlists and need re-picking.</li>
+          <li>Playlists kept on the station come along. Show pins and recipes for the old server&apos;s playlists need re-picking; they are kept, so they work again if you switch back.</li>
         </ul>
       ) : undefined,
       confirmLabel: `Switch to ${x.label}`,
@@ -617,7 +617,7 @@ function NotOnAir({ target, onAir, combined, sameLibrary, onAdd, addLabel }: { t
 
 function ActionBar({ note, problem, label, busy, disabled, onClick }: { note: string; problem: boolean; label: string; busy: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bg px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
+    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 border border-ink bg-bar px-4 py-3 shadow-[0_6px_24px_color-mix(in_oklab,var(--ink)_18%,transparent)]">
       <span role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12.5px] leading-[1.5]', problem ? 'text-[var(--danger)]' : 'text-muted')}>
         {note}
       </span>
@@ -699,7 +699,7 @@ function CombinedSources({ plugins, sources, setSources, sourceFor, adminFetch }
       <Card title="Combined library" sub="several libraries, one station">
         <div className="field-hint">
           The station plays from every source below as one library. Lists are interleaved, and each track still
-          streams from the server it lives on. Nothing is de-duplicated, so an album two sources hold appears twice.
+          streams from the server it lives on. Nothing is de-duplicated, so an album two sources hold appears twice. New playlists are kept on the station, so they can mix sources.
           Every source must answer for the station to switch. Combining is still experimental.
         </div>
       </Card>

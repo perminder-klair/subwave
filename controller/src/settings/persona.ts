@@ -476,7 +476,7 @@ export function resolveOnAirLocation(s: unknown = peek()) {
 
 // The template renderDjPrompt renders: the active library entry (load() and
 // update() resolve it into djPrompt), else the built-in default.
-export function djPromptTemplate(s: unknown = peek()): string {
+function djPromptTemplate(s: unknown = peek()): string {
   const stored = s as { djPrompt?: string } | null | undefined;
   return stored?.djPrompt && stored.djPrompt.trim() ? stored.djPrompt : DEFAULT_DJ_PROMPT_TEMPLATE;
 }

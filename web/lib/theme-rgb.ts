@@ -26,7 +26,7 @@ export const THEME_RGB_FALLBACK: ThemeRgb = {
 };
 
 /** Any CSS colour (hex, oklch, color-mix…) to sRGB bytes, by painting it. */
-export function resolveCssColor(probe: CanvasRenderingContext2D, css: string, fallback: Rgb): Rgb {
+function resolveCssColor(probe: CanvasRenderingContext2D, css: string, fallback: Rgb): Rgb {
   if (!css) return fallback;
   const sentinel = `rgb(${fallback.join(',')})`;
   probe.fillStyle = sentinel;

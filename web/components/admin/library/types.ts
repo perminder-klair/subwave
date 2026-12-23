@@ -219,7 +219,7 @@ export interface SettingsResponse {
   // The whole-file lane as it runs: `env` means ANALYZE_WHOLE_FILE decides and
   // the toggle is locked. Absent on an older controller, which has no toggle.
   wholeFileLane?: { on: boolean; source: 'env' | 'setting' | 'default' };
-  // The music server's address from Settings → Navidrome (the Music server tile's link).
+  // The music server's address from Settings → Navidrome (the Music server figure's link).
   navidrome?: { url?: string | null };
 }
 
@@ -243,11 +243,13 @@ export const TABS: Tab[] = ['tracks', 'browse', 'albums', 'artists', 'mixes', 's
 export const SORTS: Sort[] = ['artist', 'title', 'year', 'taggedAt', 'bpm', 'loudness', 'pace'];
 
 
-// One row of GET /dj/playlists — the Navidrome playlist index the Add-to-playlist
-// bar offers.
+// One row of GET /playlists, the music server's and the station's own, that the
+// Add-to-playlist bar offers.
 export interface PlaylistSummary {
   id: string;
   name: string;
+  // Absent from an older controller, whose playlists are all the server's.
+  source?: string;
   songCount: number;
   durationSec: number;
   owner: string;

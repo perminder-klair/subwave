@@ -188,7 +188,7 @@ export function unreadStationImages(
   return [...missing];
 }
 
-export function isSubwaveImage(img: ImageFacts): boolean {
+function isSubwaveImage(img: ImageFacts): boolean {
   if (hasSubwaveSource(img)) return true;
   return [...img.repoTags, ...img.repoDigests].some(isSubwaveRef);
 }

@@ -69,7 +69,7 @@ export const LLM_ENV_VARS: Record<string, string> = Object.fromEntries(
 );
 
 // Longer descriptors for the dropdown and the "Routing now" banner.
-export const LLM_PROVIDER_LABELS: Record<string, string> = Object.fromEntries(
+const LLM_PROVIDER_LABELS: Record<string, string> = Object.fromEntries(
   LLM_PROVIDER_CATALOG.map(p => [p.id, p.longLabel]),
 );
 

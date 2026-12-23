@@ -196,7 +196,7 @@ export function spokenDaypartPhrase(hour: number) {
 // form gets checked against; stream.bufferSeconds is not an argument for keeping
 // one, since it is an operator dial. The hour word is always spokenHourPhrase's,
 // never re-derived, or the day-edge normalisation goes with it. `forms[0]` is
-// what spokenTimePhrase returns.
+// the canonical wording.
 const TIME_BANDS: readonly {
   upTo: number;
   ahead: boolean;
@@ -248,9 +248,4 @@ export function spokenTimePhrases(hour: number, minute: number): string[] {
   const band = TIME_BANDS.find((b) => m <= b.upTo) ?? TIME_BANDS[TIME_BANDS.length - 1];
   const spokenHour = spokenHourPhrase(band.ahead ? h + 1 : h);
   return band.forms.map((f) => f(spokenHour));
-}
-
-// The rounded time for callers that want one string with no rotation state.
-export function spokenTimePhrase(hour: number, minute: number) {
-  return spokenTimePhrases(hour, minute)[0];
 }

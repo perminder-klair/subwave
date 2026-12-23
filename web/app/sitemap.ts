@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { SITE_URL, IS_OFFICIAL_SITE, IS_OFFICIAL_HOST } from '@/lib/site';
 import { getAllNews } from '@/lib/news';
+import { getRolls } from '@/lib/changelog';
 
 // Served by Next at /sitemap.xml. Public, indexable routes only: /admin/*,
 // /onboarding and /observatory are deliberately excluded (all noindexed).
@@ -48,6 +49,7 @@ const ROUTES = [
   '/setup/unraid',
   '/setup/updates',
   '/news',
+  '/changelog',
   '/cloud',
   '/privacy',
   '/terms',
@@ -89,5 +91,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.6,
   }));
 
-  return [...staticEntries, ...newsEntries];
+  // The newest month is /changelog itself; the older ones each have a page.
+  const rollEntries: MetadataRoute.Sitemap = (IS_OFFICIAL_SITE ? getRolls().slice(1) : []).map((r) => ({
+    url: `${SITE_URL}/changelog/${r.month}`,
+    lastModified: new Date(`${r.releases[0]!.date}T00:00:00Z`),
+    changeFrequency: 'yearly',
+    priority: 0.3,
+  }));
+
+  return [...staticEntries, ...newsEntries, ...rollEntries];
 }

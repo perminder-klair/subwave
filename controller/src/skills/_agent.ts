@@ -851,7 +851,7 @@ function defineForcedAgent(mayAbstain: boolean) {
 export const forcedDirectorAgent = defineForcedAgent(false);
 // Grounded variant: same run, plus the option to stand down when the skill's own
 // data tool came back with nothing usable (#1412).
-export const groundedDirectorAgent = defineForcedAgent(true);
+const groundedDirectorAgent = defineForcedAgent(true);
 
 // The outcome of a forced run. A held segment is `queued: true`, `aired: false`
 // until its boundary; a grounded stand-down is false for both. This lets an

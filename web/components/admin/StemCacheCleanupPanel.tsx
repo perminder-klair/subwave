@@ -57,7 +57,7 @@ export default function StemCacheCleanupPanel({ style }: { style: Style }) {
         <label className="grid gap-1 text-sm">
           Cleanup option
           <select
-            className="v3-focus rounded border border-line bg-bg px-2 py-1.5"
+            className="v3-focus border border-input bg-field px-2 py-1.5"
             value={choice}
             onChange={event => {
               setChoice(event.target.value as Choice);

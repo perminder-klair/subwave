@@ -75,16 +75,14 @@ function LibraryBody() {
     // grid-cols-1: the implicit `auto` track is sized by min-content, so a
     // doorway card's un-shrinkable copy blew the column past a phone viewport.
     <div className="grid grid-cols-1 gap-5">
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-3">
         <a href="/admin/library/stems" className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft">
           <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white"><AudioLines size={18} /></span>
-          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Stems</span><span className="block truncate font-mono text-[10px] text-muted">Stem Blend · Stem Beats · transition data</span></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">Stems</span><span className="block font-mono text-[10px] text-muted">Stem Blend · Stem Beats · transition data</span></span>
           <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
         </a>
         <a
           href="/admin/playlists"
-          // min-w-0: a grid item's automatic minimum is min-content, which the
-          // truncated blurb below would otherwise pin ~510px wide.
           className="group flex min-w-0 items-center gap-3.5 border border-ink bg-bg p-3.5 transition-colors hover:bg-ink-soft"
         >
           <span className="grid size-9 flex-none place-items-center border border-ink bg-[var(--accent)] text-white">
@@ -92,8 +90,8 @@ function LibraryBody() {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-bold text-ink">Playlist Builder</span>
-            <span className="block truncate font-mono text-[10px] text-muted">
-              describe a vibe → an ordered set · edit by hand · save to Navidrome
+            <span className="block font-mono text-[10px] text-muted">
+              describe a vibe → an ordered set · edit by hand · save to your music server
             </span>
           </span>
           <ArrowRight className="size-4 flex-none text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
@@ -107,7 +105,7 @@ function LibraryBody() {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-bold text-ink">Observatory</span>
-            <span className="block truncate font-mono text-[10px] text-muted">
+            <span className="block font-mono text-[10px] text-muted">
               fly the library as a starfield — moods, clusters, outliers
             </span>
           </span>

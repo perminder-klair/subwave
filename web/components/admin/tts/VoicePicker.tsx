@@ -175,7 +175,7 @@ export function VoicePicker({
           type="button"
           disabled={disabled}
           className={cn(
-            'flex w-full items-center justify-between gap-2 border border-ink bg-field px-3 py-[9px] text-left text-[13px] text-ink focus:ring-1 focus:ring-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+            'flex w-full items-center justify-between gap-2 border border-input bg-field px-3 py-[9px] text-left text-[13px] text-ink transition-colors hover:border-ink focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',
             className,
           )}
         >
@@ -186,7 +186,7 @@ export function VoicePicker({
         </button>
       </VoiceSelectorTrigger>
       <VoiceSelectorContent title={title} className="max-w-md gap-0 shadow-drawer">
-        <div className="border-b border-ink px-4 py-2.5 pr-10 text-[10px] font-bold tracking-[0.2em] text-vermilion uppercase">
+        <div className="border-b border-ink bg-bar px-4 py-2.5 pr-10 text-[10px] font-bold tracking-[0.2em] text-vermilion uppercase">
           {title}
         </div>
         <VoiceSelectorInput placeholder={searchPlaceholder} />

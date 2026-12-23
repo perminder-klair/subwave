@@ -20,8 +20,6 @@ import {
 import { MAX_ANALYSIS_FAILURES, analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
 import { yearDue } from './original-year-policy.js';
 
-export type { FacetCell };
-
 // One track's stored facet rows (absent facet = never attempted).
 export type TrackFacets = ReadonlyMap<Facet, FacetCell>;
 
@@ -36,7 +34,7 @@ export type TrackFacets = ReadonlyMap<Facet, FacetCell>;
 //   outdated      measured by an older facet version, under the retry limit
 //   all           every track in scope (force a redo)
 export type WhereKind = 'needs' | 'missing' | 'unmeasurable' | 'failed' | 'outdated' | 'all';
-export const WHERE_KINDS: readonly WhereKind[] = ['needs', 'missing', 'unmeasurable', 'failed', 'outdated', 'all'];
+const WHERE_KINDS: readonly WhereKind[] = ['needs', 'missing', 'unmeasurable', 'failed', 'outdated', 'all'];
 
 export interface Where {
   kind: WhereKind;
@@ -56,6 +54,9 @@ export interface PlanCapabilities {
   // without one (`no-curve`) is re-planned only on `=== true`: an analyzer that
   // predates the curve would answer without it again, every run.
   loudnessCurve?: boolean | null;
+  // They carry the 25 ms levels too (loudness v3). A figure stored without
+  // them (`no-fine`) is re-planned only on `=== true`, the same rule.
+  fineLevels?: boolean | null;
   // Tail answers carry the tail's loudness curve (tail v3). A placed tail
   // stored without one (`no-curve`) is re-planned only on `=== true`, the
   // same rule as loudness.
@@ -95,7 +96,7 @@ export interface WorkItem {
 
 // 'year-known': the year needs no lookup (trusted, resolved or manual).
 // 'year-off': MusicBrainz lookups are switched off in the settings.
-export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'year-known' | 'year-off' | 'limit';
+export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-fine' | 'year-known' | 'year-off' | 'limit';
 
 export interface FacetPlanCount {
   facet: Facet;
@@ -118,7 +119,7 @@ export interface AcousticsPlan {
   warnings: string[];
 }
 
-export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now(), yearRetryDays = 0): boolean {
+function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now(), yearRetryDays = 0): boolean {
   const current = FACET_VERSIONS[facet];
   if (facet === 'year') return yearMatchesWhere(cell, where, now, yearRetryDays);
   switch (where.kind) {
@@ -198,14 +199,14 @@ function tailWithVocal(state: TrackFacets, now: number, capabilities: PlanCapabi
 // The one rule for "placeable": tailWithVocal, the automatic tail retake
 // (placeableTailIds) and the Library's re-measure count (sqlTailRetakeDue)
 // all read it.
-export function tailPlaceable(state: TrackFacets): boolean {
+function tailPlaceable(state: TrackFacets): boolean {
   return state.get('edges')?.status === 'ok';
 }
 
 // SQL twin of tailPlaceable over track_facet_status, for an outer row aliased
 // `p` (e.g. 's.'): the track's edges row is measured ok. The alias is required:
 // unqualified, `track_id` inside the subquery would name its own row.
-export const sqlTailPlaceable = (p: string): string =>
+const sqlTailPlaceable = (p: string): string =>
   `EXISTS (SELECT 1 FROM track_facet_status pe WHERE pe.track_id = ${p}track_id AND pe.facet = 'edges' AND pe.status = 'ok')`;
 
 // The automatic tail retake (#2482): the regular run plans `tail` ('needs')
@@ -285,6 +286,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     // (still due) and `edges` not at all: a guaranteed no-op.
     if (WHOLE_FILE_FACETS.includes(f) && input.capabilities.wholeFile === false) return 'no-whole-file';
     if (f === 'loudness' && cell?.reason === 'no-curve' && input.capabilities.loudnessCurve !== true) return 'no-curve';
+    if (f === 'loudness' && cell?.reason === 'no-fine' && input.capabilities.fineLevels !== true) return 'no-fine';
     if (f === 'tail' && tailCurveHeld(cell, input.capabilities)) return 'no-curve';
     if (f === 'year' && input.capabilities.yearLookups === false) return 'year-off';
     if (f === 'year' && cell?.status === 'ok') return 'year-known';

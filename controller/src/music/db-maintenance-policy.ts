@@ -56,7 +56,7 @@ function isInside(root: string, target: string): boolean {
 
 // `<db>.pre-maintenance-<UTC stamp>.db`, beside the database. Never deleted by
 // the tool: the operator removes it once the station runs fine on the result.
-export function utcStamp(at: Date): string {
+function utcStamp(at: Date): string {
   return at.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
 }
 
@@ -89,11 +89,11 @@ export function measureCopyName(dbFile: string, at: Date): string {
 
 // A copy of the database (VACUUM INTO, or VACUUM's own rebuild) needs at most
 // the current file size; 10 % on top keeps the disk from filling to the byte.
-export const SPACE_MARGIN = 0.10;
+const SPACE_MARGIN = 0.10;
 
 // In whole percent, so three copies of 1000 MB need 3300 MB, not a float's
 // byte more.
-export function bytesNeededForCopy(dbBytes: number, copies = 1): number {
+function bytesNeededForCopy(dbBytes: number, copies = 1): number {
   return Math.ceil((dbBytes * copies * (100 + Math.round(SPACE_MARGIN * 100))) / 100);
 }
 
@@ -180,7 +180,7 @@ const ROW_OVERHEAD = 12;
 
 // What the same rows would take as a rowid table, packed by the rebuild's
 // ordered insert. An estimate (interior pages, varint sizes), printed as one.
-export function estimateRowidBytes(rows: number, payloadBytes: number, pageSize: number): number {
+function estimateRowidBytes(rows: number, payloadBytes: number, pageSize: number): number {
   if (rows <= 0) return 0;
   const usable = pageSize - LEAF_HEADER;
   const perRow = payloadBytes / rows + ROW_OVERHEAD;
@@ -283,7 +283,7 @@ export interface CreateTableParts {
   options: string[]; // table options after them, trimmed (`WITHOUT ROWID`, `STRICT`)
 }
 
-export function parseCreateTable(sql: string): CreateTableParts {
+function parseCreateTable(sql: string): CreateTableParts {
   if (!/^\s*CREATE\s+TABLE\b/i.test(sql)) throw new Error('not a CREATE TABLE statement');
   let open = -1;
   let closeAt = -1;
@@ -329,7 +329,7 @@ const TABLE_CONSTRAINT = /^(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)$/i;
 
 // The first token of a column definition, unquoted; null for a table
 // constraint (PRIMARY KEY (…), UNIQUE (…), CHECK, FOREIGN KEY, CONSTRAINT x).
-export function columnNameOf(part: string): string | null {
+function columnNameOf(part: string): string | null {
   let i = 0;
   for (;;) {
     while (i < part.length && /\s/.test(part[i])) i++;

@@ -328,9 +328,11 @@
 .rotBody {
   height: var(--rot-h);
   gap: var(--rot-gap);
-  cursor: ns-resize;
+  cursor: grab;
   touch-action: none;
+  user-select: none;
 }
+.rotBody:active { cursor: grabbing; }
 .rotWin {
   width: var(--rot-win);
   border: 1px solid #0a0908;

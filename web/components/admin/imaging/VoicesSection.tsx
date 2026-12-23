@@ -113,7 +113,7 @@ function VoiceImportModal({
                   onChange={(e: ChangeEvent<HTMLInputElement>) => {
                     const f = e.target.files?.[0] || null;
                     field.onChange(f);
-                    // Default the name field from the picked filename, same as before —
+                    // Default the name field from the picked filename,
                     // only when the operator hasn't already typed one.
                     if (f && !nameValue.trim()) {
                       form.setValue('name', f.name.replace(/\.[^.]+$/, ''), { shouldValidate: true });

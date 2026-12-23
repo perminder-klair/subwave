@@ -31,7 +31,7 @@ import {
 } from '../music/year-job-policy.js';
 import type { TaggerRunEnd } from './tagger.js';
 
-export const YEAR_JOB_FILE = 'year-lookups.json';
+const YEAR_JOB_FILE = 'year-lookups.json';
 
 export interface YearJobDeps {
   enabled: () => boolean;

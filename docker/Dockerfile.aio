@@ -18,6 +18,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# /changelog reads the repo's own changelog (web/lib/changelog.ts).
+COPY CHANGELOG.md ./content/CHANGELOG.md
 ENV NEXT_TELEMETRY_DISABLED=1
 # Source builds only — absolute URLs render per-request off the RUNTIME env.
 ARG SITE_URL
@@ -112,6 +114,10 @@ COPY --from=nodebin /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=nodebin /usr/local/include/node /usr/local/include/node
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+# Fail the build on a Node whose fetch crashes the process when a server closes
+# the connection mid-read (#2739; fixed in 22.24.0). See the script's header.
+COPY docker/check-fetch-parser.mjs /tmp/check-fetch-parser.mjs
+RUN node /tmp/check-fetch-parser.mjs && rm /tmp/check-fetch-parser.mjs
 
 # Caddy — the loopback edge.
 COPY --from=caddybin /usr/bin/caddy /usr/local/bin/caddy
@@ -301,8 +307,8 @@ WORKDIR /app
 COPY --from=webbuild /web/.next/standalone /web
 COPY --from=webbuild /web/.next/static /web/.next/static
 COPY --from=webbuild /web/public /web/public
-# /news + sitemap read the dispatch markdown at runtime — the standalone trace
-# doesn't include it.
+# /news, /changelog + sitemap read their markdown at runtime — the standalone
+# trace doesn't include it.
 COPY --from=webbuild /web/content /web/content
 
 # --- Broadcast + edge config + bundled audio --------------------------------

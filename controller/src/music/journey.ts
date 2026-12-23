@@ -27,7 +27,7 @@ function dot(a: number[], b: number[]): number {
 
 // Spherical linear interpolation at t in [0,1], staying on the unit hypersphere.
 // Falls back to a normalised lerp where the sin term is ill-conditioned.
-export function slerp(a: number[], b: number[], t: number): number[] {
+function slerp(a: number[], b: number[], t: number): number[] {
   const ua = normalize(a);
   const ub = normalize(b);
   let d = dot(ua, ub);
@@ -49,7 +49,7 @@ export function slerp(a: number[], b: number[], t: number): number[] {
 
 // n waypoint vectors stepping from just past `start` to `end` (the last one is
 // `end`). t_i = i/n for i in 1..n.
-export function interpolate(start: number[], end: number[], n: number): number[][] {
+function interpolate(start: number[], end: number[], n: number): number[][] {
   const steps = Math.max(1, Math.floor(n));
   const out: number[][] = [];
   for (let i = 1; i <= steps; i++) out.push(slerp(start, end, i / steps));
@@ -58,7 +58,7 @@ export function interpolate(start: number[], end: number[], n: number): number[]
 
 // Mean of the audio vectors for a set of track ids, renormalised. null when
 // none carry a vector; ids without one are skipped.
-export function audioCentroid(ids: string[]): number[] | null {
+function audioCentroid(ids: string[]): number[] | null {
   let acc: number[] | null = null;
   let count = 0;
   for (const id of ids) {

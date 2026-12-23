@@ -5,7 +5,11 @@
 // three ways (dash/listeners.ts): where from, on what, on which mount, each a
 // bar cut in proportion. Below, one row per listener, the longest stay first
 // by default, with the stay drawn as a bar against the longest in the room.
-// IPs stay masked until the operator asks.
+// IPs stay masked until the operator asks. The breakpoints are sized for the
+// Dash's 1.45:1 row: Mount shows from 500 px inside the card, which the narrower
+// half reaches at 1440 px with the sidebar collapsed. The IP takes the width the
+// other columns leave and is cut with an ellipsis, whole on hover; under 360 px (a
+// phone) nothing is left for it, so the table scrolls sideways instead.
 
 import { useState } from 'react';
 import { clientLabel, fmtConnected } from '../../../lib/clientLabel';
@@ -28,11 +32,11 @@ import {
 } from './types';
 
 // Header cells. `sticky top-0` resolves against the ScrollArea viewport, and
-// the opaque card-bg stops rows showing through. The rule is an inset shadow,
+// the opaque bar fill stops rows showing through. The rule is an inset shadow,
 // not `border-b`: under border-collapse the border belongs to the table, so it
 // would stay behind while the cell scrolls away.
 const STICKY_TH =
-  'sticky top-0 z-[1] bg-[var(--card-bg)] shadow-[inset_0_-1px_0_var(--separator-strong)]';
+  'sticky top-0 z-[1] bg-bar shadow-[inset_0_-1px_0_var(--separator-strong)]';
 
 // A tally's parts step down in ink so neighbours stay apart without a colour
 // per part; the largest takes the accent.
@@ -103,7 +107,7 @@ export function ListenersCard({
         </div>
       ) : (
         <>
-          <div className="grid gap-3 @min-[560px]:grid-cols-3 @min-[560px]:gap-5">
+          <div className="grid gap-3 @min-[400px]:grid-cols-3 @min-[400px]:gap-5">
             <Tally
               label="Where"
               parts={byCountry(rows)}
@@ -123,8 +127,8 @@ export function ListenersCard({
                   <SortableTh label="Connected" col="connectedSeconds" sort={sort} onSort={setSort} className={STICKY_TH + ' w-[32%] pr-3'} />
                   <SortableTh label="Client" col="client" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
                   <SortableTh label="Country" col="country" sort={sort} onSort={setSort} className={STICKY_TH + ' pr-3'} />
-                  <SortableTh label="Mount" col="mount" sort={sort} onSort={setSort} className={STICKY_TH + ' hidden pr-3 @min-[560px]:table-cell'} />
-                  <SortableTh label="IP" col="ip" sort={sort} onSort={setSort} className={STICKY_TH} />
+                  <SortableTh label="Mount" col="mount" sort={sort} onSort={setSort} className={STICKY_TH + ' hidden pr-3 @min-[500px]:table-cell'} />
+                  <SortableTh label="IP" col="ip" sort={sort} onSort={setSort} className={STICKY_TH + ' @min-[360px]:w-full'} />
                 </tr>
               </thead>
               <tbody>
@@ -165,10 +169,13 @@ export function ListenersCard({
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted @min-[560px]:table-cell">
+                    <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted @min-[500px]:table-cell">
                       {c.mount}
                     </td>
-                    <td className="py-1.5 font-mono whitespace-nowrap text-muted" title={revealIps ? undefined : 'Masked: press Show IPs'}>
+                    <td
+                      className="py-1.5 font-mono whitespace-nowrap text-muted @min-[360px]:max-w-0 @min-[360px]:truncate"
+                      title={revealIps ? c.ip || undefined : `${maskIp(c.ip)} (masked: press Show IPs)`}
+                    >
                       {revealIps ? c.ip || '—' : maskIp(c.ip)}
                     </td>
                   </tr>

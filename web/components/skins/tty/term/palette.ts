@@ -18,13 +18,13 @@ import { fromOklab, lightness, mix, toOklab, type Rgb, type ThemeRgb } from '@/l
 export { lightness, mix, toOklab, type Rgb, type ThemeRgb };
 
 export const INK = 0;
-export const INK_STEPS = 10;
-export const MUTE = INK + INK_STEPS;
-export const MUTE_STEPS = 6;
+const INK_STEPS = 10;
+const MUTE = INK + INK_STEPS;
+const MUTE_STEPS = 6;
 export const HOT = MUTE + MUTE_STEPS;
-export const HOT_STEPS = 12;
+const HOT_STEPS = 12;
 export const COOL = HOT + HOT_STEPS;
-export const COOL_STEPS = 10;
+const COOL_STEPS = 10;
 export const CUBE = COOL + COOL_STEPS;
 /** The theme's background, exactly: the ink of an inverted or filled cell. */
 export const PAPER = CUBE + 216;
@@ -36,7 +36,6 @@ export const PALETTE_SIZE = ACCENT + 1;
  *  `ink & INK_MASK` is always the colour. */
 export const BOLD_BIT = 0x100;
 export const INK_MASK = 0xff;
-export const bold = (i: number): number => i | BOLD_BIT;
 
 const step = (base: number, steps: number, v: number): number =>
   base + Math.max(0, Math.min(steps - 1, Math.round(v * (steps - 1))));

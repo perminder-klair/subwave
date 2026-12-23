@@ -247,6 +247,10 @@ export default function Concepts() {
         <p className="bs-eyebrow">DISK FOR SEAMS</p>
         <h2>The stem cache, and what it buys.</h2>
         <p>
+          New to stems? <em>Library &rarr; Stems</em>{' '}in the admin plays a short demo of what
+          they are, and says whether your station can use them.
+        </p>
+        <p>
           A stem-blend transition mixes two tracks <em>by instrument</em>{' '}rather than
           fading two finished mixes together: the outgoing drums duck out under the
           incoming bass, and the vocals clear before the new vocal enters. Doing that
@@ -284,8 +288,10 @@ export default function Concepts() {
           Small library? Raise the budget until it covers the lot and let the analysis
           pass backfill. Tens of thousands of tracks? The budget will always bind, and
           blends land wherever the cache happens to be warm. Short on disk? Turn the cache
-          off &mdash; every seam becomes a crossfade and nothing else changes. The dial is
-          under Settings &rarr; Transitions.
+          off &mdash; every seam becomes a crossfade and nothing else changes. The switch
+          and the budget are under Settings &rarr; Stems. Each stem style keeps its own
+          cache switch, and all of this is Legacy&rsquo;s: New Style separates stems as a
+          pair is picked, so it works with its cache off.
         </p>
       </section>
 

@@ -687,7 +687,7 @@ export const DEFAULTS = {
     // Confidence is topSim x coverage — a product of two sub-1 terms (see
     // tag-propagator.ts) — so the original 0.6 gates rejected even strong matches
     // and dumped the library into expensive active-learning. These only affect new
-    // installs: loadWithDefaults prefers a stored value, so operators are never
+    // installs: load() prefers a stored value, so operators are never
     // silently overridden.
     knnNeighbours: 10,
     moodVoteThreshold: 0.4,

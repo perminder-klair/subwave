@@ -57,6 +57,7 @@ import { useDynamicStyle } from '@/hooks/useDynamicStyle';
 import { useElapsed } from '@/hooks/useElapsed';
 import { cn } from '@/lib/cn';
 import { fmtTime } from '@/lib/format';
+import { useIsIOS } from '@/lib/hooks';
 import {
   contextLine,
   isPowered,
@@ -71,6 +72,7 @@ import {
 } from '../shared';
 import { CAP_CENTRE, CAP_CENTRE_16 } from '../capCentre';
 import { useDjOnAir, useRequestSlip, useSkinCalm, useTrackLike, type RequestOutcome } from '../sharedHooks';
+import { sayDeviceVolume } from '../useDial';
 import type { SkinProps } from '../types';
 
 type TapeMode = 'offline' | 'compose' | 'sent' | 'talk' | 'music';
@@ -240,6 +242,7 @@ export default function CipherSkin({ contained }: SkinProps) {
     machine.clear();
     void slip.send(text);
   };
+  const ios = useIsIOS();
   // Stable, so the memoised rotor I re-renders only when the volume moves.
   const setVol = useCallback(
     (x: number) => setVolume(stopToVol(Math.min(VOL_STOPS, Math.max(0, x)))),
@@ -255,7 +258,8 @@ export default function CipherSkin({ contained }: SkinProps) {
   // Event handlers outlive renders (window listeners, memoised keys), so they
   // read the latest closures from here.
   const forHandlers = {
-    pressKey, send, release: machine.release, del: machine.del, clear: machine.clear, setVol, onPower,
+    pressKey, send, release: machine.release, del: machine.del, clear: machine.clear, onPower,
+    setVol: ios ? sayDeviceVolume : setVol,
     phase, vol, store, plain,
   };
   const latest = useRef(forHandlers);
@@ -391,7 +395,7 @@ export default function CipherSkin({ contained }: SkinProps) {
   };
 
   const rotorI = (
-    <Rotor name="I · vol" label="Volume" value={vol} max={VOL_STOPS} accent onChange={setVol} />
+    <Rotor name="I · vol" label="Volume" value={vol} max={VOL_STOPS} accent locked={ios ? sayDeviceVolume : null} onChange={setVol} />
   );
   const rotorII = <MachineRotor store={store} which="middle" name="II" label="Rotor II" onTurn={machine.turn} />;
   const rotorIII = <MachineRotor store={store} which="right" name="III" label="Rotor III" onTurn={machine.turn} />;

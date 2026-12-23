@@ -443,7 +443,7 @@ export function withoutArtist<T extends PickerCandidate>(candidates: T[], avoidR
 // Shortlist picks. `fresh` is `other` minus the window; empty when the run found
 // no other artist, in which case the guard's own "spacing yields" posture
 // applies and the recent acts stay offered. An untagged track is never dropped.
-export function withRecentSpacing<T extends PickerCandidate>(
+function withRecentSpacing<T extends PickerCandidate>(
   { other, all }: { other: T[]; all: T[] }, recentRoots?: ReadonlySet<string>,
 ): { fresh: T[]; other: T[]; all: T[] } {
   if (!recentRoots?.size) return { fresh: other, other, all };

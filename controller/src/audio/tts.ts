@@ -22,6 +22,7 @@ import * as cloud from '../llm/speech.js';
 import { resolvePersonaVoiceSlot } from './persona-engine.js';
 import { stripThinking } from '../llm/sdk.js';
 import * as settings from '../settings.js';
+import { MODEL_ID_MAX } from '../schemas/llm-call-models.js';
 import { recordTts } from '../stats.js';
 import { energyForDaypart } from '../context.js';
 
@@ -387,8 +388,8 @@ export async function synthesizeSample(
   let previewCloudModel: string | undefined;
   if (engine === 'cloud' && cloudModel !== undefined) {
     const v = String(cloudModel).trim();
-    if (v.length < 1 || v.length > 100 || /[\r\n]/.test(v)) {
-      throw new Error('Cloud preview model must be 1-100 characters with no line breaks');
+    if (v.length < 1 || v.length > MODEL_ID_MAX || /[\r\n]/.test(v)) {
+      throw new Error(`Cloud preview model must be 1-${MODEL_ID_MAX} characters with no line breaks`);
     }
     previewCloudModel = v;
   }

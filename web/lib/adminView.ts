@@ -14,7 +14,7 @@ function isView(v: string | null): v is RosterView {
   return v === 'cards' || v === 'list';
 }
 
-export function readRosterView(surface: RosterSurface): RosterView {
+function readRosterView(surface: RosterSurface): RosterView {
   if (typeof window === 'undefined') return 'cards';
   try {
     const raw = window.localStorage.getItem(`${KEY_PREFIX}${surface}`);

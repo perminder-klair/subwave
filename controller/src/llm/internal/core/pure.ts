@@ -176,6 +176,58 @@ export function extractJson(s: string): string {
   return t.slice(start, end + 1);
 }
 
+// The arguments of a tool call a model wrote as TEXT in Gemma 4's own syntax,
+// as JSON, or null when the reply holds no complete call to `name`:
+//
+//   <|tool_call>call:done{id:<|"|>tr-123<|"|>,reason:<|"|>lifts it<|"|>}<tool_call|>
+//
+// Keys are bare and strings sit between <|"|> marks, which JSON.parse refuses.
+// Ollama normally parses this into a real call, but a reply missing its opening
+// tag comes through as content (#2575). Only the named tool is read: a leaked
+// discovery call is never an answer.
+const GEMMA_QUOTE = '<|"|>';
+export function leakedToolCallArgs(s: string, name: string): string | null {
+  const call = `call:${name}`;
+  for (let from = s.indexOf(call); from !== -1; from = s.indexOf(call, from + 1)) {
+    const open = /^\s*(?=\{)/.exec(s.slice(from + call.length));
+    if (!open || /[\w:]/.test(s[from - 1] ?? '')) continue;
+    const args = gemmaArgsToJson(s, from + call.length + open[0].length);
+    if (args !== null) return args;
+  }
+  return null;
+}
+
+// One Gemma 4 argument object, from its `{` to the matching `}`. Null when it
+// never closes, as in a reply cut at the token cap.
+function gemmaArgsToJson(s: string, start: number): string | null {
+  let out = '';
+  let depth = 0;
+  for (let i = start; i < s.length;) {
+    if (s.startsWith(GEMMA_QUOTE, i)) {
+      const end = s.indexOf(GEMMA_QUOTE, i + GEMMA_QUOTE.length);
+      if (end === -1) return null;
+      out += JSON.stringify(s.slice(i + GEMMA_QUOTE.length, end));
+      i = end + GEMMA_QUOTE.length;
+      continue;
+    }
+    // A string already in JSON quotes, or a bare word: a key when a colon
+    // follows, else a literal (true, null) copied as it is.
+    const token = /^(?:"(?:[^"\\]|\\.)*"|[A-Za-z_][\w-]*)/.exec(s.slice(i))?.[0];
+    if (token) {
+      const isBareKey = token[0] !== '"' && /^\s*:/.test(s.slice(i + token.length));
+      out += isBareKey ? JSON.stringify(token) : token;
+      i += token.length;
+      continue;
+    }
+    const c = s[i];
+    out += c;
+    i += 1;
+    if (c === '{') depth += 1;
+    else if (c === '}' && --depth === 0) return out;
+  }
+  return null;
+}
+
 const count = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
 const field = (o: unknown, k: string): unknown =>
@@ -673,7 +725,7 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
 }
 
 // The agent's own wall-clock budget ran out (withDeadline in retry.ts).
-export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
+function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
   return unwrapSdkError(err)?.name === 'AgentDeadlineError';
 }
 
@@ -941,7 +993,7 @@ export function isElevenLabsV3(model: string): boolean {
 // v3 for the snap). The family id below predates v4 and covers both. Named
 // families only: a model that cannot render tags reads them aloud, so an
 // unknown future id stays out until it is checked.
-export function isElevenLabsAudioTagModel(model: string): boolean {
+function isElevenLabsAudioTagModel(model: string): boolean {
   return /^eleven[_-]?v[34](?:[._-]|$)/i.test(model || '');
 }
 

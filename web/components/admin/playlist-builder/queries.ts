@@ -1,6 +1,7 @@
 'use client';
 
 import { adminJson, type AdminFetch } from '@/lib/admin-query';
+import type { PlaylistStore } from '@/lib/schemas.generated';
 import { useAdminQuery } from '@/lib/admin-query';
 import type { DraftTrack, PlaylistSummary, RawTrackRow, Seam, SeedChip, ShowRef, SyncRun } from './types';
 import { rowToDraft } from './types';
@@ -40,6 +41,7 @@ export interface SimilarTrack extends DraftTrack { seam: Seam | null }
 export const playlistKeys = {
   all: ['playlists'] as const,
   index: () => ['playlists', 'index'] as const,
+  stores: () => ['playlists', 'stores'] as const,
   detail: (id: string) => ['playlists', 'detail', id] as const,
   genres: () => ['playlists', 'genres'] as const,
   flow: (ids: readonly string[]) => ['playlists', 'flow', ids.join(',')] as const,
@@ -108,6 +110,28 @@ export function usePlaylistIndexQuery(adminFetch: AdminFetch, enabled: boolean) 
         fetcher, '/playlists', undefined, signal,
       );
       return Array.isArray(body.playlists) ? body.playlists : [];
+    },
+    toastOnError: false,
+  });
+}
+
+export interface PlaylistStores {
+  /** The music source can hold playlists. */
+  server: boolean;
+  /** Where a new playlist goes when nobody chooses. */
+  default: PlaylistStore;
+}
+
+/** Where a new playlist can be kept. No data from an older controller, which has the server alone. */
+export function usePlaylistStoresQuery(adminFetch: AdminFetch, enabled: boolean) {
+  return useAdminQuery<PlaylistStores>({
+    key: playlistKeys.stores(),
+    adminFetch,
+    enabled,
+    request: async (fetcher, signal) => {
+      const body = await adminJson<Partial<PlaylistStores>>(fetcher, '/playlists/stores', undefined, signal);
+      if (body.default !== 'station' && body.default !== 'server') throw new Error('/playlists/stores named no place');
+      return { server: body.server !== false, default: body.default };
     },
     toastOnError: false,
   });

@@ -90,7 +90,7 @@ function pickVaried<T>(key: string, list: readonly T[] | null | undefined): T | 
   return list[idx];
 }
 
-export function pickAngle(kind: string): string | null {
+function pickAngle(kind: string): string | null {
   return pickVaried<string>(`angle:${kind}`, (ANGLES as any)[kind]);
 }
 
@@ -116,14 +116,14 @@ export function randomSeed() {
 // Homed in the shared skill schema and re-exported here: the admin skill editor
 // renders one chip per entry and used to carry its own hand-maintained copy, so
 // a new field meant editing this list and a web file that nothing linked to it.
-export { CONTEXT_FIELDS, type ContextField };
+export { CONTEXT_FIELDS };
 
 // Normalise a contextFields spec (array | comma-string | null/undefined) to a
 // Set of known field keys, or `null` meaning "every field" — the back-compat
 // default for callers that pass nothing. `all` / `*` is an explicit "every
 // field" too. Unknown tokens are dropped silently, so a typo in a SKILL.md
 // just narrows the block rather than crashing the tick.
-export function normalizeContextFields(spec?: string | readonly string[] | null): Set<string> | null {
+function normalizeContextFields(spec?: string | readonly string[] | null): Set<string> | null {
   if (spec == null) return null;
   const raw = Array.isArray(spec) ? spec : String(spec).split(',');
   const out = new Set<string>();
@@ -154,9 +154,15 @@ export function englishDateLine(date: any, detail: DateDetail): string {
   return full ? `Day: ${full} (${date.season})` : `Day: ${date.dayLabel} (${date.season})`;
 }
 
+// The part of the day a prompt may name: a station ident's coarse phrase, with
+// "late at night" before 05:00 so the small hours don't read as morning.
+export function promptDaypart(clock: any): string | null {
+  return (clock?.isLateNight ? 'late at night' : clock?.spokenDaypart) || null;
+}
+
 export function buildContextLines(
   context: any,
-  { recentTracks, contextFields, steer = false, date = dateDetailFor(null) }: {
+  { recentTracks, contextFields, steer = false, date = dateDetailFor(null), clockReading = true }: {
     recentTracks?: any[];
     contextFields?: string | readonly string[] | null;
     // How much of the date the prompt sees (broadcast/date-policy.ts): the
@@ -169,6 +175,9 @@ export function buildContextLines(
     // goes straight back to that listener, nor anything whose output is kept
     // past the steer (the programme plan, published as the episode angle).
     steer?: boolean;
+    // false withholds the clock reading and keeps its tags, as a station with
+    // the clock off does: for a line that must not state a time (a handoff).
+    clockReading?: boolean;
   } = {},
 ) {
   // `allow === null` means no gating (every field) — the historical behaviour
@@ -208,7 +217,7 @@ export function buildContextLines(
     // A line placed in the queue airs later than it is written
     // (broadcast/placed-line.ts): its clock reading would be wrong by then,
     // so it gets the tags alone, as a station with the clock off does.
-    if (!speakClockAllowed() || writingForLater()) {
+    if (!clockReading || !speakClockAllowed() || writingForLater()) {
       if (tags.length) lines.push(`Vibe: ${tags.join(' · ')}`);
     } else {
       lines.push(`Local time: ${context.clock.display || context.clock.hhmm}${tags.length ? ' · ' + tags.join(' · ') : ''}`);
@@ -217,9 +226,7 @@ export function buildContextLines(
   if (on('time') && context?.time) {
     // The internal period key ("early-morning", "drive-time") never reaches a
     // model: it is a mood-schedule bucket with fixed hours, and the DJ spoke it
-    // ("early" at 08:00, #2410). The time of day comes from the same coarse
-    // phrase a station ident uses, with "late at night" before 05:00 so the
-    // small hours don't read as morning.
+    // ("early" at 08:00, #2410). The time of day is promptDaypart's.
     //
     // A show's pinned mood overrides the autonomous mood chain (context.ts),
     // but the daypart vibe ("wind down") was still riding into every script
@@ -227,7 +234,7 @@ export function buildContextLines(
     // evening show kept mellowing out. With a mood pinned, keep the time of
     // day (the clock is real) and stand the vibe down; the show line below
     // carries the tone instead.
-    const daypart = context?.clock?.isLateNight ? 'late at night' : context?.clock?.spokenDaypart;
+    const daypart = promptDaypart(context?.clock);
     const vibe = context?.activeShow?.moods?.length ? null : context.time.vibe;
     if (daypart) lines.push(`Time of day: ${daypart}${vibe ? ` (${vibe})` : ''}`);
     else if (vibe) lines.push(`Time of day: ${vibe}`);

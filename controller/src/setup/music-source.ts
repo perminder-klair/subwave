@@ -26,6 +26,7 @@ import {
   musicSecretKeys,
   musicSelectionSchema,
   routerActivitySchema,
+  routerServingSchema,
   routerStatusSchema,
   routerTestResultSchema,
   type MusicPluginInfo,
@@ -33,6 +34,7 @@ import {
   type MusicSelection,
   type MusicSourceEntry,
   type RouterActivity,
+  type RouterServing,
   type RouterStatus,
   type RouterTestResult,
 } from '../schemas/music-source.js';
@@ -40,7 +42,7 @@ import {
 /** Where the controller reaches the router; the compose service name by default, like navidrome.url. */
 export const ROUTER_URL = envUrl('MUSIC_ROUTER_URL', 'http://router:4534');
 export const ROUTER_DIR = path.join(STATE_ROOT, 'router');
-export const ROUTER_CONFIG_PATH = path.join(ROUTER_DIR, 'config.json');
+const ROUTER_CONFIG_PATH = path.join(ROUTER_DIR, 'config.json');
 export const SOURCE_SWITCH_PATH = path.join(STATE_DIR, 'music-source-switch.json');
 
 const ROUTER_USER = 'subwave';
@@ -368,6 +370,11 @@ async function routerFetch(route: string, init: RequestInit = {}): Promise<unkno
 
 export async function routerStatus(): Promise<RouterStatus> {
   return routerStatusSchema.parse(await routerFetch('/status'));
+}
+
+/** What the router serves now, without the health probes `routerStatus` waits for. */
+export async function routerServing(): Promise<RouterServing> {
+  return routerServingSchema.parse(await routerFetch('/serving'));
 }
 
 /** Re-read config.json and rescan plugins now, rather than on the router's next poll. */

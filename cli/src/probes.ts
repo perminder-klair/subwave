@@ -12,16 +12,14 @@ export interface ProbeResult {
 
 const DEFAULT_TIMEOUT_MS = 3000;
 
-// salt+token MD5 auth, matching the controller's own subsonic.js. Salt is fresh
+// salt+token MD5 auth, matching the controller's own subsonic.ts. Salt is fresh
 // per call so one is never reused.
 export async function probeSubsonic(args: {
   url: string;
   user: string;
   pass: string;
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { url, user, pass } = args;
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!url || !user || !pass) {
     return { ok: false, reason: 'missing url, user, or password' };
   }
@@ -36,7 +34,7 @@ export async function probeSubsonic(args: {
     u.searchParams.set('c', 'sub-wave-setup');
     u.searchParams.set('f', 'json');
 
-    const res = await fetch(u, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(u, { signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS) });
     if (!res.ok) {
       return { ok: false, reason: `HTTP ${res.status}` };
     }
@@ -59,14 +57,12 @@ export async function probeSubsonic(args: {
 export async function probeOllama(args: {
   url: string;
   model?: string;
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { url, model } = args;
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!url) return { ok: false, reason: 'no url' };
   try {
     const res = await fetch(`${url.replace(/\/$/, '')}/api/tags`, {
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     const body = await res.json() as { models?: Array<{ name?: string; model?: string }> };
@@ -88,17 +84,13 @@ export async function probeOllama(args: {
 // Key validity only — picking a specific model is the admin UI's job.
 export async function probeOpenAI(args: {
   apiKey: string;
-  baseUrl?: string;        // honoured for OpenAI-compatible reuse
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { apiKey } = args;
-  const baseUrl = args.baseUrl ?? 'https://api.openai.com';
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!apiKey) return { ok: false, reason: 'no api key' };
   try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/v1/models`, {
+    const res = await fetch('https://api.openai.com/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (res.status === 401) return { ok: false, reason: '401 — key rejected' };
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
@@ -113,10 +105,8 @@ export async function probeOpenAI(args: {
 // Anthropic wants `x-api-key` plus an `anthropic-version` header, not a bearer.
 export async function probeAnthropic(args: {
   apiKey: string;
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { apiKey } = args;
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!apiKey) return { ok: false, reason: 'no api key' };
   try {
     const res = await fetch('https://api.anthropic.com/v1/models', {
@@ -124,7 +114,7 @@ export async function probeAnthropic(args: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
       },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (res.status === 401) return { ok: false, reason: '401 — key rejected' };
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
@@ -139,15 +129,13 @@ export async function probeAnthropic(args: {
 // This endpoint answers with or without a key, so a bad key won't fail the probe.
 export async function probeOpenRouter(args: {
   apiKey: string;
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { apiKey } = args;
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!apiKey) return { ok: false, reason: 'no api key' };
   try {
     const res = await fetch('https://openrouter.ai/api/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (res.status === 401) return { ok: false, reason: '401 — key rejected' };
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
@@ -166,15 +154,13 @@ export async function probeOpenRouter(args: {
 export async function probeGatewayModels(args: {
   apiKey: string;
   baseUrl: string;         // the gateway's base URL, /v1 suffix included
-  timeoutMs?: number;
 }): Promise<ProbeResult> {
   const { apiKey, baseUrl } = args;
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!apiKey) return { ok: false, reason: 'no api key' };
   try {
     const res = await fetch(`${baseUrl}/models`, {
       headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     if (res.status === 401 || res.status === 403) return { ok: false, reason: `${res.status} — key rejected` };
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };

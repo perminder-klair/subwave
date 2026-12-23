@@ -86,8 +86,9 @@ export async function checkLlm(
   } catch { /* fallback is best-effort */ }
 
   // openai-compatible connection mode, per leg: is the server driven the way
-  // it wants to be? Probed fresh here (the doctor is occasional), never cached
-  // stale from a call path.
+  // it wants to be? Probed fresh here (the doctor is occasional), never read
+  // stale off a call path. A server that is down keeps its earlier verdict, and
+  // the finding's text says so.
   for (const [label, legOf] of [
     ['connection mode', primaryLeg],
     ['fallback connection mode', fallbackLeg],

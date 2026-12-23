@@ -28,6 +28,7 @@ import { STATE_DIR } from '../config.js';
 import * as settings from '../settings.js';
 import * as library from '../music/library.js';
 import * as libraryDb from '../music/library-db.js';
+import * as stationPlaylists from '../music/station-playlists.js';
 import { StoreZipWriter, type ZipSink } from '../util/zip-stream.js';
 
 export const BACKUP_FORMAT = 'subwave-backup';
@@ -36,6 +37,8 @@ export const BACKUP_VERSION = 1;
 // Top-level state files copied verbatim (settings.json + library.db are handled
 // specially; manifest.json is generated).
 export const INCLUDE_FILES = ['jingles.json', 'jingles.m3u', 'sfx.json', 'blocklist.json'] as const;
+/** The station's own playlists (state/playlists.db), written as a document. */
+export const PLAYLISTS_MEMBER = 'playlists.json';
 // Top-level state directories copied whole.
 export const INCLUDE_DIRS = [
   'persona-avatars',
@@ -160,6 +163,13 @@ export async function writeBackupZip(sink: ZipSink): Promise<BackupWriteResult> 
       await library.load(); // ensure the DB handle is open before backing up
       await libraryDb.backup(dbTmp);
       await addPath('library.db', dbTmp, await stat(dbTmp));
+    }
+
+    // The station's own playlists, as a document rather than the database file:
+    // it restores through its owner (music/station-playlists.ts).
+    if (existsSync(join(STATE_DIR, 'playlists.db'))) {
+      await stationPlaylists.load();
+      await addBuffer(PLAYLISTS_MEMBER, Buffer.from(JSON.stringify(stationPlaylists.exportDocument())));
     }
 
     for (const f of INCLUDE_FILES) {

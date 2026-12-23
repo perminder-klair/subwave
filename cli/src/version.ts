@@ -17,9 +17,10 @@ export function cliImageTag(): string | null {
 }
 
 // Edits only the pin line, leaving the rest of the file byte-for-byte intact.
-// null means nothing to do: no pin line, the pin already equals `target`, or the
-// pin follows a non-version tag (`latest`, `sha-…`), which is a deliberate
-// follow mode and must never become a fixed pin.
+// null means nothing to do: no pin line, the pin already equals `target`, the
+// pin is newer than `target` (pinAhead), or the pin follows a non-version tag
+// (`latest`, `sha-…`), which is a deliberate follow mode and must never become a
+// fixed pin.
 export function movePinInEnv(
   envText: string,
   target: string,
@@ -41,7 +42,29 @@ export function movePinInEnv(
   if (pin.raw.includes('$')) return null;
   // Only migrate a concrete version pin (`0.35.0`, `0.35`, `v0.35.0`).
   if (!/^v?\d+\.\d+/.test(current)) return null;
-  if (current === target) return null;
+  if (current === target || isNewer(current, target)) return null;
   lines[pin.line] = `${m[1] ?? ''}SUBWAVE_VERSION=${target}${m[3] ?? ''}`;
   return { text: lines.join('\n'), from: current };
+}
+
+// The pin, when it names a release newer than `target`. Moving it back would
+// downgrade the station, and library.db only migrates forward (docs/updating.md,
+// Roll back), so an old binary leaves it alone and says so.
+export function pinAhead(envText: string, target: string): string | null {
+  const pin = envAssignments(envText).filter((a) => a.key === 'SUBWAVE_VERSION').pop()?.value;
+  return pin && isNewer(pin, target) ? pin : null;
+}
+
+// False for anything that isn't a version. `1.40` is the newest 1.40.x, so it
+// reads as 1.40.0. A final release is newer than its own prerelease.
+function isNewer(a: string, b: string): boolean {
+  const parse = (v: string) => v.match(/^v?(\d+)\.(\d+)(?:\.(\d+))?(-.+)?$/);
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return false;
+  for (const i of [1, 2, 3]) {
+    const d = Number(x[i] ?? 0) - Number(y[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return !x[4] && Boolean(y[4]);
 }
