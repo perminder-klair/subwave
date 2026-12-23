@@ -215,4 +215,5 @@ The pieces are Broadcast (Icecast + Liquidsoap), Controller (Express, ESM, TypeS
 - Operator curation outranks listener signal: an operator heart skips the `topLiked` cutoff and survives the trim.
 - **An operator's on-air press writes one booth line** (`broadcast/operator-lines.ts`): `role: 'event'`, `kind: 'operator'`, stamped verbatim so no prompt reads it, in public words with no person, token or skill name (`broadcast.md`).
 - **Fade out now ramps the music bus in the mixer, then the mixer skips** (`fade_out`, `broadcast/fade-policy.ts`): the controller only asks, and refuses a fade still running when the track's own crossfade starts (`broadcast.md`).
+- **A skip ends the music's track, never the speech or effect on air**: the mixer skips `music_bus`, never the final source (`liquidsoap/CLAUDE.md`, #2750).
 - Listeners never get a skip. `POST /dj/skip` is admin-only, and listener remote controls omit it.
